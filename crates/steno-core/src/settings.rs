@@ -605,6 +605,17 @@ impl Settings {
         }
     }
 
+    /// Spoken language hinted to the live recognizer: the end-of-meeting retranscription
+    /// language when one is set, otherwise the interface language.
+    pub fn live_language(&self) -> String {
+        let lang = self.audio.final_transcription.as_str();
+        if FINAL_LANGUAGES.contains(&lang) {
+            lang.to_string()
+        } else {
+            self.lang().to_string()
+        }
+    }
+
     /// Charge les réglages depuis la base (valeurs par défaut pour ce qui manque).
     pub fn load(db: &Db) -> Result<Settings> {
         let mut root = serde_json::Map::new();
@@ -839,6 +850,18 @@ mod tests {
         let mut s = Settings::default();
         s.audio.final_transcription = "klingon".into();
         assert_eq!(s.validated().unwrap().audio.final_transcription, "off");
+    }
+
+    #[test]
+    fn live_language_follows_retranscription_then_interface() {
+        let mut s = Settings::default();
+        s.audio.final_transcription = "en".into();
+        s.profile.language = "fr".into();
+        assert_eq!(s.live_language(), "en");
+        s.audio.final_transcription = "off".into();
+        assert_eq!(s.live_language(), "fr");
+        s.profile.language = "en".into();
+        assert_eq!(s.live_language(), "en");
     }
 
     #[test]

@@ -24,6 +24,7 @@ final class ChannelPipeline {
     private let segmenterConfig: SegmenterConfig
     private let models: SpeechModels
     private let corrector: VocabularyCorrector
+    private let language: String?
     private let wav: WavWriter?
     private let meter: LevelMeter
     private let onSegment: (Utterance, String, String?) -> Void
@@ -43,6 +44,7 @@ final class ChannelPipeline {
          sessionStartUptime: TimeInterval,
          silenceMs: Int,
          vocabulary: [String],
+         language: String? = nil,
          models: SpeechModels,
          wav: WavWriter?,
          meter: LevelMeter,
@@ -56,6 +58,7 @@ final class ChannelPipeline {
         self.segmenterConfig = config
         self.models = models
         self.corrector = VocabularyCorrector(vocabulary: vocabulary)
+        self.language = language
         self.wav = wav
         self.meter = meter
         self.onSegment = onSegment
@@ -170,7 +173,7 @@ final class ChannelPipeline {
             guard let recognizer = await models.recognizer() else { continue } // model_missing déjà signalé
             let started = Date()
             do {
-                let (raw, confidence) = try await recognizer.transcribeDetailed(utterance.samples)
+                let (raw, confidence) = try await recognizer.transcribeDetailed(utterance.samples, language: language)
                 let text = corrector.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))
                 if !text.isEmpty, let why = HallucinationFilter.rejection(
                     text: text, confidence: confidence, duration: utterance.duration,

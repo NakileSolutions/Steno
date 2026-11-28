@@ -635,6 +635,8 @@ mod tests {
         assert_eq!(o.silence_ms, 1000);
         let Command::Start(o) = parse(r#"{"cmd":"start","input_device":"alsa_input.usb"}"#).unwrap() else { panic!() };
         assert_eq!(o.input_device, Some(Some("alsa_input.usb".into())));
+        // `language` (live hint for the macOS sidecar) is accepted and ignored.
+        assert_eq!(parse(r#"{"cmd":"start","language":"en"}"#).unwrap(), Command::Start(StartOptions::default()));
     }
 
     #[test]

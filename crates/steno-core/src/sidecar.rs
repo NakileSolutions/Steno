@@ -168,6 +168,9 @@ pub enum SidecarCommand {
         /// Réunion en présentiel : micro seul, sans capture d'app ni annulation d'écho.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         room: bool,
+        /// Spoken language hint for the live recognizer (ISO code, e.g. `fr`, `en`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        language: String,
     },
     /// Change de micro (pendant la capture ou pour le prochain `start`).
     SetInput { device: Option<String> },
@@ -329,5 +332,24 @@ mod tests {
         assert_eq!(w, r#"{"cmd":"watch","apps":[{"id":"slack","name":"Slack","bundles":["com.tinyspeck.slackmacgap"]}]}"#);
         let c = serde_json::to_string(&SidecarCommand::Stop).unwrap();
         assert_eq!(c, r#"{"cmd":"stop"}"#);
+    }
+
+    #[test]
+    fn start_carries_the_live_language() {
+        let start = |language: &str| SidecarCommand::Start {
+            vocabulary: vec![],
+            silence_ms: 1000,
+            keep_audio: true,
+            audio_dir: "/tmp/m".into(),
+            apps: vec![],
+            input_device: None,
+            room: false,
+            language: language.into(),
+        };
+        let c = serde_json::to_string(&start("en")).unwrap();
+        assert!(c.ends_with(r#""input_device":null,"language":"en"}"#), "{c}");
+        // An empty language is left out, so the sidecar keeps its default.
+        let c = serde_json::to_string(&start("")).unwrap();
+        assert!(!c.contains("language"), "{c}");
     }
 }

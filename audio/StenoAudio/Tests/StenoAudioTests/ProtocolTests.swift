@@ -188,6 +188,24 @@ final class ProtocolTests: XCTestCase {
         XCTAssertTrue(opts.keepAudio)
         XCTAssertEqual(opts.audioDir, "/tmp/Steno/m1")
         XCTAssertEqual(opts.apps, [], "apps absent = toutes les apps surveillées")
+        XCTAssertNil(opts.language, "language absent")
+    }
+
+    func testParseStartLanguage() {
+        guard case let .success(.start(opts)) = CommandParser.parse(#"{"cmd":"start","language":" EN "}"#)
+        else { return XCTFail() }
+        XCTAssertEqual(opts.language, "en")
+        guard case let .success(.start(blank)) = CommandParser.parse(#"{"cmd":"start","language":""}"#)
+        else { return XCTFail() }
+        XCTAssertNil(blank.language)
+    }
+
+    func testParakeetLanguageHint() {
+        XCTAssertEqual(ParakeetRecognizer.hint(for: "en")?.rawValue, "en",
+                       "English meetings must not get the French hint (English word blocklist)")
+        XCTAssertEqual(ParakeetRecognizer.hint(for: "fr")?.rawValue, "fr")
+        XCTAssertEqual(ParakeetRecognizer.hint(for: nil)?.rawValue, "fr", "older core: former default")
+        XCTAssertNil(ParakeetRecognizer.hint(for: "xx"), "unknown code: no filter")
     }
 
     func testParseStartApps() {
