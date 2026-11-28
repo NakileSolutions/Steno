@@ -1,10 +1,10 @@
 //! Critère de performance (PLAN §2) : recherche plein texte sur 500 réunions < 200 ms.
 //! Lancement : `cargo test -p steno-core --release --test perf -- --ignored --nocapture`.
 
+use std::time::Instant;
 use steno_core::db::NewSegment;
 use steno_core::model::{Meeting, MeetingFilter};
 use steno_core::Db;
-use std::time::Instant;
 
 #[test]
 #[ignore]
@@ -12,8 +12,26 @@ fn recherche_sur_500_reunions() {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(&dir.path().join("perf.db")).unwrap();
     let words = [
-        "verrou", "créneau", "ms-booking", "export", "Brindille", "saga", "gateway", "recette", "latence", "batch",
-        "monitor", "ticket", "migration", "pagination", "timeout", "client", "location", "station", "sprint", "démo",
+        "verrou",
+        "créneau",
+        "ms-booking",
+        "export",
+        "Brindille",
+        "saga",
+        "gateway",
+        "recette",
+        "latence",
+        "batch",
+        "monitor",
+        "ticket",
+        "migration",
+        "pagination",
+        "timeout",
+        "client",
+        "location",
+        "station",
+        "sprint",
+        "démo",
     ];
     let mut seed = 7u64;
     let mut rnd = |n: usize| {

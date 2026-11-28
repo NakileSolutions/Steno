@@ -16,10 +16,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
-use steno_core::Core;
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::path::PathBuf;
+use steno_core::Core;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
@@ -52,10 +52,7 @@ async fn events(State(core): State<Core>) -> Sse<impl Stream<Item = Result<Event
 }
 
 pub fn router(core: Core, ui: Option<PathBuf>) -> Router {
-    let api = Router::new()
-        .route("/api/invoke/{cmd}", post(invoke))
-        .route("/api/events", get(events))
-        .with_state(core);
+    let api = Router::new().route("/api/invoke/{cmd}", post(invoke)).route("/api/events", get(events)).with_state(core);
     match ui {
         Some(dir) => {
             let index = dir.join("index.html");

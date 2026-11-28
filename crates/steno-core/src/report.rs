@@ -108,7 +108,6 @@ pub fn template(s: &crate::settings::Settings, id: &str) -> Option<Template> {
     templates(s).into_iter().find(|t| t.id == id)
 }
 
-
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ActionJson {
@@ -372,9 +371,8 @@ pub async fn template_from_example(inner: &Inner, example: &str) -> Result<Templ
         anyhow::bail!("exemple trop court : collez un compte rendu complet");
     }
     let prompt = template_from_example_prompt(example, inner.lang());
-    let res = inner
-        .run_agent_with(None, Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new())
-        .await?;
+    let res =
+        inner.run_agent_with(None, Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new()).await?;
     parse_template_draft(&res.answer).context("l'agent n'a pas proposé de format")
 }
 
@@ -383,17 +381,11 @@ pub fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Option<Str
     let Some(title) = meeting.title.as_deref() else {
         return Ok(None);
     };
-    if !matches!(
-        meeting.title_source.as_deref(),
-        Some("user" | "calendar" | "call_window")
-    ) {
+    if !matches!(meeting.title_source.as_deref(), Some("user" | "calendar" | "call_window")) {
         return Ok(None);
     }
     let s = inner.settings();
-    Ok(inner
-        .db
-        .template_for_title(title, &meeting.id)?
-        .filter(|id| template(&s, id).is_some()))
+    Ok(inner.db.template_for_title(title, &meeting.id)?.filter(|id| template(&s, id).is_some()))
 }
 
 /// Contexte, documents et modèle de la réunion, pour la demande de compte rendu.
@@ -443,9 +435,7 @@ pub async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     }
     let ctx = report_context(inner, &meeting)?;
     let prompt = crate::prompts::report(&meeting, &date, &transcript, &notes, &requests, &ctx);
-    let res = inner
-        .run_agent(Some(&meeting), Tier::Summary, ToolAccess::None, SessionMode::None, prompt, 0, None)
-        .await;
+    let res = inner.run_agent(Some(&meeting), Tier::Summary, ToolAccess::None, SessionMode::None, prompt, 0, None).await;
     let res = match res {
         Ok(r) => r,
         Err(e) => {
@@ -507,15 +497,12 @@ mod tests {
     #[test]
     fn format_depuis_un_exemple() {
         let p = super::template_from_example_prompt("# Point Nova\n## Décisions\n- A", "en");
-        assert!(
-            p.contains("Point Nova") && p.contains("en anglais") && p.contains("\"instructions\"")
-        );
-        let d = super::parse_template_draft("Voici :\n```json\n{\"name\": \" Note COMEX \", \"instructions\": \"Trois puces.\"}\n```").unwrap();
+        assert!(p.contains("Point Nova") && p.contains("en anglais") && p.contains("\"instructions\""));
+        let d =
+            super::parse_template_draft("Voici :\n```json\n{\"name\": \" Note COMEX \", \"instructions\": \"Trois puces.\"}\n```").unwrap();
         assert_eq!(d.name, "Note COMEX");
         assert_eq!(d.instructions, "Trois puces.");
-        assert!(
-            super::parse_template_draft("{\"name\": \"x\", \"instructions\": \"  \"}").is_none()
-        );
+        assert!(super::parse_template_draft("{\"name\": \"x\", \"instructions\": \"  \"}").is_none());
         assert!(super::parse_template_draft("rien").is_none());
     }
 
@@ -557,7 +544,10 @@ mod tests {
 
     #[test]
     fn resume() {
-        assert_eq!(extract_summary("TL;DR: Le verrou est dans `SlotLock.kt:42`.\n\n## Jira\n- APP-1"), "Le verrou est dans `SlotLock.kt:42`.");
+        assert_eq!(
+            extract_summary("TL;DR: Le verrou est dans `SlotLock.kt:42`.\n\n## Jira\n- APP-1"),
+            "Le verrou est dans `SlotLock.kt:42`."
+        );
         assert_eq!(extract_summary("**TL;DR :** ok\n"), "ok");
         assert_eq!(extract_summary("# Titre\nPremière ligne\nDeuxième\nTroisième"), "Première ligne Deuxième");
     }

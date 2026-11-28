@@ -15,9 +15,25 @@ use crate::text::normalize;
 
 /// Formules de politesse tolérées entre le mot d'appel et le verbe.
 const FILLERS: &[&str] = &[
-    "est-ce que tu peux", "est ce que tu peux", "est-ce que tu pourrais", "tu peux", "peux-tu", "peux tu",
-    "tu pourrais", "pourrais-tu", "pourrais tu", "s il te plait", "stp", "please", "alors", "euh", "vas-y", "vas y",
-    "can you", "could you", "would you",
+    "est-ce que tu peux",
+    "est ce que tu peux",
+    "est-ce que tu pourrais",
+    "tu peux",
+    "peux-tu",
+    "peux tu",
+    "tu pourrais",
+    "pourrais-tu",
+    "pourrais tu",
+    "s il te plait",
+    "stp",
+    "please",
+    "alors",
+    "euh",
+    "vas-y",
+    "vas y",
+    "can you",
+    "could you",
+    "would you",
 ];
 
 #[derive(Debug, Clone, PartialEq)]

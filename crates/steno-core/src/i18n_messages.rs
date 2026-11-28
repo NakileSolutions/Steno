@@ -489,7 +489,11 @@ fn to_english(msg: &str) -> String {
             }
         }
     }
-    if changed { out.join(": ") } else { msg.to_string() }
+    if changed {
+        out.join(": ")
+    } else {
+        msg.to_string()
+    }
 }
 
 /// Message du cœur dans la langue des réglages : inchangé en français, traduit en anglais

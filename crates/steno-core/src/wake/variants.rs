@@ -113,10 +113,7 @@ pub fn generate(wake_word: &str) -> Vec<String> {
     let parts: Vec<&str> = n.split(' ').collect();
     let Some((last, head)) = parts.split_last() else { return vec![] };
     let head = head.join(" ");
-    word_variants(last)
-        .into_iter()
-        .map(|v| if head.is_empty() { v } else { format!("{head} {v}") })
-        .collect()
+    word_variants(last).into_iter().map(|v| if head.is_empty() { v } else { format!("{head} {v}") }).collect()
 }
 
 /// Raison du refus d'une variante, ou `None` si elle est acceptable.

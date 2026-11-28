@@ -59,23 +59,15 @@ pub async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
         )
         .await?;
     let (md, json) = crate::report::split_json(&res.answer);
-    let refs: Vec<ReportRef> = json
-        .and_then(|j| j.get("refs").cloned())
-        .and_then(|r| serde_json::from_value(r).ok())
-        .unwrap_or_default();
+    let refs: Vec<ReportRef> = json.and_then(|j| j.get("refs").cloned()).and_then(|r| serde_json::from_value(r).ok()).unwrap_or_default();
     let section_body = crate::report::section(&md, SECTION).unwrap_or_else(|| {
         // L'agent n'a pas mis le titre : tout son texte est la section.
         md.trim().to_string()
     });
     let heading = inner.tr(SECTION, "Links to code and tools");
     let new_md = format!("{base_md}\n\n## {heading}\n\n{section_body}\n");
-    let version = inner.db.save_report(
-        meeting_id,
-        &new_md,
-        Some(&inner.settings().agent.agent_for(Tier::Search)),
-        res.model.as_deref(),
-        true,
-    )?;
+    let version =
+        inner.db.save_report(meeting_id, &new_md, Some(&inner.settings().agent.agent_for(Tier::Search)), res.model.as_deref(), true)?;
     inner.db.replace_refs(meeting_id, &refs)?;
     inner.emit(CoreEvent::Report { meeting_id: meeting_id.into(), version });
     inner.emit(CoreEvent::MeetingsChanged);

@@ -75,11 +75,7 @@ pub struct MeetingContext {
 }
 
 fn extension(name: &str) -> String {
-    std::path::Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .unwrap_or_default()
+    std::path::Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default()
 }
 
 /// Nature d'un fichier d'après son extension, ou erreur si le format n'est pas pris en charge.
@@ -155,10 +151,7 @@ fn textutil_text(name: &str, bytes: &[u8]) -> Result<String> {
     std::fs::create_dir_all(&dir)?;
     let src = dir.join(format!("source.{}", extension(name)));
     std::fs::write(&src, bytes)?;
-    let out = std::process::Command::new("/usr/bin/textutil")
-        .args(["-convert", "txt", "-stdout"])
-        .arg(&src)
-        .output();
+    let out = std::process::Command::new("/usr/bin/textutil").args(["-convert", "txt", "-stdout"]).arg(&src).output();
     let _ = std::fs::remove_dir_all(&dir);
     let out = out.context("textutil introuvable")?;
     if !out.status.success() {
@@ -316,12 +309,7 @@ fn odt_text(bytes: &[u8]) -> Result<String> {
             ("p" | "h", Tag::Close) | ("p" | "h", Tag::Empty) | ("line-break", _) => Some("\n".into()),
             ("tab", Tag::Empty) => Some("\t".into()),
             ("s", Tag::Empty) => {
-                let n = e
-                    .try_get_attribute("text:c")
-                    .ok()
-                    .flatten()
-                    .and_then(|a| a.value.parse::<usize>().ok())
-                    .unwrap_or(1);
+                let n = e.try_get_attribute("text:c").ok().flatten().and_then(|a| a.value.parse::<usize>().ok()).unwrap_or(1);
                 Some(" ".repeat(n.min(100)))
             }
             _ => None,
@@ -429,8 +417,34 @@ fn decode_entities(s: &str) -> String {
 /// espaces regroupés comme dans un navigateur, entités décodées.
 fn html_text(html: &str) -> String {
     const BLOCKS: &[&str] = &[
-        "p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "section", "article", "header",
-        "footer", "ul", "ol", "blockquote", "pre", "hr", "dt", "dd", "title", "main", "nav", "aside", "figure",
+        "p",
+        "div",
+        "br",
+        "li",
+        "tr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "table",
+        "section",
+        "article",
+        "header",
+        "footer",
+        "ul",
+        "ol",
+        "blockquote",
+        "pre",
+        "hr",
+        "dt",
+        "dd",
+        "title",
+        "main",
+        "nav",
+        "aside",
+        "figure",
     ];
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
@@ -472,12 +486,8 @@ fn html_text(html: &str) -> String {
         let tag = &rest[1..gt];
         rest = &rest[gt + 1..];
         let closing = tag.starts_with('/');
-        let name: String = tag
-            .trim_start_matches('/')
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_ascii_lowercase();
+        let name: String =
+            tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
         match name.as_str() {
             "script" | "style" | "head" | "template" | "noscript" if !closing && !tag.ends_with('/') => {
                 skip_until = Some(match name.as_str() {
@@ -509,8 +519,8 @@ fn html_text(html: &str) -> String {
 /// Caractère d'un octet en Windows-1252 (code page des RTF français et anglais).
 fn cp1252(b: u8) -> char {
     const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’',
-        '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•',
+        '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
     ];
     match b {
         0x80..=0x9f => HIGH[(b - 0x80) as usize],
@@ -522,10 +532,43 @@ fn cp1252(b: u8) -> char {
 /// métadonnées ignorés ; `\par`, `\tab`, `\'hh`, `\uN` compris).
 fn rtf_text(rtf: &str) -> String {
     const SKIP: &[&str] = &[
-        "fonttbl", "colortbl", "stylesheet", "info", "pict", "listtable", "listoverridetable", "rsidtbl", "generator",
-        "xmlnstbl", "themedata", "colorschememapping", "datastore", "latentstyles", "revtbl", "filetbl", "object",
-        "fldinst", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "footnote",
-        "operator", "author", "company", "title", "subject", "keywords", "comment", "doccomm", "bkmkstart", "bkmkend",
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "listtable",
+        "listoverridetable",
+        "rsidtbl",
+        "generator",
+        "xmlnstbl",
+        "themedata",
+        "colorschememapping",
+        "datastore",
+        "latentstyles",
+        "revtbl",
+        "filetbl",
+        "object",
+        "fldinst",
+        "header",
+        "headerl",
+        "headerr",
+        "headerf",
+        "footer",
+        "footerl",
+        "footerr",
+        "footerf",
+        "footnote",
+        "operator",
+        "author",
+        "company",
+        "title",
+        "subject",
+        "keywords",
+        "comment",
+        "doccomm",
+        "bkmkstart",
+        "bkmkend",
     ];
     let b = rtf.as_bytes();
     let mut out = String::new();

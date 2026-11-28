@@ -5,7 +5,11 @@ use crate::core::Inner;
 
 /// Texte dans la langue des réglages (`fr` ou `en`).
 pub fn tr(lang: &str, fr: &str, en: &str) -> String {
-    if lang == "en" { en.to_string() } else { fr.to_string() }
+    if lang == "en" {
+        en.to_string()
+    } else {
+        fr.to_string()
+    }
 }
 
 impl Inner {

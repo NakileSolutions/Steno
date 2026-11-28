@@ -97,7 +97,9 @@ Variables d'environnement :
   STENO_AUDIO_DEBUG=1     journaux détaillés sur stderr";
 
     fn usage() -> String {
-        USAGE.replace("{VERSION}", protocol::VERSION).replace("{APPS}", &WatchedApp::catalog().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", "))
+        USAGE
+            .replace("{VERSION}", protocol::VERSION)
+            .replace("{APPS}", &WatchedApp::catalog().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", "))
     }
 
     extern "C" fn on_signal(_: libc::c_int) {
@@ -114,7 +116,11 @@ Variables d'environnement :
         }
         let (apps, unknown) = WatchedApp::from_catalog(&rest[1]);
         if !unknown.is_empty() {
-            eprintln!("App(s) inconnue(s) : {}. Apps connues : {}.", unknown.join(", "), WatchedApp::catalog().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", "));
+            eprintln!(
+                "App(s) inconnue(s) : {}. Apps connues : {}.",
+                unknown.join(", "),
+                WatchedApp::catalog().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", ")
+            );
             std::process::exit(64);
         }
         apps

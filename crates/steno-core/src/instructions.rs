@@ -40,7 +40,11 @@ fn profile_text(s: &Settings) -> String {
 
 /// Answer language named in the instructions, which are written in French.
 fn answer_language_name(s: &Settings) -> &'static str {
-    if s.lang() == "en" { "anglais" } else { "français" }
+    if s.lang() == "en" {
+        "anglais"
+    } else {
+        "français"
+    }
 }
 
 fn fill(md: String, s: &Settings) -> String {

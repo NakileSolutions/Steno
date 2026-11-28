@@ -25,10 +25,8 @@ fn home() -> &'static PathBuf {
         let h = std::env::temp_dir().join(format!("steno-cli-tests-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         std::fs::create_dir_all(&h).unwrap();
-        let out = steno(&h)
-            .args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"])
-            .output()
-            .unwrap();
+        let out =
+            steno(&h).args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"]).output().unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "simulate : {}", String::from_utf8_lossy(&out.stderr));
         assert!(stdout.contains("## Décisions"), "{stdout}");
@@ -65,18 +63,28 @@ fn serveur_mcp_lecture_seule() {
         out.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     };
-    let init = call(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}));
+    let init = call(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}),
+    );
     assert_eq!(init["result"]["serverInfo"]["name"], "steno");
     let tools = call(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["search_meetings", "get_meeting", "get_transcript", "get_report", "list_decisions", "list_actions", "list_report_templates"]);
-    let r = call(serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_meetings","arguments":{"query":"Brindille"}}}));
+    assert_eq!(
+        names,
+        ["search_meetings", "get_meeting", "get_transcript", "get_report", "list_decisions", "list_actions", "list_report_templates"]
+    );
+    let r = call(
+        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_meetings","arguments":{"query":"Brindille"}}}),
+    );
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("Daily ORION"));
-    let r = call(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_transcript","arguments":{"id": id}}}));
+    let r =
+        call(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_transcript","arguments":{"id": id}}}));
     let t = r["result"]["content"][0]["text"].as_str().unwrap();
     assert!(t.contains("verrou de créneau"));
     assert!(!t.contains("entretien annuel"), "les apartés ne sortent jamais");
-    let r = call(serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_actions","arguments":{"owner":"Marie"}}}));
+    let r = call(
+        serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_actions","arguments":{"owner":"Marie"}}}),
+    );
     assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("APP-1234"));
     drop(stdin);
     let _ = child.wait();
@@ -243,14 +251,7 @@ fn serveur_http_de_l_api() {
     // Port 0: the system picks a free port, so parallel runs and the Playwright servers
     // (fixed ports in app/ui/e2e/ports.ts) never collide. The server prints the address it
     // bound on stderr once it is listening.
-    let mut child = Kill(
-        steno(&h)
-            .args(["serve", "--port", "0"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
-    );
+    let mut child = Kill(steno(&h).args(["serve", "--port", "0"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
     let port = served_port(child.0.stderr.take().unwrap());
     let (c, b) = http(port, "POST", "/api/invoke/live_state", "");
     assert_eq!(c, 200, "{b}");
@@ -280,12 +281,8 @@ fn replay_session(name: &str, fixture: &str, cmds: &[serde_json::Value]) -> Vec<
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("replay.jsonl");
     std::fs::write(&file, fixture).unwrap();
-    let mut child = steno(&dir)
-        .args(["replay", file.to_str().unwrap(), "--speed", "0"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child =
+        steno(&dir).args(["replay", file.to_str().unwrap(), "--speed", "0"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     for c in cmds.iter().chain([&serde_json::json!({"cmd": "shutdown"})]) {
         writeln!(stdin, "{c}").unwrap();

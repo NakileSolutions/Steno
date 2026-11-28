@@ -210,11 +210,7 @@ pub fn parse_time(value: &str, tzid: Option<&str>) -> Option<IcalTime> {
         None => (v, false),
     };
     let naive = NaiveDateTime::parse_from_str(body, "%Y%m%dT%H%M%S").ok()?;
-    let zone = if utc {
-        Zone::Utc
-    } else {
-        tzid.and_then(resolve_tz).map(Zone::Tz).unwrap_or(Zone::Floating)
-    };
+    let zone = if utc { Zone::Utc } else { tzid.and_then(resolve_tz).map(Zone::Tz).unwrap_or(Zone::Floating) };
     Some(IcalTime { naive, zone, date_only: false })
 }
 
@@ -373,7 +369,8 @@ pub fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, m
             }
         }
         "WEEKLY" => {
-            let days: Vec<Weekday> = if rule.by_day.is_empty() { vec![date.weekday()] } else { rule.by_day.iter().map(|(_, w)| *w).collect() };
+            let days: Vec<Weekday> =
+                if rule.by_day.is_empty() { vec![date.weekday()] } else { rule.by_day.iter().map(|(_, w)| *w).collect() };
             // Semaines commençant le lundi (WKST=MO, valeur par défaut).
             let mut week = date - Duration::days(date.weekday().num_days_from_monday() as i64);
             'outer: loop {
@@ -479,7 +476,10 @@ fn attendees(ev: &[Prop]) -> Vec<Attendee> {
     // L'organisateur n'est pas toujours listé parmi les participants.
     if let (Some(o), Some(e)) = (org, &org_email) {
         if !out.iter().any(|a| a.email.as_ref() == Some(e)) {
-            out.insert(0, Attendee { name: o.param("CN").map(String::from), email: Some(e.clone()), status: "accepted".into(), organizer: true });
+            out.insert(
+                0,
+                Attendee { name: o.param("CN").map(String::from), email: Some(e.clone()), status: "accepted".into(), organizer: true },
+            );
         }
     }
     out
@@ -593,7 +593,10 @@ mod tests {
         let comps = vevents(ICS);
         assert_eq!(comps.len(), 4);
         let occ = expand(&comps, local("2026-11-23T00:00:00+01:00"), local("2026-11-28T00:00:00+01:00"));
-        let titles: Vec<(String, String)> = occ.iter().map(|o| (o.summary.clone(), o.start.with_timezone(&chrono_tz::Europe::Paris).format("%d %H:%M").to_string())).collect();
+        let titles: Vec<(String, String)> = occ
+            .iter()
+            .map(|o| (o.summary.clone(), o.start.with_timezone(&chrono_tz::Europe::Paris).format("%d %H:%M").to_string()))
+            .collect();
         // Lundi, mardi, (mercredi exclu), jeudi décalé, vendredi ; congé (journée entière) ; revue annulée.
         assert!(titles.contains(&("Daily ORION".into(), "23 09:30".into())));
         assert!(titles.contains(&("Daily ORION".into(), "24 09:30".into())));

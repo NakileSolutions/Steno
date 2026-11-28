@@ -29,11 +29,7 @@ pub fn init(app: &AppHandle) {
             if performed.action_id() != "tap" {
                 return;
             }
-            let route = performed
-                .notification()
-                .and_then(|n| n.extra().get("route"))
-                .and_then(|v| v.as_str())
-                .map(String::from);
+            let route = performed.notification().and_then(|n| n.extra().get("route")).and_then(|v| v.as_str()).map(String::from);
             let h = handle.clone();
             let _ = handle.run_on_main_thread(move || crate::tray::show_main(&h, route.as_deref()));
         });

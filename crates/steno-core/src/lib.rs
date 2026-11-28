@@ -5,17 +5,17 @@
 
 pub mod agents;
 pub mod api;
-pub mod core;
 pub mod context;
+pub mod core;
 pub mod correlate;
 pub mod db;
 pub mod doctor;
 pub mod echo;
 pub mod events;
 pub mod export;
-pub mod instructions;
 pub mod i18n;
 pub mod i18n_messages;
+pub mod instructions;
 pub mod jobs;
 pub mod live;
 pub mod maintenance;

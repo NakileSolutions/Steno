@@ -10,9 +10,7 @@ pub fn home() -> PathBuf {
             return PathBuf::from(h);
         }
     }
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Steno")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno")
 }
 
 pub fn db_path() -> PathBuf {
@@ -24,9 +22,7 @@ pub fn cache_dir() -> PathBuf {
     if std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
         return home().join("cache");
     }
-    dirs::cache_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Steno")
+    dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno")
 }
 
 /// Dossiers d'exécution des agents (un par réunion, stable pour la reprise de session).
@@ -46,11 +42,7 @@ pub fn logs_dir() -> PathBuf {
 /// `$STENO_HOME/models` si `STENO_HOME` est fixé, sinon `~/.local/share/Steno/models`.
 /// (Sur macOS, le sidecar Swift range ses modèles lui-même, via FluidAudio.)
 pub fn models_dir() -> PathBuf {
-    models_dir_from(
-        std::env::var("STENO_MODELS_DIR").ok().as_deref(),
-        std::env::var("STENO_HOME").ok().as_deref(),
-        dirs::data_dir(),
-    )
+    models_dir_from(std::env::var("STENO_MODELS_DIR").ok().as_deref(), std::env::var("STENO_HOME").ok().as_deref(), dirs::data_dir())
 }
 
 fn models_dir_from(models: Option<&str>, steno_home: Option<&str>, data: Option<PathBuf>) -> PathBuf {

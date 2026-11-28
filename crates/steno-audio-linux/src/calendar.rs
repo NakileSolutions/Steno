@@ -98,8 +98,16 @@ fn eds_name(uid: &str) -> Option<String> {
 
 /// Composants iCalendar d'un cache SQLite d'EDS (toutes colonnes texte qui en contiennent).
 fn read_eds_cache(path: &Path) -> Option<String> {
-    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
-    let tables: Vec<String> = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'").ok()?.query_map([], |r| r.get(0)).ok()?.filter_map(Result::ok).collect();
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .ok()?;
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+        .ok()?
+        .query_map([], |r| r.get(0))
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
     let mut out = String::new();
     for t in tables {
         let Ok(mut stmt) = conn.prepare(&format!("SELECT * FROM \"{}\"", t.replace('"', ""))) else { continue };
@@ -176,7 +184,10 @@ fn fetch(url: &str) -> Option<String> {
 }
 
 fn calname(text: &str) -> Option<String> {
-    ical::unfold(text).iter().find_map(|l| l.strip_prefix("X-WR-CALNAME:").map(|v| ical::unescape(v).trim().to_string())).filter(|v| !v.is_empty())
+    ical::unfold(text)
+        .iter()
+        .find_map(|l| l.strip_prefix("X-WR-CALNAME:").map(|v| ical::unescape(v).trim().to_string()))
+        .filter(|v| !v.is_empty())
 }
 
 fn user_sources() -> Vec<Source> {
@@ -225,7 +236,8 @@ pub fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[String]
             continue;
         }
         seen.push(key);
-        let id = if o.uid.is_empty() { format!("{}-{}", o.summary, o.start.timestamp()) } else { format!("{}-{}", o.uid, o.start.timestamp()) };
+        let id =
+            if o.uid.is_empty() { format!("{}-{}", o.summary, o.start.timestamp()) } else { format!("{}-{}", o.uid, o.start.timestamp()) };
         out.push(CalendarEvent {
             id,
             title: o.summary.clone(),
@@ -271,8 +283,14 @@ mod tests {
 
     #[test]
     fn fichiers_de_configuration() {
-        assert_eq!(source_display_name("[Data Source]\nDisplayName=Travail\nEnabled=true\n[Calendar]\nColor=#fff\n"), Some("Travail".into()));
-        assert_eq!(goa_emails("[Account account_1]\nProvider=google\nIdentity=Moi@Exemple.fr\nPresentationIdentity=moi@exemple.fr\n"), vec!["moi@exemple.fr", "moi@exemple.fr"]);
+        assert_eq!(
+            source_display_name("[Data Source]\nDisplayName=Travail\nEnabled=true\n[Calendar]\nColor=#fff\n"),
+            Some("Travail".into())
+        );
+        assert_eq!(
+            goa_emails("[Account account_1]\nProvider=google\nIdentity=Moi@Exemple.fr\nPresentationIdentity=moi@exemple.fr\n"),
+            vec!["moi@exemple.fr", "moi@exemple.fr"]
+        );
         assert_eq!(calname("BEGIN:VCALENDAR\r\nX-WR-CALNAME:Équipe\r\n"), Some("Équipe".into()));
     }
 
@@ -288,7 +306,12 @@ mod tests {
             location: None,
             url: None,
             description: None,
-            attendees: vec![ical::Attendee { name: Some("Moi".into()), email: Some("MOI@exemple.fr".into()), status: "accepted".into(), organizer: false }],
+            attendees: vec![ical::Attendee {
+                name: Some("Moi".into()),
+                email: Some("MOI@exemple.fr".into()),
+                status: "accepted".into(),
+                organizer: false,
+            }],
         };
         let v = vec![
             (Some("B".into()), occ("b", "2026-11-27T11:00:00+01:00", false)),

@@ -5,10 +5,7 @@ use std::collections::HashMap;
 
 /// Libellé d'affichage des intervenants (renommages appliqués).
 pub fn speaker_names(speakers: &[Speaker]) -> HashMap<String, String> {
-    speakers
-        .iter()
-        .filter_map(|s| s.display_name.clone().filter(|d| !d.trim().is_empty()).map(|d| (s.label.clone(), d)))
-        .collect()
+    speakers.iter().filter_map(|s| s.display_name.clone().filter(|d| !d.trim().is_empty()).map(|d| (s.label.clone(), d))).collect()
 }
 
 fn clock(t: Option<f64>) -> String {
@@ -72,9 +69,8 @@ pub fn find_projects(root: &std::path::Path) -> Vec<(String, String)> {
     }
     let mut out = vec![];
     let list = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
-        let mut v: Vec<_> = std::fs::read_dir(dir)
-            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
-            .unwrap_or_default();
+        let mut v: Vec<_> =
+            std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
         v.retain(|p| !p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with('.') || n == "node_modules").unwrap_or(true));
         v.sort();
         v
@@ -222,25 +218,13 @@ impl ReportContext {
 }
 
 /// Compte rendu de fin de réunion (aucun outil).
-pub fn report(
-    meeting: &Meeting,
-    date: &str,
-    transcript: &str,
-    notes: &[Note],
-    requests: &[Request],
-    ctx: &ReportContext,
-) -> String {
+pub fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[Note], requests: &[Request], ctx: &ReportContext) -> String {
     let mut reqs = String::new();
     for r in requests {
         if r.intent == "cancel" {
             continue;
         }
-        reqs.push_str(&format!(
-            "- ({}) {} → {}\n",
-            r.intent,
-            r.query.trim(),
-            r.summary.clone().unwrap_or_else(|| r.status.clone())
-        ));
+        reqs.push_str(&format!("- ({}) {} → {}\n", r.intent, r.query.trim(), r.summary.clone().unwrap_or_else(|| r.status.clone())));
     }
     let mut guidance = String::new();
     if let Some((name, instructions)) = &ctx.template {

@@ -91,7 +91,11 @@ pub fn run(
             Ok(raw) => {
                 let raw = raw.trim();
                 if !usable(raw, item.t1 - item.t0) {
-                    crate::log::info(&format!("retranscription : phrase {} gardée (texte douteux « {} »)", item.id, raw.chars().take(60).collect::<String>()));
+                    crate::log::info(&format!(
+                        "retranscription : phrase {} gardée (texte douteux « {} »)",
+                        item.id,
+                        raw.chars().take(60).collect::<String>()
+                    ));
                     kept += 1;
                     continue;
                 }
@@ -103,7 +107,11 @@ pub fn run(
             }
         }
     }
-    crate::log::info(&format!("retranscription : {} phrases réécrites, {kept} gardées, {:.1} s", out.len(), started.elapsed().as_secs_f64()));
+    crate::log::info(&format!(
+        "retranscription : {} phrases réécrites, {kept} gardées, {:.1} s",
+        out.len(),
+        started.elapsed().as_secs_f64()
+    ));
     out
 }
 
@@ -188,13 +196,19 @@ mod tests {
             RetranscribeItem { id: 2, file: "them.wav".into(), t0: 0.0, t1: 0.1 },
             RetranscribeItem { id: 3, file: "me.wav".into(), t0: 0.0, t1: 2.0 },
         ];
-        let out = run(&items, dir.path(), |_| Ok("atlass est prêt".into()), |t| t.replace("atlass", "Atlas"), |p| {
-            if p.ends_with("me.wav") {
-                anyhow::bail!("absent")
-            } else {
-                Ok(vec![0.0; 48_000])
-            }
-        });
+        let out = run(
+            &items,
+            dir.path(),
+            |_| Ok("atlass est prêt".into()),
+            |t| t.replace("atlass", "Atlas"),
+            |p| {
+                if p.ends_with("me.wav") {
+                    anyhow::bail!("absent")
+                } else {
+                    Ok(vec![0.0; 48_000])
+                }
+            },
+        );
         assert_eq!(out, vec![RetranscribedItem { id: 1, text: "Atlas est prêt".into() }]);
     }
 }

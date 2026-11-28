@@ -10,20 +10,88 @@ use serde_json::{json, Value};
 
 /// Commandes du contrat (l'ordre suit docs/contracts.md §5).
 pub const COMMANDS: &[&str] = &[
-    "live_state", "start_meeting", "stop_meeting", "set_aside", "set_live_confidential", "ask", "ask_history",
-    "cancel_request", "recent_requests", "list_meetings", "get_meeting", "get_transcript", "get_report_version",
-    "rename_meeting", "set_confidential", "delete_meeting", "rename_speaker", "add_note", "update_note",
-    "delete_note", "regenerate_report", "correlate", "export_meeting", "search", "list_actions",
-    "set_action_status", "list_decisions", "get_settings", "save_settings", "export_settings", "import_settings",
-    "detect_agents", "list_audio_devices", "list_models", "test_agent", "list_connectors", "refresh_connectors", "update_connector", "list_repos",
-    "add_repo", "update_repo", "remove_repo", "pick_folder", "check_wake_word", "generate_variants",
-    "check_variants", "wake_detect", "wake_test_record", "doctor", "delete_all_data", "log_ui_error",
-    "get_permissions", "request_permission", "open_permission_settings", "complete_onboarding",
-    "delete_segment", "set_mic_muted", "save_export", "print_window", "open_main", "pause_meeting", "resume_meeting",
-    "get_meeting_context", "set_meeting_context", "add_context_file", "delete_context_file", "list_report_templates", "template_from_example",
-    "steno_skill_status", "install_steno_skill",
-    "report_now", "get_update_status", "check_update", "install_update", "restart_app",
-    "upcoming", "plan_meeting", "start_planned", "get_participants", "set_participants", "prepare_questions", "prepare_apply",
+    "live_state",
+    "start_meeting",
+    "stop_meeting",
+    "set_aside",
+    "set_live_confidential",
+    "ask",
+    "ask_history",
+    "cancel_request",
+    "recent_requests",
+    "list_meetings",
+    "get_meeting",
+    "get_transcript",
+    "get_report_version",
+    "rename_meeting",
+    "set_confidential",
+    "delete_meeting",
+    "rename_speaker",
+    "add_note",
+    "update_note",
+    "delete_note",
+    "regenerate_report",
+    "correlate",
+    "export_meeting",
+    "search",
+    "list_actions",
+    "set_action_status",
+    "list_decisions",
+    "get_settings",
+    "save_settings",
+    "export_settings",
+    "import_settings",
+    "detect_agents",
+    "list_audio_devices",
+    "list_models",
+    "test_agent",
+    "list_connectors",
+    "refresh_connectors",
+    "update_connector",
+    "list_repos",
+    "add_repo",
+    "update_repo",
+    "remove_repo",
+    "pick_folder",
+    "check_wake_word",
+    "generate_variants",
+    "check_variants",
+    "wake_detect",
+    "wake_test_record",
+    "doctor",
+    "delete_all_data",
+    "log_ui_error",
+    "get_permissions",
+    "request_permission",
+    "open_permission_settings",
+    "complete_onboarding",
+    "delete_segment",
+    "set_mic_muted",
+    "save_export",
+    "print_window",
+    "open_main",
+    "pause_meeting",
+    "resume_meeting",
+    "get_meeting_context",
+    "set_meeting_context",
+    "add_context_file",
+    "delete_context_file",
+    "list_report_templates",
+    "template_from_example",
+    "steno_skill_status",
+    "install_steno_skill",
+    "report_now",
+    "get_update_status",
+    "check_update",
+    "install_update",
+    "restart_app",
+    "upcoming",
+    "plan_meeting",
+    "start_planned",
+    "get_participants",
+    "set_participants",
+    "prepare_questions",
+    "prepare_apply",
 ];
 
 struct Args(Value);
@@ -62,10 +130,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
     let db = core.db();
     match cmd {
         "live_state" => ok(core.live_state()),
-        "start_meeting" => ok(core
-            .start_meeting_with(a.opt("title")?, a.opt("inPerson")?.unwrap_or(false))
-            .await
-            .map_err(e)?),
+        "start_meeting" => ok(core.start_meeting_with(a.opt("title")?, a.opt("inPerson")?.unwrap_or(false)).await.map_err(e)?),
         "stop_meeting" => ok(core.stop_meeting().await.map_err(e)?),
         "set_aside" => {
             core.set_aside(a.get("on")?);
@@ -79,9 +144,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
         "list_meetings" => ok(db.list_meetings(&a.opt::<MeetingFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "get_meeting" => ok(db.meeting_detail(&a.s("id")?).map_err(e)?.ok_or("réunion introuvable")?),
         "get_transcript" => ok(db.segments(&a.s("id")?, a.opt("includePrivate")?.unwrap_or(false), true).map_err(e)?),
-        "get_report_version" => {
-            ok(db.get_report_version(&a.s("id")?, a.get("version")?).map_err(e)?.ok_or("version introuvable")?)
-        }
+        "get_report_version" => ok(db.get_report_version(&a.s("id")?, a.get("version")?).map_err(e)?.ok_or("version introuvable")?),
         "rename_meeting" => ok(core.rename_meeting(&a.s("id")?, &a.s("title")?).map_err(e)?),
         "set_confidential" => ok(core.set_confidential(&a.s("id")?, a.get("on")?).map_err(e)?),
         "delete_meeting" => ok(core.delete_meeting(&a.s("id")?).map_err(e)?),
@@ -155,15 +218,12 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
         "list_audio_devices" => ok(core.audio_devices()),
         "list_models" => ok(core.list_models(&a.s("provider")?).await.map_err(e)?),
         "test_agent" => {
-            let (okk, message, ms) =
-                core.test_agent_with(&a.s("provider")?, a.opt("model")?, a.opt("effort")?).await.map_err(e)?;
+            let (okk, message, ms) = core.test_agent_with(&a.s("provider")?, a.opt("model")?, a.opt("effort")?).await.map_err(e)?;
             ok(json!({ "ok": okk, "message": message, "duration_ms": ms }))
         }
         "list_connectors" => ok(core.list_connectors().map_err(e)?),
         "refresh_connectors" => ok(core.refresh_connectors().await.map_err(e)?),
-        "update_connector" => {
-            ok(db.update_connector(a.get("id")?, a.get("useLive")?, a.get("useCorrelation")?).map_err(e)?)
-        }
+        "update_connector" => ok(db.update_connector(a.get("id")?, a.get("useLive")?, a.get("useCorrelation")?).map_err(e)?),
         "list_repos" => ok(db.list_repos().map_err(e)?),
         "add_repo" => {
             let path = a.s("path")?;
@@ -234,9 +294,12 @@ mod tests {
                 assert!(contract.contains(&format!("`{c}`")), "{c} absente de docs/contracts.md");
             }
             // Arguments vides : erreur d'argument possible, mais jamais « commande inconnue ».
-            if matches!(*c, "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
+            if matches!(
+                *c,
+                "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
                 // Écrivent dans la configuration des agents de l'utilisateur.
-                | "install_steno_skill" | "steno_skill_status") {
+                | "install_steno_skill" | "steno_skill_status"
+            ) {
                 continue;
             }
             if let Err(m) = dispatch(&core, c, json!({})).await {

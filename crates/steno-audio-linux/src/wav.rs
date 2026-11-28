@@ -26,7 +26,13 @@ impl WavWriter {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
         }
-        let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path).with_context(|| format!("création de {}", path.display()))?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("création de {}", path.display()))?;
         file.write_all(&header(sample_rate, 0))?;
         Ok(WavWriter { path: path.to_path_buf(), sample_rate, file, data_bytes: 0, header_bytes: 0, closed: false })
     }

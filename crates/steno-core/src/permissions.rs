@@ -120,12 +120,7 @@ fn session_from(xdg: Option<&str>, wayland_display: bool, display: bool) -> Opti
 
 /// Nom du serveur son dans la sortie de `LC_ALL=C pactl info`.
 pub fn parse_pactl_info(out: &str) -> Option<String> {
-    let field = |key: &str| {
-        out.lines()
-            .find_map(|l| l.trim().strip_prefix(key))
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    };
+    let field = |key: &str| out.lines().find_map(|l| l.trim().strip_prefix(key)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let name = field("Server Name:")?;
     Some(match field("Server Version:") {
         // PipeWire : « PulseAudio (on PipeWire 1.0.5) » porte déjà sa version.

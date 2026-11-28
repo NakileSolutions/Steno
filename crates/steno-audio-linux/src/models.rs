@@ -207,7 +207,8 @@ impl Recognizer {
         config.model_config.model_type = Some("nemo_transducer".into());
         config.model_config.num_threads = threads();
         config.model_config.provider = Some("cpu".into());
-        let inner = OfflineRecognizer::create(&config).ok_or_else(|| anyhow!("chargement de Parakeet impossible (fichiers dans {})", d.display()))?;
+        let inner = OfflineRecognizer::create(&config)
+            .ok_or_else(|| anyhow!("chargement de Parakeet impossible (fichiers dans {})", d.display()))?;
         Ok(Recognizer { inner, lock: Mutex::new(()) })
     }
 
@@ -250,7 +251,8 @@ impl FinalRecognizer {
         config.model_config.tokens = s(d.join("tokens.txt"));
         config.model_config.num_threads = threads();
         config.model_config.provider = Some("cpu".into());
-        let inner = OfflineRecognizer::create(&config).ok_or_else(|| anyhow!("chargement de Canary impossible (fichiers dans {})", d.display()))?;
+        let inner =
+            OfflineRecognizer::create(&config).ok_or_else(|| anyhow!("chargement de Canary impossible (fichiers dans {})", d.display()))?;
         Ok(FinalRecognizer { inner, name: format!("canary-180m-flash-{language}") })
     }
 
@@ -323,7 +325,11 @@ pub fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
     config.clustering.threshold = 0.5;
     let sd = OfflineSpeakerDiarization::create(&config).ok_or_else(|| anyhow!("chargement des modèles de diarisation impossible"))?;
     let result = sd.process(samples).ok_or_else(|| anyhow!("diarisation impossible"))?;
-    Ok(result.sort_by_start_time().into_iter().map(|s| crate::post::RawSpeakerTurn { speaker: s.speaker, start: s.start as f64, end: s.end as f64 }).collect())
+    Ok(result
+        .sort_by_start_time()
+        .into_iter()
+        .map(|s| crate::post::RawSpeakerTurn { speaker: s.speaker, start: s.start as f64, end: s.end as f64 })
+        .collect())
 }
 
 // MARK: - Partage

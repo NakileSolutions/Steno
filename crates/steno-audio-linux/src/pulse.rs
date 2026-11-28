@@ -196,7 +196,10 @@ fn client_props(p: &Proplist) -> (Option<u32>, Option<String>, Option<String>, V
     let pid = prop(p, "application.process.id").and_then(|s| s.trim().parse().ok());
     let binary = prop(p, "application.process.binary");
     let name = prop(p, "application.name");
-    let ids = ["application.id", "pipewire.access.portal.app_id", "application.flatpak.id", "application.icon_name"].iter().filter_map(|k| prop(p, k)).collect();
+    let ids = ["application.id", "pipewire.access.portal.app_id", "application.flatpak.id", "application.icon_name"]
+        .iter()
+        .filter_map(|k| prop(p, k))
+        .collect();
     (pid, binary, name, ids)
 }
 
@@ -275,7 +278,12 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool
             };
             let _ = ev.send(e);
         })));
-        let mask = InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SINK_INPUT | InterestMaskSet::SOURCE_OUTPUT | InterestMaskSet::SERVER | InterestMaskSet::CARD;
+        let mask = InterestMaskSet::SINK
+            | InterestMaskSet::SOURCE
+            | InterestMaskSet::SINK_INPUT
+            | InterestMaskSet::SOURCE_OUTPUT
+            | InterestMaskSet::SERVER
+            | InterestMaskSet::CARD;
         ctx.borrow_mut().subscribe(mask, |_| {});
     }
 
@@ -426,7 +434,12 @@ fn list_devices(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<DeviceSnapshot>
                 let mut a = acc.borrow_mut();
                 let port = s.active_port.as_ref().and_then(|p| p.name.as_deref().map(String::from));
                 let headphones = crate::devices::is_headphones(&props, port.as_deref());
-                a.snap.sinks.push(SinkLite { index: s.index, name: name.clone(), monitor_source: s.monitor_source_name.as_deref().unwrap_or("").to_string(), headphones });
+                a.snap.sinks.push(SinkLite {
+                    index: s.index,
+                    name: name.clone(),
+                    monitor_source: s.monitor_source_name.as_deref().unwrap_or("").to_string(),
+                    headphones,
+                });
                 a.snap.outputs.push(AudioDeviceInfo {
                     id: name.clone(),
                     name: s.description.as_deref().unwrap_or(&name).to_string(),
@@ -480,7 +493,16 @@ fn list_clients(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<Vec<AudioClient
         intro.get_sink_input_info_list(move |r| match r {
             ListResult::Item(i) => {
                 let (pid, binary, app_name, app_ids) = client_props(&i.proplist);
-                acc.borrow_mut().clients.push(AudioClient { kind: ClientKind::Playback, index: i.index, pid, binary, app_name, app_ids, sink: Some(i.sink), corked: i.corked });
+                acc.borrow_mut().clients.push(AudioClient {
+                    kind: ClientKind::Playback,
+                    index: i.index,
+                    pid,
+                    binary,
+                    app_name,
+                    app_ids,
+                    sink: Some(i.sink),
+                    corked: i.corked,
+                });
             }
             ListResult::End => finish(),
             ListResult::Error => {
@@ -494,7 +516,10 @@ fn list_clients(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<Vec<AudioClient
         intro.get_source_output_info_list(move |r| match r {
             ListResult::Item(o) => {
                 let (pid, binary, app_name, app_ids) = client_props(&o.proplist);
-                acc.borrow_mut().records.push((AudioClient { kind: ClientKind::Record, index: o.index, pid, binary, app_name, app_ids, sink: None, corked: o.corked }, o.source));
+                acc.borrow_mut().records.push((
+                    AudioClient { kind: ClientKind::Record, index: o.index, pid, binary, app_name, app_ids, sink: None, corked: o.corked },
+                    o.source,
+                ));
             }
             ListResult::End => finish(),
             ListResult::Error => {
@@ -524,7 +549,13 @@ fn spec(rate: u32) -> Spec {
     Spec { format: Format::F32le, rate, channels: 1 }
 }
 
-fn open_record(ctx: &Rc<RefCell<Context>>, id: u64, source: &RecordSource, mut data: DataSink, ended: Rc<RefCell<Vec<u64>>>) -> Result<(Rc<RefCell<Stream>>, String)> {
+fn open_record(
+    ctx: &Rc<RefCell<Context>>,
+    id: u64,
+    source: &RecordSource,
+    mut data: DataSink,
+    ended: Rc<RefCell<Vec<u64>>>,
+) -> Result<(Rc<RefCell<Stream>>, String)> {
     let name = match source {
         RecordSource::Source(_) => "Sténo — micro",
         RecordSource::SinkInput { .. } => "Sténo — son de l'appel",
@@ -536,7 +567,8 @@ fn open_record(ctx: &Rc<RefCell<Context>>, id: u64, source: &RecordSource, mut d
     if !matches!(source, RecordSource::Source(_)) {
         let _ = pl.set_str("stream.monitor", "true");
     }
-    let stream = Stream::new_with_proplist(&mut ctx.borrow_mut(), name, &spec(RATE), None, &mut pl).ok_or_else(|| anyhow!("création du flux"))?;
+    let stream =
+        Stream::new_with_proplist(&mut ctx.borrow_mut(), name, &spec(RATE), None, &mut pl).ok_or_else(|| anyhow!("création du flux"))?;
     let stream = Rc::new(RefCell::new(stream));
     let device: Option<String> = match source {
         RecordSource::Source(d) => d.clone(),
@@ -591,7 +623,8 @@ fn open_record(ctx: &Rc<RefCell<Context>>, id: u64, source: &RecordSource, mut d
 fn play(ctx: &Rc<RefCell<Context>>, device: Option<&str>, samples: Vec<f32>, rate: u32) -> Result<Rc<RefCell<Stream>>> {
     let mut pl = Proplist::new().ok_or_else(|| anyhow!("proplist"))?;
     let _ = pl.set_str("media.role", "event");
-    let stream = Stream::new_with_proplist(&mut ctx.borrow_mut(), "Sténo — signal", &spec(rate), None, &mut pl).ok_or_else(|| anyhow!("création du flux"))?;
+    let stream = Stream::new_with_proplist(&mut ctx.borrow_mut(), "Sténo — signal", &spec(rate), None, &mut pl)
+        .ok_or_else(|| anyhow!("création du flux"))?;
     let stream = Rc::new(RefCell::new(stream));
     let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     let pending = Rc::new(RefCell::new(Some(bytes)));

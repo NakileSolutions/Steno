@@ -7,10 +7,10 @@
 //! Sous Linux, le clic sur l'icône n'est pas remonté à l'app (seul le menu s'ouvre) : tout ce
 //! que propose le panneau rapide (`#/tray`) doit donc aussi être dans le menu.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use steno_core::events::LiveState;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Wry};
 
 /// Éléments du menu dont le libellé ou l'état change.
@@ -127,7 +127,13 @@ pub fn refresh_answers(app: &AppHandle) {
         }
     }
     if recent.is_empty() {
-        if let Ok(empty) = MenuItem::with_id(app, "answers-empty", l(core_lang(app), "Aucune réponse pour l'instant", "No answers yet"), false, None::<&str>) {
+        if let Ok(empty) = MenuItem::with_id(
+            app,
+            "answers-empty",
+            l(core_lang(app), "Aucune réponse pour l'instant", "No answers yet"),
+            false,
+            None::<&str>,
+        ) {
             let _ = items.answers.append(&empty);
         }
         return;
@@ -163,10 +169,9 @@ pub fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, String)
             ),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
-        (None, true) => (
-            format!("{} : {}", call_label(st, lang), st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"))),
-            start,
-        ),
+        (None, true) => {
+            (format!("{} : {}", call_label(st, lang), st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"))), start)
+        }
         (None, false) => (l(lang, "En attente — aucune écoute", "Idle — not listening"), start),
     }
 }
@@ -198,7 +203,11 @@ fn call_label(st: &LiveState, lang: &str) -> String {
         (Some("teams"), _) => l(lang, "Appel Teams détecté", "Teams call detected"),
         (_, Some(name)) => {
             let name = name.split(" (").next().unwrap_or(name);
-            if en { format!("{name} call detected") } else { format!("Appel {name} détecté") }
+            if en {
+                format!("{name} call detected")
+            } else {
+                format!("Appel {name} détecté")
+            }
         }
         _ => l(lang, "Appel détecté", "Call detected"),
     }
@@ -389,14 +398,10 @@ pub fn show_panel(app: &AppHandle) {
     let scale = w.scale_factor().unwrap_or(1.0);
     let size = w.outer_size().unwrap_or(tauri::PhysicalSize::new((360.0 * scale) as u32, (540.0 * scale) as u32));
     // Monitor under the pointer (the menu bar that was clicked), else the window's monitor.
-    let monitor = w
-        .cursor_position()
-        .ok()
-        .and_then(|p| w.monitor_from_point(p.x, p.y).ok().flatten())
-        .or_else(|| w.current_monitor().ok().flatten());
-    let (origin_x, origin_y, monitor_w) = monitor
-        .map(|m| (m.position().x as f64, m.position().y as f64, m.size().width as f64))
-        .unwrap_or((0.0, 0.0, 1440.0 * scale));
+    let monitor =
+        w.cursor_position().ok().and_then(|p| w.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| w.current_monitor().ok().flatten());
+    let (origin_x, origin_y, monitor_w) =
+        monitor.map(|m| (m.position().x as f64, m.position().y as f64, m.size().width as f64)).unwrap_or((0.0, 0.0, 1440.0 * scale));
     let (x, y) = panel_position(origin_x, origin_y, monitor_w, size.width as f64, scale);
     let _ = w.set_position(PhysicalPosition::new(x, y));
     let _ = w.show();
@@ -444,9 +449,11 @@ mod tests {
     fn libelles_du_menu() {
         let mut st = LiveState::default();
         assert_eq!(labels(&st, "Ctrl+Alt+S"), ("En attente — aucune écoute".into(), "Démarrer l'écoute  (Ctrl+Alt+S)".into()));
-        st.call = CallState { active: true, app: Some("teams".into()), app_name: Some("Microsoft Teams".into()), title: Some("Daily".into()) };
+        st.call =
+            CallState { active: true, app: Some("teams".into()), app_name: Some("Microsoft Teams".into()), title: Some("Daily".into()) };
         assert_eq!(labels(&st, "").0, "Appel Teams détecté : Daily");
-        st.call = CallState { active: true, app: Some("slack".into()), app_name: Some("Slack".into()), title: Some("Huddle #flotte".into()) };
+        st.call =
+            CallState { active: true, app: Some("slack".into()), app_name: Some("Slack".into()), title: Some("Huddle #flotte".into()) };
         assert_eq!(labels(&st, "").0, "Appel Slack détecté : Huddle #flotte");
         st.call.app = Some("browser".into());
         assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : Huddle #flotte");

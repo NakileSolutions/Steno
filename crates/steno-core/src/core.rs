@@ -98,8 +98,7 @@ impl Inner {
             return Ok(a.clone());
         }
         let s = self.settings();
-        agents::adapter_for(&s.agent.provider, &s.agent.custom_command)
-            .with_context(|| format!("agent inconnu : {}", s.agent.provider))
+        agents::adapter_for(&s.agent.provider, &s.agent.custom_command).with_context(|| format!("agent inconnu : {}", s.agent.provider))
     }
 
     /// Agent choisi pour un usage (Réglages → Agent IA → Modèles et réflexion).
@@ -134,21 +133,11 @@ impl Inner {
             .filter(|c| if live { c.use_live } else { c.use_correlation })
             .map(|c| c.name)
             .collect();
-        Ok(Sources {
-            repos,
-            projects,
-            connectors,
-            budget: if live { s.agent.live_tool_budget } else { s.correlation.budget },
-        })
+        Ok(Sources { repos, projects, connectors, budget: if live { s.agent.live_tool_budget } else { s.correlation.budget } })
     }
 
     fn meeting_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.meeting_locks
-            .lock()
-            .unwrap()
-            .entry(key.to_string())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
+        self.meeting_locks.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
     }
 
     /// Lance l'agent choisi. `SessionMode::New("")` = « session de la réunion » (reprise si
@@ -164,8 +153,7 @@ impl Inner {
         budget: u32,
         repos: Option<Vec<PathBuf>>,
     ) -> Result<RunResult> {
-        self.run_agent_with(meeting, tier, tools, session, prompt, budget, repos, CancellationToken::new())
-            .await
+        self.run_agent_with(meeting, tier, tools, session, prompt, budget, repos, CancellationToken::new()).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -303,15 +291,31 @@ fn is_publish_request(query: &str) -> bool {
         return false;
     }
     const VERBS: &[&str] = &[
-        "poste", "postes", "publie", "envoie", "envoies", "partage", "cree", "crees", "ouvre", "commente", "ferme",
-        "transitionne", "merge", "fusionne", "deploie", "assigne", "supprime", "reponds", "transfere", "notifie",
+        "poste",
+        "postes",
+        "publie",
+        "envoie",
+        "envoies",
+        "partage",
+        "cree",
+        "crees",
+        "ouvre",
+        "commente",
+        "ferme",
+        "transitionne",
+        "merge",
+        "fusionne",
+        "deploie",
+        "assigne",
+        "supprime",
+        "reponds",
+        "transfere",
+        "notifie",
     ];
     // English imperatives. Words that are also common French words ("comment", "transition",
     // "message") or common read queries ("open issues") are left out on purpose.
-    const VERBS_EN: &[&str] = &[
-        "post", "publish", "send", "share", "create", "close", "deploy", "assign", "delete", "reply", "respond",
-        "forward", "notify",
-    ];
+    const VERBS_EN: &[&str] =
+        &["post", "publish", "send", "share", "create", "close", "deploy", "assign", "delete", "reply", "respond", "forward", "notify"];
     // Polite English openings before the verb: "can you please post this on Slack".
     const LEAD_EN: &[&[&str]] =
         &[&["please"], &["pls"], &["kindly"], &["can", "you"], &["could", "you"], &["would", "you"], &["will", "you"]];
@@ -331,9 +335,7 @@ fn is_publish_request(query: &str) -> bool {
         || is_verb(1)
         || (start > 0 && is_verb(start))
         || ["sur slack", "dans slack", "sur teams", "par mail", "par e-mail", "par email"].iter().any(|p| n.contains(p))
-        || ["by email", "by e-mail", "by mail", "via email", "via e-mail", "via slack", "via teams"]
-            .iter()
-            .any(|p| n.contains(p))
+        || ["by email", "by e-mail", "by mail", "via email", "via e-mail", "via slack", "via teams"].iter().any(|p| n.contains(p))
 }
 
 /// Cœur de Sténo (clonable).
@@ -921,9 +923,7 @@ impl Core {
         let adapter = self.inner.adapter()?;
         let servers = adapter.list_mcp().await?;
         let list: Vec<(String, String)> = servers.into_iter().map(|s| (s.name, s.status)).collect();
-        self.inner
-            .db
-            .sync_connectors(adapter.id(), &list, adapter.capabilities().tool_deny_list)?;
+        self.inner.db.sync_connectors(adapter.id(), &list, adapter.capabilities().tool_deny_list)?;
         self.inner.db.list_connectors(Some(adapter.id()))
     }
 

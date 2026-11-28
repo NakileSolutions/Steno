@@ -115,11 +115,7 @@ pub async fn run_streaming(
         kill_group(pid);
         let _ = child.kill().await;
     }
-    out.stderr_tail = tokio::time::timeout(Duration::from_secs(2), err_task)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
+    out.stderr_tail = tokio::time::timeout(Duration::from_secs(2), err_task).await.ok().and_then(|r| r.ok()).unwrap_or_default();
     Ok(out)
 }
 
@@ -132,11 +128,10 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg("cat; echo fin");
         let mut seen = vec![];
-        let o = run_streaming(cmd, Some("bonjour\n".into()), Duration::from_secs(5), CancellationToken::new(), |l| {
-            seen.push(l.to_string())
-        })
-        .await
-        .unwrap();
+        let o =
+            run_streaming(cmd, Some("bonjour\n".into()), Duration::from_secs(5), CancellationToken::new(), |l| seen.push(l.to_string()))
+                .await
+                .unwrap();
         assert!(o.success());
         assert_eq!(seen, vec!["bonjour", "fin"]);
 

@@ -1,13 +1,13 @@
 //! Commandes Tauri : l'API de docs/contracts.md §5, branchée sur `steno-core`.
 
 use crate::AppState;
+use serde::Serialize;
 use steno_core::doctor::DoctorItem;
 use steno_core::events::LiveState;
 use steno_core::model::*;
 use steno_core::settings::Settings;
 use steno_core::wake::check::WakeCheck;
 use steno_core::wake::variants::VariantCheck;
-use serde::Serialize;
 use tauri::{AppHandle, State};
 
 type R<T> = Result<T, String>;
@@ -160,17 +160,9 @@ pub fn set_meeting_context(
 
 /// Extraction du texte (PDF, classeurs) hors du fil principal.
 #[tauri::command]
-pub async fn add_context_file(
-    st: State<'_, AppState>,
-    id: String,
-    name: String,
-    data: String,
-) -> R<steno_core::context::ContextFile> {
+pub async fn add_context_file(st: State<'_, AppState>, id: String, name: String, data: String) -> R<steno_core::context::ContextFile> {
     let core = st.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.add_context_file(&id, &name, &data))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(er)
+    tauri::async_runtime::spawn_blocking(move || core.add_context_file(&id, &name, &data)).await.map_err(|e| e.to_string())?.map_err(er)
 }
 
 #[tauri::command]
@@ -297,11 +289,9 @@ pub async fn save_export(app: AppHandle, st: State<'_, AppState>, id: String, fo
     if let Some(dl) = dirs::download_dir().filter(|d| d.is_dir()) {
         dialog = dialog.set_directory(dl);
     }
-    dialog
-        .add_filter(ext.to_uppercase(), &[ext])
-        .save_file(move |f| {
-            let _ = tx.send(f);
-        });
+    dialog.add_filter(ext.to_uppercase(), &[ext]).save_file(move |f| {
+        let _ = tx.send(f);
+    });
     let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     st.core.write_export(&id, &format, &path).map_err(er)?;
     Ok(Some(path.display().to_string()))
@@ -394,12 +384,7 @@ pub async fn list_models(st: State<'_, AppState>, provider: String) -> R<Vec<ste
 }
 
 #[tauri::command]
-pub async fn test_agent(
-    st: State<'_, AppState>,
-    provider: String,
-    model: Option<String>,
-    effort: Option<String>,
-) -> R<TestAgentResult> {
+pub async fn test_agent(st: State<'_, AppState>, provider: String, model: Option<String>, effort: Option<String>) -> R<TestAgentResult> {
     let (ok, message, duration_ms) = st.core.test_agent_with(&provider, model, effort).await.map_err(er)?;
     Ok(TestAgentResult { ok, message, duration_ms })
 }
@@ -431,10 +416,8 @@ pub fn add_repo(st: State<'_, AppState>, path: String, label: Option<String>) ->
         return Err(e(format!("dossier introuvable : {path}")));
     }
     let abs = p.canonicalize().map_err(e)?;
-    let label = label
-        .filter(|l| !l.trim().is_empty())
-        .or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string()))
-        .unwrap_or_default();
+    let label =
+        label.filter(|l| !l.trim().is_empty()).or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
     st.core.db().add_repo(&abs.display().to_string(), &label).map_err(er)
 }
 

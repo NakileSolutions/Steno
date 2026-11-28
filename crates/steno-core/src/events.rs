@@ -54,15 +54,27 @@ pub enum CoreEvent {
     Live(LiveState),
     Segment(Segment),
     /// Phrase retirée de la transcription (jamais dite).
-    SegmentDeleted { meeting_id: String, id: i64 },
+    SegmentDeleted {
+        meeting_id: String,
+        id: i64,
+    },
     Request(Request),
-    Report { meeting_id: String, version: i64 },
+    Report {
+        meeting_id: String,
+        version: i64,
+    },
     MeetingsChanged,
     /// Notification système à afficher (titre, corps, route à ouvrir au clic).
-    Notify { title: String, body: String, route: Option<String> },
+    Notify {
+        title: String,
+        body: String,
+        route: Option<String>,
+    },
     /// Une commande vocale vient d'être détectée. `played` : le sidecar a déjà joué le signal
     /// (sinon l'app peut le jouer elle-même).
-    CommandDetected { played: bool },
+    CommandDetected {
+        played: bool,
+    },
     /// État des mises à jour (nouvelle version, installation en cours ou terminée).
     Update(crate::updates::UpdateStatus),
     /// Settings saved: the other windows (menu bar panel) and the native menu follow the

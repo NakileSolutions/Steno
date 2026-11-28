@@ -43,19 +43,10 @@ pub struct SkillStatus {
 pub fn skill_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
     let mut out = vec![];
     if home.join(".claude").is_dir() {
-        out.push((
-            "Claude Code",
-            home.join(".claude").join("skills").join(NAME),
-        ));
+        out.push(("Claude Code", home.join(".claude").join("skills").join(NAME)));
     }
-    if [".agents", ".codex", ".gemini", ".config/opencode"]
-        .iter()
-        .any(|d| home.join(d).is_dir())
-    {
-        out.push((
-            "Codex, Gemini CLI, OpenCode…",
-            home.join(".agents").join("skills").join(NAME),
-        ));
+    if [".agents", ".codex", ".gemini", ".config/opencode"].iter().any(|d| home.join(d).is_dir()) {
+        out.push(("Codex, Gemini CLI, OpenCode…", home.join(".agents").join("skills").join(NAME)));
     }
     out
 }
@@ -84,41 +75,14 @@ fn mcp_clis(cli: &Path) -> Vec<(&'static str, &'static str, Vec<String>)> {
         (
             "Claude Code",
             "claude",
-            vec![
-                "mcp".into(),
-                "add".into(),
-                "--scope".into(),
-                "user".into(),
-                NAME.into(),
-                "--".into(),
-                exe.clone(),
-                "mcp".into(),
-            ],
+            vec!["mcp".into(), "add".into(), "--scope".into(), "user".into(), NAME.into(), "--".into(), exe.clone(), "mcp".into()],
         ),
-        (
-            "Codex",
-            "codex",
-            vec![
-                "mcp".into(),
-                "add".into(),
-                NAME.into(),
-                "--".into(),
-                exe,
-                "mcp".into(),
-            ],
-        ),
+        ("Codex", "codex", vec!["mcp".into(), "add".into(), NAME.into(), "--".into(), exe, "mcp".into()]),
     ]
 }
 
 async fn run_ok(bin: &Path, args: &[&str]) -> bool {
-    let out = tokio::time::timeout(
-        Duration::from_secs(30),
-        tokio::process::Command::new(bin)
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await;
+    let out = tokio::time::timeout(Duration::from_secs(30), tokio::process::Command::new(bin).args(args).kill_on_drop(true).output()).await;
     matches!(out, Ok(Ok(o)) if o.status.success())
 }
 
@@ -128,26 +92,15 @@ pub async fn status() -> SkillStatus {
     let cli = steno_cli(&home);
     let targets = skill_dirs(&home)
         .into_iter()
-        .map(|(agents, dir)| SkillTarget {
-            agents: agents.into(),
-            state: target_state(&dir).into(),
-            path: dir.display().to_string(),
-        })
+        .map(|(agents, dir)| SkillTarget { agents: agents.into(), state: target_state(&dir).into(), path: dir.display().to_string() })
         .collect();
     let mut mcp = vec![];
     for (agent, bin, _) in mcp_clis(cli.as_deref().unwrap_or(Path::new("steno"))) {
         if let Ok(path) = which::which(bin) {
-            mcp.push(McpTarget {
-                agent: agent.into(),
-                registered: run_ok(&path, &["mcp", "get", NAME]).await,
-            });
+            mcp.push(McpTarget { agent: agent.into(), registered: run_ok(&path, &["mcp", "get", NAME]).await });
         }
     }
-    SkillStatus {
-        targets,
-        mcp,
-        cli: cli.map(|c| c.display().to_string()),
-    }
+    SkillStatus { targets, mcp, cli: cli.map(|c| c.display().to_string()) }
 }
 
 /// Copie le skill dans les dossiers des agents présents et déclare le serveur MCP là où il
@@ -158,10 +111,7 @@ pub async fn install() -> Result<SkillStatus> {
         bail!("CLI « steno » introuvable : installez Sténo avec « make install »");
     };
     let dirs = skill_dirs(&home);
-    let clis: Vec<_> = mcp_clis(&cli)
-        .into_iter()
-        .filter_map(|(a, b, args)| which::which(b).ok().map(|p| (a, p, args)))
-        .collect();
+    let clis: Vec<_> = mcp_clis(&cli).into_iter().filter_map(|(a, b, args)| which::which(b).ok().map(|p| (a, p, args))).collect();
     if dirs.is_empty() && clis.is_empty() {
         bail!("aucun agent compatible trouvé (Claude Code, Codex…)");
     }
@@ -187,25 +137,13 @@ mod tests {
 
     #[test]
     fn skill_valide() {
-        let fm = SKILL_MD
-            .strip_prefix("---\n")
-            .and_then(|s| s.split_once("\n---\n"))
-            .map(|(f, _)| f)
-            .unwrap();
+        let fm = SKILL_MD.strip_prefix("---\n").and_then(|s| s.split_once("\n---\n")).map(|(f, _)| f).unwrap();
         assert!(fm.lines().any(|l| l == "name: steno"));
-        assert!(fm
-            .lines()
-            .any(|l| l.starts_with("description: ") && l.len() < 1100));
+        assert!(fm.lines().any(|l| l.starts_with("description: ") && l.len() < 1100));
         // Chaque outil cité existe dans le serveur MCP.
-        for tool in [
-            "search_meetings",
-            "get_meeting",
-            "get_report",
-            "get_transcript",
-            "list_decisions",
-            "list_actions",
-            "list_report_templates",
-        ] {
+        for tool in
+            ["search_meetings", "get_meeting", "get_report", "get_transcript", "list_decisions", "list_actions", "list_report_templates"]
+        {
             assert!(SKILL_MD.contains(tool), "{tool}");
         }
     }
@@ -218,10 +156,7 @@ mod tests {
         std::fs::create_dir_all(d.path().join(".codex")).unwrap();
         let dirs = skill_dirs(d.path());
         assert_eq!(dirs.len(), 2);
-        assert!(
-            dirs[0].1.ends_with(".claude/skills/steno")
-                && dirs[1].1.ends_with(".agents/skills/steno")
-        );
+        assert!(dirs[0].1.ends_with(".claude/skills/steno") && dirs[1].1.ends_with(".agents/skills/steno"));
         let dir = &dirs[0].1;
         assert_eq!(target_state(dir), "missing");
         std::fs::create_dir_all(dir).unwrap();

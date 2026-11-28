@@ -18,15 +18,15 @@ fn emit(v: &Value) {
 /// Périphériques simulés (micro intégré, AirPods, interface USB).
 fn fake_devices() -> Value {
     json!({"type": "devices",
-        "inputs": [
-            {"id": "BuiltInMicrophoneDevice", "name": "Micro du MacBook Pro", "default": true, "transport": "builtin"},
-            {"id": "AirPodsPro-UID:input", "name": "AirPods Pro", "default": false, "transport": "bluetooth"},
-            {"id": "ScarlettSolo-UID", "name": "Scarlett Solo USB", "default": false, "transport": "usb"}
-        ],
-        "outputs": [
-            {"id": "AirPodsPro-UID:output", "name": "AirPods Pro", "default": true, "transport": "bluetooth"},
-            {"id": "BuiltInSpeakerDevice", "name": "Haut-parleurs du MacBook Pro", "default": false, "transport": "builtin"}
-        ]})
+    "inputs": [
+        {"id": "BuiltInMicrophoneDevice", "name": "Micro du MacBook Pro", "default": true, "transport": "builtin"},
+        {"id": "AirPodsPro-UID:input", "name": "AirPods Pro", "default": false, "transport": "bluetooth"},
+        {"id": "ScarlettSolo-UID", "name": "Scarlett Solo USB", "default": false, "transport": "usb"}
+    ],
+    "outputs": [
+        {"id": "AirPodsPro-UID:output", "name": "AirPods Pro", "default": true, "transport": "bluetooth"},
+        {"id": "BuiltInSpeakerDevice", "name": "Haut-parleurs du MacBook Pro", "default": false, "transport": "builtin"}
+    ]})
 }
 
 fn is_type(v: &Value, kind: &str) -> bool {
@@ -65,12 +65,8 @@ pub fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
     // `calendar` lines are the simulated calendar: they answer `calendar_events` and are not
     // replayed as events. With none, there is no calendar source (`calendar: unknown`).
     let (calendar_lines, events): (Vec<Value>, Vec<Value>) = lines.into_iter().partition(|v| is_type(v, "calendar"));
-    let calendar: Vec<Value> = calendar_lines
-        .iter()
-        .filter_map(|c| c.get("events").and_then(|e| e.as_array()))
-        .flatten()
-        .cloned()
-        .collect();
+    let calendar: Vec<Value> =
+        calendar_lines.iter().filter_map(|c| c.get("events").and_then(|e| e.as_array())).flatten().cloned().collect();
     let permissions = json!({"type": "permissions", "microphone": "granted", "system_audio": "granted", "accessibility": "granted",
                              "calendar": if calendar_lines.is_empty() { "unknown" } else { "granted" }});
 
@@ -124,11 +120,9 @@ pub fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
                                       "message": "diarisation indisponible en simulation", "recoverable": true})),
             // Rejeu : pas d'audio, la transcription du fichier est gardée telle quelle.
             "retranscribe" => emit(&json!({"type": "retranscription", "meeting_id": c["meeting_id"], "items": []})),
-            "calendar_events" => emit(&calendar_reply(
-                &calendar,
-                c.get("from").and_then(|x| x.as_str()),
-                c.get("to").and_then(|x| x.as_str()),
-            )),
+            "calendar_events" => {
+                emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())))
+            }
             "permissions" | "request_permission" => emit(&permissions),
             "shutdown" => return false,
             _ => emit(&json!({"type": "error", "code": "bad_command", "message": c.to_string(), "recoverable": true})),

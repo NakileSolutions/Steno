@@ -69,7 +69,13 @@ pub fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
     }
     let snap = calls::build_snapshot(&clients, &procs, apps, std::process::id());
     for a in &snap.apps {
-        println!("{} : {} flux de lecture, micro {}, {} processus", a.app.name, a.streams.len(), if a.input_active { "utilisé (appel)" } else { "inutilisé" }, a.pids.len());
+        println!(
+            "{} : {} flux de lecture, micro {}, {} processus",
+            a.app.name,
+            a.streams.len(),
+            if a.input_active { "utilisé (appel)" } else { "inutilisé" },
+            a.pids.len()
+        );
     }
     0
 }
@@ -111,7 +117,13 @@ pub fn transcribe_file(path: &Path) -> i32 {
         println!("[{:>7.2} – {:>7.2}] ({:.2} s) {}", u.t0(), u.t1(), el, text);
     }
     let dur = samples.len() as f64 / 16_000.0;
-    println!("{} phrases, {:.1} s d'audio transcrits en {:.1} s (facteur temps réel {:.2})", utterances.len(), dur, total, total / dur.max(0.001));
+    println!(
+        "{} phrases, {:.1} s d'audio transcrits en {:.1} s (facteur temps réel {:.2})",
+        utterances.len(),
+        dur,
+        total,
+        total / dur.max(0.001)
+    );
     0
 }
 
@@ -133,12 +145,17 @@ pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
         Err(e) => eprintln!("micro : {e:#}"),
     }
     if streams.is_empty() {
-        println!("aucun flux audio de {} : seul le micro est enregistré", apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "));
+        println!(
+            "aucun flux audio de {} : seul le micro est enregistré",
+            apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")
+        );
     }
     for (index, sink) in streams {
         let Some(monitor) = devices.sinks.iter().find(|s| s.index == sink).map(|s| s.monitor_source.clone()) else { continue };
         let t = them.clone();
-        match pulse.open(RecordSource::SinkInput { index, monitor_source: monitor }, Box::new(move |s| t.lock().unwrap().extend_from_slice(&s))) {
+        match pulse
+            .open(RecordSource::SinkInput { index, monitor_source: monitor }, Box::new(move |s| t.lock().unwrap().extend_from_slice(&s)))
+        {
             Ok((id, _)) => {
                 println!("flux d'app {index} capté");
                 opened.push(id);

@@ -110,7 +110,11 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
             let _ = inner.db.finish_job(id, status, Some(&msg));
             if kind == "correlate" || kind == "report" {
                 inner.emit(CoreEvent::Notify {
-                    title: if kind == "report" { inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed") } else { inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed") },
+                    title: if kind == "report" {
+                        inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed")
+                    } else {
+                        inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed")
+                    },
                     body: crate::text::truncate(&crate::i18n_messages::localize(inner.lang(), &msg), 200),
                     route: job.meeting_id.as_ref().map(|m| format!("/meetings/{m}")),
                 });
@@ -188,16 +192,11 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
             let mut reports = vec![];
             for id in ids.iter().take(3) {
                 if let (Some(r), Some(m)) = (inner.db.get_report(id)?, inner.db.get_meeting(id)?) {
-                    reports.push((
-                        format!("{} — {}", m.title.unwrap_or_default(), m.started_at.get(..10).unwrap_or("")),
-                        r.markdown,
-                    ));
+                    reports.push((format!("{} — {}", m.title.unwrap_or_default(), m.started_at.get(..10).unwrap_or("")), r.markdown));
                 }
             }
             let prompt = crate::prompts::history(&req.query, &hits, &reports) + crate::i18n::answer_language(inner.lang());
-            inner
-                .run_agent_with(None, Tier::Search, ToolAccess::None, SessionMode::None, prompt, 0, None, cancel.clone())
-                .await
+            inner.run_agent_with(None, Tier::Search, ToolAccess::None, SessionMode::None, prompt, 0, None, cancel.clone()).await
         }
         _ => {
             let sources = inner.sources(true)?;

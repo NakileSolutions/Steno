@@ -2,13 +2,13 @@
 //! remplacé par le fichier d'exemple et l'agent par `fixtures/fake-bin/claude`, qui appelle
 //! réellement le crochet de politique (`steno policy-hook`).
 
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use steno_core::core::CoreOptions;
 use steno_core::live::SidecarSpec;
 use steno_core::model::Request;
 use steno_core::{Core, Db};
-use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -46,11 +46,8 @@ fn env() -> &'static PathBuf {
 fn core(name: &str, sidecar: Option<SidecarSpec>) -> Core {
     let home = env();
     let db = Db::open(&home.join(format!("{name}.db"))).unwrap();
-    let c = Core::new(
-        db,
-        CoreOptions { hook_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_steno"))), sidecar, agent_override: None },
-    )
-    .unwrap();
+    let c =
+        Core::new(db, CoreOptions { hook_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_steno"))), sidecar, agent_override: None }).unwrap();
     // Compte rendu sans délai de contexte (testé à part dans `delai_de_contexte_avant_la_redaction`).
     let mut s = c.settings();
     s.report.context_delay_s = 0;
@@ -193,10 +190,7 @@ fn mot_d_appel_detection_et_pieges() {
         ("Sténo, cherches les tickets ouverts sur le module tarification", "search"),
         ("Sténo, note : relancer le support Brindille", "note"),
     ];
-    let ok = cmds
-        .iter()
-        .filter(|(t, i)| det.detect(t).map(|d| d.intent.as_str() == *i).unwrap_or(false))
-        .count();
+    let ok = cmds.iter().filter(|(t, i)| det.detect(t).map(|d| d.intent.as_str() == *i).unwrap_or(false)).count();
     assert!(ok >= 18, "seulement {ok}/20 commandes détectées");
 
     // Trap text, words that sound like « Sténo »: 0 triggers.
@@ -303,10 +297,7 @@ async fn exclusions_et_confidentialite() {
     let m2 = c.start_meeting(Some("Daily".into())).await.unwrap();
     c.add_note(&m2.id, "Erreurs sur ms-booking").unwrap();
     c.stop_meeting().await.unwrap();
-    wait_until("corrélation auto", 60, || {
-        c.db().get_report(&m2.id).unwrap().map(|r| r.correlated).unwrap_or(false)
-    })
-    .await;
+    wait_until("corrélation auto", 60, || c.db().get_report(&m2.id).unwrap().map(|r| r.correlated).unwrap_or(false)).await;
 
     // Réunion confidentielle : aucun appel IA.
     c.set_live_confidential(true).unwrap();
@@ -341,10 +332,13 @@ async fn appel_teams_propose_sans_demarrer_et_arret_a_la_voix() {
         r#"{"type":"segment","ts":"2026-11-26T10:00:18+01:00","t0":16.0,"t1":18.0,"channel":"them","text":"Après l'arrêt : ne doit pas être enregistré.","private":false}"#,
     ];
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let c = core("arret-voix", Some(SidecarSpec {
-        program: env!("CARGO_BIN_EXE_steno").into(),
-        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), "4".into()],
-    }));
+    let c = core(
+        "arret-voix",
+        Some(SidecarSpec {
+            program: env!("CARGO_BIN_EXE_steno").into(),
+            args: vec!["replay".into(), file.display().to_string(), "--speed".into(), "4".into()],
+        }),
+    );
     let mut rx = c.subscribe();
     wait_until("appel Teams annoncé", 20, || c.live_state().call.active).await;
     // Une notification propose de démarrer ; aucune réunion n'est créée.
@@ -382,10 +376,13 @@ async fn stop_heard_from_the_loudspeakers_does_not_stop_listening() {
         r#"{"type":"segment","ts":"2026-11-26T10:00:18+01:00","t0":16.0,"t1":18.0,"channel":"them","text":"On continue, la réunion n'est pas finie.","private":false}"#,
     ];
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let c = core("echo-stop", Some(SidecarSpec {
-        program: env!("CARGO_BIN_EXE_steno").into(),
-        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), "4".into()],
-    }));
+    let c = core(
+        "echo-stop",
+        Some(SidecarSpec {
+            program: env!("CARGO_BIN_EXE_steno").into(),
+            args: vec!["replay".into(), file.display().to_string(), "--speed".into(), "4".into()],
+        }),
+    );
     wait_until("appel Teams annoncé", 20, || c.live_state().call.active).await;
     let m = c.start_meeting(None).await.unwrap();
     wait_until("dernière phrase enregistrée", 20, || {

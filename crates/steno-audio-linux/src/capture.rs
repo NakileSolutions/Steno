@@ -175,7 +175,14 @@ fn report(errors: &RateLimiter, code: ErrorCode, message: String, recoverable: b
 }
 
 impl Session {
-    pub fn start(cfg: SessionConfig, pulse: Pulse, models: SpeechModels, muted: bool, devices: &DeviceSnapshot, targets: TapTargets) -> Session {
+    pub fn start(
+        cfg: SessionConfig,
+        pulse: Pulse,
+        models: SpeechModels,
+        muted: bool,
+        devices: &DeviceSnapshot,
+        targets: TapTargets,
+    ) -> Session {
         let start_instant = Instant::now();
         let start_wall = chrono::Local::now();
         let meter = Arc::new(LevelMeter::default());
@@ -229,10 +236,20 @@ impl Session {
         let them = make(Channel::Them, them_wav);
         let aec = if !cfg.room && crate::aec::wanted(devices.default_output_is_headphones()) { EchoCanceller3::new() } else { None };
         if !cfg.room {
-            log::info(if aec.is_some() { "annulation d'écho active (WebRTC AEC3, sortie sur haut-parleurs)" } else { "annulation d'écho inactive (casque ou désactivée)" });
+            log::info(if aec.is_some() {
+                "annulation d'écho active (WebRTC AEC3, sortie sur haut-parleurs)"
+            } else {
+                "annulation d'écho inactive (casque ou désactivée)"
+            });
         }
         // Le même verrou sert aux rappels du serveur son et aux segments (aparté).
-        let shared = Arc::new(Shared { flags: flags.clone(), aec: Mutex::new(aec), mixer: Mutex::new(Mixer::default()), me_feed: Mutex::new(Some(me.sender())), them_feed: Mutex::new(Some(them.sender())) });
+        let shared = Arc::new(Shared {
+            flags: flags.clone(),
+            aec: Mutex::new(aec),
+            mixer: Mutex::new(Mixer::default()),
+            me_feed: Mutex::new(Some(me.sender())),
+            them_feed: Mutex::new(Some(them.sender())),
+        });
 
         // Niveaux toutes les 250 ms.
         let levels_stop = Arc::new(AtomicBool::new(false));
@@ -318,7 +335,11 @@ impl Session {
         if let Some(uid) = &m.wanted {
             if !devices.inputs.iter().any(|d| &d.id == uid) {
                 if !m.fallback {
-                    log::send(&Outgoing::Error { code: ErrorCode::DeviceMissing, message: format!("Micro « {uid} » introuvable : micro par défaut utilisé."), recoverable: true });
+                    log::send(&Outgoing::Error {
+                        code: ErrorCode::DeviceMissing,
+                        message: format!("Micro « {uid} » introuvable : micro par défaut utilisé."),
+                        recoverable: true,
+                    });
                 }
                 m.fallback = true;
                 device = None;
@@ -336,7 +357,12 @@ impl Session {
             Err(e) => {
                 m.failures += 1;
                 m.retry_at = Some(Instant::now() + Duration::from_secs(5));
-                report(&self.errors, ErrorCode::DeviceChanged, format!("Démarrage du micro impossible ({e:#}). Nouvel essai toutes les 5 s."), true);
+                report(
+                    &self.errors,
+                    ErrorCode::DeviceChanged,
+                    format!("Démarrage du micro impossible ({e:#}). Nouvel essai toutes les 5 s."),
+                    true,
+                );
             }
         }
     }
@@ -414,7 +440,12 @@ impl Session {
                     log::info(&format!("capture de tout le son de « {} » (mode global)", sink.name));
                     a.global = Some((id, sink.monitor_source.clone()));
                 }
-                Err(e) => report(&self.errors, ErrorCode::TapFailed, format!("Capture du son du système impossible ({e:#}). Nouvel essai en cours."), true),
+                Err(e) => report(
+                    &self.errors,
+                    ErrorCode::TapFailed,
+                    format!("Capture du son du système impossible ({e:#}). Nouvel essai en cours."),
+                    true,
+                ),
             }
             return;
         }
@@ -437,7 +468,12 @@ impl Session {
                 }
                 Err(e) => {
                     let label = a.targets.label();
-                    report(&self.errors, ErrorCode::TapFailed, format!("Capture du son de {label} impossible ({e:#}). Nouvel essai en cours."), true);
+                    report(
+                        &self.errors,
+                        ErrorCode::TapFailed,
+                        format!("Capture du son de {label} impossible ({e:#}). Nouvel essai en cours."),
+                        true,
+                    );
                 }
             }
         }
@@ -551,7 +587,6 @@ impl Session {
             }
         }
     }
-
 
     pub fn set_paused(&self, on: bool) {
         self.shared.flags.lock().unwrap().paused = on;

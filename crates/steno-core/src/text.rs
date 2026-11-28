@@ -12,11 +12,7 @@ pub fn normalize(s: &str) -> String {
 /// (dates, numéros). « Daily équipe 12/11 | Microsoft Teams » → « daily equipe ».
 pub fn title_key(title: &str) -> String {
     let head = title.split('|').next().unwrap_or("");
-    normalize(head)
-        .split_whitespace()
-        .filter(|w| !w.chars().any(|c| c.is_ascii_digit()))
-        .collect::<Vec<_>>()
-        .join(" ")
+    normalize(head).split_whitespace().filter(|w| !w.chars().any(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ")
 }
 
 /// Comme `normalize`, en gardant certains caractères de ponctuation (ex. `":"`).
@@ -57,11 +53,7 @@ pub fn normalize_keep(s: &str, keep: &str) -> String {
     }
     let t = out.trim().to_string();
     // Retirer les tirets isolés.
-    t.split(' ')
-        .map(|w| w.trim_matches(|c| c == '-' || c == '_'))
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    t.split(' ').map(|w| w.trim_matches(|c| c == '-' || c == '_')).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Mots normalisés.

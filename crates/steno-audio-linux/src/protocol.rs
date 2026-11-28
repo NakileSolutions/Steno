@@ -135,7 +135,21 @@ impl WatchedApp {
         v.push(WatchedApp::new(
             "meet",
             "Google Meet (navigateur)",
-            &["chrome", "google-chrome", "chromium", "com.google.Chrome", "org.chromium.Chromium", "firefox", "org.mozilla.firefox", "msedge", "microsoft-edge", "brave", "com.brave.Browser", "vivaldi", "opera"],
+            &[
+                "chrome",
+                "google-chrome",
+                "chromium",
+                "com.google.Chrome",
+                "org.chromium.Chromium",
+                "firefox",
+                "org.mozilla.firefox",
+                "msedge",
+                "microsoft-edge",
+                "brave",
+                "com.brave.Browser",
+                "vivaldi",
+                "opera",
+            ],
         ));
         v
     }
@@ -255,19 +269,43 @@ pub struct CalendarEvent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outgoing {
-    Ready { version: String, asr: String },
+    Ready {
+        version: String,
+        asr: String,
+    },
     Permissions(PermissionsSnapshot),
     /// Un appel commence ou se termine dans une app surveillée.
-    Call { active: bool, app: String, title: Option<String> },
+    Call {
+        active: bool,
+        app: String,
+        title: Option<String>,
+    },
     Segment(SegmentPayload),
-    Level { me: f64, them: f64 },
+    Level {
+        me: f64,
+        them: f64,
+    },
     Devices(AudioDeviceList),
     State(CaptureState),
-    WakeTest { text: String },
-    Diarization { meeting_id: String, turns: Vec<DiarizationTurn> },
-    Calendar { events: Vec<CalendarEvent> },
-    Retranscription { meeting_id: String, items: Vec<RetranscribedItem> },
-    Error { code: ErrorCode, message: String, recoverable: bool },
+    WakeTest {
+        text: String,
+    },
+    Diarization {
+        meeting_id: String,
+        turns: Vec<DiarizationTurn>,
+    },
+    Calendar {
+        events: Vec<CalendarEvent>,
+    },
+    Retranscription {
+        meeting_id: String,
+        items: Vec<RetranscribedItem>,
+    },
+    Error {
+        code: ErrorCode,
+        message: String,
+        recoverable: bool,
+    },
 }
 
 /// Arrondit et neutralise les valeurs non finies.
@@ -342,7 +380,15 @@ pub struct StartOptions {
 
 impl Default for StartOptions {
     fn default() -> Self {
-        StartOptions { vocabulary: vec![], silence_ms: 1000, keep_audio: false, audio_dir: None, apps: vec![], input_device: None, room: false }
+        StartOptions {
+            vocabulary: vec![],
+            silence_ms: 1000,
+            keep_audio: false,
+            audio_dir: None,
+            apps: vec![],
+            input_device: None,
+            room: false,
+        }
     }
 }
 
@@ -464,7 +510,13 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
     match cmd {
         "start" => {
             let mut o = StartOptions {
-                vocabulary: f.strings("vocabulary")?.unwrap_or_default().iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                vocabulary: f
+                    .strings("vocabulary")?
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
                 ..Default::default()
             };
             if let Some(ms) = f.number("silence_ms")? {
@@ -600,7 +652,14 @@ mod tests {
 
     #[test]
     fn messages_sortants_au_format_du_contrat() {
-        let s = Outgoing::Segment(SegmentPayload { ts: "2026-11-26T10:41:12+01:00".into(), t0: 668.234, t1: 672.9, channel: Channel::Me, text: "Sténo".into(), private: false });
+        let s = Outgoing::Segment(SegmentPayload {
+            ts: "2026-11-26T10:41:12+01:00".into(),
+            t0: 668.234,
+            t1: 672.9,
+            channel: Channel::Me,
+            text: "Sténo".into(),
+            private: false,
+        });
         let v = s.to_json();
         assert_eq!(v["type"], "segment");
         assert_eq!(v["t0"], 668.23);
@@ -614,7 +673,11 @@ mod tests {
         assert_eq!(l["them"], -24.1);
         let e = Outgoing::Error { code: ErrorCode::TapFailed, message: "x".into(), recoverable: true }.to_json();
         assert_eq!(e["code"], "tap_failed");
-        let d = Outgoing::Devices(AudioDeviceList { inputs: vec![AudioDeviceInfo { id: "a".into(), name: "A".into(), is_default: true, transport: "usb".into() }], outputs: vec![] }).to_json();
+        let d = Outgoing::Devices(AudioDeviceList {
+            inputs: vec![AudioDeviceInfo { id: "a".into(), name: "A".into(), is_default: true, transport: "usb".into() }],
+            outputs: vec![],
+        })
+        .to_json();
         assert_eq!(d["inputs"][0]["default"], true);
         let line = Outgoing::State(CaptureState::Listening).to_line();
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'));
@@ -652,7 +715,10 @@ mod tests {
         assert!(parse(r#"{"cmd":"diarize","meeting_id":"m","audio_dir":"/a","file":"x.wav"}"#).is_err());
         assert!(parse(r#"{"cmd":"request_permission","kind":"camera"}"#).is_err());
         assert!(parse(r#"{"cmd":"calendar_events","from":"hier"}"#).is_err());
-        assert!(matches!(parse(r#"{"cmd":"calendar_events","from":"2026-11-27T08:00:00+01:00"}"#), Ok(Command::CalendarEvents { from: Some(_), to: None })));
+        assert!(matches!(
+            parse(r#"{"cmd":"calendar_events","from":"2026-11-27T08:00:00+01:00"}"#),
+            Ok(Command::CalendarEvents { from: Some(_), to: None })
+        ));
         assert_eq!(parse(r#"{"cmd":"wake_test","seconds":90}"#), Ok(Command::WakeTest { seconds: 30.0 }));
     }
 

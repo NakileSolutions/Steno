@@ -24,8 +24,14 @@ pub struct SidecarSpec {
 
 pub enum LiveCmd {
     /// `in_person` : réunion en présentiel (micro seul).
-    Start { title: Option<String>, in_person: bool, reply: oneshot::Sender<Result<Meeting>> },
-    Stop { reply: oneshot::Sender<Result<()>> },
+    Start {
+        title: Option<String>,
+        in_person: bool,
+        reply: oneshot::Sender<Result<Meeting>>,
+    },
+    Stop {
+        reply: oneshot::Sender<Result<()>>,
+    },
     Aside(bool),
     /// Coupe (ou rétablit) le micro dans Sténo.
     Mute(bool),
@@ -35,10 +41,20 @@ pub enum LiveCmd {
     /// Arrêt demandé à la voix ou par une demande tapée (« arrête l'écoute »).
     StopRequested,
     SettingsChanged,
-    WakeTest { seconds: u32, reply: oneshot::Sender<Result<String>> },
-    Diarize { meeting_id: String, reply: oneshot::Sender<Result<Vec<Turn>>> },
+    WakeTest {
+        seconds: u32,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Diarize {
+        meeting_id: String,
+        reply: oneshot::Sender<Result<Vec<Turn>>>,
+    },
     /// Événements du calendrier entre deux instants (ISO 8601).
-    Calendar { from: Option<String>, to: Option<String>, reply: oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>> },
+    Calendar {
+        from: Option<String>,
+        to: Option<String>,
+        reply: oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>>,
+    },
     Retranscribe {
         meeting_id: String,
         language: String,
@@ -299,11 +315,7 @@ impl Session {
         let Some(t) = title else { return false };
         let s = self.inner.settings();
         let nt = crate::text::normalize(t);
-        s.privacy
-            .excluded_titles
-            .iter()
-            .map(|w| crate::text::normalize(w))
-            .any(|w| !w.is_empty() && nt.contains(&w))
+        s.privacy.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && nt.contains(&w))
     }
 
     fn create_meeting(&mut self, title: Option<String>, source: &str, call_app: Option<String>) -> Result<Meeting> {
@@ -318,11 +330,8 @@ impl Session {
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
             return self.begin_meeting(m, call_title);
         }
-        let base = format!(
-            "{}-{}",
-            now.format("%Y-%m-%d-%H%M"),
-            crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion")
-        );
+        let base =
+            format!("{}-{}", now.format("%Y-%m-%d-%H%M"), crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion"));
         let mut id = base.clone();
         let mut n = 2;
         while self.inner.db.meeting_exists(&id)? {
@@ -420,7 +429,9 @@ impl Session {
             let delay = self.inner.settings().report.context_delay_s;
             let en = self.inner.lang() == "en";
             let body = match (delay > 0, en) {
-                (true, false) => format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay)),
+                (true, false) => {
+                    format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
+                }
                 (true, true) => format!("Summary in {}: click to add context or documents.", crate::text::human_delay(delay)),
                 (false, false) => "Compte rendu en préparation…".into(),
                 (false, true) => "Preparing the summary…".into(),
@@ -532,11 +543,7 @@ impl Session {
                     Ok(Some(m)) if m.in_person() => Some("me.wav".to_string()),
                     _ => None,
                 };
-                if self.send(SidecarCommand::Diarize {
-                    meeting_id: meeting_id.clone(),
-                    audio_dir: dir.display().to_string(),
-                    file,
-                }) {
+                if self.send(SidecarCommand::Diarize { meeting_id: meeting_id.clone(), audio_dir: dir.display().to_string(), file }) {
                     self.diarize_waiters.insert(meeting_id, reply);
                 } else {
                     let _ = reply.send(Err(anyhow!("sidecar absent")));
@@ -891,10 +898,7 @@ impl Session {
 
 /// Sortie par défaut si c'est un casque ou des écouteurs (Bluetooth, USB).
 pub fn headset_default(d: &crate::sidecar::AudioDevices) -> Option<String> {
-    d.outputs
-        .iter()
-        .find(|o| o.default && matches!(o.transport.as_str(), "bluetooth" | "usb"))
-        .map(|o| o.id.clone())
+    d.outputs.iter().find(|o| o.default && matches!(o.transport.as_str(), "bluetooth" | "usb")).map(|o| o.id.clone())
 }
 
 /// Apps surveillées (activées) au format du protocole.
@@ -926,11 +930,8 @@ impl IfEmpty for String {
 /// phrases (donc le nom éventuellement donné pendant la réunion) ; les autres reçoivent une
 /// étiquette nouvelle.
 pub fn reconcile_with_live(segments: &[Segment], assigned: &[(i64, String)]) -> Vec<(i64, String)> {
-    let live: HashMap<i64, &str> = segments
-        .iter()
-        .filter(|s| s.channel == "them" && s.speaker.starts_with("Eux-"))
-        .map(|s| (s.id, s.speaker.as_str()))
-        .collect();
+    let live: HashMap<i64, &str> =
+        segments.iter().filter(|s| s.channel == "them" && s.speaker.starts_with("Eux-")).map(|s| (s.id, s.speaker.as_str())).collect();
     if live.is_empty() {
         return assigned.to_vec();
     }
@@ -942,8 +943,7 @@ pub fn reconcile_with_live(segments: &[Segment], assigned: &[(i64, String)]) -> 
         }
     }
     // Attribution gloutonne, les plus gros recouvrements d'abord, une étiquette par intervenant.
-    let mut pairs: Vec<(&str, &str, usize)> =
-        votes.iter().flat_map(|(o, m)| m.iter().map(move |(l, n)| (*o, *l, *n))).collect();
+    let mut pairs: Vec<(&str, &str, usize)> = votes.iter().flat_map(|(o, m)| m.iter().map(move |(l, n)| (*o, *l, *n))).collect();
     pairs.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(b.0)).then(a.1.cmp(b.1)));
     let mut map: HashMap<&str, String> = HashMap::new();
     let mut used: HashSet<&str> = HashSet::new();
@@ -998,7 +998,11 @@ pub fn assign_speakers_on(segments: &[Segment], turns: &[Turn], channel: &str) -
 /// Diarisation hors ligne du canal `them` (via le sidecar), puis renommage des segments.
 /// Fichier audio à diariser : le son de l'appel, ou le micro pour une réunion en présentiel.
 pub fn diarize_file(m: &Meeting) -> &'static str {
-    if m.in_person() { "me.wav" } else { "them.wav" }
+    if m.in_person() {
+        "me.wav"
+    } else {
+        "them.wav"
+    }
 }
 
 /// Phrases à retranscrire : tout sauf les échos, chacune dans le fichier de son canal.
@@ -1133,10 +1137,7 @@ mod tests {
         let mut aparte = seg(3, "Salle");
         aparte.channel = "me".into();
         aparte.private = true;
-        let turns = vec![
-            Turn { t0: 0.5, t1: 3.0, speaker: "S1".into() },
-            Turn { t0: 9.0, t1: 12.0, speaker: "S2".into() },
-        ];
+        let turns = vec![Turn { t0: 0.5, t1: 3.0, speaker: "S1".into() }, Turn { t0: 9.0, t1: 12.0, speaker: "S2".into() }];
         let segs = vec![a, b, aparte];
         let r = assign_speakers_on(&segs, &turns, "me");
         assert_eq!(r, vec![(1, "Eux-1".to_string()), (2, "Eux-2".to_string())]);
@@ -1149,13 +1150,8 @@ mod tests {
         // Direct : 1,2 → Eux-1 ; 3,4 → Eux-2 ; 5 non reconnu.
         let segs = vec![seg(1, "Eux-1"), seg(2, "Eux-1"), seg(3, "Eux-2"), seg(4, "Eux-2"), seg(5, "Eux")];
         // Hors ligne : numérotation différente et un intervenant de plus.
-        let off: Vec<(i64, String)> = vec![
-            (1, "Eux-2".into()),
-            (2, "Eux-2".into()),
-            (3, "Eux-1".into()),
-            (4, "Eux-1".into()),
-            (5, "Eux-3".into()),
-        ];
+        let off: Vec<(i64, String)> =
+            vec![(1, "Eux-2".into()), (2, "Eux-2".into()), (3, "Eux-1".into()), (4, "Eux-1".into()), (5, "Eux-3".into())];
         let r = reconcile_with_live(&segs, &off);
         assert_eq!(
             r,
@@ -1176,7 +1172,8 @@ mod tests {
     #[test]
     fn casque_par_defaut() {
         use crate::sidecar::{AudioDevice, AudioDevices};
-        let dev = |id: &str, default: bool, transport: &str| AudioDevice { id: id.into(), name: id.into(), default, transport: transport.into() };
+        let dev =
+            |id: &str, default: bool, transport: &str| AudioDevice { id: id.into(), name: id.into(), default, transport: transport.into() };
         let mut d = AudioDevices { inputs: vec![], outputs: vec![dev("hp", true, "builtin"), dev("airpods", false, "bluetooth")] };
         assert_eq!(headset_default(&d), None, "haut-parleurs par défaut : pas de casque");
         d.outputs = vec![dev("hp", false, "builtin"), dev("airpods", true, "bluetooth")];

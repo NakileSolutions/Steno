@@ -114,7 +114,16 @@ pub struct UtteranceSegmenter {
 
 impl UtteranceSegmenter {
     pub fn new(config: SegmenterConfig) -> Self {
-        UtteranceSegmenter { config, position: 0, active: false, buffer: vec![], buffer_start: 0, speech_samples: 0, trailing_silence: 0, pre_roll: vec![] }
+        UtteranceSegmenter {
+            config,
+            position: 0,
+            active: false,
+            buffer: vec![],
+            buffer_start: 0,
+            speech_samples: 0,
+            trailing_silence: 0,
+            pre_roll: vec![],
+        }
     }
 
     #[cfg(test)]
@@ -227,7 +236,12 @@ impl UtteranceSegmenter {
         let cut = self.quietest_cut_point();
         let rest = self.buffer.split_off(cut);
         let head = std::mem::replace(&mut self.buffer, rest);
-        let u = Utterance { samples: head, start_sample: self.buffer_start, end_sample: self.buffer_start + cut, sample_rate: self.config.sample_rate };
+        let u = Utterance {
+            samples: head,
+            start_sample: self.buffer_start,
+            end_sample: self.buffer_start + cut,
+            sample_rate: self.config.sample_rate,
+        };
         self.buffer_start += cut;
         self.speech_samples = self.buffer.len();
         self.trailing_silence = self.trailing_silence.min(self.buffer.len());
