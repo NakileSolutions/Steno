@@ -25,15 +25,12 @@ pub fn check_wake_word(word: &str, strict: bool, db: Option<&Db>) -> Result<Wake
     }
     let forbidden = builtin_forbidden();
     if n.split(' ').any(|w| forbidden.contains(w)) {
-        c.errors.push(format!(
-            "« {word} » fait partie des mots interdits : il apparaît trop souvent en réunion."
-        ));
+        c.errors.push(format!("« {word} » fait partie des mots interdits : il apparaît trop souvent en réunion."));
     }
     c.syllables = syllables_fr(&n);
     if c.syllables < 2 && !strict {
-        c.warnings.push(format!(
-            "« {word} » n'a qu'une syllabe : risque de faux déclenchements. Le mode strict (« OK {word} ») les réduit."
-        ));
+        c.warnings
+            .push(format!("« {word} » n'a qu'une syllabe : risque de faux déclenchements. Le mode strict (« OK {word} ») les réduit."));
     }
     let common = common_words();
     if n.split(' ').all(|w| common.contains(w)) {

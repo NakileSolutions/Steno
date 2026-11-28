@@ -69,7 +69,6 @@ impl ChannelPipeline {
         ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr) }
     }
 
-
     pub fn sender(&self) -> PipelineFeed {
         PipelineFeed { tx: self.tx.clone() }
     }
@@ -100,7 +99,15 @@ impl PipelineFeed {
     }
 }
 
-fn vad_loop(channel: Channel, start: Instant, config: SegmenterConfig, mut wav: Option<WavWriter>, meter: Arc<LevelMeter>, rx: Receiver<Chunk>, out: Sender<Utterance>) {
+fn vad_loop(
+    channel: Channel,
+    start: Instant,
+    config: SegmenterConfig,
+    mut wav: Option<WavWriter>,
+    meter: Arc<LevelMeter>,
+    rx: Receiver<Chunk>,
+    out: Sender<Utterance>,
+) {
     let mut vad = ChannelVad::make();
     crate::log::info(&format!("canal {} : VAD {}", channel.as_str(), vad.name()));
     let mut segmenter = UtteranceSegmenter::new(config);
@@ -170,7 +177,14 @@ fn vad_loop(channel: Channel, start: Instant, config: SegmenterConfig, mut wav: 
     }
 }
 
-fn asr_loop(channel: Channel, models: SpeechModels, corrector: VocabularyCorrector, rx: Receiver<Utterance>, on_segment: SegmentFn, on_error: ErrorFn) {
+fn asr_loop(
+    channel: Channel,
+    models: SpeechModels,
+    corrector: VocabularyCorrector,
+    rx: Receiver<Utterance>,
+    on_segment: SegmentFn,
+    on_error: ErrorFn,
+) {
     for u in rx.iter() {
         let recognizer = match models.recognizer() {
             Ok(r) => r,
@@ -192,7 +206,12 @@ fn asr_loop(channel: Channel, models: SpeechModels, corrector: VocabularyCorrect
                     crate::log::info(&format!("canal {} : phrase écartée « {text} » ({why})", channel.as_str()));
                     continue;
                 }
-                crate::log::debug(&format!("canal {} : {:.1} s transcrits en {:.2} s", channel.as_str(), u.duration(), started.elapsed().as_secs_f64()));
+                crate::log::debug(&format!(
+                    "canal {} : {:.1} s transcrits en {:.2} s",
+                    channel.as_str(),
+                    u.duration(),
+                    started.elapsed().as_secs_f64()
+                ));
                 on_segment(&u, text);
             }
             Err(e) => on_error(ErrorCode::AsrFailed, format!("Transcription impossible : {e:#}"), true),

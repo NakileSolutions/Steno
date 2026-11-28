@@ -41,10 +41,7 @@ pub(crate) fn build_args(req: &RunRequest) -> Vec<String> {
 pub(crate) fn parse_output(stdout: &str) -> (String, Option<String>) {
     if let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) {
         let answer = v.get("response").and_then(|r| r.as_str()).unwrap_or_default().to_string();
-        let model = v
-            .pointer("/stats/models")
-            .and_then(|m| m.as_object())
-            .and_then(|m| m.keys().next().cloned());
+        let model = v.pointer("/stats/models").and_then(|m| m.as_object()).and_then(|m| m.keys().next().cloned());
         return (answer, model);
     }
     (stdout.trim().to_string(), None)

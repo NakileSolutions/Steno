@@ -31,8 +31,22 @@ pub enum Kind {
 }
 
 const BROWSER_PREFIXES: &[&str] = &[
-    "chrome", "google-chrome", "chromium", "com.google.chrome", "org.chromium", "firefox", "org.mozilla.firefox", "msedge", "microsoft-edge",
-    "com.microsoft.edge", "brave", "com.brave.browser", "vivaldi", "opera", "librewolf", "zen",
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "com.google.chrome",
+    "org.chromium",
+    "firefox",
+    "org.mozilla.firefox",
+    "msedge",
+    "microsoft-edge",
+    "com.microsoft.edge",
+    "brave",
+    "com.brave.browser",
+    "vivaldi",
+    "opera",
+    "librewolf",
+    "zen",
 ];
 const BROWSER_APP_IDS: &[&str] = &["meet", "google-meet", "googlemeet", "browser", "navigateur", "navigateurs"];
 
@@ -102,15 +116,74 @@ fn foreground_first(windows: &[WindowCandidate]) -> Vec<&WindowCandidate> {
 // MARK: Teams
 
 const TEAMS_GENERIC: &[&str] = &[
-    "microsoft teams", "teams", "microsoft teams (work or school)", "microsoft teams (travail ou scolaire)", "chat", "conversation", "conversations",
-    "activite", "activity", "calendrier", "calendar", "equipes", "teams and channels", "appels", "calls", "fichiers", "files", "onedrive",
-    "applications", "apps", "aide", "help", "parametres", "settings", "notifications", "communautes", "communities", "reseau", "network",
-    "nouveau message", "new message", "notification", "", "microsoft teams notification", "partage d'ecran", "screen sharing", "teams for linux",
+    "microsoft teams",
+    "teams",
+    "microsoft teams (work or school)",
+    "microsoft teams (travail ou scolaire)",
+    "chat",
+    "conversation",
+    "conversations",
+    "activite",
+    "activity",
+    "calendrier",
+    "calendar",
+    "equipes",
+    "teams and channels",
+    "appels",
+    "calls",
+    "fichiers",
+    "files",
+    "onedrive",
+    "applications",
+    "apps",
+    "aide",
+    "help",
+    "parametres",
+    "settings",
+    "notifications",
+    "communautes",
+    "communities",
+    "reseau",
+    "network",
+    "nouveau message",
+    "new message",
+    "notification",
+    "",
+    "microsoft teams notification",
+    "partage d'ecran",
+    "screen sharing",
+    "teams for linux",
 ];
 const TEAMS_HINTS: &[&str] = &[
-    "reunion", "meeting", "daily", "standup", "stand-up", "sync", "point", "rétro", "retro", "sprint", "planning", "demo", "weekly", "hebdo",
-    "revue", "review", "comite", "copil", "atelier", "workshop", "kick-off", "kickoff", "1:1", "entretien", "appel avec", "call with", "refinement",
-    "grooming", "brief",
+    "reunion",
+    "meeting",
+    "daily",
+    "standup",
+    "stand-up",
+    "sync",
+    "point",
+    "rétro",
+    "retro",
+    "sprint",
+    "planning",
+    "demo",
+    "weekly",
+    "hebdo",
+    "revue",
+    "review",
+    "comite",
+    "copil",
+    "atelier",
+    "workshop",
+    "kick-off",
+    "kickoff",
+    "1:1",
+    "entretien",
+    "appel avec",
+    "call with",
+    "refinement",
+    "grooming",
+    "brief",
 ];
 
 pub fn teams_title(windows: &[WindowCandidate]) -> Option<String> {
@@ -222,8 +295,20 @@ fn is_zoom_generic(part: &str) -> bool {
 // MARK: Navigateurs (Google Meet)
 
 const BROWSER_NAMES: &[&str] = &[
-    "google chrome", "chrome", "chromium", "safari", "microsoft edge", "edge", "arc", "firefox", "mozilla firefox", "brave", "brave browser", "opera",
-    "vivaldi", "librewolf",
+    "google chrome",
+    "chrome",
+    "chromium",
+    "safari",
+    "microsoft edge",
+    "edge",
+    "arc",
+    "firefox",
+    "mozilla firefox",
+    "brave",
+    "brave browser",
+    "opera",
+    "vivaldi",
+    "librewolf",
 ];
 
 pub fn meet_tab_title(windows: &[WindowCandidate]) -> Option<String> {
@@ -311,8 +396,14 @@ mod tests {
 
     #[test]
     fn titres() {
-        assert_eq!(teams_title(&[w("Chat | Microsoft Teams", true, false), w("Daily ORION | Microsoft Teams", false, false)]), Some("Daily ORION".into()));
-        assert_eq!(slack_huddle_title(&[w("Huddle : #equipe-flotte - Acme - Slack", false, false)]), Some("Huddle : #equipe-flotte".into()));
+        assert_eq!(
+            teams_title(&[w("Chat | Microsoft Teams", true, false), w("Daily ORION | Microsoft Teams", false, false)]),
+            Some("Daily ORION".into())
+        );
+        assert_eq!(
+            slack_huddle_title(&[w("Huddle : #equipe-flotte - Acme - Slack", false, false)]),
+            Some("Huddle : #equipe-flotte".into())
+        );
         assert_eq!(slack_huddle_title(&[w("#general - Acme - Slack", true, true)]), None);
         assert_eq!(zoom_meeting_title(&[w("Zoom Workplace", true, false), w("Daily – Zoom Meeting", false, true)]), Some("Daily".into()));
         assert_eq!(zoom_meeting_title(&[w("Réunion Zoom", false, true)]), Some("Réunion Zoom".into()));

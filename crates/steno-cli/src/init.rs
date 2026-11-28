@@ -1,8 +1,8 @@
 //! `steno init` : assistant de premier lancement en ligne de commande (PLAN §14).
 
 use anyhow::Result;
-use steno_core::Core;
 use std::io::Write;
+use steno_core::Core;
 
 fn ask(q: &str, default: &str) -> String {
     print!("{q}{} ", if default.is_empty() { String::new() } else { format!(" [{default}]") });

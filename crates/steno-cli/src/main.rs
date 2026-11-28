@@ -8,13 +8,13 @@ mod serve;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use std::time::Duration;
 use steno_core::core::CoreOptions;
 use steno_core::events::CoreEvent;
 use steno_core::live::SidecarSpec;
 use steno_core::model::MeetingFilter;
 use steno_core::{Core, Db};
-use std::path::PathBuf;
-use std::time::Duration;
 
 #[derive(Parser)]
 #[command(name = "steno", version, about = "Sténo — assistant de réunion local", long_about = None)]
@@ -213,11 +213,7 @@ async fn main() -> Result<()> {
                     return Ok(());
                 }
             }
-            let r = if croisee {
-                core.ask(&question, meeting.as_deref(), "cli")?
-            } else {
-                core.ask_history(&question, "cli")?
-            };
+            let r = if croisee { core.ask(&question, meeting.as_deref(), "cli")? } else { core.ask_history(&question, "cli")? };
             let r = if r.status == "queued" {
                 if core.db().app_is_running()? {
                     eprintln!("L'app Sténo traite la demande…");
@@ -243,7 +239,10 @@ async fn main() -> Result<()> {
                 (Some(v), true) => {
                     println!("Nouvelle version disponible : {v}{}", st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default());
                     if install {
-                        println!("Installation (quelques minutes, journal : {})…", steno_core::paths::logs_dir().join("update.log").display());
+                        println!(
+                            "Installation (quelques minutes, journal : {})…",
+                            steno_core::paths::logs_dir().join("update.log").display()
+                        );
                         steno_core::updates::install(core.inner()).await?;
                         println!("Installé : relancez Sténo.");
                     } else if let Some(why) = &st.message {
@@ -293,7 +292,11 @@ async fn main() -> Result<()> {
             }
             let core = open_core(None)?;
             let ids: Vec<String> = if all {
-                core.db().list_meetings(&MeetingFilter { limit: Some(5000), ..Default::default() })?.into_iter().map(|m| m.meeting.id).collect()
+                core.db()
+                    .list_meetings(&MeetingFilter { limit: Some(5000), ..Default::default() })?
+                    .into_iter()
+                    .map(|m| m.meeting.id)
+                    .collect()
             } else {
                 vec![id.context("précisez un identifiant de réunion ou --all")?]
             };
@@ -420,7 +423,13 @@ fn log_event(ev: &CoreEvent) {
             if s.is_echo { " (écho)" } else { "" },
             s.text
         ),
-        CoreEvent::Request(r) => println!("» demande {} [{}] {} : {}", r.id.chars().take(8).collect::<String>(), r.intent, r.status, r.summary.clone().unwrap_or(r.query.clone())),
+        CoreEvent::Request(r) => println!(
+            "» demande {} [{}] {} : {}",
+            r.id.chars().take(8).collect::<String>(),
+            r.intent,
+            r.status,
+            r.summary.clone().unwrap_or(r.query.clone())
+        ),
         CoreEvent::Report { meeting_id, version } => println!("» compte rendu v{version} : {meeting_id}"),
         CoreEvent::Notify { title, body, .. } => println!("🔔 {title} — {body}"),
         CoreEvent::CommandDetected { .. } => println!("🔔 commande vocale détectée"),

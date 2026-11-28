@@ -22,17 +22,8 @@ pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
         a.push(id.clone());
     }
     a.extend(
-        [
-            "--json",
-            "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
-            "-c",
-            "mcp_servers={}",
-            "-c",
-            "approval_policy=\"never\"",
-        ]
-        .map(String::from),
+        ["--json", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "mcp_servers={}", "-c", "approval_policy=\"never\""]
+            .map(String::from),
     );
     a.push("-C".into());
     a.push(req.run_dir.display().to_string());
@@ -52,9 +43,7 @@ pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
 }
 
 fn codex_home() -> PathBuf {
-    std::env::var("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".codex"))
+    std::env::var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".codex"))
 }
 
 /// Modèles cités dans `config.toml` (clé `model` à la racine et dans les profils).
@@ -94,19 +83,11 @@ impl JsonlParser {
         let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         match ty {
             "thread.started" | "session.created" => {
-                self.thread_id = v
-                    .get("thread_id")
-                    .or_else(|| v.get("session_id"))
-                    .and_then(|t| t.as_str())
-                    .map(String::from);
+                self.thread_id = v.get("thread_id").or_else(|| v.get("session_id")).and_then(|t| t.as_str()).map(String::from);
                 return Some(AgentEvent::Started { session_id: self.thread_id.clone() });
             }
             "turn.failed" | "error" => {
-                self.error = v
-                    .pointer("/error/message")
-                    .or_else(|| v.get("message"))
-                    .and_then(|m| m.as_str())
-                    .map(String::from);
+                self.error = v.pointer("/error/message").or_else(|| v.get("message")).and_then(|m| m.as_str()).map(String::from);
                 return None;
             }
             _ => {}
@@ -236,10 +217,7 @@ impl AgentAdapter for Codex {
         if !out.success() {
             anyhow::bail!("{}", parser.error.clone().unwrap_or_else(|| out.error_message("Codex")));
         }
-        let answer = last_msg
-            .filter(|m| !m.trim().is_empty())
-            .or_else(|| parser.messages.last().cloned())
-            .unwrap_or_default();
+        let answer = last_msg.filter(|m| !m.trim().is_empty()).or_else(|| parser.messages.last().cloned()).unwrap_or_default();
         let session_id = parser.thread_id.clone().or(match &req.session {
             SessionMode::Resume(id) => Some(id.clone()),
             _ => None,

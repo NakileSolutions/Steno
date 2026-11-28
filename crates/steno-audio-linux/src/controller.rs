@@ -17,7 +17,9 @@ use crate::calls::{resolve_capture, CallMonitor, CallSnapshot, MonitorEvent};
 use crate::capture::{Session, SessionConfig, TapTargets};
 use crate::log;
 use crate::models::{self, SpeechModels};
-use crate::protocol::{self, selection_label, AudioDeviceList, CaptureState, Command, ErrorCode, Outgoing, PermissionValue, PermissionsSnapshot, StartOptions};
+use crate::protocol::{
+    self, selection_label, AudioDeviceList, CaptureState, Command, ErrorCode, Outgoing, PermissionValue, PermissionsSnapshot, StartOptions,
+};
 use crate::pulse::{DeviceSnapshot, Pulse, PulseEvent, RecordSource};
 
 pub static SHUTDOWN: AtomicBool = AtomicBool::new(false);
@@ -94,7 +96,12 @@ impl Controller {
         // que le serveur son répond. Le titre de l'appel passe par X11 (XWayland sous Wayland).
         let audio = if self.connected { PermissionValue::Granted } else { PermissionValue::Unknown };
         let x11 = std::env::var_os("DISPLAY").is_some();
-        PermissionsSnapshot { microphone: audio, system_audio: audio, accessibility: if x11 { PermissionValue::Granted } else { PermissionValue::Unknown }, calendar: crate::calendar::status() }
+        PermissionsSnapshot {
+            microphone: audio,
+            system_audio: audio,
+            accessibility: if x11 { PermissionValue::Granted } else { PermissionValue::Unknown },
+            calendar: crate::calendar::status(),
+        }
     }
 
     fn refresh_devices(&mut self) -> bool {
@@ -138,7 +145,12 @@ impl Controller {
         if std::env::var("STENO_PRELOAD_MODELS").as_deref() == Ok("1") {
             self.models.preload();
         }
-        log::info(&format!("prêt (steno-audio {}, ASR {}, modèles dans {})", protocol::VERSION, models::ASR_NAME, models::models_dir().display()));
+        log::info(&format!(
+            "prêt (steno-audio {}, ASR {}, modèles dans {})",
+            protocol::VERSION,
+            models::ASR_NAME,
+            models::models_dir().display()
+        ));
     }
 
     pub fn run(mut self, lines: Receiver<Option<String>>) -> ! {
@@ -249,7 +261,10 @@ impl Controller {
         }
         match cmd {
             Command::Watch(apps) => {
-                log::info(&format!("apps surveillées : {}", if apps.is_empty() { "aucune".into() } else { apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ") }));
+                log::info(&format!(
+                    "apps surveillées : {}",
+                    if apps.is_empty() { "aucune".into() } else { apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ") }
+                ));
                 self.monitor.set_apps(apps);
             }
             Command::Start(o) => self.start(o),
@@ -367,7 +382,11 @@ impl Controller {
         log::info(&format!(
             "capture démarrée (micro {}, {}, silence {} ms, vocabulaire {} mots, audio {})",
             selection_label(&self.input_selection),
-            if o.room { "présentiel".to_string() } else { format!("apps {}", apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ")) },
+            if o.room {
+                "présentiel".to_string()
+            } else {
+                format!("apps {}", apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", "))
+            },
             o.silence_ms,
             o.vocabulary.len(),
             if o.keep_audio { "conservé" } else { "non conservé" }
@@ -445,7 +464,11 @@ impl Controller {
                     pulse.close(id);
                 }
                 Err(e) => {
-                    log::send(&Outgoing::Error { code: ErrorCode::DeviceChanged, message: format!("Micro indisponible pour le test : {e:#}"), recoverable: true });
+                    log::send(&Outgoing::Error {
+                        code: ErrorCode::DeviceChanged,
+                        message: format!("Micro indisponible pour le test : {e:#}"),
+                        recoverable: true,
+                    });
                     return;
                 }
             }
@@ -473,14 +496,22 @@ fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
     let recognizer = match models.recognizer() {
         Ok(r) => r,
         Err((msg, _)) => {
-            log::send(&Outgoing::Error { code: ErrorCode::ModelMissing, message: format!("Modèle de transcription indisponible : {msg}"), recoverable: false });
+            log::send(&Outgoing::Error {
+                code: ErrorCode::ModelMissing,
+                message: format!("Modèle de transcription indisponible : {msg}"),
+                recoverable: false,
+            });
             return;
         }
     };
     // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste).
     match recognizer.transcribe(&samples) {
         Ok(text) => log::send(&Outgoing::WakeTest { text: text.trim().to_string() }),
-        Err(e) => log::send(&Outgoing::Error { code: ErrorCode::AsrFailed, message: format!("Transcription du test impossible : {e:#}"), recoverable: true }),
+        Err(e) => log::send(&Outgoing::Error {
+            code: ErrorCode::AsrFailed,
+            message: format!("Transcription du test impossible : {e:#}"),
+            recoverable: true,
+        }),
     }
 }
 
@@ -495,13 +526,21 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
     wait_pending(pending);
     let path = dir.join(&file);
     if !path.is_file() {
-        log::send(&Outgoing::Error { code: ErrorCode::BadCommand, message: format!("Diarisation impossible : Fichier audio introuvable : {}", path.display()), recoverable: true });
+        log::send(&Outgoing::Error {
+            code: ErrorCode::BadCommand,
+            message: format!("Diarisation impossible : Fichier audio introuvable : {}", path.display()),
+            recoverable: true,
+        });
         return;
     }
     let samples = match crate::wav::load_mono_16k(&path) {
         Ok(s) => s,
         Err(e) => {
-            log::send(&Outgoing::Error { code: ErrorCode::BadCommand, message: format!("Diarisation impossible : {e:#}"), recoverable: true });
+            log::send(&Outgoing::Error {
+                code: ErrorCode::BadCommand,
+                message: format!("Diarisation impossible : {e:#}"),
+                recoverable: true,
+            });
             return;
         }
     };
@@ -516,27 +555,44 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         Ok(raw) => {
             let turns = crate::post::turns(&raw, 0.3);
             let speakers: std::collections::HashSet<&str> = turns.iter().map(|t| t.speaker.as_str()).collect();
-            log::info(&format!("diarisation : {} tours, {} locuteurs, {:.1} s", turns.len(), speakers.len(), started.elapsed().as_secs_f64()));
+            log::info(&format!(
+                "diarisation : {} tours, {} locuteurs, {:.1} s",
+                turns.len(),
+                speakers.len(),
+                started.elapsed().as_secs_f64()
+            ));
             log::send(&Outgoing::Diarization { meeting_id, turns });
         }
         Err(e) => {
             let msg = format!("{e:#}");
             log::error(&format!("diarisation : {msg}"));
-            let code = if msg.contains("téléchargement") || msg.contains("chargement") { ErrorCode::ModelMissing } else { ErrorCode::AsrFailed };
+            let code =
+                if msg.contains("téléchargement") || msg.contains("chargement") { ErrorCode::ModelMissing } else { ErrorCode::AsrFailed };
             let prefix = if code == ErrorCode::ModelMissing { "Modèles de diarisation indisponibles" } else { "Diarisation impossible" };
             log::send(&Outgoing::Error { code, message: format!("{prefix} : {msg}"), recoverable: true });
         }
     }
 }
 
-fn retranscribe(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, language: String, vocabulary: Vec<String>, items: Vec<protocol::RetranscribeItem>) {
+fn retranscribe(
+    pending: Option<Arc<StopSignal>>,
+    meeting_id: String,
+    dir: PathBuf,
+    language: String,
+    vocabulary: Vec<String>,
+    items: Vec<protocol::RetranscribeItem>,
+) {
     wait_pending(pending);
     let started = Instant::now();
     let recognizer = match models::FinalRecognizer::load(&language) {
         Ok(r) => r,
         Err(e) => {
             log::error(&format!("modèle de retranscription : {e:#}"));
-            log::send(&Outgoing::Error { code: ErrorCode::ModelMissing, message: format!("Retranscription impossible : {e:#}"), recoverable: true });
+            log::send(&Outgoing::Error {
+                code: ErrorCode::ModelMissing,
+                message: format!("Retranscription impossible : {e:#}"),
+                recoverable: true,
+            });
             return;
         }
     };

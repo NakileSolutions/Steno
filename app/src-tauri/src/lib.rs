@@ -2,8 +2,8 @@
 //! raccourcis globaux. Toute la logique est dans `steno-core`.
 
 mod commands;
-mod shortcuts;
 mod notify;
+mod shortcuts;
 mod tray;
 
 use steno_core::core::CoreOptions;
@@ -26,14 +26,8 @@ fn sidecar_spec() -> SidecarSpec {
             return SidecarSpec { program: p.clone(), args: a.to_vec() };
         }
     }
-    let next_to_exe = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("steno-audio")))
-        .filter(|p| p.exists());
-    SidecarSpec {
-        program: next_to_exe.map(|p| p.display().to_string()).unwrap_or_else(|| "steno-audio".into()),
-        args: vec![],
-    }
+    let next_to_exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("steno-audio"))).filter(|p| p.exists());
+    SidecarSpec { program: next_to_exe.map(|p| p.display().to_string()).unwrap_or_else(|| "steno-audio".into()), args: vec![] }
 }
 
 /// Lancée par le Finder, le Dock ou l'ouverture de session (launchd sur macOS, menu des
@@ -194,9 +188,7 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
             match &ev {
                 CoreEvent::Live(st) => tray::refresh(&app, st),
                 CoreEvent::Notify { title, body, route } => notify::show(&app, title, body, route.as_deref()),
-                CoreEvent::Request(r) if matches!(r.status.as_str(), "done" | "error" | "cancelled") => {
-                    tray::refresh_answers(&app)
-                }
+                CoreEvent::Request(r) if matches!(r.status.as_str(), "done" | "error" | "cancelled") => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
                 // Language or shortcut changed: native menu labels.
@@ -243,10 +235,8 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             steno_core::paths::ensure_dirs()?;
             let db = Db::open_default()?;
-            let core = Core::new(
-                db,
-                CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()), agent_override: None },
-            )?;
+            let core =
+                Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()), agent_override: None })?;
             // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
             // même si l'app a été relancée entre-temps.
             let first_run = !core.onboarded()?;
@@ -450,11 +440,8 @@ mod tests {
         let src = include_str!("lib.rs");
         let start = src.find("generate_handler![").unwrap();
         let end = start + src[start..].find(']').unwrap();
-        let mut registered: Vec<&str> = src[start..end]
-            .split("commands::")
-            .skip(1)
-            .map(|s| s.trim().trim_end_matches(',').trim())
-            .collect();
+        let mut registered: Vec<&str> =
+            src[start..end].split("commands::").skip(1).map(|s| s.trim().trim_end_matches(',').trim()).collect();
         registered.sort();
         let mut contract: Vec<&str> = steno_core::api::COMMANDS.to_vec();
         contract.sort();

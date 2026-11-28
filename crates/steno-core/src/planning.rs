@@ -130,7 +130,11 @@ fn parse_time(s: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 }
 
 /// Événement en cours (ou qui commence dans les 10 min) le plus proche du titre de l'appel.
-pub fn event_for_now<'a>(events: &'a [CalendarEvent], call_title: Option<&str>, now: chrono::DateTime<chrono::Local>) -> Option<&'a CalendarEvent> {
+pub fn event_for_now<'a>(
+    events: &'a [CalendarEvent],
+    call_title: Option<&str>,
+    now: chrono::DateTime<chrono::Local>,
+) -> Option<&'a CalendarEvent> {
     let current: Vec<&CalendarEvent> = events
         .iter()
         .filter(|e| match (parse_time(&e.start), parse_time(&e.end)) {
@@ -311,9 +315,8 @@ pub fn parse_questions(answer: &str) -> Vec<String> {
 }
 
 async fn ask_agent(inner: &Inner, m: &Meeting, prompt: String) -> Result<String> {
-    let res = inner
-        .run_agent_with(Some(m), Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new())
-        .await?;
+    let res =
+        inner.run_agent_with(Some(m), Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new()).await?;
     Ok(res.answer)
 }
 
@@ -428,7 +431,10 @@ mod tests {
 
     #[test]
     fn questions_json_ou_liste() {
-        assert_eq!(parse_questions("```json\n[\"Quel est l'objectif ?\", \"Qui décide ?\"]\n```"), ["Quel est l'objectif ?", "Qui décide ?"]);
+        assert_eq!(
+            parse_questions("```json\n[\"Quel est l'objectif ?\", \"Qui décide ?\"]\n```"),
+            ["Quel est l'objectif ?", "Qui décide ?"]
+        );
         assert_eq!(parse_questions("1. Quel budget ?\n2) Quelle date ?\nTexte"), ["Quel budget ?", "Quelle date ?"]);
         assert_eq!(name_from_email("marie.dupont@exemple.fr"), "Marie Dupont");
     }

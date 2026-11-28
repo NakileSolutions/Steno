@@ -24,10 +24,10 @@ use tokio_util::sync::CancellationToken;
 
 pub use antigravity::Antigravity;
 pub use claude_code::ClaudeCode;
-pub use grok::Grok;
 pub use codex::Codex;
 pub use custom::Custom;
 pub use gemini::Gemini;
+pub use grok::Grok;
 pub use opencode::OpenCode;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -321,11 +321,9 @@ pub(crate) async fn detect_binary(bin: &str) -> Detection {
     let Ok(path) = which::which(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
     };
-    let out = tokio::time::timeout(
-        Duration::from_secs(15),
-        tokio::process::Command::new(&path).arg("--version").kill_on_drop(true).output(),
-    )
-    .await;
+    let out =
+        tokio::time::timeout(Duration::from_secs(15), tokio::process::Command::new(&path).arg("--version").kill_on_drop(true).output())
+            .await;
     match out {
         Ok(Ok(o)) => {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -337,7 +335,9 @@ pub(crate) async fn detect_binary(bin: &str) -> Detection {
                 error: None,
             }
         }
-        Ok(Err(e)) => Detection { installed: false, path: Some(path.display().to_string()), error: Some(e.to_string()), ..Default::default() },
+        Ok(Err(e)) => {
+            Detection { installed: false, path: Some(path.display().to_string()), error: Some(e.to_string()), ..Default::default() }
+        }
         Err(_) => Detection {
             installed: true,
             path: Some(path.display().to_string()),
@@ -369,13 +369,9 @@ pub fn parse_model_list(out: &str) -> Vec<ModelInfo> {
         }
         // Une colonne technique (taille de contexte « 2M », « 256k », nombre) n'est pas un nom.
         let first = rest.split_whitespace().next().unwrap_or("");
-        let technical = !first.is_empty()
-            && first.trim_end_matches(['k', 'K', 'm', 'M', 'b', 'B']).chars().all(|c| c.is_ascii_digit() || c == '.');
-        let name = if rest.is_empty() || technical {
-            id.to_string()
-        } else {
-            rest.split('|').next().unwrap_or(rest).trim().to_string()
-        };
+        let technical =
+            !first.is_empty() && first.trim_end_matches(['k', 'K', 'm', 'M', 'b', 'B']).chars().all(|c| c.is_ascii_digit() || c == '.');
+        let name = if rest.is_empty() || technical { id.to_string() } else { rest.split('|').next().unwrap_or(rest).trim().to_string() };
         v.push(ModelInfo { id: id.to_string(), name, note: None });
     }
     v
@@ -384,12 +380,9 @@ pub fn parse_model_list(out: &str) -> Vec<ModelInfo> {
 /// Lance `<bin> <args>` et renvoie la sortie standard (délai 60 s).
 pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
     let path = which::which(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(
-        Duration::from_secs(60),
-        tokio::process::Command::new(path).args(args).kill_on_drop(true).output(),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("« {bin} {} » ne répond pas", args.join(" ")))??;
+    let o = tokio::time::timeout(Duration::from_secs(60), tokio::process::Command::new(path).args(args).kill_on_drop(true).output())
+        .await
+        .map_err(|_| anyhow::anyhow!("« {bin} {} » ne répond pas", args.join(" ")))??;
     if !o.status.success() {
         anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
     }
@@ -399,12 +392,9 @@ pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
 /// Lance `<bin> mcp list` et analyse la sortie.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
     let path = which::which(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(
-        Duration::from_secs(90),
-        tokio::process::Command::new(path).args(args).kill_on_drop(true).output(),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("la liste des connecteurs ne répond pas (90 s)"))??;
+    let o = tokio::time::timeout(Duration::from_secs(90), tokio::process::Command::new(path).args(args).kill_on_drop(true).output())
+        .await
+        .map_err(|_| anyhow::anyhow!("la liste des connecteurs ne répond pas (90 s)"))??;
     let mut text = String::from_utf8_lossy(&o.stdout).to_string();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&o.stderr));

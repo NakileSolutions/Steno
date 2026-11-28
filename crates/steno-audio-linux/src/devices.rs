@@ -22,7 +22,8 @@ pub struct NodeProps {
 /// `builtin | usb | bluetooth | virtual | aggregate | other`.
 pub fn transport(p: &NodeProps) -> &'static str {
     let lower = |o: &Option<String>| o.as_deref().unwrap_or("").to_lowercase();
-    let (bus, api, ff, class, driver, profile, name) = (lower(&p.bus), lower(&p.api), lower(&p.form_factor), lower(&p.class), lower(&p.driver), lower(&p.profile), p.name.to_lowercase());
+    let (bus, api, ff, class, driver, profile, name) =
+        (lower(&p.bus), lower(&p.api), lower(&p.form_factor), lower(&p.class), lower(&p.driver), lower(&p.profile), p.name.to_lowercase());
     if driver.contains("combine") || name.contains("combined") {
         return "aggregate";
     }
@@ -32,7 +33,14 @@ pub fn transport(p: &NodeProps) -> &'static str {
     if bus == "usb" || name.contains(".usb-") {
         return "usb";
     }
-    if class == "filter" || class == "abstract" || driver.contains("null") || driver.contains("virtual") || driver.contains("echo-cancel") || name.contains("echo-cancel") || name.contains("null") {
+    if class == "filter"
+        || class == "abstract"
+        || driver.contains("null")
+        || driver.contains("virtual")
+        || driver.contains("echo-cancel")
+        || name.contains("echo-cancel")
+        || name.contains("null")
+    {
         return "virtual";
     }
     if name.contains("hdmi") || profile.contains("hdmi") || name.contains("displayport") {
@@ -49,7 +57,10 @@ pub fn transport(p: &NodeProps) -> &'static str {
 pub fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
     let port = active_port.unwrap_or("").to_lowercase();
     let ff = p.form_factor.as_deref().unwrap_or("").to_lowercase();
-    port.contains("headphone") || port.contains("headset") || matches!(ff.as_str(), "headphone" | "headset" | "hands-free" | "handset") || transport(p) == "bluetooth"
+    port.contains("headphone")
+        || port.contains("headset")
+        || matches!(ff.as_str(), "headphone" | "headset" | "hands-free" | "handset")
+        || transport(p) == "bluetooth"
 }
 
 /// Tri stable et déterministe : défaut d'abord, puis nom (ordre naturel), puis identifiant.
@@ -108,28 +119,62 @@ mod tests {
 
     #[test]
     fn transports() {
-        let p = |name: &str, bus: Option<&str>, api: Option<&str>| NodeProps { name: name.into(), bus: bus.map(String::from), api: api.map(String::from), ..Default::default() };
+        let p = |name: &str, bus: Option<&str>, api: Option<&str>| NodeProps {
+            name: name.into(),
+            bus: bus.map(String::from),
+            api: api.map(String::from),
+            ..Default::default()
+        };
         assert_eq!(transport(&p("alsa_input.pci-0000_00_1f.3.analog-stereo", Some("pci"), Some("alsa"))), "builtin");
         assert_eq!(transport(&p("alsa_input.usb-Jabra_Evolve-00.mono-fallback", Some("usb"), None)), "usb");
         assert_eq!(transport(&p("bluez_input.AA_BB", None, Some("bluez5"))), "bluetooth");
         assert_eq!(transport(&p("alsa_output.pci-0000_01_00.1.hdmi-stereo", Some("pci"), None)), "other");
-        assert_eq!(transport(&NodeProps { name: "steno_null".into(), driver: Some("module-null-sink.c".into()), ..Default::default() }), "virtual");
-        assert_eq!(transport(&NodeProps { name: "x".into(), driver: Some("module-combine-sink.c".into()), ..Default::default() }), "aggregate");
+        assert_eq!(
+            transport(&NodeProps { name: "steno_null".into(), driver: Some("module-null-sink.c".into()), ..Default::default() }),
+            "virtual"
+        );
+        assert_eq!(
+            transport(&NodeProps { name: "x".into(), driver: Some("module-combine-sink.c".into()), ..Default::default() }),
+            "aggregate"
+        );
     }
 
     #[test]
     fn casques() {
-        let internal = NodeProps { name: "alsa_output.pci-0000_00_1f.3.analog-stereo".into(), bus: Some("pci".into()), ..Default::default() };
+        let internal =
+            NodeProps { name: "alsa_output.pci-0000_00_1f.3.analog-stereo".into(), bus: Some("pci".into()), ..Default::default() };
         assert!(!is_headphones(&internal, Some("analog-output-speaker")));
         assert!(is_headphones(&internal, Some("analog-output-headphones")));
         assert!(is_headphones(&NodeProps { name: "bluez_output.AA_BB.1".into(), api: Some("bluez5".into()), ..Default::default() }, None));
-        assert!(is_headphones(&NodeProps { name: "alsa_output.usb-Jabra".into(), bus: Some("usb".into()), form_factor: Some("headset".into()), ..Default::default() }, None));
-        assert!(!is_headphones(&NodeProps { name: "alsa_output.usb-Speaker".into(), bus: Some("usb".into()), form_factor: Some("speaker".into()), ..Default::default() }, None));
+        assert!(is_headphones(
+            &NodeProps {
+                name: "alsa_output.usb-Jabra".into(),
+                bus: Some("usb".into()),
+                form_factor: Some("headset".into()),
+                ..Default::default()
+            },
+            None
+        ));
+        assert!(!is_headphones(
+            &NodeProps {
+                name: "alsa_output.usb-Speaker".into(),
+                bus: Some("usb".into()),
+                form_factor: Some("speaker".into()),
+                ..Default::default()
+            },
+            None
+        ));
     }
 
     #[test]
     fn tri_et_nettoyage() {
-        let v = cleaned(vec![dev("b", "Micro 10", false), dev("a", "micro 2", false), dev("c", "Zeta", true), dev("a", "doublon", false), dev("", "vide", false)]);
+        let v = cleaned(vec![
+            dev("b", "Micro 10", false),
+            dev("a", "micro 2", false),
+            dev("c", "Zeta", true),
+            dev("a", "doublon", false),
+            dev("", "vide", false),
+        ]);
         let ids: Vec<&str> = v.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, vec!["c", "a", "b"]);
     }

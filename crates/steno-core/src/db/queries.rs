@@ -39,8 +39,7 @@ fn meeting_row(r: &Row) -> rusqlite::Result<Meeting> {
     })
 }
 
-const SEGMENT_COLS: &str =
-    "id, meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo, request_id";
+const SEGMENT_COLS: &str = "id, meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo, request_id";
 
 fn segment_row(r: &Row) -> rusqlite::Result<Segment> {
     Ok(Segment {
@@ -79,9 +78,7 @@ fn request_row(r: &Row) -> rusqlite::Result<Request> {
         error: r.get(11)?,
         summary: r.get(12)?,
         answer_md: r.get(13)?,
-        tools_used: tools
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default(),
+        tools_used: tools.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
     })
 }
 
@@ -140,9 +137,7 @@ fn job_row(r: &Row) -> rusqlite::Result<Job> {
         id: r.get(0)?,
         kind: r.get(1)?,
         meeting_id: r.get(2)?,
-        payload: payload
-            .and_then(|p| serde_json::from_str(&p).ok())
-            .unwrap_or(serde_json::Value::Null),
+        payload: payload.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or(serde_json::Value::Null),
         status: r.get(4)?,
         attempts: r.get(5)?,
         created_at: r.get(6)?,
@@ -155,9 +150,7 @@ const HEARTBEAT: &str = "app_heartbeat";
 
 /// A heartbeat less than 15 s old.
 fn heartbeat_fresh(at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(at)
-        .map(|t| (chrono::Local::now().fixed_offset() - t).num_seconds() < 15)
-        .unwrap_or(false)
+    chrono::DateTime::parse_from_rfc3339(at).map(|t| (chrono::Local::now().fixed_offset() - t).num_seconds() < 15).unwrap_or(false)
 }
 
 /// Transforme une saisie libre en requête FTS5 sûre (préfixes, ET implicite).
@@ -179,15 +172,13 @@ pub fn fts_query(input: &str) -> Option<String> {
 /// Requête FTS5 « au moins un des mots significatifs » (questions en langage naturel).
 pub fn fts_query_any(input: &str) -> Option<String> {
     const STOP: &[&str] = &[
-        "les", "des", "une", "est", "que", "qui", "quoi", "quel", "quelle", "quels", "quelles", "pour", "sur", "dans",
-        "avec", "par", "pas", "plus", "aux", "ont", "fait", "faire", "été", "etait", "decide", "décidé", "dit", "comment",
-        "pourquoi", "quand", "où", "nous", "vous", "ils", "elle", "cette", "ces", "son", "ses", "leur", "the", "and",
+        "les", "des", "une", "est", "que", "qui", "quoi", "quel", "quelle", "quels", "quelles", "pour", "sur", "dans", "avec", "par",
+        "pas", "plus", "aux", "ont", "fait", "faire", "été", "etait", "decide", "décidé", "dit", "comment", "pourquoi", "quand", "où",
+        "nous", "vous", "ils", "elle", "cette", "ces", "son", "ses", "leur", "the", "and",
     ];
     let toks: Vec<String> = input
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
-        .filter(|t| {
-            t.chars().count() >= 3 && t.chars().any(char::is_alphanumeric) && !STOP.contains(&t.to_lowercase().as_str())
-        })
+        .filter(|t| t.chars().count() >= 3 && t.chars().any(char::is_alphanumeric) && !STOP.contains(&t.to_lowercase().as_str()))
         .map(|t| format!("\"{}\"*", t.replace('"', "")))
         .collect();
     if toks.is_empty() {
@@ -219,8 +210,17 @@ impl Db {
             c.execute(
                 &format!("INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
                 params![
-                    m.id, m.title, m.title_source, m.started_at, m.ended_at, m.status,
-                    m.confidential as i64, m.agent_provider, m.agent_session_id, m.correlation, m.call_app
+                    m.id,
+                    m.title,
+                    m.title_source,
+                    m.started_at,
+                    m.ended_at,
+                    m.status,
+                    m.confidential as i64,
+                    m.agent_provider,
+                    m.agent_session_id,
+                    m.correlation,
+                    m.call_app
                 ],
             )
         })?;
@@ -228,31 +228,18 @@ impl Db {
     }
 
     pub fn meeting_exists(&self, id: &str) -> Result<bool> {
-        self.with(|c| {
-            c.query_row("SELECT 1 FROM meetings WHERE id=?1", [id], |_| Ok(()))
-                .optional()
-                .map(|o| o.is_some())
-        })
+        self.with(|c| c.query_row("SELECT 1 FROM meetings WHERE id=?1", [id], |_| Ok(())).optional().map(|o| o.is_some()))
     }
 
     pub fn get_meeting(&self, id: &str) -> Result<Option<Meeting>> {
-        self.with(|c| {
-            c.query_row(
-                &format!("SELECT {MEETING_COLS} FROM meetings WHERE id=?1"),
-                [id],
-                meeting_row,
-            )
-            .optional()
-        })
+        self.with(|c| c.query_row(&format!("SELECT {MEETING_COLS} FROM meetings WHERE id=?1"), [id], meeting_row).optional())
     }
 
     /// Réunion en cours (statut `live`), la plus récente.
     pub fn live_meeting(&self) -> Result<Option<Meeting>> {
         self.with(|c| {
             c.query_row(
-                &format!(
-                    "SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY started_at DESC LIMIT 1"
-                ),
+                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY started_at DESC LIMIT 1"),
                 [],
                 meeting_row,
             )
@@ -329,12 +316,9 @@ impl Db {
                        AND s.meeting_id = ?4 AND s.private = 0 LIMIT 1",
                 )?;
                 for m in list.iter_mut() {
-                    let (lo, hi): (Option<i64>, Option<i64>) =
-                        range.query_row([&m.meeting.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    let (lo, hi): (Option<i64>, Option<i64>) = range.query_row([&m.meeting.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
                     if let (Some(lo), Some(hi)) = (lo, hi) {
-                        m.snippet = snip
-                            .query_row(params![q, lo, hi, m.meeting.id], |r| r.get(0))
-                            .optional()?;
+                        m.snippet = snip.query_row(params![q, lo, hi, m.meeting.id], |r| r.get(0)).optional()?;
                     }
                 }
             }
@@ -348,22 +332,12 @@ impl Db {
     }
 
     pub fn end_meeting(&self, id: &str, ended_at: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE meetings SET status='ended', ended_at=?2 WHERE id=?1 AND status='live'",
-                params![id, ended_at],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE meetings SET status='ended', ended_at=?2 WHERE id=?1 AND status='live'", params![id, ended_at]))?;
         Ok(())
     }
 
     pub fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE meetings SET title=?2, title_source='user' WHERE id=?1",
-                params![id, title],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
         Ok(())
     }
 
@@ -379,29 +353,17 @@ impl Db {
     }
 
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE meetings SET confidential=?2 WHERE id=?1",
-                params![id, on as i64],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE meetings SET confidential=?2 WHERE id=?1", params![id, on as i64]))?;
         Ok(())
     }
 
     pub fn set_meeting_correlation(&self, id: &str, mode: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute("UPDATE meetings SET correlation=?2 WHERE id=?1", params![id, mode])
-        })?;
+        self.with(|c| c.execute("UPDATE meetings SET correlation=?2 WHERE id=?1", params![id, mode]))?;
         Ok(())
     }
 
     pub fn set_agent_session(&self, id: &str, provider: &str, session: Option<&str>) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE meetings SET agent_provider=?2, agent_session_id=?3 WHERE id=?1",
-                params![id, provider, session],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=?3 WHERE id=?1", params![id, provider, session]))?;
         Ok(())
     }
 
@@ -426,18 +388,11 @@ impl Db {
 
     pub fn insert_segment(&self, s: &NewSegment) -> Result<Segment> {
         self.tx(|t| {
-            let seq: i64 = t.query_row(
-                "SELECT COALESCE(MAX(seq),0)+1 FROM segments WHERE meeting_id=?1",
-                [&s.meeting_id],
-                |r| r.get(0),
-            )?;
+            let seq: i64 = t.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM segments WHERE meeting_id=?1", [&s.meeting_id], |r| r.get(0))?;
             t.execute(
                 "INSERT INTO segments (meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo) \
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![
-                    s.meeting_id, seq, s.ts, s.t0, s.t1, s.channel, s.speaker, s.text,
-                    s.private as i64, s.is_echo as i64
-                ],
+                params![s.meeting_id, seq, s.ts, s.t0, s.t1, s.channel, s.speaker, s.text, s.private as i64, s.is_echo as i64],
             )?;
             let id = t.last_insert_rowid();
             Ok(Segment {
@@ -458,10 +413,7 @@ impl Db {
     }
 
     pub fn get_segment(&self, id: i64) -> Result<Option<Segment>> {
-        self.with(|c| {
-            c.query_row(&format!("SELECT {SEGMENT_COLS} FROM segments WHERE id=?1"), [id], segment_row)
-                .optional()
-        })
+        self.with(|c| c.query_row(&format!("SELECT {SEGMENT_COLS} FROM segments WHERE id=?1"), [id], segment_row).optional())
     }
 
     pub fn mark_echo(&self, segment_id: i64) -> Result<()> {
@@ -472,10 +424,7 @@ impl Db {
     pub fn link_segments_to_request(&self, ids: &[i64], request_id: &str) -> Result<()> {
         self.tx(|t| {
             for id in ids {
-                t.execute(
-                    "UPDATE segments SET request_id=?2 WHERE id=?1",
-                    params![id, request_id],
-                )?;
+                t.execute("UPDATE segments SET request_id=?2 WHERE id=?1", params![id, request_id])?;
             }
             Ok(())
         })
@@ -506,9 +455,7 @@ impl Db {
     /// Supprime une phrase de la transcription ; renvoie l'identifiant de sa réunion.
     pub fn delete_segment(&self, segment_id: i64) -> Result<Option<String>> {
         self.with(|c| {
-            let mid: Option<String> = c
-                .query_row("SELECT meeting_id FROM segments WHERE id=?1", [segment_id], |r| r.get(0))
-                .optional()?;
+            let mid: Option<String> = c.query_row("SELECT meeting_id FROM segments WHERE id=?1", [segment_id], |r| r.get(0)).optional()?;
             c.execute("DELETE FROM segments WHERE id=?1", [segment_id])?;
             Ok(mid)
         })
@@ -520,9 +467,7 @@ impl Db {
     pub fn meeting_context(&self, meeting_id: &str) -> Result<crate::context::MeetingContext> {
         self.with(|c| {
             let (text, template): (String, Option<String>) = c
-                .query_row("SELECT text, template FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                .query_row("SELECT text, template FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?
                 .unwrap_or_default();
             let mut st = c.prepare(
@@ -561,9 +506,8 @@ impl Db {
     pub fn planned_meetings(&self) -> Result<Vec<Meeting>> {
         let since = (chrono::Local::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
         self.with(|c| {
-            let mut st = c.prepare(&format!(
-                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"
-            ))?;
+            let mut st =
+                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"))?;
             let rows = st.query_map([since], meeting_row)?;
             rows.collect()
         })
@@ -575,9 +519,8 @@ impl Db {
         let lo = (now - chrono::Duration::minutes(after_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
         let hi = (now + chrono::Duration::minutes(before_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
         let list: Vec<Meeting> = self.with(|c| {
-            let mut st = c.prepare(&format!(
-                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"
-            ))?;
+            let mut st =
+                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"))?;
             let rows = st.query_map([lo, hi], meeting_row)?;
             rows.collect()
         })?;
@@ -624,9 +567,8 @@ impl Db {
     pub fn participants(&self, meeting_id: &str) -> Result<Vec<crate::planning::Participant>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT name, email, source FROM meeting_participants WHERE meeting_id=?1 ORDER BY id")?;
-            let rows = st.query_map([meeting_id], |r| {
-                Ok(crate::planning::Participant { name: r.get(0)?, email: r.get(1)?, source: r.get(2)? })
-            })?;
+            let rows =
+                st.query_map([meeting_id], |r| Ok(crate::planning::Participant { name: r.get(0)?, email: r.get(1)?, source: r.get(2)? }))?;
             rows.collect()
         })
     }
@@ -662,9 +604,7 @@ impl Db {
 
     pub fn context_updated_at(&self, meeting_id: &str) -> Result<Option<String>> {
         self.with(|c| {
-            Ok(c.query_row("SELECT updated_at FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| r.get(0))
-                .optional()?
-                .flatten())
+            Ok(c.query_row("SELECT updated_at FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| r.get(0)).optional()?.flatten())
         })
     }
 
@@ -700,15 +640,7 @@ impl Db {
         })
     }
 
-    pub fn add_context_file(
-        &self,
-        meeting_id: &str,
-        name: &str,
-        kind: &str,
-        size: i64,
-        text: &str,
-        truncated: bool,
-    ) -> Result<i64> {
+    pub fn add_context_file(&self, meeting_id: &str, name: &str, kind: &str, size: i64, text: &str, truncated: bool) -> Result<i64> {
         self.with(|c| {
             c.execute(
                 "INSERT INTO context_files (meeting_id, name, kind, size, text, truncated, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -721,8 +653,7 @@ impl Db {
     /// Supprime un document ; renvoie l'identifiant de sa réunion.
     pub fn delete_context_file(&self, id: i64) -> Result<Option<String>> {
         self.with(|c| {
-            let mid: Option<String> =
-                c.query_row("SELECT meeting_id FROM context_files WHERE id=?1", [id], |r| r.get(0)).optional()?;
+            let mid: Option<String> = c.query_row("SELECT meeting_id FROM context_files WHERE id=?1", [id], |r| r.get(0)).optional()?;
             c.execute("DELETE FROM context_files WHERE id=?1", [id])?;
             Ok(mid)
         })
@@ -746,9 +677,7 @@ impl Db {
     }
 
     pub fn set_segment_speaker(&self, segment_id: i64, speaker: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute("UPDATE segments SET speaker=?2 WHERE id=?1", params![segment_id, speaker])
-        })?;
+        self.with(|c| c.execute("UPDATE segments SET speaker=?2 WHERE id=?1", params![segment_id, speaker]))?;
         Ok(())
     }
 
@@ -785,9 +714,7 @@ impl Db {
                    AND speaker NOT IN (SELECT label FROM speakers WHERE meeting_id=?1) \
                  ORDER BY 1",
             )?;
-            let rows = st.query_map([meeting_id], |r| {
-                Ok(Speaker { label: r.get(0)?, display_name: r.get(1)? })
-            })?;
+            let rows = st.query_map([meeting_id], |r| Ok(Speaker { label: r.get(0)?, display_name: r.get(1)? }))?;
             rows.collect()
         })
     }
@@ -795,9 +722,7 @@ impl Db {
     /// Tous les noms d'intervenants connus (pour les contrôles du mot d'appel).
     pub fn all_speaker_names(&self) -> Result<Vec<String>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT DISTINCT display_name FROM speakers WHERE display_name IS NOT NULL AND display_name <> ''",
-            )?;
+            let mut st = c.prepare("SELECT DISTINCT display_name FROM speakers WHERE display_name IS NOT NULL AND display_name <> ''")?;
             let rows = st.query_map([], |r| r.get(0))?;
             rows.collect()
         })
@@ -808,10 +733,7 @@ impl Db {
     pub fn add_note(&self, meeting_id: &str, text: &str, source: &str) -> Result<Note> {
         let ts = now_iso();
         let id = self.with(|c| {
-            c.execute(
-                "INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)",
-                params![meeting_id, ts, text, source],
-            )?;
+            c.execute("INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)", params![meeting_id, ts, text, source])?;
             Ok(c.last_insert_rowid())
         })?;
         Ok(Note { id, meeting_id: meeting_id.into(), ts, text: text.into(), source: source.into() })
@@ -829,9 +751,7 @@ impl Db {
 
     pub fn notes(&self, meeting_id: &str) -> Result<Vec<Note>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, meeting_id, ts, text, source FROM notes WHERE meeting_id=?1 ORDER BY ts, id",
-            )?;
+            let mut st = c.prepare("SELECT id, meeting_id, ts, text, source FROM notes WHERE meeting_id=?1 ORDER BY ts, id")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(Note {
                     id: r.get(0)?,
@@ -852,8 +772,20 @@ impl Db {
             c.execute(
                 &format!("INSERT INTO requests ({REQUEST_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
                 params![
-                    r.id, r.meeting_id, r.created_at, r.origin, r.intent, r.query, r.context_seconds,
-                    r.tier, r.status, r.started_at, r.finished_at, r.error, r.summary, r.answer_md,
+                    r.id,
+                    r.meeting_id,
+                    r.created_at,
+                    r.origin,
+                    r.intent,
+                    r.query,
+                    r.context_seconds,
+                    r.tier,
+                    r.status,
+                    r.started_at,
+                    r.finished_at,
+                    r.error,
+                    r.summary,
+                    r.answer_md,
                     serde_json::to_string(&r.tools_used).unwrap_or_else(|_| "[]".into())
                 ],
             )
@@ -862,10 +794,7 @@ impl Db {
     }
 
     pub fn get_request(&self, id: &str) -> Result<Option<Request>> {
-        self.with(|c| {
-            c.query_row(&format!("SELECT {REQUEST_COLS} FROM requests WHERE id=?1"), [id], request_row)
-                .optional()
-        })
+        self.with(|c| c.query_row(&format!("SELECT {REQUEST_COLS} FROM requests WHERE id=?1"), [id], request_row).optional())
     }
 
     /// Marks a request as running. False if it is no longer queued or running (cancelled in
@@ -893,8 +822,13 @@ impl Db {
             c.execute(
                 "UPDATE requests SET status=?2, finished_at=?3, summary=?4, answer_md=?5, tools_used=?6, error=?7 WHERE id=?1",
                 params![
-                    id, status, now_iso(), summary, answer_md,
-                    serde_json::to_string(tools_used).unwrap_or_else(|_| "[]".into()), error
+                    id,
+                    status,
+                    now_iso(),
+                    summary,
+                    answer_md,
+                    serde_json::to_string(tools_used).unwrap_or_else(|_| "[]".into()),
+                    error
                 ],
             )
         })?;
@@ -903,9 +837,7 @@ impl Db {
 
     pub fn requests(&self, meeting_id: &str) -> Result<Vec<Request>> {
         self.with(|c| {
-            let mut st = c.prepare(&format!(
-                "SELECT {REQUEST_COLS} FROM requests WHERE meeting_id=?1 ORDER BY created_at, id"
-            ))?;
+            let mut st = c.prepare(&format!("SELECT {REQUEST_COLS} FROM requests WHERE meeting_id=?1 ORDER BY created_at, id"))?;
             let rows = st.query_map([meeting_id], request_row)?;
             rows.collect()
         })
@@ -913,9 +845,7 @@ impl Db {
 
     pub fn recent_requests(&self, limit: i64) -> Result<Vec<Request>> {
         self.with(|c| {
-            let mut st = c.prepare(&format!(
-                "SELECT {REQUEST_COLS} FROM requests ORDER BY created_at DESC, rowid DESC LIMIT ?1"
-            ))?;
+            let mut st = c.prepare(&format!("SELECT {REQUEST_COLS} FROM requests ORDER BY created_at DESC, rowid DESC LIMIT ?1"))?;
             let rows = st.query_map([limit], request_row)?;
             rows.collect()
         })
@@ -938,13 +868,7 @@ impl Db {
     }
 
     pub fn count_active_requests(&self) -> Result<i64> {
-        self.with(|c| {
-            c.query_row(
-                "SELECT COUNT(*) FROM requests WHERE status IN ('queued','running')",
-                [],
-                |r| r.get(0),
-            )
-        })
+        self.with(|c| c.query_row("SELECT COUNT(*) FROM requests WHERE status IN ('queued','running')", [], |r| r.get(0)))
     }
 
     // ---------------------------------------------------------------- comptes rendus
@@ -960,11 +884,8 @@ impl Db {
     ) -> Result<i64> {
         let now = now_iso();
         self.tx(|t| {
-            let version: i64 = t.query_row(
-                "SELECT COALESCE(MAX(version),0)+1 FROM report_versions WHERE meeting_id=?1",
-                [meeting_id],
-                |r| r.get(0),
-            )?;
+            let version: i64 =
+                t.query_row("SELECT COALESCE(MAX(version),0)+1 FROM report_versions WHERE meeting_id=?1", [meeting_id], |r| r.get(0))?;
             t.execute(
                 "INSERT INTO report_versions (meeting_id, version, markdown, generated_at, provider, model, correlated) \
                  VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -1006,9 +927,8 @@ impl Db {
 
     pub fn report_versions(&self, meeting_id: &str) -> Result<Vec<ReportVersion>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT version, generated_at, correlated FROM report_versions WHERE meeting_id=?1 ORDER BY version DESC",
-            )?;
+            let mut st =
+                c.prepare("SELECT version, generated_at, correlated FROM report_versions WHERE meeting_id=?1 ORDER BY version DESC")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(ReportVersion {
                     version: r.get(0)?,
@@ -1035,9 +955,7 @@ impl Db {
 
     pub fn refs(&self, meeting_id: &str) -> Result<Vec<ReportRef>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, kind, ref, title, url, verified, note FROM report_refs WHERE meeting_id=?1 ORDER BY id",
-            )?;
+            let mut st = c.prepare("SELECT id, kind, ref, title, url, verified, note FROM report_refs WHERE meeting_id=?1 ORDER BY id")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(ReportRef {
                     id: r.get(0)?,
@@ -1073,10 +991,7 @@ impl Db {
             t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
             t.execute("DELETE FROM actions WHERE meeting_id=?1", [meeting_id])?;
             for d in decisions {
-                t.execute(
-                    "INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)",
-                    params![meeting_id, d, now],
-                )?;
+                t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
             }
             for (owner, text, due) in actions {
                 let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
@@ -1101,9 +1016,7 @@ impl Db {
 
     pub fn decisions(&self, meeting_id: &str) -> Result<Vec<Decision>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, meeting_id, text, created_at FROM decisions WHERE meeting_id=?1 ORDER BY id",
-            )?;
+            let mut st = c.prepare("SELECT id, meeting_id, text, created_at FROM decisions WHERE meeting_id=?1 ORDER BY id")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(Decision {
                     id: r.get(0)?,
@@ -1136,9 +1049,7 @@ impl Db {
 
     pub fn actions(&self, meeting_id: &str) -> Result<Vec<Action>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, meeting_id, owner, text, due, status FROM actions WHERE meeting_id=?1 ORDER BY id",
-            )?;
+            let mut st = c.prepare("SELECT id, meeting_id, owner, text, due, status FROM actions WHERE meeting_id=?1 ORDER BY id")?;
             let rows = st.query_map([meeting_id], action_row)?;
             rows.collect()
         })
@@ -1189,9 +1100,7 @@ impl Db {
 
     pub fn drafts(&self, meeting_id: &str) -> Result<Vec<Draft>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, kind, target, body, created_at FROM drafts WHERE meeting_id=?1 ORDER BY id",
-            )?;
+            let mut st = c.prepare("SELECT id, kind, target, body, created_at FROM drafts WHERE meeting_id=?1 ORDER BY id")?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(Draft {
                     id: r.get(0)?,
@@ -1294,43 +1203,28 @@ impl Db {
                 )
                 .optional()?;
             if let Some(j) = &job {
-                t.execute(
-                    "UPDATE jobs SET status='running', started_at=?2, attempts=attempts+1 WHERE id=?1",
-                    params![j.id, now_iso()],
-                )?;
+                t.execute("UPDATE jobs SET status='running', started_at=?2, attempts=attempts+1 WHERE id=?1", params![j.id, now_iso()])?;
             }
             Ok(job)
         })
     }
 
     pub fn finish_job(&self, id: i64, status: &str, error: Option<&str>) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE jobs SET status=?2, finished_at=?3, error=?4 WHERE id=?1",
-                params![id, status, now_iso(), error],
-            )
-        })?;
+        self.with(|c| c.execute("UPDATE jobs SET status=?2, finished_at=?3, error=?4 WHERE id=?1", params![id, status, now_iso(), error]))?;
         Ok(())
     }
 
     pub fn get_job(&self, id: i64) -> Result<Option<Job>> {
         self.with(|c| {
-            c.query_row(
-                "SELECT id, type, meeting_id, payload, status, attempts, created_at, error FROM jobs WHERE id=?1",
-                [id],
-                job_row,
-            )
-            .optional()
+            c.query_row("SELECT id, type, meeting_id, payload, status, attempts, created_at, error FROM jobs WHERE id=?1", [id], job_row)
+                .optional()
         })
     }
 
     /// Au redémarrage : les tâches interrompues repartent (3 essais au maximum).
     pub fn recover_jobs(&self) -> Result<usize> {
         self.with(|c| {
-            c.execute(
-                "UPDATE jobs SET status='error', error='abandonnée après 3 essais' WHERE status='running' AND attempts>=3",
-                [],
-            )?;
+            c.execute("UPDATE jobs SET status='error', error='abandonnée après 3 essais' WHERE status='running' AND attempts>=3", [])?;
             // Their requests would otherwise stay queued or running forever.
             c.execute(
                 "UPDATE requests SET status='error', finished_at=?1, error='abandonnée après 3 essais' \
@@ -1370,9 +1264,7 @@ impl Db {
 
     pub fn list_repos(&self) -> Result<Vec<Repo>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos ORDER BY label, id",
-            )?;
+            let mut st = c.prepare("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos ORDER BY label, id")?;
             let rows = st.query_map([], repo_row)?;
             rows.collect()
         })
@@ -1385,11 +1277,7 @@ impl Db {
                  ON CONFLICT(path) DO UPDATE SET label=excluded.label",
                 params![label, path],
             )?;
-            c.query_row(
-                "SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1",
-                [path],
-                repo_row,
-            )
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1", [path], repo_row)
         })
     }
 
@@ -1399,11 +1287,7 @@ impl Db {
                 "UPDATE repos SET label=?2, path=?3, use_live=?4, use_correlation=?5, exclude_globs=?6 WHERE id=?1",
                 params![r.id, r.label, r.path, r.use_live as i64, r.use_correlation as i64, r.exclude_globs],
             )?;
-            c.query_row(
-                "SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE id=?1",
-                [r.id],
-                repo_row,
-            )
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE id=?1", [r.id], repo_row)
         })
     }
 
@@ -1440,10 +1324,7 @@ impl Db {
                     params![provider, name, status, now, write_blockable as i64],
                 )?;
             }
-            t.execute(
-                "UPDATE connectors SET use_live=0, use_correlation=0 WHERE provider=?1 AND write_blockable=0",
-                [provider],
-            )?;
+            t.execute("UPDATE connectors SET use_live=0, use_correlation=0 WHERE provider=?1 AND write_blockable=0", [provider])?;
             Ok(())
         })
     }
@@ -1452,10 +1333,7 @@ impl Db {
         self.with(|c| {
             let wb: i64 = c.query_row("SELECT write_blockable FROM connectors WHERE id=?1", [id], |r| r.get(0))?;
             let (l, co) = if wb == 0 { (false, false) } else { (use_live, use_correlation) };
-            c.execute(
-                "UPDATE connectors SET use_live=?2, use_correlation=?3 WHERE id=?1",
-                params![id, l as i64, co as i64],
-            )?;
+            c.execute("UPDATE connectors SET use_live=?2, use_correlation=?3 WHERE id=?1", params![id, l as i64, co as i64])?;
             c.query_row(
                 "SELECT id, provider, name, status, detected_at, use_live, use_correlation, write_blockable FROM connectors WHERE id=?1",
                 [id],
@@ -1467,10 +1345,7 @@ impl Db {
     // ---------------------------------------------------------------- réglages / runtime
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        self.with(|c| {
-            c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0))
-                .optional()
-        })
+        self.with(|c| c.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional())
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
@@ -1495,12 +1370,7 @@ impl Db {
     }
 
     pub fn get_runtime(&self, key: &str) -> Result<Option<(String, String)>> {
-        self.with(|c| {
-            c.query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [key], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()
-        })
+        self.with(|c| c.query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional())
     }
 
     /// Vrai si l'app a signalé sa présence il y a moins de 15 s.
@@ -1515,9 +1385,7 @@ impl Db {
         let pid = pid.to_string();
         self.tx(|c| {
             let current: Option<(String, String)> = c
-                .query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [HEARTBEAT], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+                .query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [HEARTBEAT], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
             if current.is_some_and(|(owner, at)| owner != pid && heartbeat_fresh(&at)) {
                 return Ok(false);
@@ -1633,19 +1501,24 @@ impl Db {
 
     /// Supprime les transcriptions des réunions plus anciennes que la date donnée.
     pub fn purge_transcripts_before(&self, before: &str) -> Result<usize> {
-        self.with(|c| {
-            c.execute(
-                "DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE started_at < ?1)",
-                [before],
-            )
-        })
+        self.with(|c| c.execute("DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE started_at < ?1)", [before]))
     }
 
     pub fn delete_all(&self) -> Result<()> {
         self.tx(|t| {
             for table in [
-                "segments", "speakers", "notes", "requests", "report_refs", "report_versions", "reports",
-                "decisions", "actions", "drafts", "jobs", "meetings",
+                "segments",
+                "speakers",
+                "notes",
+                "requests",
+                "report_refs",
+                "report_versions",
+                "reports",
+                "decisions",
+                "actions",
+                "drafts",
+                "jobs",
+                "meetings",
             ] {
                 t.execute(&format!("DELETE FROM {table}"), [])?;
             }
@@ -1724,9 +1597,7 @@ mod tests {
         assert_eq!(db.segments("m1", false, false).unwrap().len(), 1);
         // accents ignorés
         assert_eq!(db.search("verrou de créneau Ms-Booking", 10).unwrap().len(), 1);
-        let list = db
-            .list_meetings(&MeetingFilter { query: Some("creneau".into()), ..Default::default() })
-            .unwrap();
+        let list = db.list_meetings(&MeetingFilter { query: Some("creneau".into()), ..Default::default() }).unwrap();
         assert_eq!(list.len(), 1);
         assert!(list[0].snippet.as_deref().unwrap_or("").contains("créneau"));
     }
@@ -1802,8 +1673,7 @@ mod tests {
         assert!(!db.other_process_running().unwrap(), "our own heartbeat");
         db.set_runtime("app_heartbeat", "999999999").unwrap();
         assert!(db.other_process_running().unwrap());
-        db.with(|c| c.execute("UPDATE runtime SET updated_at='1970-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", []))
-            .unwrap();
+        db.with(|c| c.execute("UPDATE runtime SET updated_at='1970-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
         assert!(!db.other_process_running().unwrap(), "stale heartbeat");
     }
 
@@ -1817,8 +1687,7 @@ mod tests {
         assert_eq!(owner(&db).as_deref(), Some("100"));
         db.release_heartbeat(200).unwrap();
         assert_eq!(owner(&db).as_deref(), Some("100"), "only the owner releases it");
-        db.with(|c| c.execute("UPDATE runtime SET updated_at='2020-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", []))
-            .unwrap();
+        db.with(|c| c.execute("UPDATE runtime SET updated_at='2020-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
         assert!(db.beat_heartbeat(200).unwrap(), "stale: taken over");
         db.release_heartbeat(200).unwrap();
         assert!(!db.app_is_running().unwrap());
@@ -1875,12 +1744,8 @@ mod tests {
     fn actions_conservent_leur_etat() {
         let db = Db::open_in_memory().unwrap();
         db.insert_meeting(&meeting("m1", "Daily")).unwrap();
-        db.replace_decisions_actions(
-            "m1",
-            &["On garde le verrou".into()],
-            &[(Some("Marie".into()), "Corriger APP-1234".into(), None)],
-        )
-        .unwrap();
+        db.replace_decisions_actions("m1", &["On garde le verrou".into()], &[(Some("Marie".into()), "Corriger APP-1234".into(), None)])
+            .unwrap();
         let a = db.actions("m1").unwrap();
         db.set_action_status(a[0].id, "done").unwrap();
         db.replace_decisions_actions(

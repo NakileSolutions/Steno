@@ -137,11 +137,7 @@ fn word_hits(word: &str, denied: &str) -> bool {
 
 /// Normalise un nom de serveur MCP (« claude.ai Atlassian » ≈ « claude_ai_Atlassian »).
 pub fn norm_server(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
-        .collect::<String>()
-        .trim_matches('_')
-        .to_string()
+    s.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect::<String>().trim_matches('_').to_string()
 }
 
 /// Le fichier est-il dans le dossier d'un skill (un parent contient `SKILL.md`) ou d'un
@@ -200,19 +196,13 @@ impl ReadOnlyPolicy {
     }
 
     fn roots(&self) -> Vec<PathBuf> {
-        self.readable_dirs
-            .iter()
-            .map(|d| d.canonicalize().unwrap_or_else(|_| d.clone()))
-            .collect()
+        self.readable_dirs.iter().map(|d| d.canonicalize().unwrap_or_else(|_| d.clone())).collect()
     }
 
     /// Le chemin est-il dans un dossier lisible ?
     pub fn check_path(&self, path: &str, cwd: &Path) -> Result<(), String> {
-        let expanded = if let Some(rest) = path.strip_prefix("~/") {
-            dirs::home_dir().unwrap_or_default().join(rest)
-        } else {
-            PathBuf::from(path)
-        };
+        let expanded =
+            if let Some(rest) = path.strip_prefix("~/") { dirs::home_dir().unwrap_or_default().join(rest) } else { PathBuf::from(path) };
         let abs = if expanded.is_absolute() { expanded } else { cwd.join(expanded) };
         // Résoudre ce qui existe (liens symboliques, ..).
         let resolved = abs.canonicalize().unwrap_or_else(|_| lexical_normalize(&abs));

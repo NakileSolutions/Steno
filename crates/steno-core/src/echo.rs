@@ -42,9 +42,7 @@ impl EchoFilter {
     /// Un segment `me` arrive : renvoie vrai s'il s'agit d'un écho d'un segment `them` récent.
     pub fn check_me(&mut self, id: i64, t0: f64, t1: f64, text: &str) -> bool {
         Self::prune(&mut self.them, t1);
-        let echo = self.them.iter().any(|r| {
-            overlaps(t0, t1, r.t0, r.t1) && crate::text::similarity(&r.text, text) > SIMILARITY_THRESHOLD
-        });
+        let echo = self.them.iter().any(|r| overlaps(t0, t1, r.t0, r.t1) && crate::text::similarity(&r.text, text) > SIMILARITY_THRESHOLD);
         if !echo {
             self.me.push_back(Recent { id, t0, t1, text: text.to_string() });
             Self::prune(&mut self.me, t1);

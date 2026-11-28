@@ -95,8 +95,14 @@ mod tests {
     #[test]
     fn analyse() {
         assert_eq!(parse_ppid("1234 (Web Content (x)) S 99 1234 1234 0 -1"), Some(99));
-        assert_eq!(parse_flatpak_info("[Application]\nname=com.slack.Slack\nruntime=x\n[Instance]\nname=autre"), Some("com.slack.Slack".into()));
-        assert_eq!(parse_snap("0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.slack.slack-2c3e.scope\n"), Some("slack".into()));
+        assert_eq!(
+            parse_flatpak_info("[Application]\nname=com.slack.Slack\nruntime=x\n[Instance]\nname=autre"),
+            Some("com.slack.Slack".into())
+        );
+        assert_eq!(
+            parse_snap("0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.slack.slack-2c3e.scope\n"),
+            Some("slack".into())
+        );
         assert_eq!(parse_snap("0::/user.slice"), None);
         let me = info(std::process::id()).unwrap();
         assert!(!me.names.is_empty());

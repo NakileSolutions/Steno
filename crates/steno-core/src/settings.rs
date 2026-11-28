@@ -65,7 +65,6 @@ impl Default for ReportSettings {
     }
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TierModels {
@@ -270,11 +269,7 @@ pub struct Shortcuts {
 
 impl Default for Shortcuts {
     fn default() -> Self {
-        Shortcuts {
-            toggle: "Ctrl+Alt+S".into(),
-            aside: "Ctrl+Alt+Space".into(),
-            quick_note: "Ctrl+Alt+N".into(),
-        }
+        Shortcuts { toggle: "Ctrl+Alt+S".into(), aside: "Ctrl+Alt+Space".into(), quick_note: "Ctrl+Alt+N".into() }
     }
 }
 
@@ -456,8 +451,8 @@ impl Default for AudioSettings {
 
 /// Langues de la retranscription de fin de réunion (modèle Canary 1B v2).
 pub const FINAL_LANGUAGES: &[&str] = &[
-    "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl",
-    "pt", "ro", "ru", "sk", "sl", "sv", "uk",
+    "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk",
+    "sl", "sv", "uk",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -553,7 +548,11 @@ const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy"
 pub fn lang_from_code(code: &str) -> &'static str {
     let c = code.trim().to_lowercase();
     let base: String = c.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
-    if base == "fr" || base.len() < 2 || base == "posix" { "fr" } else { "en" }
+    if base == "fr" || base.len() < 2 || base == "posix" {
+        "fr"
+    } else {
+        "en"
+    }
 }
 
 /// Langue du système, `fr` ou `en` : préférences de l'utilisateur sur macOS, variables de
@@ -570,8 +569,7 @@ pub fn system_lang() -> &'static str {
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
                 .unwrap_or_default();
-            let first =
-                mac.split(['"', ',', '(', ')', '\n', ' ']).find(|w| w.len() >= 2).unwrap_or(&from_env).to_lowercase();
+            let first = mac.split(['"', ',', '(', ')', '\n', ' ']).find(|w| w.len() >= 2).unwrap_or(&from_env).to_lowercase();
             let pick = if first.is_empty() { from_env.to_lowercase() } else { first };
             lang_from_code(&pick)
         }
@@ -653,8 +651,7 @@ impl Settings {
             self.privacy.consent_message = DEFAULT_CONSENT_MESSAGE.into();
         }
         // Modèles perso : nom obligatoire, identifiant unique dérivé du nom, distinct des modèles intégrés.
-        let mut ids: std::collections::HashSet<String> =
-            crate::report::BUILTIN_TEMPLATES.iter().map(|t| t.id.to_string()).collect();
+        let mut ids: std::collections::HashSet<String> = crate::report::BUILTIN_TEMPLATES.iter().map(|t| t.id.to_string()).collect();
         let mut templates = vec![];
         for mut t in std::mem::take(&mut self.report.templates) {
             t.name = t.name.trim().to_string();
@@ -687,16 +684,14 @@ impl Settings {
             self.profile.theme = "auto".into();
         }
         let lang = self.audio.final_transcription.trim().to_lowercase();
-        self.audio.final_transcription =
-            if FINAL_LANGUAGES.contains(&lang.as_str()) { lang } else { "off".into() };
+        self.audio.final_transcription = if FINAL_LANGUAGES.contains(&lang.as_str()) { lang } else { "off".into() };
         if !["none", "system", "headset"].contains(&self.voice.feedback.as_str()) {
             self.voice.feedback = "system".into();
         }
         if !["off", "on_demand", "auto"].contains(&self.correlation.mode.as_str()) {
             anyhow::bail!("mode de corrélation inconnu : {}", self.correlation.mode);
         }
-        regex::Regex::new(&self.profile.jira_key_pattern)
-            .context("motif des clés Jira invalide")?;
+        regex::Regex::new(&self.profile.jira_key_pattern).context("motif des clés Jira invalide")?;
         self.agent.max_parallel = self.agent.max_parallel.clamp(1, 8);
         self.audio.silence_ms = self.audio.silence_ms.clamp(500, 3000);
         if self.audio.end_grace_s == 0 {
@@ -830,8 +825,20 @@ mod tests {
         assert_eq!(short_app_name(s.audio.call_app("teams").unwrap()), "Teams");
         assert_eq!(short_app_name(s.audio.call_app("browser").unwrap()), "Navigateur");
         let mut s = s;
-        s.audio.call_apps.push(CallApp { id: " Mon App ".into(), name: "Mon app".into(), bundles: vec!["com.x".into()], enabled: true, browser: false });
-        s.audio.call_apps.push(CallApp { id: "slack".into(), name: "doublon".into(), bundles: vec!["x".into()], enabled: true, browser: false });
+        s.audio.call_apps.push(CallApp {
+            id: " Mon App ".into(),
+            name: "Mon app".into(),
+            bundles: vec!["com.x".into()],
+            enabled: true,
+            browser: false,
+        });
+        s.audio.call_apps.push(CallApp {
+            id: "slack".into(),
+            name: "doublon".into(),
+            bundles: vec!["x".into()],
+            enabled: true,
+            browser: false,
+        });
         let v = s.validated().unwrap();
         assert!(v.audio.call_app("mon-app").is_some());
         assert_eq!(v.audio.call_apps.iter().filter(|a| a.id == "slack").count(), 1);
@@ -884,9 +891,8 @@ mod tests {
         assert_eq!(lang_from_code("C.UTF-8"), "fr");
         assert_eq!(lang_from_code("POSIX"), "fr");
         assert_eq!(lang_from_code(""), "fr");
-        let env = |vars: &'static [(&'static str, &'static str)]| {
-            move |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
-        };
+        let env =
+            |vars: &'static [(&'static str, &'static str)]| move |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string());
         assert_eq!(lang_from_env(env(&[("LANGUAGE", "en_GB:fr"), ("LANG", "fr_FR.UTF-8")])), "en");
         assert_eq!(lang_from_env(env(&[("LANGUAGE", ""), ("LC_ALL", ""), ("LC_MESSAGES", "fr_BE.UTF-8"), ("LANG", "en_US.UTF-8")])), "fr");
         assert_eq!(lang_from_env(env(&[("LANG", "de_DE.UTF-8")])), "en");
@@ -908,7 +914,13 @@ mod tests {
     #[test]
     fn reglages_importes_d_un_mac() {
         let mut apps = macos_call_apps();
-        apps.push(CallApp { id: "perso".into(), name: "Perso".into(), bundles: vec!["com.perso.app".into()], enabled: true, browser: false });
+        apps.push(CallApp {
+            id: "perso".into(),
+            name: "Perso".into(),
+            bundles: vec!["com.perso.app".into()],
+            enabled: true,
+            browser: false,
+        });
         // Slack déjà adapté à la main : on n'y touche pas.
         apps[1].bundles.push("slack-beta".into());
         complete_linux_bundles(&mut apps);

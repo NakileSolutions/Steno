@@ -69,9 +69,7 @@ pub fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: imp
 /// Le dossier des modèles contient Parakeet (sous-dossier dont le nom contient « parakeet »).
 pub fn parakeet_present(dir: &std::path::Path) -> bool {
     std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten().any(|e| e.path().is_dir() && e.file_name().to_string_lossy().to_lowercase().contains("parakeet"))
-        })
+        .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.file_name().to_string_lossy().to_lowercase().contains("parakeet")))
         .unwrap_or(false)
 }
 
@@ -151,9 +149,7 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
     let flatpaks = flatpak_apps();
     let cwd = std::env::temp_dir();
     let path = std::env::var("PATH").unwrap_or_default();
-    v.push(call_apps_item(core, |app| {
-        linux_app_installed(&app.bundles, &flatpaks, |b| which::which_in(b, Some(&path), &cwd).is_ok())
-    }));
+    v.push(call_apps_item(core, |app| linux_app_installed(&app.bundles, &flatpaks, |b| which::which_in(b, Some(&path), &cwd).is_ok())));
 
     let models = crate::paths::models_dir();
     v.push(if parakeet_present(&models) {
@@ -204,9 +200,7 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     #[cfg(target_os = "macos")]
     {
         match macos_version() {
-            Some((maj, min, patch)) if (maj, min) >= (14, 2) => {
-                v.push(item("macOS", "ok", format!("macOS {maj}.{min}.{patch}"), None))
-            }
+            Some((maj, min, patch)) if (maj, min) >= (14, 2) => v.push(item("macOS", "ok", format!("macOS {maj}.{min}.{patch}"), None)),
             Some((maj, min, patch)) => v.push(item(
                 "macOS",
                 "error",
@@ -383,9 +377,7 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     }
     let lang = s.lang();
     let tr = |t: &str| crate::i18n_messages::localize(lang, t);
-    v.into_iter()
-        .map(|i| DoctorItem { name: tr(&i.name), message: tr(&i.message), fix: i.fix.as_deref().map(tr), ..i })
-        .collect()
+    v.into_iter().map(|i| DoctorItem { name: tr(&i.name), message: tr(&i.message), fix: i.fix.as_deref().map(tr), ..i }).collect()
 }
 
 #[cfg(test)]
@@ -401,7 +393,10 @@ mod tests {
     fn distribution_linux() {
         let ubuntu = "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\n";
         assert_eq!(parse_os_release(ubuntu).as_deref(), Some("Ubuntu 24.04.1 LTS"));
-        assert_eq!(parse_os_release("NAME='Debian GNU/Linux'\nVERSION=\"12 (bookworm)\"\n").as_deref(), Some("Debian GNU/Linux 12 (bookworm)"));
+        assert_eq!(
+            parse_os_release("NAME='Debian GNU/Linux'\nVERSION=\"12 (bookworm)\"\n").as_deref(),
+            Some("Debian GNU/Linux 12 (bookworm)")
+        );
         assert_eq!(parse_os_release("ID=x\n"), None);
     }
 

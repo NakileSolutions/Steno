@@ -119,7 +119,9 @@ pub enum SidecarEvent {
     },
     /// Fin du processus (interne, jamais reçu sur le fil).
     #[serde(skip)]
-    Exited { code: Option<i32> },
+    Exited {
+        code: Option<i32>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -153,7 +155,9 @@ pub struct WatchApp {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum SidecarCommand {
     /// Apps de visio à surveiller.
-    Watch { apps: Vec<WatchApp> },
+    Watch {
+        apps: Vec<WatchApp>,
+    },
     Start {
         vocabulary: Vec<String>,
         silence_ms: u32,
@@ -173,19 +177,30 @@ pub enum SidecarCommand {
         language: String,
     },
     /// Change de micro (pendant la capture ou pour le prochain `start`).
-    SetInput { device: Option<String> },
+    SetInput {
+        device: Option<String>,
+    },
     /// Demande la liste des périphériques.
     Devices,
     /// Joue le signal de détection sur une sortie (`None` = sortie par défaut).
-    Play { sound: String, device: Option<String> },
+    Play {
+        sound: String,
+        device: Option<String>,
+    },
     Stop,
-    Aside { on: bool },
+    Aside {
+        on: bool,
+    },
     /// Coupe (ou rétablit) le micro dans Sténo.
-    Mute { on: bool },
+    Mute {
+        on: bool,
+    },
     /// Met la capture en pause (rien n'est transcrit) / la reprend.
     Pause,
     Resume,
-    WakeTest { seconds: u32 },
+    WakeTest {
+        seconds: u32,
+    },
     Diarize {
         meeting_id: String,
         audio_dir: String,
@@ -203,7 +218,9 @@ pub enum SidecarCommand {
     },
     Permissions,
     /// Déclenche l'invite système du droit (`microphone | system_audio | accessibility`).
-    RequestPermission { kind: String },
+    RequestPermission {
+        kind: String,
+    },
     /// Événements du calendrier (ISO 8601).
     CalendarEvents {
         #[serde(skip_serializing_if = "Option::is_none")]

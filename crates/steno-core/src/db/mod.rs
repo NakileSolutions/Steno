@@ -2,8 +2,8 @@
 
 mod queries;
 
-pub use queries::NewSegment;
 pub use queries::utc_in as queries_utc_in;
+pub use queries::NewSegment;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -48,12 +48,10 @@ impl Db {
     /// Ouvre (ou crée) la base au chemin donné et applique les migrations.
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("impossible de créer {}", dir.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| format!("impossible de créer {}", dir.display()))?;
         }
         let existed = path.exists();
-        let mut conn = Connection::open(path)
-            .with_context(|| format!("impossible d'ouvrir la base {}", path.display()))?;
+        let mut conn = Connection::open(path).with_context(|| format!("impossible d'ouvrir la base {}", path.display()))?;
         configure(&conn)?;
         #[cfg(unix)]
         {
@@ -71,15 +69,11 @@ impl Db {
                     chrono::Local::now().format("%Y%m%d-%H%M%S")
                 ));
                 let _ = std::fs::create_dir_all(crate::paths::backups_dir());
-                conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()])
-                    .context("sauvegarde avant migration")?;
+                conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()]).context("sauvegarde avant migration")?;
             }
         }
         migs.to_latest(&mut conn).context("migration de la base")?;
-        Ok(Db {
-            conn: Arc::new(Mutex::new(conn)),
-            path: Some(path.to_path_buf()),
-        })
+        Ok(Db { conn: Arc::new(Mutex::new(conn)), path: Some(path.to_path_buf()) })
     }
 
     /// Ouvre la base par défaut (`paths::db_path()`).
@@ -92,10 +86,7 @@ impl Db {
         let mut conn = Connection::open_in_memory()?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrations().to_latest(&mut conn)?;
-        Ok(Db {
-            conn: Arc::new(Mutex::new(conn)),
-            path: None,
-        })
+        Ok(Db { conn: Arc::new(Mutex::new(conn)), path: None })
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -145,13 +136,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("steno.db");
         let db = Db::open(&p).unwrap();
-        db.with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('a', '1')", []))
-            .unwrap();
+        db.with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('a', '1')", [])).unwrap();
         drop(db);
         let db = Db::open(&p).unwrap();
-        let v: String = db
-            .with(|c| c.query_row("SELECT value FROM settings WHERE key='a'", [], |r| r.get(0)))
-            .unwrap();
+        let v: String = db.with(|c| c.query_row("SELECT value FROM settings WHERE key='a'", [], |r| r.get(0))).unwrap();
         assert_eq!(v, "1");
         #[cfg(unix)]
         {

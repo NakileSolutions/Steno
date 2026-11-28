@@ -54,14 +54,7 @@ pub struct UpdateStatus {
 /// Compare deux versions `x.y.z` (suffixes ignorés). `true` si `a` est plus récente que `b`.
 pub fn newer(a: &str, b: &str) -> bool {
     fn parts(v: &str) -> Vec<u64> {
-        v.trim()
-            .trim_start_matches('v')
-            .split(['-', '+'])
-            .next()
-            .unwrap_or("")
-            .split('.')
-            .map(|p| p.parse().unwrap_or(0))
-            .collect()
+        v.trim().trim_start_matches('v').split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect()
     }
     let (a, b) = (parts(a), parts(b));
     for i in 0..a.len().max(b.len()) {
@@ -157,8 +150,8 @@ const INSTALL_SCRIPT: &str = include_str!("../../../scripts/install.sh");
 
 /// Reason why the prebuilt package of a release cannot be installed on this computer.
 pub fn prebuilt_blocker() -> Option<String> {
-    let supported = (cfg!(target_os = "macos") && cfg!(target_arch = "aarch64"))
-        || (cfg!(target_os = "linux") && cfg!(target_arch = "x86_64"));
+    let supported =
+        (cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) || (cfg!(target_os = "linux") && cfg!(target_arch = "x86_64"));
     if !supported {
         return Some("pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)".into());
     }
@@ -169,7 +162,8 @@ pub fn prebuilt_blocker() -> Option<String> {
         tools.push(("apt-get", "apt-get"));
         tools.push(("pkexec", "pkexec (polkit)"));
     }
-    let missing: Vec<&str> = tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(&path), &cwd).is_err()).map(|(_, l)| l).collect();
+    let missing: Vec<&str> =
+        tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(&path), &cwd).is_err()).map(|(_, l)| l).collect();
     if !missing.is_empty() {
         return Some(format!("outils manquants pour installer la version précompilée : {} (README)", missing.join(", ")));
     }
@@ -271,7 +265,10 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
                     let _ = inner.db.set_runtime("update_notified", v);
                     inner.emit(CoreEvent::Notify {
                         title: if inner.lang() == "en" { format!("Sténo {v} is available") } else { format!("Sténo {v} est disponible") },
-                        body: inner.tr("Cliquez pour voir les nouveautés et installer la mise à jour.", "Click to see what’s new and install the update."),
+                        body: inner.tr(
+                            "Cliquez pour voir les nouveautés et installer la mise à jour.",
+                            "Click to see what’s new and install the update.",
+                        ),
                         route: Some("/settings?section=updates".into()),
                     });
                 }
@@ -482,11 +479,7 @@ pub fn missing_tools(path: &str) -> Vec<&'static str> {
         tools.push(("cc", "cc (build-essential)"));
     }
     let cwd = std::env::temp_dir();
-    tools
-        .into_iter()
-        .filter(|(bin, _)| which::which_in(bin, Some(path), &cwd).is_err())
-        .map(|(_, label)| label)
-        .collect()
+    tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(path), &cwd).is_err()).map(|(_, label)| label).collect()
 }
 
 /// Vérification au démarrage puis toutes les 6 h ; installation automatique si demandée,
@@ -536,7 +529,8 @@ mod tests {
     #[test]
     fn embedded_install_script_verifies_the_release() {
         // The in-app update must never install a package without checking its attestation.
-        for needle in ["gh attestation verify", "--signer-workflow", "--source-ref \"refs/tags/v$VERSION\"", "--bundle", "local-signing.sh"] {
+        for needle in ["gh attestation verify", "--signer-workflow", "--source-ref \"refs/tags/v$VERSION\"", "--bundle", "local-signing.sh"]
+        {
             assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
         }
     }

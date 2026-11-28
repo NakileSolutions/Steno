@@ -368,7 +368,16 @@ mod tests {
     use super::*;
 
     fn client(kind: ClientKind, index: u32, pid: u32, binary: &str, name: &str) -> AudioClient {
-        AudioClient { kind, index, pid: Some(pid), binary: Some(binary.into()).filter(|b: &String| !b.is_empty()), app_name: Some(name.into()), app_ids: vec![], sink: Some(0), corked: false }
+        AudioClient {
+            kind,
+            index,
+            pid: Some(pid),
+            binary: Some(binary.into()).filter(|b: &String| !b.is_empty()),
+            app_name: Some(name.into()),
+            app_ids: vec![],
+            sink: Some(0),
+            corked: false,
+        }
     }
     fn proc_(pid: u32, ppid: u32, names: &[&str]) -> (u32, ProcInfo) {
         (pid, ProcInfo { pid, ppid: Some(ppid), names: names.iter().map(|n| n.to_string()).collect() })
