@@ -193,7 +193,8 @@ actor Controller {
             keepAudio: options.keepAudio,
             audioDir: options.audioDir.map { URL(fileURLWithPath: $0, isDirectory: true) },
             inputDevice: inputSelection.uid,
-            room: options.room
+            room: options.room,
+            language: options.language
         )
         let s = CaptureSession(config: config, output: output, permissions: permissions, models: models)
         session = s

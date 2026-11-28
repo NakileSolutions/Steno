@@ -36,6 +36,8 @@ final class CaptureSession {
         /// Réunion en présentiel : micro seul, sans tap ni voice processing (rien n'est joué,
         /// et le traitement de la voix atténuerait les personnes éloignées du micro).
         var room: Bool = false
+        /// Spoken language hint for the recognizer (ISO code; nil = not sent by the core).
+        var language: String? = nil
     }
 
     enum TapMode {
@@ -122,6 +124,7 @@ final class CaptureSession {
                 sessionStartUptime: uptime,
                 silenceMs: config.silenceMs,
                 vocabulary: config.vocabulary,
+                language: config.language,
                 models: models,
                 wav: wav,
                 meter: meter,

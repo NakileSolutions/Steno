@@ -283,6 +283,8 @@ struct StartOptions: Equatable {
     var inputDevice: DeviceSelection?
     /// Réunion en présentiel : micro seul (ni tap ni voice processing).
     var room: Bool = false
+    /// Spoken language hint for live transcription (ISO code, lowercased); nil = field absent.
+    var language: String?
 
     /// Bornes raisonnables pour `silence_ms` (le plan vise 0,8 à 1,2 s).
     static let silenceRange = 300...3000
@@ -379,6 +381,9 @@ enum CommandParser {
                 opts.apps = uniqueTrimmed(p.apps ?? [])
                 opts.inputDevice = p.inputDevice
                 opts.room = p.room ?? false
+                if let lang = p.language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !lang.isEmpty {
+                    opts.language = lang
+                }
                 return .success(.start(opts))
 
             case "set_input":
@@ -562,6 +567,7 @@ enum CommandParser {
         /// nil = absent (≠ `null`, qui demande le micro par défaut).
         let inputDevice: DeviceSelection?
         let room: Bool?
+        let language: String?
 
         enum CodingKeys: String, CodingKey {
             case vocabulary
@@ -571,6 +577,7 @@ enum CommandParser {
             case apps
             case inputDevice = "input_device"
             case room
+            case language
         }
 
         init(from decoder: Decoder) throws {
@@ -582,6 +589,7 @@ enum CommandParser {
             apps = try c.decodeIfPresent([String].self, forKey: .apps)
             inputDevice = try CommandParser.decodeSelection(c, forKey: .inputDevice)
             room = try c.decodeIfPresent(Bool.self, forKey: .room)
+            language = try c.decodeIfPresent(String.self, forKey: .language)
         }
     }
 

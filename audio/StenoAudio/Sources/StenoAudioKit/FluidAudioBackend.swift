@@ -177,13 +177,26 @@ final class ParakeetRecognizer: SpeechRecognizer {
     }
 
     func transcribeDetailed(_ samples: [Float]) async throws -> (text: String, confidence: Float?) {
+        try await transcribeDetailed(samples, language: nil)
+    }
+
+    func transcribeDetailed(_ samples: [Float], language: String?) async throws -> (text: String, confidence: Float?) {
         var audio = samples
         if audio.count < Self.minimumSamples {
             audio += [Float](repeating: 0, count: Self.minimumSamples - audio.count)
         }
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(audio, decoderState: &state, language: .french)
+        let result = try await manager.transcribe(audio, decoderState: &state, language: Self.hint(for: language))
         return (result.text, result.confidence)
+    }
+
+    /// FluidAudio's hint only constrains the script (Latin, Cyrillic, Greek), except `.french`,
+    /// which also blocks English function words: it must not be applied to English meetings.
+    /// No language from the core (older core) keeps the former `.french` default; a code
+    /// FluidAudio does not know applies no filter.
+    static func hint(for language: String?) -> Language? {
+        guard let language else { return .french }
+        return Language(rawValue: language)
     }
 }
 

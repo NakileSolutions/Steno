@@ -151,6 +151,7 @@ inconnus (compatibilité ascendante).
 {"cmd":"watch","apps":[{"id":"teams","name":"Microsoft Teams","bundles":["com.microsoft.teams2","com.microsoft.teams"]},{"id":"slack","name":"Slack","bundles":["com.tinyspeck.slackmacgap"]}]}
 {"cmd":"start","vocabulary":["Sténo","Atlas"],"silence_ms":1000,"keep_audio":false,"audio_dir":"/…/Caches/Steno/<meeting_id>","apps":["slack"],"input_device":null}
 {"cmd":"start",…,"apps":[],"room":true}   // présentiel : micro seul, sans tap ni voice processing
+{"cmd":"start",…,"language":"en"}          // spoken language hint for live transcription (see below)
 {"cmd":"set_input","device":"BuiltInMicrophoneDevice"}
 {"cmd":"devices"}
 {"cmd":"play","sound":"detect","device":null}
@@ -180,6 +181,11 @@ inconnus (compatibilité ascendante).
 - `start.input_device` / `set_input.device` : UID du micro à utiliser (`null` = micro par
   défaut du système, en suivant ses changements). `set_input` change de micro pendant la
   capture sans l'interrompre (au plus un court trou, horloge `t0/t1` conservée).
+- `start.language`: ISO code of the spoken language, hinted to the live recognizer. The core
+  sends the end-of-meeting retranscription language (`audio.final_transcription`) when one is
+  set, otherwise the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
+  script filter; `fr` also blocks English function words, so an English meeting must not get
+  it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 

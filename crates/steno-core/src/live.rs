@@ -248,6 +248,7 @@ impl Session {
             apps,
             input_device: s.audio.input_device.clone(),
             room,
+            language: s.live_language(),
         });
     }
 

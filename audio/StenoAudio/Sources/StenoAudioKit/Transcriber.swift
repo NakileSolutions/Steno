@@ -12,11 +12,18 @@ protocol SpeechRecognizer: AnyObject {
     func transcribe(_ samples: [Float]) async throws -> String
     /// Texte et confiance du modèle (0…1, nil si inconnue).
     func transcribeDetailed(_ samples: [Float]) async throws -> (text: String, confidence: Float?)
+    /// Same, with the meeting's spoken language (ISO code, nil = unknown) as a hint.
+    func transcribeDetailed(_ samples: [Float], language: String?) async throws -> (text: String, confidence: Float?)
 }
 
 extension SpeechRecognizer {
     func transcribeDetailed(_ samples: [Float]) async throws -> (text: String, confidence: Float?) {
         (try await transcribe(samples), nil)
+    }
+
+    /// Recognizers without a language hint ignore it.
+    func transcribeDetailed(_ samples: [Float], language: String?) async throws -> (text: String, confidence: Float?) {
+        try await transcribeDetailed(samples)
     }
 }
 
