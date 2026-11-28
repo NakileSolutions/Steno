@@ -484,9 +484,9 @@ async fn agent_modele_et_reflexion_par_usage() {
     let r = wait_request(&c, &r.id).await;
     assert_eq!(r.status, "done", "{:?}", r.error);
     assert!(r.answer_md.unwrap().contains("(grok)"));
-    let log = std::fs::read_to_string(env().join("fake-grok.log")).unwrap();
-    let last: Vec<String> = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-    let joined = last.join(" ");
+    // Other tests running in parallel may call the fake `grok` too (`--version`, `models`):
+    // pick this request's call by its question, not the last line of the shared log.
+    let joined = last_call("fake-grok.log", "où est géré le verrou de créneau ?");
     assert!(joined.contains("-m grok-4.7") && joined.contains("--effort medium"), "{joined}");
     assert!(joined.contains("--disallowed-tools"), "lecture seule : outils d'écriture interdits");
 
@@ -497,22 +497,26 @@ async fn agent_modele_et_reflexion_par_usage() {
     let rep = c.db().get_report(&m.id).unwrap().unwrap();
     assert!(rep.markdown.contains("Compte rendu factice (agy)"));
     assert_eq!(rep.provider.as_deref(), Some("antigravity"));
-    let log = std::fs::read_to_string(env().join("fake-agy.log")).unwrap();
-    let last: Vec<String> = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-    let joined = last.join(" ");
+    let joined = last_call("fake-agy.log", "Point tarifs");
     assert!(joined.contains("--model gemini-4-neon-xhigh") && joined.contains("--effort max"), "{joined}");
     assert!(c.db().actions(&m.id).unwrap().iter().any(|a| a.owner.as_deref() == Some("Marie")));
     c.shutdown();
 }
 
-/// Last argument list logged by the fake `codex` that contains `needle`.
-fn last_codex_call(needle: &str) -> String {
-    let log = std::fs::read_to_string(env().join("fake-codex.log")).unwrap();
+/// Last argument list (joined) logged in `file` by a fake agent CLI that contains `needle`.
+/// The logs are shared by tests running in parallel: never rely on the last line alone.
+fn last_call(file: &str, needle: &str) -> String {
+    let log = std::fs::read_to_string(env().join(file)).unwrap();
     log.lines()
         .rev()
         .map(|l| serde_json::from_str::<Vec<String>>(l).unwrap().join(" "))
         .find(|l| l.contains(needle))
-        .unwrap_or_else(|| panic!("no fake codex call with {needle:?} in:\n{log}"))
+        .unwrap_or_else(|| panic!("no call with {needle:?} in {file}:\n{log}"))
+}
+
+/// Last argument list logged by the fake `codex` that contains `needle`.
+fn last_codex_call(needle: &str) -> String {
+    last_call("fake-codex.log", needle)
 }
 
 #[tokio::test(flavor = "multi_thread")]
