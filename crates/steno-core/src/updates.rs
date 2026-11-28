@@ -1,11 +1,15 @@
-//! Mises à jour : détection des nouvelles versions publiées sur GitHub et installation depuis
-//! les sources.
+//! Mises à jour : détection des nouvelles versions publiées sur GitHub et installation.
 //!
-//! Sténo est compilé sur l'ordinateur de chaque utilisateur (`make install`) : une
-//! mise à jour suit le même chemin. On lit la dernière version publiée (API GitHub, sans
-//! authentification ni donnée envoyée), puis, à la demande ou automatiquement, on amène le
-//! clone des sources sur le tag de cette version et on relance `make install`. L'app installée
-//! est remplacée à la fin seulement : un échec de compilation laisse la version courante en
+//! On lit la dernière version publiée (API GitHub, sans authentification ni donnée envoyée),
+//! puis, à la demande ou automatiquement, on l'installe de l'une de deux façons :
+//! - **depuis les sources**, si Sténo a été compilé ici (`make install`) et que le clone est
+//!   utilisable : on l'amène sur le tag de la version et on relance `make install` ;
+//! - sinon, **version précompilée** : `scripts/install.sh` (embarqué dans ce binaire, donc la
+//!   version installée, déjà vérifiée) télécharge le paquet de la release, vérifie son
+//!   attestation GitHub (dépôt, workflow de release, tag) et l'installe ; sur macOS, l'app est
+//!   signée sur place avec l'identité locale « Steno Local Signing ».
+//!
+//! L'app installée est remplacée à la fin seulement : un échec laisse la version courante en
 //! place. Le redémarrage reste à l'initiative de l'utilisateur (jamais pendant une réunion).
 
 use crate::core::Inner;
@@ -148,6 +152,58 @@ pub fn install_blocker(dir: Option<&Path>) -> Option<String> {
     }
 }
 
+/// Install script for prebuilt releases (`scripts/install.sh`), embedded in this binary.
+const INSTALL_SCRIPT: &str = include_str!("../../../scripts/install.sh");
+
+/// Reason why the prebuilt package of a release cannot be installed on this computer.
+pub fn prebuilt_blocker() -> Option<String> {
+    let supported = (cfg!(target_os = "macos") && cfg!(target_arch = "aarch64"))
+        || (cfg!(target_os = "linux") && cfg!(target_arch = "x86_64"));
+    if !supported {
+        return Some("pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)".into());
+    }
+    let path = build_path();
+    let cwd = std::env::temp_dir();
+    let mut tools = vec![("curl", "curl"), ("gh", "GitHub CLI (gh)")];
+    if cfg!(target_os = "linux") {
+        tools.push(("apt-get", "apt-get"));
+        tools.push(("pkexec", "pkexec (polkit)"));
+    }
+    let missing: Vec<&str> = tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(&path), &cwd).is_err()).map(|(_, l)| l).collect();
+    if !missing.is_empty() {
+        return Some(format!("outils manquants pour installer la version précompilée : {} (README)", missing.join(", ")));
+    }
+    None
+}
+
+/// How an update gets installed.
+enum Method {
+    /// Sténo was built here: move the clone to the tag, then `make install`.
+    Source(PathBuf),
+    /// Verified prebuilt package of the release.
+    Prebuilt,
+}
+
+/// A usable source clone wins (a build from source is never replaced by a prebuilt package);
+/// without one, the prebuilt package. `Err`: why neither is possible.
+fn install_method() -> std::result::Result<Method, String> {
+    match source_dir() {
+        Some(dir) => match install_blocker(Some(&dir)) {
+            None => Ok(Method::Source(dir)),
+            Some(why) => Err(why),
+        },
+        None => match prebuilt_blocker() {
+            None => Ok(Method::Prebuilt),
+            Some(why) => Err(why),
+        },
+    }
+}
+
+/// Folder holding the running `.app` (macOS), so the update replaces it where it is.
+fn app_dir_of(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).and_then(Path::parent).map(Path::to_path_buf)
+}
+
 impl Inner {
     pub fn update_status(&self) -> UpdateStatus {
         self.localized_update(self.update.lock().unwrap().clone())
@@ -172,7 +228,7 @@ impl Inner {
 /// État initial (avant toute vérification).
 pub fn initial_status() -> UpdateStatus {
     let dir = source_dir();
-    let blocker = install_blocker(dir.as_deref());
+    let blocker = install_method().err();
     UpdateStatus {
         current: CURRENT.into(),
         state: "idle".into(),
@@ -191,7 +247,7 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
     inner.set_update(|u| u.state = "checking".into());
     let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
     let dir = source_dir();
-    let blocker = install_blocker(dir.as_deref());
+    let blocker = install_method().err();
     match res {
         Ok(rel) => {
             let latest = rel.as_ref().map(|r| r.tag_name.trim_start_matches('v').to_string());
@@ -246,10 +302,10 @@ pub async fn install(inner: Arc<Inner>) -> Result<()> {
     if inner.db.live_meeting()?.is_some() {
         bail!("une réunion est en cours : installez la mise à jour après la réunion");
     }
-    let dir = source_dir().context("dossier des sources introuvable")?;
-    if let Some(why) = install_blocker(Some(&dir)) {
-        bail!("{why}");
-    }
+    let method = match install_method() {
+        Ok(m) => m,
+        Err(why) => bail!("{why}"),
+    };
     let log = crate::paths::logs_dir().join("update.log");
     inner.set_update(|u| {
         u.state = "installing".into();
@@ -257,8 +313,14 @@ pub async fn install(inner: Arc<Inner>) -> Result<()> {
         u.log_path = Some(log.display().to_string());
     });
     let tag = format!("v{version}");
+    let v = version.clone();
     let i = inner.clone();
-    let res = tokio::task::spawn_blocking(move || run_install(&dir, &tag, &log)).await.context("installation interrompue")?;
+    let res = tokio::task::spawn_blocking(move || match method {
+        Method::Source(dir) => run_install(&dir, &tag, &log),
+        Method::Prebuilt => run_prebuilt(&v, &log),
+    })
+    .await
+    .context("installation interrompue")?;
     match res {
         Ok(()) => {
             i.set_update(|u| {
@@ -313,6 +375,39 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
         })?;
     if !out.success() {
         bail!("`make install` a échoué (voir {})", log.display());
+    }
+    writeln!(f, "=== terminé ===")?;
+    Ok(())
+}
+
+/// Installs the verified prebuilt package of `version` with the embedded install script; the
+/// script's output goes to `log`. Nothing is installed if the attestation check fails.
+fn run_prebuilt(version: &str, log: &Path) -> Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    writeln!(f, "\n=== {} : installation de la version précompilée {version} ===", crate::now_iso())?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let script = std::env::temp_dir().join(format!("steno-install-{}-{nanos}.sh", std::process::id()));
+    // `create_new`: never write through a file (or link) someone else put there.
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&script)?.write_all(INSTALL_SCRIPT.as_bytes())?;
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg(&script)
+        .arg(version)
+        .env("PATH", build_path())
+        .stdin(std::process::Stdio::null())
+        .stdout(f.try_clone()?)
+        .stderr(f.try_clone()?);
+    if cfg!(target_os = "linux") {
+        // No terminal to type a sudo password in: polkit asks graphically.
+        cmd.env("STENO_SUDO", "pkexec");
+    }
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(app_dir_of) {
+        cmd.env("APP_DIR", dir);
+    }
+    let status = cmd.status();
+    let _ = std::fs::remove_file(&script);
+    if !status.context("sh introuvable")?.success() {
+        bail!("l'installation de la version précompilée a échoué (voir {})", log.display());
     }
     writeln!(f, "=== terminé ===")?;
     Ok(())
@@ -436,6 +531,24 @@ mod tests {
         let n = p.split(':').count();
         let uniq: std::collections::HashSet<_> = p.split(':').collect();
         assert_eq!(uniq.len(), n, "pas de doublon ajouté");
+    }
+
+    #[test]
+    fn embedded_install_script_verifies_the_release() {
+        // The in-app update must never install a package without checking its attestation.
+        for needle in ["gh attestation verify", "--signer-workflow", "--source-ref \"refs/tags/v$VERSION\"", "--bundle", "local-signing.sh"] {
+            assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
+        }
+    }
+
+    #[test]
+    fn running_app_folder() {
+        assert_eq!(app_dir_of(Path::new("/Applications/Steno.app/Contents/MacOS/steno-app")), Some(PathBuf::from("/Applications")));
+        assert_eq!(
+            app_dir_of(Path::new("/Users/x/Applications/Steno.app/Contents/MacOS/steno-app")),
+            Some(PathBuf::from("/Users/x/Applications"))
+        );
+        assert_eq!(app_dir_of(Path::new("/home/x/.local/bin/steno")), None);
     }
 
     #[test]
