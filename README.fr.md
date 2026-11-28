@@ -161,9 +161,16 @@ Particularités de Linux :
 ### Après l'installation
 
 **Mises à jour** : Sténo vérifie sur GitHub si une nouvelle version est publiée et la signale
-dans la barre latérale. « Installer » (Réglages → Mises à jour) met vos sources à jour sur la
-version publiée puis relance `make install` ; il ne reste qu'à redémarrer. L'installation peut
-être automatique (hors réunion). À la main : `git pull && make install`, ou `steno update --install`.
+dans la barre latérale. « Installer » (Réglages → Mises à jour) procède alors de l'une de deux
+façons, et il ne reste qu'à redémarrer :
+- si vous avez compilé Sténo depuis les sources, il met vos sources sur la version publiée puis
+  relance `make install` ;
+- si vous avez installé la version précompilée, il télécharge la nouvelle, vérifie son
+  attestation (CLI GitHub `gh` nécessaire) et l'installe. Sur Mac, l'app est signée à nouveau
+  avec votre identité locale ; sous Linux, `pkexec` demande votre mot de passe.
+
+L'installation peut être automatique (hors réunion). À la main : `git pull && make install`,
+`sh install.sh`, ou `steno update --install`.
 
 ## Utilisation
 

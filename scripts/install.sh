@@ -17,6 +17,8 @@ set -eu
 REPO=NakileSolutions/Steno
 APP_DIR=${APP_DIR:-/Applications}
 BIN_DIR=${BIN_DIR:-$HOME/.local/bin}
+# Linux: how to get root for apt (the app passes `pkexec`, which asks graphically).
+SUDO=${STENO_SUDO:-sudo}
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -63,8 +65,8 @@ gh attestation verify "$TMP/$FILE" --bundle "$TMP/$FILE.sigstore.json" --repo "$
 say "Verified."
 
 if [ "$OS" = Linux ]; then
-  say "Installing the package (sudo)…"
-  sudo apt-get install -y "$TMP/$FILE"
+  say "Installing the package ($SUDO)…"
+  $SUDO apt-get install -y "$TMP/$FILE"
   say ""
   say "✅ Sténo $VERSION is installed. Launch it from your applications, then check with: steno doctor"
   exit 0

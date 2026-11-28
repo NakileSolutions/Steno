@@ -99,6 +99,16 @@ static TABLE: &[(&str, &str)] = &[
     ),
     ("make introuvable (paquet build-essential installé ?)", "make not found (is the build-essential package installed?)"),
     ("`make install` a échoué (voir {})", "`make install` failed (see {})"),
+    (
+        "pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)",
+        "no prebuilt version for this computer: update from source (README)",
+    ),
+    (
+        "outils manquants pour installer la version précompilée : {} (README)",
+        "tools missing to install the prebuilt version: {} (README)",
+    ),
+    ("l'installation de la version précompilée a échoué (voir {})", "installing the prebuilt version failed (see {})"),
+    ("sh introuvable", "sh not found"),
     // ------------------------------------------------------------ sidecar.rs
     ("impossible de lancer le sidecar audio « {} »", "cannot start the audio sidecar “{}”"),
     ("stdout du sidecar", "sidecar stdout"),

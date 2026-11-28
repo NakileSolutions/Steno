@@ -161,9 +161,15 @@ Linux specifics:
 ### After installation
 
 **Updates**: Sténo checks GitHub for a new published version and shows it in the sidebar.
-"Install" (Settings → Updates) moves your sources to the published version and runs
-`make install` again; you then only need to restart. Installation can be automatic (outside
-meetings). By hand: `git pull && make install`, or `steno update --install`.
+"Install" (Settings → Updates) then works in one of two ways, and you only need to restart:
+- if you built Sténo from source, it moves your sources to the published version and runs
+  `make install` again;
+- if you installed the prebuilt release, it downloads the new one, verifies its attestation
+  (GitHub CLI `gh` needed) and installs it. On a Mac the app is signed again with your local
+  identity; on Linux, `pkexec` asks for your password.
+
+Installation can be automatic (outside meetings). By hand: `git pull && make install`,
+`sh install.sh`, or `steno update --install`.
 
 ## Usage
 
