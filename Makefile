@@ -37,12 +37,29 @@ PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0
 
 all: app cli
 
+# Each failure says what is missing, why it is needed and how to install it.
 check-prereqs:
-	@command -v cargo >/dev/null || { echo "❌ Rust missing: https://rustup.rs"; exit 1; }
-	@command -v npm >/dev/null || { echo "❌ Node 22 missing (only needed to build the UI)"; exit 1; }
+	@command -v cargo >/dev/null || { \
+	  echo "❌ Rust is missing (it builds the core, the app and the CLI)."; \
+	  echo "   Install it: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; \
+	  echo "   then open a new terminal and run the command again."; exit 1; }
+	@command -v npm >/dev/null || { \
+	  echo "❌ Node.js 22 is missing (it builds the interface)."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Install it: brew install node@22   (or https://nodejs.org)"; \
+	  else echo "   Install it from https://nodejs.org, or with nvm: nvm install 22"; fi; exit 1; }
+	@node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null || { \
+	  echo "❌ Node.js $$(node --version 2>/dev/null) is too old: version 22 or later is needed."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Update it: brew install node@22   (or nvm install 22)"; \
+	  else echo "   Update it: nvm install 22   (or https://nodejs.org)"; fi; exit 1; }
 ifeq ($(UNAME),Darwin)
-	@command -v swift >/dev/null || { echo "❌ Xcode missing (Swift sidecar)"; exit 1; }
-	@sw_vers -productVersion | awk -F. '{ if ($$1 < 14 || ($$1 == 14 && $$2 < 2)) { print "❌ macOS 14.2+ required"; exit 1 } }'
+	@# /usr/bin/swift exists even without the developer tools: ask xcrun instead.
+	@xcrun --find swift >/dev/null 2>&1 || { \
+	  echo "❌ The Xcode developer tools are missing (they build the Swift audio sidecar)."; \
+	  echo "   Install them: xcode-select --install   (or Xcode from the App Store)"; \
+	  echo "   then run the command again."; exit 1; }
+	@sw_vers -productVersion | awk -F. '{ if ($$1 < 14 || ($$1 == 14 && $$2 < 2)) { \
+	  print "❌ macOS 14.2 or later is required (system audio capture)."; \
+	  print "   Update macOS: System Settings → General → Software Update."; exit 1 } }'
 	@[ "$(ARCH)" = "arm64" ] || echo "⚠️  Intel Mac: untested (transcription uses the Neural Engine)"
 else
 	@missing=""; \

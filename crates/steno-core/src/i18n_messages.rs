@@ -109,6 +109,46 @@ static TABLE: &[(&str, &str)] = &[
     ),
     ("l'installation de la version précompilée a échoué (voir {})", "installing the prebuilt version failed (see {})"),
     ("sh introuvable", "sh not found"),
+    (
+        "Installation en échec : le CLI GitHub (gh) est nécessaire pour vérifier la version téléchargée. Installez-le (macOS : brew install gh ; Linux : sudo apt install gh), puis réessayez (journal : {})",
+        "Installation failed: the GitHub CLI (gh) is needed to verify the downloaded version. Install it (macOS: brew install gh; Linux: sudo apt install gh), then try again (log: {})",
+    ),
+    (
+        "Installation en échec : la version téléchargée n'a pas passé la vérification de son origine, rien n'a été installé. Réessayez plus tard ; si cela persiste, signalez-le sur GitHub (journal : {})",
+        "Installation failed: the downloaded version did not pass the origin check, nothing was installed. Try again later; if it keeps happening, report it on GitHub (log: {})",
+    ),
+    (
+        "Installation en échec : l'autorisation administrateur a été refusée ou annulée. Réessayez et validez la demande de mot de passe (journal : {})",
+        "Installation failed: the administrator authorization was denied or cancelled. Try again and confirm the password prompt (log: {})",
+    ),
+    (
+        "Installation en échec : les outils de développement Xcode sont absents ou cassés. Lancez « xcode-select --install » dans le Terminal, puis réessayez (journal : {})",
+        "Installation failed: the Xcode developer tools are missing or broken. Run “xcode-select --install” in Terminal, then try again (log: {})",
+    ),
+    (
+        "Installation en échec : le disque est plein. Libérez quelques Go (la compilation en a besoin), puis réessayez (journal : {})",
+        "Installation failed: the disk is full. Free a few GB (the build needs them), then try again (log: {})",
+    ),
+    (
+        "Installation en échec : aucun compilateur C. Installez-le (Linux : sudo apt install build-essential ; macOS : xcode-select --install), puis réessayez (journal : {})",
+        "Installation failed: no C compiler. Install one (Linux: sudo apt install build-essential; macOS: xcode-select --install), then try again (log: {})",
+    ),
+    (
+        "Installation en échec : des bibliothèques système manquent. Lancez « make deps » dans le dossier des sources, puis réessayez (journal : {})",
+        "Installation failed: system libraries are missing. Run “make deps” in the source folder, then try again (log: {})",
+    ),
+    (
+        "Installation en échec : Rust est trop ancien. Lancez « rustup update stable », puis réessayez (journal : {})",
+        "Installation failed: Rust is too old. Run “rustup update stable”, then try again (log: {})",
+    ),
+    (
+        "Installation en échec : Node.js est trop ancien, la version 22 est nécessaire (macOS : brew install node@22 ; Linux : nvm install 22) (journal : {})",
+        "Installation failed: Node.js is too old, version 22 is needed (macOS: brew install node@22; Linux: nvm install 22) (log: {})",
+    ),
+    (
+        "Installation en échec : téléchargement impossible. Vérifiez la connexion à Internet, puis réessayez (journal : {})",
+        "Installation failed: download failed. Check the Internet connection, then try again (log: {})",
+    ),
     // ------------------------------------------------------------ sidecar.rs
     ("impossible de lancer le sidecar audio « {} »", "cannot start the audio sidecar “{}”"),
     ("stdout du sidecar", "sidecar stdout"),
@@ -599,7 +639,9 @@ mod tests {
                 if let Some(r) = rest.strip_prefix("format!(") {
                     rest = r.trim_start();
                 }
-                let Some(body) = rest.strip_prefix('"') else { continue };
+                let Some(body) = rest.strip_prefix('"') else {
+                    continue;
+                };
                 let mut lit = String::new();
                 let mut chars = body.chars();
                 while let Some(c) = chars.next() {

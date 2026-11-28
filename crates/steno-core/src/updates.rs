@@ -128,11 +128,14 @@ pub fn install_blocker(dir: Option<&Path>) -> Option<String> {
     let Some(dir) = dir else {
         return Some("dossier des sources introuvable (Sténo a-t-il été installé avec `make install` ?)".into());
     };
-    let missing = missing_tools(&build_path());
+    let mut missing = missing_tools(&build_path());
+    if cfg!(target_os = "macos") && !xcode_tools_present() {
+        missing.push("Xcode developer tools: xcode-select --install");
+    }
     if !missing.is_empty() {
         return Some(format!(
             "outils manquants pour compiler : {} — installez-les, ou mettez à jour à la main (README)",
-            missing.join(", ")
+            missing.join(" ; ")
         ));
     }
     match git(dir, &["status", "--porcelain", "--untracked-files=no"]) {
@@ -143,6 +146,77 @@ pub fn install_blocker(dir: Option<&Path>) -> Option<String> {
         },
         Err(e) => Some(format!("sources illisibles : {e:#}")),
     }
+}
+
+/// macOS: `/usr/bin/swift` and `/usr/bin/make` exist even without the developer tools (they
+/// only open the install dialog), so ask `xcode-select` where the tools are.
+fn xcode_tools_present() -> bool {
+    Command::new("xcode-select")
+        .arg("-p")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Known causes of a failed installation: (strings to look for in the log, message to show).
+/// The message says what went wrong and what to do; `{}` is the log path. Most specific first.
+const FAILURE_CAUSES: &[(&[&str], &str)] = &[
+    (
+        &["the GitHub CLI (gh) is needed"],
+        "Installation en échec : le CLI GitHub (gh) est nécessaire pour vérifier la version téléchargée. Installez-le (macOS : brew install gh ; Linux : sudo apt install gh), puis réessayez (journal : {})",
+    ),
+    (
+        &["verification failed:", "attestation of", "is missing from the release"],
+        "Installation en échec : la version téléchargée n'a pas passé la vérification de son origine, rien n'a été installé. Réessayez plus tard ; si cela persiste, signalez-le sur GitHub (journal : {})",
+    ),
+    (
+        &["Not authorized", "Request dismissed", "Error executing command as another user"],
+        "Installation en échec : l'autorisation administrateur a été refusée ou annulée. Réessayez et validez la demande de mot de passe (journal : {})",
+    ),
+    (
+        &["xcrun: error", "xcode-select: error", "invalid active developer path", "missing DEVELOPER_DIR"],
+        "Installation en échec : les outils de développement Xcode sont absents ou cassés. Lancez « xcode-select --install » dans le Terminal, puis réessayez (journal : {})",
+    ),
+    (
+        &["No space left on device", "ENOSPC"],
+        "Installation en échec : le disque est plein. Libérez quelques Go (la compilation en a besoin), puis réessayez (journal : {})",
+    ),
+    (
+        &["linker `cc` not found", "cc: not found", "no acceptable C compiler"],
+        "Installation en échec : aucun compilateur C. Installez-le (Linux : sudo apt install build-essential ; macOS : xcode-select --install), puis réessayez (journal : {})",
+    ),
+    (
+        &["was not found in the pkg-config search path", "No package '", "Package requirements ("],
+        "Installation en échec : des bibliothèques système manquent. Lancez « make deps » dans le dossier des sources, puis réessayez (journal : {})",
+    ),
+    (
+        &["requires rustc", "is not supported by the following package", "feature `edition2024` is required"],
+        "Installation en échec : Rust est trop ancien. Lancez « rustup update stable », puis réessayez (journal : {})",
+    ),
+    (
+        &["Node.js", "is too old"],
+        "Installation en échec : Node.js est trop ancien, la version 22 est nécessaire (macOS : brew install node@22 ; Linux : nvm install 22) (journal : {})",
+    ),
+    (
+        &["Could not resolve host", "ENOTFOUND", "getaddrinfo", "Connection timed out", "Failed to connect", "failed to download"],
+        "Installation en échec : téléchargement impossible. Vérifiez la connexion à Internet, puis réessayez (journal : {})",
+    ),
+];
+
+/// Explains a failed installation from its log: only the last run (after the last `=== ` line)
+/// is read. `None` when no known cause is found.
+fn explain_failure(log: &str, log_path: &Path) -> Option<String> {
+    let last_run = log.rfind("\n=== ").map(|i| &log[i..]).unwrap_or(log);
+    FAILURE_CAUSES
+        .iter()
+        .find(|(needles, _)| match needles {
+            // « Node.js … is too old »: both parts are needed.
+            [a, b] if *a == "Node.js" => last_run.lines().any(|l| l.contains(a) && l.contains(b)),
+            _ => needles.iter().any(|n| last_run.contains(n)),
+        })
+        .map(|(_, msg)| msg.replace("{}", &log_path.display().to_string()))
 }
 
 /// Install script for prebuilt releases (`scripts/install.sh`), embedded in this binary.
@@ -157,10 +231,15 @@ pub fn prebuilt_blocker() -> Option<String> {
     }
     let path = build_path();
     let cwd = std::env::temp_dir();
-    let mut tools = vec![("curl", "curl"), ("gh", "GitHub CLI (gh)")];
+    // Each label says how to install the tool (commands are language-neutral).
+    let mut tools = if cfg!(target_os = "macos") {
+        vec![("curl", "curl"), ("gh", "GitHub CLI: brew install gh")]
+    } else {
+        vec![("curl", "curl: sudo apt install curl"), ("gh", "GitHub CLI: sudo apt install gh")]
+    };
     if cfg!(target_os = "linux") {
-        tools.push(("apt-get", "apt-get"));
-        tools.push(("pkexec", "pkexec (polkit)"));
+        tools.push(("apt-get", "apt-get (Debian / Ubuntu)"));
+        tools.push(("pkexec", "pkexec: sudo apt install pkexec"));
     }
     let missing: Vec<&str> =
         tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(&path), &cwd).is_err()).map(|(_, l)| l).collect();
@@ -311,6 +390,7 @@ pub async fn install(inner: Arc<Inner>) -> Result<()> {
     });
     let tag = format!("v{version}");
     let v = version.clone();
+    let log_path = log.clone();
     let i = inner.clone();
     let res = tokio::task::spawn_blocking(move || match method {
         Method::Source(dir) => run_install(&dir, &tag, &log),
@@ -332,10 +412,12 @@ pub async fn install(inner: Arc<Inner>) -> Result<()> {
             Ok(())
         }
         Err(e) => {
-            let msg = format!("{e:#}");
+            // A known cause (missing tool, network, disk…) gets a message saying what to do.
+            let explained = std::fs::read_to_string(&log_path).ok().and_then(|l| explain_failure(&l, &log_path));
+            let msg = explained.unwrap_or_else(|| format!("Installation en échec : {e:#}"));
             i.set_update(|u| {
                 u.state = "error".into();
-                u.message = Some(format!("Installation en échec : {msg}"));
+                u.message = Some(msg);
             });
             Err(e)
         }
@@ -468,16 +550,21 @@ fn login_shell_path() -> String {
 }
 
 /// Outils de compilation introuvables dans `path` (noms lisibles).
+/// Each label names the tool and how to install it (commands are language-neutral).
 pub fn missing_tools(path: &str) -> Vec<&'static str> {
-    let mut tools: Vec<(&str, &str)> = vec![("cargo", "Rust (cargo)"), ("npm", "Node.js (npm)"), ("make", "make")];
-    if cfg!(target_os = "macos") {
-        tools.push(("swift", "Swift (outils de développement Xcode)"));
+    let tools: Vec<(&str, &str)> = if cfg!(target_os = "macos") {
+        vec![("cargo", "Rust: https://rustup.rs"), ("npm", "Node.js 22: brew install node@22"), ("make", "make: xcode-select --install")]
     } else {
-        // Bibliothèques système de l'app (WebKitGTK, GTK…) trouvées par pkg-config ; le C
-        // (cc) vient de build-essential.
-        tools.push(("pkg-config", "pkg-config"));
-        tools.push(("cc", "cc (build-essential)"));
-    }
+        vec![
+            ("cargo", "Rust: https://rustup.rs"),
+            ("npm", "Node.js 22: nvm install 22 (https://nodejs.org)"),
+            ("make", "make: sudo apt install build-essential"),
+            // Bibliothèques système de l'app (WebKitGTK, GTK…) trouvées par pkg-config ; le C
+            // (cc) vient de build-essential.
+            ("pkg-config", "pkg-config: make deps"),
+            ("cc", "cc: sudo apt install build-essential"),
+        ]
+    };
     let cwd = std::env::temp_dir();
     tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(path), &cwd).is_err()).map(|(_, label)| label).collect()
 }
@@ -512,8 +599,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn known_install_failures_are_explained() {
+        let p = Path::new("/tmp/update.log");
+        let ex = |log: &str| explain_failure(log, p);
+        // Only the last run counts.
+        let old_then_new = "=== a ===\nxcrun: error: invalid active developer path\n\n=== b ===\nerror: No space left on device\n";
+        assert!(ex(old_then_new).unwrap().contains("disque est plein"));
+        assert!(ex("\n=== x ===\nxcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)")
+            .unwrap()
+            .contains("xcode-select --install"));
+        assert!(ex("\n=== x ===\nerror: linker `cc` not found").unwrap().contains("build-essential"));
+        assert!(ex("\n=== x ===\nPackage webkit2gtk-4.1 was not found in the pkg-config search path.").unwrap().contains("make deps"));
+        assert!(ex("\n=== x ===\nerror: package `foo` cannot be built because it requires rustc 1.99").unwrap().contains("rustup update"));
+        assert!(ex("\n=== x ===\n❌ Node.js v18.2.0 is too old: version 22 or later is needed.").unwrap().contains("node@22"));
+        assert!(ex("\n=== x ===\ncurl: (6) Could not resolve host: github.com").unwrap().contains("connexion"));
+        assert!(ex("\n=== x ===\nError: verification failed: this file does not come from the expected release.")
+            .unwrap()
+            .contains("rien n'a été installé"));
+        assert!(ex("\n=== x ===\nError: the GitHub CLI (gh) is needed to verify the download.").unwrap().contains("brew install gh"));
+        assert!(ex("\n=== x ===\nError executing command as another user: Not authorized").unwrap().contains("autorisation"));
+        assert!(ex("\n=== x ===\nsomething else broke").is_none());
+        // The log path is shown, and every message has an English translation.
+        let m = ex("\n=== x ===\nENOSPC").unwrap();
+        assert!(m.ends_with("(journal : /tmp/update.log)"), "{m}");
+        for (_, fr) in FAILURE_CAUSES {
+            let en = crate::i18n_messages::localize("en", &fr.replace("{}", "/tmp/update.log"));
+            assert!(en.starts_with("Installation failed: ") && en.ends_with("(log: /tmp/update.log)"), "untranslated: {en}");
+        }
+    }
+
+    #[test]
     fn outils_manquants() {
-        assert_eq!(missing_tools("/dossier/inexistant").len(), if cfg!(target_os = "macos") { 4 } else { 5 });
+        assert_eq!(missing_tools("/dossier/inexistant").len(), if cfg!(target_os = "macos") { 3 } else { 5 });
+        assert!(missing_tools("/dossier/inexistant").iter().all(|t| t.contains(": ")), "each tool says how to install it");
         assert!(missing_tools(&build_path()).iter().all(|t| !t.starts_with("make")), "make est présent sur la machine de test");
     }
 
