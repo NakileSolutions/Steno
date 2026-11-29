@@ -604,6 +604,6 @@ fn retranscribe(
     };
     log::info(&format!("modèle de retranscription {} prêt en {:.1} s", recognizer.name, started.elapsed().as_secs_f64()));
     let corrector = crate::filters::VocabularyCorrector::new(&vocabulary);
-    let out = crate::post::run(&items, &dir, |s| recognizer.transcribe(s), |t| corrector.correct(t), crate::wav::load_mono_16k);
+    let out = crate::post::run(&items, &dir, |s| recognizer.transcribe(s), |t| corrector.correct(t), crate::wav::WavClipReader::open);
     log::send(&Outgoing::Retranscription { meeting_id, items: out });
 }
