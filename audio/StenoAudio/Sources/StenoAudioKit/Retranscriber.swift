@@ -91,7 +91,7 @@ enum Retranscriber {
                     kept += 1
                     continue
                 }
-                out.append(RetranscribedItem(id: item.id, text: corrector.correct(raw)))
+                out.append(RetranscribedItem(id: item.id, text: corrector.correct(SpelledLetters.normalize(raw))))
             } catch {
                 Log.warn("retranscription de la phrase \(item.id) : \(error)")
                 kept += 1

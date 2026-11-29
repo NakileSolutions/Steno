@@ -161,8 +161,10 @@ impl VocabularyCorrector {
                 if !joinable(window, &tokens, text) {
                     continue;
                 }
-                let joined: String = window.iter().map(|w| normalize(&text[tokens[*w].start..tokens[*w].end])).collect();
-                let Some(entry) = self.best_match(&joined, n) else { continue };
+                let Some((entry, distance)) = self.window_match(window, &tokens, text) else { continue };
+                if self.inner_window_is_closer(window, entry, distance, &tokens, text) {
+                    continue;
+                }
                 let start = tokens[window[0]].start;
                 let end = tokens[window[n - 1]].end;
                 result.push_str(&text[cursor..start]);
@@ -180,7 +182,27 @@ impl VocabularyCorrector {
         result
     }
 
-    fn best_match(&self, joined: &str, window_size: usize) -> Option<&Entry> {
+    /// Best entry for a window of words, with its edit distance.
+    fn window_match(&self, window: &[usize], tokens: &[Token], text: &str) -> Option<(&Entry, usize)> {
+        let joined: String = window.iter().map(|w| normalize(&text[tokens[*w].start..tokens[*w].end])).collect();
+        self.best_match(&joined, window.len())
+    }
+
+    /// An approximate match on a window can absorb a short neighbouring word (« Atlas a » is
+    /// one edit away from « Atlas »). Such a window is rejected when a smaller window inside it
+    /// matches the same entry more closely: the extra word is not part of the term.
+    fn inner_window_is_closer(&self, window: &[usize], entry: &Entry, distance: usize, tokens: &[Token], text: &str) -> bool {
+        if distance == 0 {
+            return false;
+        }
+        (1..window.len()).any(|len| {
+            window
+                .windows(len)
+                .any(|inner| self.window_match(inner, tokens, text).is_some_and(|(e, d)| std::ptr::eq(e, entry) && d < distance))
+        })
+    }
+
+    fn best_match(&self, joined: &str, window_size: usize) -> Option<(&Entry, usize)> {
         if joined.is_empty() {
             return None;
         }
@@ -188,7 +210,7 @@ impl VocabularyCorrector {
         let mut best: Option<(&Entry, usize)> = None;
         for e in &self.entries {
             if a == e.key {
-                return Some(e);
+                return Some((e, 0));
             }
             if window_size > e.token_count + 1 || a.len() < 4 {
                 continue;
@@ -202,7 +224,7 @@ impl VocabularyCorrector {
                 best = Some((e, d));
             }
         }
-        best.map(|b| b.0)
+        best
     }
 }
 
@@ -241,6 +263,277 @@ pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
         std::mem::swap(&mut previous, &mut current);
     }
     previous[b.len()]
+}
+
+// MARK: - Spelled-out letters
+
+/// Spelled-out acronyms and letters said on their own, for every acronym (not only the
+/// vocabulary's): `une p d f` → `une PDF`, `le P.D.F. est prêt` → `le PDF est prêt`,
+/// `le plan b` → `le plan B`. Runs before [`VocabularyCorrector`], which can then set the
+/// casing (`r o p a` → `ROPA` → `RoPA`). Port of `SpelledLetters.swift`, same rules.
+///
+/// Only single ASCII letters count (`à`, `ô` are words). Guards:
+/// - `a` and `y` are words in French and English: in a spoken run they are only letters
+///   between two other letters (`il y a b et c` → `il y a B et C`, `le p d f a été envoyé` →
+///   `le PDF a été envoyé`, `une a p i` is left as is); alone, only after a label word and
+///   before a pause or `et`/`ou` (`l'option a.` → `l'option A.`, `le plan a été validé` is
+///   unchanged), or paired with another letter (`a ou b` → `A ou B`);
+/// - a letter glued to something else is left alone: elisions (`l'API`, `j'ai`), hyphenated
+///   words (`e-mail`, `a-t-il`), symbols (`n°`, `C++`, `Q&A`), file names (`main.c`);
+/// - a letter right after a number is a unit (`12 h 30`, `3 m`, `5 p.m.`);
+/// - a letter followed by a dot and a lowercase word is an abbreviation (`p. ex.`), and
+///   `i.e.` / `e.g.` are kept.
+pub(crate) fn normalize_letters(text: &str) -> String {
+    let tokens = tokenize(text);
+    let mut result = String::new();
+    let mut cursor = 0;
+    let mut i = 0;
+    while i < tokens.len() {
+        if !is_letter(&tokens[i], text) {
+            i += 1;
+            continue;
+        }
+        // Longest run of letters separated by spaces, dots or hyphens.
+        let mut run = vec![i];
+        let mut last = i;
+        while let (Some(sep), Some(next)) = (tokens.get(last + 1), tokens.get(last + 2)) {
+            if !is_letter(next, text) || !joins_letters(&text[sep.start..sep.end]) {
+                break;
+            }
+            last += 2;
+            run.push(last);
+        }
+        i = last + 1;
+        if let Some((start, end, replacement)) = letters_edit(&run, &tokens, text) {
+            result.push_str(&text[cursor..start]);
+            result.push_str(&replacement);
+            cursor = end;
+        }
+    }
+    result.push_str(&text[cursor..]);
+    result
+}
+
+/// Words after which a lone `a` or `y` is a label (`plan a`, `options a et b`), normalized.
+const LETTER_LABELS: &[&str] = &[
+    // French
+    "plan",
+    "option",
+    "type",
+    "classe",
+    "categorie",
+    "niveau",
+    "version",
+    "etape",
+    "lettre",
+    "annexe",
+    "partie",
+    "colonne",
+    "batiment",
+    "escalier",
+    "porte",
+    "zone",
+    "groupe",
+    "equipe",
+    "lot",
+    "scenario",
+    "variante",
+    "cas",
+    "point",
+    "phase",
+    "piste",
+    "section",
+    "salle",
+    "bloc",
+    "aile",
+    "hall",
+    "voie",
+    "rang",
+    "rangee",
+    "serie",
+    "modele",
+    "format",
+    "note",
+    "grade",
+    "priorite",
+    "offre",
+    "formule",
+    "profil",
+    "axe",
+    "critere",
+    "hypothese",
+    "solution",
+    // English
+    "class",
+    "step",
+    "letter",
+    "appendix",
+    "part",
+    "column",
+    "building",
+    "gate",
+    "group",
+    "team",
+    "case",
+    "room",
+    "block",
+    "wing",
+    "row",
+    "series",
+    "model",
+    "priority",
+    "track",
+    "tier",
+    "level",
+    "variant",
+    "offer",
+    "profile",
+    "criterion",
+];
+
+/// Words that keep a lone `a` or `y` a letter when they follow it (`l'option a ou la b`).
+const LETTER_LINKS: &[&str] = &["et", "ou", "ni", "contre", "puis", "vs", "versus", "and", "or", "nor", "then"];
+
+/// Dotted runs that are not acronyms.
+const DOTTED_EXCEPTIONS: &[&str] = &["ie", "eg", "am", "pm"];
+
+const OPENING: &str = "([{«\"“‹";
+const CLOSING: &str = ",;:!?…)]}»\"”›";
+
+fn token_text<'a>(t: &Token, text: &'a str) -> &'a str {
+    &text[t.start..t.end]
+}
+
+/// A single ASCII letter.
+fn is_letter(t: &Token, text: &str) -> bool {
+    let mut chars = token_text(t, text).chars();
+    t.is_word && chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next().is_none()
+}
+
+/// `a` and `y`, which are also words.
+fn is_word_letter(t: &Token, text: &str) -> bool {
+    matches!(token_text(t, text), "a" | "A" | "y" | "Y")
+}
+
+fn is_blank(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(char::is_whitespace)
+}
+
+fn joins_letters(sep: &str) -> bool {
+    sep == "." || sep == "-" || is_blank(sep)
+}
+
+/// Word token `k - 2` when only spaces separate it from token `k`.
+fn word_before(k: usize, tokens: &[Token], text: &str) -> Option<usize> {
+    let sep = tokens.get(k.checked_sub(1)?)?;
+    let word = k.checked_sub(2)?;
+    (is_blank(token_text(sep, text)) && tokens[word].is_word).then_some(word)
+}
+
+/// Word token `k + 2` when only spaces separate it from token `k`.
+fn word_after(k: usize, tokens: &[Token], text: &str) -> Option<usize> {
+    let sep = tokens.get(k + 1)?;
+    let word = tokens.get(k + 2)?;
+    (is_blank(token_text(sep, text)) && word.is_word).then_some(k + 2)
+}
+
+fn normalized_in(word: &str, list: &[&str]) -> bool {
+    let n = normalize(word);
+    list.contains(&n.as_str()) || n.strip_suffix(['s', 'x']).is_some_and(|stem| list.contains(&stem))
+}
+
+/// Lone `a` / `y` used as a letter: paired with a following letter through a link (`a ou b`),
+/// or followed by a pause or a link and preceded by a label word (`l'option a.`) or by a letter
+/// and a link (`b ou a.`, but not `le b et a relancé`).
+fn word_letter_is_label(k: usize, tokens: &[Token], text: &str) -> bool {
+    let is_link = |w: usize| normalized_in(token_text(&tokens[w], text), LETTER_LINKS);
+    let is_plain_letter = |w: usize| is_letter(&tokens[w], text) && !is_word_letter(&tokens[w], text);
+    let paired_after =
+        word_after(k, tokens, text).filter(|w| is_link(*w)).and_then(|w| word_after(w, tokens, text)).is_some_and(is_plain_letter);
+    let paired_before =
+        word_before(k, tokens, text).filter(|w| is_link(*w)).and_then(|w| word_before(w, tokens, text)).is_some_and(is_plain_letter);
+    let labelled = word_before(k, tokens, text).is_some_and(|w| normalized_in(token_text(&tokens[w], text), LETTER_LABELS));
+    let pause = text[tokens[k].end..].chars().next().is_none_or(|c| c == '.' || CLOSING.contains(c))
+        || word_after(k, tokens, text).is_some_and(is_link);
+    paired_after || ((labelled || paired_before) && pause)
+}
+
+/// The replacement for a run of letters, as `(start, end, text)`, or `None` to leave it.
+fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, usize, String)> {
+    let sep_after = |k: usize| token_text(&tokens[k + 1], text);
+    let explicit = run.len() > 1 && run[..run.len() - 1].iter().all(|k| matches!(sep_after(*k), "." | "-"));
+    let dotted = explicit && run[..run.len() - 1].iter().all(|k| sep_after(*k) == ".");
+    let span: &[usize] = if explicit {
+        let joined: String = run.iter().map(|k| token_text(&tokens[*k], text).to_ascii_lowercase()).collect();
+        if DOTTED_EXCEPTIONS.contains(&joined.as_str()) {
+            return None;
+        }
+        run
+    } else {
+        // Spoken run: `a` and `y` at either end are words (« il y a b », « p d f a été »).
+        let lead = run.iter().take_while(|k| is_word_letter(&tokens[**k], text)).count();
+        let trail = run[lead..].iter().rev().take_while(|k| is_word_letter(&tokens[**k], text)).count();
+        let core = &run[lead..run.len() - trail];
+        match (core.first(), core.last()) {
+            (Some(&first), Some(&last)) => {
+                let blank_edges =
+                    (lead == 0 || is_blank(token_text(&tokens[first - 1], text))) && (trail == 0 || is_blank(sep_after(last)));
+                // « une a p i »: maybe an acronym, maybe not.
+                if !blank_edges || (lead > 0 && core.len() > 1) {
+                    return None;
+                }
+                core
+            }
+            // A lone `a` or `y`; « y a » is never a run.
+            _ if run.len() == 1 => run,
+            _ => return None,
+        }
+    };
+    let (first, last) = (*span.first()?, *span.last()?);
+    let start = tokens[first].start;
+    let mut end = tokens[last].end;
+    if text[..start].chars().next_back().is_some_and(|c| !c.is_whitespace() && !OPENING.contains(c)) {
+        return None;
+    }
+    // A unit after a number: « 12 h 30 », « 3 m ».
+    if word_before(first, tokens, text).is_some_and(|w| token_text(&tokens[w], text).chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let rest = &text[end..];
+    let mut drop_dot = false;
+    match rest.chars().next() {
+        None => {}
+        Some('.') => match rest[1..].chars().next() {
+            None => {}
+            Some(c) if CLOSING.contains(c) => drop_dot = dotted,
+            Some(c) if c.is_whitespace() => {
+                if rest[1..].trim_start().chars().next().is_some_and(char::is_lowercase) {
+                    // « p. ex. »: an abbreviation; « le P.D.F. est prêt »: the acronym's dot.
+                    if span.len() == 1 {
+                        return None;
+                    }
+                    drop_dot = dotted;
+                }
+            }
+            // « main.c », « c.-à-d. »
+            Some(_) => return None,
+        },
+        Some(c) if c.is_whitespace() || CLOSING.contains(c) => {}
+        Some(_) => return None,
+    }
+    if span.len() == 1 {
+        if is_word_letter(&tokens[first], text) && !word_letter_is_label(first, tokens, text) {
+            return None;
+        }
+        let letter = token_text(&tokens[first], text);
+        let upper = letter.to_ascii_uppercase();
+        return (upper != letter).then_some((start, end, upper));
+    }
+    let replacement: String = span.iter().map(|k| token_text(&tokens[*k], text).to_ascii_uppercase()).collect();
+    if drop_dot {
+        end += 1;
+    }
+    Some((start, end, replacement))
 }
 
 /// Minuscules, sans accents, lettres et chiffres seulement.
@@ -305,6 +598,110 @@ mod tests {
         assert_eq!(c.correct("Atlass, puis"), "Atlas, puis");
         assert_eq!(c.correct("ms, booking"), "ms, booking");
         assert!(v(&[]).is_empty());
+    }
+
+    #[test]
+    fn keeps_the_words_next_to_a_term() {
+        let c = v(&["Sténo", "Atlas", "Brindille", "Lampadaire"]);
+        for text in [
+            "Atlas a redémarré cette nuit",
+            "on déploie Atlas à midi",
+            "Sténo a-t-on reçu le devis",
+            "Brindille et Atlas sont à jour",
+            "les erreurs de Brindille de ce matin",
+            "on relance le Lampadaire demain",
+            "Atlas, a priori, tient la charge",
+        ] {
+            assert_eq!(c.correct(text), text, "{text}");
+        }
+        // Close misspellings are still fixed, without eating the neighbour either.
+        assert_eq!(c.correct("atlass a redémarré"), "Atlas a redémarré");
+        assert_eq!(c.correct("la brindile de ce matin"), "la Brindille de ce matin");
+        assert_eq!(c.correct("le lampadère et Atlas"), "le Lampadaire et Atlas");
+    }
+
+    #[test]
+    fn longer_entry_containing_another_still_matches() {
+        let c = v(&["Atlas", "Atlas Cloud", "ms-booking", "booking"]);
+        assert_eq!(c.correct("atlas clou est en panne"), "Atlas Cloud est en panne");
+        assert_eq!(c.correct("le service ms booking"), "le service ms-booking");
+        assert_eq!(c.correct("atlas a redémarré"), "Atlas a redémarré");
+    }
+
+    #[test]
+    fn spelled_out_acronyms_are_joined() {
+        for (text, expected) in [
+            ("on envoie une p d f demain", "on envoie une PDF demain"),
+            ("on envoie une P D F demain", "on envoie une PDF demain"),
+            ("le P.D.F. est prêt", "le PDF est prêt"),
+            ("le P.D.F., puis le reste", "le PDF, puis le reste"),
+            ("on envoie le p.d.f.", "on envoie le PDF."),
+            ("on envoie le p.d.f. Ensuite on verra", "on envoie le PDF. Ensuite on verra"),
+            ("la p-d-f est prête", "la PDF est prête"),
+            ("la c i est verte", "la CI est verte"),
+            ("le p d f a été envoyé", "le PDF a été envoyé"),
+            ("le x y z tourne", "le XYZ tourne"),
+            ("l'A.P.I. répond", "l'A.P.I. répond"),
+            ("une A.P.I. répond", "une API répond"),
+            ("we use the s q l database", "we use the SQL database"),
+        ] {
+            assert_eq!(normalize_letters(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn letters_said_on_their_own_are_uppercased() {
+        for (text, expected) in [
+            ("on passe au plan b", "on passe au plan B"),
+            ("le bâtiment c, au fond", "le bâtiment C, au fond"),
+            ("il y a b et c", "il y a B et C"),
+            ("l'option a.", "l'option A."),
+            ("les options a et b", "les options A et B"),
+            ("entre a ou b", "entre A ou B"),
+            ("le plan b ou a.", "le plan B ou A."),
+            ("la lettre « g »", "la lettre « G »"),
+            ("le plan b a été validé", "le plan B a été validé"),
+            ("on a corrigé le b et a relancé", "on a corrigé le B et a relancé"),
+            ("i think so", "I think so"),
+        ] {
+            assert_eq!(normalize_letters(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn words_and_glued_letters_are_left_alone() {
+        for text in [
+            "il y a deux tickets",
+            "Y a pas de souci",
+            "il a fini hier",
+            "le plan a été validé",
+            "l'équipe a décidé",
+            "une a p i publique",
+            "l'API répond, j'ai vu, c'est bon, qu'il vienne, d'accord",
+            "l’API répond, j’ai vu",
+            "a-t-il fini ? Sténo a-t-on reçu",
+            "envoie un e-mail",
+            "le n° 12",
+            "en C++ ou en C#",
+            "la session Q&A",
+            "regarde main.c et c.-à-d. le reste",
+            "rendez-vous à 12 h 30, à 3 m du mur, en 5 s",
+            "at 5 p.m. today",
+            "p. ex. demain",
+            "i.e. demain, e.g. lundi",
+            "la MR 482 et le PDF",
+            "J. Martin est là",
+            "www.x.com",
+            "",
+        ] {
+            assert_eq!(normalize_letters(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn vocabulary_sets_the_casing_of_spelled_acronyms() {
+        let c = v(&["RoPA"]);
+        assert_eq!(c.correct(&normalize_letters("la r o p a est à jour")), "la RoPA est à jour");
     }
 
     #[test]

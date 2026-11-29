@@ -22,7 +22,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   sous Linux) ou la fenêtre. Arrêt en un clic, au raccourci ou à la voix (« *OK Sténo, arrête l'écoute* »).
 - **Transcription en direct** sur votre ordinateur, avec votre voix (« Moi », micro) séparée de celle des
   autres (son de l'app de l'appel). Pause, micro coupé dans Sténo, suppression d'une phrase,
-  filtre des phrases inventées sur du bruit.
+  filtre des phrases inventées sur du bruit. Votre vocabulaire (noms de services, d'équipe, de produits)
+  corrige leur orthographe, et les sigles épelés sont écrits comme tels (« p d f » → « PDF », « plan b » → « plan B »).
 - **Réunions en présentiel** : tout passe par le micro de l'ordinateur, les intervenants sont distingués
   en fin de réunion.
 - **Retranscription de fin de réunion** avec un modèle plus précis et la langue imposée

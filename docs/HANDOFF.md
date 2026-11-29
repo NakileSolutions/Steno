@@ -122,7 +122,7 @@ the commands rather than relying on numbers here.
 | `cd app/ui && npm run test:unit` | Vitest: formatting, markdown sanitizing, router, pure logic |
 | `cd app/ui && npm run test:e2e` | Playwright: `maquette` project (UI + fake backend) and `reel` project (UI → `steno serve` → core → fake `claude` → SQLite) |
 | `make test` | all of the above |
-| `swift test` (in `audio/StenoAudio`) | protocol, vocabulary correction, segmenter, hallucination filter, calendar, utilities (macOS only, not in CI) |
+| `swift test` (in `audio/StenoAudio`) | protocol, vocabulary correction, spelled-out letters, segmenter, hallucination filter, calendar, utilities (macOS only, not in CI) |
 
 Test tools:
 - `fixtures/daily-45min.jsonl` (regenerable with `fixtures/generate.py`) with `fixtures/expected.json`;

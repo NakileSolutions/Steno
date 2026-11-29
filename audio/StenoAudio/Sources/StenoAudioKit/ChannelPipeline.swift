@@ -174,7 +174,7 @@ final class ChannelPipeline {
             let started = Date()
             do {
                 let (raw, confidence) = try await recognizer.transcribeDetailed(utterance.samples, language: language)
-                let text = corrector.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+                let text = corrector.correct(SpelledLetters.normalize(raw.trimmingCharacters(in: .whitespacesAndNewlines)))
                 if !text.isEmpty, let why = HallucinationFilter.rejection(
                     text: text, confidence: confidence, duration: utterance.duration,
                     rmsDb: HallucinationFilter.rmsDb(utterance.samples)

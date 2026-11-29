@@ -1,0 +1,77 @@
+import XCTest
+@testable import StenoAudioKit
+
+// Same cases as the Linux sidecar's tests (crates/steno-audio-linux/src/filters.rs).
+final class SpelledLettersTests: XCTestCase {
+    func testSpelledOutAcronymsAreJoined() {
+        for (text, expected) in [
+            ("on envoie une p d f demain", "on envoie une PDF demain"),
+            ("on envoie une P D F demain", "on envoie une PDF demain"),
+            ("le P.D.F. est prêt", "le PDF est prêt"),
+            ("le P.D.F., puis le reste", "le PDF, puis le reste"),
+            ("on envoie le p.d.f.", "on envoie le PDF."),
+            ("on envoie le p.d.f. Ensuite on verra", "on envoie le PDF. Ensuite on verra"),
+            ("la p-d-f est prête", "la PDF est prête"),
+            ("la c i est verte", "la CI est verte"),
+            ("le p d f a été envoyé", "le PDF a été envoyé"),
+            ("le x y z tourne", "le XYZ tourne"),
+            ("l'A.P.I. répond", "l'A.P.I. répond"),
+            ("une A.P.I. répond", "une API répond"),
+            ("we use the s q l database", "we use the SQL database"),
+        ] {
+            XCTAssertEqual(SpelledLetters.normalize(text), expected, text)
+        }
+    }
+
+    func testLettersSaidOnTheirOwnAreUppercased() {
+        for (text, expected) in [
+            ("on passe au plan b", "on passe au plan B"),
+            ("le bâtiment c, au fond", "le bâtiment C, au fond"),
+            ("il y a b et c", "il y a B et C"),
+            ("l'option a.", "l'option A."),
+            ("les options a et b", "les options A et B"),
+            ("entre a ou b", "entre A ou B"),
+            ("le plan b ou a.", "le plan B ou A."),
+            ("la lettre « g »", "la lettre « G »"),
+            ("le plan b a été validé", "le plan B a été validé"),
+            ("on a corrigé le b et a relancé", "on a corrigé le B et a relancé"),
+            ("i think so", "I think so"),
+        ] {
+            XCTAssertEqual(SpelledLetters.normalize(text), expected, text)
+        }
+    }
+
+    func testWordsAndGluedLettersAreLeftAlone() {
+        for text in [
+            "il y a deux tickets",
+            "Y a pas de souci",
+            "il a fini hier",
+            "le plan a été validé",
+            "l'équipe a décidé",
+            "une a p i publique",
+            "l'API répond, j'ai vu, c'est bon, qu'il vienne, d'accord",
+            "l’API répond, j’ai vu",
+            "a-t-il fini ? Sténo a-t-on reçu",
+            "envoie un e-mail",
+            "le n° 12",
+            "en C++ ou en C#",
+            "la session Q&A",
+            "regarde main.c et c.-à-d. le reste",
+            "rendez-vous à 12 h 30, à 3 m du mur, en 5 s",
+            "at 5 p.m. today",
+            "p. ex. demain",
+            "i.e. demain, e.g. lundi",
+            "la MR 482 et le PDF",
+            "J. Martin est là",
+            "www.x.com",
+            "",
+        ] {
+            XCTAssertEqual(SpelledLetters.normalize(text), text, text)
+        }
+    }
+
+    func testVocabularySetsTheCasingOfSpelledAcronyms() {
+        let corrector = VocabularyCorrector(vocabulary: ["RoPA"])
+        XCTAssertEqual(corrector.correct(SpelledLetters.normalize("la r o p a est à jour")), "la RoPA est à jour")
+    }
+}
