@@ -583,9 +583,9 @@ pub(crate) struct WakeText {
 }
 
 #[tauri::command]
-pub(crate) async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppState>, seconds: u32) -> R<WakeText> {
+pub(crate) async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppState>, seconds: Option<u32>) -> R<WakeText> {
     main_window_only(&window)?;
-    let text = st.core.wake_test_record(seconds).await.map_err(er)?;
+    let text = st.core.wake_test_record(seconds.unwrap_or(5)).await.map_err(er)?;
     Ok(WakeText { text })
 }
 

@@ -120,7 +120,6 @@ impl Core {
         self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Enregistre un énoncé de test du mot d'appel (micro, N secondes).
     /// Records the microphone for `seconds`, clamped to the bounds every sidecar applies
     /// ([`steno_protocol::WAKE_TEST_SECONDS`]), and returns what was heard. Gives up 30 s after
     /// the recording should have ended.

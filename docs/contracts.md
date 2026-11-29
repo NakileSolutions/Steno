@@ -576,7 +576,7 @@ type Settings = /* section 4 */;
 | `generate_variants` | `word` | `VariantCheck` |
 | `check_variants` | `word, variants: string[]` | `VariantCheck` |
 | `wake_detect` | `text` | `WakeDetect` |
-| `wake_test_record` | `seconds: number` (1–30, default 5) | `{ text: string }` |
+| `wake_test_record` | `seconds?: number` (1–30, default 5) | `{ text: string }` |
 | `doctor` | — | `DoctorItem[]` |
 | `delete_all_data` | — | `null` |
 | `log_ui_error` | `message` | `null` (consigné dans logs/steno.log) |
