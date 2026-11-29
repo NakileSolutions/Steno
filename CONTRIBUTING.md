@@ -51,7 +51,8 @@ Run at least the tests for the area you touched. Never disable a test to get gre
 
 - Branch from `main`; keep each pull request to one topic.
 - Title in English, saying what changes for the user. Description: **What**, **Why**,
-  **How it was tested** (commands you ran, manual checks on macOS or Linux).
+  **How it was tested** (commands you ran, manual checks on macOS or Linux); the pull request
+  template pre-fills these sections. Issues have bug report and feature request forms.
 - **Signed commits are required** (GPG or SSH): the `main` ruleset rejects unsigned commits.
   See [GitHub's guide to signing commits](https://docs.github.com/authentication/managing-commit-signature-verification/signing-commits).
 - `main` requires the CI check to pass on a branch **up to date** with `main`: rebase on
