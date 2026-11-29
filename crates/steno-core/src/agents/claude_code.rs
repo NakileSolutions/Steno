@@ -291,13 +291,13 @@ impl AgentAdapter for ClaudeCode {
         Ok(())
     }
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Claude Code", bin: BIN })?;
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Claude Code", bin: BIN })?;
         let settings = run_settings(&req)?;
         let policy = write_run_policy(&req)?;
         let settings_path = req.run_dir.join(".steno").join(format!("settings-{}.json", req.run_id));
         crate::paths::write_private(&settings_path, &serde_json::to_vec_pretty(&settings)?)?;
         let args = build_args(&req, &settings_path, &policy);
-        let mut cmd = tokio::process::Command::new(bin);
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(&args).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let mut parser = StreamParser::default();

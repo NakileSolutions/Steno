@@ -273,7 +273,7 @@ impl Session {
         targets: TapTargets,
     ) -> Session {
         let start_instant = Instant::now();
-        let start_wall = chrono::Local::now();
+        let start_wall = jiff::ZonedDateTime::now();
         let meter = Arc::new(LevelMeter::default());
         let errors = Arc::new(RateLimiter::new(30));
 
@@ -296,6 +296,7 @@ impl Session {
         let make = |channel: Channel, wav: Option<WavWriter>| {
             let flags = flags.clone();
             let errors = errors.clone();
+            let start_wall = start_wall.clone();
             ChannelPipeline::start(PipelineConfig {
                 channel,
                 session_start: start_instant,
@@ -309,7 +310,7 @@ impl Session {
                         let f = lock(&flags);
                         f.aside.iter().any(|(s, e)| *s <= u.t1() && e.unwrap_or(f64::INFINITY) >= u.t0())
                     };
-                    let ts = iso8601(start_wall + chrono::Duration::milliseconds((u.t1() * 1000.0) as i64));
+                    let ts = iso8601(&start_wall.saturating_add(jiff::SignedDuration::from_millis((u.t1() * 1000.0) as i64)));
                     log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
                 }),
                 on_error: Arc::new(move |code, msg, recoverable| {

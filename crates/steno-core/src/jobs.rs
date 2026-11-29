@@ -243,12 +243,12 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
 /// Contexte d'une demande : les `seconds` dernières secondes de transcription avant elle.
 fn context_for(inner: &Inner, meeting_id: &str, created_at: &str, seconds: i64) -> Result<String> {
     let segs = inner.db.segments(meeting_id, false, false)?;
-    let created = chrono::DateTime::parse_from_rfc3339(created_at).ok();
+    let created = steno_protocol::parse_rfc3339(created_at);
     let selected: Vec<_> = segs
         .into_iter()
-        .filter(|s| match (created, chrono::DateTime::parse_from_rfc3339(&s.ts).ok()) {
+        .filter(|s| match (&created, steno_protocol::parse_rfc3339(&s.ts)) {
             (Some(c), Some(t)) => {
-                let d = (c - t).num_seconds();
+                let d = c.timestamp().duration_since(t.timestamp()).as_secs();
                 (-5..=seconds).contains(&d)
             }
             _ => true,
@@ -287,7 +287,7 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
     let intent = Intent::parse(&req.intent).unwrap_or(Intent::Search);
     let aside = req.origin == "hotkey";
     let adapter_caps = inner.adapter_for_tier(intent.tier())?.capabilities();
-    let now = chrono::Local::now().format("%H:%M").to_string();
+    let now = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();
     let result = match intent {
         Intent::Recap => {
             let m = meeting.as_ref().context("aucune réunion à récapituler")?;

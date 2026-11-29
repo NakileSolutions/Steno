@@ -13,10 +13,9 @@ default = ["aec"]
 aec = ["dep:webrtc-audio-processing"]
 
 [dependencies]
-serde = { workspace = true }
 steno-protocol = { workspace = true }
 serde_json = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
 regex = { workspace = true }
 unicode-normalization = { workspace = true }
 anyhow = { workspace = true }
@@ -34,7 +33,6 @@ x11rb = { version = "0.14", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
 bzip2 = "0.5"
 tar = "0.4"
-chrono-tz = "0.10"
 rusqlite = { workspace = true }
 
 [dev-dependencies]

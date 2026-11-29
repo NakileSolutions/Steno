@@ -237,7 +237,8 @@ impl Db {
     /// Réunions prévues, de la plus proche à la plus lointaine (celles de plus d'un jour dans le
     /// passé sont ignorées).
     pub(crate) fn planned_meetings(&self) -> Result<Vec<Meeting>> {
-        let since = (chrono::Local::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        let now = jiff::ZonedDateTime::now();
+        let since = steno_protocol::iso8601(&now.checked_sub(jiff::SignedDuration::from_hours(24))?);
         self.with(|c| {
             let mut st =
                 c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"))?;
@@ -246,16 +247,16 @@ impl Db {
         })
     }
 
-    /// Réunion prévue à reprendre maintenant : heure prévue entre `before_min` minutes avant et
-    /// `after_min` minutes après `now`, la plus proche.
+    /// Réunion prévue à reprendre maintenant : heure prévue entre `before` avant et `after`
+    /// après `now`, la plus proche.
     pub(crate) fn due_planned_meeting(
         &self,
-        now: chrono::DateTime<chrono::Local>,
-        before_min: i64,
-        after_min: i64,
+        now: &jiff::ZonedDateTime,
+        before: jiff::SignedDuration,
+        after: jiff::SignedDuration,
     ) -> Result<Option<Meeting>> {
-        let lo = (now - chrono::Duration::minutes(after_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-        let hi = (now + chrono::Duration::minutes(before_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        let lo = steno_protocol::iso8601(&now.checked_sub(after)?);
+        let hi = steno_protocol::iso8601(&now.checked_add(before)?);
         let list: Vec<Meeting> = self.with(|c| {
             let mut st =
                 c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"))?;
@@ -263,7 +264,9 @@ impl Db {
             rows.collect()
         })?;
         Ok(list.into_iter().min_by_key(|m| {
-            chrono::DateTime::parse_from_rfc3339(&m.started_at).map(|t| (t.timestamp() - now.timestamp()).abs()).unwrap_or(i64::MAX)
+            steno_protocol::parse_rfc3339(&m.started_at)
+                .map(|t| t.timestamp().duration_since(now.timestamp()).as_secs().saturating_abs())
+                .unwrap_or(i64::MAX)
         }))
     }
 

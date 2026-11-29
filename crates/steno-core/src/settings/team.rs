@@ -12,7 +12,7 @@ impl Settings {
         let body = toml::to_string_pretty(&s)?;
         Ok(format!(
             "# Réglages de départ Sténo (sans chemins ni données personnelles)\n# Exporté le {}\n\n{}",
-            chrono::Local::now().format("%Y-%m-%d"),
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
             body
         ))
     }

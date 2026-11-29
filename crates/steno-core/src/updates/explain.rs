@@ -8,7 +8,7 @@ pub(crate) fn install_blocker(dir: Option<&Path>) -> Option<String> {
     let Some(dir) = dir else {
         return Some("dossier des sources introuvable (Sténo a-t-il été installé avec `make install` ?)".into());
     };
-    let mut missing = missing_tools(&build_path());
+    let mut missing = missing_tools(&crate::paths::effective_path());
     if cfg!(target_os = "macos") && !xcode_tools_present() {
         missing.push("Xcode developer tools: xcode-select --install");
     }
@@ -36,7 +36,7 @@ pub(crate) fn install_blocker(dir: Option<&Path>) -> Option<String> {
 /// macOS: `/usr/bin/swift` and `/usr/bin/make` exist even without the developer tools (they
 /// only open the install dialog), so ask `xcode-select` where the tools are.
 fn xcode_tools_present() -> bool {
-    Command::new("xcode-select")
+    crate::paths::command("xcode-select")
         .arg("-p")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -114,7 +114,7 @@ pub(crate) fn prebuilt_blocker() -> Option<String> {
     if !supported {
         return Some("pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)".into());
     }
-    let path = build_path();
+    let path = crate::paths::effective_path();
     let cwd = std::env::temp_dir();
     // Each label says how to install the tool (commands are language-neutral).
     let mut tools = if cfg!(target_os = "macos") {

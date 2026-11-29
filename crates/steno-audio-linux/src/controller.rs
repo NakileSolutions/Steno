@@ -336,9 +336,10 @@ impl Controller {
                 log::send(&Outgoing::Permissions(self.permissions()));
             }
             Command::CalendarEvents { from, to } => {
-                let start = from.map(|d| d.with_timezone(&chrono::Local)).unwrap_or_else(chrono::Local::now);
-                let end = to.map(|d| d.with_timezone(&chrono::Local)).unwrap_or(start + chrono::Duration::days(7));
-                std::thread::spawn(move || log::send(&Outgoing::Calendar { events: crate::calendar::events(start, end) }));
+                let tz = jiff::tz::TimeZone::system();
+                let start = from.map_or_else(jiff::ZonedDateTime::now, |t| t.to_zoned_datetime(tz.clone()));
+                let end = to.map_or_else(|| start.saturating_add(jiff::SignedDuration::from_hours(7 * 24)), |t| t.to_zoned_datetime(tz));
+                std::thread::spawn(move || log::send(&Outgoing::Calendar { events: crate::calendar::events(&start, &end) }));
             }
             Command::Shutdown => self.shutdown("commande shutdown"),
         }

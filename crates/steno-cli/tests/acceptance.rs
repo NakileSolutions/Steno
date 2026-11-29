@@ -1039,7 +1039,7 @@ async fn reunion_prevue_reprise_et_participants() {
     wait_until("appel annoncé", 20, || c.live_state().call.active).await;
 
     // Prévue dans 10 min : reprise au démarrage de l'écoute.
-    let at = (chrono::Local::now() + chrono::Duration::minutes(10)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let at = steno_protocol::iso8601(&jiff::ZonedDateTime::now().checked_add(jiff::SignedDuration::from_mins(10)).unwrap());
     let planned = c.plan_meeting("Revue Nova", &at, None).unwrap();
     assert_eq!(planned.status, "planned");
     assert!(c.upcoming(7).await.unwrap().planned.iter().any(|m| m.id == planned.id));

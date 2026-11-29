@@ -342,11 +342,11 @@ pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, 
 
 /// Version d'un exécutable (`<bin> --version`), avec délai.
 pub(crate) async fn detect_binary(bin: &str) -> Detection {
-    let Ok(path) = which::which(bin) else {
+    let Ok(path) = crate::paths::resolve_program(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
     };
     let out =
-        tokio::time::timeout(Duration::from_secs(15), tokio::process::Command::new(&path).arg("--version").kill_on_drop(true).output())
+        tokio::time::timeout(Duration::from_secs(15), crate::paths::async_command(&path).arg("--version").kill_on_drop(true).output())
             .await;
     match out {
         Ok(Ok(o)) => {
@@ -403,8 +403,8 @@ pub(crate) fn parse_model_list(out: &str) -> Vec<ModelInfo> {
 
 /// Lance `<bin> <args>` et renvoie la sortie standard (délai 60 s).
 pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
-    let path = which::which(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(60), tokio::process::Command::new(path).args(args).kill_on_drop(true).output())
+    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
+    let o = tokio::time::timeout(Duration::from_secs(60), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
         .await
         .map_err(|_| anyhow::anyhow!("« {bin} {} » ne répond pas", args.join(" ")))??;
     if !o.status.success() {
@@ -415,8 +415,8 @@ pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
 
 /// Lance `<bin> mcp list` et analyse la sortie.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
-    let path = which::which(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(90), tokio::process::Command::new(path).args(args).kill_on_drop(true).output())
+    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
+    let o = tokio::time::timeout(Duration::from_secs(90), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
         .await
         .map_err(|_| anyhow::anyhow!("la liste des connecteurs ne répond pas (90 s)"))??;
     let mut text = String::from_utf8_lossy(&o.stdout).to_string();

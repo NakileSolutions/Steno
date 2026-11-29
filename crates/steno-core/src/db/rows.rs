@@ -8,9 +8,15 @@ pub(super) fn utc_now() -> String {
     utc_in(0)
 }
 
-/// Dans `secs` secondes, en UTC (RFC 3339).
+/// Dans `secs` secondes, en UTC (RFC 3339), borné aux dates représentables.
 pub fn utc_in(secs: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    let bound = if secs < 0 { jiff::Timestamp::MIN } else { jiff::Timestamp::MAX };
+    utc_rfc3339(jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(secs)).unwrap_or(bound))
+}
+
+/// `t` in UTC, RFC 3339 to the second with a `Z` (`2026-11-26T09:41:12Z`): compares as text.
+pub(crate) fn utc_rfc3339(t: jiff::Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 pub(super) fn b(v: i64) -> bool {

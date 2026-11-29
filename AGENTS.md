@@ -125,8 +125,11 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
 ## Known pitfalls (macOS, Linux, audio, Tauri)
 
-- App launched by Finder/launchd: minimal PATH (no `claude`, `cargo`, `rustup`); the app
-  restores the login shell's PATH.
+- App launched by Finder/launchd or a desktop shortcut: minimal PATH (no `claude`, `cargo`,
+  `rustup`). Look programs up with `steno_core::paths::resolve_program` and start them with
+  `steno_core::paths::command` (or `.env("PATH", steno_core::paths::effective_path())`): the
+  process PATH first, then the login shell's (asked once, lazily, and not when started from a
+  terminal), then the usual install directories. Never `which::which` or a bare `Command::new("tool")`.
 - Tauri: a synchronous command on the main thread without a tokio runtime panics and kills
   the app; run it on the async runtime.
 - macOS permissions (TCC): an ad hoc signature makes every build a "new app";
@@ -144,11 +147,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Linux: no TCC; permissions are reported `granted` as soon as the sound server answers
   (see `crates/steno-audio-linux/README.md`).
 - The `captures` Playwright project rewrites `docs/screenshots/` (`screenshots` skill).
-- `std::env::set_var` is unsafe (edition 2024): the app completes `PATH` at the very start of
-  `run()`, before Tauri starts any thread. Never write the environment later. It is skipped
-  for a desktop-shortcut launch (`--toggle`, `--aside`, `--note`, `--show`) so a second
-  instance forwards the action at once: an instance first started that way keeps the
-  inherited `PATH`.
+- Sténo never writes its own environment: `std::env::set_var` and `remove_var` are unsafe
+  (edition 2024) and `steno-app` forbids `unsafe_code`. Pass values to child processes with
+  `Command::env` instead, including in tests.
 - Clippy's test exemptions (`clippy.toml`) only cover `#[test]` functions and `#[cfg(test)]`
   items: each file under `tests/` starts with `#![cfg(test)]` so its helpers are covered too.
 - Playwright `getByText('…')` matches substrings, case-insensitively: right after a click it can

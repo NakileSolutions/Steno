@@ -24,7 +24,7 @@ mod tests;
 mod verify;
 
 pub(crate) use explain::{install_blocker, prebuilt_blocker};
-pub(crate) use install::{build_path, install, missing_tools};
+pub(crate) use install::{install, missing_tools};
 pub(crate) use verify::{source_dir, verify_tag};
 
 use crate::core::Inner;
@@ -32,7 +32,6 @@ use crate::events::CoreEvent;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,8 +169,8 @@ fn parse_release(json: &str) -> Result<Option<Release>> {
 /// Dernière version publiée. `Ok(None)` : aucune version publiée.
 fn fetch_latest() -> Result<Option<Release>> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let curl = which::which("curl").or_else(|_| which::which_in("curl", Some(build_path()), std::env::temp_dir()));
-    let out = Command::new(curl.context("curl introuvable")?)
+    let curl = crate::paths::resolve_program("curl");
+    let out = crate::paths::command(curl.context("curl introuvable")?)
         .args(["-sS", "--max-time", "20", "-w", "\n%{http_code}"])
         .args(["-H", "Accept: application/vnd.github+json", "-H", "User-Agent: steno-updater"])
         .arg(&url)

@@ -112,7 +112,7 @@ impl AgentAdapter for Antigravity {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Antigravity ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Antigravity", bin: BIN })?;
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Antigravity", bin: BIN })?;
         let instructions = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = format!("{instructions}\n\n---\n\n{}", req.prompt);
         match &req.tools {
@@ -125,7 +125,7 @@ impl AgentAdapter for Antigravity {
             }
             _ => {}
         }
-        let mut cmd = tokio::process::Command::new(bin);
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &prompt)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;

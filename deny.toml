@@ -15,8 +15,6 @@ targets = [
 unmaintained = "all"
 unsound = "all"
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained with no safe upgrade; replacing it across the four crates is tracked separately" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is flagged unmaintained with no safe upgrade; it goes with the chrono replacement" },
     # Transitive, no safe upgrade: each one goes away when the named upstream crate moves on.
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error (unmaintained) comes from gtk3-macros 0.18, pinned by tauri 2.12 on Linux" },
     { id = "RUSTSEC-2024-0429", reason = "glib 0.18 VariantStrIter (unsound) comes from webkit2gtk and gtk 0.18, pinned by tauri 2.12 on Linux; Sténo does not use VariantStrIter" },

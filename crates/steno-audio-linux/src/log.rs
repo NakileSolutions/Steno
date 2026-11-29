@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use crate::protocol::Outgoing;
 
 fn emit(level: &str, msg: &str) {
-    let ts = chrono::Local::now().format("%H:%M:%S%.3f");
+    let ts = jiff::ZonedDateTime::now().strftime("%H:%M:%S%.3f");
     let _ = writeln!(std::io::stderr(), "{ts} [steno-audio] {level} {msg}");
 }
 

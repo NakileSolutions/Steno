@@ -83,15 +83,15 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "get_transcript" => {
             let id = public_meeting(db, a)?;
-            let from = arg(a, "from_ts").and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
-            let to = arg(a, "to_ts").and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+            let from = arg(a, "from_ts").and_then(steno_protocol::parse_rfc3339);
+            let to = arg(a, "to_ts").and_then(steno_protocol::parse_rfc3339);
             let segs: Vec<Value> = db
                 .segments(&id, false, false)?
                 .into_iter()
                 .filter(|s| {
-                    let t = chrono::DateTime::parse_from_rfc3339(&s.ts).ok();
+                    let t = steno_protocol::parse_rfc3339(&s.ts);
                     match t {
-                        Some(t) => from.map(|f| t >= f).unwrap_or(true) && to.map(|x| t <= x).unwrap_or(true),
+                        Some(t) => from.as_ref().map(|f| t >= *f).unwrap_or(true) && to.as_ref().map(|x| t <= *x).unwrap_or(true),
                         None => true,
                     }
                 })

@@ -296,7 +296,7 @@ TVA \{21 %\}\tab Belgique\line \uc1\u8364?\~50\par
 #[test]
 fn ancien_word_sans_outil() {
     // Sans antiword ni catdoc dans le PATH : erreur claire.
-    if which::which("antiword").is_err() && which::which("catdoc").is_err() {
+    if crate::paths::resolve_program("antiword").is_err() && crate::paths::resolve_program("catdoc").is_err() {
         let e = extract("vieux.doc", b"\xd0\xcf\x11\xe0").unwrap_err().to_string();
         assert!(e.contains("antiword"), "{e}");
     }

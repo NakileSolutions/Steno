@@ -146,7 +146,7 @@ impl AgentAdapter for Grok {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Grok ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
         let rules = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = req.prompt.clone();
         if req.tools == ToolAccess::None {
@@ -157,7 +157,7 @@ impl AgentAdapter for Grok {
                 prompt.push_str(&format!("- {}\n", r.display()));
             }
         }
-        let mut cmd = tokio::process::Command::new(bin);
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &prompt, &rules)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;

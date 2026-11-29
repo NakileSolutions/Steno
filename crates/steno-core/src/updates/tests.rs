@@ -2,6 +2,7 @@ use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
 use super::install::app_dir_of;
 use super::verify::{check_release_commit, git};
 use super::*;
+use std::process::Command;
 
 #[test]
 fn known_install_failures_are_explained() {
@@ -39,14 +40,18 @@ fn known_install_failures_are_explained() {
 
 #[test]
 fn outils_manquants() {
-    assert_eq!(missing_tools("/dossier/inexistant").len(), if cfg!(target_os = "macos") { 3 } else { 5 });
-    assert!(missing_tools("/dossier/inexistant").iter().all(|t| t.contains(": ")), "each tool says how to install it");
-    assert!(missing_tools(&build_path()).iter().all(|t| !t.starts_with("make")), "make est présent sur la machine de test");
+    let nowhere = std::ffi::OsStr::new("/dossier/inexistant");
+    assert_eq!(missing_tools(nowhere).len(), if cfg!(target_os = "macos") { 3 } else { 5 });
+    assert!(missing_tools(nowhere).iter().all(|t| t.contains(": ")), "each tool says how to install it");
+    assert!(
+        missing_tools(&crate::paths::effective_path()).iter().all(|t| !t.starts_with("make")),
+        "make est présent sur la machine de test"
+    );
 }
 
 #[test]
 fn path_de_compilation() {
-    let p = build_path();
+    let p = crate::paths::effective_path().to_string_lossy().into_owned();
     assert!(p.split(':').any(|d| d == "/usr/bin"));
     let n = p.split(':').count();
     let uniq: std::collections::HashSet<_> = p.split(':').collect();

@@ -18,9 +18,9 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 /// Une réunion prévue est reprise si l'écoute démarre entre 30 min avant et 30 min après
-/// l'heure prévue (en minutes).
-pub(crate) const DUE_BEFORE_MIN: i64 = 30;
-pub(crate) const DUE_AFTER_MIN: i64 = 30;
+/// l'heure prévue.
+pub(crate) const DUE_BEFORE: jiff::SignedDuration = jiff::SignedDuration::from_mins(30);
+pub(crate) const DUE_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mins(30);
 
 pub use steno_protocol::{CalendarAttendee, CalendarEvent};
 
@@ -97,20 +97,16 @@ pub(crate) fn name_from_email(email: &str) -> String {
         .join(" ")
 }
 
-fn parse_time(s: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(s).ok()
+fn parse_time(s: &str) -> Option<jiff::Timestamp> {
+    steno_protocol::parse_rfc3339(s).map(|t| t.timestamp())
 }
 
 /// Événement en cours (ou qui commence dans les 10 min) le plus proche du titre de l'appel.
-pub(crate) fn event_for_now<'a>(
-    events: &'a [CalendarEvent],
-    call_title: Option<&str>,
-    now: chrono::DateTime<chrono::Local>,
-) -> Option<&'a CalendarEvent> {
+pub(crate) fn event_for_now<'a>(events: &'a [CalendarEvent], call_title: Option<&str>, now: jiff::Timestamp) -> Option<&'a CalendarEvent> {
     let current: Vec<&CalendarEvent> = events
         .iter()
         .filter(|e| match (parse_time(&e.start), parse_time(&e.end)) {
-            (Some(s), Some(en)) => s - chrono::Duration::minutes(10) <= now && now <= en,
+            (Some(s), Some(en)) => s.checked_sub(jiff::SignedDuration::from_mins(10)).is_ok_and(|s| s <= now) && now <= en,
             _ => false,
         })
         .collect();
@@ -161,9 +157,9 @@ pub(crate) async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
         state = "unavailable".into();
     }
     if perm == "granted" {
-        let now = chrono::Local::now();
-        let to = now + chrono::Duration::days(days.clamp(1, 31));
-        match calendar_events(inner, Some(crate::now_iso()), Some(to.to_rfc3339_opts(chrono::SecondsFormat::Secs, false))).await {
+        let now = jiff::ZonedDateTime::now();
+        let to = now.checked_add(jiff::SignedDuration::from_hours(24 * days.clamp(1, 31)))?;
+        match calendar_events(inner, Some(steno_protocol::iso8601(&now)), Some(steno_protocol::iso8601(&to))).await {
             Ok(evs) => {
                 for ev in evs {
                     let meeting_id = inner.db.meeting_for_event(&ev.id)?;
@@ -191,8 +187,8 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         event_id.and_then(|eid| inner.calendar_cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.id == eid).cloned());
     let title = Some(title.trim()).filter(|t| !t.is_empty()).map(String::from).or_else(|| event.as_ref().map(|e| e.title.clone()));
     let title = title.unwrap_or_else(|| inner.tr("Réunion prévue", "Planned meeting"));
-    let local = start.with_timezone(&chrono::Local);
-    let base = format!("{}-{}", local.format("%Y-%m-%d-%H%M"), crate::text::slugify(&title));
+    let local = start.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let base = format!("{}-{}", local.strftime("%Y-%m-%d-%H%M"), crate::text::slugify(&title));
     let mut id = base.trim_end_matches('-').to_string();
     let mut n = 2;
     while inner.db.meeting_exists(&id)? {
@@ -204,7 +200,7 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         id: id.clone(),
         title: Some(title),
         title_source: Some(if event.is_some() { "calendar".into() } else { "user".into() }),
-        started_at: local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        started_at: steno_protocol::iso8601(&local),
         ended_at: None,
         status: "planned".into(),
         confidential: false,
@@ -236,11 +232,11 @@ pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: O
     if calendar_permission(inner) != "granted" || !inner.db.participants(meeting_id)?.is_empty() {
         return Ok(());
     }
-    let now = chrono::Local::now();
-    let from = (now - chrono::Duration::hours(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-    let to = (now + chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    let now = jiff::ZonedDateTime::now();
+    let from = steno_protocol::iso8601(&now.checked_sub(jiff::SignedDuration::from_hours(2))?);
+    let to = steno_protocol::iso8601(&now.checked_add(jiff::SignedDuration::from_hours(1))?);
     let events = calendar_events(inner, Some(from), Some(to)).await?;
-    if let Some(ev) = event_for_now(&events, call_title, now) {
+    if let Some(ev) = event_for_now(&events, call_title, now.timestamp()) {
         inner.db.set_meeting_event(meeting_id, Some(&ev.id))?;
         inner.db.set_participants(meeting_id, &participants_from_event(ev))?;
         tracing::info!("réunion {meeting_id} : invités de « {} » rattachés", ev.title);
@@ -391,7 +387,7 @@ mod tests {
 
     #[test]
     fn evenement_en_cours() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-11-27T10:05:00+01:00").unwrap().with_timezone(&chrono::Local);
+        let now = parse_time("2026-11-27T10:05:00+01:00").unwrap();
         let evs = vec![
             ev("Daily ORION", "2026-11-27T10:00:00+01:00", "2026-11-27T10:15:00+01:00", &[("Marie", "", "accepted", false)]),
             ev("Revue Nova", "2026-11-27T10:00:00+01:00", "2026-11-27T11:00:00+01:00", &[("Paul", "", "accepted", false)]),
@@ -399,7 +395,7 @@ mod tests {
         ];
         assert_eq!(event_for_now(&evs, Some("Revue Nova | Microsoft Teams"), now).unwrap().title, "Revue Nova");
         assert!(event_for_now(&evs, None, now).is_some());
-        let late = chrono::DateTime::parse_from_rfc3339("2026-11-27T16:00:00+01:00").unwrap().with_timezone(&chrono::Local);
+        let late = parse_time("2026-11-27T16:00:00+01:00").unwrap();
         assert!(event_for_now(&evs, None, late).is_none());
     }
 
