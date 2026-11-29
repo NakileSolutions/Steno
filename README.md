@@ -316,7 +316,7 @@ Releasing a version: [`RELEASING.md`](RELEASING.md).
 ## Contributors
 
 <a href="https://github.com/NakileSolutions/Steno/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=NakileSolutions/Steno" alt="Sténo contributors" />
+  <img src="https://raw.githubusercontent.com/NakileSolutions/Steno/assets/contributors.svg" alt="Sténo contributors" />
 </a>
 
 ## License
