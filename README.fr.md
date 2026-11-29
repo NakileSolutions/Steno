@@ -315,7 +315,7 @@ Codex…) : [`AGENTS.md`](AGENTS.md). Publication d'une version : [`RELEASING.md
 ## Contributeurs
 
 <a href="https://github.com/NakileSolutions/Steno/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=NakileSolutions/Steno" alt="Contributeurs de Sténo" />
+  <img src="https://raw.githubusercontent.com/NakileSolutions/Steno/assets/contributors.svg" alt="Contributeurs de Sténo" />
 </a>
 
 ## Licence

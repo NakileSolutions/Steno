@@ -1,0 +1,53 @@
+name: Contributors
+
+# Regenerates the README contributor wall (contributors.svg) on every push to main, without
+# the `claude` account and bots (scripts/contributors.py). The image is published on the
+# `assets` branch, which only holds generated files: main is never written to.
+# A pull request that changes the generator renders the image as a workflow artifact only.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [scripts/contributors.py, .github/workflows/contributors.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contributors
+  cancel-in-progress: true
+
+jobs:
+  wall:
+    name: Contributor wall
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render contributors.svg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/contributors.py --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/contributors.svg"
+      - name: Keep the image (dry run)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: contributors-svg
+          path: ${{ runner.temp }}/contributors.svg
+      - name: Publish on the assets branch
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          git clone --quiet --depth 1 --branch assets "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" assets \
+            || { git init --quiet -b assets assets && git -C assets remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"; }
+          cp contributors.svg assets/contributors.svg
+          cd assets
+          git add contributors.svg
+          if git diff --cached --quiet; then echo "No change."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Contributor wall"
+          git push --quiet origin assets
