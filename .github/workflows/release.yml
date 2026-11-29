@@ -11,6 +11,9 @@ name: Release
 #   gh attestation verify <file> --repo NakileSolutions/Steno \
 #     --signer-workflow NakileSolutions/Steno/.github/workflows/release.yml \
 #     --source-ref refs/tags/vX.Y.Z
+# Releases are immutable once published (repository setting): the release is created as a
+# draft, both packages are attached to the draft, and the last job publishes it. A failed job
+# leaves an unpublished draft: re-run the failed jobs, nothing is visible to users meanwhile.
 # Installed Sténo apps detect the release and offer the update.
 #
 # A pull request that changes this workflow runs a dry run: both packages are built and kept as
@@ -52,14 +55,19 @@ jobs:
           TAG="${GITHUB_REF_NAME#v}"
           CODE=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test "$TAG" = "$CODE" || { echo "::error::tag v$TAG, but Cargo.toml says $CODE (scripts/bump-version.sh)"; exit 1; }
-      - name: Create the release (notes generated from pull requests)
+      - name: Create the draft release (notes generated from pull requests)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Re-run of a failed workflow: the draft already exists.
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null | grep -qx true; then
+            echo "Draft release $GITHUB_REF_NAME already exists"
+            exit 0
+          fi
           # A tag with a suffix (v0.3.0-rc1) is a pre-release: never offered to installed apps.
           PRE=""
           case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $PRE --title "Sténo ${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes $PRE --title "Sténo ${GITHUB_REF_NAME#v}"
 
   macos:
     name: macOS package (Apple Silicon)
@@ -107,7 +115,7 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" "$FILE.sigstore.json"
-          gh release upload "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
+          gh release upload --clobber "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
       - name: Keep the package (dry run)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
@@ -137,7 +145,12 @@ jobs:
       - name: Package installs and sidecar responds
         id: pkg
         run: |
-          FILE=$(ls target/release/bundle/deb/*.deb)
+          # Tauri names the package after the product (Steno_X.Y.Z_amd64.deb); the release
+          # asset is steno_X.Y.Z_amd64.deb, the name scripts/install.sh downloads.
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          FILE="dist/steno_${VERSION}_amd64.deb"
+          mkdir -p dist
+          cp target/release/bundle/deb/*.deb "$FILE"
           sudo apt-get install -y "./$FILE"
           steno-audio --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
@@ -155,10 +168,34 @@ jobs:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$BUNDLE" "$FILE.sigstore.json"
-          gh release upload "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
+          gh release upload --clobber "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
       - name: Keep the package (dry run)
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: steno-deb
           path: ${{ steps.pkg.outputs.file }}
+
+  publish:
+    name: Publish the release
+    needs: [release, macos, linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Both packages and their attestations are on the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          ASSETS=$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for f in "Steno-$V-macos-arm64.tar.gz" "steno_${V}_amd64.deb"; do
+            for a in "$f" "$f.sigstore.json"; do
+              echo "$ASSETS" | grep -qxF "$a" || { echo "::error::$a is missing from the draft release"; exit 1; }
+            done
+          done
+      - name: Publish (the release becomes immutable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false

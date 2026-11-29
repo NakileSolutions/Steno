@@ -18,10 +18,14 @@ moves the user's clone to that tag and then runs `make install`.
    git push origin v0.2.0
    ```
 3. The **Release** workflow checks that the tag matches the version in the code and creates
-   the GitHub release, with notes generated from the pull requests. Edit them if needed: they
-   are shown in Settings → Updates.
-4. The same workflow builds and attaches the prebuilt packages, each with a GitHub artifact
-   attestation (`<file>.sigstore.json`):
+   a **draft** GitHub release, with notes generated from the pull requests. Edit them if
+   needed: they are shown in Settings → Updates.
+4. The same workflow builds and attaches the prebuilt packages to the draft, each with a
+   GitHub artifact attestation (`<file>.sigstore.json`), then publishes the release once all
+   four files are there. Releases are immutable once published (repository setting): their
+   files and tag can no longer change, so the release is only published complete. If a
+   package job fails, the release stays an unpublished draft that users never see: fix the
+   cause and re-run the failed jobs. The packages are:
    - `Steno-X.Y.Z-macos-arm64.tar.gz`: `Steno.app` (with the Swift sidecar) and the `steno` CLI,
      signed ad hoc only. The installer signs it again on the user's Mac with the local
      "Steno Local Signing" identity, so macOS keeps its permissions across versions;

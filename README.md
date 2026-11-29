@@ -135,7 +135,7 @@ Launch "Sténo" from your applications. Nothing is installed outside your home f
 permission to grant: the microphone and the audio of video-conferencing apps go through your
 session's sound server.
 
-Debian package instead: `make deb` produces `target/release/bundle/deb/steno_<version>_*.deb`
+Debian package instead: `make deb` produces `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`); the models are then downloaded on
 first launch.
 
