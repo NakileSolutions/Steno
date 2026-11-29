@@ -109,7 +109,7 @@ $(SHERPA_ARCHIVE):
 sidecar: $(SHERPA_ARCHIVE)
 	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build --release -p steno-audio-linux
 	mkdir -p app/src-tauri/binaries
-	cp target/release/steno-audio $(SIDECAR)
+	cp target/release/steno-audio-linux $(SIDECAR)
 else
 sidecar: sidecar-placeholder
 endif
