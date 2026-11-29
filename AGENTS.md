@@ -144,6 +144,10 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Linux: no TCC; permissions are reported `granted` as soon as the sound server answers
   (see `crates/steno-audio-linux/README.md`).
 - The `captures` Playwright project rewrites `docs/screenshots/` (`screenshots` skill).
+- Linux: the Tauri build of `steno-app` copies `app/src-tauri/binaries/steno-audio-<triple>`
+  (the placeholder in tests) to `target/debug/steno-audio`, the path of the real sidecar that
+  `crates/steno-audio-linux/tests/` run. In one `cargo test --workspace` the last writer wins:
+  test `steno-audio-linux` in its own, later `cargo test` (as `make test-rust` and CI do).
 - `std::env::set_var` is unsafe (edition 2024): the app completes `PATH` at the very start of
   `run()`, before Tauri starts any thread. Never write the environment later. It is skipped
   for a desktop-shortcut launch (`--toggle`, `--aside`, `--note`, `--show`) so a second

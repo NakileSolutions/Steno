@@ -184,8 +184,11 @@ else
 endif
 
 # Rust: unit, functional (CLI as a subprocess), acceptance (fake agent), perf.
+# steno-audio-linux last: the Tauri build of steno-app copies the sidecar placeholder to
+# target/debug/steno-audio, the path of the real binary that the sidecar's own tests run.
 test-rust: sidecar-placeholder ui $(if $(filter Linux,$(UNAME)),$(SHERPA_ARCHIVE))
-	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo test --workspace
+	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo test --workspace --exclude steno-audio-linux
+	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo test -p steno-audio-linux
 	cargo test -p steno-core --release --test perf -- --ignored
 
 test-ui: app/ui/node_modules

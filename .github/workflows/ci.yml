@@ -52,8 +52,13 @@ jobs:
       - name: UI (dependencies, checks, unit tests, build)
         working-directory: app/ui
         run: npm ci && npm run check && npm run test:unit && npm run build
+      # steno-audio-linux last: the Tauri build of steno-app copies the sidecar placeholder to
+      # target/debug/steno-audio, the path of the real binary that the sidecar's own tests run.
       - name: Rust tests (unit, CLI functional, acceptance with the fake agent, command conformance)
-        run: make sidecar-placeholder && cargo test --workspace
+        run: |
+          make sidecar-placeholder
+          cargo test --workspace --exclude steno-audio-linux
+          cargo test -p steno-audio-linux
       - name: Search performance (500 meetings)
         run: cargo test -p steno-core --release --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)
