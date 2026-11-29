@@ -26,7 +26,7 @@ fn next_of(rx: &mpsc::Receiver<Value>, ty: &str, timeout: Duration) -> Value {
 #[test]
 fn protocole_de_bout_en_bout() {
     let home = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_steno-audio"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux"))
         .env("STENO_HOME", home.path())
         .env("HOME", home.path())
         .stdin(Stdio::piped())
@@ -95,13 +95,13 @@ fn protocole_de_bout_en_bout() {
 
 #[test]
 fn options_de_la_ligne_de_commande() {
-    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio")).arg("--version").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux")).arg("--version").output().unwrap();
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), env!("CARGO_PKG_VERSION"));
-    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio")).arg("--help").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux")).arg("--help").output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("--prefetch-models"));
-    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio")).arg("--inconnu").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux")).arg("--inconnu").output().unwrap();
     assert_eq!(out.status.code(), Some(64));
-    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio")).args(["--list-audio-processes", "--apps", "fax"]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux")).args(["--list-audio-processes", "--apps", "fax"]).output().unwrap();
     assert_eq!(out.status.code(), Some(64));
 }

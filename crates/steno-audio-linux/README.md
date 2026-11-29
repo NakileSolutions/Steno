@@ -36,6 +36,9 @@ make sidecar   # downloads sherpa-onnx (curl), builds, copies into app/src-tauri
 By hand: `SHERPA_ONNX_ARCHIVE_DIR=<archive-dir> cargo build --release -p steno-audio-linux`
 (without this variable, the `sherpa-onnx-sys` build script downloads the archive itself). The
 `aec` feature (on by default) builds WebRTC with meson and ninja.
+Cargo names the binary `target/release/steno-audio-linux` (not `steno-audio`, which
+`tauri-build` writes from `app/src-tauri/binaries/`); `make sidecar` copies it to
+`app/src-tauri/binaries/steno-audio-<triple>`, and it is installed as `steno-audio`.
 
 On macOS, this crate builds as an empty binary (the Swift sidecar is used instead):
 `cargo test --workspace` works everywhere.

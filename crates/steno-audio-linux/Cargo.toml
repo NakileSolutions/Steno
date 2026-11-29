@@ -7,10 +7,6 @@ license.workspace = true
 publish.workspace = true
 description = "Sténo — sidecar audio Linux (PulseAudio / PipeWire, Parakeet via sherpa-onnx)"
 
-[[bin]]
-name = "steno-audio"
-path = "src/main.rs"
-
 [features]
 default = ["aec"]
 # Annulation d'écho (WebRTC AEC3) sur le micro, avec le son de l'app d'appel comme référence.
