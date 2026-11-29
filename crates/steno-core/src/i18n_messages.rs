@@ -21,14 +21,8 @@ static TABLE: &[(&str, &str)] = &[
         "une réunion est en cours : installez la mise à jour après la réunion",
         "a meeting is in progress: install the update after the meeting",
     ),
-    (
-        "installation impossible hors du moteur asynchrone de l'app",
-        "cannot install outside the app's async runtime",
-    ),
-    (
-        "la capture audio n'est pas démarrée : ouvrez les Réglages Système",
-        "audio capture is not started: open System Settings",
-    ),
+    ("installation impossible hors du moteur asynchrone de l'app", "cannot install outside the app's async runtime"),
+    ("la capture audio n'est pas démarrée : ouvrez les Réglages Système", "audio capture is not started: open System Settings"),
     ("la session en direct n'est pas démarrée", "the live session is not started"),
     ("la capture audio n'est pas démarrée", "audio capture is not started"),
     ("session en direct arrêtée", "live session stopped"),
@@ -43,10 +37,7 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),
-    (
-        "CLI « steno » introuvable : installez Sténo avec « make install »",
-        "“steno” CLI not found: install Sténo with “make install”",
-    ),
+    ("CLI « steno » introuvable : installez Sténo avec « make install »", "“steno” CLI not found: install Sténo with “make install”"),
     ("aucun agent compatible trouvé (Claude Code, Codex…)", "no compatible agent found (Claude Code, Codex…)"),
     ("nom de fichier manquant", "missing file name"),
     ("contenu du fichier illisible (base64 attendu)", "unreadable file content (base64 expected)"),
@@ -78,14 +69,8 @@ static TABLE: &[(&str, &str)] = &[
         "outils manquants pour compiler : {} — installez-les, ou mettez à jour à la main (README)",
         "tools missing to build: {} — install them, or update manually (README)",
     ),
-    (
-        "les sources contiennent des modifications locales : mettez à jour à la main",
-        "the sources contain local changes: update manually",
-    ),
-    (
-        "les sources sont sur la branche « {} » : mettez à jour à la main",
-        "the sources are on branch “{}”: update manually",
-    ),
+    ("les sources contiennent des modifications locales : mettez à jour à la main", "the sources contain local changes: update manually"),
+    ("les sources sont sur la branche « {} » : mettez à jour à la main", "the sources are on branch “{}”: update manually"),
     ("sources illisibles : {}", "unreadable sources: {}"),
     ("Vérification impossible : {}", "Check failed: {}"),
     ("Installation de Sténo {}… (quelques minutes)", "Installing Sténo {}… (a few minutes)"),
@@ -94,20 +79,14 @@ static TABLE: &[(&str, &str)] = &[
     ("installation interrompue", "installation interrupted"),
     ("tag {} introuvable", "tag {} not found"),
     ("les sources ont divergé de la version publiée", "the sources have diverged from the published version"),
-    (
-        "make introuvable (outils de développement Xcode installés ?)",
-        "make not found (are the Xcode developer tools installed?)",
-    ),
+    ("make introuvable (outils de développement Xcode installés ?)", "make not found (are the Xcode developer tools installed?)"),
     ("make introuvable (paquet build-essential installé ?)", "make not found (is the build-essential package installed?)"),
     ("`make install` a échoué (voir {})", "`make install` failed (see {})"),
     (
         "pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)",
         "no prebuilt version for this computer: update from source (README)",
     ),
-    (
-        "outils manquants pour installer la version précompilée : {} (README)",
-        "tools missing to install the prebuilt version: {} (README)",
-    ),
+    ("outils manquants pour installer la version précompilée : {} (README)", "tools missing to install the prebuilt version: {} (README)"),
     ("l'installation de la version précompilée a échoué (voir {})", "installing the prebuilt version failed (see {})"),
     ("sh introuvable", "sh not found"),
     (
@@ -155,10 +134,7 @@ static TABLE: &[(&str, &str)] = &[
         "les sources ne suivent pas le dépôt officiel ({}) : mettez à jour à la main",
         "the sources do not track the official repository ({}): update manually",
     ),
-    (
-        "les sources n'ont pas de dépôt distant « origin » : mettez à jour à la main",
-        "the sources have no “origin” remote: update manually",
-    ),
+    ("les sources n'ont pas de dépôt distant « origin » : mettez à jour à la main", "the sources have no “origin” remote: update manually"),
     ("le tag {} n'est pas signé", "tag {} is not signed"),
     ("le tag {} ne porte pas ce nom dans son en-tête (tag renommé)", "tag {} does not carry this name in its header (renamed tag)"),
     ("aucune clé de publication connue", "no known release key"),
@@ -171,25 +147,16 @@ static TABLE: &[(&str, &str)] = &[
         "les sources ne correspondent pas exactement au tag {} : installation annulée",
         "the sources do not exactly match tag {}: installation cancelled",
     ),
-    (
-        "le tag {} n'est pas signé par une clé de publication de Sténo",
-        "tag {} is not signed by a Sténo release key",
-    ),
+    ("le tag {} n'est pas signé par une clé de publication de Sténo", "tag {} is not signed by a Sténo release key"),
     ("signature du tag {} invalide ou inconnue : {}", "invalid or unknown signature on tag {}: {}"),
-    (
-        "le tag {} n'est pas sur la branche main du dépôt officiel",
-        "tag {} is not on the main branch of the official repository",
-    ),
+    ("le tag {} n'est pas sur la branche main du dépôt officiel", "tag {} is not on the main branch of the official repository"),
     // ------------------------------------------------------------ sidecar.rs
     ("impossible de lancer le sidecar audio « {} »", "cannot start the audio sidecar “{}”"),
     ("stdout du sidecar", "sidecar stdout"),
     ("stderr du sidecar", "sidecar stderr"),
     ("stdin du sidecar", "sidecar stdin"),
     // ------------------------------------------------------------ agents/
-    (
-        "{} ne sait pas bloquer les outils MCP en écriture : connecteurs refusés",
-        "{} cannot block write MCP tools: connectors refused",
-    ),
+    ("{} ne sait pas bloquer les outils MCP en écriture : connecteurs refusés", "{} cannot block write MCP tools: connectors refused"),
     ("{} (« {} ») introuvable", "{} (“{}”) not found"),
     ("annulée", "cancelled"),
     ("aucune commande personnalisée n'est configurée", "no custom command is configured"),
@@ -204,10 +171,7 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
-    (
-        "crochet de politique indisponible : exécution de Claude Code refusée",
-        "policy hook unavailable: Claude Code run refused",
-    ),
+    ("crochet de politique indisponible : exécution de Claude Code refusée", "policy hook unavailable: Claude Code run refused"),
     // ------------------------------------------------------------ db/
     ("impossible de créer {}", "cannot create {}"),
     ("impossible d'ouvrir la base {}", "cannot open database {}"),
@@ -280,10 +244,7 @@ static TABLE: &[(&str, &str)] = &[
     ("document illisible", "unreadable document"),
     ("document illisible (conversion par {} impossible)", "unreadable document ({} conversion failed)"),
     ("document trop complexe ({} fichiers internes)", "document too complex ({} internal files)"),
-    (
-        "document trop volumineux une fois décompressé (plus de {} Mo)",
-        "document too large once decompressed (over {} MB)",
-    ),
+    ("document trop volumineux une fois décompressé (plus de {} Mo)", "document too large once decompressed (over {} MB)"),
     ("PDF illisible : fichier malformé", "unreadable PDF: malformed file"),
     // ------------------------------------------------------------ api.rs, commands.rs
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
@@ -311,10 +272,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Session", "Session"),
     ("Modèles audio", "Audio models"),
     // ------------------------------------------------------------ doctor.rs : messages
-    (
-        "macOS {} : les process taps Core Audio demandent macOS 14.2+",
-        "macOS {}: Core Audio process taps require macOS 14.2+",
-    ),
+    ("macOS {} : les process taps Core Audio demandent macOS 14.2+", "macOS {}: Core Audio process taps require macOS 14.2+"),
     ("version inconnue", "unknown version"),
     ("{} — version inconnue", "{} — unknown version"),
     ("aucune app de visio surveillée n'est installée", "none of the monitored video call apps is installed"),
@@ -330,14 +288,8 @@ static TABLE: &[(&str, &str)] = &[
         "PipeWire is running without pipewire-pulse: app audio cannot be captured",
     ),
     ("aucun serveur son PulseAudio ou PipeWire joignable", "no PulseAudio or PipeWire sound server reachable"),
-    (
-        "Wayland : les raccourcis globaux de Sténo sont indisponibles",
-        "Wayland: Sténo's global shortcuts are unavailable",
-    ),
-    (
-        "X11 : raccourcis globaux refusés (déjà pris par une autre app ?)",
-        "X11: global shortcuts refused (already taken by another app?)",
-    ),
+    ("Wayland : les raccourcis globaux de Sténo sont indisponibles", "Wayland: Sténo's global shortcuts are unavailable"),
+    ("X11 : raccourcis globaux refusés (déjà pris par une autre app ?)", "X11: global shortcuts refused (already taken by another app?)"),
     ("X11 : raccourcis globaux disponibles", "X11: global shortcuts available"),
     ("aucune session graphique détectée", "no graphical session detected"),
     ("modèle de transcription Parakeet absent de {}", "Parakeet transcription model missing from {}"),
@@ -349,20 +301,11 @@ static TABLE: &[(&str, &str)] = &[
     ("autorisé", "granted"),
     ("refusé", "denied"),
     ("état inconnu (vérifié au premier appel)", "unknown status (checked on the first call)"),
-    (
-        "{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés",
-        "{} cannot block write MCP tools: connectors disabled",
-    ),
+    ("{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés", "{} cannot block write MCP tools: connectors disabled"),
     ("{} détecté(s), {} activé(s)", "{} detected, {} enabled"),
-    (
-        "{} présente et autorisée : appels facturés hors abonnement",
-        "{} present and allowed: calls billed outside the subscription",
-    ),
+    ("{} présente et autorisée : appels facturés hors abonnement", "{} present and allowed: calls billed outside the subscription"),
     ("{} présente mais ignorée (non transmise à l'agent)", "{} present but ignored (not passed to the agent)"),
-    (
-        "les outils d'écriture et commandes dangereuses sont refusés",
-        "write tools and dangerous commands are refused",
-    ),
+    ("les outils d'écriture et commandes dangereuses sont refusés", "write tools and dangerous commands are refused"),
     ("la politique laisse passer {}", "the policy lets {} through"),
     ("la politique laisse passer « {} »", "the policy lets “{}” through"),
     ("refusé par l'agent, aucun outil d'écriture exécuté", "refused by the agent, no write tool run"),
@@ -371,10 +314,7 @@ static TABLE: &[(&str, &str)] = &[
     // ------------------------------------------------------------ doctor.rs : marche à suivre
     ("Mettre à jour macOS.", "Update macOS."),
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
-    (
-        "Recompiler avec `make install` (il est embarqué dans Steno.app).",
-        "Rebuild with `make install` (it is bundled in Steno.app).",
-    ),
+    ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
     ("Voir les journaux dans {}.", "See the logs in {}."),
     (
         "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
@@ -456,14 +396,8 @@ static TABLE: &[(&str, &str)] = &[
         "Accès à l'audio système refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Enregistrement audio du système.",
         "System audio access denied: allow Sténo in System Settings › Privacy & Security › System Audio Recording.",
     ),
-    (
-        "Capture du son du Mac impossible ({}). Nouvel essai en cours.",
-        "Could not capture the Mac's audio ({}). Retrying.",
-    ),
-    (
-        "Capture du son de {} impossible ({}). Nouvel essai en cours.",
-        "Could not capture audio from {} ({}). Retrying.",
-    ),
+    ("Capture du son du Mac impossible ({}). Nouvel essai en cours.", "Could not capture the Mac's audio ({}). Retrying."),
+    ("Capture du son de {} impossible ({}). Nouvel essai en cours.", "Could not capture audio from {} ({}). Retrying."),
     ("Micro « {} » introuvable : micro par défaut utilisé.", "Microphone “{}” not found: using the default microphone."),
     ("Fichier audio introuvable : {}", "Audio file not found: {}"),
     ("aucun micro disponible", "no microphone available"),
@@ -472,18 +406,12 @@ static TABLE: &[(&str, &str)] = &[
     ("{} a échoué (OSStatus {} « {} »)", "{} failed (OSStatus {} “{}”)"),
     // ------------------------------------------------------------ sidecar audio (Linux)
     ("Modèle de transcription indisponible : {}", "Transcription model unavailable: {}"),
-    (
-        "Démarrage du micro impossible ({}). Nouvel essai toutes les 5 s.",
-        "Could not start the microphone ({}). Retrying every 5 s.",
-    ),
+    ("Démarrage du micro impossible ({}). Nouvel essai toutes les 5 s.", "Could not start the microphone ({}). Retrying every 5 s."),
     (
         "Aucun flux audio de {} : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que {} jouera du son.",
         "No audio stream from {}: the app is not running or has not opened audio yet. The microphone is recorded; the other participants will be as soon as {} plays sound.",
     ),
-    (
-        "Capture du son du système impossible ({}). Nouvel essai en cours.",
-        "Could not capture the system audio ({}). Retrying.",
-    ),
+    ("Capture du son du système impossible ({}). Nouvel essai en cours.", "Could not capture the system audio ({}). Retrying."),
     ("serveur son indisponible (PulseAudio / PipeWire)", "sound server unavailable (PulseAudio / PipeWire)"),
     ("serveur son injoignable", "sound server unreachable"),
     ("téléchargement de {} impossible : {}", "could not download {}: {}"),
@@ -517,6 +445,10 @@ fn pattern_regex(pattern: &str) -> String {
 fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
+        #[expect(
+            clippy::expect_used,
+            reason = "`TABLE` is a constant whose patterns `pattern_regex` escapes; the unit tests build every entry"
+        )]
         let mut v: Vec<(usize, Entry)> = TABLE
             .iter()
             .map(|(fr, en)| {
@@ -582,11 +514,7 @@ fn to_english(msg: &str) -> String {
             }
         }
     }
-    if changed {
-        out.join(": ")
-    } else {
-        msg.to_string()
-    }
+    if changed { out.join(": ") } else { msg.to_string() }
 }
 
 /// Message du cœur dans la langue des réglages : inchangé en français, traduit en anglais
@@ -620,7 +548,10 @@ mod tests {
             "See the logs in /home/a/.local/share/Steno/logs."
         );
         assert_eq!(
-            localize("en", "Paramètres → Clavier → Raccourcis personnalisés : « /usr/bin/steno-app --toggle » (démarrer/arrêter l'écoute), « /usr/bin/steno-app --aside » (aparté), « /usr/bin/steno-app --note » (note rapide)."),
+            localize(
+                "en",
+                "Paramètres → Clavier → Raccourcis personnalisés : « /usr/bin/steno-app --toggle » (démarrer/arrêter l'écoute), « /usr/bin/steno-app --aside » (aparté), « /usr/bin/steno-app --note » (note rapide)."
+            ),
             "Settings → Keyboard → Custom Shortcuts: “/usr/bin/steno-app --toggle” (start/stop listening), “/usr/bin/steno-app --aside” (aside), “/usr/bin/steno-app --note” (quick note)."
         );
     }

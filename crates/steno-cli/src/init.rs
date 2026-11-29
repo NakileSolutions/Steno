@@ -18,7 +18,7 @@ fn yes(q: &str, default: bool) -> std::io::Result<bool> {
     Ok(if a.is_empty() { default } else { a.starts_with('o') || a.starts_with('y') })
 }
 
-pub async fn run(core: &Core) -> Result<()> {
+pub(crate) async fn run(core: &Core) -> Result<()> {
     outln!("Bienvenue dans Sténo. Six étapes, toutes modifiables ensuite dans l'app.\n")?;
 
     // 1. Permissions (macOS) ou son (Linux)

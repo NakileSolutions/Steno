@@ -11,7 +11,7 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::titles::WindowCandidate;
 
-pub struct X11 {
+pub(crate) struct X11 {
     conn: RustConnection,
     root: Window,
     atoms: Atoms,
@@ -26,7 +26,7 @@ struct Atoms {
 }
 
 impl X11 {
-    pub fn connect() -> Option<X11> {
+    pub(crate) fn connect() -> Option<X11> {
         std::env::var_os("DISPLAY")?;
         let (conn, screen) = x11rb::connect(None).ok()?;
         let root = conn.setup().roots.get(screen)?.root;
@@ -60,7 +60,7 @@ impl X11 {
     }
 
     /// Fenêtres de premier niveau appartenant aux processus `pids`.
-    pub fn windows(&self, pids: &HashSet<u32>) -> Vec<WindowCandidate> {
+    pub(crate) fn windows(&self, pids: &HashSet<u32>) -> Vec<WindowCandidate> {
         if pids.is_empty() {
             return vec![];
         }

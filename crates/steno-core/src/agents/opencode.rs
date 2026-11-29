@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::agents::process::run_streaming;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const BIN: &str = "opencode";
 const API_KEY_ENV: &[&str] = &[
@@ -241,12 +241,12 @@ mod tests {
 
     #[test]
     fn sortie() {
-        let (a, s, t) = super::parse_output(
+        let (a, s, t) = parse_output(
             "{\"type\":\"text\",\"sessionID\":\"ses_1\",\"part\":{\"type\":\"text\",\"text\":\"Bonjour\"}}\n{\"type\":\"tool_use\",\"part\":{\"type\":\"tool\",\"tool\":\"grep\"}}\n",
         );
         assert_eq!(a, "Bonjour");
         assert_eq!(s.as_deref(), Some("ses_1"));
         assert_eq!(t, vec!["grep"]);
-        assert_eq!(super::parse_output("brut").0, "brut");
+        assert_eq!(parse_output("brut").0, "brut");
     }
 }

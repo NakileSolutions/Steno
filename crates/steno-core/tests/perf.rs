@@ -1,10 +1,11 @@
 //! Critère de performance (PLAN §2) : recherche plein texte sur 500 réunions < 200 ms.
 //! Lancement : `cargo test -p steno-core --release --test perf -- --ignored --nocapture`.
+#![cfg(test)]
 
 use std::time::Instant;
+use steno_core::Db;
 use steno_core::db::NewSegment;
 use steno_core::model::{Meeting, MeetingFilter};
-use steno_core::Db;
 
 #[test]
 #[ignore]

@@ -11,24 +11,24 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::filters::{hallucination, VocabularyCorrector};
+use crate::filters::{VocabularyCorrector, hallucination};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
 use crate::protocol::{Channel, ErrorCode};
-use crate::segmenter::{SegmenterConfig, Utterance, UtteranceSegmenter, SAMPLE_RATE};
+use crate::segmenter::{SAMPLE_RATE, SegmenterConfig, Utterance, UtteranceSegmenter};
 use crate::wav::WavWriter;
 
-pub type SegmentFn = Arc<dyn Fn(&Utterance, String) + Send + Sync>;
-pub type ErrorFn = Arc<dyn Fn(ErrorCode, String, bool) + Send + Sync>;
+pub(crate) type SegmentFn = Arc<dyn Fn(&Utterance, String) + Send + Sync>;
+pub(crate) type ErrorFn = Arc<dyn Fn(ErrorCode, String, bool) + Send + Sync>;
 
 struct Chunk {
     samples: Vec<f32>,
     at: Instant,
 }
 
-pub struct ChannelPipeline {
+pub(crate) struct ChannelPipeline {
     tx: Option<Sender<Chunk>>,
     vad: Option<JoinHandle<()>>,
     asr: Option<JoinHandle<()>>,
@@ -37,7 +37,7 @@ pub struct ChannelPipeline {
 /// Écart minimal entre l'horloge et l'audio reçu pour considérer qu'il y a un trou.
 const GAP_THRESHOLD_SECONDS: f64 = 0.5;
 
-pub struct PipelineConfig {
+pub(crate) struct PipelineConfig {
     pub channel: Channel,
     pub session_start: Instant,
     pub silence_ms: u32,
@@ -50,18 +50,26 @@ pub struct PipelineConfig {
 }
 
 impl ChannelPipeline {
-    pub fn start(cfg: PipelineConfig) -> ChannelPipeline {
+    pub(crate) fn start(cfg: PipelineConfig) -> ChannelPipeline {
         let (tx, rx) = unbounded::<Chunk>();
         let (utx, urx) = unbounded::<Utterance>();
         let channel = cfg.channel;
         let seg_config = SegmenterConfig { silence_ms: cfg.silence_ms as usize, ..Default::default() };
         let (start, wav, meter) = (cfg.session_start, cfg.wav, cfg.meter);
+        #[expect(
+            clippy::expect_used,
+            reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
+        )]
         let vad = std::thread::Builder::new()
             .name(format!("steno.vad.{}", channel.as_str()))
             .spawn(move || vad_loop(channel, start, seg_config, wav, meter, rx, utx))
             .expect("thread VAD");
         let corrector = VocabularyCorrector::new(&cfg.vocabulary);
         let (models, on_segment, on_error) = (cfg.models, cfg.on_segment, cfg.on_error);
+        #[expect(
+            clippy::expect_used,
+            reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
+        )]
         let asr = std::thread::Builder::new()
             .name(format!("steno.asr.{}", channel.as_str()))
             .spawn(move || asr_loop(channel, models, corrector, urx, on_segment, on_error))
@@ -69,12 +77,12 @@ impl ChannelPipeline {
         ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr) }
     }
 
-    pub fn sender(&self) -> PipelineFeed {
+    pub(crate) fn sender(&self) -> PipelineFeed {
         PipelineFeed { tx: self.tx.clone() }
     }
 
     /// Termine le flux : vide le segmenteur, transcrit les énoncés restants, ferme le WAV.
-    pub fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         self.tx = None;
         if let Some(h) = self.vad.take() {
             let _ = h.join();
@@ -87,12 +95,12 @@ impl ChannelPipeline {
 
 /// Entrée d'un canal, clonable (rappels du serveur son).
 #[derive(Clone)]
-pub struct PipelineFeed {
+pub(crate) struct PipelineFeed {
     tx: Option<Sender<Chunk>>,
 }
 
 impl PipelineFeed {
-    pub fn feed(&self, samples: Vec<f32>) {
+    pub(crate) fn feed(&self, samples: Vec<f32>) {
         if let (Some(tx), false) = (&self.tx, samples.is_empty()) {
             let _ = tx.send(Chunk { samples, at: Instant::now() });
         }
@@ -100,7 +108,7 @@ impl PipelineFeed {
 
     /// A feed without a pipeline, and a function returning the buffers it received so far.
     #[cfg(test)]
-    pub fn for_test() -> (PipelineFeed, impl Fn() -> Vec<Vec<f32>>) {
+    pub(crate) fn for_test() -> (PipelineFeed, impl Fn() -> Vec<Vec<f32>>) {
         let (tx, rx) = unbounded::<Chunk>();
         (PipelineFeed { tx: Some(tx) }, move || rx.try_iter().map(|c| c.samples).collect())
     }
@@ -123,11 +131,11 @@ fn vad_loop(
     let gap_threshold = (GAP_THRESHOLD_SECONDS * rate) as i64;
     let mut wav_failed = false;
     let mut write_wav = |wav: &mut Option<WavWriter>, f: &mut dyn FnMut(&mut WavWriter) -> anyhow::Result<()>| {
-        if let (Some(w), false) = (wav.as_mut(), wav_failed) {
-            if let Err(e) = f(w) {
-                wav_failed = true;
-                crate::log::error(&format!("écriture de {} impossible : {e:#}", w.path.display()));
-            }
+        if let (Some(w), false) = (wav.as_mut(), wav_failed)
+            && let Err(e) = f(w)
+        {
+            wav_failed = true;
+            crate::log::error(&format!("écriture de {} impossible : {e:#}", w.path.display()));
         }
     };
     let process = |frame: &[f32], segmenter: &mut UtteranceSegmenter, vad: &mut ChannelVad| {
@@ -177,10 +185,10 @@ fn vad_loop(
     if let Some(u) = segmenter.flush() {
         let _ = out.send(u);
     }
-    if let Some(w) = wav.as_mut() {
-        if let Err(e) = w.close() {
-            crate::log::warn(&format!("fermeture de {} : {e:#}", w.path.display()));
-        }
+    if let Some(w) = wav.as_mut()
+        && let Err(e) = w.close()
+    {
+        crate::log::warn(&format!("fermeture de {} : {e:#}", w.path.display()));
     }
 }
 
@@ -197,7 +205,13 @@ fn asr_loop(
             Ok(r) => r,
             Err((msg, first)) => {
                 if first {
-                    on_error(ErrorCode::ModelMissing, format!("Modèle de transcription indisponible : {msg}. Lancez `make install` (téléchargement des modèles) puis réessayez."), false);
+                    on_error(
+                        ErrorCode::ModelMissing,
+                        format!(
+                            "Modèle de transcription indisponible : {msg}. Lancez `make install` (téléchargement des modèles) puis réessayez."
+                        ),
+                        false,
+                    );
                 }
                 continue;
             }

@@ -2,6 +2,7 @@
 name = "steno-audio-linux"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Sténo — sidecar audio Linux (PulseAudio / PipeWire, Parakeet via sherpa-onnx)"
@@ -21,14 +22,14 @@ serde_json = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
 unicode-normalization = { workspace = true }
-dirs = { workspace = true }
 anyhow = { workspace = true }
-crossbeam-channel = "0.5"
 libc = "0.2"
 
 # Capture, modèles et fenêtres : Linux seulement (sur macOS, c'est le sidecar Swift qui sert ;
 # ce crate y compile en binaire vide pour que `cargo test --workspace` reste vert).
 [target.'cfg(target_os = "linux")'.dependencies]
+crossbeam-channel = "0.5"
+dirs = { workspace = true }
 libpulse-binding = "2.30"
 sherpa-onnx = "2.0.3"
 webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
@@ -41,3 +42,6 @@ rusqlite = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true

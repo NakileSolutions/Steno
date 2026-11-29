@@ -1,5 +1,5 @@
 //! Adaptateur Grok Build CLI (`grok -p`), expérimental.
-//! Doc : https://docs.x.ai/build/cli/reference et /build/cli/headless-scripting.
+//! Doc : <https://docs.x.ai/build/cli/reference> et /build/cli/headless-scripting.
 //!
 //! - Non interactif : `grok -p "<invite>" --output-format json --no-auto-update`.
 //! - Modèle : `-m <modèle>` (liste : `grok models`) ; réflexion : `--effort <niveau>` (niveaux
@@ -12,7 +12,7 @@
 //!   `--disallowed-tools` : À VÉRIFIER (S3).
 
 use super::*;
-use crate::agents::process::{run_streaming, ProcOutput};
+use crate::agents::process::{ProcOutput, run_streaming};
 use serde_json::Value;
 
 const BIN: &str = "grok";

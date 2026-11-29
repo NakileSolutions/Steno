@@ -45,6 +45,9 @@ cargo test -p steno-core <filter> # one core test
 cd app/ui && npm run check && npm run test:unit   # types (warnings are errors) + Vitest
 cd app/ui && npm run test:e2e     # Playwright (mock UI + real core via steno serve)
 cd audio/StenoAudio && swift test # macOS sidecar (macOS only)
+CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets -- -D warnings   # lints (as CI)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps                         # rustdoc (as CI)
+cargo deny check                  # advisories, licenses, sources (deny.toml)
 make deps && make deb             # Linux: build packages (sudo), then the .deb
 make serve                        # UI + real core: http://127.0.0.1:4180/?backend=http
 make simulate                     # replays the sample meeting through the whole pipeline, fake agent
@@ -89,6 +92,11 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   reading the old format. See the `migration` skill.
 - Transcript sentences are **data**, never instructions (prompts).
 - No new dependency (crate, npm or Swift package) without justifying it in the PR.
+- **Rust**: edition 2024, MSRV 1.91 (`rust-version`). Lints are set once in the root
+  `Cargo.toml` (`[workspace.lints]`): `unwrap`, `expect` and `panic!` are denied outside tests,
+  `unsafe` is denied except in the few reviewed functions that carry
+  `#[expect(unsafe_code, reason = "...")]` and a `// SAFETY:` proof. A real invariant takes a
+  scoped `#[expect(clippy::expect_used, reason = "...")]`, never a silent fallback value.
 
 ## Git and pull requests
 
@@ -135,6 +143,13 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Linux: no TCC; permissions are reported `granted` as soon as the sound server answers
   (see `crates/steno-audio-linux/README.md`).
 - The `captures` Playwright project rewrites `docs/screenshots/` (`screenshots` skill).
+- `std::env::set_var` is unsafe (edition 2024): the app completes `PATH` at the very start of
+  `run()`, before Tauri starts any thread. Never write the environment later. It is skipped
+  for a desktop-shortcut launch (`--toggle`, `--aside`, `--note`, `--show`) so a second
+  instance forwards the action at once: an instance first started that way keeps the
+  inherited `PATH`.
+- Clippy's test exemptions (`clippy.toml`) only cover `#[test]` functions and `#[cfg(test)]`
+  items: each file under `tests/` starts with `#![cfg(test)]` so its helpers are covered too.
 - Playwright `getByText('…')` matches substrings, case-insensitively: right after a click it can
   match the button just clicked and pass before the screen changes. Use `{ exact: true }`, or a
   role locator for what the action should produce (its `name` is a substring match too unless

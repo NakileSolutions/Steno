@@ -1,5 +1,5 @@
 //! Adaptateur Antigravity CLI (`agy -p`), expérimental.
-//! Doc : https://antigravity.google/docs/cli/reference/ et /docs/cli/headless/.
+//! Doc : <https://antigravity.google/docs/cli/reference/> et /docs/cli/headless/.
 //!
 //! - Non interactif : `agy -p "<invite>" --output-format json` → objet `{conversation_id,
 //!   status, response, error, …}`.
@@ -11,7 +11,7 @@
 //!   connecteurs non activables. À VÉRIFIER (S3).
 
 use super::*;
-use crate::agents::process::{run_streaming, ProcOutput};
+use crate::agents::process::{ProcOutput, run_streaming};
 use serde_json::Value;
 
 const BIN: &str = "agy";

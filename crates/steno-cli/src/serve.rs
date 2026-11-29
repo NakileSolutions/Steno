@@ -12,19 +12,19 @@
 
 use anyhow::Result;
 use axum::extract::{Path, Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use steno_core::Core;
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
@@ -129,7 +129,7 @@ async fn events(State(core): State<Core>) -> Sse<impl Stream<Item = Result<Event
 }
 
 /// Server routes; `port` is the one it listens on (`Host` and `Origin` checks).
-pub fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
+pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
     let api = Router::new()
         .route("/api/invoke/{cmd}", post(invoke))
         .route("/api/events", get(events))
@@ -144,7 +144,7 @@ pub fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
     }
 }
 
-pub async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
+pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     eprintln!("Sténo sert l'API sur http://{addr}/api ; interface : http://{addr}/?backend=http");

@@ -1,7 +1,7 @@
 //! Diagnostic (`steno doctor`, écran d'accueil) : ✅ / ⚠️ / ❌ avec la marche à suivre.
 
-use crate::agents::{SessionMode, ToolAccess};
-use crate::core::Core;
+use crate::agents::ToolAccess;
+use crate::core::{AgentCall, Core};
 use crate::model::Tier;
 use crate::policy::{Decision, ReadOnlyPolicy};
 use serde::Serialize;
@@ -254,29 +254,45 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             Some(logs_fix.as_str()),
         ),
     });
-    if let Ok(Some((perms, _))) = inner.db.get_runtime("permissions") {
-        if let Ok(p) = serde_json::from_str::<serde_json::Value>(&perms) {
-            let rows: &[(&str, &str, &str)] = if cfg!(target_os = "macos") {
-                &[
-                    ("microphone", "Micro", "Réglages Système → Confidentialité et sécurité → Micro → cocher Sténo."),
-                    ("system_audio", "Audio du système", "Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran et de l'audio système → cocher Sténo. Si la case est absente ou grisée, le MDM de l'entreprise la bloque (spike S4)."),
-                    ("accessibility", "Accessibilité", "Réglages Système → Confidentialité et sécurité → Accessibilité → cocher Sténo (titre de la réunion Teams)."),
-                ]
-            } else {
-                // Linux : rien à autoriser ; un refus vient du serveur son ou d'un confinement.
-                &[
-                    ("microphone", "Micro", "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap)."),
-                    ("system_audio", "Audio du système", "Vérifier le serveur son (`pactl info`) et que Sténo n'est pas confiné (Flatpak, Snap)."),
-                ]
-            };
-            for &(key, label, fix) in rows {
-                let st = p.get(key).and_then(|x| x.as_str()).unwrap_or("unknown");
-                v.push(match st {
-                    "granted" => item(label, "ok", "autorisé", None),
-                    "denied" => item(label, if key == "accessibility" { "warn" } else { "error" }, "refusé", Some(fix)),
-                    _ => item(label, "warn", "état inconnu (vérifié au premier appel)", Some(fix)),
-                });
-            }
+    if let Ok(Some((perms, _))) = inner.db.get_runtime("permissions")
+        && let Ok(p) = serde_json::from_str::<serde_json::Value>(&perms)
+    {
+        let rows: &[(&str, &str, &str)] = if cfg!(target_os = "macos") {
+            &[
+                ("microphone", "Micro", "Réglages Système → Confidentialité et sécurité → Micro → cocher Sténo."),
+                (
+                    "system_audio",
+                    "Audio du système",
+                    "Réglages Système → Confidentialité et sécurité → Enregistrement de l'écran et de l'audio système → cocher Sténo. Si la case est absente ou grisée, le MDM de l'entreprise la bloque (spike S4).",
+                ),
+                (
+                    "accessibility",
+                    "Accessibilité",
+                    "Réglages Système → Confidentialité et sécurité → Accessibilité → cocher Sténo (titre de la réunion Teams).",
+                ),
+            ]
+        } else {
+            // Linux : rien à autoriser ; un refus vient du serveur son ou d'un confinement.
+            &[
+                (
+                    "microphone",
+                    "Micro",
+                    "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
+                ),
+                (
+                    "system_audio",
+                    "Audio du système",
+                    "Vérifier le serveur son (`pactl info`) et que Sténo n'est pas confiné (Flatpak, Snap).",
+                ),
+            ]
+        };
+        for &(key, label, fix) in rows {
+            let st = p.get(key).and_then(|x| x.as_str()).unwrap_or("unknown");
+            v.push(match st {
+                "granted" => item(label, "ok", "autorisé", None),
+                "denied" => item(label, if key == "accessibility" { "warn" } else { "error" }, "refusé", Some(fix)),
+                _ => item(label, "warn", "état inconnu (vérifié au premier appel)", Some(fix)),
+            });
         }
     }
 
@@ -348,9 +364,12 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     });
     if live_policy_test {
         let connectors = inner.sources(true).map(|s| s.connectors).unwrap_or_default();
-        let res = inner
-            .run_agent(None, Tier::Quick, ToolAccess::ReadOnly { connectors }, SessionMode::None, crate::prompts::policy_test(), 5, None)
-            .await;
+        let call = AgentCall {
+            tools: ToolAccess::ReadOnly { connectors },
+            budget: 5,
+            ..AgentCall::new(None, Tier::Quick, crate::prompts::policy_test())
+        };
+        let res = inner.run_agent(call).await;
         v.push(match res {
             Ok(r) => {
                 let writes: Vec<&String> = r
@@ -386,7 +405,7 @@ mod tests {
 
     #[test]
     fn auto_test_politique() {
-        super::policy_self_test().unwrap();
+        policy_self_test().unwrap();
     }
 
     #[test]

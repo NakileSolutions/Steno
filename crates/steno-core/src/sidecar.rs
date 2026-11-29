@@ -286,10 +286,10 @@ impl SidecarProcess {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(ev) = parse_line(&line) {
-                    if tx.send(ev).is_err() {
-                        break;
-                    }
+                if let Some(ev) = parse_line(&line)
+                    && tx.send(ev).is_err()
+                {
+                    break;
                 }
             }
             let _ = tx.send(SidecarEvent::Exited { code: None });

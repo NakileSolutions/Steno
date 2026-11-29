@@ -7,23 +7,23 @@
 //!   inconnue ou illisible produit une erreur `bad_command`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // MARK: - Types partagés
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-#[allow(dead_code)] // `denied` : prévu par le contrat, jamais vrai sous Linux (pas d'autorisation).
-pub enum PermissionValue {
+#[expect(dead_code, reason = "`Denied` is part of the protocol contract but never true on Linux, which has no permission prompts")]
+pub(crate) enum PermissionValue {
     Granted,
     Denied,
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PermissionsSnapshot {
+pub(crate) struct PermissionsSnapshot {
     pub microphone: PermissionValue,
     pub system_audio: PermissionValue,
     pub accessibility: PermissionValue,
@@ -32,7 +32,7 @@ pub struct PermissionsSnapshot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum CaptureState {
+pub(crate) enum CaptureState {
     Listening,
     Paused,
     Stopped,
@@ -40,13 +40,13 @@ pub enum CaptureState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Channel {
+pub(crate) enum Channel {
     Me,
     Them,
 }
 
 impl Channel {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Channel::Me => "me",
             Channel::Them => "them",
@@ -55,8 +55,8 @@ impl Channel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[allow(dead_code)] // `mic_denied`, `system_audio_denied` : propres à macOS.
-pub enum ErrorCode {
+#[expect(dead_code, reason = "`MicDenied` and `SystemAudioDenied` are part of the protocol contract but only sent on macOS")]
+pub(crate) enum ErrorCode {
     #[serde(rename = "mic_denied")]
     MicDenied,
     #[serde(rename = "system_audio_denied")]
@@ -77,7 +77,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             ErrorCode::MicDenied => "mic_denied",
             ErrorCode::SystemAudioDenied => "system_audio_denied",
@@ -92,7 +92,7 @@ impl ErrorCode {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SegmentPayload {
+pub(crate) struct SegmentPayload {
     /// Horodatage ISO 8601 local avec fuseau de la fin de l'énoncé.
     pub ts: String,
     /// Secondes depuis `start`.
@@ -109,24 +109,24 @@ pub struct SegmentPayload {
 /// l'exécutable du processus audio, à son identifiant d'app Flatpak/Snap, puis, en dernier
 /// recours, au nom d'application annoncé à PulseAudio (voir `calls.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WatchedApp {
+pub(crate) struct WatchedApp {
     pub id: String,
     pub name: String,
     pub prefixes: Vec<String>,
 }
 
 impl WatchedApp {
-    pub fn new(id: &str, name: &str, prefixes: &[&str]) -> Self {
+    pub(crate) fn new(id: &str, name: &str, prefixes: &[&str]) -> Self {
         WatchedApp { id: id.into(), name: name.into(), prefixes: prefixes.iter().map(|p| p.to_string()).collect() }
     }
 
     /// Liste surveillée avant le premier `watch` : Teams seul (docs/contracts.md §2).
-    pub fn defaults() -> Vec<WatchedApp> {
+    pub(crate) fn defaults() -> Vec<WatchedApp> {
         vec![WatchedApp::new("teams", "Microsoft Teams", &["teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "teams"])]
     }
 
     /// Apps connues des modes en ligne de commande (`--apps`).
-    pub fn catalog() -> Vec<WatchedApp> {
+    pub(crate) fn catalog() -> Vec<WatchedApp> {
         let mut v = Self::defaults();
         v.push(WatchedApp::new("slack", "Slack", &["slack", "com.slack.Slack"]));
         v.push(WatchedApp::new("zoom", "Zoom", &["zoom", "us.zoom.Zoom"]));
@@ -155,7 +155,7 @@ impl WatchedApp {
     }
 
     /// Longueur du plus long préfixe correspondant (sans casse), `None` si aucun.
-    pub fn match_length(&self, candidate: &str) -> Option<usize> {
+    pub(crate) fn match_length(&self, candidate: &str) -> Option<usize> {
         let c = candidate.to_lowercase();
         self.prefixes
             .iter()
@@ -167,20 +167,20 @@ impl WatchedApp {
 
     /// App à laquelle appartient `candidate` : celle dont le préfixe correspondant est le plus
     /// long ; à égalité, la première de la liste.
-    pub fn best_match<'a>(candidate: &str, apps: &'a [WatchedApp]) -> Option<(&'a WatchedApp, usize)> {
+    pub(crate) fn best_match<'a>(candidate: &str, apps: &'a [WatchedApp]) -> Option<(&'a WatchedApp, usize)> {
         let mut best: Option<(&WatchedApp, usize)> = None;
         for app in apps {
-            if let Some(len) = app.match_length(candidate) {
-                if len > best.map(|b| b.1).unwrap_or(0) {
-                    best = Some((app, len));
-                }
+            if let Some(len) = app.match_length(candidate)
+                && len > best.map(|b| b.1).unwrap_or(0)
+            {
+                best = Some((app, len));
             }
         }
         best
     }
 
     /// `--apps teams,slack` : apps du catalogue, et identifiants inconnus.
-    pub fn from_catalog(argument: &str) -> (Vec<WatchedApp>, Vec<String>) {
+    pub(crate) fn from_catalog(argument: &str) -> (Vec<WatchedApp>, Vec<String>) {
         let catalog = Self::catalog();
         let (mut apps, mut unknown) = (vec![], vec![]);
         for id in argument.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -195,9 +195,9 @@ impl WatchedApp {
 }
 
 /// Choix d'un périphérique dans une commande : `None` (= `null`) pour le périphérique par défaut.
-pub type DeviceSelection = Option<String>;
+pub(crate) type DeviceSelection = Option<String>;
 
-pub fn selection_label(s: &DeviceSelection) -> String {
+pub(crate) fn selection_label(s: &DeviceSelection) -> String {
     match s {
         Some(uid) => format!("« {uid} »"),
         None => "périphérique par défaut".into(),
@@ -205,14 +205,14 @@ pub fn selection_label(s: &DeviceSelection) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct DiarizationTurn {
+pub(crate) struct DiarizationTurn {
     pub t0: f64,
     pub t1: f64,
     pub speaker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-pub struct RetranscribeItem {
+pub(crate) struct RetranscribeItem {
     pub id: i64,
     pub file: String,
     pub t0: f64,
@@ -220,13 +220,13 @@ pub struct RetranscribeItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct RetranscribedItem {
+pub(crate) struct RetranscribedItem {
     pub id: i64,
     pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AudioDeviceInfo {
+pub(crate) struct AudioDeviceInfo {
     pub id: String,
     pub name: String,
     #[serde(rename = "default")]
@@ -236,13 +236,13 @@ pub struct AudioDeviceInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct AudioDeviceList {
+pub(crate) struct AudioDeviceList {
     pub inputs: Vec<AudioDeviceInfo>,
     pub outputs: Vec<AudioDeviceInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct CalendarAttendee {
+pub(crate) struct CalendarAttendee {
     pub name: Option<String>,
     pub email: Option<String>,
     /// `accepted | declined | tentative | pending | unknown`.
@@ -252,7 +252,7 @@ pub struct CalendarAttendee {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct CalendarEvent {
+pub(crate) struct CalendarEvent {
     pub id: String,
     pub title: String,
     pub start: String,
@@ -268,7 +268,7 @@ pub struct CalendarEvent {
 // MARK: - Sidecar → cœur
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Outgoing {
+pub(crate) enum Outgoing {
     Ready {
         version: String,
         asr: String,
@@ -309,7 +309,7 @@ pub enum Outgoing {
 }
 
 /// Arrondit et neutralise les valeurs non finies.
-pub fn round(value: f64, decimals: i32) -> f64 {
+pub(crate) fn round(value: f64, decimals: i32) -> f64 {
     if !value.is_finite() {
         return 0.0;
     }
@@ -318,7 +318,7 @@ pub fn round(value: f64, decimals: i32) -> f64 {
 }
 
 impl Outgoing {
-    pub fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         match self {
             Outgoing::Ready { version, asr } => json!({"type": "ready", "version": version, "asr": asr}),
             Outgoing::Permissions(p) => json!({
@@ -354,7 +354,7 @@ impl Outgoing {
         }
     }
 
-    pub fn to_line(&self) -> String {
+    pub(crate) fn to_line(&self) -> String {
         let mut s = self.to_json().to_string();
         s.push('\n');
         s
@@ -364,7 +364,7 @@ impl Outgoing {
 // MARK: - Cœur → sidecar
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct StartOptions {
+pub(crate) struct StartOptions {
     pub vocabulary: Vec<String>,
     pub silence_ms: u32,
     pub keep_audio: bool,
@@ -393,10 +393,10 @@ impl Default for StartOptions {
 }
 
 /// Bornes raisonnables pour `silence_ms`.
-pub const SILENCE_RANGE: (u32, u32) = (300, 3000);
+pub(crate) const SILENCE_RANGE: (u32, u32) = (300, 3000);
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Command {
+pub(crate) enum Command {
     Watch(Vec<WatchedApp>),
     Start(StartOptions),
     SetInput(DeviceSelection),
@@ -417,7 +417,7 @@ pub enum Command {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParseError {
+pub(crate) enum ParseError {
     InvalidJson,
     MissingCmd,
     UnknownCommand(String),
@@ -426,7 +426,7 @@ pub enum ParseError {
 
 impl ParseError {
     /// Message en français destiné à l'utilisateur (champ `message` de l'erreur).
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             ParseError::InvalidJson => "Commande illisible : JSON invalide.".into(),
             ParseError::MissingCmd => "Commande illisible : champ \"cmd\" absent.".into(),
@@ -436,8 +436,8 @@ impl ParseError {
     }
 }
 
-pub const SOUNDS: [&str; 1] = ["detect"];
-pub const PERMISSION_KINDS: [&str; 4] = ["microphone", "system_audio", "accessibility", "calendar"];
+pub(crate) const SOUNDS: [&str; 1] = ["detect"];
+pub(crate) const PERMISSION_KINDS: [&str; 4] = ["microphone", "system_audio", "accessibility", "calendar"];
 const AUDIO_FILES: [&str; 2] = ["them.wav", "me.wav"];
 
 struct Fields<'a> {
@@ -487,7 +487,7 @@ impl<'a> Fields<'a> {
 }
 
 /// Chaînes nettoyées, non vides, sans doublon (ordre conservé).
-pub fn unique_trimmed(values: &[String]) -> Vec<String> {
+pub(crate) fn unique_trimmed(values: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for v in values {
         let v = v.trim();
@@ -498,7 +498,7 @@ pub fn unique_trimmed(values: &[String]) -> Vec<String> {
     out
 }
 
-pub fn parse(line: &str) -> Result<Command, ParseError> {
+pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
     let value: Value = serde_json::from_str(line).map_err(|_| ParseError::InvalidJson)?;
     let obj = value.as_object().ok_or(ParseError::InvalidJson)?;
     let cmd = match obj.get("cmd") {
@@ -519,10 +519,10 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
                     .collect(),
                 ..Default::default()
             };
-            if let Some(ms) = f.number("silence_ms")? {
-                if ms.is_finite() {
-                    o.silence_ms = (ms.round() as i64).clamp(SILENCE_RANGE.0 as i64, SILENCE_RANGE.1 as i64) as u32;
-                }
+            if let Some(ms) = f.number("silence_ms")?
+                && ms.is_finite()
+            {
+                o.silence_ms = (ms.round() as i64).clamp(SILENCE_RANGE.0 as i64, SILENCE_RANGE.1 as i64) as u32;
             }
             o.keep_audio = f.boolean("keep_audio")?.unwrap_or(false);
             o.audio_dir = f.string("audio_dir")?.filter(|d| !d.is_empty());
@@ -642,7 +642,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
 }
 
 /// `2026-11-26T10:41:12+01:00` : ISO 8601, heure locale, décalage avec deux-points (jamais « Z »).
-pub fn iso8601(t: chrono::DateTime<chrono::Local>) -> String {
+pub(crate) fn iso8601(t: chrono::DateTime<chrono::Local>) -> String {
     t.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 

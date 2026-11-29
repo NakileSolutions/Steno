@@ -6,7 +6,7 @@
 //! (`.doc`) passe par `textutil` sur macOS, `antiword` ou `catdoc` ailleurs.
 //! Le texte de chaque document est plafonné pour garder une demande raisonnable.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 /// Taille maximale d'un fichier joint.
@@ -214,7 +214,7 @@ impl SheetText {
 
 /// Text of a workbook, stopped as soon as the cap is reached (`true`: cut).
 fn spreadsheet_text(bytes: &[u8]) -> Result<(String, bool)> {
-    use calamine::{open_workbook_auto_from_rs, Reader, Sheets};
+    use calamine::{Reader, Sheets, open_workbook_auto_from_rs};
     // Legacy Excel (BIFF in a compound file), whatever the extension: calamine builds the whole
     // grid while opening it, with 16-bit rows and columns (65,536 × 65,536 cells from a few
     // hundred bytes), and has no cell-by-cell reader for it.
@@ -379,7 +379,7 @@ fn zip_entry(bytes: &[u8], entry: &str) -> Result<String> {
 fn xml_text(
     xml: &str,
     collapse_spaces: bool,
-    on_tag: impl Fn(&str, Tag, &quick_xml::events::BytesStart) -> Option<String>,
+    on_tag: impl Fn(&str, Tag, &quick_xml::events::BytesStart<'_>) -> Option<String>,
     keep: impl Fn(&[String]) -> bool,
 ) -> Result<String> {
     use quick_xml::events::Event;
@@ -1111,6 +1111,34 @@ mod tests {
         let e = extract("faux.pdf", b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF")
             .unwrap_err();
         assert!(e.to_string().contains("PDF illisible"), "{e}");
+    }
+
+    #[test]
+    fn pdf_text_is_extracted() {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            {
+                let content = "BT /F1 12 Tf 20 100 Td (Weekly sync agenda) Tj ET";
+                format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len())
+            },
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = vec![];
+        for (i, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", i + 1));
+        }
+        let xref = pdf.len();
+        pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+        for o in offsets {
+            pdf.push_str(&format!("{o:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
+        let (_, t, _) = extract("agenda.pdf", pdf.as_bytes()).unwrap();
+        assert!(t.contains("Weekly sync agenda"), "{t}");
     }
 
     #[test]

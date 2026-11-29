@@ -10,10 +10,10 @@
 
 #[cfg(feature = "aec")]
 mod imp {
-    use webrtc_audio_processing::config::{Config, EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
     use webrtc_audio_processing::Processor;
+    use webrtc_audio_processing::config::{Config, EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
 
-    pub struct EchoCanceller3 {
+    pub(crate) struct EchoCanceller3 {
         processor: Processor,
         frame: usize,
         render: Vec<f32>,
@@ -21,7 +21,7 @@ mod imp {
     }
 
     impl EchoCanceller3 {
-        pub fn new() -> Option<Self> {
+        pub(crate) fn new() -> Option<Self> {
             let processor = Processor::new(16_000).ok()?;
             processor.set_config(Config {
                 echo_canceller: Some(EchoCanceller::default()),
@@ -34,7 +34,7 @@ mod imp {
         }
 
         /// Son joué (référence).
-        pub fn render(&mut self, samples: &[f32]) {
+        pub(crate) fn render(&mut self, samples: &[f32]) {
             self.render.extend_from_slice(samples);
             let mut off = 0;
             while self.render.len() - off >= self.frame {
@@ -46,7 +46,7 @@ mod imp {
         }
 
         /// Micro : renvoie les échantillons traités (par trames complètes de 10 ms).
-        pub fn capture(&mut self, samples: &[f32]) -> Vec<f32> {
+        pub(crate) fn capture(&mut self, samples: &[f32]) -> Vec<f32> {
             self.capture.extend_from_slice(samples);
             let mut out = Vec::with_capacity(self.capture.len());
             let mut off = 0;
@@ -66,22 +66,22 @@ mod imp {
 
 #[cfg(not(feature = "aec"))]
 mod imp {
-    pub struct EchoCanceller3;
+    pub(crate) struct EchoCanceller3;
     impl EchoCanceller3 {
-        pub fn new() -> Option<Self> {
+        pub(crate) fn new() -> Option<Self> {
             None
         }
-        pub fn render(&mut self, _: &[f32]) {}
-        pub fn capture(&mut self, s: &[f32]) -> Vec<f32> {
+        pub(crate) fn render(&mut self, _: &[f32]) {}
+        pub(crate) fn capture(&mut self, s: &[f32]) -> Vec<f32> {
             s.to_vec()
         }
     }
 }
 
-pub use imp::EchoCanceller3;
+pub(crate) use imp::EchoCanceller3;
 
 /// Choix forcé par `STENO_AEC` (`Some(true)` / `Some(false)`), `None` = automatique.
-pub fn forced_by_env() -> Option<bool> {
+pub(crate) fn forced_by_env() -> Option<bool> {
     match std::env::var("STENO_AEC").as_deref() {
         Ok("0") => Some(false),
         Ok("1") => Some(true),
@@ -90,7 +90,7 @@ pub fn forced_by_env() -> Option<bool> {
 }
 
 /// Faut-il annuler l'écho pour cette sortie par défaut ? Oui sauf casque (ou sortie inconnue).
-pub fn wanted(headphones_output: Option<bool>) -> bool {
+pub(crate) fn wanted(headphones_output: Option<bool>) -> bool {
     forced_by_env().unwrap_or(!headphones_output.unwrap_or(false))
 }
 

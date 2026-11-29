@@ -2,12 +2,12 @@
 
 mod queries;
 
-pub use queries::utc_in as queries_utc_in;
 pub use queries::NewSegment;
+pub use queries::utc_in as queries_utc_in;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
-use rusqlite_migration::{Migrations, M};
+use rusqlite_migration::{M, Migrations};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -114,7 +114,7 @@ impl Db {
     /// `BEGIN IMMEDIATE`: the app and the CLI share the database, and a deferred transaction
     /// that reads then writes fails with `SQLITE_BUSY_SNAPSHOT` without honouring
     /// `busy_timeout` when the other process wrote in between.
-    pub fn tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction) -> rusqlite::Result<R>) -> Result<R> {
+    pub fn tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<R>) -> Result<R> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let r = f(&tx)?;

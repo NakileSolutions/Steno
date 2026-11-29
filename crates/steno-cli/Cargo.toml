@@ -2,6 +2,7 @@
 name = "steno-cli"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
@@ -12,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 steno-core.workspace = true
 anyhow.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,3 +31,6 @@ tempfile = "3"
 base64 = "0.22"
 regex.workspace = true
 toml.workspace = true
+
+[lints]
+workspace = true

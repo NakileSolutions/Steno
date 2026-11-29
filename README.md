@@ -81,7 +81,7 @@ for amd64; arm64 builds from source.
 - macOS: the Xcode developer tools (`xcode-select --install`, Swift 5.10+);
 - Linux: the build packages, installed by `make deps` (`build-essential`, `meson`, `clang`,
   `libwebkit2gtk-4.1-dev`, `libpulse-dev`…);
-- both: stable Rust (`rustup`) and Node 22 (to build the interface).
+- both: stable Rust 1.91 or newer (`rustup`) and Node 22 (to build the interface).
 
 ## Installation
 

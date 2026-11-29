@@ -7,25 +7,26 @@
 use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Prop {
+pub(crate) struct Prop {
     pub name: String,
     pub params: Vec<(String, String)>,
     pub value: String,
 }
 
 impl Prop {
-    pub fn param(&self, k: &str) -> Option<&str> {
+    pub(crate) fn param(&self, k: &str) -> Option<&str> {
         self.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.as_str())
     }
 }
 
 /// Lignes dépliées (une ligne commençant par un espace ou une tabulation continue la précédente).
-pub fn unfold(text: &str) -> Vec<String> {
+pub(crate) fn unfold(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for raw in text.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if (line.starts_with(' ') || line.starts_with('\t')) && !out.is_empty() {
-            out.last_mut().unwrap().push_str(&line[1..]);
+        let continued = line.starts_with(' ') || line.starts_with('\t');
+        if let Some(last) = out.last_mut().filter(|_| continued) {
+            last.push_str(&line[1..]);
         } else if !line.is_empty() {
             out.push(line.to_string());
         }
@@ -33,7 +34,7 @@ pub fn unfold(text: &str) -> Vec<String> {
     out
 }
 
-pub fn parse_prop(line: &str) -> Option<Prop> {
+pub(crate) fn parse_prop(line: &str) -> Option<Prop> {
     // Le ':' qui sépare la valeur est le premier hors guillemets.
     let mut in_quotes = false;
     let mut split = None;
@@ -66,7 +67,7 @@ pub fn parse_prop(line: &str) -> Option<Prop> {
 }
 
 /// Texte iCalendar : `\n`, `\,`, `\;`, `\\`.
-pub fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -84,7 +85,7 @@ pub fn unescape(s: &str) -> String {
 }
 
 /// Composants `VEVENT` (propriétés à plat ; les `VALARM` imbriquées sont ignorées).
-pub fn vevents(text: &str) -> Vec<Vec<Prop>> {
+pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
     let mut out = vec![];
     let mut cur: Option<Vec<Prop>> = None;
     let mut depth_skip = 0;
@@ -108,10 +109,10 @@ pub fn vevents(text: &str) -> Vec<Vec<Prop>> {
             depth_skip -= 1;
             continue;
         }
-        if depth_skip == 0 {
-            if let (Some(c), Some(p)) = (cur.as_mut(), parse_prop(&line)) {
-                c.push(p);
-            }
+        if depth_skip == 0
+            && let (Some(c), Some(p)) = (cur.as_mut(), parse_prop(&line))
+        {
+            c.push(p);
         }
     }
     out
@@ -161,10 +162,10 @@ fn resolve_tz(tzid: &str) -> Option<chrono_tz::Tz> {
         }
         // Dernières composantes « Zone/Ville ».
         let parts: Vec<&str> = c.split('/').filter(|p| !p.is_empty()).collect();
-        if parts.len() >= 2 {
-            if let Ok(z) = format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1]).parse::<chrono_tz::Tz>() {
-                return Some(z);
-            }
+        if parts.len() >= 2
+            && let Ok(z) = format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1]).parse::<chrono_tz::Tz>()
+        {
+            return Some(z);
         }
     }
     None
@@ -172,21 +173,21 @@ fn resolve_tz(tzid: &str) -> Option<chrono_tz::Tz> {
 
 /// Instant d'une date iCalendar, fuseau compris. Le second élément vaut `true` pour une date seule (journée entière).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Zone {
+pub(crate) enum Zone {
     Utc,
     Floating,
     Tz(chrono_tz::Tz),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct IcalTime {
+pub(crate) struct IcalTime {
     pub naive: NaiveDateTime,
     pub zone: Zone,
     pub date_only: bool,
 }
 
 impl IcalTime {
-    pub fn to_local(self) -> Option<DateTime<Local>> {
+    pub(crate) fn to_local(self) -> Option<DateTime<Local>> {
         localize(self.naive, self.zone)
     }
 }
@@ -199,7 +200,7 @@ fn localize(naive: NaiveDateTime, zone: Zone) -> Option<DateTime<Local>> {
     })
 }
 
-pub fn parse_time(value: &str, tzid: Option<&str>) -> Option<IcalTime> {
+pub(crate) fn parse_time(value: &str, tzid: Option<&str>) -> Option<IcalTime> {
     let v = value.trim();
     if v.len() == 8 {
         let d = NaiveDate::parse_from_str(v, "%Y%m%d").ok()?;
@@ -219,7 +220,7 @@ fn prop_time(p: &Prop) -> Option<IcalTime> {
 }
 
 /// `PT1H30M`, `P1D`, `-PT15M`…
-pub fn parse_duration(s: &str) -> Option<Duration> {
+pub(crate) fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
     let (neg, s) = match s.strip_prefix('-') {
         Some(r) => (true, r),
@@ -254,7 +255,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
 // MARK: - Récurrence
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct RRule {
+pub(crate) struct RRule {
     pub freq: String,
     pub interval: i64,
     pub count: Option<usize>,
@@ -277,7 +278,7 @@ fn weekday(s: &str) -> Option<Weekday> {
     })
 }
 
-pub fn parse_rrule(s: &str) -> Option<RRule> {
+pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
     let mut r = RRule { interval: 1, ..Default::default() };
     for part in s.split(';') {
         let (k, v) = part.split_once('=')?;
@@ -340,7 +341,7 @@ fn month_days(first: NaiveDate, rule: &RRule, default_day: u32) -> Vec<NaiveDate
 
 /// Débuts des occurrences (heure locale du fuseau de l'événement), dans l'ordre, jusqu'à `until_naive`.
 /// Expansion stops at the first step that would leave the range of `NaiveDate`.
-pub fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, max: usize) -> Vec<NaiveDateTime> {
+pub(crate) fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, max: usize) -> Vec<NaiveDateTime> {
     let time = start.time();
     let date = start.date();
     let until = rule.until.map(|u| u.naive);
@@ -427,7 +428,7 @@ pub fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, m
 // MARK: - Événements
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Attendee {
+pub(crate) struct Attendee {
     pub name: Option<String>,
     pub email: Option<String>,
     pub status: String,
@@ -435,7 +436,7 @@ pub struct Attendee {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Occurrence {
+pub(crate) struct Occurrence {
     pub uid: String,
     pub summary: String,
     pub start: DateTime<Local>,
@@ -489,13 +490,13 @@ fn attendees(ev: &[Prop]) -> Vec<Attendee> {
         })
         .collect();
     // L'organisateur n'est pas toujours listé parmi les participants.
-    if let (Some(o), Some(e)) = (org, &org_email) {
-        if !out.iter().any(|a| a.email.as_ref() == Some(e)) {
-            out.insert(
-                0,
-                Attendee { name: o.param("CN").map(String::from), email: Some(e.clone()), status: "accepted".into(), organizer: true },
-            );
-        }
+    if let (Some(o), Some(e)) = (org, &org_email)
+        && !out.iter().any(|a| a.email.as_ref() == Some(e))
+    {
+        out.insert(
+            0,
+            Attendee { name: o.param("CN").map(String::from), email: Some(e.clone()), status: "accepted".into(), organizer: true },
+        );
     }
     out
 }
@@ -515,7 +516,7 @@ fn occurrence_of(ev: &[Prop], start: DateTime<Local>, end: DateTime<Local>, all_
 }
 
 /// Occurrences des événements de `components` qui chevauchent [from, to].
-pub fn expand(components: &[Vec<Prop>], from: DateTime<Local>, to: DateTime<Local>) -> Vec<Occurrence> {
+pub(crate) fn expand(components: &[Vec<Prop>], from: DateTime<Local>, to: DateTime<Local>) -> Vec<Occurrence> {
     // Occurrences modifiées : (UID, début d'origine) → composant de remplacement.
     let mut overrides: std::collections::HashMap<(String, NaiveDateTime), &Vec<Prop>> = Default::default();
     for ev in components {

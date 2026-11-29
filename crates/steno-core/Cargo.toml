@@ -2,13 +2,14 @@
 name = "steno-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
@@ -24,7 +25,7 @@ dirs.workspace = true
 which.workspace = true
 libc = "0.2"
 base64 = "0.22"
-pdf-extract = "0.7"
+pdf-extract = "0.12"
 calamine = "0.38.0"
 # Extraction du texte des documents Word (docx) et OpenDocument (odt) sans outil externe.
 zip = { version = "9", default-features = false, features = ["deflate"] }
@@ -33,3 +34,6 @@ sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true

@@ -255,10 +255,10 @@ impl VoiceSettings {
     pub fn verbs_by_intent(&self) -> Vec<(Intent, Vec<String>)> {
         let mut out = vec![];
         for (k, v) in &self.verbs {
-            if let Some(i) = Intent::parse(k) {
-                if i != Intent::History {
-                    out.push((i, v.clone()));
-                }
+            if let Some(i) = Intent::parse(k)
+                && i != Intent::History
+            {
+                out.push((i, v.clone()));
             }
         }
         out
@@ -303,11 +303,7 @@ fn call_app(id: &str, name: &str, bundles: &[&str], enabled: bool, browser: bool
 
 /// Catalogue par défaut des apps de visio pour le système courant.
 pub fn default_call_apps() -> Vec<CallApp> {
-    if cfg!(target_os = "linux") {
-        linux_call_apps()
-    } else {
-        macos_call_apps()
-    }
+    if cfg!(target_os = "linux") { linux_call_apps() } else { macos_call_apps() }
 }
 
 /// macOS : préfixes d'identifiant de bundle (auxiliaires compris).
@@ -554,11 +550,7 @@ const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy"
 pub fn lang_from_code(code: &str) -> &'static str {
     let c = code.trim().to_lowercase();
     let base: String = c.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
-    if base == "fr" || base.len() < 2 || base == "posix" {
-        "fr"
-    } else {
-        "en"
-    }
+    if base == "fr" || base.len() < 2 || base == "posix" { "fr" } else { "en" }
 }
 
 /// Langue du système, `fr` ou `en` : préférences de l'utilisateur sur macOS, variables de
@@ -613,21 +605,17 @@ impl Settings {
     /// language when one is set, otherwise the interface language.
     pub fn live_language(&self) -> String {
         let lang = self.audio.final_transcription.as_str();
-        if FINAL_LANGUAGES.contains(&lang) {
-            lang.to_string()
-        } else {
-            self.lang().to_string()
-        }
+        if FINAL_LANGUAGES.contains(&lang) { lang.to_string() } else { self.lang().to_string() }
     }
 
     /// Charge les réglages depuis la base (valeurs par défaut pour ce qui manque).
     pub fn load(db: &Db) -> Result<Settings> {
         let mut root = serde_json::Map::new();
         for s in SECTIONS {
-            if let Some(v) = db.get_setting(s)? {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&v) {
-                    root.insert(s.into(), json);
-                }
+            if let Some(v) = db.get_setting(s)?
+                && let Ok(json) = serde_json::from_str::<serde_json::Value>(&v)
+            {
+                root.insert(s.into(), json);
             }
         }
         let mut s: Settings = serde_json::from_value(serde_json::Value::Object(root)).unwrap_or_default();

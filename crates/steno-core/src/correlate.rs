@@ -1,10 +1,10 @@
 //! Corrélation du compte rendu avec la codebase et les connecteurs (PLAN §7.2).
 
-use crate::agents::{SessionMode, ToolAccess};
-use crate::core::Inner;
+use crate::agents::ToolAccess;
+use crate::core::{AgentCall, Inner};
 use crate::events::CoreEvent;
 use crate::model::{Meeting, ReportRef, Tier};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 pub const SECTION: &str = "Liens avec le code et les outils";
 
@@ -47,17 +47,13 @@ pub async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
         body: meeting.title.clone().unwrap_or_default(),
         route: None,
     });
-    let res = inner
-        .run_agent(
-            Some(&meeting),
-            Tier::Search,
-            ToolAccess::ReadOnly { connectors },
-            SessionMode::None,
-            prompt,
-            budget,
-            Some(sources.repo_paths()),
-        )
-        .await?;
+    let call = AgentCall {
+        tools: ToolAccess::ReadOnly { connectors },
+        budget,
+        repos: Some(sources.repo_paths()),
+        ..AgentCall::new(Some(&meeting), Tier::Search, prompt)
+    };
+    let res = inner.run_agent(call).await?;
     let (md, json) = crate::report::split_json(&res.answer);
     let refs: Vec<ReportRef> = json.and_then(|j| j.get("refs").cloned()).and_then(|r| serde_json::from_value(r).ok()).unwrap_or_default();
     let section_body = crate::report::section(&md, SECTION).unwrap_or_else(|| {

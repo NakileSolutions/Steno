@@ -3,7 +3,7 @@
 //! et le cœur sans Mac ni micro.
 
 use anyhow::{Context, Result};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::mpsc;
@@ -59,7 +59,7 @@ fn calendar_reply(calendar: &[Value], from: Option<&str>, to: Option<&str>) -> V
 }
 
 /// `speed` : facteur d'accélération (0 = aussi vite que possible).
-pub fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
+pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
     let text = std::fs::read_to_string(file).with_context(|| format!("lecture de {}", file.display()))?;
     let lines: Vec<Value> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
     // `calendar` lines are the simulated calendar: they answer `calendar_events` and are not
@@ -75,10 +75,10 @@ pub fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                if tx.send(v).is_err() {
-                    break;
-                }
+            if let Ok(v) = serde_json::from_str::<Value>(&line)
+                && tx.send(v).is_err()
+            {
+                break;
             }
         }
         let _ = tx.send(json!({"cmd": "shutdown"}));

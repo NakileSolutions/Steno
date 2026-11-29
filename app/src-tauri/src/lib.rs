@@ -34,7 +34,11 @@ fn sidecar_spec() -> SidecarSpec {
 /// applications ou démarrage automatique sous Linux), l'app hérite d'un PATH minimal : les
 /// CLI d'agent (`~/.local/bin/claude`, Homebrew, nvm…) y sont introuvables. On reprend le PATH
 /// du shell de connexion de l'utilisateur, complété des dossiers d'installation courants.
-fn complete_path() {
+///
+/// Returns the number of directories in the new `PATH`, or `None` when the process could not be
+/// confirmed single-threaded and the environment was left unchanged. Must be called before anything
+/// starts a thread (see [`set_path`]).
+fn complete_path() -> Option<usize> {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut dirs: Vec<String> = std::env::var("PATH").unwrap_or_default().split(':').map(String::from).collect();
     let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
@@ -72,8 +76,46 @@ fn complete_path() {
             dirs.push(d);
         }
     }
-    std::env::set_var("PATH", dirs.join(":"));
-    tracing::info!("PATH complété ({} dossiers)", dirs.len());
+    dirs.retain(|d| !d.contains('\0'));
+    if !is_single_threaded() {
+        return None;
+    }
+    set_path(&dirs.join(":"));
+    Some(dirs.len())
+}
+
+/// Whether the process runs a single thread, so that writing the environment cannot race a
+/// read from another thread. On Linux the threads are counted, because constructors of shared
+/// libraries loaded at startup (WebKitGTK, GTK, PulseAudio) may start some before `main`.
+#[cfg(target_os = "linux")]
+fn is_single_threaded() -> bool {
+    std::fs::read_dir("/proc/self/task").is_ok_and(|d| d.count() == 1)
+}
+
+/// Whether the process runs a single thread. Outside Linux there is no safe way to count them:
+/// this relies on [`run`] calling [`complete_path`] first, before the app, Tauri or a plugin
+/// starts a thread.
+#[cfg(not(target_os = "linux"))]
+fn is_single_threaded() -> bool {
+    true
+}
+
+/// Replaces `PATH` for this process and the programs it starts. Only [`complete_path`] calls
+/// it, after [`is_single_threaded`] confirmed that no other thread exists.
+#[expect(unsafe_code, reason = "std::env::set_var is unsafe in edition 2024; the app needs the login shell's PATH")]
+fn set_path(value: &str) {
+    // SAFETY: `set_var` requires that no other thread reads or writes the environment during the
+    // call, through std or libc (`getenv`). The process is single-threaded here: `main` calls
+    // `run` before starting any thread (documented on `run`), and `run` calls `complete_path`
+    // before `init_logs` and before `tauri::Builder` starts the async runtime,
+    // the single-instance listener and the GTK or AppKit threads; on Linux `is_single_threaded`
+    // counted one thread in `/proc/self/task` just before, and a single-threaded process cannot
+    // gain a thread without starting it itself. The login shell started by `complete_path` is a
+    // separate process, already reaped by `output()`. `set_var` also panics, without undefined
+    // behavior, on a key that is empty or contains `=` or NUL, or a value that contains NUL: the
+    // key is the non-empty ASCII literal `PATH`, and `complete_path` drops every directory that
+    // contains NUL.
+    unsafe { std::env::set_var("PATH", value) };
 }
 
 fn init_logs() {
@@ -122,19 +164,18 @@ fn play_feedback(core: &Core) {
             if prog == "paplay" && !std::path::Path::new(SOUND).exists() {
                 continue;
             }
-            if let Ok(path) = which::which(prog) {
-                if let Ok(mut child) = std::process::Command::new(path)
+            if let Ok(path) = which::which(prog)
+                && let Ok(mut child) = std::process::Command::new(path)
                     .args(args)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()
-                {
-                    std::thread::spawn(move || {
-                        let _ = child.wait();
-                    });
-                    return;
-                }
+            {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return;
             }
         }
     }
@@ -219,10 +260,23 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
 /// Argument passé par l'agent de lancement à l'ouverture de session.
 const AUTOSTART_ARG: &str = "--autostart";
 
+/// Starts the app. Must be the first thing `main` does, before any thread starts: it writes
+/// the process environment (see `set_path`).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, while the process is still single-threaded (see `set_path`). Not for a desktop
+    // shortcut (`steno-app --toggle`…): when an instance is already running, the single-instance
+    // plugin forwards the action and exits, and must not wait for the login shell first. An
+    // instance first started by a shortcut therefore keeps the PATH it inherited.
+    let args: Vec<String> = std::env::args().collect();
+    let path_dirs = shortcuts::cli_action(&args).is_none().then(complete_path);
     init_logs();
-    tauri::Builder::default()
+    match path_dirs {
+        Some(Some(n)) => tracing::info!("PATH complété ({n} dossiers)"),
+        Some(None) => tracing::warn!("PATH not completed: the process could not be confirmed single-threaded"),
+        None => {}
+    }
+    let built = tauri::Builder::default()
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -238,10 +292,6 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            // Ici plutôt qu'avant le constructeur : un second lancement (raccourci du bureau
-            // `steno-app --toggle`) se termine dans le greffon d'instance unique, sans attendre
-            // le shell de connexion.
-            complete_path();
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             steno_core::paths::ensure_dirs()?;
@@ -401,35 +451,36 @@ pub fn run() {
             commands::pause_meeting,
             commands::resume_meeting,
         ])
-        .build(tauri::generate_context!())
-        .expect("erreur au démarrage de Sténo")
-        .run(|app, ev| match ev {
-            tauri::RunEvent::ExitRequested { api, code, .. } => {
-                // `code == None`: the last window was destroyed. No open window does not mean
-                // quit: the app lives in the menu bar. `Some(_)`: `exit` or `restart`.
-                if code.is_none() {
-                    api.prevent_exit();
-                } else {
-                    shutdown_core(app);
-                }
+        .build(tauri::generate_context!());
+    #[expect(clippy::expect_used, reason = "the app cannot run without its Tauri runtime: a startup failure ends the process")]
+    let app = built.expect("erreur au démarrage de Sténo");
+    app.run(|app, ev| match ev {
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            // `code == None`: the last window was destroyed. No open window does not mean
+            // quit: the app lives in the menu bar. `Some(_)`: `exit` or `restart`.
+            if code.is_none() {
+                api.prevent_exit();
+            } else {
+                shutdown_core(app);
             }
-            // ⌘Q, Dock → Quit, logout or Mac restart: AppKit terminates the app without going
-            // through `ExitRequested` (tao does not implement `applicationShouldTerminate:`).
-            // Still end the current meeting and stop the sidecar, with the same grace period
-            // as "Quit Sténo".
-            tauri::RunEvent::Exit => {
-                // Kept out of a match guard: shutting the core down is a side effect.
-                let stopping = shutdown_core(app);
-                if stopping {
-                    std::thread::sleep(QUIT_GRACE);
-                }
+        }
+        // ⌘Q, Dock → Quit, logout or Mac restart: AppKit terminates the app without going
+        // through `ExitRequested` (tao does not implement `applicationShouldTerminate:`).
+        // Still end the current meeting and stop the sidecar, with the same grace period
+        // as "Quit Sténo".
+        tauri::RunEvent::Exit => {
+            // Kept out of a match guard: shutting the core down is a side effect.
+            let stopping = shutdown_core(app);
+            if stopping {
+                std::thread::sleep(QUIT_GRACE);
             }
-            // Clic sur l'icône dans le Finder, le Launchpad ou Spotlight alors que l'app tourne
-            // déjà (dans la barre de menu) : macOS envoie « reopen », pas un second lancement.
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => tray::show_main(app, None),
-            _ => {}
-        });
+        }
+        // Clic sur l'icône dans le Finder, le Launchpad ou Spotlight alors que l'app tourne
+        // déjà (dans la barre de menu) : macOS envoie « reopen », pas un second lancement.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => tray::show_main(app, None),
+        _ => {}
+    });
 }
 
 /// Apparence de toutes les fenêtres : `light`, `dark`, ou `auto` (suit macOS). Le thème

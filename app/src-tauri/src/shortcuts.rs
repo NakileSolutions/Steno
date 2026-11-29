@@ -7,14 +7,14 @@
 //! Paramètres › Clavier › Raccourcis personnalisés). L'état des raccourcis globaux et la
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
-use steno_core::permissions::AppShortcuts;
 use steno_core::Core;
+use steno_core::permissions::AppShortcuts;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 /// Action demandée en ligne de commande (ou par un raccourci du bureau).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CliAction {
+pub(crate) enum CliAction {
     /// Démarrer ou arrêter l'écoute.
     Toggle,
     /// Activer ou désactiver l'aparté.
@@ -26,7 +26,7 @@ pub enum CliAction {
 }
 
 /// Première action reconnue dans les arguments (le premier, nom du programme, est ignoré).
-pub fn cli_action(args: &[String]) -> Option<CliAction> {
+pub(crate) fn cli_action(args: &[String]) -> Option<CliAction> {
     args.iter().skip(1).find_map(|a| match a.as_str() {
         "--toggle" => Some(CliAction::Toggle),
         "--aside" => Some(CliAction::Aside),
@@ -37,7 +37,7 @@ pub fn cli_action(args: &[String]) -> Option<CliAction> {
 }
 
 /// Démarre l'écoute si rien n'écoute, sinon l'arrête.
-pub fn toggle_listening(core: &Core) {
+pub(crate) fn toggle_listening(core: &Core) {
     let c = core.clone();
     tauri::async_runtime::spawn(async move {
         let live = c.live_state().meeting.is_some();
@@ -49,7 +49,7 @@ pub fn toggle_listening(core: &Core) {
 }
 
 /// Exécute une action demandée en ligne de commande.
-pub fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
+pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
     tracing::info!("action en ligne de commande : {action:?}");
     match action {
         CliAction::Toggle => toggle_listening(core),
@@ -61,7 +61,7 @@ pub fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
 
 /// Ligne de commande de l'app à lier à un raccourci du bureau : l'AppImage elle-même si l'app
 /// en vient, sinon l'exécutable courant (entre guillemets s'il contient une espace).
-pub fn app_command() -> String {
+pub(crate) fn app_command() -> String {
     let exe = std::env::var("APPIMAGE")
         .ok()
         .filter(|p| !p.is_empty())
@@ -96,7 +96,7 @@ fn normalize(s: &str) -> String {
 
 /// Enregistre les raccourcis globaux. Un échec (raccourci déjà pris, pas de serveur X) ne
 /// bloque rien : les actions restent accessibles par le menu et la ligne de commande.
-pub fn register(app: &AppHandle, core: &Core) {
+pub(crate) fn register(app: &AppHandle, core: &Core) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     let sc = core.settings().audio.shortcuts;

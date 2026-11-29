@@ -1,6 +1,7 @@
 //! Tests d'acceptation (PLAN §5.6, §6.5, §7.3), sans audio ni abonnement : le sidecar est
 //! remplacé par le fichier d'exemple et l'agent par `fixtures/fake-bin/claude`, qui appelle
 //! réellement le crochet de politique (`steno policy-hook`).
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

@@ -192,9 +192,9 @@ mod tests {
 
     #[test]
     fn cle_de_titre() {
-        assert_eq!(super::title_key("Daily équipe 12/11 | Microsoft Teams"), "daily equipe");
-        assert_eq!(super::title_key("DAILY  Équipe"), "daily equipe");
-        assert_eq!(super::title_key("2026-11-27"), "");
+        assert_eq!(title_key("Daily équipe 12/11 | Microsoft Teams"), "daily equipe");
+        assert_eq!(title_key("DAILY  Équipe"), "daily equipe");
+        assert_eq!(title_key("2026-11-27"), "");
     }
 
     use super::*;

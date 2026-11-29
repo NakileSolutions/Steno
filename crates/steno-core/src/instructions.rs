@@ -31,20 +31,12 @@ fn profile_text(s: &Settings) -> String {
     if !p.team.trim().is_empty() {
         parts.push(format!("équipe {}", p.team.trim()));
     }
-    if parts.is_empty() {
-        "un développeur".into()
-    } else {
-        parts.join(", ")
-    }
+    if parts.is_empty() { "un développeur".into() } else { parts.join(", ") }
 }
 
 /// Answer language named in the instructions, which are written in French.
 fn answer_language_name(s: &Settings) -> &'static str {
-    if s.lang() == "en" {
-        "anglais"
-    } else {
-        "français"
-    }
+    if s.lang() == "en" { "anglais" } else { "français" }
 }
 
 fn fill(md: String, s: &Settings) -> String {

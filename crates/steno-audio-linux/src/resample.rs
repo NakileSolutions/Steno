@@ -2,7 +2,7 @@
 //! convertit) ; seule la lecture de fichiers WAV quelconques a besoin d'une conversion ici.
 
 /// Interpolation linéaire avec un filtre passe-bas simple (moyenne glissante) en sous-échantillonnage.
-pub fn linear(input: &[f32], from: f64, to: f64) -> Vec<f32> {
+pub(crate) fn linear(input: &[f32], from: f64, to: f64) -> Vec<f32> {
     if input.is_empty() || from <= 0.0 || to <= 0.0 || (from - to).abs() < 1e-9 {
         return input.to_vec();
     }

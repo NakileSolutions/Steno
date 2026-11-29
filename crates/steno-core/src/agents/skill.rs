@@ -3,7 +3,7 @@
 //! déclaré dans leur configuration. Rien n'est installé sans une action de l'utilisateur
 //! (`steno skill install` ou bouton des réglages).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

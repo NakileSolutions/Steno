@@ -47,9 +47,9 @@ fn is_vowel(c: char) -> bool {
 fn word_variants(w: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let chars: Vec<char> = w.chars().collect();
-    if chars.len() < 3 {
+    let Some(&last) = chars.last().filter(|_| chars.len() >= 3) else {
         return out;
-    }
+    };
     let mut push = |s: String| {
         if s != w && s.len() >= 3 && !out.contains(&s) {
             out.push(s);
@@ -60,7 +60,7 @@ fn word_variants(w: &str) -> Vec<String> {
     if let Some(s) = w.strip_suffix('e') {
         push(s.to_string());
         push(format!("{s}es"));
-    } else if !is_vowel(*chars.last().unwrap()) {
+    } else if !is_vowel(last) {
         push(format!("{w}e"));
     }
     // c ↔ k, qu → k, i ↔ y, ph ↔ f
@@ -130,10 +130,10 @@ pub fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String]) -> O
         if forbidden.contains(w) {
             return Some(format!("« {w} » est un mot interdit (trop fréquent en réunion)"));
         }
-        if w.chars().count() >= 4 {
-            if let Some(f) = forbidden.iter().find(|f| f.chars().count() >= 4 && levenshtein(w, f) <= 1) {
-                return Some(format!("trop proche du mot interdit « {f} »"));
-            }
+        if w.chars().count() >= 4
+            && let Some(f) = forbidden.iter().find(|f| f.chars().count() >= 4 && levenshtein(w, f) <= 1)
+        {
+            return Some(format!("trop proche du mot interdit « {f} »"));
         }
         if common_words().contains(w) {
             return Some(format!("« {w} » est un mot courant en français"));

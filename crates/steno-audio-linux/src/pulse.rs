@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use anyhow::{anyhow, Result};
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use anyhow::{Result, anyhow};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use libpulse_binding as pa;
 use pa::callbacks::ListResult;
 use pa::context::subscribe::{Facility, InterestMaskSet};
@@ -32,14 +32,14 @@ use pa::sample::{Format, Spec};
 use pa::stream::{FlagSet as StreamFlags, PeekResult, SeekMode, State as StreamState, Stream};
 use pa::time::MicroSeconds;
 
-use crate::devices::{transport, NodeProps};
+use crate::devices::{NodeProps, transport};
 use crate::protocol::AudioDeviceInfo;
 
-pub const RATE: u32 = 16_000;
+pub(crate) const RATE: u32 = 16_000;
 
 /// Sortie (puits) : son moniteur sert à capter un flux d'application qui y joue.
 #[derive(Debug, Clone)]
-pub struct SinkLite {
+pub(crate) struct SinkLite {
     pub index: u32,
     pub name: String,
     pub monitor_source: String,
@@ -48,7 +48,7 @@ pub struct SinkLite {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct DeviceSnapshot {
+pub(crate) struct DeviceSnapshot {
     pub inputs: Vec<AudioDeviceInfo>,
     pub outputs: Vec<AudioDeviceInfo>,
     pub sinks: Vec<SinkLite>,
@@ -58,14 +58,14 @@ pub struct DeviceSnapshot {
 
 impl DeviceSnapshot {
     /// La sortie par défaut est-elle un casque ? `None` si elle est inconnue.
-    pub fn default_output_is_headphones(&self) -> Option<bool> {
+    pub(crate) fn default_output_is_headphones(&self) -> Option<bool> {
         let name = self.default_sink.as_ref()?;
         self.sinks.iter().find(|s| &s.name == name).map(|s| s.headphones)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientKind {
+pub(crate) enum ClientKind {
     /// Flux de lecture (sink input) : l'app joue du son.
     Playback,
     /// Flux d'enregistrement (source output) sur un vrai micro : l'app écoute.
@@ -74,7 +74,7 @@ pub enum ClientKind {
 
 /// Flux audio d'une application.
 #[derive(Debug, Clone)]
-pub struct AudioClient {
+pub(crate) struct AudioClient {
     pub kind: ClientKind,
     pub index: u32,
     pub pid: Option<u32>,
@@ -88,7 +88,7 @@ pub struct AudioClient {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum PulseEvent {
+pub(crate) enum PulseEvent {
     /// Connexion établie (ou rétablie).
     Connected,
     /// Serveur perdu : tous les flux sont fermés, reconnexion en cours.
@@ -101,7 +101,7 @@ pub enum PulseEvent {
 
 /// Ce qu'enregistre un flux.
 #[derive(Debug, Clone, PartialEq)]
-pub enum RecordSource {
+pub(crate) enum RecordSource {
     /// Micro (`None` = source par défaut, suivie par le serveur).
     Source(Option<String>),
     /// Un flux d'application précis, via le moniteur de la sortie où il joue.
@@ -111,7 +111,7 @@ pub enum RecordSource {
 }
 
 /// Reçoit les échantillons d'un flux d'enregistrement (appelé sur le thread PulseAudio : ne doit pas bloquer).
-pub type DataSink = Box<dyn FnMut(Vec<f32>) + Send>;
+pub(crate) type DataSink = Box<dyn FnMut(Vec<f32>) + Send>;
 
 enum Req {
     Devices(Sender<Result<DeviceSnapshot>>),
@@ -123,7 +123,7 @@ enum Req {
 
 /// Poignée vers le thread PulseAudio (clonable, `Send`).
 #[derive(Clone)]
-pub struct Pulse {
+pub(crate) struct Pulse {
     tx: Sender<Req>,
     next_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
@@ -132,27 +132,31 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Pulse {
     /// Lance le thread ; les événements arrivent sur le récepteur renvoyé.
-    pub fn start() -> (Pulse, Receiver<PulseEvent>) {
+    pub(crate) fn start() -> (Pulse, Receiver<PulseEvent>) {
         let (tx, rx) = unbounded();
         let (ev_tx, ev_rx) = unbounded();
+        #[expect(
+            clippy::expect_used,
+            reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
+        )]
         std::thread::Builder::new().name("steno.pulse".into()).spawn(move || run(rx, ev_tx)).expect("thread PulseAudio");
         (Pulse { tx, next_id: Default::default() }, ev_rx)
     }
 
-    pub fn devices(&self) -> Result<DeviceSnapshot> {
+    pub(crate) fn devices(&self) -> Result<DeviceSnapshot> {
         let (tx, rx) = bounded(1);
         self.tx.send(Req::Devices(tx)).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
         rx.recv_timeout(TIMEOUT).map_err(|_| anyhow!("serveur son injoignable"))?
     }
 
-    pub fn clients(&self) -> Result<Vec<AudioClient>> {
+    pub(crate) fn clients(&self) -> Result<Vec<AudioClient>> {
         let (tx, rx) = bounded(1);
         self.tx.send(Req::Clients(tx)).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
         rx.recv_timeout(TIMEOUT).map_err(|_| anyhow!("serveur son injoignable"))?
     }
 
     /// Ouvre un flux d'enregistrement ; renvoie son identifiant et le nom du périphérique réel.
-    pub fn open(&self, source: RecordSource, data: DataSink) -> Result<(u64, String)> {
+    pub(crate) fn open(&self, source: RecordSource, data: DataSink) -> Result<(u64, String)> {
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let (tx, rx) = bounded(1);
         self.tx.send(Req::Open { id, source, data, reply: tx }).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
@@ -160,12 +164,12 @@ impl Pulse {
         Ok((id, device))
     }
 
-    pub fn close(&self, id: u64) {
+    pub(crate) fn close(&self, id: u64) {
         let _ = self.tx.send(Req::Close(id));
     }
 
     /// Joue des échantillons mono sur une sortie (`None` = défaut). Ne bloque pas.
-    pub fn play(&self, device: Option<String>, samples: Vec<f32>, rate: u32) {
+    pub(crate) fn play(&self, device: Option<String>, samples: Vec<f32>, rate: u32) {
         let _ = self.tx.send(Req::Play { device, samples, rate });
     }
 }
@@ -638,10 +642,10 @@ fn play(ctx: &Rc<RefCell<Context>>, device: Option<&str>, samples: Vec<f32>, rat
                 let _ = s.write_copy(&data, 0, SeekMode::Relative);
                 let w2 = weak.clone();
                 let _ = s.drain(Some(Box::new(move |_ok| {
-                    if let Some(s) = w2.upgrade() {
-                        if let Ok(mut s) = s.try_borrow_mut() {
-                            let _ = s.disconnect();
-                        }
+                    if let Some(s) = w2.upgrade()
+                        && let Ok(mut s) = s.try_borrow_mut()
+                    {
+                        let _ = s.disconnect();
                     }
                 })));
             }

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ProcInfo {
+pub(crate) struct ProcInfo {
     pub pid: u32,
     pub ppid: Option<u32>,
     /// Noms à comparer aux préfixes : `comm`, nom de l'exécutable, identifiant Flatpak, nom du snap.
@@ -17,29 +17,27 @@ fn read(path: impl AsRef<Path>) -> Option<String> {
 }
 
 /// Parent d'après `/proc/<pid>/stat` (le nom du processus, entre parenthèses, peut contenir des espaces).
-pub fn parse_ppid(stat: &str) -> Option<u32> {
+pub(crate) fn parse_ppid(stat: &str) -> Option<u32> {
     let after = &stat[stat.rfind(')')? + 1..];
     after.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// `name=com.slack.Slack` dans la section `[Application]` de `.flatpak-info`.
-pub fn parse_flatpak_info(s: &str) -> Option<String> {
+pub(crate) fn parse_flatpak_info(s: &str) -> Option<String> {
     let mut in_app = false;
     for line in s.lines() {
         let l = line.trim();
         if l.starts_with('[') {
             in_app = l == "[Application]";
-        } else if in_app {
-            if let Some(v) = l.strip_prefix("name=") {
-                return Some(v.trim().to_string()).filter(|v| !v.is_empty());
-            }
+        } else if in_app && let Some(v) = l.strip_prefix("name=") {
+            return Some(v.trim().to_string()).filter(|v| !v.is_empty());
         }
     }
     None
 }
 
 /// `snap.slack.slack-xxxx.scope` (ou `snap.slack.slack.<uuid>.scope`) dans `/proc/<pid>/cgroup` → `slack`.
-pub fn parse_snap(cgroup: &str) -> Option<String> {
+pub(crate) fn parse_snap(cgroup: &str) -> Option<String> {
     for part in cgroup.split(['/', '\n']) {
         if let Some(rest) = part.strip_prefix("snap.") {
             let name = rest.split('.').next()?;
@@ -51,25 +49,24 @@ pub fn parse_snap(cgroup: &str) -> Option<String> {
     None
 }
 
-pub fn info(pid: u32) -> Option<ProcInfo> {
+pub(crate) fn info(pid: u32) -> Option<ProcInfo> {
     let base = format!("/proc/{pid}");
     let stat = read(format!("{base}/stat"))?;
     let mut names = vec![];
     if let Some(c) = read(format!("{base}/comm")) {
         names.push(c.trim().to_string());
     }
-    if let Ok(exe) = std::fs::read_link(format!("{base}/exe")) {
-        if let Some(n) = exe.file_name() {
-            names.push(n.to_string_lossy().trim_end_matches(" (deleted)").to_string());
-        }
+    if let Ok(exe) = std::fs::read_link(format!("{base}/exe"))
+        && let Some(n) = exe.file_name()
+    {
+        names.push(n.to_string_lossy().trim_end_matches(" (deleted)").to_string());
     }
     // Ligne de commande : premier argument (les lanceurs comme `/opt/slack/slack` y figurent).
-    if let Some(cmd) = read(format!("{base}/cmdline")) {
-        if let Some(first) = cmd.split('\0').next() {
-            if let Some(n) = Path::new(first).file_name() {
-                names.push(n.to_string_lossy().to_string());
-            }
-        }
+    if let Some(cmd) = read(format!("{base}/cmdline"))
+        && let Some(first) = cmd.split('\0').next()
+        && let Some(n) = Path::new(first).file_name()
+    {
+        names.push(n.to_string_lossy().to_string());
     }
     if let Some(fp) = read(format!("{base}/root/.flatpak-info")).and_then(|s| parse_flatpak_info(&s)) {
         names.push(fp);
@@ -83,7 +80,7 @@ pub fn info(pid: u32) -> Option<ProcInfo> {
 }
 
 /// Tous les processus visibles de l'utilisateur.
-pub fn all() -> Vec<ProcInfo> {
+pub(crate) fn all() -> Vec<ProcInfo> {
     let Ok(rd) = std::fs::read_dir("/proc") else { return vec![] };
     rd.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok()).filter_map(info).collect()
 }

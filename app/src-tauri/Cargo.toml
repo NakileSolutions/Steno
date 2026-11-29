@@ -2,6 +2,7 @@
 name = "steno-app"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Sténo — assistant de réunion local (barre d'état)"
@@ -20,7 +21,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 steno-core.workspace = true
 anyhow.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -39,3 +40,6 @@ which.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Clic sur une notification (le plugin de notification ne le gère pas sur macOS).
 mac-notification-sys = "0.6"
+
+[lints]
+workspace = true

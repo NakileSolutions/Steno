@@ -14,7 +14,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Wry};
 
 /// Éléments du menu dont le libellé ou l'état change.
-pub struct TrayItems {
+pub(crate) struct TrayItems {
     status: MenuItem<Wry>,
     toggle: MenuItem<Wry>,
     /// « Démarrer une réunion en présentiel » (masqué pendant l'écoute).
@@ -71,7 +71,7 @@ fn static_labels(lang: &str) -> StaticLabels {
 }
 
 /// Settings saved (language, shortcut): rewrites every menu label.
-pub fn relabel(app: &AppHandle) {
+pub(crate) fn relabel(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
     let t = static_labels(core_lang(app));
     let _ = items.aside.set_text(t.aside);
@@ -85,7 +85,7 @@ pub fn relabel(app: &AppHandle) {
     let _ = items.settings.set_text(t.settings);
     let _ = items.quit.set_text(t.quit);
     // State-dependent labels (status, pause): force the menu to be rewritten.
-    items.shown.lock().unwrap().clear();
+    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let core = app.state::<crate::AppState>().core.clone();
     refresh(app, &core.live_state());
     refresh_answers(app);
@@ -95,7 +95,7 @@ pub fn relabel(app: &AppHandle) {
 const RECENT_ANSWERS: i64 = 5;
 
 /// Route de l'interface qui affiche une demande (même règle que la notification).
-pub fn request_route(r: &steno_core::model::Request) -> String {
+pub(crate) fn request_route(r: &steno_core::model::Request) -> String {
     match &r.meeting_id {
         Some(m) => format!("/meetings/{m}?tab=requests&request={}", r.id),
         None => format!("/search?request={}", r.id),
@@ -117,7 +117,7 @@ fn answer_label(r: &steno_core::model::Request) -> String {
 }
 
 /// Reconstruit le sous-menu des dernières réponses.
-pub fn refresh_answers(app: &AppHandle) {
+pub(crate) fn refresh_answers(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
     let core = app.state::<crate::AppState>().core.clone();
     let recent = core.recent_requests(RECENT_ANSWERS).unwrap_or_default();
@@ -152,12 +152,12 @@ fn l(lang: &str, fr: &str, en: &str) -> String {
 
 /// Libellés selon l'état, en français (fonction pure, testée).
 #[cfg(test)]
-pub fn labels(st: &LiveState, shortcut: &str) -> (String, String) {
+pub(crate) fn labels(st: &LiveState, shortcut: &str) -> (String, String) {
     labels_in(st, shortcut, "fr")
 }
 
 /// Libellés selon l'état, dans la langue donnée.
-pub fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, String) {
+pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, String) {
     let toggle_hint = if shortcut.is_empty() { String::new() } else { format!("  ({shortcut})") };
     let start = format!("{}{toggle_hint}", l(lang, "Démarrer l'écoute", "Start listening"));
     match (&st.meeting, st.call.active) {
@@ -177,7 +177,7 @@ pub fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, String)
 }
 
 /// Libellé de l'élément pause / reprise selon l'état.
-pub fn pause_label(st: &LiveState, lang: &str) -> String {
+pub(crate) fn pause_label(st: &LiveState, lang: &str) -> String {
     if st.state == "paused" {
         l(lang, "Reprendre l'écoute", "Resume listening")
     } else {
@@ -203,17 +203,13 @@ fn call_label(st: &LiveState, lang: &str) -> String {
         (Some("teams"), _) => l(lang, "Appel Teams détecté", "Teams call detected"),
         (_, Some(name)) => {
             let name = name.split(" (").next().unwrap_or(name);
-            if en {
-                format!("{name} call detected")
-            } else {
-                format!("Appel {name} détecté")
-            }
+            if en { format!("{name} call detected") } else { format!("Appel {name} détecté") }
         }
         _ => l(lang, "Appel détecté", "Call detected"),
     }
 }
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let core = app.state::<crate::AppState>().core.clone();
     let shortcut = toggle_hint(&core);
     let lang = core.settings().lang();
@@ -349,7 +345,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Met à jour le menu et l'icône selon l'état en direct.
-pub fn refresh(app: &AppHandle, st: &LiveState) {
+pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
     let core = app.state::<crate::AppState>().core.clone();
     let lang = core.settings().lang();
     let (status, toggle) = labels_in(st, &toggle_hint(&core), lang);
@@ -357,7 +353,7 @@ pub fn refresh(app: &AppHandle, st: &LiveState) {
     let confidential = st.meeting.as_ref().map(|m| m.confidential);
     let key = format!("{status}|{toggle}|{}|{listening}|{}|{}|{confidential:?}", st.state, st.aside, st.mic_muted);
     if let Some(items) = app.try_state::<TrayItems>() {
-        let mut shown = items.shown.lock().unwrap();
+        let mut shown = items.shown.lock().unwrap_or_else(|e| e.into_inner());
         if *shown == key {
             return;
         }
@@ -393,7 +389,7 @@ pub fn refresh(app: &AppHandle, st: &LiveState) {
 }
 
 /// Panneau rapide (demande, 5 dernières réponses), en haut à droite de l'écran.
-pub fn show_panel(app: &AppHandle) {
+pub(crate) fn show_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window("tray") else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
     let size = w.outer_size().unwrap_or(tauri::PhysicalSize::new((360.0 * scale) as u32, (540.0 * scale) as u32));
@@ -415,7 +411,7 @@ fn panel_position(origin_x: f64, origin_y: f64, monitor_w: f64, panel_w: f64, sc
 }
 
 /// Affiche la fenêtre principale (et l'icône dans le Dock tant qu'elle est ouverte).
-pub fn show_main(app: &AppHandle, route: Option<&str>) {
+pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
@@ -428,7 +424,7 @@ pub fn show_main(app: &AppHandle, route: Option<&str>) {
     }
 }
 
-pub fn hide_main(app: &AppHandle) {
+pub(crate) fn hide_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }

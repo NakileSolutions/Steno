@@ -1,21 +1,22 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = ["crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
 default-members = ["crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
 
 [workspace.package]
 version = "0.4.1"
-edition = "2021"
+edition = "2024"
+rust-version = "1.91"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", features = ["rt"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
-rusqlite_migration = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
@@ -29,6 +30,23 @@ dirs = "6"
 which = "8"
 clap = { version = "4", features = ["derive"] }
 steno-core = { path = "crates/steno-core" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
 
 [profile.release]
 lto = "thin"

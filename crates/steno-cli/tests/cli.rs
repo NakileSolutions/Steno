@@ -1,5 +1,6 @@
 //! Tests fonctionnels : le binaire `steno` lancé en sous-processus, comme par un dev.
 //! Un seul dossier de données est préparé par `steno simulate` (daily de 45 min, faux agent).
+#![cfg(test)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -269,10 +270,10 @@ fn served_port(stderr: std::process::ChildStderr) -> u16 {
                 .split("http://127.0.0.1:")
                 .nth(1)
                 .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u16>().ok());
-            if let Some(port) = port {
-                if let Some(tx) = tx.take() {
-                    let _ = tx.send(port);
-                }
+            if let Some(port) = port
+                && let Some(tx) = tx.take()
+            {
+                let _ = tx.send(port);
             }
         }
     });

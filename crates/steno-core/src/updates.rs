@@ -18,7 +18,7 @@
 
 use crate::core::Inner;
 use crate::events::CoreEvent;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -427,7 +427,7 @@ fn app_dir_of(exe: &Path) -> Option<PathBuf> {
 
 impl Inner {
     pub fn update_status(&self) -> UpdateStatus {
-        self.localized_update(self.update.lock().unwrap().clone())
+        self.localized_update(self.update.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     /// Message traduit dans la langue des réglages (l'état stocké reste en français).
@@ -438,7 +438,7 @@ impl Inner {
 
     fn set_update(&self, f: impl FnOnce(&mut UpdateStatus)) {
         let st = {
-            let mut u = self.update.lock().unwrap();
+            let mut u = self.update.lock().unwrap_or_else(|e| e.into_inner());
             f(&mut u);
             u.clone()
         };
@@ -476,7 +476,7 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
     // Test and switch to "checking" under a single lock: an install that starts at the same
     // moment is never overwritten.
     let installing = {
-        let mut u = inner.update.lock().unwrap();
+        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
         let installing = u.state == "installing";
         if !installing {
             u.state = "checking".into();
@@ -550,7 +550,7 @@ pub async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
     // The state switches to "installing" under the same lock as the test: two simultaneous
     // requests cannot start two installs.
     let (version, previous) = {
-        let mut u = inner.update.lock().unwrap();
+        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
         if u.state == "installing" {
             bail!("une installation est déjà en cours");
         }
@@ -798,14 +798,18 @@ pub fn spawn(inner: Arc<Inner>) {
         }
         loop {
             let s = inner.settings().updates;
-            if s.check {
-                if let Ok(st) = check(&inner).await {
-                    let idle = inner.db.live_meeting().ok().flatten().is_none();
-                    if s.auto_install && st.available && st.can_install && st.state == "idle" && idle {
-                        if let Err(e) = install(inner.clone(), false).await {
-                            tracing::warn!("installation automatique : {e:#}");
-                        }
-                    }
+            if s.check
+                && let Ok(st) = check(&inner).await
+            {
+                let idle = inner.db.live_meeting().ok().flatten().is_none();
+                if s.auto_install
+                    && st.available
+                    && st.can_install
+                    && st.state == "idle"
+                    && idle
+                    && let Err(e) = install(inner.clone(), false).await
+                {
+                    tracing::warn!("installation automatique : {e:#}");
                 }
             }
             tokio::select! {
@@ -827,17 +831,21 @@ mod tests {
         // Only the last run counts.
         let old_then_new = "=== a ===\nxcrun: error: invalid active developer path\n\n=== b ===\nerror: No space left on device\n";
         assert!(ex(old_then_new).unwrap().contains("disque est plein"));
-        assert!(ex("\n=== x ===\nxcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)")
-            .unwrap()
-            .contains("xcode-select --install"));
+        assert!(
+            ex("\n=== x ===\nxcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)")
+                .unwrap()
+                .contains("xcode-select --install")
+        );
         assert!(ex("\n=== x ===\nerror: linker `cc` not found").unwrap().contains("build-essential"));
         assert!(ex("\n=== x ===\nPackage webkit2gtk-4.1 was not found in the pkg-config search path.").unwrap().contains("make deps"));
         assert!(ex("\n=== x ===\nerror: package `foo` cannot be built because it requires rustc 1.99").unwrap().contains("rustup update"));
         assert!(ex("\n=== x ===\n❌ Node.js v18.2.0 is too old: version 22 or later is needed.").unwrap().contains("node@22"));
         assert!(ex("\n=== x ===\ncurl: (6) Could not resolve host: github.com").unwrap().contains("connexion"));
-        assert!(ex("\n=== x ===\nError: verification failed: this file does not come from the expected release.")
-            .unwrap()
-            .contains("rien n'a été installé"));
+        assert!(
+            ex("\n=== x ===\nError: verification failed: this file does not come from the expected release.")
+                .unwrap()
+                .contains("rien n'a été installé")
+        );
         assert!(ex("\n=== x ===\nError: the GitHub CLI (gh) is needed to verify the download.").unwrap().contains("brew install gh"));
         assert!(ex("\n=== x ===\nError executing command as another user: Not authorized").unwrap().contains("autorisation"));
         assert!(ex("\n=== x ===\nsomething else broke").is_none());

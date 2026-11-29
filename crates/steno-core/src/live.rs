@@ -1,15 +1,15 @@
 //! Session en direct : pilote le sidecar audio, le cycle de vie des réunions, l'écriture
 //! des segments, l'anti-écho, le mot d'appel et l'aparté (PLAN §5.1, §6, §7.1).
 
-use crate::core::{create_request, Inner};
+use crate::core::{Inner, create_request};
 use crate::echo::EchoFilter;
 use crate::events::{CoreEvent, Levels};
 use crate::model::{Meeting, Segment};
 use crate::sidecar::{RetranscribeItem, RetranscribedItem, SidecarCommand, SidecarEvent, SidecarProcess, Turn};
-use crate::wake::assembler::{Assembled, CommandAssembler, Utterance};
 use crate::wake::Detector;
+use crate::wake::assembler::{Assembled, CommandAssembler, Utterance};
 use crate::{db::NewSegment, now_iso};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -81,6 +81,18 @@ impl LiveHandle {
 
 /// Délai avant de clore la commande d'aparté après le relâchement du raccourci.
 const ASIDE_GRACE: Duration = Duration::from_millis(2500);
+
+/// A transcribed sentence received from the sidecar (`SidecarEvent::Segment`).
+struct IncomingSegment<'a> {
+    ts: String,
+    t0: Option<f64>,
+    t1: Option<f64>,
+    channel: &'a str,
+    text: &'a str,
+    private: bool,
+    /// Speaker recognized live on the "them" channel (`S3`).
+    live_speaker: Option<&'a str>,
+}
 
 struct Session {
     inner: Arc<Inner>,
@@ -278,7 +290,7 @@ impl Session {
             let device = match (s.voice.feedback.as_str(), &s.voice.feedback_device) {
                 (_, Some(d)) => Some(Some(d.clone())),
                 // « Casque uniquement » sans sortie choisie : la sortie par défaut si c'est un casque.
-                ("headset", None) => headset_default(&self.inner.audio_devices.lock().unwrap()).map(Some),
+                ("headset", None) => headset_default(&self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner())).map(Some),
                 _ => Some(None),
             };
             if let Some(device) = device {
@@ -583,7 +595,7 @@ impl Session {
                 );
             }
             SidecarEvent::Calendar { events } => {
-                *self.inner.calendar_cache.lock().unwrap() = events.clone();
+                *self.inner.calendar_cache.lock().unwrap_or_else(|e| e.into_inner()) = events.clone();
                 for w in self.calendar_waiters.drain(..) {
                     let _ = w.send(Ok(events.clone()));
                 }
@@ -591,12 +603,13 @@ impl Session {
             SidecarEvent::Call { active, app, title } => self.on_call(&app, active, title).await,
             SidecarEvent::TeamsCall { active, title } => self.on_call("teams", active, title).await,
             SidecarEvent::Segment { ts, t0, t1, channel, text, private, speaker } => {
-                if let Err(e) = self.on_segment(ts, t0, t1, &channel, &text, private, speaker.as_deref()) {
+                let segment = IncomingSegment { ts, t0, t1, channel: &channel, text: &text, private, live_speaker: speaker.as_deref() };
+                if let Err(e) = self.on_segment(segment) {
                     tracing::error!("segment non enregistré : {e:#}");
                 }
             }
             SidecarEvent::Devices { inputs, outputs } => {
-                *self.inner.audio_devices.lock().unwrap() = crate::sidecar::AudioDevices { inputs, outputs };
+                *self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner()) = crate::sidecar::AudioDevices { inputs, outputs };
             }
             SidecarEvent::Level { me, them } => {
                 self.levels = Levels { me, them };
@@ -630,10 +643,10 @@ impl Session {
                 } else {
                     self.diarize_waiters.keys().next().cloned()
                 };
-                if let Some(k) = key {
-                    if let Some(w) = self.diarize_waiters.remove(&k) {
-                        let _ = w.send(Ok(turns));
-                    }
+                if let Some(k) = key
+                    && let Some(w) = self.diarize_waiters.remove(&k)
+                {
+                    let _ = w.send(Ok(turns));
                 }
             }
             SidecarEvent::Retranscription { meeting_id, items } => {
@@ -739,15 +752,15 @@ impl Session {
         match &self.meeting {
             Some(m) if active && m.call_app.as_deref() == Some(app) => {
                 // Le titre de la fenêtre d'appel remplace un titre déduit (jamais celui saisi).
-                if let Some(t) = &title {
-                    if m.title_source.as_deref() != Some("user") {
-                        let _ = self.inner.db.set_meeting_title_auto(&m.id, t, "call_window");
-                        if let Some(mm) = &mut self.meeting {
-                            mm.title = Some(t.clone());
-                            mm.title_source = Some("call_window".into());
-                        }
-                        self.inner.emit(CoreEvent::MeetingsChanged);
+                if let Some(t) = &title
+                    && m.title_source.as_deref() != Some("user")
+                {
+                    let _ = self.inner.db.set_meeting_title_auto(&m.id, t, "call_window");
+                    if let Some(mm) = &mut self.meeting {
+                        mm.title = Some(t.clone());
+                        mm.title_source = Some("call_window".into());
                     }
+                    self.inner.emit(CoreEvent::MeetingsChanged);
                 }
             }
             None if active && !was_active && s.audio.auto_detect_calls && !self.title_excluded(title.as_deref()) => {
@@ -766,17 +779,8 @@ impl Session {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn on_segment(
-        &mut self,
-        ts: String,
-        t0: Option<f64>,
-        t1: Option<f64>,
-        channel: &str,
-        text: &str,
-        private: bool,
-        live_speaker: Option<&str>,
-    ) -> Result<()> {
+    fn on_segment(&mut self, segment: IncomingSegment<'_>) -> Result<()> {
+        let IncomingSegment { ts, t0, t1, channel, text, private, live_speaker } = segment;
         let Some(m) = self.meeting.clone() else { return Ok(()) };
         let text = text.trim();
         if text.is_empty() {
@@ -885,10 +889,10 @@ impl Session {
         if self.aside_flush_at.map(|t| now >= t).unwrap_or(false) && !self.aside {
             self.flush_aside();
         }
-        if self.end_at.map(|t| now >= t).unwrap_or(false) {
-            if let Err(e) = self.end_meeting().await {
-                tracing::error!("fin de réunion : {e:#}");
-            }
+        if self.end_at.map(|t| now >= t).unwrap_or(false)
+            && let Err(e) = self.end_meeting().await
+        {
+            tracing::error!("fin de réunion : {e:#}");
         }
         if self.restart_at.map(|t| now >= t).unwrap_or(false) && self.sidecar.is_none() {
             self.restart_at = None;
@@ -917,11 +921,7 @@ trait IfEmpty {
 }
 impl IfEmpty for String {
     fn if_empty(self, d: &str) -> String {
-        if self.is_empty() {
-            d.to_string()
-        } else {
-            self
-        }
+        if self.is_empty() { d.to_string() } else { self }
     }
 }
 
@@ -999,11 +999,7 @@ pub fn assign_speakers_on(segments: &[Segment], turns: &[Turn], channel: &str) -
 /// Diarisation hors ligne du canal `them` (via le sidecar), puis renommage des segments.
 /// Fichier audio à diariser : le son de l'appel, ou le micro pour une réunion en présentiel.
 pub fn diarize_file(m: &Meeting) -> &'static str {
-    if m.in_person() {
-        "me.wav"
-    } else {
-        "them.wav"
-    }
+    if m.in_person() { "me.wav" } else { "them.wav" }
 }
 
 /// Phrases à retranscrire : tout sauf les échos, chacune dans le fichier de son canal.

@@ -5,11 +5,7 @@ use crate::core::Inner;
 
 /// Texte dans la langue des réglages (`fr` ou `en`).
 pub fn tr(lang: &str, fr: &str, en: &str) -> String {
-    if lang == "en" {
-        en.to_string()
-    } else {
-        fr.to_string()
-    }
+    if lang == "en" { en.to_string() } else { fr.to_string() }
 }
 
 impl Inner {
@@ -27,11 +23,7 @@ impl Inner {
 /// Consigne de langue ajoutée aux demandes à l'agent (réponses en direct, récapitulatifs,
 /// historique, corrélation). Vide en français, langue des consignes.
 pub fn answer_language(lang: &str) -> &'static str {
-    if lang == "en" {
-        "\n\n**Langue** : réponds en anglais (la première ligne reste `TL;DR: …`).\n"
-    } else {
-        ""
-    }
+    if lang == "en" { "\n\n**Langue** : réponds en anglais (la première ligne reste `TL;DR: …`).\n" } else { "" }
 }
 
 /// Consigne de langue et titres du compte rendu en anglais.

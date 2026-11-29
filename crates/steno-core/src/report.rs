@@ -1,13 +1,11 @@
 //! Compte rendu de fin de réunion : génération et analyse de la sortie de l'agent (PLAN §7.1).
 
-use crate::agents::{SessionMode, ToolAccess};
-use crate::core::Inner;
+use crate::core::{AgentCall, Inner};
 use crate::events::CoreEvent;
 use crate::model::{Meeting, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tokio_util::sync::CancellationToken;
 
 /// Modèle de compte rendu : consignes ajoutées à la procédure de compte rendu.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -28,7 +26,12 @@ pub struct BuiltinTemplate {
 
 /// Modèles intégrés. `standard` n'ajoute rien à la procédure.
 pub const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
-    BuiltinTemplate { id: "standard", name: "Standard", description: "Décisions, actions, questions ouvertes, points techniques.", instructions: "" },
+    BuiltinTemplate {
+        id: "standard",
+        name: "Standard",
+        description: "Décisions, actions, questions ouvertes, points techniques.",
+        instructions: "",
+    },
     BuiltinTemplate {
         id: "daily",
         name: "Daily / point d'équipe",
@@ -278,7 +281,7 @@ fn utc_str(d: chrono::DateTime<chrono::Utc>) -> String {
 /// Heure de départ de la rédaction après la fin de la réunion : fin + délai de contexte, et au
 /// moins 30 s après la dernière modification du contexte. `None` = tout de suite.
 pub fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
-    if inner.report_now.lock().unwrap().remove(&m.id) {
+    if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
         return Ok(None);
     }
     let delay = inner.settings().report.context_delay_s as i64;
@@ -312,7 +315,9 @@ pub fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
         return Ok(start.filter(|s| *s > crate::db::queries_utc_in(0)));
     }
     // Retranscription et diarisation en cours : la rédaction suivra au plus tôt à cette heure.
-    if inner.db.has_job("diarize", &m.id, &["pending", "running"])? && !inner.report_now.lock().unwrap().contains(&m.id) {
+    if inner.db.has_job("diarize", &m.id, &["pending", "running"])?
+        && !inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).contains(&m.id)
+    {
         let delay = inner.settings().report.context_delay_s as i64;
         if delay > 0 {
             let mut start = m.ended_at.as_deref().and_then(to_utc).map(|e| e + chrono::Duration::seconds(delay));
@@ -371,8 +376,7 @@ pub async fn template_from_example(inner: &Inner, example: &str) -> Result<Templ
         anyhow::bail!("exemple trop court : collez un compte rendu complet");
     }
     let prompt = template_from_example_prompt(example, inner.lang());
-    let res =
-        inner.run_agent_with(None, Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new()).await?;
+    let res = inner.run_agent(AgentCall::new(None, Tier::Quick, prompt)).await?;
     parse_template_draft(&res.answer).context("l'agent n'a pas proposé de format")
 }
 
@@ -436,7 +440,7 @@ pub async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     }
     let ctx = report_context(inner, &meeting)?;
     let prompt = crate::prompts::report(&meeting, &date, &transcript, &notes, &requests, &ctx);
-    let res = inner.run_agent(Some(&meeting), Tier::Summary, ToolAccess::None, SessionMode::None, prompt, 0, None).await;
+    let res = inner.run_agent(AgentCall::new(Some(&meeting), Tier::Summary, prompt)).await;
     let res = match res {
         Ok(r) => r,
         Err(e) => {
@@ -499,14 +503,13 @@ mod tests {
 
     #[test]
     fn format_depuis_un_exemple() {
-        let p = super::template_from_example_prompt("# Point Nova\n## Décisions\n- A", "en");
+        let p = template_from_example_prompt("# Point Nova\n## Décisions\n- A", "en");
         assert!(p.contains("Point Nova") && p.contains("en anglais") && p.contains("\"instructions\""));
-        let d =
-            super::parse_template_draft("Voici :\n```json\n{\"name\": \" Note COMEX \", \"instructions\": \"Trois puces.\"}\n```").unwrap();
+        let d = parse_template_draft("Voici :\n```json\n{\"name\": \" Note COMEX \", \"instructions\": \"Trois puces.\"}\n```").unwrap();
         assert_eq!(d.name, "Note COMEX");
         assert_eq!(d.instructions, "Trois puces.");
-        assert!(super::parse_template_draft("{\"name\": \"x\", \"instructions\": \"  \"}").is_none());
-        assert!(super::parse_template_draft("rien").is_none());
+        assert!(parse_template_draft("{\"name\": \"x\", \"instructions\": \"  \"}").is_none());
+        assert!(parse_template_draft("rien").is_none());
     }
 
     use super::*;
@@ -530,7 +533,10 @@ mod tests {
         assert_eq!(r.actions[0].owner.as_deref(), Some("Marie"));
         assert_eq!(r.actions[0].due.as_deref(), Some("vendredi"));
         assert_eq!(r.actions[1].due, None);
-        assert_eq!(section(SAMPLE, "Points techniques").unwrap(), "- ms-booking\n\n```json\n{\"decisions\":[\"On garde le verrou de créneau\"],\"actions\":[{\"owner\":\"Marie\",\"text\":\"Corriger APP-1234\",\"due\":\"vendredi\"}],\"speakers\":{\"Eux-1\":\"Marie\"}}\n```");
+        assert_eq!(
+            section(SAMPLE, "Points techniques").unwrap(),
+            "- ms-booking\n\n```json\n{\"decisions\":[\"On garde le verrou de créneau\"],\"actions\":[{\"owner\":\"Marie\",\"text\":\"Corriger APP-1234\",\"due\":\"vendredi\"}],\"speakers\":{\"Eux-1\":\"Marie\"}}\n```"
+        );
         let without = remove_section(SAMPLE, "Questions ouvertes");
         assert!(!without.contains("Pourquoi 500"));
         assert!(without.contains("## Points techniques"));

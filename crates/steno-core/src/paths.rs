@@ -5,10 +5,10 @@ use std::path::PathBuf;
 /// Dossier des données : `~/Library/Application Support/Steno` sur macOS,
 /// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`).
 pub fn home() -> PathBuf {
-    if let Ok(h) = std::env::var("STENO_HOME") {
-        if !h.is_empty() {
-            return PathBuf::from(h);
-        }
+    if let Ok(h) = std::env::var("STENO_HOME")
+        && !h.is_empty()
+    {
+        return PathBuf::from(h);
     }
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno")
 }
