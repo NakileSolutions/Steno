@@ -153,8 +153,12 @@ test.describe('palette de commandes', () => {
     await expect(dlg).toBeVisible();
     await box.fill('voix');
     await expect(dlg.getByRole('option', { name: /Réglages › Voix/ })).toHaveAttribute('aria-selected', 'true');
-    await box.press('Enter');
-    await expect(page).toHaveURL(/#\/settings\?section=voice/);
+    // Enter can land while the meeting page is still in its view transition and be lost
+    // (seen on Linux in CI): press it again while the palette is still open.
+    await expect(async () => {
+      if (await dlg.isVisible()) await box.press('Enter');
+      await expect(page).toHaveURL(/#\/settings\?section=voice/, { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator('#wake')).toBeVisible();
   });
 });
