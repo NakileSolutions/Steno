@@ -6,8 +6,22 @@
 //! À VÉRIFIER au spike S3).
 
 use super::*;
-use crate::agents::process::run_streaming;
+use crate::agents::process::{run_streaming, ProcOutput};
 use serde_json::Value;
+
+/// Checks a finished run, in order: cancellation, failure (timeout or exit code), then a dropped
+/// JSONL event. A dropped event may be the final message, a tool call or an error, so it fails
+/// the run even when `--output-last-message` holds an answer: the tools reported with it would
+/// be incomplete.
+fn check_outcome(out: &ProcOutput, parser: &JsonlParser) -> Result<()> {
+    if out.cancelled {
+        anyhow::bail!("annulée");
+    }
+    if !out.success() {
+        anyhow::bail!("{}", parser.error.clone().unwrap_or_else(|| out.error_message("Codex")));
+    }
+    out.ensure_every_line_streamed("Codex")
+}
 
 const BIN: &str = "codex";
 const API_KEY_ENV: &[&str] = &["OPENAI_API_KEY", "CODEX_API_KEY"];
@@ -216,12 +230,7 @@ impl AgentAdapter for Codex {
         .await?;
         let last_msg = std::fs::read_to_string(&last).ok();
         let _ = std::fs::remove_file(&last);
-        if out.cancelled {
-            anyhow::bail!("annulée");
-        }
-        if !out.success() {
-            anyhow::bail!("{}", parser.error.clone().unwrap_or_else(|| out.error_message("Codex")));
-        }
+        check_outcome(&out, &parser)?;
         let answer = last_msg.filter(|m| !m.trim().is_empty()).or_else(|| parser.messages.last().cloned()).unwrap_or_default();
         let session_id = parser.thread_id.clone().or(match &req.session {
             SessionMode::Resume(id) => Some(id.clone()),
@@ -291,5 +300,17 @@ mod tests {
             assert!(!a.iter().any(|x| x.starts_with("model_reasoning_effort")), "{e:?} must be ignored");
             assert!(a.contains(&"mcp_servers={}".to_string()));
         }
+    }
+
+    #[test]
+    fn dropped_jsonl_event_fails_a_successful_run() {
+        let parser = JsonlParser { messages: vec!["TL;DR: partial".into()], ..Default::default() };
+        let dropped = ProcOutput { code: Some(0), stdout_line_dropped: true, ..Default::default() };
+        assert!(check_outcome(&dropped, &parser).unwrap_err().to_string().contains("trop volumineuse"));
+        let truncated_only = ProcOutput { code: Some(0), stdout_truncated: true, ..Default::default() };
+        assert!(check_outcome(&truncated_only, &parser).is_ok(), "every event reached the parser");
+        let crashed = ProcOutput { code: Some(1), stdout_line_dropped: true, stderr_tail: "not logged in".into(), ..Default::default() };
+        let err = check_outcome(&crashed, &JsonlParser::default()).unwrap_err().to_string();
+        assert!(err.contains("not logged in") && !err.contains("trop volumineuse"), "{err}");
     }
 }

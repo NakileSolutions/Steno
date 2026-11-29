@@ -11,10 +11,27 @@
 //!   connecteurs non activables. À VÉRIFIER (S3).
 
 use super::*;
-use crate::agents::process::run_streaming;
+use crate::agents::process::{run_streaming, ProcOutput};
 use serde_json::Value;
 
 const BIN: &str = "agy";
+
+/// Answer and conversation id of a finished run. A failed run reports its own cause (timeout,
+/// exit code, stderr) even when its stdout is incomplete; only a successful run whose stdout is
+/// incomplete reports "output too large".
+fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
+    if out.cancelled {
+        anyhow::bail!("annulée");
+    }
+    if !out.success() && out.stdout_incomplete() {
+        anyhow::bail!("{}", out.error_message("Antigravity"));
+    }
+    let (answer, conv, err) = parse_output(out.complete_stdout("Antigravity")?);
+    if !out.success() || (answer.is_empty() && err.is_some()) {
+        anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Antigravity")));
+    }
+    Ok((answer, conv))
+}
 const API_KEY_ENV: &[&str] = &["GEMINI_API_KEY", "GOOGLE_API_KEY"];
 
 #[derive(Default)]
@@ -112,13 +129,7 @@ impl AgentAdapter for Antigravity {
         cmd.args(build_args(&req, &prompt)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
-        if out.cancelled {
-            anyhow::bail!("annulée");
-        }
-        let (answer, conv, err) = parse_output(&out.stdout);
-        if !out.success() || (answer.is_empty() && err.is_some()) {
-            anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Antigravity")));
-        }
+        let (answer, conv) = outcome(&out)?;
         Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model.clone(), denied_tools: vec![] })
     }
 }
@@ -153,5 +164,19 @@ mod tests {
         let a = build_args(&r, "bonjour").join(" ");
         assert!(a.starts_with("-p bonjour --output-format json"));
         assert!(a.contains("--model gemini-x") && a.contains("--effort max") && a.contains("--conversation c-1"));
+    }
+
+    #[test]
+    fn incomplete_stdout_never_hides_the_failure() {
+        let timed_out = ProcOutput { timed_out: true, stdout_truncated: true, ..Default::default() };
+        assert_eq!(outcome(&timed_out).unwrap_err().to_string(), "Antigravity : délai dépassé");
+        let crashed = ProcOutput { code: Some(2), stdout_line_dropped: true, stderr_tail: "quota exceeded".into(), ..Default::default() };
+        let err = outcome(&crashed).unwrap_err().to_string();
+        assert!(err.contains("quota exceeded") && !err.contains("trop volumineuse"), "{err}");
+        let ok_but_cut = ProcOutput { code: Some(0), stdout_truncated: true, ..Default::default() };
+        assert!(outcome(&ok_but_cut).unwrap_err().to_string().contains("trop volumineuse"));
+        let failed_with_json =
+            ProcOutput { code: Some(1), stdout: r#"{"status":"ERROR","error":"bad model"}"#.into(), ..Default::default() };
+        assert_eq!(outcome(&failed_with_json).unwrap_err().to_string(), "bad model", "the JSON error of a complete stdout");
     }
 }

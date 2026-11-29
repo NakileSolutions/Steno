@@ -12,10 +12,27 @@
 //!   `--disallowed-tools` : À VÉRIFIER (S3).
 
 use super::*;
-use crate::agents::process::run_streaming;
+use crate::agents::process::{run_streaming, ProcOutput};
 use serde_json::Value;
 
 const BIN: &str = "grok";
+
+/// Answer and session id of a finished run. A failed run reports its own cause (timeout, exit
+/// code, stderr) even when its stdout is incomplete; only a successful run whose stdout is
+/// incomplete reports "output too large".
+fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
+    if out.cancelled {
+        anyhow::bail!("annulée");
+    }
+    if !out.success() && out.stdout_incomplete() {
+        anyhow::bail!("{}", out.error_message("Grok Build"));
+    }
+    let (answer, session, err) = parse_output(out.complete_stdout("Grok Build")?);
+    if !out.success() || (answer.is_empty() && err.is_some()) {
+        anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Grok Build")));
+    }
+    Ok((answer, session))
+}
 const API_KEY_ENV: &[&str] = &["XAI_API_KEY"];
 
 #[derive(Default)]
@@ -144,13 +161,7 @@ impl AgentAdapter for Grok {
         cmd.args(build_args(&req, &prompt, &rules)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
-        if out.cancelled {
-            anyhow::bail!("annulée");
-        }
-        let (answer, session, err) = parse_output(&out.stdout);
-        if !out.success() || (answer.is_empty() && err.is_some()) {
-            anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Grok Build")));
-        }
+        let (answer, session) = outcome(&out)?;
         let session_id = session.or(match &req.session {
             SessionMode::New(id) | SessionMode::Resume(id) if !id.is_empty() => Some(id.clone()),
             _ => None,
@@ -189,5 +200,18 @@ mod tests {
         assert!(a.contains("-m grok-4.7") && a.contains("--effort medium") && a.contains("-s 123e4567"));
         assert!(a.contains("--disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch"));
         assert!(a.contains("--rules règles"));
+    }
+
+    #[test]
+    fn incomplete_stdout_never_hides_the_failure() {
+        let timed_out = ProcOutput { timed_out: true, stdout_line_dropped: true, ..Default::default() };
+        assert_eq!(outcome(&timed_out).unwrap_err().to_string(), "Grok Build : délai dépassé");
+        let crashed = ProcOutput { code: Some(1), stdout_truncated: true, stderr_tail: "invalid api key".into(), ..Default::default() };
+        let err = outcome(&crashed).unwrap_err().to_string();
+        assert!(err.contains("invalid api key") && !err.contains("trop volumineuse"), "{err}");
+        let ok_but_cut = ProcOutput { code: Some(0), stdout_line_dropped: true, ..Default::default() };
+        assert!(outcome(&ok_but_cut).unwrap_err().to_string().contains("trop volumineuse"));
+        let complete = ProcOutput { code: Some(0), stdout: r#"{"result":"TL;DR: ok","session_id":"s-1"}"#.into(), ..Default::default() };
+        assert_eq!(outcome(&complete).unwrap(), ("TL;DR: ok".to_string(), Some("s-1".to_string())));
     }
 }

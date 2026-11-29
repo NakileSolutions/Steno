@@ -101,7 +101,8 @@ impl AgentAdapter for Custom {
         if !out.success() {
             anyhow::bail!("{}", out.error_message("La commande personnalisée"));
         }
-        Ok(RunResult { answer: out.stdout.trim().to_string(), model: req.model.clone(), ..Default::default() })
+        let answer = out.complete_stdout("La commande personnalisée")?.trim().to_string();
+        Ok(RunResult { answer, model: req.model.clone(), ..Default::default() })
     }
 }
 

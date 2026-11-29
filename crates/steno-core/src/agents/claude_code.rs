@@ -8,9 +8,24 @@
 //! started.
 
 use super::*;
-use crate::agents::process::run_streaming;
+use crate::agents::process::{run_streaming, ProcOutput};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+
+/// Checks a finished run, in order: cancellation, failure (timeout, exit code or an error
+/// result), then a dropped stream event. Everything Claude Code reports arrives as stream-json
+/// events parsed in `on_line`, so a dropped one (the result, a tool call or a denial) makes the
+/// run unreliable even when it succeeded.
+fn check_outcome(out: &ProcOutput, parser: &StreamParser) -> Result<()> {
+    if out.cancelled {
+        anyhow::bail!("annulée");
+    }
+    if !out.success() || parser.is_error {
+        let msg = parser.result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| out.error_message("Claude Code"));
+        anyhow::bail!("{msg}");
+    }
+    out.ensure_every_line_streamed("Claude Code")
+}
 
 const BIN: &str = "claude";
 const API_KEY_ENV: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
@@ -292,13 +307,7 @@ impl AgentAdapter for ClaudeCode {
         .await;
         cleanup_run(&req);
         let out = out?;
-        if out.cancelled {
-            anyhow::bail!("annulée");
-        }
-        if !out.success() || parser.is_error {
-            let msg = parser.result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| out.error_message("Claude Code"));
-            anyhow::bail!("{msg}");
-        }
+        check_outcome(&out, &parser)?;
         let answer = parser.result.clone().unwrap_or_else(|| parser.texts.join("\n"));
         Ok(RunResult {
             answer,
@@ -384,5 +393,16 @@ mod tests {
         assert_eq!(p.result.as_deref(), Some("TL;DR: trouvé."));
         assert_eq!(p.executed_tools(), vec!["mcp__claude_ai_Atlassian__searchJiraIssuesUsingJql"]);
         assert_eq!(p.denied, vec!["mcp__slack__send_message"]);
+    }
+
+    #[test]
+    fn dropped_stream_event_fails_a_successful_run() {
+        let parser = StreamParser { result: Some("TL;DR: partial".into()), ..Default::default() };
+        let dropped = ProcOutput { code: Some(0), stdout_line_dropped: true, ..Default::default() };
+        assert!(check_outcome(&dropped, &parser).unwrap_err().to_string().contains("trop volumineuse"));
+        let truncated_only = ProcOutput { code: Some(0), stdout_truncated: true, ..Default::default() };
+        assert!(check_outcome(&truncated_only, &parser).is_ok(), "every event reached the parser");
+        let timed_out = ProcOutput { timed_out: true, stdout_line_dropped: true, ..Default::default() };
+        assert_eq!(check_outcome(&timed_out, &StreamParser::default()).unwrap_err().to_string(), "Claude Code : délai dépassé");
     }
 }

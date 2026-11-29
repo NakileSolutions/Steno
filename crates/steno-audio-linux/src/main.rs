@@ -102,8 +102,46 @@ Variables d'environnement :
             .replace("{APPS}", &WatchedApp::catalog().iter().map(|a| a.id.clone()).collect::<Vec<_>>().join(", "))
     }
 
+    /// SIGTERM/SIGINT handler. Async-signal-safe: it only stores to an `AtomicBool`, a lock-free
+    /// atomic on every Linux target, without allocating, locking or touching errno.
     extern "C" fn on_signal(_: libc::c_int) {
         crate::controller::SHUTDOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// What to do with a signal. Closed on purpose: a safe function cannot check that an arbitrary
+    /// handler is async-signal-safe, so `on_signal` is the only handler that can be installed.
+    #[derive(Debug, Clone, Copy)]
+    enum SignalAction {
+        Ignore,
+        /// Run `on_signal`, which asks the controller to shut down.
+        RequestShutdown,
+    }
+
+    /// Installs `action` for `signal` with `sigaction`, restarting interrupted system calls.
+    fn install_handler(signal: libc::c_int, action: SignalAction) -> std::io::Result<()> {
+        let handler = match action {
+            SignalAction::Ignore => libc::SIG_IGN,
+            // The handler's address crosses into C as an integer, as `sighandler_t` requires.
+            SignalAction::RequestShutdown => (on_signal as extern "C" fn(libc::c_int) as *const ()).expose_provenance(),
+        };
+        // SAFETY: `libc::sigaction` is a plain C struct of integers, a signal set and, depending on
+        // the target, an optional function pointer: all zeroes is a valid value for every field.
+        let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
+        sa.sa_sigaction = handler;
+        sa.sa_flags = libc::SA_RESTART;
+        // SAFETY: the pointer is to `sa.sa_mask`, a live and writable `sigset_t` owned here.
+        if unsafe { libc::sigemptyset(&raw mut sa.sa_mask) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `sa` is fully initialized and outlives the call, and a null `oldact` is allowed.
+        // `sa_sigaction` is `SIG_IGN` or the address of `on_signal`: without `SA_SIGINFO` the
+        // kernel calls the handler as `void (*)(int)`, exactly the `extern "C" fn(c_int)` ABI of
+        // `on_signal`, which is async-signal-safe (see its documentation). An invalid or
+        // uncatchable `signal` makes the call fail with EINVAL, reported below, not misbehave.
+        if unsafe { libc::sigaction(signal, &sa, std::ptr::null_mut()) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     fn apps_option(rest: &[String]) -> Vec<WatchedApp> {
@@ -134,11 +172,16 @@ Variables d'environnement :
     }
 
     pub fn main() {
-        unsafe {
-            // Si le cœur disparaît, write(2) renvoie EPIPE au lieu de tuer le processus.
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        // If the core goes away, write(2) returns EPIPE instead of killing the process.
+        let actions = [
+            (libc::SIGPIPE, SignalAction::Ignore),
+            (libc::SIGTERM, SignalAction::RequestShutdown),
+            (libc::SIGINT, SignalAction::RequestShutdown),
+        ];
+        for (signal, action) in actions {
+            if let Err(e) = install_handler(signal, action) {
+                eprintln!("cannot install the handler for signal {signal}: {e}");
+            }
         }
         let args: Vec<String> = std::env::args().skip(1).collect();
         let code = match args.first().map(String::as_str) {

@@ -728,13 +728,7 @@ fn bump_counter(path: &Path) -> std::io::Result<u32> {
         opts.mode(0o600);
     }
     let mut f = opts.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-    }
+    f.lock()?;
     let mut s = String::new();
     f.read_to_string(&mut s)?;
     let n = s.trim().parse::<u32>().unwrap_or(0).saturating_add(1);

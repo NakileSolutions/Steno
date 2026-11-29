@@ -18,28 +18,66 @@ fn fixture() -> PathBuf {
     root().join("fixtures/daily-45min.jsonl")
 }
 
-/// Environnement commun : dossier des données, faux agent dans le PATH.
-fn env() -> &'static PathBuf {
+/// Set in the child processes started by [`run_in_child`].
+const CHILD_MARKER: &str = "STENO_ACCEPTANCE_CHILD";
+
+/// Parent folder of this run's test data folders, created once by the parent test process.
+fn shared_home() -> &'static PathBuf {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
     HOME.get_or_init(|| {
         let home = std::env::temp_dir().join(format!("steno-acceptance-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
-        // SAFETY : fixé une seule fois, avant toute lecture concurrente par les tests.
-        unsafe {
-            std::env::set_var("STENO_HOME", &home);
-            std::env::set_var("PATH", path);
-            std::env::set_var("FAKE_CLAUDE_LOG", home.join("fake-claude.log"));
-            std::env::set_var("FAKE_CLAUDE_PROMPTS", home.join("fake-claude-prompts.log"));
-            std::env::set_var("FAKE_AGY_LOG", home.join("fake-agy.log"));
-            std::env::set_var("FAKE_GROK_LOG", home.join("fake-grok.log"));
-            std::env::set_var("FAKE_CODEX_LOG", home.join("fake-codex.log"));
-            // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
-            std::env::set_var("CODEX_HOME", home.join("codex-home"));
-            std::env::remove_var("ANTHROPIC_API_KEY");
-        }
         home
+    })
+}
+
+/// The core and the fake agents read their configuration from the environment (data folder,
+/// fake agents in `PATH`, their logs), and changing the environment of a running test binary
+/// is undefined behavior. So each test that needs it reruns itself, alone, in a copy of this
+/// binary started with that environment. Returns `true` in the parent, which must then return.
+fn run_in_child(test: &str) -> bool {
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        return false;
+    }
+    // libtest runs each test on a thread named after it: a copied name would run another test.
+    assert_eq!(std::thread::current().name(), Some(test), "run_in_child must receive the name of the calling test");
+    // One data folder per test: parallel child processes never share data, runs or logs.
+    let home = shared_home().join(test);
+    std::fs::create_dir_all(&home).unwrap();
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--test-threads=1"])
+        .env(CHILD_MARKER, "1")
+        .env("STENO_HOME", &home)
+        .env("PATH", path)
+        .env("FAKE_CLAUDE_LOG", home.join("fake-claude.log"))
+        .env("FAKE_CLAUDE_PROMPTS", home.join("fake-claude-prompts.log"))
+        .env("FAKE_AGY_LOG", home.join("fake-agy.log"))
+        .env("FAKE_GROK_LOG", home.join("fake-grok.log"))
+        .env("FAKE_CODEX_LOG", home.join("fake-codex.log"))
+        // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
+        .env("CODEX_HOME", home.join("codex-home"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("test result: ok. 1 passed"),
+        "{test} failed in its child process ({})\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
+/// Data folder of the acceptance environment (fake agents in `PATH`), inside a child process.
+fn env() -> &'static PathBuf {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    HOME.get_or_init(|| {
+        assert!(std::env::var_os(CHILD_MARKER).is_some(), "the test must start with `if run_in_child(\"<name>\") {{ return; }}`");
+        PathBuf::from(std::env::var_os("STENO_HOME").expect("STENO_HOME set by run_in_child"))
     })
 }
 
@@ -114,6 +152,9 @@ fn cat_sidecar() -> SidecarSpec {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn demande_texte_sources_session_et_refus() {
+    if run_in_child("demande_texte_sources_session_et_refus") {
+        return;
+    }
     let c = core("demandes", None);
     let repo = env().join("depot");
     std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -166,6 +207,9 @@ async fn demande_texte_sources_session_et_refus() {
 
 #[test]
 fn mot_d_appel_detection_et_pieges() {
+    if run_in_child("mot_d_appel_detection_et_pieges") {
+        return;
+    }
     let _ = env();
     let det = steno_core::wake::Detector::new(&steno_core::settings::VoiceSettings::default());
     let cmds = [
@@ -229,6 +273,9 @@ fn mot_d_appel_detection_et_pieges() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn daily_complete_compte_rendu_et_correlation() {
+    if run_in_child("daily_complete_compte_rendu_et_correlation") {
+        return;
+    }
     let c = core("daily", Some(cat_sidecar()));
     let repo = env().join("depot2");
     std::fs::create_dir_all(&repo).unwrap();
@@ -280,6 +327,9 @@ async fn daily_complete_compte_rendu_et_correlation() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn exclusions_et_confidentialite() {
+    if run_in_child("exclusions_et_confidentialite") {
+        return;
+    }
     let c = core("exclusions", None);
     let mut s = c.settings();
     s.correlation.mode = "auto".into();
@@ -321,6 +371,9 @@ async fn exclusions_et_confidentialite() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn asides_isolated_from_the_meeting() {
+    if run_in_child("asides_isolated_from_the_meeting") {
+        return;
+    }
     let c = core("apartes-isoles", None);
     let m = c.start_meeting(Some("Revue budget".into())).await.unwrap();
     let r1 = c.ask("où est géré le verrou de créneau ?", Some(&m.id), "text").unwrap();
@@ -364,6 +417,9 @@ async fn asides_isolated_from_the_meeting() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_and_recap_of_an_aside_without_leak() {
+    if run_in_child("cancel_and_recap_of_an_aside_without_leak") {
+        return;
+    }
     let c = core("aparte-annulation", None);
     let m = c.start_meeting(Some("Revue primes".into())).await.unwrap();
     let pending = |id: &str, origin: &str, query: &str| Request {
@@ -405,6 +461,9 @@ async fn cancel_and_recap_of_an_aside_without_leak() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn switch_to_confidential_without_export_or_job() {
+    if run_in_child("switch_to_confidential_without_export_or_job") {
+        return;
+    }
     let c = core("bascule-confidentielle", None);
     let out = env().join("exports-confidentiels");
     let mut s = c.settings();
@@ -458,6 +517,9 @@ async fn switch_to_confidential_without_export_or_job() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn meeting_deletion_without_path_traversal() {
+    if run_in_child("meeting_deletion_without_path_traversal") {
+        return;
+    }
     let c = core("suppression-traversee", None);
     let marker = env().join("runs").join("temoin.txt");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
@@ -477,6 +539,9 @@ fn last_prompt_with(needle: &str) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn confidential_and_asides_never_sent_to_the_agent() {
+    if run_in_child("confidential_and_asides_never_sent_to_the_agent") {
+        return;
+    }
     let c = core("confidentiel-historique", None);
     let segment = |id: &str, text: &str| steno_core::db::NewSegment {
         meeting_id: id.into(),
@@ -535,6 +600,9 @@ async fn confidential_and_asides_never_sent_to_the_agent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn appel_teams_propose_sans_demarrer_et_arret_a_la_voix() {
+    if run_in_child("appel_teams_propose_sans_demarrer_et_arret_a_la_voix") {
+        return;
+    }
     // Petit rejeu : appel Teams, quelques phrases, puis « Sténo, arrête l'écoute. ».
     let file = env().join("arret-voix.jsonl");
     let lines = [
@@ -579,6 +647,9 @@ async fn appel_teams_propose_sans_demarrer_et_arret_a_la_voix() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_heard_from_the_loudspeakers_does_not_stop_listening() {
+    if run_in_child("stop_heard_from_the_loudspeakers_does_not_stop_listening") {
+        return;
+    }
     // A remote participant says « Sténo, arrête l'écoute. »; without hardware echo cancellation
     // the microphone picks it up, and its `them` copy is transcribed a little later.
     let file = env().join("echo-stop.jsonl");
@@ -614,6 +685,9 @@ async fn stop_heard_from_the_loudspeakers_does_not_stop_listening() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn appel_slack_et_apps_desactivees() {
+    if run_in_child("appel_slack_et_apps_desactivees") {
+        return;
+    }
     // Rejeu : un appel Slack (nouveau format `call`), puis un appel Zoom.
     let file = env().join("slack.jsonl");
     let lines = [
@@ -676,6 +750,9 @@ fn liste_des_apps_surveillees() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_modele_et_reflexion_par_usage() {
+    if run_in_child("agent_modele_et_reflexion_par_usage") {
+        return;
+    }
     use steno_core::settings::TierChoice;
     let c = core("par-usage", None);
     let mut s = c.settings();
@@ -735,6 +812,9 @@ fn last_codex_call(needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn codex_agent_runs_read_only_with_its_model_and_effort() {
+    if run_in_child("codex_agent_runs_read_only_with_its_model_and_effort") {
+        return;
+    }
     use steno_core::settings::TierChoice;
     let home = env().join("codex-home");
     std::fs::create_dir_all(&home).unwrap();
@@ -778,6 +858,9 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn peripheriques_audio_et_signal() {
+    if run_in_child("peripheriques_audio_et_signal") {
+        return;
+    }
     let c = core("peripheriques", Some(cat_sidecar()));
     let mut rx = c.subscribe();
     // Le simulateur annonce ses périphériques après `ready`.
@@ -810,6 +893,9 @@ async fn peripheriques_audio_et_signal() {
 /// compte rendu ; la régénération produit une nouvelle version.
 #[tokio::test(flavor = "multi_thread")]
 async fn contexte_documents_et_format_du_compte_rendu() {
+    if run_in_child("contexte_documents_et_format_du_compte_rendu") {
+        return;
+    }
     use base64::Engine;
     let c = core("contexte", None);
     let m = steno_core::model::Meeting {
@@ -887,6 +973,9 @@ async fn contexte_documents_et_format_du_compte_rendu() {
 /// la repousse, « Rédiger maintenant » la lance.
 #[tokio::test(flavor = "multi_thread")]
 async fn delai_de_contexte_avant_la_redaction() {
+    if run_in_child("delai_de_contexte_avant_la_redaction") {
+        return;
+    }
     let c = core("delai", None);
     let m = steno_core::model::Meeting {
         id: "delai-1".into(),
@@ -935,6 +1024,9 @@ async fn delai_de_contexte_avant_la_redaction() {
 /// arrivent dans la demande de compte rendu.
 #[tokio::test(flavor = "multi_thread")]
 async fn reunion_prevue_reprise_et_participants() {
+    if run_in_child("reunion_prevue_reprise_et_participants") {
+        return;
+    }
     let file = env().join("prevue.jsonl");
     let lines = [
         r#"{"type":"teams_call","active":true,"title":"Revue Nova"}"#,
@@ -983,6 +1075,9 @@ async fn reunion_prevue_reprise_et_participants() {
 /// proprement.
 #[tokio::test(flavor = "multi_thread")]
 async fn installation_hors_moteur_asynchrone_sans_plantage() {
+    if run_in_child("installation_hors_moteur_asynchrone_sans_plantage") {
+        return;
+    }
     let c = core("installation", None);
     c.inner().update.lock().unwrap().available = true;
     c.inner().update.lock().unwrap().latest = Some("99.0.0".into());
@@ -997,6 +1092,9 @@ async fn installation_hors_moteur_asynchrone_sans_plantage() {
 /// the e2e tests hide a regression in the app.
 #[tokio::test(flavor = "multi_thread")]
 async fn in_person_meeting_through_dispatcher() {
+    if run_in_child("in_person_meeting_through_dispatcher") {
+        return;
+    }
     let c = core("presentiel", None);
     let m = steno_core::api::dispatch(&c, "start_meeting", serde_json::json!({ "inPerson": true })).await.unwrap();
     assert_eq!(m["call_app"], "room", "{m}");

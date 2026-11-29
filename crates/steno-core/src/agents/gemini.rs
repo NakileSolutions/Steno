@@ -90,7 +90,7 @@ impl AgentAdapter for Gemini {
         if !out.success() {
             anyhow::bail!("{}", out.error_message("Gemini CLI"));
         }
-        let (answer, model) = parse_output(&out.stdout);
+        let (answer, model) = parse_output(out.complete_stdout("Gemini CLI")?);
         Ok(RunResult { answer, session_id: None, tools_used: vec![], model: model.or(req.model.clone()), denied_tools: vec![] })
     }
 }
