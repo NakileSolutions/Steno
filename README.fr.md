@@ -47,7 +47,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   retrouvez au même endroit leurs réunions, comptes rendus, actions en attente et décisions.
   Chaque projet a un contexte de base (texte et documents de référence) et un format de compte
   rendu repris pour chacune de ses réunions ; choisissez le projet en démarrant l'écoute ou
-  après, et filtrez réunions et actions par projet.
+  après, et filtrez réunions et actions par projet. Les réunions récurrentes déjà dans
+  l'historique sont suggérées comme projets, à relire avant tout rattachement.
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi

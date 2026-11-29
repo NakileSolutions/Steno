@@ -941,3 +941,30 @@ test.describe('projets', () => {
     await expect(live.getByLabel('Projet de la réunion', { exact: true })).toHaveValue('2');
   });
 });
+
+test.describe('projets suggérés', () => {
+  test('créer un projet à partir des réunions récurrentes, ou ne plus le proposer', async ({ page }) => {
+    await open(page, '/projects');
+    const sugg = page.getByRole('region', { name: 'Projets suggérés' });
+    await expect(sugg.getByText('Point hebdo Flotte', { exact: true })).toBeVisible();
+    await expect(sugg.getByText(/2 réunions/)).toBeVisible();
+    await sugg.getByRole('button', { name: 'Créer', exact: true }).click();
+    const dlg = page.getByRole('dialog');
+    await expect(dlg.getByLabel('Nom du projet')).toHaveValue('Point hebdo Flotte');
+    await dlg.getByRole('checkbox').first().uncheck();
+    await dlg.getByRole('button', { name: 'Créer avec 1 réunion' }).click();
+    await expect(page).toHaveURL(/#\/projects\/3/);
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await expect(detail.getByRole('heading', { name: 'Point hebdo Flotte', exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: /Point hebdo Flotte 30\/10/ })).toBeVisible();
+    // Une seule réunion reste sans projet : plus de suggestion.
+    await expect(sugg).toHaveCount(0);
+  });
+
+  test('ne plus proposer', async ({ page }) => {
+    await open(page, '/projects');
+    const sugg = page.getByRole('region', { name: 'Projets suggérés' });
+    await sugg.getByRole('button', { name: 'Ne plus proposer « Point hebdo Flotte »' }).click();
+    await expect(sugg).toHaveCount(0);
+  });
+});

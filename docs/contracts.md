@@ -512,6 +512,8 @@ type ProjectFile = { id: number; project_id: number; name: string; kind: string;
   truncated: boolean; added_at: string };
 type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
   doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */ };
+type ProjectSuggestion = { key: string; name: string; project_id: number | null;
+  meetings: { id: string; title: string | null; started_at: string }[] /* newest first */ };
 type ProjectReport = { meeting_id: string; title: string | null; started_at: string; version: number;
   generated_at: string; markdown: string };
 type Settings = /* section 4 */;
@@ -612,6 +614,9 @@ type Settings = /* section 4 */;
 | `delete_project_file` | `fileId` | `null` |
 | `list_project_reports` | `id: number` | `ProjectReport[]`: current report of each of the project's meetings (confidential ones excluded), newest meeting first |
 | `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree |
+| `suggest_projects` | — | `ProjectSuggestion[]` `{key, name, project_id, meetings: [{id, title, started_at}]}`: finished meetings without a project whose titles were given (user, calendar, call window; not inferred) and match once dates and numbers are left out (normalized title `key`), 2 meetings at least, largest series first (20 at most). `name`: the most frequent spelling of the title without dates nor call app suffix; `project_id`: a non-archived project with the same name, which the meetings would join. Nothing is attached: the user reviews the meetings first. Dismissed series are left out |
+| `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
+| `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |
 
 ### Événements (`listen`)

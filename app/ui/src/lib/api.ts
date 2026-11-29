@@ -10,7 +10,7 @@ import type {
   LiveState, Meeting, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
-  ProjectDetail, ProjectFile, ProjectReport, ProjectSummary,
+  ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -292,6 +292,11 @@ export const api = {
   listProjectReports: (id: number) => call<ProjectReport[]>('list_project_reports', { id }),
   /** Rattache une réunion à un projet (`null` : la détache). */
   setMeetingProject: (meetingId: string, projectId: number | null) => call<null>('set_meeting_project', { meetingId, projectId }),
+  /** Projets proposés à partir de l'historique (rien n'est rattaché). */
+  suggestProjects: () => call<ProjectSuggestion[]>('suggest_projects'),
+  /** Rattache plusieurs réunions à un projet ; renvoie le nombre de réunions changées. */
+  setMeetingsProject: (meetingIds: string[], projectId: number | null) => call<number>('set_meetings_project', { meetingIds, projectId }),
+  dismissProjectSuggestion: (key: string) => call<null>('dismiss_project_suggestion', { key }),
 
   // Réglages
   getSettings: () => call<Settings>('get_settings').then(normalizeSettings),

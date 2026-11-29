@@ -459,6 +459,15 @@ export type ProjectDetail = Project & {
   /** Caractères de documents envoyés avec chaque compte rendu ; au-delà, les derniers sont laissés de côté. */
   doc_limit: number;
 };
+/** Réunions sans projet au même titre (dates et numéros mis à part) : projet à créer ou à rejoindre. */
+export type ProjectSuggestion = {
+  key: string;
+  name: string;
+  /** Projet existant du même nom : les réunions le rejoindraient. */
+  project_id: number | null;
+  /** De la plus récente à la plus ancienne. */
+  meetings: { id: string; title: string | null; started_at: string }[];
+};
 export type ProjectReport = {
   meeting_id: string;
   title: string | null;

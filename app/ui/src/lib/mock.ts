@@ -7,7 +7,7 @@ import type {
   MeetingFilter, MeetingSummary, Note, Repo, Request, SearchHit, Segment, Settings,
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
-  ProjectDetail, ProjectFile, ProjectReport, ProjectSummary,
+  ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -123,6 +123,25 @@ export function createMockBackend(): Backend {
       last_meeting_at: past.at(-1) ?? null, next_meeting_at: next[0] ?? null,
     };
   };
+  // Historique sans projet : deux points hebdo de la même série, suggérés comme projet.
+  for (const [days, label] of [[13, '06/11'], [20, '30/10']] as const) {
+    const start = new Date(Date.now() - days * 86_400_000);
+    start.setHours(14, 0, 0, 0);
+    meetings.push({
+      meeting: {
+        id: `point-hebdo-flotte-${days}`, title: `Point hebdo Flotte ${label} | Microsoft Teams`, title_source: 'calendar',
+        started_at: iso(start), ended_at: iso(new Date(start.getTime() + 30 * 60_000)), status: 'done', confidential: false,
+        agent_provider: 'claude-code', correlation: 'on_demand', call_app: 'teams', project_id: null,
+      },
+      segments: [], speakers: [{ label: 'Moi', display_name: null }], notes: [], requests: [], reports: [], refs: [], decisions: [], actions: [], drafts: [],
+    });
+  }
+  const dismissedSuggestions = new Set<string>();
+  const titleKey = (title: string) =>
+    title.split('|')[0].normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .split(' ').filter((w) => w && !/\d/.test(w)).join(' ');
+  const seriesName = (title: string) =>
+    title.split('|')[0].split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ').replace(/[\s:,–—-]+$/, '').trim();
   const projectOfMeeting = (meetingId: string) => meetings.find((m) => m.meeting.id === meetingId)?.meeting.project_id ?? null;
   let historyRequests: Request[] = seedHistoryRequests();
   let settings: Settings = loadSettings();
@@ -900,6 +919,37 @@ export function createMockBackend(): Backend {
           const r = m.reports.at(-1)!;
           return { meeting_id: m.meeting.id, title: m.meeting.title, started_at: m.meeting.started_at, version: r.version, generated_at: r.generated_at, markdown: r.markdown };
         });
+    },
+    suggest_projects: () => {
+      const groups = new Map<string, MeetingStore[]>();
+      for (const m of meetings.slice().sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at))) {
+        const { title, title_source, status, project_id } = m.meeting;
+        if (project_id || !title || status === 'planned' || status === 'live' || !['user', 'calendar', 'call_window'].includes(title_source ?? '')) continue;
+        const key = titleKey(title);
+        if (!key || dismissedSuggestions.has(key)) continue;
+        groups.set(key, [...(groups.get(key) ?? []), m]);
+      }
+      return [...groups.entries()].filter(([, ms]) => ms.length >= 2).map(([key, ms]): ProjectSuggestion => ({
+        key, name: seriesName(ms[0].meeting.title!) || key,
+        project_id: projects.find((p) => !p.archived && titleKey(p.name) === key)?.id ?? null,
+        meetings: ms.map((m) => ({ id: m.meeting.id, title: m.meeting.title, started_at: m.meeting.started_at })),
+      }));
+    },
+    set_meetings_project: (a) => {
+      let n = 0;
+      for (const id of (a.meetingIds as string[]) ?? []) {
+        const m = find(id);
+        const pid = a.projectId == null ? null : findProject(a.projectId).id;
+        if (m.meeting.project_id !== pid) {
+          handlers.set_meeting_project({ meetingId: id, projectId: pid });
+          n++;
+        }
+      }
+      return n;
+    },
+    dismiss_project_suggestion: (a) => {
+      dismissedSuggestions.add(titleKey(String(a.key)));
+      return null;
     },
     set_meeting_project: (a) => {
       const m = find(String(a.meetingId));
