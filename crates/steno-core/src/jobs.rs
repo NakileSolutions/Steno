@@ -19,24 +19,27 @@ const AI_KINDS: &[&str] = &["request", "report", "correlate"];
 const DIARIZE_KINDS: &[&str] = &["diarize"];
 const MAX_PARALLEL_DIARIZE: usize = 1;
 const OTHER_KINDS: &[&str] = &["control", "export"];
+/// Control and export jobs are short and never wait behind AI or diarization jobs, but a burst
+/// of them must not spawn an unbounded number of tasks.
+const MAX_PARALLEL_OTHER: usize = 4;
+/// Error recorded on a job (and on the request it answers) whose task panicked.
+const PANIC_ERROR: &str = "tâche interrompue par une erreur interne";
 
 /// Lance la boucle de traitement en tâche de fond.
 pub fn spawn_runner(inner: Arc<Inner>) {
-    tokio::spawn(async move {
+    let tasks = inner.tasks.clone();
+    tasks.spawn(async move {
         let running_ai = Arc::new(AtomicUsize::new(0));
         let running_diarize = Arc::new(AtomicUsize::new(0));
-        loop {
+        let running_other = Arc::new(AtomicUsize::new(0));
+        // Checked before every pass: `select!` may pick a wake-up over a shutdown that is also
+        // ready, and no job may start once the shutdown is signalled.
+        while !inner.shutdown.is_cancelled() {
             let max = inner.settings().agent.max_parallel.max(1) as usize;
             // Tâches IA dans la limite de parallélisme.
             spawn_bounded(&inner, AI_KINDS, &running_ai, max);
             spawn_bounded(&inner, DIARIZE_KINDS, &running_diarize, MAX_PARALLEL_DIARIZE);
-            while let Ok(Some(job)) = inner.db.claim_job(OTHER_KINDS) {
-                let i = inner.clone();
-                tokio::spawn(async move {
-                    execute(&i, job).await;
-                    i.jobs_notify.notify_one();
-                });
-            }
+            spawn_bounded(&inner, OTHER_KINDS, &running_other, MAX_PARALLEL_OTHER);
             tokio::select! {
                 _ = inner.jobs_notify.notified() => {}
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -46,17 +49,47 @@ pub fn spawn_runner(inner: Arc<Inner>) {
     });
 }
 
-/// Claims pending jobs of `kinds` while fewer than `max` of them are running, and runs each
-/// one in its own task; `running` counts them until they finish.
+/// One running job of a kind family, counted in its `running` counter until the guard is
+/// dropped: when the job ends, panics, or its task is cancelled.
+#[must_use = "dropping a JobSlot frees its concurrency slot at once"]
+struct JobSlot(Arc<AtomicUsize>);
+
+impl JobSlot {
+    /// Takes a slot when fewer than `max` are taken.
+    fn try_acquire(running: &Arc<AtomicUsize>, max: usize) -> Option<JobSlot> {
+        let mut taken = running.load(Ordering::Relaxed);
+        loop {
+            if taken >= max {
+                return None;
+            }
+            // Acquire on success pairs with the Release in `drop`: a job started in a freed
+            // slot happens after everything the job that held it did. The initial load and a
+            // failed exchange only read the count for the next attempt, so they need no ordering.
+            match running.compare_exchange_weak(taken, taken + 1, Ordering::Acquire, Ordering::Relaxed) {
+                Ok(_) => return Some(JobSlot(running.clone())),
+                Err(current) => taken = current,
+            }
+        }
+    }
+}
+
+impl Drop for JobSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// Claims pending jobs of `kinds` while one of the `max` slots of `running` is free, and runs
+/// each one in its own tracked task, which holds the slot until the job is over.
 fn spawn_bounded(inner: &Arc<Inner>, kinds: &[&str], running: &Arc<AtomicUsize>, max: usize) {
-    while running.load(Ordering::SeqCst) < max {
+    while let Some(slot) = JobSlot::try_acquire(running, max) {
         match inner.db.claim_job(kinds) {
             Ok(Some(job)) => {
-                running.fetch_add(1, Ordering::SeqCst);
-                let (i, r) = (inner.clone(), running.clone());
-                tokio::spawn(async move {
-                    execute(&i, job).await;
-                    r.fetch_sub(1, Ordering::SeqCst);
+                let i = inner.clone();
+                inner.tasks.spawn(async move {
+                    execute_supervised(&i, job).await;
+                    // Freed before waking the runner, so its next pass sees the slot free.
+                    drop(slot);
                     i.jobs_notify.notify_one();
                 });
             }
@@ -71,20 +104,105 @@ fn spawn_bounded(inner: &Arc<Inner>, kinds: &[&str], running: &Arc<AtomicUsize>,
 
 /// Exécute toutes les tâches en attente puis rend la main (CLI sans app).
 pub async fn drain(inner: Arc<Inner>) -> Result<usize> {
+    drain_while(inner, |_| true).await
+}
+
+/// Runs pending jobs one after the other while `keep_going` holds. Once the shutdown is
+/// signalled, the job in progress ends but no other one starts.
+pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -> bool) -> Result<usize> {
     let mut n = 0;
-    loop {
+    while !inner.shutdown.is_cancelled() && keep_going(&inner) {
         let mut kinds = AI_KINDS.to_vec();
         kinds.extend_from_slice(DIARIZE_KINDS);
         kinds.extend_from_slice(OTHER_KINDS);
         let Some(job) = inner.db.claim_job(&kinds)? else { break };
-        execute(&inner, job).await;
+        execute_supervised(&inner, job).await;
         n += 1;
     }
     Ok(n)
 }
 
+/// Runs `job` in its own tracked task, where a panic is caught: the job, and the request or
+/// meeting it was working on, then move on as on an ordinary failure instead of staying
+/// `running` until the next start.
+async fn execute_supervised(inner: &Arc<Inner>, job: Job) {
+    let (id, kind, meeting_id) = (job.id, job.kind.clone(), job.meeting_id.clone());
+    let request_id = job.payload.get("request_id").and_then(|v| v.as_str()).map(str::to_owned);
+    let i = inner.clone();
+    let Err(err) = inner.tasks.spawn(async move { execute(&i, job).await }).await else { return };
+    // Cancelled rather than panicked: the runtime is shutting down, and `recover_jobs` picks
+    // the job up again on the next start.
+    if !err.is_panic() {
+        return;
+    }
+    tracing::error!(job = id, kind = %kind, panic = ?panic_message(err.into_panic()), "job panicked");
+    if let Err(e) = fail_panicked_job(inner, id, &kind, meeting_id.as_deref(), request_id.as_deref()) {
+        tracing::error!(job = id, "cannot record the job failure: {e:#}");
+    }
+}
+
+fn fail_panicked_job(inner: &Inner, id: i64, kind: &str, meeting_id: Option<&str>, request_id: Option<&str>) -> Result<()> {
+    inner.db.finish_job(id, "error", Some(PANIC_ERROR))?;
+    if let Some(rid) = request_id {
+        inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(rid);
+        if inner.db.get_request(rid)?.is_some_and(|r| matches!(r.status.as_str(), "queued" | "running")) {
+            inner.db.finish_request(rid, "error", None, None, &[], Some(PANIC_ERROR))?;
+            emit_request(inner, rid);
+            // Same notification as a request whose agent fails (`run_request`).
+            if kind == "request" {
+                inner.emit(CoreEvent::Notify {
+                    title: inner.tr("⚠️ Demande en échec", "⚠️ Request failed"),
+                    body: crate::text::truncate(&crate::i18n_messages::localize(inner.lang(), PANIC_ERROR), 200),
+                    route: None,
+                });
+            }
+        }
+    }
+    let Some(mid) = meeting_id else { return Ok(()) };
+    match kind {
+        // As when the agent fails: a meeting waiting for its summary ends in error, or done when
+        // it was switched to confidential in the meantime.
+        "report" => {
+            if let Some(m) = inner.db.get_meeting(mid)?.filter(|m| matches!(m.status.as_str(), "ended" | "processing")) {
+                inner.db.set_meeting_status(mid, if m.confidential { "done" } else { "error" })?;
+                inner.emit(CoreEvent::MeetingsChanged);
+            }
+        }
+        // As when diarization fails: the summary still follows.
+        "diarize" if inner.db.meeting_exists(mid)? => queue_report(inner, mid)?,
+        _ => {}
+    }
+    notify_failure(inner, kind, Some(mid), PANIC_ERROR);
+    Ok(())
+}
+
+/// Tells the user that a summary or a correlation failed; other jobs fail silently.
+fn notify_failure(inner: &Inner, kind: &str, meeting_id: Option<&str>, msg: &str) {
+    let title = match kind {
+        "report" => inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed"),
+        "correlate" => inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed"),
+        _ => return,
+    };
+    inner.emit(CoreEvent::Notify {
+        title,
+        body: crate::text::truncate(&crate::i18n_messages::localize(inner.lang(), msg), 200),
+        route: meeting_id.map(|m| format!("/meetings/{m}")),
+    });
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    match payload.downcast::<String>() {
+        Ok(s) => *s,
+        Err(payload) => payload.downcast_ref::<&str>().map_or_else(|| "non-string panic payload".to_string(), |s| s.to_string()),
+    }
+}
+
 pub(crate) async fn execute(inner: &Inner, job: Job) {
     let id = job.id;
+    #[cfg(test)]
+    if job.payload.get("test_panic").is_some() {
+        panic!("test-injected panic in job {id}");
+    }
     let kind = job.kind.clone();
     tracing::info!("tâche {id} ({kind}) démarrée");
     let res = match kind.as_str() {
@@ -109,16 +227,8 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
             let status = if msg.contains("annulée") { "cancelled" } else { "error" };
             let _ = inner.db.finish_job(id, status, Some(&msg));
             // Cancelled (meeting switched to confidential): not a failure to report.
-            if (kind == "correlate" || kind == "report") && status != "cancelled" {
-                inner.emit(CoreEvent::Notify {
-                    title: if kind == "report" {
-                        inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed")
-                    } else {
-                        inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed")
-                    },
-                    body: crate::text::truncate(&crate::i18n_messages::localize(inner.lang(), &msg), 200),
-                    route: job.meeting_id.as_ref().map(|m| format!("/meetings/{m}")),
-                });
+            if status != "cancelled" {
+                notify_failure(inner, &kind, job.meeting_id.as_deref(), &msg);
             }
         }
     }
@@ -384,15 +494,21 @@ async fn run_diarize(inner: &Inner, job: &Job) -> Result<()> {
         tracing::warn!("diarisation impossible ({e:#}) : on garde « Eux »");
     }
     // Le compte rendu suit toujours, diarisation réussie ou non.
-    if !inner.db.has_job("report", &mid, &["pending", "running"])? {
-        // Délai laissé pour ajouter contexte et documents (« Rédiger maintenant » le court-circuite).
-        let start = match inner.db.get_meeting(&mid)? {
-            Some(m) => crate::report::scheduled_start(inner, &m)?,
-            None => None,
-        };
-        inner.db.enqueue_job_at("report", Some(&mid), &serde_json::json!({}), start.as_deref())?;
-        inner.jobs_notify.notify_one();
+    queue_report(inner, &mid)
+}
+
+/// Queues the meeting's summary unless one is already pending or running. It starts after the
+/// delay left to add context and documents, which "Write now" skips.
+fn queue_report(inner: &Inner, mid: &str) -> Result<()> {
+    if inner.db.has_job("report", mid, &["pending", "running"])? {
+        return Ok(());
     }
+    let start = match inner.db.get_meeting(mid)? {
+        Some(m) => crate::report::scheduled_start(inner, &m)?,
+        None => None,
+    };
+    inner.db.enqueue_job_at("report", Some(mid), &serde_json::json!({}), start.as_deref())?;
+    inner.jobs_notify.notify_one();
     Ok(())
 }
 
@@ -433,6 +549,185 @@ mod tests {
         assert_eq!(status(&core, second), "pending");
         // Control and export jobs never wait behind a diarization.
         assert!(!OTHER_KINDS.contains(&"diarize"));
+    }
+
+    /// Waits for a job task to end (each one wakes the runner when it is over).
+    async fn job_ended(core: &Core) {
+        tokio::time::timeout(Duration::from_secs(10), core.inner.jobs_notify.notified()).await.expect("the job task never ended");
+    }
+
+    /// A panicking diarization fails instead of staying `running`, and frees its only slot: the
+    /// next meeting is still diarized.
+    #[tokio::test]
+    async fn panicking_job_fails_and_frees_its_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
+        let first = core.db().enqueue_job("diarize", Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
+        let second = core.db().enqueue_job("diarize", Some("m2"), &serde_json::json!({})).unwrap();
+        let running = Arc::new(AtomicUsize::new(0));
+        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        assert_eq!(status(&core, second), "pending");
+        job_ended(&core).await;
+        let failed = core.db().get_job(first).unwrap().unwrap();
+        assert_eq!((failed.status.as_str(), failed.error.as_deref()), ("error", Some(PANIC_ERROR)));
+        assert_eq!(running.load(Ordering::Acquire), 0, "the slot was freed");
+        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        assert_eq!(status(&core, second), "running");
+        job_ended(&core).await;
+        assert_eq!(status(&core, second), "done");
+    }
+
+    /// A panicking request job also ends the request it answers, so the UI stops waiting, and
+    /// tells the user as a failed request does.
+    #[tokio::test]
+    async fn panicking_request_job_fails_its_request() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut r = req("r1", "text", "Où en est Nova ?");
+        (r.status, r.meeting_id) = ("queued".into(), None);
+        core.db().insert_request(&r).unwrap();
+        let job = core.db().enqueue_job("request", None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
+        core.inner.cancels.lock().unwrap().insert("r1".into(), CancellationToken::new());
+        let mut events = core.subscribe();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
+        assert_eq!(status(&core, job), "error");
+        let r = core.db().get_request("r1").unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.error.as_deref()), ("error", Some(PANIC_ERROR)));
+        assert!(core.inner.cancels.lock().unwrap().is_empty());
+        let mut notified = vec![];
+        while let Ok(ev) = events.try_recv() {
+            if let CoreEvent::Notify { title, .. } = ev {
+                notified.push(title);
+            }
+        }
+        assert_eq!(notified, [core.inner.tr("⚠️ Demande en échec", "⚠️ Request failed")]);
+    }
+
+    fn insert_meeting(core: &Core, id: &str, status: &str, confidential: bool) {
+        core.db()
+            .insert_meeting(&crate::model::Meeting {
+                id: id.into(),
+                title: Some("Point Nova".into()),
+                title_source: Some("user".into()),
+                started_at: crate::now_iso(),
+                ended_at: None,
+                status: status.into(),
+                confidential,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+            })
+            .unwrap();
+    }
+
+    fn meeting_status(core: &Core, id: &str) -> String {
+        core.db().get_meeting(id).unwrap().unwrap().status
+    }
+
+    /// A panicking summary job does not leave its meeting waiting forever: it ends in error
+    /// (done when confidential), the meeting list refreshes and the user is told.
+    #[tokio::test]
+    async fn panicking_report_job_ends_its_meeting() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "processing", false);
+        insert_meeting(&core, "m2", "ended", true);
+        insert_meeting(&core, "m3", "done", false);
+        for m in ["m1", "m2", "m3"] {
+            core.db().enqueue_job("report", Some(m), &serde_json::json!({ "test_panic": true })).unwrap();
+        }
+        let mut events = core.subscribe();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 3);
+        assert_eq!(meeting_status(&core, "m1"), "error");
+        assert_eq!(meeting_status(&core, "m2"), "done");
+        assert_eq!(meeting_status(&core, "m3"), "done", "a finished meeting keeps its summary");
+        let (mut refreshed, mut notified) = (0, 0);
+        while let Ok(ev) = events.try_recv() {
+            match ev {
+                CoreEvent::MeetingsChanged => refreshed += 1,
+                CoreEvent::Notify { route, .. } => {
+                    notified += 1;
+                    assert!(route.is_some_and(|r| r.starts_with("/meetings/m")));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((refreshed, notified), (2, 3));
+    }
+
+    /// A panicking diarization still queues the summary, as a failed diarization does.
+    #[tokio::test]
+    async fn panicking_diarize_job_still_queues_the_report() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "ended", false);
+        let job = core.db().enqueue_job("diarize", Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
+        let running = Arc::new(AtomicUsize::new(0));
+        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        job_ended(&core).await;
+        assert_eq!(status(&core, job), "error");
+        assert!(core.db().has_job("report", "m1", &["pending"]).unwrap());
+        assert_eq!(meeting_status(&core, "m1"), "ended");
+    }
+
+    /// Once the shutdown is signalled, draining starts no new job.
+    #[tokio::test]
+    async fn drain_starts_no_job_after_shutdown() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let job = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        core.shutdown();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 0);
+        assert_eq!(status(&core, job), "pending");
+    }
+
+    /// Waits for every tracked task to end, without signalling the shutdown.
+    async fn tracked_tasks_ended(core: &Core) {
+        core.inner.tasks.close();
+        tokio::time::timeout(Duration::from_secs(10), core.inner.tasks.wait()).await.expect("tracked tasks never ended");
+    }
+
+    /// The runner claims nothing once the shutdown is signalled, even when woken up.
+    #[tokio::test]
+    async fn runner_starts_no_job_after_shutdown() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let job = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        core.shutdown();
+        core.inner.jobs_notify.notify_one();
+        spawn_runner(core.inner.clone());
+        tracked_tasks_ended(&core).await;
+        assert_eq!(status(&core, job), "pending");
+    }
+
+    /// `steno ask` without the app runs the queue only until its request is answered: a job
+    /// queued behind it is left for the app.
+    #[tokio::test]
+    async fn cli_jobs_stop_once_the_request_is_answered() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut r = req("r1", "text", "Où en est Nova ?");
+        (r.status, r.meeting_id) = ("queued".into(), None);
+        core.db().insert_request(&r).unwrap();
+        let answering = core.db().enqueue_job("request", None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
+        let behind = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        core.spawn_jobs_until_answered("r1");
+        tracked_tasks_ended(&core).await;
+        assert_eq!(status(&core, answering), "error");
+        assert_eq!(core.db().get_request("r1").unwrap().unwrap().status, "error");
+        assert_eq!(status(&core, behind), "pending");
+    }
+
+    /// The slot is freed on every exit path of the task holding it, cancellation included.
+    #[tokio::test]
+    async fn job_slot_is_freed_when_its_task_is_cancelled() {
+        let running = Arc::new(AtomicUsize::new(0));
+        let held = JobSlot::try_acquire(&running, 2).unwrap();
+        let task = tokio::spawn(async move {
+            let _slot = held;
+            std::future::pending::<()>().await;
+        });
+        let _other = JobSlot::try_acquire(&running, 2).unwrap();
+        assert!(JobSlot::try_acquire(&running, 2).is_none(), "both slots are taken");
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(running.load(Ordering::Acquire), 1);
+        assert!(JobSlot::try_acquire(&running, 2).is_some());
     }
 
     fn req(id: &str, origin: &str, query: &str) -> crate::model::Request {

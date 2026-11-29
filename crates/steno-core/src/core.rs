@@ -12,8 +12,10 @@ use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, Notify};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 /// Options de construction du cœur.
 #[derive(Clone, Default)]
@@ -55,6 +57,8 @@ pub struct Inner {
     pub audio_devices: Mutex<crate::sidecar::AudioDevices>,
     pub sidecar_spec: Option<SidecarSpec>,
     pub shutdown: CancellationToken,
+    /// Owner of the background loops and of the job tasks, awaited by `Core::shutdown_and_wait`.
+    pub(crate) tasks: TaskTracker,
 }
 
 impl Sources {
@@ -404,6 +408,7 @@ impl Core {
                 audio_devices: Mutex::new(Default::default()),
                 sidecar_spec: opts.sidecar,
                 shutdown: CancellationToken::new(),
+                tasks: TaskTracker::new(),
             }),
         })
     }
@@ -424,6 +429,10 @@ impl Core {
     /// Démarre les tâches de fond : file de tâches, battement de cœur, maintenance,
     /// session en direct (sidecar).
     pub fn start_background(&self) {
+        // Quit before the app finished starting: nothing would stop a live session started now.
+        if self.inner.shutdown.is_cancelled() {
+            return;
+        }
         let _ = self.inner.db.recover_jobs();
         // Read before our own heartbeat overwrites it: another running process (the app while
         // `steno serve` starts) owns the meeting still marked live.
@@ -435,9 +444,22 @@ impl Core {
         *self.inner.live.lock().unwrap() = Some(handle);
     }
 
+    /// Signals every background task to stop and closes the task tracker, so that a wait ends
+    /// once the tracked work is over; returns at once (callable from a thread without an async
+    /// runtime, such as Tauri's exit handler).
     pub fn shutdown(&self) {
         self.inner.send_live(LiveCmd::Shutdown);
         self.inner.shutdown.cancel();
+        self.inner.tasks.close();
+    }
+
+    /// Signals the shutdown, then waits up to `timeout` for the background loops and the job
+    /// tasks to finish (the live session ends the meeting and stops the sidecar). Returns
+    /// `false` when some work was still running at the deadline: an interrupted job is picked
+    /// up again on the next start.
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> bool {
+        self.shutdown();
+        tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok()
     }
 
     // ------------------------------------------------------------------ mises à jour
@@ -466,11 +488,15 @@ impl Core {
         let rt = tokio::runtime::Handle::try_current()
             .map_err(|_| anyhow::anyhow!("installation impossible hors du moteur asynchrone de l'app"))?;
         let inner = self.inner.clone();
-        rt.spawn(async move {
-            if let Err(e) = crate::updates::install(inner, prebuilt).await {
-                tracing::warn!("mise à jour : {e:#}");
-            }
-        });
+        let tasks = inner.tasks.clone();
+        tasks.spawn_on(
+            async move {
+                if let Err(e) = crate::updates::install(inner, prebuilt).await {
+                    tracing::warn!("mise à jour : {e:#}");
+                }
+            },
+            &rt,
+        );
         Ok(())
     }
 
@@ -1035,6 +1061,25 @@ impl Core {
         crate::jobs::drain(self.inner.clone()).await
     }
 
+    /// Runs pending jobs in a tracked background task until `request_id` is answered (CLI while
+    /// the app is not running): older jobs first, as the queue orders them, and none after the
+    /// answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
+    pub fn spawn_jobs_until_answered(&self, request_id: &str) {
+        let (inner, rid) = (self.inner.clone(), request_id.to_string());
+        self.inner.tasks.spawn(async move {
+            let unanswered = |i: &Inner| match i.db.get_request(&rid) {
+                Ok(r) => r.is_some_and(|r| matches!(r.status.as_str(), "queued" | "running")),
+                Err(e) => {
+                    tracing::warn!("pending jobs stopped, request {rid} unreadable: {e:#}");
+                    false
+                }
+            };
+            if let Err(e) = crate::jobs::drain_while(inner, unanswered).await {
+                tracing::warn!("pending jobs: {e:#}");
+            }
+        });
+    }
+
     /// Ajoute une réunion terminée à partir d'un fichier d'exemple (démo, tests).
     pub fn now() -> String {
         now_iso()
@@ -1215,9 +1260,107 @@ pub(crate) fn cancel_request(inner: &Inner, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Longest UI error message written to the log, in characters.
+const UI_ERROR_MAX_CHARS: usize = 4000;
+
+/// Logs an error reported by the UI (app and HTTP backend). The text comes from the WebView:
+/// it is cut at a character boundary and recorded as a debug-escaped field, so a newline or an
+/// ANSI sequence in it can neither forge a log line nor rewrite the terminal.
+pub fn log_ui_error(message: &str) {
+    tracing::error!(target: "ui", text = ?ui_error_text(message), "ui error");
+}
+
+fn ui_error_text(message: &str) -> &str {
+    match message.char_indices().nth(UI_ERROR_MAX_CHARS) {
+        Some((end, _)) => &message[..end],
+        None => message,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_error_text_is_cut_at_a_char_boundary() {
+        assert_eq!(ui_error_text("short"), "short");
+        let exact = "é".repeat(UI_ERROR_MAX_CHARS);
+        assert_eq!(ui_error_text(&exact), exact);
+        // Two-byte and four-byte characters: a byte-index cut would land inside one and panic.
+        let long = format!("{}🎙️ tail", "é".repeat(UI_ERROR_MAX_CHARS - 1));
+        let cut = ui_error_text(&long);
+        assert_eq!(cut.chars().count(), UI_ERROR_MAX_CHARS);
+        assert!(cut.ends_with('🎙'));
+    }
+
+    /// Records the fields of every event as the subscriber receives them.
+    struct FieldRecorder(Arc<Mutex<Vec<(String, String)>>>);
+
+    impl tracing::field::Visit for FieldRecorder {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.lock().unwrap().push((field.name().to_string(), format!("{value:?}")));
+        }
+    }
+
+    struct Recorder(Arc<Mutex<Vec<(String, String)>>>);
+
+    impl tracing::Subscriber for Recorder {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut FieldRecorder(self.0.clone()));
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn ui_error_control_characters_are_escaped_in_the_log() {
+        let fields = Arc::new(Mutex::new(vec![]));
+        tracing::subscriber::with_default(Recorder(fields.clone()), || {
+            log_ui_error("boom\n2026-11-29T10:00:00Z  INFO forged line\r\x1b[2J");
+        });
+        let fields = fields.lock().unwrap();
+        let text = &fields.iter().find(|(name, _)| name == "text").expect("text field").1;
+        assert_eq!(text, r#""boom\n2026-11-29T10:00:00Z  INFO forged line\r\u{1b}[2J""#);
+        assert!(!text.contains(['\n', '\r', '\x1b']));
+    }
+
+    /// Quitting waits for the background loops to stop and for work still in flight when the
+    /// shutdown is signalled, up to the deadline.
+    #[tokio::test]
+    async fn shutdown_and_wait_drains_in_flight_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
+        core.start_background();
+        let (saw_shutdown, shutdown_seen) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let inner = core.inner();
+        core.inner.tasks.spawn(async move {
+            inner.shutdown.cancelled().await;
+            saw_shutdown.send(()).unwrap();
+            released.await.unwrap();
+            inner.db.set_runtime("drain_test", "written").unwrap();
+        });
+        let c = core.clone();
+        let waiting = tokio::spawn(async move { c.shutdown_and_wait(Duration::from_secs(10)).await });
+        shutdown_seen.await.unwrap();
+        assert!(!waiting.is_finished(), "the in-flight task is still running");
+        release.send(()).unwrap();
+        assert!(waiting.await.unwrap(), "everything ended before the deadline");
+        assert_eq!(core.db().get_runtime("drain_test").unwrap().map(|(v, _)| v).as_deref(), Some("written"));
+        assert!(core.inner.tasks.is_empty());
+
+        let stuck = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        stuck.inner.tasks.spawn(std::future::pending::<()>());
+        assert!(!stuck.shutdown_and_wait(Duration::from_millis(50)).await, "work still running at the deadline");
+    }
 
     /// `steno serve` started while the app records: the meeting still marked live is not
     /// closed under the app's feet; after a crash (no other process), it is.

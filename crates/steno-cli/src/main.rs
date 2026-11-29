@@ -1,6 +1,21 @@
 //! CLI `steno` : ask · doctor · init · export · mcp · skill, plus outils de développement
 //! (replay, simulate, daemon) et le crochet `policy-hook` appelé par les agents.
 
+/// `print!` returning the write error instead of panicking, so that a closed stdout ends the
+/// command quietly (see `exit_code`). Defined before the modules, which use it too.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        write!(std::io::stdout(), $($arg)*)
+    };
+}
+
+/// `println!` returning the write error instead of panicking (see `out!`).
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        writeln!(std::io::stdout(), $($arg)*)
+    };
+}
+
 mod init;
 mod mcp;
 mod replay;
@@ -8,13 +23,25 @@ mod serve;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use std::io::Write as _;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Duration;
 use steno_core::core::CoreOptions;
 use steno_core::events::CoreEvent;
 use steno_core::live::SidecarSpec;
 use steno_core::model::MeetingFilter;
 use steno_core::{Core, Db};
+
+/// Longest wait for the background work (live session, jobs) when a long-running command stops.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+/// Stops the core and waits for its background work, up to `SHUTDOWN_GRACE`.
+async fn stop_core(core: &Core) {
+    if !core.shutdown_and_wait(SHUTDOWN_GRACE).await {
+        tracing::warn!("background work still running after {SHUTDOWN_GRACE:?}: interrupted jobs resume on the next start");
+    }
+}
 
 #[derive(Parser)]
 #[command(name = "steno", version, about = "Sténo — assistant de réunion local", long_about = None)]
@@ -152,9 +179,9 @@ fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar, agent_override: None })
 }
 
-fn print_request(r: &steno_core::model::Request) {
+fn print_request(r: &steno_core::model::Request) -> std::io::Result<()> {
     match r.status.as_str() {
-        "done" | "refused" => println!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default()),
+        "done" | "refused" => outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?,
         "error" => eprintln!("❌ {}", r.error.clone().unwrap_or_default()),
         "cancelled" => eprintln!("Demande annulée."),
         s => eprintln!("Demande en cours ({s})…"),
@@ -162,6 +189,7 @@ fn print_request(r: &steno_core::model::Request) {
     if !r.tools_used.is_empty() {
         eprintln!("\nOutils utilisés : {}", r.tools_used.join(", "));
     }
+    Ok(())
 }
 
 async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<steno_core::model::Request> {
@@ -178,24 +206,52 @@ async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<steno_core:
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    // Policy hook: handled before any argument parsing, and always fail-closed (code 2 on
-    // any error, never 1).
+fn main() -> ExitCode {
+    // Policy hook: handled before any argument parsing and without starting the async
+    // runtime, and always fail-closed (code 2 on any error, never 1).
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if args.get(1).map(|a| a == "policy-hook").unwrap_or(false) {
         let policy = args.get(2).map(PathBuf::from).unwrap_or_default();
-        std::process::exit(steno_core::policy::hook_entry(&policy));
+        return u8::try_from(steno_core::policy::hook_entry(&policy)).map_or(ExitCode::from(2), ExitCode::from);
     }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("Error: cannot start the async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    exit_code(runtime.block_on(run()))
+}
+
+/// Exit status of a finished command. A closed stdout (`steno meetings | head -n 1`) is not a
+/// failure: the reader stopped once it had what it wanted.
+fn exit_code(res: Result<ExitCode>) -> ExitCode {
+    match res {
+        Ok(code) => code,
+        Err(err) if is_broken_pipe(&err) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Error: {err:?}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| cause.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe))
+}
+
+async fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     if let Cmd::Replay { file, speed, exit } = &cli.cmd {
-        return replay::run(file, *speed, *exit);
+        return replay::run(file, *speed, *exit).map(|()| ExitCode::SUCCESS);
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)
         .init();
 
+    let mut code = ExitCode::SUCCESS;
     match cli.cmd {
         Cmd::Ask { question, croisee, meeting, no_ai, timeout } => {
             let core = open_core(None)?;
@@ -216,48 +272,49 @@ async fn main() -> Result<()> {
                     eprintln!();
                 }
                 if no_ai {
-                    return Ok(());
+                    return Ok(ExitCode::SUCCESS);
                 }
             }
             let r = if croisee { core.ask(&question, meeting.as_deref(), "cli")? } else { core.ask_history(&question, "cli")? };
             let r = if r.status == "queued" {
                 if core.db().app_is_running()? {
                     eprintln!("L'app Sténo traite la demande…");
+                    wait_request(&core, &r.id, timeout).await?
                 } else {
-                    let c = core.clone();
-                    tokio::spawn(async move {
-                        let _ = c.run_pending_jobs().await;
-                    });
+                    core.spawn_jobs_until_answered(&r.id);
+                    let answered = wait_request(&core, &r.id, timeout).await?;
+                    // Before the runtime is dropped: the job that answered ends its writes.
+                    stop_core(&core).await;
+                    answered
                 }
-                wait_request(&core, &r.id, timeout).await?
             } else {
                 r
             };
-            print_request(&r);
+            print_request(&r)?;
         }
         Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
             let st = core.check_update().await?;
-            println!("Version installée : {}", st.current);
+            outln!("Version installée : {}", st.current)?;
             match (&st.latest, st.available) {
-                (None, _) => println!("Aucune version publiée pour l'instant."),
-                (Some(v), false) => println!("À jour (dernière version publiée : {v})."),
+                (None, _) => outln!("Aucune version publiée pour l'instant.")?,
+                (Some(v), false) => outln!("À jour (dernière version publiée : {v}).")?,
                 (Some(v), true) => {
-                    println!("Nouvelle version disponible : {v}{}", st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default());
+                    outln!("Nouvelle version disponible : {v}{}", st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default())?;
                     if install {
-                        println!(
+                        outln!(
                             "Installation (quelques minutes, journal : {})…",
                             steno_core::paths::logs_dir().join("update.log").display()
-                        );
+                        )?;
                         steno_core::updates::install(core.inner(), prebuilt).await?;
-                        println!("Installé : relancez Sténo.");
+                        outln!("Installé : relancez Sténo.")?;
                     } else if let Some(why) = &st.message {
-                        println!("Installation automatique impossible : {why}");
+                        outln!("Installation automatique impossible : {why}")?;
                         if st.prebuilt_fallback {
-                            println!("Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt");
+                            outln!("Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt")?;
                         }
                     } else {
-                        println!("Pour l'installer : steno update --install");
+                        outln!("Pour l'installer : steno update --install")?;
                     }
                 }
             }
@@ -278,15 +335,15 @@ async fn main() -> Result<()> {
                         "❌"
                     }
                 };
-                println!("{icon} {} : {}", i.name, i.message);
+                outln!("{icon} {} : {}", i.name, i.message)?;
                 if let Some(f) = &i.fix {
                     if i.status != "ok" {
-                        println!("     → {f}");
+                        outln!("     → {f}")?;
                     }
                 }
             }
             if worst == 2 {
-                std::process::exit(1);
+                code = ExitCode::FAILURE;
             }
         }
         Cmd::Init => {
@@ -316,7 +373,7 @@ async fn main() -> Result<()> {
                         eprintln!("{}", p.display());
                     }
                 }
-                None if ids.len() == 1 => print!("{}", core.export_meeting_as(&ids[0], &format)?),
+                None if ids.len() == 1 => out!("{}", core.export_meeting_as(&ids[0], &format)?)?,
                 None => bail!("--all demande --out <dossier>"),
             }
         }
@@ -339,26 +396,26 @@ async fn main() -> Result<()> {
                     "outdated" => "ancienne version",
                     _ => "absent",
                 };
-                println!("skill   {:<12} {} ({})", state, t.path, t.agents);
+                outln!("skill   {:<12} {} ({})", state, t.path, t.agents)?;
             }
             for m in &st.mcp {
-                println!("mcp     {:<12} {}", if m.registered { "déclaré" } else { "absent" }, m.agent);
+                outln!("mcp     {:<12} {}", if m.registered { "déclaré" } else { "absent" }, m.agent)?;
             }
             if st.targets.is_empty() && st.mcp.is_empty() {
-                println!("aucun agent compatible trouvé (Claude Code, Codex…)");
+                outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
             }
         }
         Cmd::Meetings { query, limit } => {
             let core = open_core(None)?;
             for m in core.db().list_meetings(&MeetingFilter { query, limit: Some(limit), ..Default::default() })? {
-                println!(
+                outln!(
                     "{}  {:<10} {}{}  {}",
                     m.meeting.started_at.get(..16).unwrap_or("").replace('T', " "),
                     m.meeting.status,
                     if m.meeting.confidential { "🔒 " } else { "" },
                     m.meeting.title.clone().unwrap_or_default(),
                     m.meeting.id
-                );
+                )?;
             }
         }
         Cmd::Settings { action } => {
@@ -368,20 +425,20 @@ async fn main() -> Result<()> {
                     let t = core.export_settings()?;
                     match file {
                         Some(f) => std::fs::write(f, t)?,
-                        None => print!("{t}"),
+                        None => out!("{t}")?,
                     }
                 }
                 SettingsCmd::Import { file } => {
                     core.import_settings(&std::fs::read_to_string(file)?)?;
                     eprintln!("Réglages importés.");
                 }
-                SettingsCmd::Show => println!("{}", serde_json::to_string_pretty(&core.settings())?),
+                SettingsCmd::Show => outln!("{}", serde_json::to_string_pretty(&core.settings())?)?,
             }
         }
         Cmd::Jobs { run } => {
             let core = open_core(None)?;
             for j in core.db().pending_jobs()? {
-                println!("#{} {} {} ({}, essais {})", j.id, j.kind, j.meeting_id.unwrap_or_default(), j.status, j.attempts);
+                outln!("#{} {} {} ({}, essais {})", j.id, j.kind, j.meeting_id.unwrap_or_default(), j.status, j.attempts)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -408,27 +465,33 @@ async fn main() -> Result<()> {
             core.start_background();
             let mut rx = core.subscribe();
             eprintln!("Sténo tourne sans interface (Ctrl+C pour arrêter).");
-            loop {
+            // A closed stdout ends the loop like Ctrl+C: the core still stops cleanly.
+            let logged = loop {
                 tokio::select! {
                     ev = rx.recv() => match ev {
-                        Ok(ev) => log_event(&ev),
+                        Ok(ev) => {
+                            if let Err(e) = log_event(&ev) {
+                                break Err(e);
+                            }
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(_) => break,
+                        Err(_) => break Ok(()),
                     },
-                    _ = tokio::signal::ctrl_c() => break,
+                    _ = tokio::signal::ctrl_c() => break Ok(()),
                 }
-            }
-            core.shutdown();
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            };
+            stop_core(&core).await;
+            logged?;
         }
         Cmd::PolicyHook { .. } | Cmd::Replay { .. } => unreachable!(),
     }
-    Ok(())
+    std::io::stdout().flush()?;
+    Ok(code)
 }
 
-fn log_event(ev: &CoreEvent) {
+fn log_event(ev: &CoreEvent) -> std::io::Result<()> {
     match ev {
-        CoreEvent::Segment(s) => println!(
+        CoreEvent::Segment(s) => outln!(
             "[{}] {}{}{} : {}",
             s.ts.get(11..19).unwrap_or(""),
             s.speaker,
@@ -436,18 +499,18 @@ fn log_event(ev: &CoreEvent) {
             if s.is_echo { " (écho)" } else { "" },
             s.text
         ),
-        CoreEvent::Request(r) => println!(
+        CoreEvent::Request(r) => outln!(
             "» demande {} [{}] {} : {}",
             r.id.chars().take(8).collect::<String>(),
             r.intent,
             r.status,
             r.summary.clone().unwrap_or(r.query.clone())
         ),
-        CoreEvent::Report { meeting_id, version } => println!("» compte rendu v{version} : {meeting_id}"),
-        CoreEvent::Notify { title, body, .. } => println!("🔔 {title} — {body}"),
-        CoreEvent::CommandDetected { .. } => println!("🔔 commande vocale détectée"),
-        CoreEvent::Update(u) => println!("⬆ mise à jour : {} {}", u.state, u.message.clone().unwrap_or_default()),
-        CoreEvent::Live(_) | CoreEvent::MeetingsChanged | CoreEvent::SegmentDeleted { .. } | CoreEvent::SettingsChanged(_) => {}
+        CoreEvent::Report { meeting_id, version } => outln!("» compte rendu v{version} : {meeting_id}"),
+        CoreEvent::Notify { title, body, .. } => outln!("🔔 {title} — {body}"),
+        CoreEvent::CommandDetected { .. } => outln!("🔔 commande vocale détectée"),
+        CoreEvent::Update(u) => outln!("⬆ mise à jour : {} {}", u.state, u.message.clone().unwrap_or_default()),
+        CoreEvent::Live(_) | CoreEvent::MeetingsChanged | CoreEvent::SegmentDeleted { .. } | CoreEvent::SettingsChanged(_) => Ok(()),
     }
 }
 
@@ -459,6 +522,13 @@ async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
         args: vec!["replay".into(), file.display().to_string(), "--speed".into(), speed.to_string()],
     };
     let core = open_core(Some(spec))?;
+    // The core stops cleanly on every exit path, errors and a closed stdout included.
+    let simulated = simulate_meeting(&core, timeout).await;
+    stop_core(&core).await;
+    simulated
+}
+
+async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
     let mut rx = core.subscribe();
     core.start_background();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
@@ -484,7 +554,7 @@ async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
                 last_segment = tokio::time::Instant::now();
             }
             if !matches!(ev, CoreEvent::Segment(_)) {
-                log_event(&ev);
+                log_event(&ev)?;
             }
         }
         // Fin du fichier : plus de segment depuis 3 s → on arrête la réunion.
@@ -503,18 +573,16 @@ async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
             let m = core.db().get_meeting(id)?.context("réunion introuvable")?;
             let active = core.db().count_active_requests()?;
             if pending.is_empty() && active == 0 && matches!(m.status.as_str(), "done" | "error") {
-                println!("\nRéunion : {} ({})", m.title.unwrap_or_default(), id);
+                outln!("\nRéunion : {} ({})", m.title.unwrap_or_default(), id)?;
                 for r in core.db().requests(id)? {
-                    println!("  • [{}] {} → {} : {}", r.intent, r.query, r.status, r.summary.unwrap_or_default());
+                    outln!("  • [{}] {} → {} : {}", r.intent, r.query, r.status, r.summary.unwrap_or_default())?;
                 }
                 if let Some(r) = core.db().get_report(id)? {
-                    println!("\n{}", r.markdown);
+                    outln!("\n{}", r.markdown)?;
                 }
                 break;
             }
         }
     }
-    core.shutdown();
-    tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
 }

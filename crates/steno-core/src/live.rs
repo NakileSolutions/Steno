@@ -152,7 +152,8 @@ pub fn spawn(inner: Arc<Inner>, close_stale: bool) -> LiveHandle {
         last_level_emit: Instant::now(),
         close_stale,
     };
-    tokio::spawn(async move { s.run(rx).await });
+    let tasks = s.inner.tasks.clone();
+    tasks.spawn(async move { s.run(rx).await });
     LiveHandle { tx }
 }
 
@@ -362,7 +363,7 @@ impl Session {
         {
             let inner = self.inner.clone();
             let id = m.id.clone();
-            tokio::spawn(async move {
+            self.inner.tasks.spawn(async move {
                 if let Err(e) = crate::planning::link_calendar(&inner, &id, call_title.as_deref()).await {
                     tracing::debug!("calendrier non rattaché : {e:#}");
                 }

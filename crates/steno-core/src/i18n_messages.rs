@@ -252,6 +252,7 @@ static TABLE: &[(&str, &str)] = &[
     ("request_id manquant", "missing request_id"),
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
+    ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
     // ------------------------------------------------------------ context.rs
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",

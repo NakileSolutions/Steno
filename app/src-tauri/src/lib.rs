@@ -149,10 +149,12 @@ fn feedback_enabled(mode: &str) -> bool {
 /// logout, restart after an update).
 static CORE_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Time given to the core to end the current meeting and stop the sidecar before exiting.
+/// Longest time given to the core to end the current meeting and stop the sidecar before
+/// exiting.
 const QUIT_GRACE: std::time::Duration = std::time::Duration::from_millis(600);
 
-/// Shuts the core down unless it already is. Returns `true` on the first call.
+/// Shuts the core down unless it already is, without waiting (exit handler on the main
+/// thread). Returns `true` on the first call.
 pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
     if CORE_STOPPED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return false;
@@ -163,14 +165,23 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
     true
 }
 
-/// "Quit Sténo": shuts the core down, then exits after a short delay.
+/// "Quit Sténo": shuts the core down, then exits once its background work is over, or after
+/// `QUIT_GRACE` at the latest.
 pub fn quit(app: &tauri::AppHandle) {
+    // Signalled here, before anything else can see the core as stopped: an exit event arriving
+    // before the task below runs must find the live session already told to stop.
     if !shutdown_core(app) {
         return;
     }
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(QUIT_GRACE).await;
+        let core = a.try_state::<AppState>().map(|st| st.core.clone());
+        if let Some(core) = core {
+            // `shutdown` already ran; calling it again is harmless, the wait is what matters.
+            if !core.shutdown_and_wait(QUIT_GRACE).await {
+                tracing::warn!("quit: background work still running after {QUIT_GRACE:?}");
+            }
+        }
         a.exit(0);
     });
 }

@@ -120,6 +120,12 @@ fn e(err: anyhow::Error) -> String {
     format!("{err:#}")
 }
 
+/// Runs blocking work (document parsing, child processes, directory removal) on the blocking
+/// pool, off the async workers that serve the other requests.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|err| err.to_string())
+}
+
 /// Exécute une commande. Erreur = message dans la langue des réglages.
 pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
     run(core, cmd, args).await.map_err(|m| crate::i18n_messages::localize(core.settings().lang(), &m))
@@ -158,7 +164,10 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             let template: Option<String> = a.opt("template")?;
             ok(core.set_meeting_context(&a.s("id")?, &a.s("text")?, template.as_deref()).map_err(e)?)
         }
-        "add_context_file" => ok(core.add_context_file(&a.s("id")?, &a.s("name")?, &a.s("data")?).map_err(e)?),
+        "add_context_file" => {
+            let (c, id, name, data) = (core.clone(), a.s("id")?, a.s("name")?, a.s("data")?);
+            ok(blocking(move || c.add_context_file(&id, &name, &data)).await?.map_err(e)?)
+        }
         "delete_context_file" => ok(core.delete_context_file(a.get("fileId")?).map_err(e)?),
         "list_report_templates" => ok(core.report_templates()),
         "steno_skill_status" => ok(core.steno_skill_status().await),
@@ -260,8 +269,14 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             ok(json!({ "text": text }))
         }
         "doctor" => ok(crate::doctor::run(core, false).await),
-        "delete_all_data" => ok(core.delete_all_data().map_err(e)?),
-        "get_permissions" => ok(core.permissions()),
+        "delete_all_data" => {
+            let c = core.clone();
+            ok(blocking(move || c.delete_all_data()).await?.map_err(e)?)
+        }
+        "get_permissions" => {
+            let c = core.clone();
+            ok(blocking(move || c.permissions()).await?)
+        }
         "request_permission" => ok(core.request_permission(&a.get::<String>("kind")?).map_err(e)?),
         "open_permission_settings" => ok(core.open_permission_settings(&a.get::<String>("kind")?).map_err(e)?),
         "complete_onboarding" => ok(core.complete_onboarding().map_err(e)?),
@@ -273,7 +288,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
         }
         "delete_segment" => ok(core.delete_segment(a.get::<i64>("id")?).map_err(e)?),
         "log_ui_error" => {
-            tracing::error!(target: "ui", "{}", a.s("message").unwrap_or_default());
+            crate::core::log_ui_error(&a.s("message").unwrap_or_default());
             ok(())
         }
         other => Err(format!("commande inconnue : {other}")),

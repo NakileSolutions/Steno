@@ -153,12 +153,17 @@ impl Controller {
         ));
     }
 
-    pub fn run(mut self, lines: Receiver<Option<String>>) -> ! {
+    /// Serves the protocol until `shutdown`, the end of stdin or a signal, then returns the
+    /// process exit code to `main`, so the controller and its owners are dropped normally.
+    pub fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
         self.boot();
         let ticker = crossbeam_channel::tick(Duration::from_millis(200));
         loop {
             if SHUTDOWN.load(Ordering::SeqCst) {
                 self.shutdown("signal");
+            }
+            if self.shutting_down {
+                return 0;
             }
             select! {
                 recv(lines) -> l => match l {
@@ -477,8 +482,10 @@ impl Controller {
         });
     }
 
-    /// Arrêt propre : capture coupée (segments vidés si possible en 5 s), exit(0).
-    fn shutdown(&mut self, reason: &str) -> ! {
+    /// Clean stop: call monitoring stopped, capture cut (segments flushed within 5 s when
+    /// possible); `run` then returns. Diarization, retranscription and calendar threads are
+    /// not joined: they can take minutes, and the core kills the sidecar after its own grace.
+    fn shutdown(&mut self, reason: &str) {
         if !self.shutting_down {
             self.shutting_down = true;
             log::info(&format!("arrêt ({reason})"));
@@ -488,7 +495,6 @@ impl Controller {
                 log::send(&Outgoing::State(CaptureState::Stopped));
             }
         }
-        std::process::exit(0)
     }
 }
 

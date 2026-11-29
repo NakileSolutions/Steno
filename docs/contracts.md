@@ -80,6 +80,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `jobs.status`: a `request` job abandoned after 3 attempts also moves its request to
   `error`. A request is only set `running` from `queued` or `running` (never after a
   cancellation).
+- `jobs.status`: a job whose task panics moves to `error` (« tâche interrompue par une erreur
+  interne »), and so does its request when it is still `queued` or `running`; the job's
+  concurrency slot is freed. As on an ordinary failure, a panicking `report` moves its meeting
+  from `ended` or `processing` to `error` (`done` if it is confidential), and a panicking
+  `diarize` still queues the `report`. `control` and `export` jobs run at most 4 at a time,
+  outside the AI and `diarize` limits.
 - `runtime` key `settings_rev`: new random value on every settings save. A running core
   checks it every 5 s and reloads the settings (`steno://settings`) when another process
   (`steno settings import`) saved them.
