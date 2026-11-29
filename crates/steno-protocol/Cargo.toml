@@ -9,7 +9,7 @@ description = "Sténo — wire types of the JSON-lines protocol between the core
 
 [dependencies]
 serde.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

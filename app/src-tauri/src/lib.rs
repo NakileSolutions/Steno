@@ -1,6 +1,8 @@
 //! App de bureau Sténo (Tauri 2) : barre de menu, fenêtre principale, notifications,
 //! raccourcis globaux. Toute la logique est dans `steno-core`.
 
+#![forbid(unsafe_code)]
+
 mod commands;
 mod notify;
 mod shortcuts;
@@ -31,94 +33,6 @@ fn sidecar_spec() -> SidecarSpec {
     SidecarSpec { program: next_to_exe.map(|p| p.display().to_string()).unwrap_or_else(|| "steno-audio".into()), args: vec![] }
 }
 
-/// Lancée par le Finder, le Dock ou l'ouverture de session (launchd sur macOS, menu des
-/// applications ou démarrage automatique sous Linux), l'app hérite d'un PATH minimal : les
-/// CLI d'agent (`~/.local/bin/claude`, Homebrew, nvm…) y sont introuvables. On reprend le PATH
-/// du shell de connexion de l'utilisateur, complété des dossiers d'installation courants.
-///
-/// Returns the number of directories in the new `PATH`, or `None` when the process could not be
-/// confirmed single-threaded and the environment was left unchanged. Must be called before anything
-/// starts a thread (see [`set_path`]).
-fn complete_path() -> Option<usize> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut dirs: Vec<String> = std::env::var("PATH").unwrap_or_default().split(':').map(String::from).collect();
-    let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default_shell.into());
-    let marker = "__STENO_PATH__";
-    let login_path = std::process::Command::new(&shell)
-        .args(["-ilc", &format!("printf '{marker}%s{marker}' \"$PATH\"")])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .and_then(|o| {
-            let out = String::from_utf8_lossy(&o.stdout).to_string();
-            let start = out.find(marker)? + marker.len();
-            let end = start + out[start..].find(marker)?;
-            Some(out[start..end].to_string())
-        });
-    let extra = [
-        format!("{home}/.local/bin"),
-        "/opt/homebrew/bin".into(),
-        // Rust installé par Homebrew (rustup, formule « keg-only ») : utile aux mises à jour.
-        "/opt/homebrew/opt/rustup/bin".into(),
-        "/opt/homebrew/sbin".into(),
-        "/usr/local/bin".into(),
-        format!("{home}/.npm-global/bin"),
-        format!("{home}/.bun/bin"),
-        format!("{home}/.volta/bin"),
-        format!("{home}/.cargo/bin"),
-        // Linux : paquets Snap, Homebrew pour Linux.
-        "/snap/bin".into(),
-        "/home/linuxbrew/.linuxbrew/bin".into(),
-    ];
-    for d in login_path.iter().flat_map(|p| p.split(':').map(String::from)).chain(extra) {
-        if !d.is_empty() && !dirs.contains(&d) {
-            dirs.push(d);
-        }
-    }
-    dirs.retain(|d| !d.contains('\0'));
-    if !is_single_threaded() {
-        return None;
-    }
-    set_path(&dirs.join(":"));
-    Some(dirs.len())
-}
-
-/// Whether the process runs a single thread, so that writing the environment cannot race a
-/// read from another thread. On Linux the threads are counted, because constructors of shared
-/// libraries loaded at startup (WebKitGTK, GTK, PulseAudio) may start some before `main`.
-#[cfg(target_os = "linux")]
-fn is_single_threaded() -> bool {
-    std::fs::read_dir("/proc/self/task").is_ok_and(|d| d.count() == 1)
-}
-
-/// Whether the process runs a single thread. Outside Linux there is no safe way to count them:
-/// this relies on [`run`] calling [`complete_path`] first, before the app, Tauri or a plugin
-/// starts a thread.
-#[cfg(not(target_os = "linux"))]
-fn is_single_threaded() -> bool {
-    true
-}
-
-/// Replaces `PATH` for this process and the programs it starts. Only [`complete_path`] calls
-/// it, after [`is_single_threaded`] confirmed that no other thread exists.
-#[expect(unsafe_code, reason = "std::env::set_var is unsafe in edition 2024; the app needs the login shell's PATH")]
-fn set_path(value: &str) {
-    // SAFETY: `set_var` requires that no other thread reads or writes the environment during the
-    // call, through std or libc (`getenv`). The process is single-threaded here: `main` calls
-    // `run` before starting any thread (documented on `run`), and `run` calls `complete_path`
-    // before `init_logs` and before `tauri::Builder` starts the async runtime,
-    // the single-instance listener and the GTK or AppKit threads; on Linux `is_single_threaded`
-    // counted one thread in `/proc/self/task` just before, and a single-threaded process cannot
-    // gain a thread without starting it itself. The login shell started by `complete_path` is a
-    // separate process, already reaped by `output()`. `set_var` also panics, without undefined
-    // behavior, on a key that is empty or contains `=` or NUL, or a value that contains NUL: the
-    // key is the non-empty ASCII literal `PATH`, and `complete_path` drops every directory that
-    // contains NUL.
-    unsafe { std::env::set_var("PATH", value) };
-}
-
 fn init_logs() {
     // Avant toute création de dossier : reprise des données de l'ancien nom (« Scribe »).
     let _ = steno_core::paths::migrate_legacy();
@@ -145,7 +59,8 @@ fn play_feedback(core: &Core) {
     {
         // « headset » : le son système sort par la sortie par défaut, c'est-à-dire le casque
         // pendant un appel ; il n'est jamais injecté dans l'audio de Teams.
-        match std::process::Command::new("afplay").args(["-v", "0.4", "/System/Library/Sounds/Tink.aiff"]).spawn() {
+        let afplay = steno_core::paths::resolve_program("afplay").map_err(std::io::Error::other);
+        match afplay.and_then(|p| steno_core::paths::command(p).args(["-v", "0.4", "/System/Library/Sounds/Tink.aiff"]).spawn()) {
             // Reap `afplay` off the event loop so no zombie process is left behind.
             Ok(mut child) => {
                 std::thread::spawn(move || {
@@ -165,8 +80,8 @@ fn play_feedback(core: &Core) {
             if prog == "paplay" && !std::path::Path::new(SOUND).exists() {
                 continue;
             }
-            if let Ok(path) = which::which(prog)
-                && let Ok(mut child) = std::process::Command::new(path)
+            if let Ok(path) = steno_core::paths::resolve_program(prog)
+                && let Ok(mut child) = steno_core::paths::command(path)
                     .args(args)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
@@ -261,22 +176,10 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
 /// Argument passé par l'agent de lancement à l'ouverture de session.
 const AUTOSTART_ARG: &str = "--autostart";
 
-/// Starts the app. Must be the first thing `main` does, before any thread starts: it writes
-/// the process environment (see `set_path`).
+/// Starts the app.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // First, while the process is still single-threaded (see `set_path`). Not for a desktop
-    // shortcut (`steno-app --toggle`…): when an instance is already running, the single-instance
-    // plugin forwards the action and exits, and must not wait for the login shell first. An
-    // instance first started by a shortcut therefore keeps the PATH it inherited.
-    let args: Vec<String> = std::env::args().collect();
-    let path_dirs = shortcuts::cli_action(&args).is_none().then(complete_path);
     init_logs();
-    match path_dirs {
-        Some(Some(n)) => tracing::info!("PATH complété ({n} dossiers)"),
-        Some(None) => tracing::warn!("PATH not completed: the process could not be confirmed single-threaded"),
-        None => {}
-    }
     let built = tauri::Builder::default()
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
@@ -296,6 +199,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             steno_core::paths::ensure_dirs()?;
+            // Asks the login shell for its PATH now, off the main thread, rather than at the first
+            // program lookup (see `steno_core::paths::effective_path`).
+            std::thread::spawn(|| {
+                tracing::info!("PATH: {} directories", std::env::split_paths(&steno_core::paths::effective_path()).count())
+            });
             let db = Db::open_default()?;
             let core = Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()) })?;
             // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),

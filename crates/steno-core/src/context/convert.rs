@@ -61,7 +61,7 @@ fn textutil_text(name: &str, bytes: &[u8]) -> Result<String> {
     let dir = TempDir::new()?;
     let src = dir.0.join(format!("source.{}", extension(name)));
     crate::paths::write_private(&src, bytes)?;
-    let mut cmd = std::process::Command::new("/usr/bin/textutil");
+    let mut cmd = crate::paths::command("/usr/bin/textutil");
     cmd.args(["-noload", "-nostore", "-convert", "txt", "-stdout"]).arg(&src);
     let out = run_converter(&mut cmd, "textutil", name, "textutil introuvable".into())?;
     // textutil renders line breaks (RTF `\line`, ODT `<text:line-break/>`) as U+2028 and
@@ -109,7 +109,7 @@ fn portable_document_text(name: &str, bytes: &[u8]) -> Result<String> {
 /// Ancien format Word (`.doc`) : `antiword` ou `catdoc`, s'ils sont installés.
 fn legacy_doc_text(name: &str, bytes: &[u8]) -> Result<String> {
     let tools: [(&str, &[&str]); 2] = [("antiword", &["-w", "0"]), ("catdoc", &["-w"])];
-    let Some((tool, args)) = tools.iter().find_map(|(t, a)| which::which(t).ok().map(|p| (p, *a))) else {
+    let Some((tool, args)) = tools.iter().find_map(|(t, a)| crate::paths::resolve_program(t).ok().map(|p| (p, *a))) else {
         bail!("document Word .doc illisible : installez antiword ou catdoc, ou enregistrez-le en .docx");
     };
     let dir = TempDir::new()?;
@@ -117,5 +117,5 @@ fn legacy_doc_text(name: &str, bytes: &[u8]) -> Result<String> {
     crate::paths::write_private(&src, bytes)?;
     let label = tool.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let spawn_error = format!("impossible de lancer {}", tool.display());
-    run_converter(std::process::Command::new(&tool).args(args).arg(&src), &label, name, spawn_error)
+    run_converter(crate::paths::command(&tool).args(args).arg(&src), &label, name, spawn_error)
 }

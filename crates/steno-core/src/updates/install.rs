@@ -147,18 +147,14 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
         bail!("les sources ne correspondent pas exactement au tag {tag} : installation annulée");
     }
     writeln!(f, "sources sur {tag} ({oid}) ; make install…")?;
-    let out = Command::new("make")
-        .arg("install")
-        .current_dir(dir)
-        .env("PATH", build_path())
-        .stdout(f.try_clone()?)
-        .stderr(f.try_clone()?)
-        .status()
-        .context(if cfg!(target_os = "macos") {
-            "make introuvable (outils de développement Xcode installés ?)"
-        } else {
-            "make introuvable (paquet build-essential installé ?)"
-        })?;
+    let out =
+        crate::paths::command("make").arg("install").current_dir(dir).stdout(f.try_clone()?).stderr(f.try_clone()?).status().context(
+            if cfg!(target_os = "macos") {
+                "make introuvable (outils de développement Xcode installés ?)"
+            } else {
+                "make introuvable (paquet build-essential installé ?)"
+            },
+        )?;
     if !out.success() {
         bail!("`make install` a échoué (voir {})", log.display());
     }
@@ -176,13 +172,8 @@ fn run_prebuilt(version: &str, log: &Path) -> Result<()> {
     let script = std::env::temp_dir().join(format!("steno-install-{}-{nanos}.sh", std::process::id()));
     // `create_new`: never write through a file (or link) someone else put there.
     std::fs::OpenOptions::new().write(true).create_new(true).open(&script)?.write_all(INSTALL_SCRIPT.as_bytes())?;
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg(&script)
-        .arg(version)
-        .env("PATH", build_path())
-        .stdin(std::process::Stdio::null())
-        .stdout(f.try_clone()?)
-        .stderr(f.try_clone()?);
+    let mut cmd = crate::paths::command("/bin/sh");
+    cmd.arg(&script).arg(version).stdin(std::process::Stdio::null()).stdout(f.try_clone()?).stderr(f.try_clone()?);
     if cfg!(target_os = "linux") {
         // No terminal to type a sudo password in: polkit asks graphically.
         cmd.env("STENO_SUDO", "pkexec");
@@ -199,66 +190,9 @@ fn run_prebuilt(version: &str, log: &Path) -> Result<()> {
     Ok(())
 }
 
-/// PATH de la compilation : celui du processus, complété des emplacements habituels des outils
-/// (rustup, Cargo, Homebrew, Node). Lancée depuis l'app ou un terminal minimal, `make` doit
-/// trouver `cargo`, `rustc`, `npm` (et `swift` sur macOS) comme lors de l'installation à la main.
-pub(crate) fn build_path() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    let mut dirs: Vec<String> = vec![];
-    // PATH du shell de connexion (rustup, asdf, mise, nvm… configurés dans le profil), puis
-    // celui du processus.
-    for p in [login_shell_path(), std::env::var("PATH").unwrap_or_default()] {
-        for d in p.split(':').filter(|d| !d.is_empty()) {
-            if !dirs.iter().any(|x| x == d) {
-                dirs.push(d.to_string());
-            }
-        }
-    }
-    for extra in [
-        format!("{home}/.cargo/bin"),
-        "/opt/homebrew/opt/rustup/bin".into(),
-        "/opt/homebrew/bin".into(),
-        "/home/linuxbrew/.linuxbrew/bin".into(),
-        "/usr/local/bin".into(),
-        format!("{home}/.volta/bin"),
-        format!("{home}/.local/bin"),
-        "/usr/bin".into(),
-        "/bin".into(),
-    ] {
-        if !dirs.contains(&extra) && Path::new(&extra).is_dir() {
-            dirs.push(extra);
-        }
-    }
-    dirs.join(":")
-}
-
-/// PATH du shell de connexion de l'utilisateur (lu une fois ; vide en cas d'échec).
-fn login_shell_path() -> String {
-    static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
-        let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| default_shell.into());
-        let marker = "__STENO_PATH__";
-        Command::new(&shell)
-            .args(["-ilc", &format!("printf '{marker}%s{marker}' \"$PATH\"")])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .and_then(|o| {
-                let out = String::from_utf8_lossy(&o.stdout).to_string();
-                let start = out.find(marker)? + marker.len();
-                let end = start + out[start..].find(marker)?;
-                Some(out[start..end].to_string())
-            })
-            .unwrap_or_default()
-    })
-    .clone()
-}
-
 /// Outils de compilation introuvables dans `path` (noms lisibles).
 /// Each label names the tool and how to install it (commands are language-neutral).
-pub(crate) fn missing_tools(path: &str) -> Vec<&'static str> {
+pub(crate) fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
     let tools: Vec<(&str, &str)> = if cfg!(target_os = "macos") {
         vec![("cargo", "Rust: https://rustup.rs"), ("npm", "Node.js 22: brew install node@22"), ("make", "make: xcode-select --install")]
     } else {

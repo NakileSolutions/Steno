@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 steno-core.workspace = true
+steno-protocol.workspace = true
 anyhow.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util.workspace = true
@@ -19,7 +20,6 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-chrono.workspace = true
 clap.workspace = true
 axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
@@ -27,6 +27,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = "0.3"
 
 [dev-dependencies]
+jiff.workspace = true
 tempfile = "3"
 base64 = "0.22"
 regex.workspace = true

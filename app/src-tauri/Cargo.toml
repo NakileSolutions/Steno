@@ -26,7 +26,6 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-chrono.workspace = true
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
@@ -35,7 +34,6 @@ tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 dirs.workspace = true
-which.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Clic sur une notification (le plugin de notification ne le gère pas sur macOS).

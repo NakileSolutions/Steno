@@ -204,7 +204,7 @@ impl AgentAdapter for Codex {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Codex ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Codex", bin: BIN })?;
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Codex", bin: BIN })?;
         std::fs::create_dir_all(req.run_dir.join(".steno"))?;
         let last = req.run_dir.join(".steno").join(format!("last-{}.md", req.run_id));
         let mut prompt = req.prompt.clone();
@@ -217,7 +217,7 @@ impl AgentAdapter for Codex {
         if req.tools == ToolAccess::None {
             prompt.push_str("\n\nN'utilise aucun outil ni aucune commande : réponds directement.");
         }
-        let mut cmd = tokio::process::Command::new(bin);
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &last)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let mut parser = JsonlParser::default();

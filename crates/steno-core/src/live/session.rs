@@ -62,7 +62,7 @@ impl Session {
                 }
             }
             Err(e) => {
-                let missing = !std::path::Path::new(&spec.program).exists() && which::which(&spec.program).is_err();
+                let missing = !std::path::Path::new(&spec.program).exists() && crate::paths::resolve_program(&spec.program).is_err();
                 self.inner.set_live_state(|s| {
                     s.sidecar = if missing { "missing".into() } else { "error".into() };
                     s.last_error = Some(format!("{e:#}"));
@@ -160,18 +160,21 @@ impl Session {
 
     pub(super) fn create_meeting(&mut self, title: Option<String>, source: &str, call_app: Option<String>) -> Result<Meeting> {
         let s = self.inner.settings();
-        let now = chrono::Local::now();
+        let now = jiff::ZonedDateTime::now();
         let call_title = self.current_call().and_then(|c| c.1.clone()).or_else(|| title.clone());
         // Réunion prévue à cette heure-ci : on la reprend (contexte, documents, participants).
-        if let Some(p) = self.inner.db.due_planned_meeting(now, crate::planning::DUE_BEFORE_MIN, crate::planning::DUE_AFTER_MIN)? {
-            let started = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
+            let started = steno_protocol::iso8601(&now);
             self.inner.db.activate_planned(&p.id, &started, call_app.as_deref())?;
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
             return self.begin_meeting(m, call_title);
         }
-        let base =
-            format!("{}-{}", now.format("%Y-%m-%d-%H%M"), crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion"));
+        let base = format!(
+            "{}-{}",
+            now.strftime("%Y-%m-%d-%H%M"),
+            crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion")
+        );
         let mut id = base.clone();
         let mut n = 2;
         while self.inner.db.meeting_exists(&id)? {
@@ -180,9 +183,9 @@ impl Session {
         }
         let m = Meeting {
             id,
-            title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.format("%d/%m à %H:%M")))),
+            title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.strftime("%d/%m à %H:%M")))),
             title_source: Some(if title.is_some() { source.to_string() } else { "inferred".into() }),
-            started_at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+            started_at: steno_protocol::iso8601(&now),
             ended_at: None,
             status: "live".into(),
             // Réunion exclue (Réglages → Confidentialité) : écoute possible, mais aucune IA.

@@ -261,21 +261,30 @@ fn ensure_title(md: &str, meeting: &Meeting, date: &str) -> String {
 }
 
 pub(crate) fn meeting_date(m: &Meeting) -> String {
-    chrono::DateTime::parse_from_rfc3339(&m.started_at)
-        .map(|d| d.format("%d/%m/%Y %H:%M").to_string())
-        .unwrap_or_else(|_| m.started_at.clone())
+    steno_protocol::parse_rfc3339(&m.started_at).map(|d| d.strftime("%d/%m/%Y %H:%M").to_string()).unwrap_or_else(|| m.started_at.clone())
 }
 
 /// Génère (ou régénère) le compte rendu d'une réunion.
 /// Marge laissée après une modification du contexte avant que la rédaction ne parte.
 pub(crate) const CONTEXT_EDIT_MARGIN_S: i64 = 30;
 
-fn to_utc(iso: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Utc))
+fn to_utc(iso: &str) -> Option<jiff::Timestamp> {
+    steno_protocol::parse_rfc3339(iso).map(|d| d.timestamp())
 }
 
-fn utc_str(d: chrono::DateTime<chrono::Utc>) -> String {
-    d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+/// `t` plus `seconds`, `None` past the representable range.
+fn after(t: jiff::Timestamp, seconds: i64) -> Option<jiff::Timestamp> {
+    t.checked_add(jiff::SignedDuration::from_secs(seconds)).ok()
+}
+
+/// Start of the writing: `delay` after the end of the meeting, and at least
+/// [`CONTEXT_EDIT_MARGIN_S`] after the last change to its context.
+fn writing_start(inner: &Inner, m: &Meeting, delay: i64) -> Result<Option<jiff::Timestamp>> {
+    let mut start = m.ended_at.as_deref().and_then(to_utc).and_then(|e| after(e, delay));
+    if let Some(t) = inner.db.context_updated_at(&m.id)?.as_deref().and_then(to_utc).and_then(|t| after(t, CONTEXT_EDIT_MARGIN_S)) {
+        start = Some(start.map_or(t, |s| s.max(t)));
+    }
+    Ok(start)
 }
 
 /// Heure de départ de la rédaction après la fin de la réunion : fin + délai de contexte, et au
@@ -288,13 +297,8 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
     if delay == 0 {
         return Ok(None);
     }
-    let now = chrono::Utc::now();
-    let mut start = m.ended_at.as_deref().and_then(to_utc).map(|e| e + chrono::Duration::seconds(delay));
-    if let Some(t) = inner.db.context_updated_at(&m.id)?.as_deref().and_then(to_utc) {
-        let t = t + chrono::Duration::seconds(CONTEXT_EDIT_MARGIN_S);
-        start = Some(start.map_or(t, |s| s.max(t)));
-    }
-    Ok(start.filter(|s| *s > now).map(utc_str))
+    let now = jiff::Timestamp::now();
+    Ok(writing_start(inner, m, delay)?.filter(|s| *s > now).map(crate::db::utc_rfc3339))
 }
 
 /// Une modification du contexte repousse une rédaction encore en attente (au moins 30 s).
@@ -320,12 +324,8 @@ pub(crate) fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
     {
         let delay = inner.settings().report.context_delay_s as i64;
         if delay > 0 {
-            let mut start = m.ended_at.as_deref().and_then(to_utc).map(|e| e + chrono::Duration::seconds(delay));
-            if let Some(t) = inner.db.context_updated_at(&m.id)?.as_deref().and_then(to_utc) {
-                let t = t + chrono::Duration::seconds(CONTEXT_EDIT_MARGIN_S);
-                start = Some(start.map_or(t, |s| s.max(t)));
-            }
-            return Ok(start.filter(|s| *s > chrono::Utc::now()).map(utc_str));
+            let now = jiff::Timestamp::now();
+            return Ok(writing_start(inner, m, delay)?.filter(|s| *s > now).map(crate::db::utc_rfc3339));
         }
     }
     Ok(None)

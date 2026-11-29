@@ -50,7 +50,7 @@ pub(crate) fn daily_backup(inner: &Inner) -> Result<()> {
     }
     let dir = crate::paths::backups_dir();
     crate::paths::create_private_dir(&dir)?;
-    let name = format!("steno-{}.db", chrono::Local::now().format("%Y-%m-%d"));
+    let name = format!("steno-{}.db", jiff::ZonedDateTime::now().strftime("%Y-%m-%d"));
     let dest = dir.join(&name);
     if !dest.exists() {
         inner.db.backup_to(&dest)?;
@@ -77,10 +77,15 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
     daily_backup(inner)?;
     let s = inner.settings();
     if let Some(days) = s.privacy.transcript_retention_days.filter(|d| *d > 0) {
-        let before = (chrono::Local::now() - chrono::Duration::days(days as i64)).to_rfc3339();
-        let n = inner.db.purge_transcripts_before(&before)?;
-        if n > 0 {
-            tracing::info!("rétention : {n} phrases de transcription supprimées");
+        let age = jiff::SignedDuration::try_from_hours(i64::from(days) * 24);
+        // A retention reaching past the oldest representable date has nothing to purge.
+        if let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) {
+            // Same format as `meetings.started_at`, which the purge compares as text.
+            let before = steno_protocol::iso8601(&cutoff);
+            let n = inner.db.purge_transcripts_before(&before)?;
+            if n > 0 {
+                tracing::info!("rétention : {n} phrases de transcription supprimées");
+            }
         }
     }
     // Audio : supprimer les tampons plus vieux que la rétention (0 = dès que traités).

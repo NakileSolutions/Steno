@@ -65,7 +65,7 @@ pub(crate) fn steno_cli(home: &Path) -> Option<PathBuf> {
     if local.is_file() {
         return Some(local);
     }
-    which::which("steno").ok()
+    crate::paths::resolve_program("steno").ok()
 }
 
 /// CLI d'agent qui savent déclarer un serveur MCP : (nom affiché, binaire, arguments d'ajout).
@@ -82,7 +82,7 @@ fn mcp_clis(cli: &Path) -> Vec<(&'static str, &'static str, Vec<String>)> {
 }
 
 async fn run_ok(bin: &Path, args: &[&str]) -> bool {
-    let out = tokio::time::timeout(Duration::from_secs(30), tokio::process::Command::new(bin).args(args).kill_on_drop(true).output()).await;
+    let out = tokio::time::timeout(Duration::from_secs(30), crate::paths::async_command(bin).args(args).kill_on_drop(true).output()).await;
     matches!(out, Ok(Ok(o)) if o.status.success())
 }
 
@@ -96,7 +96,7 @@ pub async fn status() -> SkillStatus {
         .collect();
     let mut mcp = vec![];
     for (agent, bin, _) in mcp_clis(cli.as_deref().unwrap_or(Path::new("steno"))) {
-        if let Ok(path) = which::which(bin) {
+        if let Ok(path) = crate::paths::resolve_program(bin) {
             mcp.push(McpTarget { agent: agent.into(), registered: run_ok(&path, &["mcp", "get", NAME]).await });
         }
     }
@@ -111,7 +111,8 @@ pub async fn install() -> Result<SkillStatus> {
         bail!("CLI « steno » introuvable : installez Sténo avec « make install »");
     };
     let dirs = skill_dirs(&home);
-    let clis: Vec<_> = mcp_clis(&cli).into_iter().filter_map(|(a, b, args)| which::which(b).ok().map(|p| (a, p, args))).collect();
+    let clis: Vec<_> =
+        mcp_clis(&cli).into_iter().filter_map(|(a, b, args)| crate::paths::resolve_program(b).ok().map(|p| (a, p, args))).collect();
     if dirs.is_empty() && clis.is_empty() {
         bail!("aucun agent compatible trouvé (Claude Code, Codex…)");
     }

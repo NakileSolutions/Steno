@@ -52,11 +52,79 @@ pub fn round(value: f64, decimals: i32) -> f64 {
     (value * f).round() / f
 }
 
-/// Timestamp of the protocol: ISO 8601 local time with a colon in the offset and never `Z`
-/// (`2026-11-26T10:41:12+01:00`).
+/// Timestamp of the protocol: ISO 8601 time in the zone of `t`, in whole seconds, with a colon
+/// in the offset and never `Z` (`2026-11-26T10:41:12+01:00`, `+00:00` at a zero offset).
+///
+/// An offset with seconds (local mean time of old dates, `-00:44:30`) is cut to whole minutes
+/// and the time shown in that offset, so the instant stays exact and the text stays RFC 3339.
 #[must_use]
-pub fn iso8601(t: chrono::DateTime<chrono::Local>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+pub fn iso8601(t: &jiff::ZonedDateTime) -> String {
+    let seconds = t.offset().seconds();
+    let shown = match jiff::tz::Offset::from_seconds(seconds - seconds % 60) {
+        Ok(minutes) if minutes.seconds() != seconds => t.with_time_zone(jiff::tz::TimeZone::fixed(minutes)),
+        _ => t.clone(),
+    };
+    shown.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+}
+
+/// Parses an RFC 3339 timestamp (`2026-11-26T10:41:12+01:00`, `2026-11-26T09:41:12.5Z`) into
+/// a time in the fixed offset it carries (`Z` and `-00:00` are a zero offset).
+///
+/// Only the RFC 3339 grammar is accepted: a date without a time, a time without an offset, and
+/// the RFC 9557 extensions (`[Europe/Paris]` annotations) return `None`.
+#[must_use]
+pub fn parse_rfc3339(s: &str) -> Option<jiff::ZonedDateTime> {
+    let (offset, fraction_end) = rfc3339_shape(s.as_bytes())?;
+    // Nanoseconds are the finest precision kept; RFC 3339 allows more digits.
+    let t: jiff::Timestamp = match fraction_end {
+        Some(end) if end > 29 => format!("{}{}", s.get(..29)?, s.get(end..)?).parse().ok()?,
+        _ => s.parse().ok()?,
+    };
+    Some(t.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds(offset).ok()?)))
+}
+
+/// Offset in seconds of a string shaped like an RFC 3339 timestamp, and where its fraction of
+/// a second ends; `None` for any other shape.
+fn rfc3339_shape(b: &[u8]) -> Option<(i32, Option<usize>)> {
+    let digits = |from: usize, to: usize| b.get(from..to).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+    let at = |i: usize, set: &[u8]| b.get(i).is_some_and(|c| set.contains(c));
+    let date_time = digits(0, 4)
+        && at(4, b"-")
+        && digits(5, 7)
+        && at(7, b"-")
+        && digits(8, 10)
+        && at(10, b"Tt ")
+        && digits(11, 13)
+        && at(13, b":")
+        && digits(14, 16)
+        && at(16, b":")
+        && digits(17, 19);
+    if !date_time {
+        return None;
+    }
+    let mut i = 19;
+    let mut fraction_end = None;
+    if at(i, b".") {
+        let fraction = b.get(i + 1..).map_or(0, |r| r.iter().take_while(|c| c.is_ascii_digit()).count());
+        if fraction == 0 {
+            return None;
+        }
+        i += 1 + fraction;
+        fraction_end = Some(i);
+    }
+    let two = |hi: u8, lo: u8| -> Option<i32> {
+        (hi.is_ascii_digit() && lo.is_ascii_digit()).then(|| i32::from(hi - b'0') * 10 + i32::from(lo - b'0'))
+    };
+    let offset = match b.get(i..)? {
+        [b'Z' | b'z'] => 0,
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] => {
+            let (hours, minutes) = (two(*h1, *h2).filter(|h| *h <= 23)?, two(*m1, *m2).filter(|m| *m <= 59)?);
+            let seconds = hours * 3600 + minutes * 60;
+            if *sign == b'-' { -seconds } else { seconds }
+        }
+        _ => return None,
+    };
+    Some((offset, fraction_end))
 }
 
 #[cfg(test)]
@@ -73,9 +141,82 @@ mod tests {
 
     #[test]
     fn timestamp_without_z() {
-        let s = iso8601(chrono::Local::now());
+        let s = iso8601(&jiff::ZonedDateTime::now());
         assert!(!s.ends_with('Z'));
         assert_eq!(&s[s.len() - 3..s.len() - 2], ":");
+        assert_eq!(s.len(), "2026-11-26T10:41:12+01:00".len(), "{s}");
+    }
+
+    #[test]
+    fn utc_timestamp_has_a_numeric_offset() {
+        let t: jiff::Timestamp = "2026-11-26T09:41:12.987654Z".parse().unwrap();
+        let s = iso8601(&t.to_zoned_datetime(jiff::tz::TimeZone::UTC));
+        assert_eq!(s, "2026-11-26T09:41:12+00:00");
+        assert!(!s.ends_with('Z'));
+        assert_eq!(&s[s.len() - 3..s.len() - 2], ":");
+        let plus_one = t.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(1)));
+        assert_eq!(iso8601(&plus_one), "2026-11-26T10:41:12+01:00");
+    }
+
+    #[test]
+    fn offsets_with_seconds_are_cut_to_minutes() {
+        let t: jiff::Timestamp = "1960-01-01T12:00:00Z".parse().unwrap();
+        let lmt = t.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::from_seconds(-2670).unwrap()));
+        let s = iso8601(&lmt);
+        assert_eq!(s, "1960-01-01T11:16:00-00:44");
+        assert_eq!(parse_rfc3339(&s).unwrap().timestamp(), t);
+    }
+
+    #[test]
+    fn rfc3339_accepts_offsets_and_fractions() {
+        let expected: jiff::Timestamp = "2026-11-25T23:00:00Z".parse().unwrap();
+        for s in [
+            "2026-11-26T00:00:00+01:00",
+            "2026-11-25T23:00:00Z",
+            "2026-11-25T23:00:00z",
+            "2026-11-25t23:00:00Z",
+            "2026-11-25 23:00:00Z",
+            "2026-11-25T23:00:00+00:00",
+            "2026-11-25T23:00:00-00:00",
+            "2026-11-25T18:00:00-05:00",
+            "2026-11-25T23:00:00.000Z",
+        ] {
+            assert_eq!(parse_rfc3339(s).map(|t| t.timestamp()), Some(expected), "{s}");
+        }
+        let half = parse_rfc3339("2026-11-25T23:00:00.5Z").unwrap();
+        assert_eq!(half.timestamp(), expected + jiff::SignedDuration::from_millis(500));
+        // The offset of the string is kept, so the local reading of the time is too.
+        let t = parse_rfc3339("2026-11-26T10:41:12+01:00").unwrap();
+        assert_eq!(t.strftime("%d/%m/%Y %H:%M").to_string(), "26/11/2026 10:41");
+        assert_eq!(t.offset().seconds(), 3600);
+        assert_eq!(parse_rfc3339("2026-11-25T18:30:00-05:30").unwrap().offset().seconds(), -19800);
+        assert_eq!(parse_rfc3339("2026-11-25T23:00:00-00:00").unwrap().offset().seconds(), 0);
+        // Digits past the nanosecond are dropped, not refused.
+        let fine = parse_rfc3339("2026-11-25T23:00:00.1234567891234+01:00").unwrap();
+        assert_eq!(fine.timestamp(), "2026-11-25T22:00:00.123456789Z".parse().unwrap());
+    }
+
+    #[test]
+    fn rfc3339_rejects_other_shapes() {
+        for s in [
+            "",
+            "pas-une-date",
+            "2026-11-26",
+            "2026-11-26T10:00:00",
+            "2026-11-26T10:00+01:00",
+            "2026-11-26T10:00:00+01",
+            "2026-11-26T10:00:00+0100",
+            "20261126T100000Z",
+            "2026-11-26T10:00:00.Z",
+            "2026-11-26T10:00:00+01:00[Europe/Paris]",
+            "2026-11-26T10:00:00Z ",
+            "2026-11-26T10:00:00+24:00",
+            "2026-11-26T10:00:00+01:60",
+            "2026-13-26T10:00:00Z",
+            "2026-11-26T25:00:00Z",
+        ] {
+            assert_eq!(parse_rfc3339(s), None, "{s}");
+        }
     }
 
     #[test]

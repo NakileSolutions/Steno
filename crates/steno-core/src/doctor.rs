@@ -20,7 +20,7 @@ fn item(name: &str, status: &str, message: impl Into<String>, fix: Option<&str>)
 
 #[cfg(target_os = "macos")]
 fn macos_version() -> Option<(u32, u32, u32)> {
-    let out = std::process::Command::new("sw_vers").arg("-productVersion").output().ok()?;
+    let out = crate::paths::command("sw_vers").arg("-productVersion").output().ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let mut p = v.split('.').map(|x| x.parse::<u32>().unwrap_or(0));
     Some((p.next()?, p.next().unwrap_or(0), p.next().unwrap_or(0)))
@@ -48,8 +48,8 @@ pub(crate) fn parse_os_release(text: &str) -> Option<String> {
 /// Identifiants des apps Flatpak installées (vide sans flatpak).
 #[cfg(target_os = "linux")]
 fn flatpak_apps() -> Vec<String> {
-    let Ok(flatpak) = which::which("flatpak") else { return vec![] };
-    std::process::Command::new(flatpak)
+    let Ok(flatpak) = crate::paths::resolve_program("flatpak") else { return vec![] };
+    crate::paths::command(flatpak)
         .args(["list", "--app", "--columns=application"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -152,7 +152,7 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
 
     let flatpaks = flatpak_apps();
     let cwd = std::env::temp_dir();
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::paths::effective_path();
     v.push(call_apps_item(core, |app| linux_app_installed(&app.bundles, &flatpaks, |b| which::which_in(b, Some(&path), &cwd).is_ok())));
 
     let models = crate::paths::models_dir();
@@ -216,7 +216,7 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
         // Apps de visio surveillées : lesquelles sont installées (recherche Spotlight par bundle).
         v.push(call_apps_item(core, |app| {
             app.bundles.iter().any(|b| {
-                std::process::Command::new("mdfind")
+                crate::paths::command("mdfind")
                     .arg(format!("kMDItemCFBundleIdentifier == '{b}'"))
                     .output()
                     .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())

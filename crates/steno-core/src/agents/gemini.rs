@@ -79,8 +79,8 @@ impl AgentAdapter for Gemini {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Gemini CLI ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Gemini CLI", bin: BIN })?;
-        let mut cmd = tokio::process::Command::new(bin);
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Gemini CLI", bin: BIN })?;
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |_| {}).await?;

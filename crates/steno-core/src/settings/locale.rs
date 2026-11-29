@@ -16,7 +16,7 @@ pub(crate) fn system_lang() -> &'static str {
         #[cfg(target_os = "macos")]
         {
             let from_env = std::env::var("LANG").unwrap_or_default();
-            let mac = std::process::Command::new("/usr/bin/defaults")
+            let mac = crate::paths::command("/usr/bin/defaults")
                 .args(["read", "-g", "AppleLanguages"])
                 .output()
                 .ok()

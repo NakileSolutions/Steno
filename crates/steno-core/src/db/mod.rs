@@ -14,6 +14,7 @@ mod sources;
 mod tests;
 
 pub use rows::utc_in;
+pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
 
 use anyhow::{Context, Result};
@@ -77,7 +78,7 @@ impl Db {
                 let backup = crate::paths::backups_dir().join(format!(
                     "avant-migration-v{}-{}.db",
                     current,
-                    chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
                 ));
                 let _ = crate::paths::create_private_dir(&crate::paths::backups_dir());
                 conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()]).context("sauvegarde avant migration")?;

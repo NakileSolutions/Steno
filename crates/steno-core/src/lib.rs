@@ -36,5 +36,5 @@ pub(crate) use db::Db;
 
 /// Horodatage courant au format ISO 8601 avec fuseau local.
 pub fn now_iso() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+    steno_protocol::iso8601(&jiff::ZonedDateTime::now())
 }

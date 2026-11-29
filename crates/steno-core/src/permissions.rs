@@ -149,8 +149,8 @@ pub fn sound_server() -> Option<String> {
 }
 
 fn probe_sound_server() -> Option<String> {
-    if let Ok(pactl) = which::which("pactl") {
-        let out = std::process::Command::new(pactl)
+    if let Ok(pactl) = crate::paths::resolve_program("pactl") {
+        let out = crate::paths::command(pactl)
             .arg("info")
             .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
@@ -231,7 +231,7 @@ pub(crate) fn open_settings(kind: &str) -> Result<()> {
     let url = settings_url(kind)?;
     #[cfg(target_os = "macos")]
     {
-        let st = std::process::Command::new("/usr/bin/open").arg(url).status()?;
+        let st = crate::paths::command("/usr/bin/open").arg(url).status()?;
         if !st.success() {
             bail!("impossible d'ouvrir les Réglages Système");
         }
@@ -244,8 +244,8 @@ pub(crate) fn open_settings(kind: &str) -> Result<()> {
             bail!("aucun réglage à ouvrir pour ce droit sous Linux");
         }
         for (prog, args) in LINUX_SOUND_SETTINGS {
-            let Ok(path) = which::which(prog) else { continue };
-            let mut child = std::process::Command::new(path)
+            let Ok(path) = crate::paths::resolve_program(prog) else { continue };
+            let mut child = crate::paths::command(path)
                 .args(*args)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())

@@ -162,7 +162,7 @@ impl AgentAdapter for OpenCode {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("OpenCode ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "OpenCode", bin: BIN })?;
+        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "OpenCode", bin: BIN })?;
         let mut prompt = req.prompt.clone();
         if req.tools == ToolAccess::None {
             prompt.push_str("\n\nN'utilise aucun outil : réponds directement.");
@@ -172,7 +172,7 @@ impl AgentAdapter for OpenCode {
                 prompt.push_str(&format!("- {}\n", r.display()));
             }
         }
-        let mut cmd = tokio::process::Command::new(bin);
+        let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let ev = events.clone();

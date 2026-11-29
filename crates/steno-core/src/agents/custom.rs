@@ -37,7 +37,7 @@ pub(crate) fn render_full(template: &str, prompt_file: &Path, run_dir: &Path, mo
 /// `sh -c <line>` command started in the run folder, with the whole environment: the user
 /// wrote the command, which may call a tool that reads its own API key.
 fn command(line: &str, req: &RunRequest) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new("sh");
+    let mut cmd = crate::paths::async_command("sh");
     cmd.arg("-c").arg(line).current_dir(&req.run_dir);
     cmd
 }
@@ -58,7 +58,7 @@ impl AgentAdapter for Custom {
             return Detection { installed: false, error: Some("aucune commande saisie".into()), ..Default::default() };
         }
         let first = self.template.split_whitespace().next().unwrap_or("");
-        match which::which(first) {
+        match crate::paths::resolve_program(first) {
             Ok(p) => Detection { installed: true, version: None, path: Some(p.display().to_string()), error: None },
             Err(_) => Detection { installed: false, error: Some(format!("« {first} » introuvable")), ..Default::default() },
         }

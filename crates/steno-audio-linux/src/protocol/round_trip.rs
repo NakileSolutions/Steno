@@ -54,8 +54,8 @@ fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
-fn date(s: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    Some(chrono::DateTime::parse_from_rfc3339(s).unwrap())
+fn date(s: &str) -> Option<jiff::Timestamp> {
+    Some(s.parse().unwrap())
 }
 
 fn commands() -> Vec<(SidecarCommand, Command)> {

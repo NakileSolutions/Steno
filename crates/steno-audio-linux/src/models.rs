@@ -155,7 +155,7 @@ pub(crate) fn ensure(asset: Asset) -> Result<()> {
 }
 
 fn tempdir_in(dir: &Path) -> Result<PathBuf> {
-    let p = dir.join(format!(".partiel-{}-{}", std::process::id(), chrono::Local::now().timestamp_millis()));
+    let p = dir.join(format!(".partiel-{}-{}", std::process::id(), jiff::Timestamp::now().as_millisecond()));
     std::fs::create_dir_all(&p)?;
     Ok(p)
 }

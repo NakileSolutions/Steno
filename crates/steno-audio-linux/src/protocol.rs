@@ -274,7 +274,7 @@ pub(crate) enum Command {
     Diarize { meeting_id: String, audio_dir: String, file: String },
     Retranscribe { meeting_id: String, audio_dir: String, language: String, vocabulary: Vec<String>, items: Vec<RetranscribeItem> },
     Permissions,
-    CalendarEvents { from: Option<chrono::DateTime<chrono::FixedOffset>>, to: Option<chrono::DateTime<chrono::FixedOffset>> },
+    CalendarEvents { from: Option<jiff::Timestamp>, to: Option<jiff::Timestamp> },
     RequestPermission(String),
     Shutdown,
 }
@@ -481,10 +481,10 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
         }
         "permissions" => Ok(Command::Permissions),
         "calendar_events" => {
-            let parse_date = |k: &str| -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, ParseError> {
+            let parse_date = |k: &str| -> Result<Option<jiff::Timestamp>, ParseError> {
                 match f.string(k)? {
                     None => Ok(None),
-                    Some(s) => chrono::DateTime::parse_from_rfc3339(&s).map(Some).map_err(|_| f.bad(k)),
+                    Some(s) => steno_protocol::parse_rfc3339(&s).map(|t| Some(t.timestamp())).ok_or_else(|| f.bad(k)),
                 }
             };
             Ok(Command::CalendarEvents { from: parse_date("from")?, to: parse_date("to")? })
@@ -579,6 +579,24 @@ mod tests {
             Ok(Command::CalendarEvents { from: Some(_), to: None })
         ));
         assert_eq!(parse(r#"{"cmd":"wake_test","seconds":90}"#), Ok(Command::WakeTest { seconds: 30.0 }));
+    }
+
+    #[test]
+    fn calendar_events_bounds_are_rfc_3339() {
+        let at = |s: &str| Some(s.parse::<jiff::Timestamp>().unwrap());
+        assert_eq!(
+            parse(r#"{"cmd":"calendar_events","from":"2026-11-26T00:00:00+01:00","to":"2026-11-26T00:00:00Z"}"#),
+            Ok(Command::CalendarEvents { from: at("2026-11-25T23:00:00Z"), to: at("2026-11-26T00:00:00Z") })
+        );
+        assert_eq!(
+            parse(r#"{"cmd":"calendar_events","from":"2026-11-26T00:00:00.250-00:00"}"#),
+            Ok(Command::CalendarEvents { from: at("2026-11-26T00:00:00.25Z"), to: None })
+        );
+        for bad in ["pas-une-date", "2026-11-26", "2026-11-26T10:00:00", "2026-11-26T10:00:00+01:00[Europe/Paris]", "20261126T100000Z"] {
+            let line = format!(r#"{{"cmd":"calendar_events","from":"{bad}"}}"#);
+            let expected = ParseError::InvalidField { command: "calendar_events".into(), field: "from".into() };
+            assert_eq!(parse(&line), Err(expected), "{bad}");
+        }
     }
 
     #[test]

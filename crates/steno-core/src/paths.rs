@@ -1,6 +1,14 @@
 //! Emplacements des fichiers. `STENO_HOME` remplace tout (tests, Linux, dev).
+//!
+//! Also where the programs Sténo starts are looked up ([`effective_path`]): Sténo never writes
+//! its own environment, it hands the completed `PATH` to each lookup and each child process.
 
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Dossier des données : `~/Library/Application Support/Steno` sur macOS,
 /// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`).
@@ -38,7 +46,7 @@ pub(crate) fn valid_meeting_id(id: &str) -> bool {
 
 /// Folder of a meeting, direct child of `base` (`runs`, `cache`); `None` if the id cannot
 /// name such a folder.
-pub(crate) fn meeting_subdir(base: &std::path::Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn meeting_subdir(base: &Path, id: &str) -> Option<PathBuf> {
     if !valid_meeting_id(id) {
         return None;
     }
@@ -89,7 +97,7 @@ pub fn migrate_legacy() -> std::io::Result<()> {
     migrate_db_file(&home())
 }
 
-fn migrate_db_file(dir: &std::path::Path) -> std::io::Result<()> {
+fn migrate_db_file(dir: &Path) -> std::io::Result<()> {
     if dir.join("steno.db").exists() || !dir.join("scribe.db").exists() {
         return Ok(());
     }
@@ -115,7 +123,7 @@ pub fn ensure_dirs() -> std::io::Result<()> {
 /// Creates a folder (and its parents) readable by the user only (0700 on Unix); an existing
 /// folder is brought back to 0700 when possible. Transcripts, prompts and logs are stored
 /// there.
-pub(crate) fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
     }
@@ -133,7 +141,7 @@ pub(crate) fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Writes a file readable by the user only (0600 on Unix), even if it already existed.
-pub(crate) fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -149,6 +157,198 @@ pub(crate) fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Res
     {
         opts.open(path)?.write_all(data)
     }
+}
+
+// MARK: - Programs
+
+/// Marks the `PATH` printed by the login shell, so whatever its profile prints is ignored.
+const PATH_MARKER: &str = "__STENO_PATH__";
+
+/// Time the login shell gets to print its `PATH`: a profile that waits for a terminal must not
+/// block every program lookup.
+const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `PATH` for the programs Sténo looks up and starts (agent CLIs, document converters, build
+/// tools, the sidecar).
+///
+/// Started from the Finder, the Dock, a desktop shortcut or the session (launchd on macOS, the
+/// applications menu or autostart on Linux), the app inherits a minimal `PATH` without the agent
+/// CLIs (`~/.local/bin/claude`, Homebrew, nvm…). In order, without duplicates or empty entries:
+/// 1. the process `PATH`, read on every call, so an explicit `PATH` (a terminal, the tests, the
+///    fake agents of `fixtures/fake-bin`) always wins;
+/// 2. the `PATH` of the user's login shell (rustup, asdf, mise, nvm… set up in the profile),
+///    asked once per process, and only when it has no controlling terminal;
+/// 3. the usual install directories (`~/.local/bin`, `~/.cargo/bin`, Homebrew, `/usr/local/bin`,
+///    npm, Bun and Volta, Snap, `/usr/bin`, `/bin`).
+pub fn effective_path() -> OsString {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME");
+    merge_paths(&[&current, login_shell_path()], &standard_dirs(home.as_deref()))
+}
+
+/// Full path of `bin`, searched in [`effective_path`]; a name with a `/` is taken as a path
+/// relative to the current directory.
+pub fn resolve_program(bin: impl AsRef<OsStr>) -> Result<PathBuf, which::Error> {
+    resolve_in(bin, &effective_path())
+}
+
+/// `std::process::Command` for `program`, whose `PATH` is [`effective_path`]: a script it runs
+/// (`#!/usr/bin/env node`) finds its interpreter the same way Sténo found the script.
+pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    cmd.env("PATH", effective_path());
+    cmd
+}
+
+/// Tokio version of [`command`].
+pub(crate) fn async_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.env("PATH", effective_path());
+    cmd
+}
+
+fn resolve_in(bin: impl AsRef<OsStr>, path: &OsStr) -> Result<PathBuf, which::Error> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+    which::which_in(bin, Some(path), cwd)
+}
+
+/// Usual install directories of command-line tools on macOS and Linux. Those under `home` are
+/// left out when it is missing or not an absolute path.
+fn standard_dirs(home: Option<&OsStr>) -> Vec<PathBuf> {
+    let home = home.map(Path::new).filter(|h| h.is_absolute());
+    let in_home = |dir: &str| home.map(|h| h.join(dir));
+    let system = |dir: &str| Some(PathBuf::from(dir));
+    [
+        in_home(".local/bin"),
+        in_home(".cargo/bin"),
+        system("/opt/homebrew/bin"),
+        // Rust installed by Homebrew (rustup is keg-only): needed by updates built from source.
+        system("/opt/homebrew/opt/rustup/bin"),
+        system("/opt/homebrew/sbin"),
+        system("/usr/local/bin"),
+        in_home(".npm-global/bin"),
+        in_home(".bun/bin"),
+        in_home(".volta/bin"),
+        system("/snap/bin"),
+        system("/home/linuxbrew/.linuxbrew/bin"),
+        system("/usr/bin"),
+        system("/bin"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Joins the `PATH` lists in `lists`, then the directories of `extra`, keeping the first
+/// occurrence of each directory. Empty entries (the current directory, for a shell) and entries
+/// that a `PATH` cannot hold (a NUL byte, a `:`) are dropped.
+fn merge_paths(lists: &[&OsStr], extra: &[PathBuf]) -> OsString {
+    let mut dirs: Vec<PathBuf> = vec![];
+    for dir in lists.iter().flat_map(std::env::split_paths).chain(extra.iter().cloned()) {
+        let bytes = dir.as_os_str().as_encoded_bytes();
+        if !bytes.is_empty() && !bytes.contains(&0) && !bytes.contains(&b':') && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    let mut path = OsString::new();
+    for (i, dir) in dirs.iter().enumerate() {
+        if i > 0 {
+            path.push(":");
+        }
+        path.push(dir);
+    }
+    path
+}
+
+/// `PATH` of the user's login shell, asked once per process (empty when the shell fails).
+///
+/// Not asked when the process has a controlling terminal: it was started from a shell, whose
+/// `PATH` it already has, and an interactive shell would take over the terminal's foreground
+/// process group (Ctrl-C would reach the shell, not Sténo).
+fn login_shell_path() -> &'static OsStr {
+    static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
+    LOGIN_PATH.get_or_init(|| if has_controlling_terminal() { OsString::new() } else { probe_login_shell().unwrap_or_default() })
+}
+
+fn has_controlling_terminal() -> bool {
+    cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()
+}
+
+fn probe_login_shell() -> Option<OsString> {
+    let default_shell = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
+    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| default_shell.into());
+    let mut child = match std::process::Command::new(&shell)
+        .args(["-ilc", &format!("printf '{PATH_MARKER}%s{PATH_MARKER}' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            tracing::warn!("login shell PATH unavailable ({}): {e}", Path::new(&shell).display());
+            return None;
+        }
+    };
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Up to the closing marker only: a process the profile left running in the background
+        // may keep the pipe open long after the shell exited.
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let read = loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break Ok(out),
+                Ok(n) => {
+                    out.extend_from_slice(chunk.get(..n).unwrap_or_default());
+                    if marked_path(&out).is_some() {
+                        break Ok(out);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        // Nobody listens any more once the probe timed out.
+        let _ = tx.send(read);
+    });
+    let received = rx.recv_timeout(LOGIN_SHELL_TIMEOUT);
+    // The shell exits right after printing; give it a moment before stopping it.
+    for _ in 0..50 {
+        if !matches!(child.try_wait(), Ok(None)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Answered or not, the shell does not outlive the probe.
+    if matches!(child.try_wait(), Ok(None))
+        && let Err(e) = child.kill()
+    {
+        tracing::debug!("login shell: {e}");
+    }
+    if let Err(e) = child.wait() {
+        tracing::debug!("login shell: {e}");
+    }
+    match received {
+        Ok(Ok(out)) => marked_path(&out),
+        Ok(Err(e)) => {
+            tracing::warn!("login shell PATH unreadable: {e}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("login shell PATH: no answer within {} s", LOGIN_SHELL_TIMEOUT.as_secs());
+            None
+        }
+    }
+}
+
+/// The text between the first two [`PATH_MARKER`]s of `out`.
+fn marked_path(out: &[u8]) -> Option<OsString> {
+    let out = String::from_utf8_lossy(out);
+    let (_, rest) = out.split_once(PATH_MARKER)?;
+    let (path, _) = rest.split_once(PATH_MARKER)?;
+    Some(path.into())
 }
 
 #[cfg(test)]
@@ -180,7 +380,7 @@ mod tests {
 
     #[test]
     fn meeting_ids_without_traversal() {
-        let base = std::path::Path::new("/donnees/runs");
+        let base = Path::new("/donnees/runs");
         for id in ["2026-11-27-1030-daily-orion", "_global", "_test", "m1", "a_b-C9"] {
             assert_eq!(meeting_subdir(base, id), Some(base.join(id)), "{id}");
         }
@@ -206,5 +406,78 @@ mod tests {
         write_private(&f, b"transcription").unwrap();
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read(&f).unwrap(), b"transcription");
+    }
+
+    #[test]
+    fn process_path_comes_first_then_login_shell_then_standard_dirs() {
+        let merged = merge_paths(
+            &[OsStr::new("/fake/bin::/usr/bin:"), OsStr::new("/login/bin:/fake/bin:/a\0b")],
+            &[PathBuf::from("/usr/bin"), PathBuf::from("/opt/tools/bin"), PathBuf::from(""), PathBuf::from("/home/we:ird/.local/bin")],
+        );
+        assert_eq!(merged, "/fake/bin:/usr/bin:/login/bin:/opt/tools/bin");
+        assert_eq!(merge_paths(&[OsStr::new("")], &[]), "");
+    }
+
+    #[test]
+    fn standard_dirs_depend_on_an_absolute_home() {
+        let dirs = standard_dirs(Some(OsStr::new("/home/ines")));
+        assert_eq!(dirs[..2], [PathBuf::from("/home/ines/.local/bin"), PathBuf::from("/home/ines/.cargo/bin")]);
+        assert!(dirs.contains(&PathBuf::from("/home/ines/.volta/bin")));
+        assert_eq!(dirs[dirs.len() - 2..], [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+        let system_only = standard_dirs(None);
+        assert_eq!(system_only.len(), dirs.len() - 5);
+        assert!(system_only.iter().all(|d| !d.starts_with("/home/ines")));
+        assert_eq!(standard_dirs(Some(OsStr::new(""))), system_only);
+        assert_eq!(standard_dirs(Some(OsStr::new("relative/home"))), system_only);
+    }
+
+    #[test]
+    fn effective_path_starts_with_the_process_path() {
+        let current = std::env::var_os("PATH").unwrap_or_default();
+        let mut expected: Vec<PathBuf> = vec![];
+        for d in std::env::split_paths(&current) {
+            if !d.as_os_str().is_empty() && !expected.contains(&d) {
+                expected.push(d);
+            }
+        }
+        let effective: Vec<PathBuf> = std::env::split_paths(&effective_path()).collect();
+        assert_eq!(effective[..expected.len()], expected[..]);
+        assert!(effective.contains(&PathBuf::from("/usr/bin")));
+        assert_eq!(command("true").get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v), Some(effective_path().as_os_str()));
+        let tokio_cmd = async_command("true");
+        assert_eq!(tokio_cmd.as_std().get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v), Some(effective_path().as_os_str()));
+    }
+
+    #[test]
+    fn login_shell_output_is_read_between_markers() {
+        assert_eq!(marked_path(b"motd\n__STENO_PATH__/a:/b__STENO_PATH__trailer"), Some("/a:/b".into()));
+        assert_eq!(marked_path(b"__STENO_PATH____STENO_PATH__"), Some("".into()));
+        assert_eq!(marked_path(b"__STENO_PATH__/a:/b"), None);
+        assert_eq!(marked_path(b""), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_found_in_an_extra_dir_finds_its_interpreter_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        script("steno-test-interpreter", "#!/bin/sh\necho \"interpreted $(basename \"$1\")\"\n");
+        let tool = script("steno-test-tool", "#!/usr/bin/env steno-test-interpreter\n");
+        let before = std::env::var_os("PATH");
+        let current = before.clone().unwrap_or_default();
+        let path = merge_paths(&[dir.path().as_os_str(), &current], &standard_dirs(None));
+        assert!(resolve_in("steno-test-tool", &current).is_err());
+        let found = resolve_in("steno-test-tool", &path).unwrap();
+        assert_eq!(found, tool);
+        let out = std::process::Command::new(&found).env("PATH", &path).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "interpreted steno-test-tool\n");
+        assert_eq!(std::env::var_os("PATH"), before, "the process environment is never written");
     }
 }

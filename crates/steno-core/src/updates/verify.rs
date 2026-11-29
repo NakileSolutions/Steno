@@ -14,7 +14,7 @@ pub(crate) fn source_dir() -> Option<PathBuf> {
 }
 
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().context("git introuvable")?;
+    let out = crate::paths::command("git").arg("-C").arg(dir).args(args).output().context("git introuvable")?;
     if !out.status.success() {
         bail!("git {} : {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -52,7 +52,7 @@ pub(crate) fn verify_tag(dir: &Path, tag: &str, signers: &str) -> Result<String>
     let tmp = std::env::temp_dir().join(format!("steno-signers-{}", uuid::Uuid::new_v4().simple()));
     crate::paths::write_private(&tmp, signers.as_bytes())?;
     let signers_cfg = format!("gpg.ssh.allowedSignersFile={}", tmp.display());
-    let out = Command::new("git")
+    let out = crate::paths::command("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", &signers_cfg, "-c", "gpg.ssh.revocationFile="])

@@ -37,7 +37,7 @@ fn is_type(v: &Value, kind: &str) -> bool {
 /// [`from`, `to`) (each bound optional). An event or a bound that does not parse as RFC 3339
 /// does not filter anything out.
 fn calendar_reply(calendar: &[Value], from: Option<&str>, to: Option<&str>) -> Value {
-    let parse = |s: Option<&str>| s.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
+    let parse = |s: Option<&str>| s.and_then(steno_protocol::parse_rfc3339).map(|t| t.timestamp());
     let (from, to) = (parse(from), parse(to));
     let events: Vec<&Value> = calendar
         .iter()

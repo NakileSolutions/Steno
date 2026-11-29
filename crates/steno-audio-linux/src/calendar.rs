@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 
 use crate::ical;
 use steno_protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
@@ -220,23 +220,26 @@ pub(crate) fn status() -> PermissionValue {
 /// Mise en forme pure (testée) : occurrences triées, hors journées entières, sans doublon, 200 au plus.
 pub(crate) fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[String]) -> Vec<CalendarEvent> {
     occ.retain(|(_, o)| !o.all_day);
-    occ.sort_by_key(|(_, o)| o.start);
+    occ.sort_by_key(|(_, o)| o.start.timestamp());
     // Même réunion vue par deux sources (compte en ligne et .ics) : une seule fois.
-    let mut seen: Vec<(String, DateTime<Local>)> = vec![];
+    let mut seen: Vec<(String, jiff::Timestamp)> = vec![];
     let mut out = vec![];
     for (cal, o) in occ {
-        let key = (if o.uid.is_empty() { o.summary.clone() } else { o.uid.clone() }, o.start);
+        let key = (if o.uid.is_empty() { o.summary.clone() } else { o.uid.clone() }, o.start.timestamp());
         if seen.contains(&key) {
             continue;
         }
         seen.push(key);
-        let id =
-            if o.uid.is_empty() { format!("{}-{}", o.summary, o.start.timestamp()) } else { format!("{}-{}", o.uid, o.start.timestamp()) };
+        let id = if o.uid.is_empty() {
+            format!("{}-{}", o.summary, o.start.timestamp().as_second())
+        } else {
+            format!("{}-{}", o.uid, o.start.timestamp().as_second())
+        };
         out.push(CalendarEvent {
             id,
             title: o.summary.clone(),
-            start: iso8601(o.start),
-            end: iso8601(o.end),
+            start: iso8601(&o.start),
+            end: iso8601(&o.end),
             all_day: false,
             location: o.location.clone(),
             url: o.url.clone(),
@@ -262,7 +265,7 @@ pub(crate) fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[
 }
 
 /// Événements entre `from` et `to` (hors journées entières), triés par début.
-pub(crate) fn events(from: DateTime<Local>, to: DateTime<Local>) -> Vec<CalendarEvent> {
+pub(crate) fn events(from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<CalendarEvent> {
     let mut occ = vec![];
     for s in eds_sources().into_iter().chain(user_sources()) {
         let comps = ical::vevents(&s.text);
@@ -290,12 +293,12 @@ mod tests {
 
     #[test]
     fn mise_en_forme() {
-        let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Local);
+        let t = |s: &str| s.parse::<jiff::Timestamp>().unwrap().to_zoned_datetime(jiff::tz::TimeZone::system());
         let occ = |uid: &str, start: &str, all_day: bool| ical::Occurrence {
             uid: uid.into(),
             summary: uid.into(),
             start: t(start),
-            end: t(start) + chrono::Duration::minutes(30),
+            end: t(start).checked_add(jiff::SignedDuration::from_mins(30)).unwrap(),
             all_day,
             location: None,
             url: None,

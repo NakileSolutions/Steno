@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::mpsc;
 
 pub use steno_protocol::{AudioDevice, AudioDevices, WatchApp};
@@ -38,7 +38,7 @@ pub(crate) struct SidecarProcess {
 impl SidecarProcess {
     /// Lance le sidecar. `program` + `args` ; renvoie le processus et le flux d'événements.
     pub(crate) fn spawn(program: &str, args: &[String]) -> Result<(SidecarProcess, mpsc::UnboundedReceiver<SidecarEvent>)> {
-        let mut child = Command::new(program)
+        let mut child = crate::paths::async_command(program)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

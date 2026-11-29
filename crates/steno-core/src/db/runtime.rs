@@ -10,7 +10,7 @@ const HEARTBEAT: &str = "app_heartbeat";
 
 /// A heartbeat less than 15 s old.
 fn heartbeat_fresh(at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(at).map(|t| (chrono::Local::now().fixed_offset() - t).num_seconds() < 15).unwrap_or(false)
+    steno_protocol::parse_rfc3339(at).is_some_and(|t| jiff::Timestamp::now().duration_since(t.timestamp()).as_secs() < 15)
 }
 
 impl Db {
