@@ -271,6 +271,10 @@ static TABLE: &[(&str, &str)] = &[
     ("PDF illisible : {}", "unreadable PDF: {}"),
     ("aucun texte trouvé dans « {} » (document scanné ?)", "no text found in “{}” (scanned document?)"),
     ("conversion de « {} » trop longue (plus de {} s)", "converting “{}” took too long (over {} s)"),
+    (
+        "ancien format Excel (.xls) non pris en charge : enregistrez le classeur en .xlsx",
+        "old Excel format (.xls) not supported: save the workbook as .xlsx",
+    ),
     ("document illisible", "unreadable document"),
     ("document illisible (conversion par {} impossible)", "unreadable document ({} conversion failed)"),
     ("document trop complexe ({} fichiers internes)", "document too complex ({} internal files)"),

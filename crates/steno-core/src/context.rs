@@ -215,11 +215,18 @@ impl SheetText {
 /// Text of a workbook, stopped as soon as the cap is reached (`true`: cut).
 fn spreadsheet_text(bytes: &[u8]) -> Result<(String, bool)> {
     use calamine::{open_workbook_auto_from_rs, Reader, Sheets};
+    // Legacy Excel (BIFF in a compound file), whatever the extension: calamine builds the whole
+    // grid while opening it, with 16-bit rows and columns (65,536 × 65,536 cells from a few
+    // hundred bytes), and has no cell-by-cell reader for it.
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        bail!("ancien format Excel (.xls) non pris en charge : enregistrez le classeur en .xlsx");
+    }
     let mut wb = open_workbook_auto_from_rs(std::io::Cursor::new(bytes.to_vec())).context("classeur illisible")?;
     let mut t = SheetText::default();
     // xlsx and xlsb (picked from the content, not the extension): cell by cell.
     // `worksheet_range` would build the dense grid between the first and the last cell
-    // (A1 and XFD1048576: 17 billion cells). Ods is bounded by calamine.
+    // (A1 and XFD1048576: 17 billion cells). Ods goes through `worksheet_range`: calamine stops
+    // at 100 million cells, a bound but still several GB in memory.
     macro_rules! stream_sheet {
         ($book:expr, $name:expr) => {{
             let Ok(mut cells) = $book.worksheet_cells_reader($name) else { continue };
@@ -1077,6 +1084,18 @@ mod tests {
         // A1 and XFD1048576: without reading cell by cell, a dense grid of 17 billion cells.
         let (_, t, _) = extract("piege.xlsx", &xlsb(&[(0, 0, 1), (1_048_575, 16_383, 2)])).unwrap();
         assert!(t.contains('1') && t.contains('2'), "{t}");
+    }
+
+    #[test]
+    fn legacy_xls_refused() {
+        // Compound-file signature followed by junk: refused before calamine opens it, also when
+        // renamed .xlsx.
+        let mut xls = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        xls.resize(512, 0);
+        for name in ["taux.xls", "taux.xlsx"] {
+            let e = extract(name, &xls).unwrap_err().to_string();
+            assert!(e.contains(".xls") && e.contains(".xlsx"), "{name}: {e}");
+        }
     }
 
     #[test]
