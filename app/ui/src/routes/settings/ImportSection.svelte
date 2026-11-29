@@ -25,7 +25,7 @@
     if (!toImport.trim()) return;
     if (!(await confirmDialog({
       title: t('Importer ces réglages ?'),
-      message: (dirty ? t('Vos modifications non enregistrées seront perdues.') + ' ' : '') + t('Les sections présentes dans le fichier remplacent vos réglages actuels (dépôts, nom et chemins non concernés).'),
+      message: (dirty ? t('Vos modifications non enregistrées seront perdues.') + ' ' : '') + t('Les sections présentes dans le fichier remplacent vos réglages actuels (dépôts, nom et chemins non concernés).') + ' ' + t('Le vocabulaire du fichier s’ajoute au vôtre.'),
       confirm: t('Importer'),
     }))) return;
     try {

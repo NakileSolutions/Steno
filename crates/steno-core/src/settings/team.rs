@@ -21,7 +21,8 @@ impl Settings {
     /// (name, export folder, custom command) are kept, as well as the security choices that
     /// belong to the user alone: environment API keys, automatic install, chosen agents (with
     /// their model and reasoning level when the team uses another agent), consent reminder,
-    /// excluded meetings (imported exclusions are added, none is removed), words that exclude a
+    /// excluded meetings (imported exclusions are added, none is removed), the transcription
+    /// vocabulary (same rule, so a team can share its jargon), words that exclude a
     /// meeting from correlation (same rule), automatic correlation (never turned on by an
     /// import), retention (only shorter) and browser capture (never turned on by an import).
     pub(crate) fn merge_team_toml(&self, input: &str) -> Result<Settings> {
@@ -83,6 +84,16 @@ impl Settings {
             }
         }
         out.correlation.exclude_words = words;
+        // Vocabulary: the team's words are added to the user's own, none is removed. Same
+        // word with another case kept once, in the user's spelling.
+        let mut vocabulary = self.audio.vocabulary.clone();
+        for w in &out.audio.vocabulary {
+            let key = w.trim().to_lowercase();
+            if !key.is_empty() && !vocabulary.iter().any(|v| v.trim().to_lowercase() == key) {
+                vocabulary.push(w.trim().to_string());
+            }
+        }
+        out.audio.vocabulary = vocabulary;
         out.validated()
     }
 }

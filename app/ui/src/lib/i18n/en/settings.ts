@@ -103,6 +103,7 @@ const en: Record<string, string> = {
   'Importer ces réglages ?': 'Import these settings?',
   'Vos modifications non enregistrées seront perdues.': 'Your unsaved changes will be lost.',
   'Les sections présentes dans le fichier remplacent vos réglages actuels (dépôts, nom et chemins non concernés).': 'Sections in the file replace your current settings (repositories, name and paths are not affected).',
+  'Le vocabulaire du fichier s’ajoute au vôtre.': 'The file’s vocabulary is added to yours.',
   'Importer': 'Import',
   'Réglages importés.': 'Settings imported.',
   'Partagez une configuration de départ avec l’équipe (vocabulaire, verbes, exclusions). Le fichier TOML ne contient ni chemin ni donnée personnelle.': 'Share a starting configuration with your team (vocabulary, verbs, exclusions). The TOML file contains no paths or personal data.',
