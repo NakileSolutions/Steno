@@ -248,7 +248,7 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool
     let mut ml = Mainloop::new().ok_or_else(|| anyhow!("boucle PulseAudio"))?;
     let mut pl = Proplist::new().ok_or_else(|| anyhow!("proplist"))?;
     let _ = pl.set_str("application.name", "Sténo");
-    let _ = pl.set_str("application.id", "fr.nakile.steno");
+    let _ = pl.set_str("application.id", "app.getsteno.steno");
     let _ = pl.set_str("application.icon_name", "steno");
     let ctx = Rc::new(RefCell::new(Context::new_with_proplist(&ml, "Sténo", &pl).ok_or_else(|| anyhow!("contexte PulseAudio"))?));
     ctx.borrow_mut().connect(None, CtxFlags::NOFLAGS, None).map_err(|e| anyhow!("connexion : {e}"))?;
