@@ -1,6 +1,10 @@
 //! Fin de réunion : retranscription (`Retranscriber.swift`) et mise en forme de la diarisation
 //! (`Diarizer.swift`). Logique pure, testée ; les modèles sont dans `models.rs`.
 
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+
 use crate::protocol::{round, DiarizationTurn, RetranscribeItem, RetranscribedItem};
 
 // MARK: - Retranscription
@@ -10,18 +14,28 @@ pub const MARGIN: f64 = 0.15;
 /// En dessous, la phrase est trop courte : on garde le direct.
 pub const MINIMUM_DURATION: f64 = 0.4;
 
-/// Extrait d'un enregistrement 16 kHz, ou `None` si hors du fichier ou trop court.
-pub fn slice(samples: &[f32], t0: f64, t1: f64) -> Option<Vec<f32>> {
+/// A recording read by excerpt, positions counted in 16 kHz mono samples (`AudioClipSource` in
+/// `Retranscriber.swift`).
+pub trait ClipSource {
+    /// Length in 16 kHz samples.
+    fn length(&self) -> usize;
+    /// The 16 kHz mono samples of `range`.
+    fn read(&mut self, range: Range<usize>) -> anyhow::Result<Vec<f32>>;
+}
+
+/// Bounds (in 16 kHz samples) of a sentence's excerpt, margin included, in a recording of
+/// `length` samples, or `None` if outside the file or too short.
+pub fn bounds(t0: f64, t1: f64, length: usize) -> Option<Range<usize>> {
     let rate = 16_000.0;
     if !(t0.is_finite() && t1.is_finite()) || t1 - t0 < MINIMUM_DURATION {
         return None;
     }
     let a = (((t0 - MARGIN) * rate).floor().max(0.0)) as usize;
-    let b = (((t1 + MARGIN) * rate).ceil() as usize).min(samples.len());
+    let b = (((t1 + MARGIN) * rate).ceil() as usize).min(length);
     if b <= a || b - a < (MINIMUM_DURATION * rate) as usize {
         return None;
     }
-    Some(samples[a..b].to_vec())
+    Some(a..b)
 }
 
 /// Le nouveau texte remplace-t-il le direct ? Non s'il est vide, sans lettre, part en boucle
@@ -63,29 +77,38 @@ fn has_loop(text: &str) -> bool {
 }
 
 /// Transcrit chaque phrase demandée depuis les fichiers conservés ; les phrases absentes du
-/// résultat gardent le texte du direct.
-pub fn run(
+/// résultat gardent le texte du direct. Each recording is opened once and only the current
+/// sentence's samples are in memory.
+pub fn run<S: ClipSource>(
     items: &[RetranscribeItem],
-    audio_dir: &std::path::Path,
+    audio_dir: &Path,
     mut transcribe: impl FnMut(&[f32]) -> anyhow::Result<String>,
     correct: impl Fn(&str) -> String,
-    load: impl Fn(&std::path::Path) -> anyhow::Result<Vec<f32>>,
+    open: impl Fn(&Path) -> anyhow::Result<S>,
 ) -> Vec<RetranscribedItem> {
-    let mut cache: std::collections::HashMap<String, Vec<f32>> = Default::default();
+    let mut sources: HashMap<&str, Option<S>> = HashMap::new();
     let mut out = vec![];
     let mut kept = 0;
     let started = std::time::Instant::now();
     for item in items {
-        if !cache.contains_key(&item.file) {
-            let samples = load(&audio_dir.join(&item.file)).unwrap_or_else(|e| {
-                crate::log::warn(&format!("retranscription : {} illisible ({e:#})", item.file));
-                vec![]
-            });
-            cache.insert(item.file.clone(), samples);
-        }
-        let Some(chunk) = slice(&cache[&item.file], item.t0, item.t1) else {
+        let source = sources.entry(item.file.as_str()).or_insert_with(|| match open(&audio_dir.join(&item.file)) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                crate::log::warn(&format!("retranscription: {} is unreadable ({e:#})", item.file));
+                None
+            }
+        });
+        let Some((source, range)) = source.as_mut().and_then(|s| bounds(item.t0, item.t1, s.length()).map(|r| (s, r))) else {
             kept += 1;
             continue;
+        };
+        let chunk = match source.read(range) {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                crate::log::warn(&format!("retranscription: reading sentence {} failed ({e:#})", item.id));
+                kept += 1;
+                continue;
+            }
         };
         match transcribe(&chunk) {
             Ok(raw) => {
@@ -127,8 +150,9 @@ pub struct RawSpeakerTurn {
 /// Renomme les locuteurs S1, S2… par ordre de première prise de parole et fusionne les tours
 /// consécutifs d'un même locuteur séparés de moins de `merge_gap` secondes.
 pub fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<DiarizationTurn> {
-    let mut sorted: Vec<&RawSpeakerTurn> = raw.iter().filter(|t| t.end > t.start && t.start.is_finite() && t.end.is_finite()).collect();
-    sorted.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
+    // Non-finite bounds (NaN, infinity) are dropped before any comparison or rounding.
+    let mut sorted: Vec<&RawSpeakerTurn> = raw.iter().filter(|t| t.start.is_finite() && t.end.is_finite() && t.end > t.start).collect();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut labels: Vec<(i32, String)> = vec![];
     let mut result: Vec<DiarizationTurn> = vec![];
     for t in sorted {
@@ -154,12 +178,14 @@ mod tests {
 
     #[test]
     fn extraits() {
-        let s = vec![0.0; 16_000 * 10];
-        assert!(slice(&s, 1.0, 1.2).is_none());
-        let x = slice(&s, 1.0, 2.0).unwrap();
-        assert_eq!(x.len(), (1.3 * 16_000.0) as usize);
-        assert!(slice(&s, 20.0, 22.0).is_none());
-        assert_eq!(slice(&s, 0.0, 1.0).unwrap().len(), (1.15 * 16_000.0) as usize);
+        let n = 16_000 * 10;
+        assert!(bounds(1.0, 1.2, n).is_none());
+        assert_eq!(bounds(1.0, 2.0, n).unwrap().len(), (1.3 * 16_000.0) as usize);
+        assert!(bounds(20.0, 22.0, n).is_none());
+        assert_eq!(bounds(0.0, 1.0, n).unwrap().len(), (1.15 * 16_000.0) as usize);
+        assert!(bounds(f64::NAN, 2.0, n).is_none());
+        assert!(bounds(0.0, f64::INFINITY, n).is_none());
+        assert_eq!(bounds(9.0, 12.0, n).map(|r| r.end), Some(n));
     }
 
     #[test]
@@ -189,26 +215,83 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_speaker_turns_are_dropped() {
+        let raw = vec![
+            RawSpeakerTurn { speaker: 2, start: f64::NAN, end: 3.0 },
+            RawSpeakerTurn { speaker: 1, start: 1.0, end: 2.0 },
+            RawSpeakerTurn { speaker: 2, start: 0.5, end: f64::NAN },
+            RawSpeakerTurn { speaker: 3, start: f64::NEG_INFINITY, end: 4.0 },
+            RawSpeakerTurn { speaker: 3, start: 4.0, end: f64::INFINITY },
+            RawSpeakerTurn { speaker: 2, start: 2.5, end: 3.5 },
+        ];
+        let t = turns(&raw, 0.3);
+        assert_eq!(
+            t,
+            vec![DiarizationTurn { t0: 1.0, t1: 2.0, speaker: "S1".into() }, DiarizationTurn { t0: 2.5, t1: 3.5, speaker: "S2".into() },]
+        );
+        assert!(serde_json::to_string(&t).is_ok());
+    }
+
+    /// Samples in memory; counts how often it was read.
+    struct InMemory {
+        samples: Vec<f32>,
+        reads: std::rc::Rc<std::cell::Cell<usize>>,
+        fail: bool,
+    }
+
+    impl ClipSource for InMemory {
+        fn length(&self) -> usize {
+            self.samples.len()
+        }
+        fn read(&mut self, range: Range<usize>) -> anyhow::Result<Vec<f32>> {
+            self.reads.set(self.reads.get() + 1);
+            if self.fail {
+                anyhow::bail!("disk error");
+            }
+            Ok(self.samples[range].to_vec())
+        }
+    }
+
+    #[test]
     fn execution_avec_moteur_simule() {
         let dir = tempfile::tempdir().unwrap();
         let items = vec![
             RetranscribeItem { id: 1, file: "them.wav".into(), t0: 0.0, t1: 2.0 },
             RetranscribeItem { id: 2, file: "them.wav".into(), t0: 0.0, t1: 0.1 },
             RetranscribeItem { id: 3, file: "me.wav".into(), t0: 0.0, t1: 2.0 },
+            RetranscribeItem { id: 4, file: "them.wav".into(), t0: 1.0, t1: 2.5 },
+            RetranscribeItem { id: 5, file: "me.wav".into(), t0: 1.0, t1: 2.5 },
+            RetranscribeItem { id: 6, file: "broken.wav".into(), t0: 0.0, t1: 1.0 },
         ];
+        let opened = std::cell::RefCell::new(vec![]);
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let lengths = std::cell::RefCell::new(vec![]);
         let out = run(
             &items,
             dir.path(),
-            |_| Ok("atlass est prêt".into()),
+            |s| {
+                lengths.borrow_mut().push(s.len());
+                Ok("atlass est prêt".into())
+            },
             |t| t.replace("atlass", "Atlas"),
             |p| {
-                if p.ends_with("me.wav") {
-                    anyhow::bail!("absent")
-                } else {
-                    Ok(vec![0.0; 48_000])
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                opened.borrow_mut().push(name.clone());
+                match name.as_str() {
+                    "me.wav" => anyhow::bail!("absent"),
+                    "broken.wav" => Ok(InMemory { samples: vec![0.0; 48_000], reads: reads.clone(), fail: true }),
+                    _ => Ok(InMemory { samples: vec![0.0; 48_000], reads: reads.clone(), fail: false }),
                 }
             },
         );
-        assert_eq!(out, vec![RetranscribedItem { id: 1, text: "Atlas est prêt".into() }]);
+        assert_eq!(
+            out,
+            vec![RetranscribedItem { id: 1, text: "Atlas est prêt".into() }, RetranscribedItem { id: 4, text: "Atlas est prêt".into() },]
+        );
+        // Each recording is opened once, even when it failed to open.
+        assert_eq!(*opened.borrow(), vec!["them.wav", "me.wav", "broken.wav"]);
+        // Only the sentences' excerpts are read: (2.0 + 0.15) s, then (2.5 + 0.15 - 0.85) s.
+        assert_eq!(reads.get(), 3);
+        assert_eq!(*lengths.borrow(), vec![34_400, 28_800]);
     }
 }

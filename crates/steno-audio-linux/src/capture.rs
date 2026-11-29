@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::aec::EchoCanceller3;
@@ -71,13 +71,20 @@ const MIX_MAX_BACKLOG: usize = 8_000;
 
 impl Mixer {
     fn push(&mut self, id: u64, samples: Vec<f32>) -> Vec<f32> {
-        self.bufs.entry(id).or_default().extend_from_slice(&samples);
+        // An empty buffer takes the samples as they are: a single stream is mixed without copies.
+        let buf = self.bufs.entry(id).or_default();
+        if buf.is_empty() {
+            *buf = samples;
+        } else {
+            buf.extend_from_slice(&samples);
+        }
         let primary = match self.primary {
             Some(p) if self.bufs.contains_key(&p) => p,
             _ => id,
         };
         // Le flux principal s'est tu (en pause) alors qu'un autre parle : il prend le relais.
-        let primary = if id != primary && self.bufs[&primary].is_empty() && self.bufs[&id].len() > 3_200 { id } else { primary };
+        let primary_idle = self.bufs.get(&primary).is_none_or(Vec::is_empty);
+        let primary = if id != primary && primary_idle && self.bufs.get(&id).map_or(0, Vec::len) > 3_200 { id } else { primary };
         self.primary = Some(primary);
         if id != primary {
             for b in self.bufs.values_mut() {
@@ -88,7 +95,8 @@ impl Mixer {
             }
             return vec![];
         }
-        let mut out = std::mem::take(self.bufs.get_mut(&primary).unwrap());
+        let Some(buf) = self.bufs.get_mut(&primary) else { return vec![] };
+        let mut out = std::mem::take(buf);
         let n = out.len();
         for (k, b) in self.bufs.iter_mut() {
             if *k == primary {
@@ -119,19 +127,102 @@ impl Mixer {
 #[derive(Default)]
 struct Flags {
     aside: Vec<(f64, Option<f64>)>,
-    muted: bool,
-    paused: bool,
     collectors: HashMap<u64, Vec<f32>>,
     next_collector: u64,
 }
 
+/// State shared with the PulseAudio callbacks (`steno.pulse` thread).
+///
+/// No code path holds two of its locks at once.
 struct Shared {
     flags: Arc<Mutex<Flags>>,
+    /// Read on every buffer without taking `flags`. `Relaxed`: each is a standalone switch that
+    /// publishes no other memory, and a buffer racing with a toggle may land on either side.
+    muted: AtomicBool,
+    paused: AtomicBool,
+    /// `!flags.collectors.is_empty()`, written under the `flags` lock, so microphone buffers only
+    /// take that lock while a wake-word test records. `Relaxed`: the collectors themselves are
+    /// read under the lock; a buffer racing with `collector_start` may be missed.
+    collecting: AtomicBool,
     aec: Mutex<Option<EchoCanceller3>>,
     mixer: Mutex<Mixer>,
     /// Entrées des canaux, fermées à l'arrêt (les rappels du serveur son peuvent survivre un instant).
     me_feed: Mutex<Option<PipelineFeed>>,
     them_feed: Mutex<Option<PipelineFeed>>,
+}
+
+/// Locks one of `Shared`'s mutexes, recovering it when poisoned: no panic may cross the C
+/// callback, and every critical section on them leaves valid data at each step (sample buffers,
+/// an optional feed, the echo canceller's frame queues), so the state stays usable.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    /// A microphone buffer (PulseAudio callback).
+    fn on_mic(&self, samples: Vec<f32>) {
+        let mut processed = {
+            let mut aec = lock(&self.aec);
+            match aec.as_mut() {
+                Some(aec) => aec.capture(&samples),
+                None => samples,
+            }
+        };
+        if processed.is_empty() {
+            return;
+        }
+        if self.collecting.load(Ordering::Relaxed) {
+            let mut f = lock(&self.flags);
+            for c in f.collectors.values_mut() {
+                c.extend_from_slice(&processed);
+            }
+        }
+        // Muted microphone or pause: silence instead (silent VAD, continuous WAV and clock).
+        if self.muted.load(Ordering::Relaxed) || self.paused.load(Ordering::Relaxed) {
+            processed.fill(0.0);
+        }
+        let feed = lock(&self.me_feed);
+        if let Some(feed) = feed.as_ref() {
+            feed.feed(processed);
+        }
+    }
+
+    /// A buffer of the app stream `id` (PulseAudio callback).
+    fn on_app(&self, id: u64, samples: Vec<f32>) {
+        let mut mixed = lock(&self.mixer).push(id, samples);
+        if mixed.is_empty() {
+            return;
+        }
+        {
+            let mut aec = lock(&self.aec);
+            if let Some(aec) = aec.as_mut() {
+                aec.render(&mixed);
+            }
+        }
+        if self.paused.load(Ordering::Relaxed) {
+            mixed.fill(0.0);
+        }
+        let feed = lock(&self.them_feed);
+        if let Some(feed) = feed.as_ref() {
+            feed.feed(mixed);
+        }
+    }
+
+    fn collector_start(&self) -> u64 {
+        let mut f = lock(&self.flags);
+        f.next_collector += 1;
+        let id = f.next_collector;
+        f.collectors.insert(id, vec![]);
+        self.collecting.store(true, Ordering::Relaxed);
+        id
+    }
+
+    fn collector_take(&self, id: u64) -> Vec<f32> {
+        let mut f = lock(&self.flags);
+        let samples = f.collectors.remove(&id).unwrap_or_default();
+        self.collecting.store(!f.collectors.is_empty(), Ordering::Relaxed);
+        samples
+    }
 }
 
 #[derive(Default)]
@@ -203,7 +294,7 @@ impl Session {
             }
         }
 
-        let flags: Arc<Mutex<Flags>> = Arc::new(Mutex::new(Flags { muted, ..Default::default() }));
+        let flags: Arc<Mutex<Flags>> = Arc::new(Mutex::new(Flags::default()));
         let make = |channel: Channel, wav: Option<WavWriter>| {
             let flags = flags.clone();
             let errors = errors.clone();
@@ -217,7 +308,7 @@ impl Session {
                 meter: meter.clone(),
                 on_segment: Arc::new(move |u, text| {
                     let private = channel == Channel::Me && {
-                        let f = flags.lock().unwrap();
+                        let f = lock(&flags);
                         f.aside.iter().any(|(s, e)| *s <= u.t1() && e.unwrap_or(f64::INFINITY) >= u.t0())
                     };
                     let ts = iso8601(start_wall + chrono::Duration::milliseconds((u.t1() * 1000.0) as i64));
@@ -245,6 +336,9 @@ impl Session {
         // Le même verrou sert aux rappels du serveur son et aux segments (aparté).
         let shared = Arc::new(Shared {
             flags: flags.clone(),
+            muted: AtomicBool::new(muted),
+            paused: AtomicBool::new(false),
+            collecting: AtomicBool::new(false),
             aec: Mutex::new(aec),
             mixer: Mutex::new(Mixer::default()),
             me_feed: Mutex::new(Some(me.sender())),
@@ -305,25 +399,7 @@ impl Session {
 
     fn mic_sink(&self) -> crate::pulse::DataSink {
         let shared = self.shared.clone();
-        Box::new(move |samples: Vec<f32>| {
-            let processed = match shared.aec.lock().unwrap().as_mut() {
-                Some(aec) => aec.capture(&samples),
-                None => samples,
-            };
-            if processed.is_empty() {
-                return;
-            }
-            let mut f = shared.flags.lock().unwrap();
-            for c in f.collectors.values_mut() {
-                c.extend_from_slice(&processed);
-            }
-            // Micro coupé ou pause : du silence à la place (VAD muette, WAV et horloge continus).
-            let silent = f.muted || f.paused;
-            drop(f);
-            if let Some(feed) = shared.me_feed.lock().unwrap().as_ref() {
-                feed.feed(if silent { vec![0.0; processed.len()] } else { processed });
-            }
-        })
+        Box::new(move |samples: Vec<f32>| shared.on_mic(samples))
     }
 
     fn open_mic(&self, devices: &DeviceSnapshot) {
@@ -381,20 +457,7 @@ impl Session {
 
     fn app_sink(&self, id_cell: Arc<std::sync::atomic::AtomicU64>) -> crate::pulse::DataSink {
         let shared = self.shared.clone();
-        Box::new(move |samples: Vec<f32>| {
-            let id = id_cell.load(Ordering::SeqCst);
-            let mixed = shared.mixer.lock().unwrap().push(id, samples);
-            if mixed.is_empty() {
-                return;
-            }
-            if let Some(aec) = shared.aec.lock().unwrap().as_mut() {
-                aec.render(&mixed);
-            }
-            let paused = shared.flags.lock().unwrap().paused;
-            if let Some(feed) = shared.them_feed.lock().unwrap().as_ref() {
-                feed.feed(if paused { vec![0.0; mixed.len()] } else { mixed });
-            }
-        })
+        Box::new(move |samples: Vec<f32>| shared.on_app(id_cell.load(Ordering::SeqCst), samples))
     }
 
     fn open_app_stream(&self, source: RecordSource) -> anyhow::Result<u64> {
@@ -433,7 +496,7 @@ impl Session {
             }
             if let Some((id, _)) = a.global.take() {
                 self.pulse.close(id);
-                self.shared.mixer.lock().unwrap().remove(id);
+                lock(&self.shared.mixer).remove(id);
             }
             match self.open_app_stream(RecordSource::Monitor(sink.monitor_source.clone())) {
                 Ok(id) => {
@@ -454,7 +517,7 @@ impl Session {
         for k in stale {
             if let Some(id) = a.streams.remove(&k) {
                 self.pulse.close(id);
-                self.shared.mixer.lock().unwrap().remove(id);
+                lock(&self.shared.mixer).remove(id);
             }
         }
         for (index, sink) in desired {
@@ -504,11 +567,11 @@ impl Session {
         let mut a = self.apps.lock().unwrap();
         if let Some(k) = a.streams.iter().find(|(_, v)| **v == id).map(|(k, _)| *k) {
             a.streams.remove(&k);
-            self.shared.mixer.lock().unwrap().remove(id);
+            lock(&self.shared.mixer).remove(id);
         }
         if a.global.as_ref().map(|g| g.0) == Some(id) {
             a.global = None;
-            self.shared.mixer.lock().unwrap().remove(id);
+            lock(&self.shared.mixer).remove(id);
         }
     }
 
@@ -518,7 +581,7 @@ impl Session {
             return;
         }
         let wanted = crate::aec::wanted(devices.default_output_is_headphones());
-        let mut aec = self.shared.aec.lock().unwrap();
+        let mut aec = lock(&self.shared.aec);
         if wanted && aec.is_none() {
             *aec = EchoCanceller3::new();
             log::info("sortie sur haut-parleurs : annulation d'écho activée");
@@ -550,7 +613,7 @@ impl Session {
             a.streams.clear();
             a.global = None;
         }
-        *self.shared.mixer.lock().unwrap() = Mixer::default();
+        *lock(&self.shared.mixer) = Mixer::default();
         self.open_mic(devices);
         self.reconcile(devices);
     }
@@ -576,7 +639,7 @@ impl Session {
 
     pub fn set_aside(&self, on: bool) {
         let now = self.now();
-        let mut f = self.shared.flags.lock().unwrap();
+        let mut f = lock(&self.shared.flags);
         if on {
             if f.aside.last().map(|l| l.1.is_some()).unwrap_or(true) {
                 f.aside.push((now, None));
@@ -589,24 +652,20 @@ impl Session {
     }
 
     pub fn set_paused(&self, on: bool) {
-        self.shared.flags.lock().unwrap().paused = on;
+        self.shared.paused.store(on, Ordering::Relaxed);
     }
 
     pub fn set_muted(&self, on: bool) {
-        self.shared.flags.lock().unwrap().muted = on;
+        self.shared.muted.store(on, Ordering::Relaxed);
     }
 
     /// Enregistre `seconds` secondes du micro déjà ouvert (test du mot d'appel en réunion).
     pub fn collector_start(&self) -> u64 {
-        let mut f = self.shared.flags.lock().unwrap();
-        f.next_collector += 1;
-        let id = f.next_collector;
-        f.collectors.insert(id, vec![]);
-        id
+        self.shared.collector_start()
     }
 
     pub fn collector_take(&self, id: u64) -> Vec<f32> {
-        self.shared.flags.lock().unwrap().collectors.remove(&id).unwrap_or_default()
+        self.shared.collector_take(id)
     }
 
     // MARK: Arrêt
@@ -626,8 +685,8 @@ impl Session {
             }
         }
         // Plus aucun échantillon : les entrées des canaux sont fermées, ce qui termine leurs boucles.
-        *self.shared.me_feed.lock().unwrap() = None;
-        *self.shared.them_feed.lock().unwrap() = None;
+        *lock(&self.shared.me_feed) = None;
+        *lock(&self.shared.them_feed) = None;
         self.levels_stop.store(true, Ordering::SeqCst);
         if let Some(h) = self.levels.take() {
             let _ = h.join();
@@ -657,5 +716,96 @@ mod tests {
         assert!(m.push(2, vec![0.2; 4_000]).len() == 4_000);
         m.remove(2);
         assert_eq!(m.push(1, vec![0.5; 3]), vec![0.5; 3]);
+    }
+
+    #[test]
+    fn mixer_survives_its_primary_stream_disappearing() {
+        let mut m = Mixer::default();
+        assert_eq!(m.push(1, vec![0.1; 4]), vec![0.1; 4]);
+        m.remove(1);
+        assert_eq!(m.push(2, vec![0.2; 4]), vec![0.2; 4]);
+        m.primary = Some(9);
+        assert_eq!(m.push(2, vec![0.3; 2]), vec![0.3; 2]);
+    }
+
+    type Received = Box<dyn Fn() -> Vec<Vec<f32>>>;
+
+    fn shared(muted: bool) -> (Shared, Received, Received) {
+        let (me, me_received) = PipelineFeed::for_test();
+        let (them, them_received) = PipelineFeed::for_test();
+        let shared = Shared {
+            flags: Arc::default(),
+            muted: AtomicBool::new(muted),
+            paused: AtomicBool::new(false),
+            collecting: AtomicBool::new(false),
+            aec: Mutex::new(None),
+            mixer: Mutex::default(),
+            me_feed: Mutex::new(Some(me)),
+            them_feed: Mutex::new(Some(them)),
+        };
+        (shared, Box::new(me_received), Box::new(them_received))
+    }
+
+    #[test]
+    fn muted_and_paused_buffers_become_silence_of_the_same_length() {
+        let (s, me, them) = shared(true);
+        s.on_mic(vec![0.5; 320]);
+        assert_eq!(me(), vec![vec![0.0; 320]]);
+        s.muted.store(false, Ordering::Relaxed);
+        s.on_mic(vec![0.5; 320]);
+        assert_eq!(me(), vec![vec![0.5; 320]]);
+        s.paused.store(true, Ordering::Relaxed);
+        s.on_mic(vec![0.5; 160]);
+        s.on_app(7, vec![0.25; 160]);
+        assert_eq!(me(), vec![vec![0.0; 160]]);
+        assert_eq!(them(), vec![vec![0.0; 160]]);
+        s.paused.store(false, Ordering::Relaxed);
+        s.on_app(7, vec![0.25; 160]);
+        assert_eq!(them(), vec![vec![0.25; 160]]);
+    }
+
+    #[test]
+    fn collectors_record_the_microphone_only_while_running() {
+        let (s, me, _) = shared(true);
+        s.on_mic(vec![0.1; 10]);
+        assert!(!s.collecting.load(Ordering::Relaxed));
+        let first = s.collector_start();
+        s.on_mic(vec![0.2; 10]);
+        let second = s.collector_start();
+        // The wake-word test hears the microphone even while it is muted for the meeting.
+        assert_eq!(s.collector_take(first), vec![0.2; 10]);
+        assert!(s.collecting.load(Ordering::Relaxed));
+        assert!(s.collector_take(second).is_empty());
+        assert!(!s.collecting.load(Ordering::Relaxed));
+        assert!(s.collector_take(first).is_empty());
+        s.on_mic(vec![0.3; 10]);
+        assert_eq!(me(), vec![vec![0.0; 10]; 3]);
+    }
+
+    fn poison<T: Send>(m: &Mutex<T>) {
+        std::thread::scope(|sc| {
+            let poisoner = sc.spawn(|| {
+                let _guard = m.lock();
+                panic!("poisoning the lock on purpose");
+            });
+            assert!(poisoner.join().is_err());
+        });
+        assert!(m.is_poisoned());
+    }
+
+    #[test]
+    fn poisoned_locks_do_not_stop_the_callbacks() {
+        let (s, me, them) = shared(false);
+        poison(&s.flags);
+        poison(&s.aec);
+        poison(&s.mixer);
+        poison(&s.me_feed);
+        poison(&s.them_feed);
+        let id = s.collector_start();
+        s.on_mic(vec![0.5; 4]);
+        s.on_app(1, vec![0.25; 4]);
+        assert_eq!(me(), vec![vec![0.5; 4]]);
+        assert_eq!(them(), vec![vec![0.25; 4]]);
+        assert_eq!(s.collector_take(id), vec![0.5; 4]);
     }
 }

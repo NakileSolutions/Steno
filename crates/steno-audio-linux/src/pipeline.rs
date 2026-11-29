@@ -97,6 +97,13 @@ impl PipelineFeed {
             let _ = tx.send(Chunk { samples, at: Instant::now() });
         }
     }
+
+    /// A feed without a pipeline, and a function returning the buffers it received so far.
+    #[cfg(test)]
+    pub fn for_test() -> (PipelineFeed, impl Fn() -> Vec<Vec<f32>>) {
+        let (tx, rx) = unbounded::<Chunk>();
+        (PipelineFeed { tx: Some(tx) }, move || rx.try_iter().map(|c| c.samples).collect())
+    }
 }
 
 fn vad_loop(

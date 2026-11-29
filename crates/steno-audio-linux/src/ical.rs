@@ -4,7 +4,7 @@
 //! `RRULE` (FREQ DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY),
 //! `EXDATE`, `RECURRENCE-ID` (occurrence modifiée ou annulée), participants et organisateur.
 
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
+use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Weekday};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prop {
@@ -236,7 +236,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
             _ => {
                 let n: i64 = num.parse().ok()?;
                 num.clear();
-                total += n * match (c, in_time) {
+                let unit = match (c, in_time) {
                     ('W', _) => 7 * 86_400,
                     ('D', _) => 86_400,
                     ('H', true) => 3_600,
@@ -244,10 +244,11 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
                     ('S', true) => 1,
                     _ => return None,
                 };
+                total = total.checked_add(n.checked_mul(unit)?)?;
             }
         }
     }
-    Some(Duration::seconds(if neg { -total } else { total }))
+    Duration::try_seconds(if neg { -total } else { total })
 }
 
 // MARK: - Récurrence
@@ -299,14 +300,9 @@ pub fn parse_rrule(s: &str) -> Option<RRule> {
     (!r.freq.is_empty()).then_some(r)
 }
 
-fn add_months(d: NaiveDate, months: i64) -> Option<NaiveDate> {
-    let total = d.year() as i64 * 12 + d.month0() as i64 + months;
-    NaiveDate::from_ymd_opt((total / 12) as i32, (total % 12) as u32 + 1, 1)
-}
-
 fn days_in_month(first: NaiveDate) -> u32 {
-    let next = add_months(first, 1).unwrap();
-    (next - first).num_days() as u32
+    // Computed inside the month, so the last month `NaiveDate` can hold has a length too.
+    (29..=31).rev().find(|d| first.with_day(*d).is_some()).unwrap_or(28)
 }
 
 /// Jours d'un mois correspondant à BYDAY (avec rang) et BYMONTHDAY.
@@ -314,24 +310,28 @@ fn month_days(first: NaiveDate, rule: &RRule, default_day: u32) -> Vec<NaiveDate
     let n = days_in_month(first);
     let mut days: Vec<NaiveDate> = vec![];
     if !rule.by_month_day.is_empty() {
+        // RFC 5545: -1 is the last day of the month; days outside the month (0, -31 in February,
+        // 31 in April) are skipped.
         for &md in &rule.by_month_day {
-            let d = if md > 0 { md as u32 } else { (n as i32 + md + 1).max(1) as u32 };
-            if d <= n {
-                days.push(first.with_day(d).unwrap());
-            }
+            let day = if md > 0 {
+                u32::try_from(md).ok()
+            } else {
+                i32::try_from(n).ok().and_then(|n| n.checked_add(md)).and_then(|d| d.checked_add(1)).and_then(|d| u32::try_from(d).ok())
+            };
+            days.extend(day.filter(|d| (1..=n).contains(d)).and_then(|d| first.with_day(d)));
         }
     } else if !rule.by_day.is_empty() {
         for &(rank, wd) in &rule.by_day {
-            let all: Vec<NaiveDate> = (1..=n).map(|d| first.with_day(d).unwrap()).filter(|d| d.weekday() == wd).collect();
+            let all: Vec<NaiveDate> = (1..=n).filter_map(|d| first.with_day(d)).filter(|d| d.weekday() == wd).collect();
             match rank {
                 None => days.extend(all),
-                Some(r) if r > 0 => days.extend(all.get(r as usize - 1)),
-                Some(r) if r < 0 => days.extend(all.len().checked_sub((-r) as usize).and_then(|i| all.get(i))),
+                Some(r) if r > 0 => days.extend(all.get(r.unsigned_abs() as usize - 1)),
+                Some(r) if r < 0 => days.extend(all.len().checked_sub(r.unsigned_abs() as usize).and_then(|i| all.get(i))),
                 _ => {}
             }
         }
-    } else if default_day <= n {
-        days.push(first.with_day(default_day).unwrap());
+    } else {
+        days.extend(first.with_day(default_day));
     }
     days.sort();
     days.dedup();
@@ -339,6 +339,7 @@ fn month_days(first: NaiveDate, rule: &RRule, default_day: u32) -> Vec<NaiveDate
 }
 
 /// Débuts des occurrences (heure locale du fuseau de l'événement), dans l'ordre, jusqu'à `until_naive`.
+/// Expansion stops at the first step that would leave the range of `NaiveDate`.
 pub fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, max: usize) -> Vec<NaiveDateTime> {
     let time = start.time();
     let date = start.date();
@@ -357,47 +358,61 @@ pub fn occurrences(start: NaiveDateTime, rule: &RRule, horizon: NaiveDateTime, m
         out.push(t);
         true
     };
+    let after_horizon = |delta: Duration| horizon.checked_add_signed(delta).unwrap_or(NaiveDateTime::MAX);
     match rule.freq.as_str() {
         "DAILY" => {
+            let step = Duration::try_days(rule.interval);
             let mut d = date;
             loop {
+                // Checked before BYDAY, so a rule whose days never match still ends at the horizon.
+                let t = d.and_time(time);
+                if t > horizon || until.is_some_and(|u| t > u) {
+                    break;
+                }
                 let ok_day = rule.by_day.is_empty() || rule.by_day.iter().any(|(_, w)| *w == d.weekday());
                 if ok_day && !push(d, &mut out) {
                     break;
                 }
-                d += Duration::days(rule.interval);
+                match step.and_then(|s| d.checked_add_signed(s)) {
+                    Some(next) => d = next,
+                    None => break,
+                }
             }
         }
         "WEEKLY" => {
             let days: Vec<Weekday> =
                 if rule.by_day.is_empty() { vec![date.weekday()] } else { rule.by_day.iter().map(|(_, w)| *w).collect() };
+            let (step, limit) = (Duration::try_weeks(rule.interval), after_horizon(Duration::weeks(1)));
             // Semaines commençant le lundi (WKST=MO, valeur par défaut).
-            let mut week = date - Duration::days(date.weekday().num_days_from_monday() as i64);
+            let Some(mut week) = date.checked_sub_signed(Duration::days(date.weekday().num_days_from_monday() as i64)) else { return out };
             'outer: loop {
-                let mut in_week: Vec<NaiveDate> = days.iter().map(|w| week + Duration::days(w.num_days_from_monday() as i64)).collect();
+                let mut in_week: Vec<NaiveDate> =
+                    days.iter().filter_map(|w| week.checked_add_signed(Duration::days(w.num_days_from_monday() as i64))).collect();
                 in_week.sort();
                 for d in in_week {
                     if !push(d, &mut out) {
                         break 'outer;
                     }
                 }
-                week += Duration::weeks(rule.interval);
-                if week.and_time(time) > horizon + Duration::weeks(1) {
-                    break;
+                match step.and_then(|s| week.checked_add_signed(s)) {
+                    Some(next) if next.and_time(time) <= limit => week = next,
+                    _ => break,
                 }
             }
         }
         "MONTHLY" | "YEARLY" => {
-            let step = if rule.freq == "MONTHLY" { rule.interval } else { 12 * rule.interval };
-            let mut first = date.with_day(1).unwrap();
+            let interval = if rule.freq == "MONTHLY" { Some(rule.interval) } else { rule.interval.checked_mul(12) };
+            let step = interval.and_then(|i| u32::try_from(i).ok()).map(Months::new);
+            let limit = after_horizon(Duration::days(31));
+            let Some(mut first) = date.with_day(1) else { return out };
             'months: for _ in 0..2_400 {
                 for d in month_days(first, rule, date.day()) {
                     if !push(d, &mut out) {
                         break 'months;
                     }
                 }
-                match add_months(first, step) {
-                    Some(f) if f.and_time(time) <= horizon + Duration::days(31) => first = f,
+                match step.and_then(|s| first.checked_add_months(s)) {
+                    Some(f) if f.and_time(time) <= limit => first = f,
                     _ => break,
                 }
             }
@@ -531,7 +546,7 @@ pub fn expand(components: &[Vec<Prop>], from: DateTime<Local>, to: DateTime<Loca
         let starts: Vec<NaiveDateTime> = match get(ev, "RRULE").and_then(|r| parse_rrule(&r.value)) {
             Some(rule) => {
                 // Horizon dans l'heure du fuseau de l'événement (large d'un jour pour les décalages).
-                let horizon = to.naive_local() + Duration::days(1);
+                let horizon = to.naive_local().checked_add_signed(Duration::days(1)).unwrap_or(NaiveDateTime::MAX);
                 occurrences(dtstart.naive, &rule, horizon, 5_000)
             }
             None => vec![dtstart.naive],
@@ -548,14 +563,19 @@ pub fn expand(components: &[Vec<Prop>], from: DateTime<Local>, to: DateTime<Loca
                         continue;
                     }
                     let os = get(ov, "DTSTART").and_then(prop_time).and_then(|t| t.to_local()).unwrap_or(start);
-                    let oe = get(ov, "DTEND").and_then(prop_time).and_then(|t| t.to_local()).unwrap_or(os + duration);
+                    let Some(oe) =
+                        get(ov, "DTEND").and_then(prop_time).and_then(|t| t.to_local()).or_else(|| os.checked_add_signed(duration))
+                    else {
+                        continue;
+                    };
                     occurrence_of(ov, os, oe, dtstart.date_only)
                 }
                 None => {
                     if cancelled(ev) {
                         continue;
                     }
-                    occurrence_of(ev, start, start + duration, dtstart.date_only)
+                    let Some(end) = start.checked_add_signed(duration) else { continue };
+                    occurrence_of(ev, start, end, dtstart.date_only)
                 }
             };
             if occ.end > from && occ.start < to {
@@ -629,5 +649,67 @@ mod tests {
         // Quotidien tous les 2 jours jusqu'à une date.
         let r = parse_rrule("FREQ=DAILY;INTERVAL=2;UNTIL=20260205T000000Z").unwrap();
         assert_eq!(occurrences(start, &r, horizon, 100).len(), 3);
+    }
+
+    fn days_of(first: NaiveDate, rule: &str) -> Vec<u32> {
+        month_days(first, &parse_rrule(rule).unwrap(), 1).iter().map(|d| d.day()).collect()
+    }
+
+    fn month_and_day(o: &[NaiveDateTime]) -> Vec<String> {
+        o.iter().map(|d| d.format("%m-%d").to_string()).collect()
+    }
+
+    #[test]
+    fn negative_bymonthday_counts_from_the_end_and_skips_missing_days() {
+        let feb = NaiveDate::from_ymd_opt(2026, 2, 1).unwrap();
+        let apr = NaiveDate::from_ymd_opt(2026, 4, 1).unwrap();
+        assert_eq!(days_of(feb, "FREQ=MONTHLY;BYMONTHDAY=-1"), vec![28]);
+        assert_eq!(days_of(apr, "FREQ=MONTHLY;BYMONTHDAY=-1"), vec![30]);
+        assert_eq!(days_of(feb, "FREQ=MONTHLY;BYMONTHDAY=-28"), vec![1]);
+        assert_eq!(days_of(feb, "FREQ=MONTHLY;BYMONTHDAY=-31"), Vec::<u32>::new());
+        assert_eq!(days_of(apr, "FREQ=MONTHLY;BYMONTHDAY=-40"), Vec::<u32>::new());
+        assert_eq!(days_of(apr, "FREQ=MONTHLY;BYMONTHDAY=0"), Vec::<u32>::new());
+        assert_eq!(days_of(apr, "FREQ=MONTHLY;BYMONTHDAY=-2147483648"), Vec::<u32>::new());
+        assert_eq!(days_of(apr, "FREQ=MONTHLY;BYMONTHDAY=31,2147483647"), Vec::<u32>::new());
+        assert_eq!(days_of(feb, "FREQ=MONTHLY;BYMONTHDAY=-31,-1,15"), vec![15, 28]);
+        // Through the recurrence: day -31 exists only in 31-day months.
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        let horizon = NaiveDate::from_ymd_opt(2026, 5, 15).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        let o = occurrences(start, &parse_rrule("FREQ=MONTHLY;BYMONTHDAY=-31").unwrap(), horizon, 100);
+        assert_eq!(month_and_day(&o), vec!["01-01", "03-01", "05-01"]);
+    }
+
+    #[test]
+    fn recurrences_stop_at_the_last_representable_date() {
+        let last = NaiveDate::MAX.and_hms_opt(9, 0, 0).unwrap();
+        for rule in ["FREQ=DAILY", "FREQ=WEEKLY", "FREQ=MONTHLY", "FREQ=YEARLY", "FREQ=MONTHLY;BYMONTHDAY=-1"] {
+            assert_eq!(occurrences(last, &parse_rrule(rule).unwrap(), NaiveDateTime::MAX, 10), vec![last], "{rule}");
+        }
+        let near = (NaiveDate::MAX - Duration::days(2)).and_hms_opt(9, 0, 0).unwrap();
+        assert_eq!(occurrences(near, &parse_rrule("FREQ=DAILY").unwrap(), NaiveDateTime::MAX, 10).len(), 3);
+        assert_eq!(days_of(NaiveDate::MAX.with_day(1).unwrap(), "FREQ=MONTHLY;BYMONTHDAY=-1"), vec![31]);
+    }
+
+    #[test]
+    fn extreme_rule_values_do_not_panic() {
+        let start = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        for rule in [
+            "FREQ=DAILY;INTERVAL=9223372036854775807",
+            "FREQ=WEEKLY;INTERVAL=9223372036854775807",
+            "FREQ=MONTHLY;INTERVAL=9223372036854775807",
+            "FREQ=YEARLY;INTERVAL=9223372036854775807",
+            "FREQ=MONTHLY;INTERVAL=4294967295",
+        ] {
+            assert_eq!(occurrences(start, &parse_rrule(rule).unwrap(), NaiveDateTime::MAX, 10), vec![start], "{rule}");
+        }
+        let horizon = NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        for rule in ["FREQ=MONTHLY;BYDAY=-2147483648MO", "FREQ=MONTHLY;BYDAY=2147483647MO", "FREQ=DAILY;INTERVAL=7;BYDAY=TU"] {
+            assert!(occurrences(start, &parse_rrule(rule).unwrap(), horizon, 10).is_empty(), "{rule}");
+        }
+        assert_eq!(parse_duration("P99999999999999999W"), None);
+        assert_eq!(parse_duration("PT9223372036854775807S"), None);
+        // An event lasting past the end of the calendar is skipped, not a panic.
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:long\r\nSUMMARY:Atelier\r\nDTSTART:20261124T130000Z\r\nDURATION:P99999999D\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert!(expand(&vevents(ics), local("2026-11-23T00:00:00+01:00"), local("2026-11-28T00:00:00+01:00")).is_empty());
     }
 }

@@ -132,55 +132,292 @@ pub fn header(sample_rate: u32, data_bytes: u32) -> Vec<u8> {
     d
 }
 
-/// Lit un WAV PCM (8/16/24/32 bits entiers ou 32 bits flottants, toute fréquence, tout nombre de
-/// canaux) et le rend en Float32 mono 16 kHz.
-pub fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
-    let mut bytes = vec![];
-    File::open(path).with_context(|| format!("ouverture de {}", path.display()))?.read_to_end(&mut bytes)?;
-    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        bail!("{} n'est pas un fichier WAV", path.display());
-    }
-    // `fmt ` chunk: (format, channels, sample rate, bits per sample).
-    type Fmt = (u16, u16, u32, u16);
-    let (mut fmt, mut data): (Option<Fmt>, Option<&[u8]>) = (None, None);
-    let mut pos = 12;
-    while pos + 8 <= bytes.len() {
-        let id = &bytes[pos..pos + 4];
-        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        let body_end = (pos + 8 + size).min(bytes.len());
-        let body = &bytes[pos + 8..body_end];
-        if id == b"fmt " && body.len() >= 16 {
-            let le16 = |o: usize| u16::from_le_bytes([body[o], body[o + 1]]);
-            fmt = Some((le16(0), le16(2), u32::from_le_bytes(body[4..8].try_into().unwrap()), le16(14)));
-        } else if id == b"data" {
-            // Un WAV interrompu (taille 0 dans l'en-tête) : on prend tout ce qui suit.
-            data = Some(if size == 0 { &bytes[pos + 8..] } else { body });
+// MARK: - Reading
+
+/// Rate of every sample handed to the models.
+const TARGET_RATE: u32 = 16_000;
+
+/// Most samples `load_mono_16k` decodes at once (diarization, `--spike-transcribe`), both at the
+/// file's rate and at 16 kHz: 2 GiB per Float32 buffer, about 9 hours at 16 kHz.
+pub const MAX_FULL_READ_SAMPLES: u64 = 1 << 29;
+
+/// Chunks visited before both `fmt ` and `data` are found; real files have a handful.
+const MAX_CHUNKS: usize = 1_024;
+
+/// Bytes of the `fmt ` body that are read (`WAVEFORMATEXTENSIBLE` is 40 bytes long).
+const MAX_FMT_BYTES: usize = 40;
+
+/// Raw bytes decoded per read (at least one frame), so the file's bytes are never all in memory.
+const DECODE_BLOCK_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WavError {
+    NotWav,
+    MissingFmt,
+    MissingData,
+    TruncatedFmt,
+    UnsupportedEncoding { format: u16, bits: u16 },
+    NoChannels,
+    ZeroSampleRate,
+    TooManyChunks,
+    TooLong { samples: u64, limit: u64 },
+}
+
+impl std::fmt::Display for WavError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WavError::NotWav => write!(f, "not a RIFF/WAVE file"),
+            WavError::MissingFmt => write!(f, "WAV file without a fmt chunk"),
+            WavError::MissingData => write!(f, "WAV file without a data chunk"),
+            WavError::TruncatedFmt => write!(f, "WAV fmt chunk shorter than 16 bytes"),
+            WavError::UnsupportedEncoding { format, bits } => write!(f, "unsupported WAV encoding (format {format}, {bits} bits)"),
+            WavError::NoChannels => write!(f, "WAV file with zero channels"),
+            WavError::ZeroSampleRate => write!(f, "WAV file with a zero sample rate"),
+            WavError::TooManyChunks => write!(f, "WAV file with more than {MAX_CHUNKS} chunks before its audio"),
+            WavError::TooLong { samples, limit } => write!(f, "WAV audio of {samples} samples exceeds the {limit}-sample limit"),
         }
-        pos = pos + 8 + size + (size & 1);
     }
-    let (format, channels, rate, bits) = fmt.context("WAV sans bloc fmt")?;
-    let data = data.context("WAV sans bloc data")?;
-    let channels = channels.max(1) as usize;
-    let frame_bytes = channels * (bits as usize / 8);
-    if frame_bytes == 0 {
-        bail!("format WAV non pris en charge");
+}
+
+impl std::error::Error for WavError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    U8,
+    I16,
+    I24,
+    I32,
+    F32,
+}
+
+impl Encoding {
+    fn bytes(self) -> usize {
+        match self {
+            Encoding::U8 => 1,
+            Encoding::I16 => 2,
+            Encoding::I24 => 3,
+            Encoding::I32 | Encoding::F32 => 4,
+        }
     }
-    let sample = |b: &[u8]| -> f32 {
-        match (format, bits) {
-            (3, 32) => f32::from_le_bytes(b[..4].try_into().unwrap()),
-            (_, 16) => i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0,
-            (_, 24) => (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0,
-            (_, 32) => i32::from_le_bytes(b[..4].try_into().unwrap()) as f32 / 2_147_483_648.0,
-            (_, 8) => (b[0] as f32 - 128.0) / 128.0,
+
+    /// One sample in [-1, 1] (float samples are clamped, non-finite ones become silence);
+    /// `sample` is exactly `self.bytes()` long.
+    fn decode(self, sample: &[u8]) -> f32 {
+        match (self, sample) {
+            (Encoding::U8, &[a]) => (f32::from(a) - 128.0) / 128.0,
+            (Encoding::I16, &[a, b]) => f32::from(i16::from_le_bytes([a, b])) / 32_768.0,
+            (Encoding::I24, &[a, b, c]) => (i32::from_le_bytes([0, a, b, c]) >> 8) as f32 / 8_388_608.0,
+            (Encoding::I32, &[a, b, c, d]) => i32::from_le_bytes([a, b, c, d]) as f32 / 2_147_483_648.0,
+            (Encoding::F32, &[a, b, c, d]) => {
+                let v = f32::from_le_bytes([a, b, c, d]);
+                if v.is_finite() {
+                    v.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            }
             _ => 0.0,
         }
-    };
-    let step = bits as usize / 8;
-    let mono: Vec<f32> = data
-        .chunks_exact(frame_bytes)
-        .map(|f| (0..channels).map(|c| sample(&f[c * step..(c + 1) * step])).sum::<f32>() / channels as f32)
-        .collect();
-    Ok(crate::resample::linear(&mono, rate as f64, 16_000.0))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WavFormat {
+    encoding: Encoding,
+    channels: u16,
+    rate: u32,
+}
+
+fn le16(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn le32(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+impl WavFormat {
+    fn parse(body: &[u8]) -> Result<Self, WavError> {
+        let (Some(tag), Some(channels), Some(rate), Some(bits)) = (le16(body, 0), le16(body, 2), le32(body, 4), le16(body, 14)) else {
+            return Err(WavError::TruncatedFmt);
+        };
+        // WAVE_FORMAT_EXTENSIBLE: the real format code opens the sub-format GUID.
+        let format = if tag == 0xFFFE { le16(body, 24).unwrap_or(tag) } else { tag };
+        let encoding = match (format, bits) {
+            (1, 8) => Encoding::U8,
+            (1, 16) => Encoding::I16,
+            (1, 24) => Encoding::I24,
+            (1, 32) => Encoding::I32,
+            (3, 32) => Encoding::F32,
+            _ => return Err(WavError::UnsupportedEncoding { format, bits }),
+        };
+        if channels == 0 {
+            return Err(WavError::NoChannels);
+        }
+        if rate == 0 {
+            return Err(WavError::ZeroSampleRate);
+        }
+        Ok(WavFormat { encoding, channels, rate })
+    }
+
+    /// Never zero: `parse` rejects zero channels and every encoding has at least one byte.
+    fn frame_bytes(self) -> usize {
+        usize::from(self.channels) * self.encoding.bytes()
+    }
+
+    /// Average of the channels of one frame (`frame` is exactly `frame_bytes()` long).
+    fn mono(self, frame: &[u8]) -> f32 {
+        let sum: f32 = frame.chunks_exact(self.encoding.bytes()).map(|s| self.encoding.decode(s)).sum();
+        sum / f32::from(self.channels)
+    }
+}
+
+/// Where the audio sits in a WAV file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Layout {
+    format: WavFormat,
+    data_offset: u64,
+    /// Whole frames in the `data` chunk, clamped to the bytes actually present.
+    frames: u64,
+}
+
+/// Walks the RIFF chunks, reading only their 8-byte headers and the `fmt ` body. An interrupted
+/// recording (data size 0 or 0xFFFF_FFFF in the header) gets its audio up to the end of the file.
+fn parse_layout<R: Read + Seek>(r: &mut R, file_len: u64) -> Result<Layout> {
+    let mut riff = [0u8; 12];
+    if file_len < 12 {
+        bail!(WavError::NotWav);
+    }
+    r.seek(SeekFrom::Start(0))?;
+    r.read_exact(&mut riff)?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        bail!(WavError::NotWav);
+    }
+    let (mut format, mut data): (Option<WavFormat>, Option<(u64, u64)>) = (None, None);
+    let mut pos: u64 = 12;
+    let mut chunks = 0;
+    while format.is_none() || data.is_none() {
+        let Some(body_start) = pos.checked_add(8).filter(|end| *end <= file_len) else { break };
+        chunks += 1;
+        if chunks > MAX_CHUNKS {
+            bail!(WavError::TooManyChunks);
+        }
+        let mut head = [0u8; 8];
+        r.seek(SeekFrom::Start(pos))?;
+        r.read_exact(&mut head)?;
+        let [i0, i1, i2, i3, s0, s1, s2, s3] = head;
+        let size = u32::from_le_bytes([s0, s1, s2, s3]);
+        let available = file_len - body_start;
+        match &[i0, i1, i2, i3] {
+            b"fmt " => {
+                let mut body = [0u8; MAX_FMT_BYTES];
+                let len = u64::from(size).min(available).min(MAX_FMT_BYTES as u64) as usize;
+                r.read_exact(&mut body[..len])?;
+                format = Some(WavFormat::parse(&body[..len])?);
+            }
+            b"data" => {
+                let len = if size == 0 || size == u32::MAX { available } else { u64::from(size).min(available) };
+                data = Some((body_start, len));
+                if len == available {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        let Some(next) = body_start.checked_add(u64::from(size) + u64::from(size & 1)) else { break };
+        pos = next;
+    }
+    let format = format.ok_or(WavError::MissingFmt)?;
+    let (data_offset, data_len) = data.ok_or(WavError::MissingData)?;
+    Ok(Layout { format, data_offset, frames: data_len / format.frame_bytes() as u64 })
+}
+
+/// Reads excerpts of a PCM WAV (8/16/24/32-bit integer or 32-bit float, any rate, any channel
+/// count) as 16 kHz mono Float32, seeking to each excerpt instead of loading the whole file
+/// (`WavClipReader` in `Retranscriber.swift`).
+pub struct WavClipReader {
+    file: File,
+    layout: Layout,
+}
+
+impl WavClipReader {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let len = file.metadata().with_context(|| format!("reading {}", path.display()))?.len();
+        let layout = parse_layout(&mut file, len).with_context(|| format!("reading {}", path.display()))?;
+        Ok(WavClipReader { file, layout })
+    }
+
+    /// Mono samples of frames `start..end` at the file's own rate (clamped to the audio).
+    fn read_frames(&mut self, start: u64, end: u64) -> Result<Vec<f32>> {
+        let end = end.min(self.layout.frames);
+        if end <= start {
+            return Ok(vec![]);
+        }
+        let format = self.layout.format;
+        let frame_bytes = format.frame_bytes();
+        let offset = start
+            .checked_mul(frame_bytes as u64)
+            .and_then(|o| o.checked_add(self.layout.data_offset))
+            .context("WAV excerpt offset out of range")?;
+        let total = usize::try_from(end - start)?;
+        let block_frames = (DECODE_BLOCK_BYTES / frame_bytes).max(1);
+        let mut mono = Vec::new();
+        mono.try_reserve_exact(total).context("not enough memory for the WAV audio")?;
+        let mut buf = vec![0u8; total.min(block_frames) * frame_bytes];
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut left = total;
+        while left > 0 {
+            let n = left.min(block_frames);
+            let bytes = &mut buf[..n * frame_bytes];
+            self.file.read_exact(bytes).context("WAV audio shorter than its header says")?;
+            mono.extend(bytes.chunks_exact(frame_bytes).map(|f| format.mono(f)));
+            left -= n;
+        }
+        Ok(mono)
+    }
+
+    fn to_target_rate(&self, mono: Vec<f32>) -> Vec<f32> {
+        let rate = self.layout.format.rate;
+        if rate == TARGET_RATE {
+            mono
+        } else {
+            crate::resample::linear(&mono, f64::from(rate), f64::from(TARGET_RATE))
+        }
+    }
+
+    /// Converts a position between the file's rate and 16 kHz, rounding down or up.
+    fn convert(position: u64, from: u32, to: u32, round_up: bool) -> u64 {
+        let scaled = u128::from(position) * u128::from(to);
+        let (from, extra) = (u128::from(from), if round_up { u128::from(from) - 1 } else { 0 });
+        u64::try_from((scaled + extra) / from).unwrap_or(u64::MAX)
+    }
+}
+
+impl crate::post::ClipSource for WavClipReader {
+    fn length(&self) -> usize {
+        let samples = Self::convert(self.layout.frames, self.layout.format.rate, TARGET_RATE, false);
+        usize::try_from(samples).unwrap_or(usize::MAX)
+    }
+
+    fn read(&mut self, range: std::ops::Range<usize>) -> Result<Vec<f32>> {
+        let rate = self.layout.format.rate;
+        let start = Self::convert(range.start as u64, TARGET_RATE, rate, false);
+        let end = Self::convert(range.end as u64, TARGET_RATE, rate, true);
+        let mono = self.read_frames(start, end)?;
+        Ok(self.to_target_rate(mono))
+    }
+}
+
+/// Reads a whole PCM WAV as 16 kHz mono Float32 (at most `MAX_FULL_READ_SAMPLES`).
+pub fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
+    let mut reader = WavClipReader::open(path)?;
+    let samples = reader.layout.frames.max(crate::post::ClipSource::length(&reader) as u64);
+    if samples > MAX_FULL_READ_SAMPLES {
+        return Err(WavError::TooLong { samples, limit: MAX_FULL_READ_SAMPLES }).with_context(|| format!("reading {}", path.display()));
+    }
+    let mono = reader.read_frames(0, reader.layout.frames).with_context(|| format!("reading {}", path.display()))?;
+    Ok(reader.to_target_rate(mono))
 }
 
 #[cfg(test)]
@@ -225,5 +462,204 @@ mod tests {
         let mut w = WavWriter::create(&p, 100).unwrap();
         w.append_silence(100 * 3600).unwrap();
         assert!((w.duration_seconds() - 3600.0).abs() < 1e-9);
+    }
+
+    use crate::post::ClipSource;
+    use std::io::Cursor;
+
+    fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut c = id.to_vec();
+        c.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        c.extend_from_slice(body);
+        if body.len() % 2 == 1 {
+            c.push(0);
+        }
+        c
+    }
+
+    fn fmt(format: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
+        let block = channels * bits / 8;
+        let mut b = vec![];
+        b.extend_from_slice(&format.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
+        b.extend_from_slice(&block.to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b
+    }
+
+    /// A `data` chunk whose header declares `declared` bytes, followed by `payload`.
+    fn data(declared: u32, payload: &[u8]) -> Vec<u8> {
+        let mut c = b"data".to_vec();
+        c.extend_from_slice(&declared.to_le_bytes());
+        c.extend_from_slice(payload);
+        c
+    }
+
+    fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
+        let body: Vec<u8> = chunks.concat();
+        let mut f = b"RIFF".to_vec();
+        f.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+        f.extend_from_slice(b"WAVE");
+        f.extend_from_slice(&body);
+        f
+    }
+
+    fn pcm16(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    fn write(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    fn layout_error(bytes: &[u8]) -> WavError {
+        let err = parse_layout(&mut Cursor::new(bytes), bytes.len() as u64).unwrap_err();
+        *err.downcast_ref::<WavError>().unwrap_or_else(|| panic!("not a WavError: {err:#}"))
+    }
+
+    #[test]
+    fn clip_reader_16k_mono_reads_exact_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let samples: Vec<i16> = (0..48_000).map(|i| (i % 30_000) as i16).collect();
+        let p = write(&dir, "me.wav", &riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 16)), chunk(b"data", &pcm16(&samples))]));
+        let mut r = WavClipReader::open(&p).unwrap();
+        assert_eq!(r.length(), 48_000);
+        let clip = r.read(16_000..16_010).unwrap();
+        let expected: Vec<f32> = samples[16_000..16_010].iter().map(|s| f32::from(*s) / 32_768.0).collect();
+        assert_eq!(clip, expected);
+        // Reads in any order on the same open file, past the end clamped, empty ranges empty.
+        assert_eq!(r.read(0..3).unwrap(), vec![0.0, 1.0 / 32_768.0, 2.0 / 32_768.0]);
+        assert_eq!(r.read(47_998..60_000).unwrap().len(), 2);
+        assert!(r.read(50_000..60_000).unwrap().is_empty());
+        assert!(r.read(10..10).unwrap().is_empty());
+        assert_eq!(load_mono_16k(&p).unwrap().len(), 48_000);
+    }
+
+    #[test]
+    fn clip_reader_resamples_48k_stereo_and_skips_extra_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        // One second at (0.5, 0.25), then one second at (-0.5, -0.5).
+        let mut frames = vec![];
+        for i in 0..96_000 {
+            let (l, r) = if i < 48_000 { (16_384i16, 8_192i16) } else { (-16_384, -16_384) };
+            frames.extend_from_slice(&[l, r]);
+        }
+        let bytes = riff(&[
+            chunk(b"JUNK", &[0; 7]),
+            chunk(b"fmt ", &fmt(1, 2, 48_000, 16)),
+            chunk(b"LIST", b"INFOabc"),
+            chunk(b"data", &pcm16(&frames)),
+        ]);
+        let p = write(&dir, "them.wav", &bytes);
+        let mut r = WavClipReader::open(&p).unwrap();
+        assert_eq!(r.length(), 32_000);
+        let first = r.read(4_000..12_000).unwrap();
+        assert_eq!(first.len(), 8_000);
+        assert!(first.iter().all(|s| (s - 0.375).abs() < 1e-6));
+        let second = r.read(20_000..30_000).unwrap();
+        assert_eq!(second.len(), 10_000);
+        assert!(second.iter().all(|s| (s + 0.5).abs() < 1e-6));
+        assert_eq!(load_mono_16k(&p).unwrap().len(), 32_000);
+    }
+
+    #[test]
+    fn interrupted_headers_read_up_to_the_end_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = pcm16(&[1_000; 1_601]);
+        for declared in [0, u32::MAX] {
+            let mut bytes = riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 16)), data(declared, &payload)]);
+            bytes.push(0x7f); // half a sample: dropped
+            let p = write(&dir, "me.wav", &bytes);
+            let mut r = WavClipReader::open(&p).unwrap();
+            assert_eq!(r.length(), 1_601, "declared {declared:#x}");
+            assert_eq!(r.read(1_600..1_700).unwrap(), vec![1_000.0 / 32_768.0]);
+            assert_eq!(load_mono_16k(&p).unwrap().len(), 1_601);
+        }
+        // A declared size larger than the file is clamped to what is there.
+        let p = write(&dir, "short.wav", &riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 16)), data(1 << 20, &payload)]));
+        assert_eq!(WavClipReader::open(&p).unwrap().length(), 1_601);
+    }
+
+    #[test]
+    fn every_pcm_encoding_is_decoded() {
+        let cases: Vec<(Vec<u8>, Vec<u8>, f32)> = vec![
+            (fmt(1, 1, 16_000, 8), vec![192], 0.5),
+            (fmt(1, 1, 16_000, 24), vec![0x00, 0x00, 0xC0], -0.5),
+            (fmt(1, 1, 16_000, 32), 0x4000_0000i32.to_le_bytes().to_vec(), 0.5),
+            (fmt(3, 1, 16_000, 32), 0.25f32.to_le_bytes().to_vec(), 0.25),
+            (fmt(3, 1, 16_000, 32), f32::NAN.to_le_bytes().to_vec(), 0.0),
+            (fmt(3, 1, 16_000, 32), f32::INFINITY.to_le_bytes().to_vec(), 0.0),
+            (fmt(3, 2, 16_000, 32), [f32::MAX.to_le_bytes(), f32::MAX.to_le_bytes()].concat(), 1.0),
+            (fmt(3, 2, 16_000, 32), [(-3.0f32).to_le_bytes(), 0.5f32.to_le_bytes()].concat(), -0.25),
+        ];
+        for (format, sample, expected) in cases {
+            let bytes = riff(&[chunk(b"fmt ", &format), chunk(b"data", &sample)]);
+            let mut file = Cursor::new(bytes.clone());
+            let layout = parse_layout(&mut file, bytes.len() as u64).unwrap();
+            assert_eq!(layout.frames, 1);
+            let offset = layout.data_offset as usize;
+            let frame = &bytes[offset..offset + layout.format.frame_bytes()];
+            assert_eq!(layout.format.mono(frame), expected, "{:?}", layout.format);
+        }
+        // WAVE_FORMAT_EXTENSIBLE carrying float samples.
+        let mut ext = fmt(0xFFFE, 2, 48_000, 32);
+        ext.extend_from_slice(&22u16.to_le_bytes());
+        ext.extend_from_slice(&32u16.to_le_bytes());
+        ext.extend_from_slice(&3u32.to_le_bytes());
+        ext.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        let bytes = riff(&[chunk(b"fmt ", &ext), chunk(b"data", &[0; 16])]);
+        let layout = parse_layout(&mut Cursor::new(&bytes), bytes.len() as u64).unwrap();
+        assert_eq!((layout.format.encoding, layout.format.channels, layout.frames), (Encoding::F32, 2, 2));
+    }
+
+    #[test]
+    fn corrupt_headers_are_rejected() {
+        let pcm = || chunk(b"data", &[0; 4]);
+        assert_eq!(layout_error(b"RIFF"), WavError::NotWav);
+        assert_eq!(layout_error(b"RIFX\0\0\0\0WAVEfmt "), WavError::NotWav);
+        assert_eq!(layout_error(&riff(&[chunk(b"fmt ", &fmt(1, 0, 16_000, 16)), pcm()])), WavError::NoChannels);
+        assert_eq!(layout_error(&riff(&[chunk(b"fmt ", &fmt(1, 1, 0, 16)), pcm()])), WavError::ZeroSampleRate);
+        assert_eq!(
+            layout_error(&riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 12)), pcm()])),
+            WavError::UnsupportedEncoding { format: 1, bits: 12 }
+        );
+        assert_eq!(
+            layout_error(&riff(&[chunk(b"fmt ", &fmt(3, 1, 16_000, 16)), pcm()])),
+            WavError::UnsupportedEncoding { format: 3, bits: 16 }
+        );
+        assert_eq!(
+            layout_error(&riff(&[chunk(b"fmt ", &fmt(6, 1, 8_000, 8)), pcm()])),
+            WavError::UnsupportedEncoding { format: 6, bits: 8 }
+        );
+        assert_eq!(layout_error(&riff(&[chunk(b"fmt ", &[1, 0, 1, 0]), pcm()])), WavError::TruncatedFmt);
+        assert_eq!(layout_error(&riff(&[pcm()])), WavError::MissingFmt);
+        assert_eq!(layout_error(&riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 16))])), WavError::MissingData);
+        // A chunk claiming 4 GiB ends the walk without overflowing.
+        let mut huge = b"LIST".to_vec();
+        huge.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(layout_error(&riff(&[huge, chunk(b"fmt ", &fmt(1, 1, 16_000, 16)), pcm()])), WavError::MissingFmt);
+        let many: Vec<Vec<u8>> = (0..=MAX_CHUNKS).map(|_| chunk(b"JUNK", &[])).collect();
+        assert_eq!(layout_error(&riff(&many)), WavError::TooManyChunks);
+    }
+
+    #[test]
+    fn whole_file_reads_are_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        // 8-bit mono, interrupted header, sparse audio one sample over the limit.
+        let p = write(&dir, "long.wav", &riff(&[chunk(b"fmt ", &fmt(1, 1, 16_000, 8)), data(0, &[])]));
+        let file = OpenOptions::new().write(true).open(&p).unwrap();
+        file.set_len(std::fs::metadata(&p).unwrap().len() + MAX_FULL_READ_SAMPLES + 1).unwrap();
+        let err = load_mono_16k(&p).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<WavError>(),
+            Some(&WavError::TooLong { samples: MAX_FULL_READ_SAMPLES + 1, limit: MAX_FULL_READ_SAMPLES })
+        );
+        // The excerpt reader still opens it and reads a window.
+        let mut r = WavClipReader::open(&p).unwrap();
+        assert_eq!(r.read(1_000..1_100).unwrap(), vec![-1.0; 100]);
     }
 }
