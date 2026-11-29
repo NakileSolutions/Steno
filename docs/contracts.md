@@ -420,8 +420,10 @@ leurs valeurs par défaut. Structure (valeurs par défaut) :
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another
-  agent), and `privacy.consent_reminder`. `privacy.excluded_titles` and
-  `correlation.exclude_words` are merged (nothing is removed), `correlation.mode` never becomes
+  agent), and `privacy.consent_reminder`. `privacy.excluded_titles`,
+  `correlation.exclude_words` and `audio.vocabulary` are merged (nothing is removed; vocabulary
+  words are trimmed and compared case-insensitively, so a file with only
+  `[audio] vocabulary = [...]` shares a team's jargon), `correlation.mode` never becomes
   `auto`, retention can only get shorter, and an app with `browser: true` is never enabled by
   an import. `agent.tiers.*.effort` must match `[a-z0-9_-]{1,20}`.
 

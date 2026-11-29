@@ -40,6 +40,15 @@ fn toml_equipe_sans_donnees_perso() {
 }
 
 #[test]
+fn team_toml_adds_vocabulary() {
+    let mut cur = Settings::default();
+    cur.audio.vocabulary = vec!["Brindille".into(), "ms-pricing".into()];
+    let m = cur.merge_team_toml("[audio]\nvocabulary = [\"ORION\", \"brindille\", \" ms-stations \", \"\"]\n").unwrap();
+    assert_eq!(m.audio.vocabulary, ["Brindille", "ms-pricing", "ORION", "ms-stations"], "added, never removed");
+    assert_eq!(cur.merge_team_toml("[audio]\nvocabulary = []\n").unwrap().audio.vocabulary, cur.audio.vocabulary);
+}
+
+#[test]
 fn team_toml_without_security_choices() {
     let cur = Settings::default();
     let t = "[agent]\nallow_api_key = true\nmax_parallel = 3\n[updates]\nauto_install = true\n";

@@ -451,7 +451,15 @@ export function createMockBackend(): Backend {
         throw `Valeur invalide pour « ${kv[1]} ».`;
       }
     }
-    return next as unknown as Settings;
+    const out = next as unknown as Settings;
+    // Like the core: the team's vocabulary is added to the user's, none is removed.
+    const vocabulary = [...settings.audio.vocabulary];
+    for (const w of out.audio.vocabulary ?? []) {
+      const word = String(w).trim();
+      if (word && !vocabulary.some((v) => v.trim().toLowerCase() === word.toLowerCase())) vocabulary.push(word);
+    }
+    out.audio.vocabulary = vocabulary;
+    return out;
   }
 
   // --- Contexte des réunions ---
