@@ -10,6 +10,9 @@
 //   → « le PDF a été envoyé », « une a p i » is left as is); alone, only after a label word and
 //   before a pause or « et »/« ou » (« l'option a. » → « l'option A. », « le plan a été validé »
 //   is unchanged), or paired with another letter (« a ou b » → « A ou B »);
+// - after an elided article, a run may start with « a » or « y » (« l'a g » → « l'AG »,
+//   « l'A.P.I. » → « l'API »), as long as it has another letter (« il l'a vu », « il l'y a mis »
+//   are unchanged);
 // - a letter glued to something else is left alone: elisions (« l'API », « j'ai »), hyphenated
 //   words (« e-mail », « a-t-il »), symbols (« n° », « C++ », « Q&A »), file names (« main.c »);
 // - a letter right after a number is a unit (« 12 h 30 », « 3 m », « 5 p.m. »);
@@ -141,16 +144,22 @@ enum SpelledLetters {
         let inner = run.dropLast()
         let explicit = run.count > 1 && inner.allSatisfy { sepAfter($0) == "." || sepAfter($0) == "-" }
         let dotted = explicit && inner.allSatisfy { sepAfter($0) == "." }
+        // « l'a g », « l'A.P.I. »: an acronym after an elided article.
+        let elidedRun = run[0] >= 2 && ["'", "’"].contains(tokenText(run[0] - 1))
+            && ["l", "L", "d", "D"].contains(tokenText(run[0] - 2))
         let span: [Int]
         if explicit {
             let joined = run.map { tokenText($0).lowercased() }.joined()
             if dottedExceptions.contains(joined) { return nil }
             span = run
         } else {
-            // Spoken run: « a » and « y » at either end are words (« il y a b », « p d f a été »).
-            let lead = run.prefix(while: { isWordLetter(tokens[$0], in: text) }).count
+            // Spoken run: « a » and « y » at either end are words (« il y a b », « p d f a été »),
+            // except at the start right after an elided article, where they need another letter
+            // (« l'a g » → « l'AG », but « il l'a vu », « il l'y a mis »).
+            let lead = elidedRun ? 0 : run.prefix(while: { isWordLetter(tokens[$0], in: text) }).count
             let trail = run.dropFirst(lead).reversed().prefix(while: { isWordLetter(tokens[$0], in: text) }).count
             let core = Array(run[lead..<(run.count - trail)])
+            if elidedRun && core.allSatisfy({ isWordLetter(tokens[$0], in: text) }) { return nil }
             if let first = core.first, let last = core.last {
                 let blankEdges = (lead == 0 || isBlank(tokenText(first - 1)))
                     && (trail == 0 || isBlank(sepAfter(last)))
@@ -167,7 +176,8 @@ enum SpelledLetters {
         guard let first = span.first, let last = span.last else { return nil }
         let start = tokens[first].range.lowerBound
         var end = tokens[last].range.upperBound
-        if start > text.startIndex {
+        let elided = elidedRun && first == run[0]
+        if !elided && start > text.startIndex {
             let before = text[text.index(before: start)]
             if !before.isWhitespace && !opening.contains(before) { return nil }
         }
