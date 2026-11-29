@@ -9,7 +9,7 @@ pub fn spawn(inner: Arc<Inner>) {
     // Battement de cœur (la CLI sait ainsi que l'app traite la file de tâches). A single
     // process owns it: see `Db::beat_heartbeat`.
     let i = inner.clone();
-    tokio::spawn(async move {
+    inner.tasks.spawn(async move {
         let pid = std::process::id();
         loop {
             let _ = i.db.beat_heartbeat(pid);
@@ -25,8 +25,12 @@ pub fn spawn(inner: Arc<Inner>) {
             }
         }
     });
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+    let tasks = inner.tasks.clone();
+    tasks.spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+            _ = inner.shutdown.cancelled() => return,
+        }
         loop {
             if let Err(e) = run_once(&inner) {
                 tracing::warn!("maintenance : {e:#}");

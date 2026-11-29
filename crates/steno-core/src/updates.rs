@@ -790,8 +790,12 @@ pub fn missing_tools(path: &str) -> Vec<&'static str> {
 /// Vérification au démarrage puis toutes les 6 h ; installation automatique si demandée,
 /// hors réunion.
 pub fn spawn(inner: Arc<Inner>) {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(30)).await;
+    let tasks = inner.tasks.clone();
+    tasks.spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+            _ = inner.shutdown.cancelled() => return,
+        }
         loop {
             let s = inner.settings().updates;
             if s.check {

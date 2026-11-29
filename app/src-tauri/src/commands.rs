@@ -597,17 +597,21 @@ pub async fn doctor(st: State<'_, AppState>) -> R<Vec<DoctorItem>> {
     Ok(steno_core::doctor::run(&st.core, false).await)
 }
 
+/// Removes files and rewrites the database off the UI thread.
 #[tauri::command]
-pub fn delete_all_data(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
+pub async fn delete_all_data(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
-    st.core.delete_all_data().map_err(er)
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.delete_all_data()).await.map_err(|e| e.to_string())?.map_err(er)
 }
 
 // ------------------------------------------------------------------ permissions (macOS) et état du son (Linux)
 
+/// Off the UI thread: on Linux, reading the sound server state runs `pactl`.
 #[tauri::command]
-pub fn get_permissions(st: State<'_, AppState>) -> R<steno_core::permissions::Permissions> {
-    Ok(st.core.permissions())
+pub async fn get_permissions(st: State<'_, AppState>) -> R<steno_core::permissions::Permissions> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.permissions()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -651,5 +655,5 @@ pub fn complete_onboarding(window: tauri::WebviewWindow, st: State<'_, AppState>
 
 #[tauri::command]
 pub fn log_ui_error(message: String) {
-    tracing::error!(target: "ui", "{}", message.chars().take(4000).collect::<String>());
+    steno_core::core::log_ui_error(&message);
 }

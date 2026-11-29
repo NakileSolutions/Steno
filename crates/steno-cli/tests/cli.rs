@@ -137,6 +137,22 @@ fn export_transcript_formats_without_asides() {
     assert!(!out.status.success());
 }
 
+/// Output piped to a reader that already left (`steno … | head -n 1`): the command ends
+/// quietly with success instead of panicking.
+#[test]
+fn closed_stdout_ends_the_command_quietly() {
+    let h = std::env::temp_dir().join(format!("steno-cli-closed-stdout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = steno(&h).args(["settings", "show"]).stdout(writer).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{:?}: {err}", out.status);
+    assert!(!err.contains("panicked"), "{err}");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();

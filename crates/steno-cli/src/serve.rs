@@ -148,13 +148,14 @@ pub async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     eprintln!("Sténo sert l'API sur http://{addr}/api ; interface : http://{addr}/?backend=http");
-    let shutdown = core.clone();
+    let (owner, signal) = (core.clone(), core.clone());
     axum::serve(listener, router(core, ui, addr.port()))
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
-            shutdown.shutdown();
+            signal.shutdown();
         })
         .await?;
+    crate::stop_core(&owner).await;
     Ok(())
 }
 
