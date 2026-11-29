@@ -135,6 +135,13 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Linux: no TCC; permissions are reported `granted` as soon as the sound server answers
   (see `crates/steno-audio-linux/README.md`).
 - The `captures` Playwright project rewrites `docs/screenshots/` (`screenshots` skill).
+- Playwright `getByText('…')` matches substrings, case-insensitively: right after a click it can
+  match the button just clicked and pass before the screen changes. Use `{ exact: true }`, or a
+  role locator for what the action should produce (its `name` is a substring match too unless
+  `exact: true`).
+- Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
+  can happen just after the awaiting caller resumes. A weak reference to that result may still
+  be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
 
 ## Skills
 

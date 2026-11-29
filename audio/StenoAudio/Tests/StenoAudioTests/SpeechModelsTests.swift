@@ -44,37 +44,54 @@ private final class TrackedDiarizer: SpeakerDiarizer {
 }
 
 /// Records, at each load, which of the models loaded before are still alive.
+///
+/// `SpeechModels` hands models out through `Task` results. A finished task keeps its result until
+/// the concurrency runtime drops its own reference to the task, which can happen just after the
+/// awaiting caller has resumed: a model that `SpeechModels` already released may outlive it by a
+/// moment. Each load therefore waits, up to `releaseGrace`, for the earlier models to be freed
+/// before recording which ones are still alive. A model that `SpeechModels` still references never
+/// gets freed, so it is still reported once the grace period is over.
 private final class TrackingBackend: SpeechBackend {
     let asrName = "fake"
+    var releaseGrace: Duration
     private var loaded: [(String, () -> Bool)] = []
     private(set) var aliveAtLoad: [String: [String]] = [:]
 
-    private func track(_ name: String, _ object: AnyObject) {
+    init(releaseGrace: Duration = .seconds(2)) {
+        self.releaseGrace = releaseGrace
+    }
+
+    private func track(_ name: String, _ object: AnyObject) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + releaseGrace
+        while loaded.contains(where: { $0.1() }), clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
         aliveAtLoad[name] = loaded.filter { $0.1() }.map(\.0)
         loaded.append((name, { [weak object] in object != nil }))
     }
 
     func loadRecognizer() async throws -> SpeechRecognizer {
         let r = TrackedRecognizer()
-        track("asr", r)
+        await track("asr", r)
         return r
     }
 
     func loadVADFactory() async throws -> () -> VoiceActivityDetector {
         let model = FakeModel()
-        track("vad", model)
+        await track("vad", model)
         return { TrackedVAD(model: model) }
     }
 
     func loadDiarizer() async throws -> SpeakerDiarizer {
         let d = TrackedDiarizer()
-        track("diarizer", d)
+        await track("diarizer", d)
         return d
     }
 
     func loadFinalRecognizer(language: String) async throws -> FinalRecognizer {
         let r = TrackedRecognizer()
-        track("final", r)
+        await track("final", r)
         return r
     }
 }
@@ -119,15 +136,19 @@ final class SpeechModelsTests: XCTestCase {
     }
 
     /// Loads the live ASR and VAD models, as a capture does, without keeping them.
-    private func loadLiveModels(_ models: SpeechModels) async {
+    private func loadLiveModels(_ models: SpeechModels, _ backend: TrackingBackend) async {
+        // The ASR model is meant to stay loaded while the VAD loads: no release to wait for.
+        let grace = backend.releaseGrace
+        backend.releaseGrace = .zero
         _ = await models.recognizer()
         _ = await models.makeVAD()
+        backend.releaseGrace = grace
     }
 
     func testRetranscriptionFreesLiveModelsWhenNoCaptureRuns() async throws {
         let backend = TrackingBackend()
         let models = SpeechModels(backend: backend, forceEnergyVAD: false)
-        await loadLiveModels(models)
+        await loadLiveModels(models, backend)
 
         // Just after `stop`: the deferred unload has not run yet when the core asks for the
         // retranscription. Parakeet and Silero must be gone before Canary is loaded.
@@ -138,16 +159,18 @@ final class SpeechModelsTests: XCTestCase {
     func testDiarizationFreesLiveModelsWhenNoCaptureRuns() async throws {
         let backend = TrackingBackend()
         let models = SpeechModels(backend: backend, forceEnergyVAD: false)
-        await loadLiveModels(models)
+        await loadLiveModels(models, backend)
 
         _ = try await models.diarizer(captureRunning: false)
         XCTAssertEqual(backend.aliveAtLoad["diarizer"], [])
     }
 
     func testBatchJobsKeepLiveModelsWhileACaptureRuns() async throws {
-        let backend = TrackingBackend()
+        // The live models are expected to stay alive: waiting for their release would only
+        // slow the test down.
+        let backend = TrackingBackend(releaseGrace: .zero)
         let models = SpeechModels(backend: backend, forceEnergyVAD: false)
-        await loadLiveModels(models)
+        await loadLiveModels(models, backend)
 
         // A new meeting started right after the previous one: its models stay loaded.
         _ = try await models.finalRecognizer(language: "en", captureRunning: true)
