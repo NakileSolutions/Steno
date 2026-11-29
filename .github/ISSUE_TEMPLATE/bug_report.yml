@@ -1,0 +1,75 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This repository is public: **use made-up data only**. No real
+        meeting content, company, customer or colleague names, personal paths, keys or tokens,
+        in the text, logs or screenshots.
+
+        A security problem? Do not open an issue: see [SECURITY.md](https://github.com/NakileSolutions/Steno/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, including any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings → …
+        2. Start listening…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Sténo version
+      description: "`steno --version`, or Settings → Updates."
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (Apple Silicon)
+        - Linux (Debian or Ubuntu, .deb package)
+        - Linux (built from source)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: install
+    attributes:
+      label: How you installed it
+      description: Prebuilt release (install script or .deb), or built from source (`make install`).
+  - type: input
+    id: agent
+    attributes:
+      label: AI agent CLI
+      description: The agent chosen in Settings, if the bug involves it (Claude Code, Codex, OpenCode…).
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines, with any real data removed.
+      render: text
+  - type: checkboxes
+    id: data
+    attributes:
+      label: Public repository
+      options:
+        - label: This report contains no real meeting content, names, paths, keys or tokens.
+          required: true
