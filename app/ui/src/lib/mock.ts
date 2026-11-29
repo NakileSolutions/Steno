@@ -523,7 +523,7 @@ export function createMockBackend(): Backend {
   const updateStatus: UpdateStatus = {
     current: '0.1.0', latest: '0.2.0', available: true, url: 'https://github.com/NakileSolutions/Steno/releases/tag/v0.2.0',
     notes: '## Nouveautés\n- Contexte et documents dans le compte rendu\n- Formats de sortie personnalisés', published_at: iso(new Date()),
-    checked_at: iso(new Date()), state: 'idle', message: null, source_dir: '/Users/camille/dev/steno', can_install: true, log_path: null,
+    checked_at: iso(new Date()), state: 'idle', message: null, source_dir: '/Users/camille/dev/steno', can_install: true, prebuilt_fallback: false, log_path: null,
   };
   const emitUpdate = () => emit('steno://update', clone(updateStatus));
 
@@ -985,9 +985,10 @@ export function createMockBackend(): Backend {
       emitUpdate();
       return clone(updateStatus);
     },
-    install_update: () => {
+    install_update: (a) => {
       if (liveStore()) throw 'Une réunion est en cours : installez la mise à jour après la réunion.';
       if (!updateStatus.available) throw 'Aucune nouvelle version à installer.';
+      if (!updateStatus.can_install && !(a.prebuilt && updateStatus.prebuilt_fallback)) throw updateStatus.message ?? 'Installation impossible.';
       updateStatus.state = 'installing';
       updateStatus.message = `Installation de Sténo ${updateStatus.latest}… (quelques minutes)`;
       emitUpdate();

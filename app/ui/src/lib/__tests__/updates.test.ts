@@ -4,7 +4,7 @@ import type { UpdateStatus } from '../types';
 
 const base: UpdateStatus = {
   current: '0.1.0', latest: '0.2.0', available: true, url: null, notes: null, published_at: null, checked_at: null,
-  state: 'idle', message: null, source_dir: null, can_install: true, log_path: null,
+  state: 'idle', message: null, source_dir: null, can_install: true, prebuilt_fallback: false, log_path: null,
 };
 
 describe('updateBadge', () => {

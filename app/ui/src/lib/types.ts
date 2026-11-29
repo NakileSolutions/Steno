@@ -416,6 +416,8 @@ export type UpdateStatus = {
   message: string | null;
   source_dir: string | null;
   can_install: boolean;
+  /** Built from source but the sources cannot be updated: the verified prebuilt release can replace it, after confirmation. */
+  prebuilt_fallback: boolean;
   log_path: string | null;
 };
 

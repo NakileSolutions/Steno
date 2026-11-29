@@ -337,6 +337,7 @@ export const api = {
   // Mises à jour
   getUpdateStatus: () => call<UpdateStatus>('get_update_status'),
   checkUpdate: () => call<UpdateStatus>('check_update'),
-  installUpdate: () => call<null>('install_update'),
+  /** `prebuilt`: replace a build from source with the verified prebuilt release (after the user confirmed). */
+  installUpdate: (prebuilt = false) => call<null>('install_update', { prebuilt }),
   restartApp: () => call<null>('restart_app'),
 };

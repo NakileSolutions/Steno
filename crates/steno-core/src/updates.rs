@@ -105,6 +105,11 @@ pub struct UpdateStatus {
     pub source_dir: Option<String>,
     /// L'installation depuis l'app est possible (sources trouvées et propres).
     pub can_install: bool,
+    /// Sténo was built here but its sources cannot be updated (local changes, other branch,
+    /// missing tools): the verified prebuilt release can replace it instead. Only after the
+    /// user confirms; never automatically.
+    #[serde(default)]
+    pub prebuilt_fallback: bool,
     /// Journal de la dernière installation.
     pub log_path: Option<String>,
 }
@@ -441,6 +446,16 @@ impl Inner {
     }
 }
 
+/// The prebuilt release can be offered instead of a blocked source update.
+fn prebuilt_fallback(has_source: bool, source_blocked: bool, prebuilt_ok: bool) -> bool {
+    has_source && source_blocked && prebuilt_ok
+}
+
+/// `prebuilt_fallback` for this computer.
+fn fallback_here(blocker: &Option<String>) -> bool {
+    prebuilt_fallback(source_dir().is_some(), blocker.is_some(), prebuilt_blocker().is_none())
+}
+
 /// État initial (avant toute vérification).
 pub fn initial_status() -> UpdateStatus {
     let dir = source_dir();
@@ -450,6 +465,7 @@ pub fn initial_status() -> UpdateStatus {
         state: "idle".into(),
         source_dir: dir.map(|d| d.display().to_string()),
         can_install: blocker.is_none(),
+        prebuilt_fallback: fallback_here(&blocker),
         message: blocker,
         ..Default::default()
     }
@@ -474,6 +490,7 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
     let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
     let dir = source_dir();
     let blocker = install_method().err();
+    let fallback = fallback_here(&blocker);
     match res {
         Ok(rel) => {
             // Only a strict `vX.Y.Z` tag is an offered version.
@@ -492,6 +509,7 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
                     u.state = if was_installed { "installed".into() } else { "idle".into() };
                     u.source_dir = dir.as_ref().map(|d| d.display().to_string());
                     u.can_install = blocker.is_none();
+                    u.prebuilt_fallback = fallback;
                     u.message = blocker.clone();
                 }
             });
@@ -525,8 +543,9 @@ pub async fn check(inner: &Inner) -> Result<UpdateStatus> {
     Ok(inner.update_status())
 }
 
-/// Installe la dernière version publiée depuis les sources (quelques minutes).
-pub async fn install(inner: Arc<Inner>) -> Result<()> {
+/// Installe la dernière version publiée (quelques minutes). `prebuilt`: the user confirmed
+/// replacing a build from source with the verified prebuilt release.
+pub async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
     let log = crate::paths::logs_dir().join("update.log");
     // The state switches to "installing" under the same lock as the test: two simultaneous
     // requests cannot start two installs.
@@ -550,6 +569,12 @@ pub async fn install(inner: Arc<Inner>) -> Result<()> {
         }
         if inner.db.live_meeting()?.is_some() {
             bail!("une réunion est en cours : installez la mise à jour après la réunion");
+        }
+        if prebuilt {
+            return match prebuilt_blocker() {
+                None => Ok(Method::Prebuilt),
+                Some(why) => Err(anyhow::anyhow!("{why}")),
+            };
         }
         install_method().map_err(|why| anyhow::anyhow!("{why}"))
     })();
@@ -773,7 +798,7 @@ pub fn spawn(inner: Arc<Inner>) {
                 if let Ok(st) = check(&inner).await {
                     let idle = inner.db.live_meeting().ok().flatten().is_none();
                     if s.auto_install && st.available && st.can_install && st.state == "idle" && idle {
-                        if let Err(e) = install(inner.clone()).await {
+                        if let Err(e) = install(inner.clone(), false).await {
                             tracing::warn!("installation automatique : {e:#}");
                         }
                     }
@@ -844,6 +869,18 @@ mod tests {
         {
             assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
         }
+    }
+
+    #[test]
+    fn prebuilt_offered_only_for_a_blocked_source_build() {
+        // Built here, sources blocked, prebuilt usable: offered (after confirmation).
+        assert!(prebuilt_fallback(true, true, true));
+        // Sources usable: the normal source update, nothing else to offer.
+        assert!(!prebuilt_fallback(true, false, true));
+        // No source clone: the prebuilt release is already the normal path.
+        assert!(!prebuilt_fallback(false, true, true));
+        // No prebuilt release for this computer, or its tools are missing.
+        assert!(!prebuilt_fallback(true, true, false));
     }
 
     #[test]
@@ -1081,19 +1118,19 @@ mod tests {
             call_app: None,
         };
         inner.db.insert_meeting(&m).unwrap();
-        let e = install(inner.clone()).await.unwrap_err().to_string();
+        let e = install(inner.clone(), false).await.unwrap_err().to_string();
         assert!(e.contains("réunion est en cours"), "{e}");
         let st = inner.update_status();
         assert_eq!(st.state, "idle", "state restored after the refusal");
         assert_eq!(st.message, None);
         inner.update.lock().unwrap().state = "installing".into();
-        assert!(install(inner.clone()).await.unwrap_err().to_string().contains("déjà en cours"));
+        assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("déjà en cours"));
         {
             let mut u = inner.update.lock().unwrap();
             u.state = "idle".into();
             u.latest = Some("9.9.9-rc1".into());
         }
-        assert!(install(inner.clone()).await.unwrap_err().to_string().contains("version invalide"));
+        assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("version invalide"));
         assert_eq!(inner.update_status().state, "idle");
         core.shutdown();
     }
