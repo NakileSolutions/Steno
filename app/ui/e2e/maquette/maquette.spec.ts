@@ -418,8 +418,9 @@ test.describe('réglages', () => {
 
   test('agent IA : modèle et réflexion par usage, enregistrés', async ({ page }) => {
     await open(page, '/settings?section=agent');
-    // Mention de l'auteur, discrète, en bas des Réglages.
-    await expect(page.getByText(/^Sténo \d+\.\d+\.\d+ · Développé par Nakile Solutions$/)).toBeVisible();
+    // Version and link to the project's website, discreet, at the bottom of Settings.
+    await expect(page.getByText(/^Sténo \d+\.\d+\.\d+ ·/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'getsteno.app' })).toHaveAttribute('href', 'https://getsteno.app');
     await expect(page.getByText('Modèle par niveau')).toHaveCount(0);
 
     const defaults = page.getByRole('radiogroup', { name: 'Agent par défaut' });
