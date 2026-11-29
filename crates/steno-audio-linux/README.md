@@ -20,7 +20,7 @@ logs **only on stderr**. No audio ever leaves the computer; only the models are 
 | Permissions | TCC | none: `microphone` / `system_audio` = `granted` as soon as the sound server responds, `accessibility` = `granted` if X11 is reachable, `calendar` = `granted` if a source exists |
 
 The system-independent parts are faithful ports of the Swift code, with their tests: protocol,
-segmenter, false-sentence filter, vocabulary correction, re-transcription, diarization
+segmenter, false-sentence filter, vocabulary correction, spelled-out letters, re-transcription, diarization
 formatting, title heuristics, device sorting, sound cue.
 
 Measured performance (4 x86_64 cores): Parakeet transcribes about ten times faster than real

@@ -25,7 +25,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   listening*").
 - **Live transcription** on your computer, with your voice ("Me", microphone) kept apart from
   the others' (audio of the call app). Pause, mute the mic in Sténo, delete a sentence, filter
-  out sentences hallucinated from noise.
+  out sentences hallucinated from noise. Your vocabulary fixes the spelling of service, team and
+  product names, and spelled-out acronyms are written as such ("p d f" → "PDF", "plan b" → "plan B").
 - **In-person meetings**: everything goes through the computer's microphone; speakers are told
   apart at the end of the meeting.
 - **End-of-meeting re-transcription** with a more accurate model and a fixed language (French

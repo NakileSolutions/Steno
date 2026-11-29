@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
-use crate::filters::{VocabularyCorrector, hallucination};
+use crate::filters::{VocabularyCorrector, hallucination, normalize_letters};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
 use crate::segmenter::{SAMPLE_RATE, SegmenterConfig, Utterance, UtteranceSegmenter};
@@ -219,7 +219,7 @@ fn asr_loop(
         let started = Instant::now();
         match recognizer.transcribe(&u.samples) {
             Ok(raw) => {
-                let text = corrector.correct(raw.trim());
+                let text = corrector.correct(&normalize_letters(raw.trim()));
                 if text.is_empty() {
                     continue;
                 }

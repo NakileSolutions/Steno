@@ -346,6 +346,7 @@ End of stdin stops the sidecar.
 | `Segmenter.swift` | VAD protocol, energy VAD, utterance segmenter |
 | `Transcriber.swift` | `SpeechRecognizer` / `SpeechBackend` protocols, model loading |
 | `VocabularyCorrector.swift` | dictionary-based correction (case, accents, separators) |
+| `SpelledLetters.swift` | spelled-out acronyms and lone letters (« p d f » → « PDF », « plan b » → « plan B »), before the vocabulary |
 | `FluidAudioBackend.swift` | **only file depending on FluidAudio** (Parakeet, Silero, diarization) |
 | `Diarizer.swift` | formatting of speaker turns (`S1`, `S2`…) |
 | `WavWriter.swift` | 16-bit 16 kHz mono WAV (only if `keep_audio`), files with mode 0600 |

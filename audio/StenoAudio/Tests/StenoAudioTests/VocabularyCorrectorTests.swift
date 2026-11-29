@@ -21,6 +21,26 @@ final class VocabularyCorrectorTests: XCTestCase {
         XCTAssertEqual(corrector.correct("andro mède"), "Andromède")
     }
 
+    func testKeepsTheWordsNextToATerm() {
+        let c = VocabularyCorrector(vocabulary: ["Sténo", "Atlas", "Brindille", "Lampadaire"])
+        for text in ["Atlas a redémarré cette nuit", "on déploie Atlas à midi", "Sténo a-t-on reçu le devis",
+                     "Brindille et Atlas sont à jour", "les erreurs de Brindille de ce matin",
+                     "on relance le Lampadaire demain", "Atlas, a priori, tient la charge"] {
+            XCTAssertEqual(c.correct(text), text, text)
+        }
+        // Close misspellings are still fixed, without eating the neighbour either.
+        XCTAssertEqual(c.correct("atlass a redémarré"), "Atlas a redémarré")
+        XCTAssertEqual(c.correct("la brindile de ce matin"), "la Brindille de ce matin")
+        XCTAssertEqual(c.correct("le lampadère et Atlas"), "le Lampadaire et Atlas")
+    }
+
+    func testLongerEntryContainingAnotherStillMatches() {
+        let c = VocabularyCorrector(vocabulary: ["Atlas", "Atlas Cloud", "ms-booking", "booking"])
+        XCTAssertEqual(c.correct("atlas clou est en panne"), "Atlas Cloud est en panne")
+        XCTAssertEqual(c.correct("le service ms booking"), "le service ms-booking")
+        XCTAssertEqual(c.correct("atlas a redémarré"), "Atlas a redémarré")
+    }
+
     func testWindowDoesNotCrossPunctuation() {
         XCTAssertEqual(corrector.correct("ms, booking"), "ms, booking")
     }

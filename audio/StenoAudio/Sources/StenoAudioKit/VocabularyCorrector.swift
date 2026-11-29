@@ -55,8 +55,8 @@ struct VocabularyCorrector {
             for n in stride(from: longest, through: 1, by: -1) {
                 let window = Array(words[i..<(i + n)])
                 guard Self.joinable(window, tokens: tokens, in: text) else { continue }
-                let joined = window.map { Self.normalize(String(text[tokens[$0].range])) }.joined()
-                guard let entry = bestMatch(for: joined, windowSize: n) else { continue }
+                guard let (entry, distance) = windowMatch(window, tokens: tokens, in: text) else { continue }
+                if innerWindowIsCloser(window, entry: entry, distance: distance, tokens: tokens, in: text) { continue }
 
                 let start = tokens[window.first!].range.lowerBound
                 let end = tokens[window.last!].range.upperBound
@@ -75,12 +75,36 @@ struct VocabularyCorrector {
 
     // MARK: Correspondance
 
-    private func bestMatch(for joined: String, windowSize: Int) -> Entry? {
+    /// Best entry for a window of words, with its edit distance.
+    private func windowMatch(_ window: [Int], tokens: [Token], in text: String) -> (entry: Entry, distance: Int)? {
+        let joined = window.map { Self.normalize(String(text[tokens[$0].range])) }.joined()
+        return bestMatch(for: joined, windowSize: window.count)
+    }
+
+    /// An approximate match on a window can absorb a short neighbouring word (« Atlas a » is
+    /// one edit away from « Atlas »). Such a window is rejected when a smaller window inside it
+    /// matches the same entry more closely: the extra word is not part of the term.
+    private func innerWindowIsCloser(_ window: [Int], entry: Entry, distance: Int,
+                                     tokens: [Token], in text: String) -> Bool {
+        guard distance > 0 else { return false }
+        for length in 1..<window.count {
+            for start in 0...(window.count - length) {
+                let inner = Array(window[start..<(start + length)])
+                if let match = windowMatch(inner, tokens: tokens, in: text),
+                   match.entry.key == entry.key, match.distance < distance {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func bestMatch(for joined: String, windowSize: Int) -> (entry: Entry, distance: Int)? {
         guard !joined.isEmpty else { return nil }
         var best: (entry: Entry, distance: Int)?
         let a = Array(joined)
         for entry in entries {
-            if joined == entry.key { return entry }
+            if joined == entry.key { return (entry, 0) }
             // Approché : fenêtre de taille comparable, même initiale, longueur proche.
             guard windowSize <= entry.tokenCount + 1, joined.count >= 4 else { continue }
             let limit = Self.maxDistance(forLength: entry.key.count)
@@ -93,7 +117,7 @@ struct VocabularyCorrector {
                 best = (entry, d)
             }
         }
-        return best?.entry
+        return best
     }
 
     static func maxDistance(forLength n: Int) -> Int {
