@@ -8,12 +8,12 @@ use crate::model::*;
 use crate::prompts::Sources;
 use crate::settings::Settings;
 use crate::{now_iso, policy::ReadOnlyPolicy};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, Notify};
+use tokio::sync::{Notify, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -156,48 +156,34 @@ impl Inner {
     }
 
     fn meeting_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.meeting_locks.lock().unwrap().entry(key.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        self.meeting_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// Lance l'agent choisi. `SessionMode::New("")` = « session de la réunion » (reprise si
     /// l'agent sait le faire).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn run_agent(
-        &self,
-        meeting: Option<&Meeting>,
-        tier: Tier,
-        tools: ToolAccess,
-        session: SessionMode,
-        prompt: String,
-        budget: u32,
-        repos: Option<Vec<PathBuf>>,
-    ) -> Result<RunResult> {
-        self.run_agent_with(meeting, tier, tools, session, prompt, budget, repos, CancellationToken::new()).await
+    pub async fn run_agent(&self, call: AgentCall<'_>) -> Result<RunResult> {
+        self.run_agent_with(call, CancellationToken::new()).await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn run_agent_with(
-        &self,
-        meeting: Option<&Meeting>,
-        tier: Tier,
-        mut tools: ToolAccess,
-        session: SessionMode,
-        prompt: String,
-        budget: u32,
-        repos: Option<Vec<PathBuf>>,
-        cancel: CancellationToken,
-    ) -> Result<RunResult> {
+    pub async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
+        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos } = call;
         if meeting.map(|m| m.confidential).unwrap_or(false) {
             bail!("réunion confidentielle : aucun appel IA");
         }
         let s = self.settings();
         let adapter = self.adapter_for_tier(tier)?;
         let caps = adapter.capabilities();
-        if let ToolAccess::ReadOnly { connectors } = &mut tools {
-            if !caps.tool_deny_list && !connectors.is_empty() {
-                tracing::warn!("{} ne sait pas bloquer les outils MCP en écriture : connecteurs retirés", adapter.id());
-                connectors.clear();
-            }
+        if let ToolAccess::ReadOnly { connectors } = &mut tools
+            && !caps.tool_deny_list
+            && !connectors.is_empty()
+        {
+            tracing::warn!("{} ne sait pas bloquer les outils MCP en écriture : connecteurs retirés", adapter.id());
+            connectors.clear();
         }
         let key = meeting.map(|m| m.id.clone()).unwrap_or_else(|| "_global".into());
         let run_dir = crate::paths::meeting_subdir(&crate::paths::runs_dir(), &key).context("identifiant de réunion invalide")?;
@@ -251,16 +237,16 @@ impl Inner {
         let cancel = cancel.child_token();
         let cancel_key = meeting.map(|m| format!("meeting:{}:{}", m.id, uuid::Uuid::new_v4().simple()));
         if let Some(k) = &cancel_key {
-            self.cancels.lock().unwrap().insert(k.clone(), cancel.clone());
+            self.cancels.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), cancel.clone());
         }
         // Meeting switched to confidential in the meantime: nothing is sent.
-        if let Some(m) = meeting {
-            if self.db.get_meeting(&m.id)?.map(|f| f.confidential).unwrap_or(false) {
-                if let Some(k) = &cancel_key {
-                    self.cancels.lock().unwrap().remove(k);
-                }
-                bail!("réunion confidentielle : aucun appel IA");
+        if let Some(m) = meeting
+            && self.db.get_meeting(&m.id)?.map(|f| f.confidential).unwrap_or(false)
+        {
+            if let Some(k) = &cancel_key {
+                self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
             }
+            bail!("réunion confidentielle : aucun appel IA");
         }
         let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
         tokio::spawn(async move {
@@ -272,7 +258,7 @@ impl Inner {
         });
         let mut res = adapter.run(req, tx, cancel).await;
         if let Some(k) = &cancel_key {
-            self.cancels.lock().unwrap().remove(k);
+            self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
         }
         // Session perdue (purgée par le CLI) : on recommence une fois avec une nouvelle session.
         if let (Err(e), SessionMode::Resume(_), Some(m)) = (&res, &session, meeting) {
@@ -282,22 +268,21 @@ impl Inner {
                 bail!("la session de l'agent a expiré ; relancez la demande");
             }
         }
-        if let (Ok(r), Some(m)) = (&mut res, meeting) {
-            if uses_meeting_session {
-                if let Some(sid) = r.session_id.clone().or(match &session {
-                    SessionMode::New(id) | SessionMode::Resume(id) => Some(id.clone()),
-                    SessionMode::None => None,
-                }) {
-                    self.db.set_agent_session(&m.id, adapter.id(), Some(&sid))?;
-                }
-            }
+        if let (Ok(r), Some(m)) = (&mut res, meeting)
+            && uses_meeting_session
+            && let Some(sid) = r.session_id.clone().or(match &session {
+                SessionMode::New(id) | SessionMode::Resume(id) => Some(id.clone()),
+                SessionMode::None => None,
+            })
+        {
+            self.db.set_agent_session(&m.id, adapter.id(), Some(&sid))?;
         }
         res
     }
 
     pub fn set_live_state(&self, f: impl FnOnce(&mut LiveState)) {
         let st = {
-            let mut s = self.live_state.lock().unwrap();
+            let mut s = self.live_state.lock().unwrap_or_else(|e| e.into_inner());
             f(&mut s);
             s.clone()
         };
@@ -313,7 +298,7 @@ impl Inner {
     }
 
     pub fn send_live(&self, cmd: LiveCmd) -> bool {
-        if let Some(h) = self.live.lock().unwrap().as_ref() {
+        if let Some(h) = self.live.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             return h.send(cmd);
         }
         false
@@ -376,6 +361,29 @@ fn is_publish_request(query: &str) -> bool {
         || (start > 0 && is_verb(start))
         || ["sur slack", "dans slack", "sur teams", "par mail", "par e-mail", "par email"].iter().any(|p| n.contains(p))
         || ["by email", "by e-mail", "by mail", "via email", "via e-mail", "via slack", "via teams"].iter().any(|p| n.contains(p))
+}
+
+/// One agent run asked by the core, for [`Inner::run_agent`].
+#[derive(Debug)]
+pub struct AgentCall<'a> {
+    /// Meeting the run belongs to: refused when it is confidential, and its agent session is
+    /// resumed with `SessionMode::New("")`.
+    pub meeting: Option<&'a Meeting>,
+    pub tier: Tier,
+    pub tools: ToolAccess,
+    pub session: SessionMode,
+    pub prompt: String,
+    /// Maximum number of tool calls.
+    pub budget: u32,
+    /// Repositories the agent may read.
+    pub repos: Option<Vec<PathBuf>>,
+}
+
+impl<'a> AgentCall<'a> {
+    /// A run without tools, session, tool budget or repositories.
+    pub fn new(meeting: Option<&'a Meeting>, tier: Tier, prompt: String) -> Self {
+        AgentCall { meeting, tier, tools: ToolAccess::None, session: SessionMode::None, prompt, budget: 0, repos: None }
+    }
 }
 
 /// Cœur de Sténo (clonable).
@@ -441,7 +449,7 @@ impl Core {
         crate::maintenance::spawn(self.inner.clone());
         crate::updates::spawn(self.inner.clone());
         let handle = crate::live::spawn(self.inner.clone(), !other_alive);
-        *self.inner.live.lock().unwrap() = Some(handle);
+        *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
     }
 
     /// Signals every background task to stop and closes the task tracker, so that a wait ends
@@ -511,7 +519,7 @@ impl Core {
         s.save(&self.inner.db)?;
         let rev = uuid::Uuid::new_v4().to_string();
         self.inner.db.set_runtime(SETTINGS_REV, &rev)?;
-        *self.inner.settings_rev.lock().unwrap() = Some(rev);
+        *self.inner.settings_rev.lock().unwrap_or_else(|e| e.into_inner()) = Some(rev);
         self.inner.apply_settings(s.clone());
         Ok(s)
     }
@@ -542,7 +550,7 @@ impl Core {
             .flatten()
             .and_then(|(s, _)| serde_json::from_str::<crate::permissions::Permissions>(&s).ok())
             .unwrap_or_default();
-        p.available = self.inner.live_state.lock().unwrap().sidecar == "running";
+        p.available = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).sidecar == "running";
         crate::permissions::with_system_info(p, &self.inner.db)
     }
 
@@ -573,12 +581,12 @@ impl Core {
     }
 
     pub fn live_state(&self) -> LiveState {
-        let mut s = self.inner.live_state.lock().unwrap().clone();
+        let mut s = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         s.pending_requests = self.inner.db.count_active_requests().unwrap_or(0);
-        if let Some(m) = &s.meeting {
-            if let Ok(Some(fresh)) = self.inner.db.get_meeting(&m.id) {
-                s.meeting = Some(fresh);
-            }
+        if let Some(m) = &s.meeting
+            && let Ok(Some(fresh)) = self.inner.db.get_meeting(&m.id)
+        {
+            s.meeting = Some(fresh);
         }
         self.inner.localized_live(s)
     }
@@ -615,7 +623,7 @@ impl Core {
             bail!("cette réunion n'est pas une réunion prévue");
         }
         // L'heure prévue devient maintenant : la réunion est reprise au démarrage.
-        self.inner.db.with(|c| c.execute("UPDATE meetings SET started_at=?2 WHERE id=?1", rusqlite::params![id, crate::now_iso()]))?;
+        self.inner.db.with(|c| c.execute("UPDATE meetings SET started_at=?2 WHERE id=?1", rusqlite::params![id, now_iso()]))?;
         let started = self.start_meeting_with(None, in_person).await?;
         if started.id != id {
             bail!("une autre réunion a été démarrée ({})", started.id);
@@ -681,7 +689,7 @@ impl Core {
 
     /// Micros et sorties disponibles (dernière liste reçue du sidecar).
     pub fn audio_devices(&self) -> crate::sidecar::AudioDevices {
-        self.inner.audio_devices.lock().unwrap().clone()
+        self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Enregistre un énoncé de test du mot d'appel (micro, N secondes).
@@ -753,7 +761,7 @@ impl Core {
             // Summary, correlation, export: jobs cancelled, agent runs stopped.
             self.inner.db.cancel_meeting_jobs(id, &["report", "correlate", "export", "request"])?;
             let prefix = format!("meeting:{id}:");
-            for (k, tok) in self.inner.cancels.lock().unwrap().iter() {
+            for (k, tok) in self.inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).iter() {
                 if k.starts_with(&prefix) {
                     tok.cancel();
                 }
@@ -772,17 +780,17 @@ impl Core {
             self.inner.jobs_notify.notify_one();
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
-        let mut st = self.inner.live_state.lock().unwrap().clone();
-        if let Some(m) = &mut st.meeting {
-            if m.id == id {
-                m.confidential = on;
-                drop(st);
-                self.inner.set_live_state(|s| {
-                    if let Some(m) = &mut s.meeting {
-                        m.confidential = on;
-                    }
-                });
-            }
+        let mut st = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(m) = &mut st.meeting
+            && m.id == id
+        {
+            m.confidential = on;
+            drop(st);
+            self.inner.set_live_state(|s| {
+                if let Some(m) = &mut s.meeting {
+                    m.confidential = on;
+                }
+            });
         }
         Ok(())
     }
@@ -888,7 +896,7 @@ impl Core {
     pub fn report_now(&self, id: &str) -> Result<()> {
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         if self.inner.db.set_job_start("report", id, None)? == 0 {
-            self.inner.report_now.lock().unwrap().insert(id.to_string());
+            self.inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
         }
         self.inner.jobs_notify.notify_one();
         self.inner.emit(CoreEvent::MeetingsChanged);
@@ -992,7 +1000,7 @@ impl Core {
                     exclude_globs: vec![],
                     tools: ToolAccess::None,
                     max_tool_calls: 0,
-                    timeout: std::time::Duration::from_secs(120),
+                    timeout: Duration::from_secs(120),
                     allow_api_key: s.agent.allow_api_key,
                     run_id: "test".into(),
                     hook_exe: self.inner.hook_exe.clone(),
@@ -1246,15 +1254,15 @@ pub(crate) fn run_control(inner: &Inner, intent: Intent, meeting_id: Option<&str
 }
 
 pub(crate) fn cancel_request(inner: &Inner, id: &str) -> Result<()> {
-    if let Some(tok) = inner.cancels.lock().unwrap().remove(id) {
+    if let Some(tok) = inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
         tok.cancel();
     }
-    if let Some(r) = inner.db.get_request(id)? {
-        if r.status == "queued" || r.status == "running" {
-            inner.db.finish_request(id, "cancelled", Some("Demande annulée."), None, &[], None)?;
-            if let Some(r) = inner.db.get_request(id)? {
-                inner.emit(CoreEvent::Request(r));
-            }
+    if let Some(r) = inner.db.get_request(id)?
+        && (r.status == "queued" || r.status == "running")
+    {
+        inner.db.finish_request(id, "cancelled", Some("Demande annulée."), None, &[], None)?;
+        if let Some(r) = inner.db.get_request(id)? {
+            inner.emit(CoreEvent::Request(r));
         }
     }
     Ok(())
@@ -1382,7 +1390,7 @@ mod tests {
                 call_app: None,
             })
             .unwrap();
-        let wait = || tokio::time::sleep(std::time::Duration::from_millis(300));
+        let wait = || tokio::time::sleep(Duration::from_millis(300));
         let h = crate::live::spawn(core.inner.clone(), false);
         wait().await;
         assert!(core.db().live_meeting().unwrap().is_some());

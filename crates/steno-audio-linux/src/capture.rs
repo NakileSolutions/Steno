@@ -19,12 +19,12 @@ use crate::levels::LevelMeter;
 use crate::log::{self, RateLimiter};
 use crate::models::SpeechModels;
 use crate::pipeline::{ChannelPipeline, PipelineConfig, PipelineFeed};
-use crate::protocol::{iso8601, Channel, ErrorCode, Outgoing, SegmentPayload};
+use crate::protocol::{Channel, ErrorCode, Outgoing, SegmentPayload, iso8601};
 use crate::pulse::{DeviceSnapshot, Pulse, RecordSource};
 use crate::wav::WavWriter;
 
 #[derive(Debug, Clone)]
-pub struct SessionConfig {
+pub(crate) struct SessionConfig {
     pub vocabulary: Vec<String>,
     pub silence_ms: u32,
     pub keep_audio: bool,
@@ -37,23 +37,19 @@ pub struct SessionConfig {
 
 /// Ce qu'il faut capter sur le canal « them ».
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct TapTargets {
+pub(crate) struct TapTargets {
     pub app_names: Vec<String>,
     pub streams: Vec<PlaybackStream>,
 }
 
 impl TapTargets {
-    pub fn label(&self) -> String {
-        if self.app_names.is_empty() {
-            "aucune app".into()
-        } else {
-            self.app_names.join(", ")
-        }
+    pub(crate) fn label(&self) -> String {
+        if self.app_names.is_empty() { "aucune app".into() } else { self.app_names.join(", ") }
     }
 }
 
 /// Plan B : tout le son de la sortie par défaut (`STENO_TAP_MODE=global`).
-pub fn global_mode() -> bool {
+pub(crate) fn global_mode() -> bool {
     std::env::var("STENO_TAP_MODE").as_deref() == Ok("global")
 }
 
@@ -151,9 +147,10 @@ struct Shared {
     them_feed: Mutex<Option<PipelineFeed>>,
 }
 
-/// Locks one of `Shared`'s mutexes, recovering it when poisoned: no panic may cross the C
+/// Locks one of this module's mutexes, recovering it when poisoned: no panic may cross the C
 /// callback, and every critical section on them leaves valid data at each step (sample buffers,
-/// an optional feed, the echo canceller's frame queues), so the state stays usable.
+/// an optional feed, the echo canceller's frame queues, the stream ids and retry counters of
+/// `MicState` and `AppState`), so the state stays usable.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -245,7 +242,7 @@ struct AppState {
     waiting: bool,
 }
 
-pub struct Session {
+pub(crate) struct Session {
     cfg: SessionConfig,
     pulse: Pulse,
     pub start_instant: Instant,
@@ -266,7 +263,7 @@ fn report(errors: &RateLimiter, code: ErrorCode, message: String, recoverable: b
 }
 
 impl Session {
-    pub fn start(
+    pub(crate) fn start(
         cfg: SessionConfig,
         pulse: Pulse,
         models: SpeechModels,
@@ -386,9 +383,11 @@ impl Session {
                     "Aucune app de visio n'est surveillée : seul le micro est capté, pas le son des participants.".to_string()
                 } else {
                     let l = targets.label();
-                    format!("Aucun flux audio de {l} : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que {l} jouera du son.")
+                    format!(
+                        "Aucun flux audio de {l} : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que {l} jouera du son."
+                    )
                 };
-                s.apps.lock().unwrap().waiting = true;
+                lock(&s.apps).waiting = true;
                 report(&s.errors, ErrorCode::TapFailed, message, true);
             }
         }
@@ -403,7 +402,7 @@ impl Session {
     }
 
     fn open_mic(&self, devices: &DeviceSnapshot) {
-        let mut m = self.mic.lock().unwrap();
+        let mut m = lock(&self.mic);
         if let Some(id) = m.stream.take() {
             self.pulse.close(id);
         }
@@ -444,9 +443,9 @@ impl Session {
     }
 
     /// Change de micro sans interrompre la capture. `None` = micro par défaut.
-    pub fn set_input(&self, uid: Option<String>, devices: &DeviceSnapshot) {
+    pub(crate) fn set_input(&self, uid: Option<String>, devices: &DeviceSnapshot) {
         {
-            let mut m = self.mic.lock().unwrap();
+            let mut m = lock(&self.mic);
             m.wanted = uid;
             m.fallback = false;
         }
@@ -469,9 +468,9 @@ impl Session {
     }
 
     /// Nouvelles cibles (relevé du moniteur toutes les 2 s, ou `watch`).
-    pub fn update_targets(&self, targets: TapTargets, devices: &DeviceSnapshot) {
+    pub(crate) fn update_targets(&self, targets: TapTargets, devices: &DeviceSnapshot) {
         {
-            let mut a = self.apps.lock().unwrap();
+            let mut a = lock(&self.apps);
             if a.targets == targets {
                 return;
             }
@@ -484,11 +483,11 @@ impl Session {
     }
 
     /// Ouvre les flux voulus, ferme les autres.
-    pub fn reconcile(&self, devices: &DeviceSnapshot) {
+    pub(crate) fn reconcile(&self, devices: &DeviceSnapshot) {
         if self.cfg.room {
             return;
         }
-        let mut a = self.apps.lock().unwrap();
+        let mut a = lock(&self.apps);
         if global_mode() {
             let Some(sink) = devices.default_sink.as_ref().and_then(|n| devices.sinks.iter().find(|s| &s.name == n)) else { return };
             if a.global.as_ref().map(|g| g.1 == sink.monitor_source).unwrap_or(false) {
@@ -549,9 +548,9 @@ impl Session {
     // MARK: Événements du serveur son
 
     /// Flux terminé par le serveur (micro débranché, flux d'app fermé…).
-    pub fn stream_ended(&self, id: u64, devices: &DeviceSnapshot) {
+    pub(crate) fn stream_ended(&self, id: u64, devices: &DeviceSnapshot) {
         let mic_lost = {
-            let mut m = self.mic.lock().unwrap();
+            let mut m = lock(&self.mic);
             if m.stream == Some(id) {
                 m.stream = None;
                 true
@@ -564,7 +563,7 @@ impl Session {
             self.open_mic(devices);
             return;
         }
-        let mut a = self.apps.lock().unwrap();
+        let mut a = lock(&self.apps);
         if let Some(k) = a.streams.iter().find(|(_, v)| **v == id).map(|(k, _)| *k) {
             a.streams.remove(&k);
             lock(&self.shared.mixer).remove(id);
@@ -592,10 +591,10 @@ impl Session {
     }
 
     /// Liste des périphériques modifiée : micro demandé revenu, sortie par défaut changée…
-    pub fn devices_changed(&self, devices: &DeviceSnapshot) {
+    pub(crate) fn devices_changed(&self, devices: &DeviceSnapshot) {
         self.update_aec(devices);
         let reopen = {
-            let m = self.mic.lock().unwrap();
+            let m = lock(&self.mic);
             m.fallback && m.wanted.as_ref().map(|u| devices.inputs.iter().any(|d| &d.id == u)).unwrap_or(false)
         };
         if reopen {
@@ -606,10 +605,10 @@ impl Session {
     }
 
     /// Connexion au serveur son rétablie : tout est rouvert.
-    pub fn reconnected(&self, devices: &DeviceSnapshot) {
-        self.mic.lock().unwrap().stream = None;
+    pub(crate) fn reconnected(&self, devices: &DeviceSnapshot) {
+        lock(&self.mic).stream = None;
         {
-            let mut a = self.apps.lock().unwrap();
+            let mut a = lock(&self.apps);
             a.streams.clear();
             a.global = None;
         }
@@ -619,15 +618,13 @@ impl Session {
     }
 
     /// Appelé chaque seconde : nouvel essai d'ouverture du micro si besoin.
-    pub fn tick(&self, devices: impl FnOnce() -> Option<DeviceSnapshot>) {
+    pub(crate) fn tick(&self, devices: impl FnOnce() -> Option<DeviceSnapshot>) {
         let due = {
-            let m = self.mic.lock().unwrap();
+            let m = lock(&self.mic);
             m.stream.is_none() && m.retry_at.map(|t| Instant::now() >= t).unwrap_or(false)
         };
-        if due {
-            if let Some(d) = devices() {
-                self.open_mic(&d);
-            }
+        if due && let Some(d) = devices() {
+            self.open_mic(&d);
         }
     }
 
@@ -637,46 +634,46 @@ impl Session {
         self.start_instant.elapsed().as_secs_f64()
     }
 
-    pub fn set_aside(&self, on: bool) {
+    pub(crate) fn set_aside(&self, on: bool) {
         let now = self.now();
         let mut f = lock(&self.shared.flags);
         if on {
             if f.aside.last().map(|l| l.1.is_some()).unwrap_or(true) {
                 f.aside.push((now, None));
             }
-        } else if let Some(last) = f.aside.last_mut() {
-            if last.1.is_none() {
-                last.1 = Some(now);
-            }
+        } else if let Some(last) = f.aside.last_mut()
+            && last.1.is_none()
+        {
+            last.1 = Some(now);
         }
     }
 
-    pub fn set_paused(&self, on: bool) {
+    pub(crate) fn set_paused(&self, on: bool) {
         self.shared.paused.store(on, Ordering::Relaxed);
     }
 
-    pub fn set_muted(&self, on: bool) {
+    pub(crate) fn set_muted(&self, on: bool) {
         self.shared.muted.store(on, Ordering::Relaxed);
     }
 
     /// Enregistre `seconds` secondes du micro déjà ouvert (test du mot d'appel en réunion).
-    pub fn collector_start(&self) -> u64 {
+    pub(crate) fn collector_start(&self) -> u64 {
         self.shared.collector_start()
     }
 
-    pub fn collector_take(&self, id: u64) -> Vec<f32> {
+    pub(crate) fn collector_take(&self, id: u64) -> Vec<f32> {
         self.shared.collector_take(id)
     }
 
     // MARK: Arrêt
 
     /// Arrête la capture puis vide les segments en cours (attend leur transcription).
-    pub fn stop(mut self) {
-        if let Some(id) = self.mic.lock().unwrap().stream.take() {
+    pub(crate) fn stop(mut self) {
+        if let Some(id) = lock(&self.mic).stream.take() {
             self.pulse.close(id);
         }
         {
-            let mut a = self.apps.lock().unwrap();
+            let mut a = lock(&self.apps);
             for (_, id) in a.streams.drain() {
                 self.pulse.close(id);
             }

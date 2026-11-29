@@ -1,5 +1,6 @@
 //! CLI `steno` : ask · doctor · init · export · mcp · skill, plus outils de développement
 //! (replay, simulate, daemon) et le crochet `policy-hook` appelé par les agents.
+#![forbid(unsafe_code)]
 
 /// `print!` returning the write error instead of panicking, so that a closed stdout ends the
 /// command quietly (see `exit_code`). Defined before the modules, which use it too.
@@ -21,7 +22,7 @@ mod mcp;
 mod replay;
 mod serve;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -311,7 +312,9 @@ async fn run() -> Result<ExitCode> {
                     } else if let Some(why) = &st.message {
                         outln!("Installation automatique impossible : {why}")?;
                         if st.prebuilt_fallback {
-                            outln!("Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt")?;
+                            outln!(
+                                "Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt"
+                            )?;
                         }
                     } else {
                         outln!("Pour l'installer : steno update --install")?;
@@ -336,10 +339,10 @@ async fn run() -> Result<ExitCode> {
                     }
                 };
                 outln!("{icon} {} : {}", i.name, i.message)?;
-                if let Some(f) = &i.fix {
-                    if i.status != "ok" {
-                        outln!("     → {f}")?;
-                    }
+                if let Some(f) = &i.fix
+                    && i.status != "ok"
+                {
+                    outln!("     → {f}")?;
                 }
             }
             if worst == 2 {

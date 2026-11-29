@@ -6,7 +6,7 @@ use crate::core::Core;
 use crate::model::{ActionFilter, MeetingFilter, Repo};
 use crate::settings::Settings;
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Commandes du contrat (l'ordre suit docs/contracts.md §5).
 pub const COMMANDS: &[&str] = &[

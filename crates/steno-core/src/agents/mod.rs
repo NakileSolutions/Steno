@@ -196,6 +196,7 @@ pub const ALL_IDS: [&str; 7] = ["claude-code", "codex", "antigravity", "grok", "
 pub async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
     let mut out = vec![];
     for id in ALL_IDS {
+        #[expect(clippy::expect_used, reason = "every id in `ALL_IDS` has an arm in `adapter_for`")]
         let a = adapter_for(id, custom_command).expect("adaptateur connu");
         let d = a.detect().await;
         out.push(AgentInfo {
@@ -268,7 +269,9 @@ pub fn cleanup_run(req: &RunRequest) {
 
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
 pub fn parse_mcp_list(out: &str) -> Vec<McpServer> {
-    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$").unwrap();
+    #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
+    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
+        .expect("valid regex literal");
     let mut v = vec![];
     for line in out.lines() {
         let l = line.trim();
@@ -301,10 +304,13 @@ pub fn parse_mcp_list(out: &str) -> Vec<McpServer> {
                 in_table = true;
                 continue;
             }
-            if in_table && !l.is_empty() && !l.starts_with('-') && !l.starts_with('─') {
-                if let Some(name) = l.split_whitespace().next() {
-                    v.push(McpServer { name: name.to_string(), status: "configured".into() });
-                }
+            if in_table
+                && !l.is_empty()
+                && !l.starts_with('-')
+                && !l.starts_with('─')
+                && let Some(name) = l.split_whitespace().next()
+            {
+                v.push(McpServer { name: name.to_string(), status: "configured".into() });
             }
         }
     }

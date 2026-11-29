@@ -3,10 +3,10 @@
 //! aside) and confidential meetings are never returned.
 
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use steno_core::model::{ActionFilter, MeetingFilter};
 use steno_core::Db;
+use steno_core::model::{ActionFilter, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
 
@@ -47,7 +47,7 @@ fn public_meeting(db: &Db, a: &Value) -> Result<String> {
     }
 }
 
-pub fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
+pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
     Ok(match name {
         "search_meetings" => {
             let q = arg(a, "query").unwrap_or("");
@@ -131,7 +131,7 @@ pub fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
 }
 
 /// Traite un message JSON-RPC ; renvoie la réponse (ou rien pour une notification).
-pub fn handle(db: &Db, msg: &Value) -> Option<Value> {
+pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let id = id?; // notification : pas de réponse
@@ -166,7 +166,7 @@ pub fn handle(db: &Db, msg: &Value) -> Option<Value> {
     })
 }
 
-pub fn serve(db: Db) -> Result<()> {
+pub(crate) fn serve(db: Db) -> Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {

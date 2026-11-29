@@ -25,6 +25,7 @@ pub struct PolicyFile {
 }
 
 impl PolicyFile {
+    #[expect(clippy::expect_used, reason = "`DEFAULT_POLICY` is compiled in and parsed by the unit tests")]
     pub fn builtin() -> PolicyFile {
         toml::from_str(DEFAULT_POLICY).expect("agent/policy.toml invalide")
     }
@@ -132,10 +133,10 @@ fn word_hits(word: &str, denied: &str) -> bool {
         return matches!(rest, "s" | "es" | "ed" | "d" | "ing" | "e");
     }
     // « closing » pour « close »
-    if let Some(stem) = denied.strip_suffix('e') {
-        if let Some(rest) = word.strip_prefix(stem) {
-            return matches!(rest, "ing" | "ed");
-        }
+    if let Some(stem) = denied.strip_suffix('e')
+        && let Some(rest) = word.strip_prefix(stem)
+    {
+        return matches!(rest, "ing" | "ed");
     }
     false
 }
@@ -277,7 +278,8 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
         Single,
         Double,
     }
-    let mut parts: Vec<Vec<String>> = vec![vec![]];
+    let mut parts: Vec<Vec<String>> = vec![];
+    let mut step: Vec<String> = vec![];
     let mut w = String::new();
     let mut started = false;
     let mut q = Q::No;
@@ -303,11 +305,11 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
             Q::No => match c {
                 ' ' | '\t' | '|' => {
                     if started {
-                        parts.last_mut().unwrap().push(std::mem::take(&mut w));
+                        step.push(std::mem::take(&mut w));
                         started = false;
                     }
                     if c == '|' {
-                        parts.push(vec![]);
+                        parts.push(std::mem::take(&mut step));
                     }
                 }
                 '\'' => {
@@ -343,8 +345,9 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
         return Err("guillemet non fermé".into());
     }
     if started {
-        parts.last_mut().unwrap().push(w);
+        step.push(w);
     }
+    parts.push(step);
     Ok(parts)
 }
 

@@ -80,7 +80,7 @@ téléchargement) : `brew install gh` sur macOS, `sudo apt install gh` sur Debia
 - macOS : les outils de développement Xcode (`xcode-select --install`, Swift 5.10+) ;
 - Linux : les paquets de compilation, installés par `make deps` (`build-essential`, `meson`,
   `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…) ;
-- les deux : Rust stable (`rustup`) et Node 22 (pour compiler l'interface).
+- les deux : Rust stable 1.91 ou plus récent (`rustup`) et Node 22 (pour compiler l'interface).
 
 ## Installation
 

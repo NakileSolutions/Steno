@@ -8,8 +8,8 @@
 //! started.
 
 use super::*;
-use crate::agents::process::{run_streaming, ProcOutput};
-use serde_json::{json, Value};
+use crate::agents::process::{ProcOutput, run_streaming};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// Checks a finished run, in order: cancellation, failure (timeout, exit code or an error
@@ -151,7 +151,7 @@ pub(crate) struct StreamParser {
 
 impl StreamParser {
     /// Analyse une ligne ; renvoie un événement éventuel.
-    pub fn line(&mut self, line: &str) -> Option<AgentEvent> {
+    pub(super) fn line(&mut self, line: &str) -> Option<AgentEvent> {
         let v: Value = serde_json::from_str(line.trim()).ok()?;
         if let Some(s) = v.get("session_id").and_then(|s| s.as_str()) {
             self.session_id = Some(s.to_string());
@@ -190,10 +190,10 @@ impl StreamParser {
                         && c.get("is_error").and_then(|e| e.as_bool()) == Some(true)
                     {
                         let content = c.get("content").map(|x| x.to_string()).unwrap_or_default();
-                        if content.contains("Sténo") || content.to_lowercase().contains("permission") || content.contains("denied") {
-                            if let Some(name) = c.get("tool_use_id").and_then(|i| i.as_str()).and_then(|i| self.tool_ids.get(i)) {
-                                self.denied.push(name.clone());
-                            }
+                        if (content.contains("Sténo") || content.to_lowercase().contains("permission") || content.contains("denied"))
+                            && let Some(name) = c.get("tool_use_id").and_then(|i| i.as_str()).and_then(|i| self.tool_ids.get(i))
+                        {
+                            self.denied.push(name.clone());
                         }
                     }
                 }
@@ -217,7 +217,7 @@ impl StreamParser {
     }
 
     /// Outils réellement exécutés (les refusés sont retirés).
-    pub fn executed_tools(&self) -> Vec<String> {
+    pub(super) fn executed_tools(&self) -> Vec<String> {
         let mut denied = self.denied.clone();
         let mut out = vec![];
         for t in &self.tools_used {

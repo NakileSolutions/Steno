@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use sherpa_onnx::{
     OfflineCanaryModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig,
     OfflineTransducerModelConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
@@ -23,27 +23,27 @@ use sherpa_onnx::{
 
 const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 
-pub const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
-pub const CANARY: &str = "sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8";
-pub const SEGMENTATION: &str = "sherpa-onnx-pyannote-segmentation-3-0";
-pub const EMBEDDING: &str = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
-pub const SILERO: &str = "silero_vad.onnx";
+pub(crate) const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+pub(crate) const CANARY: &str = "sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8";
+pub(crate) const SEGMENTATION: &str = "sherpa-onnx-pyannote-segmentation-3-0";
+pub(crate) const EMBEDDING: &str = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx";
+pub(crate) const SILERO: &str = "silero_vad.onnx";
 
 /// Langues de la retranscription (Canary 180M Flash).
-pub const FINAL_LANGUAGES: [&str; 4] = ["fr", "en", "es", "de"];
+pub(crate) const FINAL_LANGUAGES: [&str; 4] = ["fr", "en", "es", "de"];
 
-pub const ASR_NAME: &str = "parakeet-tdt-v3";
+pub(crate) const ASR_NAME: &str = "parakeet-tdt-v3";
 
-pub fn models_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("STENO_MODELS_DIR") {
-        if !d.is_empty() {
-            return PathBuf::from(d);
-        }
+pub(crate) fn models_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("STENO_MODELS_DIR")
+        && !d.is_empty()
+    {
+        return PathBuf::from(d);
     }
-    if let Ok(h) = std::env::var("STENO_HOME") {
-        if !h.is_empty() {
-            return PathBuf::from(h).join("models");
-        }
+    if let Ok(h) = std::env::var("STENO_HOME")
+        && !h.is_empty()
+    {
+        return PathBuf::from(h).join("models");
     }
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno").join("models")
 }
@@ -55,7 +55,7 @@ fn threads() -> i32 {
 // MARK: - Téléchargement
 
 #[derive(Debug, Clone, Copy)]
-pub enum Asset {
+pub(crate) enum Asset {
     Parakeet,
     Silero,
     Canary,
@@ -64,7 +64,7 @@ pub enum Asset {
 }
 
 impl Asset {
-    pub const ALL: [Asset; 5] = [Asset::Parakeet, Asset::Silero, Asset::Canary, Asset::Segmentation, Asset::Embedding];
+    pub(crate) const ALL: [Asset; 5] = [Asset::Parakeet, Asset::Silero, Asset::Canary, Asset::Segmentation, Asset::Embedding];
 
     fn url(self) -> String {
         match self {
@@ -96,7 +96,7 @@ impl Asset {
         }
     }
 
-    pub fn present(self, dir: &Path) -> bool {
+    pub(crate) fn present(self, dir: &Path) -> bool {
         let t = self.target(dir);
         match self {
             Asset::Parakeet => t.join("encoder.int8.onnx").is_file() && t.join("tokens.txt").is_file(),
@@ -110,7 +110,7 @@ impl Asset {
 static DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
 
 /// Télécharge le modèle s'il manque (un seul téléchargement à la fois).
-pub fn ensure(asset: Asset) -> Result<()> {
+pub(crate) fn ensure(asset: Asset) -> Result<()> {
     let dir = models_dir();
     if asset.present(&dir) {
         return Ok(());
@@ -131,7 +131,7 @@ pub fn ensure(asset: Asset) -> Result<()> {
         let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(reader));
         archive.unpack(&tmp).with_context(|| format!("extraction de {}", asset.label()))?;
         let target = asset.target(&dir);
-        let name = target.file_name().unwrap();
+        let name = target.file_name().with_context(|| format!("model path without a file name: {}", target.display()))?;
         let extracted = tmp.join(name);
         if !extracted.is_dir() {
             bail!("archive inattendue pour {}", asset.label());
@@ -161,7 +161,7 @@ fn tempdir_in(dir: &Path) -> Result<PathBuf> {
 }
 
 /// `--prefetch-models` : tous les modèles (transcription, VAD, retranscription, diarisation).
-pub fn prefetch() -> Result<()> {
+pub(crate) fn prefetch() -> Result<()> {
     let dir = models_dir();
     println!("Modèles audio dans {}", dir.display());
     for a in Asset::ALL {
@@ -188,13 +188,13 @@ fn s(p: PathBuf) -> Option<String> {
 // MARK: - Transcription
 
 /// Parakeet TDT v3 (transcription en direct, langue détectée par le modèle).
-pub struct Recognizer {
+pub(crate) struct Recognizer {
     inner: OfflineRecognizer,
     lock: Mutex<()>,
 }
 
 impl Recognizer {
-    pub fn load() -> Result<Self> {
+    pub(crate) fn load() -> Result<Self> {
         ensure(Asset::Parakeet)?;
         let d = models_dir().join(PARAKEET);
         let mut config = OfflineRecognizerConfig::default();
@@ -213,7 +213,7 @@ impl Recognizer {
     }
 
     /// Parakeet tolère mal les énoncés très courts : on complète par du silence jusqu'à 1 s.
-    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<String> {
         let mut audio = samples.to_vec();
         if audio.len() < 16_000 {
             audio.resize(16_000, 0.0);
@@ -228,13 +228,13 @@ impl Recognizer {
 }
 
 /// Canary 180M Flash : retranscription à langue imposée (jamais gardé en mémoire).
-pub struct FinalRecognizer {
+pub(crate) struct FinalRecognizer {
     inner: OfflineRecognizer,
     pub name: String,
 }
 
 impl FinalRecognizer {
-    pub fn load(language: &str) -> Result<Self> {
+    pub(crate) fn load(language: &str) -> Result<Self> {
         if !FINAL_LANGUAGES.contains(&language) {
             bail!("langue non prise en charge par Canary 180M Flash : {language} (fr, en, es, de)");
         }
@@ -256,7 +256,7 @@ impl FinalRecognizer {
         Ok(FinalRecognizer { inner, name: format!("canary-180m-flash-{language}") })
     }
 
-    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<String> {
         let stream = self.inner.create_stream();
         stream.accept_waveform(16_000, samples);
         self.inner.decode(&stream);
@@ -269,14 +269,14 @@ impl FinalRecognizer {
 /// Silero (par canal, à état). `detected()` après chaque trame de 512 échantillons donne
 /// l'état parole / silence, avec une hystérésis courte : le découpage en énoncés reste celui
 /// du segmenteur (`silence_ms`), comme sur macOS.
-pub struct SileroVad {
+pub(crate) struct SileroVad {
     vad: VoiceActivityDetector,
 }
 
-pub const VAD_FRAME: usize = 512;
+pub(crate) const VAD_FRAME: usize = 512;
 
 impl SileroVad {
-    pub fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         ensure(Asset::Silero)?;
         let config = VadModelConfig {
             silero_vad: SileroVadModelConfig {
@@ -296,23 +296,19 @@ impl SileroVad {
         Ok(SileroVad { vad })
     }
 
-    pub fn probability(&mut self, frame: &[f32]) -> f32 {
+    pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
         self.vad.accept_waveform(frame);
         // Les segments que la VAD accumule ne servent pas : on les jette.
         while !self.vad.is_empty() {
             self.vad.pop();
         }
-        if self.vad.detected() {
-            1.0
-        } else {
-            0.0
-        }
+        if self.vad.detected() { 1.0 } else { 0.0 }
     }
 }
 
 // MARK: - Diarisation
 
-pub fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
+pub(crate) fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
     ensure(Asset::Segmentation)?;
     ensure(Asset::Embedding)?;
     let dir = models_dir();
@@ -336,7 +332,7 @@ pub fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn>> {
 
 /// Charge le modèle de transcription une seule fois, à la demande, et le partage entre les canaux.
 #[derive(Clone, Default)]
-pub struct SpeechModels {
+pub(crate) struct SpeechModels {
     inner: Arc<Mutex<ModelsState>>,
 }
 
@@ -351,10 +347,10 @@ struct ModelsState {
 impl SpeechModels {
     /// Le reconnaisseur (charge le modèle si besoin, en bloquant l'appelant). `Err` si indisponible ;
     /// le second élément vaut `true` la première fois que l'échec est signalé.
-    pub fn recognizer(&self) -> Result<Arc<Recognizer>, (String, bool)> {
+    pub(crate) fn recognizer(&self) -> Result<Arc<Recognizer>, (String, bool)> {
         loop {
             {
-                let mut st = self.inner.lock().unwrap();
+                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = &st.recognizer {
                     return Ok(r.clone());
                 }
@@ -372,7 +368,7 @@ impl SpeechModels {
         }
         let started = std::time::Instant::now();
         let result = Recognizer::load();
-        let mut st = self.inner.lock().unwrap();
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         st.loading = false;
         match result {
             Ok(r) => {
@@ -392,7 +388,7 @@ impl SpeechModels {
     }
 
     /// Lance le chargement en arrière-plan.
-    pub fn preload(&self) {
+    pub(crate) fn preload(&self) {
         let me = self.clone();
         std::thread::spawn(move || {
             let _ = me.recognizer();
@@ -400,8 +396,8 @@ impl SpeechModels {
     }
 
     /// Après un échec (ex. pas de réseau au premier téléchargement), permet de réessayer.
-    pub fn retry_if_failed(&self) {
-        let mut st = self.inner.lock().unwrap();
+    pub(crate) fn retry_if_failed(&self) {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if st.failed.is_some() {
             st.failed = None;
             st.failure_reported = false;
@@ -409,8 +405,8 @@ impl SpeechModels {
     }
 
     /// Libère le modèle (fin d'écoute) : la mémoire revient au niveau de repos.
-    pub fn unload(&self) {
-        let mut st = self.inner.lock().unwrap();
+    pub(crate) fn unload(&self) {
+        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !st.loading {
             st.recognizer = None;
         }
@@ -418,13 +414,13 @@ impl SpeechModels {
 }
 
 /// VAD d'un canal : Silero si possible, sinon énergie (`STENO_VAD=energy` pour forcer).
-pub enum ChannelVad {
+pub(crate) enum ChannelVad {
     Silero(SileroVad),
     Energy(crate::segmenter::EnergyVad),
 }
 
 impl ChannelVad {
-    pub fn make() -> ChannelVad {
+    pub(crate) fn make() -> ChannelVad {
         if std::env::var("STENO_VAD").as_deref() == Ok("energy") {
             return ChannelVad::Energy(Default::default());
         }
@@ -437,14 +433,14 @@ impl ChannelVad {
         }
     }
 
-    pub fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
             ChannelVad::Silero(_) => "silero",
             ChannelVad::Energy(_) => "energy",
         }
     }
 
-    pub fn probability(&mut self, frame: &[f32]) -> f32 {
+    pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
         match self {
             ChannelVad::Silero(v) => v.probability(frame),
             ChannelVad::Energy(v) => v.probability(frame),

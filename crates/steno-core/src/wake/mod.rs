@@ -1,6 +1,6 @@
 //! Mot d'appel : détection des commandes vocales (PLAN §6).
 //!
-//! - `Detector` : reconnaît « <mot d'appel> <verbe> <demande> » dans un énoncé ;
+//! - `Detector` : reconnaît « `<mot d'appel> <verbe> <demande>` » dans un énoncé ;
 //! - `assembler` : fusionne les énoncés qui se suivent pour former une commande ;
 //! - `variants` : génère et filtre les variantes acceptées ;
 //! - `check` : contrôles à la saisie du mot d'appel.
@@ -60,11 +60,9 @@ fn tokenize(text: &str) -> Vec<Tok> {
         let norm = normalize(raw);
         let pause_after = raw.ends_with([',', '.', ';', ':', '!', '?', '…']);
         if norm.is_empty() {
-            if pause_after {
-                if let Some(last) = out.last_mut() {
-                    let last: &mut Tok = last;
-                    last.pause_after = true;
-                }
+            if pause_after && let Some(last) = out.last_mut() {
+                let last: &mut Tok = last;
+                last.pause_after = true;
             }
             continue;
         }
@@ -95,10 +93,10 @@ fn verb_token_matches(tok: &str, verb: &str) -> bool {
         return matches!(rest, "s" | "r" | "z" | "ez");
     }
     // « vérifiez » pour « vérifie »
-    if let Some(stem) = verb.strip_suffix('e') {
-        if let Some(rest) = tok.strip_prefix(stem) {
-            return matches!(rest, "ez" | "er");
-        }
+    if let Some(stem) = verb.strip_suffix('e')
+        && let Some(rest) = tok.strip_prefix(stem)
+    {
+        return matches!(rest, "ez" | "er");
     }
     false
 }
@@ -293,13 +291,10 @@ impl Detector {
         }
         for (intent, verb) in &self.verbs {
             let ok = i + verb.len() <= toks.len()
-                && verb.iter().enumerate().all(|(k, v)| {
-                    if k == verb.len() - 1 {
-                        verb_token_matches(&toks[i + k].norm, v)
-                    } else {
-                        toks[i + k].norm == *v
-                    }
-                });
+                && verb
+                    .iter()
+                    .enumerate()
+                    .all(|(k, v)| if k == verb.len() - 1 { verb_token_matches(&toks[i + k].norm, v) } else { toks[i + k].norm == *v });
             if ok {
                 let query = Self::rest_text(toks, i + verb.len());
                 let needs_query = matches!(intent, Intent::Search | Intent::Check | Intent::Note);
@@ -357,7 +352,7 @@ mod tests {
     use super::*;
 
     fn det() -> Detector {
-        Detector::new(&crate::wake::test_voice())
+        Detector::new(&test_voice())
     }
 
     #[test]
@@ -408,17 +403,17 @@ mod tests {
 
     #[test]
     fn mode_strict_et_variantes() {
-        let mut v = crate::wake::test_voice();
+        let mut v = test_voice();
         v.strict = true;
         let d = Detector::new(&v);
         assert!(d.detect("Scribe, cherche le ticket APP-1").is_none());
         assert!(d.detect("OK Scribe, cherche le ticket APP-1").is_some());
         assert!(d.detect("Dis Scribe cherche le ticket APP-1").is_some());
-        let mut v = crate::wake::test_voice();
+        let mut v = test_voice();
         v.variants = vec!["scribes".into(), "escribe".into()];
         let d = Detector::new(&v);
         assert!(d.detect("Escribe, cherche le ticket APP-1").is_some());
-        let mut v = crate::wake::test_voice();
+        let mut v = test_voice();
         v.wake_word = "Hey Greffier".into();
         let d = Detector::new(&v);
         assert!(d.detect("Hey greffier, cherche le ticket APP-1").is_some());
@@ -426,7 +421,7 @@ mod tests {
     }
 
     fn strict() -> Detector {
-        let mut v = crate::wake::test_voice();
+        let mut v = test_voice();
         v.strict = true;
         Detector::new(&v)
     }

@@ -1,7 +1,7 @@
 //! Test fonctionnel du binaire en mode protocole (sans modèle) : messages de démarrage, erreurs
 //! de commande, permissions, périphériques, calendrier et arrêt propre. Fonctionne avec ou sans
 //! serveur son (sans serveur, les listes de périphériques sont vides).
-
+#![cfg(test)]
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};

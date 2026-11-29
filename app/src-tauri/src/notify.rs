@@ -20,7 +20,7 @@ const MAX_WAITING: usize = 8;
 
 /// Gestionnaire du clic sur les notifications (hors macOS) : ouvre Sténo, sur la route de la
 /// notification s'il y en a une.
-pub fn init(app: &AppHandle) {
+pub(crate) fn init(app: &AppHandle) {
     #[cfg(not(target_os = "macos"))]
     {
         use tauri_plugin_notification::NotificationExt;
@@ -38,7 +38,7 @@ pub fn init(app: &AppHandle) {
     let _ = app;
 }
 
-pub fn show(app: &AppHandle, title: &str, body: &str, route: Option<&str>) {
+pub(crate) fn show(app: &AppHandle, title: &str, body: &str, route: Option<&str>) {
     #[cfg(target_os = "macos")]
     if let Some(route) = route {
         if WAITING.fetch_add(1, Ordering::SeqCst) < MAX_WAITING {

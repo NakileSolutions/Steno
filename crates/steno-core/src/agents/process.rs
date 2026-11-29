@@ -20,11 +20,11 @@ const KILL_GRACE: Duration = Duration::from_secs(5);
 pub struct ProcOutput {
     pub code: Option<i32>,
     pub stdout: String,
-    /// Stdout went over [`STDOUT_MAX_BYTES`] in total: `stdout` only holds its first lines, but
+    /// Stdout went over `STDOUT_MAX_BYTES` in total: `stdout` only holds its first lines, but
     /// every line up to that size still reached `on_line`.
     pub stdout_truncated: bool,
     /// Stdout lines were lost, so neither `on_line` nor `stdout` saw them: a line longer than
-    /// [`STDOUT_MAX_BYTES`] was dropped, or reading stdout failed and the rest was never read.
+    /// `STDOUT_MAX_BYTES` was dropped, or reading stdout failed and the rest was never read.
     pub stdout_line_dropped: bool,
     pub stderr_tail: String,
     pub timed_out: bool,
@@ -88,6 +88,7 @@ enum GroupSignal {
 /// with `process_group(0)`, so it reaches the agent's descendants too. Only [`AgentGroup`] calls
 /// it, and only while the agent is not reaped.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "killpg has no safe std equivalent for signalling a whole process group")]
 fn kill_group(pid: Option<u32>, signal: GroupSignal) {
     // 0 and negative values have special meanings for killpg (our own group, every process), and
     // 1 is init: only a real child pid can name the agent's group.
@@ -112,6 +113,7 @@ fn kill_group(_pid: Option<u32>, _signal: GroupSignal) {}
 /// Whether the agent `pid` has exited, without reaping it, so it keeps holding its pid and the
 /// id of its process group.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "waitid with WNOWAIT, to check for exit without reaping, has no safe std equivalent")]
 fn exited_without_reaping(pid: u32) -> std::io::Result<bool> {
     // SAFETY: `siginfo_t` is a plain C struct of integers, raw pointers and unions of them; all
     // zeroes is a valid value for every field.
@@ -334,11 +336,11 @@ fn tail_text(bytes: &[u8], max_bytes: usize, max_chars: usize) -> String {
 /// Runs the command, writes `stdin_data` to it and calls `on_line` for each stdout line.
 ///
 /// Both pipes are drained until the end so the agent never blocks on a full pipe, but memory is
-/// bounded: stdout is kept up to [`STDOUT_MAX_BYTES`] (`stdout_truncated` beyond), a single
+/// bounded: stdout is kept up to `STDOUT_MAX_BYTES` (`stdout_truncated` beyond), a single
 /// longer line is dropped without reaching `on_line` (`stdout_line_dropped`), and only a tail of
-/// stderr is kept. Once stdout ends and the agent has exited (or after [`KILL_GRACE`]), what is
+/// stderr is kept. Once stdout ends and the agent has exited (or after `KILL_GRACE`), what is
 /// left of its process group is SIGKILLed, so none of its descendants outlives the run. On
-/// timeout or cancellation the group gets SIGTERM first, and up to [`KILL_GRACE`] for the agent
+/// timeout or cancellation the group gets SIGTERM first, and up to `KILL_GRACE` for the agent
 /// to exit and for its stderr to close. Dropping the returned future SIGKILLs the group too.
 pub async fn run_streaming(
     mut cmd: Command,
@@ -354,13 +356,13 @@ pub async fn run_streaming(
     #[cfg(unix)]
     cmd.process_group(0);
     let mut agent = AgentGroup::new(cmd.spawn().context("impossible de lancer l'agent")?);
-    if let Some(data) = stdin_data {
-        if let Some(mut stdin) = agent.child.stdin.take() {
-            tokio::spawn(async move {
-                let _ = stdin.write_all(data.as_bytes()).await;
-                let _ = stdin.shutdown().await;
-            });
-        }
+    if let Some(data) = stdin_data
+        && let Some(mut stdin) = agent.child.stdin.take()
+    {
+        tokio::spawn(async move {
+            let _ = stdin.write_all(data.as_bytes()).await;
+            let _ = stdin.shutdown().await;
+        });
     }
     let stdout = agent.child.stdout.take().context("stdout")?;
     let mut stderr = agent.child.stderr.take().context("stderr")?;

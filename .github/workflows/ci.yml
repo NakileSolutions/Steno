@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# Rust, Clippy and rustdoc warnings fail the build, and so do Cargo's own lints
+# (unused_dependencies, missing_lints_inheritance), which `-D warnings` does not reach.
+env:
+  CARGO_BUILD_WARNINGS: deny
+
 jobs:
   linux:
     # Required status check: this exact name must stay in sync with .github/rulesets/main.json
@@ -65,7 +70,7 @@ jobs:
           path: app/ui/test-results
 
   lint:
-    name: Format and lints (rustfmt, clippy)
+    name: Format, lints and supply chain (rustfmt, clippy, rustdoc, cargo-deny)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -92,6 +97,13 @@ jobs:
         run: npm ci && npm run build
       - name: clippy
         run: make sidecar-placeholder && cargo clippy --workspace --all-targets -- -D warnings
+      - name: rustdoc
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # Advisories, licenses, bans and sources, configured in deny.toml.
+      - name: cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   deb:
     name: Audio sidecar and Debian / Ubuntu package

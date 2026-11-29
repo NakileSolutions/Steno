@@ -10,11 +10,7 @@ pub fn speaker_names(speakers: &[Speaker]) -> HashMap<String, String> {
 
 fn clock(t: Option<f64>) -> String {
     let t = t.unwrap_or(0.0).max(0.0) as u64;
-    if t >= 3600 {
-        format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
-    } else {
-        format!("{:02}:{:02}", t / 60, t % 60)
-    }
+    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60) } else { format!("{:02}:{:02}", t / 60, t % 60) }
 }
 
 /// Transcription lisible : `[mm:ss] Intervenant : texte`, énoncés consécutifs fusionnés.
@@ -67,11 +63,7 @@ pub fn fenced(text: &str) -> String {
 pub fn sanitize_inline(s: &str, max: usize) -> String {
     let one_line: String = s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect();
     let t = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if t.chars().count() > max {
-        format!("{}…", t.chars().take(max).collect::<String>())
-    } else {
-        t
-    }
+    if t.chars().count() > max { format!("{}…", t.chars().take(max).collect::<String>()) } else { t }
 }
 
 fn title_of(m: &Meeting, default: &str) -> String {
@@ -270,13 +262,13 @@ pub fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[Note], r
         ));
     }
     let mut guidance = String::new();
-    if let Some((name, instructions)) = &ctx.template {
-        if !instructions.trim().is_empty() {
-            guidance.push_str(&format!(
-                "\n\n**Format demandé « {name} »** (prime sur le format de la procédure ; garde le bloc ```json``` final) : {}",
-                instructions.trim()
-            ));
-        }
+    if let Some((name, instructions)) = &ctx.template
+        && !instructions.trim().is_empty()
+    {
+        guidance.push_str(&format!(
+            "\n\n**Format demandé « {name} »** (prime sur le format de la procédure ; garde le bloc ```json``` final) : {}",
+            instructions.trim()
+        ));
     }
     guidance.push_str(crate::i18n::report_language(&ctx.lang));
     let people = if ctx.participants.is_empty() {

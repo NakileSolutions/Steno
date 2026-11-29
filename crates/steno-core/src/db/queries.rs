@@ -5,7 +5,7 @@ use crate::model::*;
 use crate::now_iso;
 
 /// Maintenant en UTC (RFC 3339, à la seconde) : comparable comme une chaîne.
-pub fn utc_now() -> String {
+pub(super) fn utc_now() -> String {
     utc_in(0)
 }
 
@@ -14,7 +14,7 @@ pub fn utc_in(secs: i64) -> String {
     (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{OptionalExtension, Row, params};
 
 fn b(v: i64) -> bool {
     v != 0
@@ -23,7 +23,7 @@ fn b(v: i64) -> bool {
 const MEETING_COLS: &str = "id, title, title_source, started_at, ended_at, status, confidential, \
      agent_provider, agent_session_id, correlation, call_app";
 
-fn meeting_row(r: &Row) -> rusqlite::Result<Meeting> {
+fn meeting_row(r: &Row<'_>) -> rusqlite::Result<Meeting> {
     Ok(Meeting {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -41,7 +41,7 @@ fn meeting_row(r: &Row) -> rusqlite::Result<Meeting> {
 
 const SEGMENT_COLS: &str = "id, meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo, request_id";
 
-fn segment_row(r: &Row) -> rusqlite::Result<Segment> {
+fn segment_row(r: &Row<'_>) -> rusqlite::Result<Segment> {
     Ok(Segment {
         id: r.get(0)?,
         meeting_id: r.get(1)?,
@@ -61,7 +61,7 @@ fn segment_row(r: &Row) -> rusqlite::Result<Segment> {
 const REQUEST_COLS: &str = "id, meeting_id, created_at, origin, intent, query, context_seconds, tier, \
      status, started_at, finished_at, error, summary, answer_md, tools_used";
 
-fn request_row(r: &Row) -> rusqlite::Result<Request> {
+fn request_row(r: &Row<'_>) -> rusqlite::Result<Request> {
     let tools: Option<String> = r.get(14)?;
     Ok(Request {
         id: r.get(0)?,
@@ -82,7 +82,7 @@ fn request_row(r: &Row) -> rusqlite::Result<Request> {
     })
 }
 
-fn report_row(r: &Row) -> rusqlite::Result<Report> {
+fn report_row(r: &Row<'_>) -> rusqlite::Result<Report> {
     Ok(Report {
         meeting_id: r.get(0)?,
         markdown: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
@@ -94,7 +94,7 @@ fn report_row(r: &Row) -> rusqlite::Result<Report> {
     })
 }
 
-fn action_row(r: &Row) -> rusqlite::Result<Action> {
+fn action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
     Ok(Action {
         id: r.get(0)?,
         meeting_id: r.get(1)?,
@@ -107,7 +107,7 @@ fn action_row(r: &Row) -> rusqlite::Result<Action> {
     })
 }
 
-fn repo_row(r: &Row) -> rusqlite::Result<Repo> {
+fn repo_row(r: &Row<'_>) -> rusqlite::Result<Repo> {
     Ok(Repo {
         id: r.get(0)?,
         label: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
@@ -118,7 +118,7 @@ fn repo_row(r: &Row) -> rusqlite::Result<Repo> {
     })
 }
 
-fn connector_row(r: &Row) -> rusqlite::Result<Connector> {
+fn connector_row(r: &Row<'_>) -> rusqlite::Result<Connector> {
     Ok(Connector {
         id: r.get(0)?,
         provider: r.get(1)?,
@@ -131,7 +131,7 @@ fn connector_row(r: &Row) -> rusqlite::Result<Connector> {
     })
 }
 
-fn job_row(r: &Row) -> rusqlite::Result<Job> {
+fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
     let payload: Option<String> = r.get(3)?;
     Ok(Job {
         id: r.get(0)?,
@@ -154,7 +154,7 @@ fn heartbeat_fresh(at: &str) -> bool {
 }
 
 /// Transforme une saisie libre en requête FTS5 sûre (préfixes, ET implicite).
-pub fn fts_query(input: &str) -> Option<String> {
+pub(super) fn fts_query(input: &str) -> Option<String> {
     let toks: Vec<String> = input
         .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
         // "-" and "_" are separators for unicode61: a token made only of them is an empty
@@ -162,15 +162,11 @@ pub fn fts_query(input: &str) -> Option<String> {
         .filter(|t| t.chars().any(char::is_alphanumeric))
         .map(|t| format!("\"{}\"*", t.replace('"', "")))
         .collect();
-    if toks.is_empty() {
-        None
-    } else {
-        Some(toks.join(" "))
-    }
+    if toks.is_empty() { None } else { Some(toks.join(" ")) }
 }
 
 /// Requête FTS5 « au moins un des mots significatifs » (questions en langage naturel).
-pub fn fts_query_any(input: &str) -> Option<String> {
+pub(super) fn fts_query_any(input: &str) -> Option<String> {
     const STOP: &[&str] = &[
         "les", "des", "une", "est", "que", "qui", "quoi", "quel", "quelle", "quels", "quelles", "pour", "sur", "dans", "avec", "par",
         "pas", "plus", "aux", "ont", "fait", "faire", "été", "etait", "decide", "décidé", "dit", "comment", "pourquoi", "quand", "où",
@@ -181,11 +177,7 @@ pub fn fts_query_any(input: &str) -> Option<String> {
         .filter(|t| t.chars().count() >= 3 && t.chars().any(char::is_alphanumeric) && !STOP.contains(&t.to_lowercase().as_str()))
         .map(|t| format!("\"{}\"*", t.replace('"', "")))
         .collect();
-    if toks.is_empty() {
-        None
-    } else {
-        Some(toks.join(" OR "))
-    }
+    if toks.is_empty() { None } else { Some(toks.join(" OR ")) }
 }
 
 /// Segment à insérer (le `seq` est attribué par la base).
@@ -260,10 +252,10 @@ impl Db {
                  (SELECT COUNT(*) FROM segments s WHERE s.meeting_id=m.id AND s.is_echo=0), ",
             );
             let mut args: Vec<rusqlite::types::Value> = vec![];
-            if fts.is_some() {
+            if let Some(q) = &fts {
                 // ?1 est utilisé plus bas ; l'extrait est calculé après coup (une requête par réunion
                 // affichée, bornée par les identifiants de ses segments).
-                args.push(fts.clone().unwrap().into());
+                args.push(q.clone().into());
             }
             sql.push_str("NULL AS snip ");
             sql.push_str("FROM meetings m WHERE 1=1 ");

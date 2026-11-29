@@ -2,17 +2,29 @@
 //! (PulseAudio / PipeWire), VAD, transcription Parakeet (sherpa-onnx), diarisation et
 //! retranscription de fin de réunion. Même protocole JSON lines que le sidecar Swift de macOS
 //! (docs/contracts.md §2). Journaux sur stderr uniquement.
+#![cfg_attr(
+    all(test, not(target_os = "linux")),
+    allow(dead_code, reason = "outside Linux only the unit tests use these modules: the capture code that calls them is compiled out")
+)]
 
 // Logique pure, testée sur toutes les plateformes.
+#[cfg(any(target_os = "linux", test))]
 mod filters;
+#[cfg(any(target_os = "linux", test))]
 mod levels;
+#[cfg(any(target_os = "linux", test))]
 mod post;
+#[cfg(any(target_os = "linux", test))]
 mod protocol;
+#[cfg(any(target_os = "linux", test))]
 mod resample;
+#[cfg(any(target_os = "linux", test))]
 mod segmenter;
+#[cfg(any(target_os = "linux", test))]
 mod text;
+#[cfg(any(target_os = "linux", test))]
 mod titles;
-#[cfg(unix)]
+#[cfg(all(unix, any(target_os = "linux", test)))]
 mod wav;
 
 // Capture, modèles et fenêtres : Linux.
@@ -43,12 +55,12 @@ mod pulse;
 #[cfg(target_os = "linux")]
 mod x11;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), test))]
 mod log {
-    pub fn warn(m: &str) {
+    pub(crate) fn warn(m: &str) {
         eprintln!("[steno-audio] WARN {m}");
     }
-    pub fn info(m: &str) {
+    pub(crate) fn info(m: &str) {
         eprintln!("[steno-audio] INFO {m}");
     }
 }
@@ -118,6 +130,7 @@ Variables d'environnement :
     }
 
     /// Installs `action` for `signal` with `sigaction`, restarting interrupted system calls.
+    #[expect(unsafe_code, reason = "installing a signal handler with sigaction has no safe std equivalent")]
     fn install_handler(signal: libc::c_int, action: SignalAction) -> std::io::Result<()> {
         let handler = match action {
             SignalAction::Ignore => libc::SIG_IGN,
@@ -171,7 +184,7 @@ Variables d'environnement :
         }
     }
 
-    pub fn main() {
+    pub(crate) fn main() {
         // If the core goes away, write(2) returns EPIPE instead of killing the process.
         let actions = [
             (libc::SIGPIPE, SignalAction::Ignore),
@@ -222,6 +235,10 @@ Variables d'environnement :
     fn run_protocol() -> i32 {
         let controller = crate::controller::Controller::new();
         let (tx, rx) = crossbeam_channel::unbounded::<Option<String>>();
+        #[expect(
+            clippy::expect_used,
+            reason = "the stdin reader starts once at startup; spawning a thread only fails when the OS is out of threads or memory"
+        )]
         std::thread::Builder::new()
             .name("steno.stdin".into())
             .spawn(move || {

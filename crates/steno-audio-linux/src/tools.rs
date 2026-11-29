@@ -22,7 +22,7 @@ fn connect() -> Option<Pulse> {
     None
 }
 
-pub fn list_devices() -> i32 {
+pub(crate) fn list_devices() -> i32 {
     let Some(pulse) = connect() else { return 1 };
     match pulse.devices() {
         Ok(d) => {
@@ -43,7 +43,7 @@ pub fn list_devices() -> i32 {
     }
 }
 
-pub fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
+pub(crate) fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
     let Some(pulse) = connect() else { return 1 };
     let clients = match pulse.clients() {
         Ok(c) => c,
@@ -80,7 +80,7 @@ pub fn list_audio_processes(apps: &[WatchedApp]) -> i32 {
     0
 }
 
-pub fn transcribe_file(path: &Path) -> i32 {
+pub(crate) fn transcribe_file(path: &Path) -> i32 {
     let samples = match crate::wav::load_mono_16k(path) {
         Ok(s) => s,
         Err(e) => {
@@ -127,7 +127,7 @@ pub fn transcribe_file(path: &Path) -> i32 {
     0
 }
 
-pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
+pub(crate) fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     let Some(pulse) = connect() else { return 1 };
     let snapshot = calls::scan(&pulse, apps);
     let ids: Vec<String> = apps.iter().map(|a| a.id.clone()).collect();
@@ -137,7 +137,7 @@ pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     let them = Arc::new(Mutex::new(Vec::<f32>::new()));
     let m = me.clone();
     let mut opened = vec![];
-    match pulse.open(RecordSource::Source(None), Box::new(move |s| m.lock().unwrap().extend_from_slice(&s))) {
+    match pulse.open(RecordSource::Source(None), Box::new(move |s| m.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&s))) {
         Ok((id, name)) => {
             println!("micro : {name}");
             opened.push(id);
@@ -153,9 +153,10 @@ pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     for (index, sink) in streams {
         let Some(monitor) = devices.sinks.iter().find(|s| s.index == sink).map(|s| s.monitor_source.clone()) else { continue };
         let t = them.clone();
-        match pulse
-            .open(RecordSource::SinkInput { index, monitor_source: monitor }, Box::new(move |s| t.lock().unwrap().extend_from_slice(&s)))
-        {
+        match pulse.open(
+            RecordSource::SinkInput { index, monitor_source: monitor },
+            Box::new(move |s| t.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&s)),
+        ) {
             Ok((id, _)) => {
                 println!("flux d'app {index} capté");
                 opened.push(id);
@@ -167,7 +168,7 @@ pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     while start.elapsed().as_secs_f64() < seconds {
         std::thread::sleep(Duration::from_secs(1));
         let lv = |b: &Arc<Mutex<Vec<f32>>>| {
-            let v = b.lock().unwrap();
+            let v = b.lock().unwrap_or_else(|e| e.into_inner());
             let tail = &v[v.len().saturating_sub(16_000)..];
             crate::levels::dbfs(tail)
         };
@@ -180,7 +181,7 @@ pub fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     for (name, buf) in [("me.wav", &me), ("them.wav", &them)] {
         let path = dir.join(name);
         match crate::wav::WavWriter::create(&path, 16_000).and_then(|mut w| {
-            w.append(&buf.lock().unwrap())?;
+            w.append(&buf.lock().unwrap_or_else(|e| e.into_inner()))?;
             w.close()
         }) {
             Ok(()) => println!("{}", path.display()),

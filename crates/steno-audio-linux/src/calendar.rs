@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local};
 
 use crate::ical;
-use crate::protocol::{iso8601, CalendarAttendee, CalendarEvent, PermissionValue};
+use crate::protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
 
 struct Source {
     name: Option<String>,
@@ -45,7 +45,7 @@ fn data_dir() -> PathBuf {
 }
 
 /// Liste des `.ics` de l'utilisateur.
-pub fn list_file() -> PathBuf {
+pub(crate) fn list_file() -> PathBuf {
     match std::env::var("STENO_HOME") {
         Ok(h) if !h.is_empty() => PathBuf::from(h).join("calendars.txt"),
         _ => data_dir().join("Steno").join("calendars.txt"),
@@ -59,23 +59,21 @@ fn user_entries() -> Vec<String> {
 }
 
 /// `DisplayName=…` de la section `[Data Source]` d'un fichier `.source` d'EDS.
-pub fn source_display_name(text: &str) -> Option<String> {
+pub(crate) fn source_display_name(text: &str) -> Option<String> {
     let mut in_main = false;
     for line in text.lines() {
         let l = line.trim();
         if l.starts_with('[') {
             in_main = l == "[Data Source]";
-        } else if in_main {
-            if let Some(v) = l.strip_prefix("DisplayName=") {
-                return Some(v.trim().to_string()).filter(|v| !v.is_empty());
-            }
+        } else if in_main && let Some(v) = l.strip_prefix("DisplayName=") {
+            return Some(v.trim().to_string()).filter(|v| !v.is_empty());
         }
     }
     None
 }
 
 /// Adresses des comptes en ligne de GNOME.
-pub fn goa_emails(text: &str) -> Vec<String> {
+pub(crate) fn goa_emails(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| l.split_once('='))
         .filter(|(k, _)| matches!(k.trim(), "Identity" | "PresentationIdentity" | "EmailAddress"))
@@ -111,22 +109,22 @@ fn read_eds_cache(path: &Path) -> Option<String> {
     let mut out = String::new();
     for t in tables {
         let Ok(mut stmt) = conn.prepare(&format!("SELECT * FROM \"{}\"", t.replace('"', ""))) else { continue };
-        let cols: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
+        let cols: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
         // ECacheState = 3 : supprimé localement, pas encore synchronisé.
         let state_col = cols.iter().position(|c| c.eq_ignore_ascii_case("ECacheState"));
         let Ok(mut rows) = stmt.query([]) else { continue };
         while let Ok(Some(row)) = rows.next() {
-            if let Some(i) = state_col {
-                if row.get::<_, i64>(i).ok() == Some(3) {
-                    continue;
-                }
+            if let Some(i) = state_col
+                && row.get::<_, i64>(i).ok() == Some(3)
+            {
+                continue;
             }
             for i in 0..cols.len() {
-                if let Ok(s) = row.get::<_, String>(i) {
-                    if s.contains("BEGIN:VEVENT") {
-                        out.push_str(&s);
-                        out.push('\n');
-                    }
+                if let Ok(s) = row.get::<_, String>(i)
+                    && s.contains("BEGIN:VEVENT")
+                {
+                    out.push_str(&s);
+                    out.push('\n');
                 }
             }
         }
@@ -158,11 +156,11 @@ static URL_CACHE: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
 
 fn fetch(url: &str) -> Option<String> {
     {
-        let c = URL_CACHE.lock().unwrap();
-        if let Some((_, at, text)) = c.iter().find(|(u, _, _)| u == url) {
-            if at.elapsed() < Duration::from_secs(600) {
-                return Some(text.clone());
-            }
+        let c = URL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, at, text)) = c.iter().find(|(u, _, _)| u == url)
+            && at.elapsed() < Duration::from_secs(600)
+        {
+            return Some(text.clone());
         }
     }
     let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(Duration::from_secs(20)).build();
@@ -170,7 +168,7 @@ fn fetch(url: &str) -> Option<String> {
     let real = url.strip_prefix("webcal://").map(|r| format!("https://{r}")).unwrap_or_else(|| url.to_string());
     match agent.get(&real).call().ok().and_then(|r| r.into_string().ok()) {
         Some(text) => {
-            let mut c = URL_CACHE.lock().unwrap();
+            let mut c = URL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             c.retain(|(u, _, _)| u != url);
             c.push((url.to_string(), Instant::now(), text.clone()));
             Some(text)
@@ -178,7 +176,7 @@ fn fetch(url: &str) -> Option<String> {
         None => {
             crate::log::warn("calendrier : adresse .ics injoignable");
             // Dernière version connue, même ancienne.
-            URL_CACHE.lock().unwrap().iter().find(|(u, _, _)| u == url).map(|(_, _, t)| t.clone())
+            URL_CACHE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(u, _, _)| u == url).map(|(_, _, t)| t.clone())
         }
     }
 }
@@ -215,16 +213,12 @@ fn sources_available() -> bool {
 }
 
 /// `granted` dès qu'une source de calendrier existe (pas d'autorisation à accorder sous Linux).
-pub fn status() -> PermissionValue {
-    if sources_available() {
-        PermissionValue::Granted
-    } else {
-        PermissionValue::Unknown
-    }
+pub(crate) fn status() -> PermissionValue {
+    if sources_available() { PermissionValue::Granted } else { PermissionValue::Unknown }
 }
 
 /// Mise en forme pure (testée) : occurrences triées, hors journées entières, sans doublon, 200 au plus.
-pub fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[String]) -> Vec<CalendarEvent> {
+pub(crate) fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[String]) -> Vec<CalendarEvent> {
     occ.retain(|(_, o)| !o.all_day);
     occ.sort_by_key(|(_, o)| o.start);
     // Même réunion vue par deux sources (compte en ligne et .ics) : une seule fois.
@@ -268,7 +262,7 @@ pub fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[String]
 }
 
 /// Événements entre `from` et `to` (hors journées entières), triés par début.
-pub fn events(from: DateTime<Local>, to: DateTime<Local>) -> Vec<CalendarEvent> {
+pub(crate) fn events(from: DateTime<Local>, to: DateTime<Local>) -> Vec<CalendarEvent> {
     let mut occ = vec![];
     for s in eds_sources().into_iter().chain(user_sources()) {
         let comps = ical::vevents(&s.text);

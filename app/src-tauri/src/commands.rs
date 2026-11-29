@@ -16,7 +16,7 @@ type R<T> = Result<T, String>;
 static CORE: std::sync::OnceLock<steno_core::Core> = std::sync::OnceLock::new();
 
 /// Branche la traduction des erreurs des commandes sur les réglages du cœur.
-pub fn init(core: &steno_core::Core) {
+pub(crate) fn init(core: &steno_core::Core) {
     let _ = CORE.set(core.clone());
 }
 
@@ -38,42 +38,38 @@ fn er(err: anyhow::Error) -> String {
 /// menu bar panel (`#/tray`) only reads the state and calls the listening commands, `ask` on
 /// the live meeting, `cancel_request`, `recent_requests` and `open_main`.
 fn main_window_only(window: &tauri::WebviewWindow) -> R<()> {
-    if window.label() == "main" {
-        Ok(())
-    } else {
-        Err(e("commande réservée à la fenêtre principale de Sténo"))
-    }
+    if window.label() == "main" { Ok(()) } else { Err(e("commande réservée à la fenêtre principale de Sténo")) }
 }
 
 // ------------------------------------------------------------------ direct
 
 #[tauri::command]
-pub fn live_state(st: State<'_, AppState>) -> LiveState {
+pub(crate) fn live_state(st: State<'_, AppState>) -> LiveState {
     st.core.live_state()
 }
 
 #[tauri::command]
-pub async fn start_meeting(st: State<'_, AppState>, title: Option<String>, in_person: Option<bool>) -> R<Meeting> {
+pub(crate) async fn start_meeting(st: State<'_, AppState>, title: Option<String>, in_person: Option<bool>) -> R<Meeting> {
     st.core.start_meeting_with(title, in_person.unwrap_or(false)).await.map_err(er)
 }
 
 #[tauri::command]
-pub async fn stop_meeting(st: State<'_, AppState>) -> R<()> {
+pub(crate) async fn stop_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.stop_meeting().await.map_err(er)
 }
 
 #[tauri::command]
-pub fn set_aside(st: State<'_, AppState>, on: bool) {
+pub(crate) fn set_aside(st: State<'_, AppState>, on: bool) {
     st.core.set_aside(on);
 }
 
 #[tauri::command]
-pub fn set_live_confidential(st: State<'_, AppState>, on: bool) -> R<()> {
+pub(crate) fn set_live_confidential(st: State<'_, AppState>, on: bool) -> R<()> {
     st.core.set_live_confidential(on).map_err(er)
 }
 
 #[tauri::command]
-pub fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String, meeting_id: Option<String>) -> R<Request> {
+pub(crate) fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String, meeting_id: Option<String>) -> R<Request> {
     // Menu bar panel: the live meeting only (« note que… » writes to it).
     if window.label() != "main" && meeting_id.is_some() {
         let live = st.core.db().live_meeting().map_err(er)?.map(|m| m.id);
@@ -85,35 +81,35 @@ pub fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String,
 }
 
 #[tauri::command]
-pub fn ask_history(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String) -> R<Request> {
+pub(crate) fn ask_history(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String) -> R<Request> {
     main_window_only(&window)?;
     st.core.ask_history(&query, "text").map_err(er)
 }
 
 #[tauri::command]
-pub fn cancel_request(st: State<'_, AppState>, id: String) -> R<()> {
+pub(crate) fn cancel_request(st: State<'_, AppState>, id: String) -> R<()> {
     st.core.cancel_request(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn recent_requests(st: State<'_, AppState>, limit: i64) -> R<Vec<Request>> {
+pub(crate) fn recent_requests(st: State<'_, AppState>, limit: i64) -> R<Vec<Request>> {
     st.core.recent_requests(limit.clamp(1, 200)).map_err(er)
 }
 
 // ------------------------------------------------------------------ réunions
 
 #[tauri::command]
-pub fn list_meetings(st: State<'_, AppState>, filter: Option<MeetingFilter>) -> R<Vec<MeetingSummary>> {
+pub(crate) fn list_meetings(st: State<'_, AppState>, filter: Option<MeetingFilter>) -> R<Vec<MeetingSummary>> {
     st.core.db().list_meetings(&filter.unwrap_or_default()).map_err(er)
 }
 
 #[tauri::command]
-pub fn get_meeting(st: State<'_, AppState>, id: String) -> R<MeetingDetail> {
+pub(crate) fn get_meeting(st: State<'_, AppState>, id: String) -> R<MeetingDetail> {
     st.core.db().meeting_detail(&id).map_err(er)?.ok_or_else(|| e("réunion introuvable"))
 }
 
 #[tauri::command]
-pub fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, include_private: bool) -> R<Vec<Segment>> {
+pub(crate) fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, include_private: bool) -> R<Vec<Segment>> {
     if include_private {
         main_window_only(&window)?;
     }
@@ -121,30 +117,30 @@ pub fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppState>, id:
 }
 
 #[tauri::command]
-pub fn get_report_version(st: State<'_, AppState>, id: String, version: i64) -> R<Report> {
+pub(crate) fn get_report_version(st: State<'_, AppState>, id: String, version: i64) -> R<Report> {
     st.core.db().get_report_version(&id, version).map_err(er)?.ok_or_else(|| e("version introuvable"))
 }
 
 #[tauri::command]
-pub fn rename_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, title: String) -> R<()> {
+pub(crate) fn rename_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, title: String) -> R<()> {
     main_window_only(&window)?;
     st.core.rename_meeting(&id, &title).map_err(er)
 }
 
 #[tauri::command]
-pub fn set_confidential(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, on: bool) -> R<()> {
+pub(crate) fn set_confidential(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, on: bool) -> R<()> {
     main_window_only(&window)?;
     st.core.set_confidential(&id, on).map_err(er)
 }
 
 #[tauri::command]
-pub fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+pub(crate) fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_meeting(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn rename_speaker(
+pub(crate) fn rename_speaker(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     meeting_id: String,
@@ -156,36 +152,36 @@ pub fn rename_speaker(
 }
 
 #[tauri::command]
-pub fn add_note(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: String, text: String) -> R<Note> {
+pub(crate) fn add_note(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: String, text: String) -> R<Note> {
     main_window_only(&window)?;
     st.core.add_note(&meeting_id, &text).map_err(er)
 }
 
 #[tauri::command]
-pub fn update_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, text: String) -> R<()> {
+pub(crate) fn update_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, text: String) -> R<()> {
     main_window_only(&window)?;
     st.core.db().update_note(id, &text).map_err(er)
 }
 
 #[tauri::command]
-pub fn delete_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+pub(crate) fn delete_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.db().delete_note(id).map_err(er)
 }
 
 #[tauri::command]
-pub fn regenerate_report(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+pub(crate) fn regenerate_report(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.regenerate_report(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn get_meeting_context(st: State<'_, AppState>, id: String) -> R<steno_core::context::MeetingContext> {
+pub(crate) fn get_meeting_context(st: State<'_, AppState>, id: String) -> R<steno_core::context::MeetingContext> {
     st.core.meeting_context(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn set_meeting_context(
+pub(crate) fn set_meeting_context(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: String,
@@ -198,7 +194,7 @@ pub fn set_meeting_context(
 
 /// Extraction du texte (PDF, classeurs) hors du fil principal.
 #[tauri::command]
-pub async fn add_context_file(
+pub(crate) async fn add_context_file(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: String,
@@ -211,18 +207,18 @@ pub async fn add_context_file(
 }
 
 #[tauri::command]
-pub fn delete_context_file(window: tauri::WebviewWindow, st: State<'_, AppState>, file_id: i64) -> R<()> {
+pub(crate) fn delete_context_file(window: tauri::WebviewWindow, st: State<'_, AppState>, file_id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_context_file(file_id).map_err(er)
 }
 
 #[tauri::command]
-pub async fn upcoming(st: State<'_, AppState>, days: Option<i64>) -> R<steno_core::planning::Upcoming> {
+pub(crate) async fn upcoming(st: State<'_, AppState>, days: Option<i64>) -> R<steno_core::planning::Upcoming> {
     st.core.upcoming(days.unwrap_or(7)).await.map_err(er)
 }
 
 #[tauri::command]
-pub fn plan_meeting(
+pub(crate) fn plan_meeting(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     title: String,
@@ -234,18 +230,23 @@ pub fn plan_meeting(
 }
 
 #[tauri::command]
-pub async fn start_planned(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, in_person: Option<bool>) -> R<Meeting> {
+pub(crate) async fn start_planned(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    in_person: Option<bool>,
+) -> R<Meeting> {
     main_window_only(&window)?;
     st.core.start_planned(&id, in_person.unwrap_or(false)).await.map_err(er)
 }
 
 #[tauri::command]
-pub fn get_participants(st: State<'_, AppState>, id: String) -> R<Vec<steno_core::planning::Participant>> {
+pub(crate) fn get_participants(st: State<'_, AppState>, id: String) -> R<Vec<steno_core::planning::Participant>> {
     st.core.participants(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn set_participants(
+pub(crate) fn set_participants(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: String,
@@ -256,13 +257,13 @@ pub fn set_participants(
 }
 
 #[tauri::command]
-pub async fn prepare_questions(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<Vec<String>> {
+pub(crate) async fn prepare_questions(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<Vec<String>> {
     main_window_only(&window)?;
     st.core.prepare_questions(&id).await.map_err(er)
 }
 
 #[tauri::command]
-pub async fn prepare_apply(
+pub(crate) async fn prepare_apply(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: String,
@@ -273,26 +274,26 @@ pub async fn prepare_apply(
 }
 
 #[tauri::command]
-pub fn get_update_status(st: State<'_, AppState>) -> steno_core::updates::UpdateStatus {
+pub(crate) fn get_update_status(st: State<'_, AppState>) -> steno_core::updates::UpdateStatus {
     st.core.update_status()
 }
 
 #[tauri::command]
-pub async fn check_update(st: State<'_, AppState>) -> R<steno_core::updates::UpdateStatus> {
+pub(crate) async fn check_update(st: State<'_, AppState>) -> R<steno_core::updates::UpdateStatus> {
     st.core.check_update().await.map_err(er)
 }
 
 /// Asynchrone : l'installation est lancée sur le moteur de Tauri (une commande synchrone
 /// tourne sur le fil principal, sans moteur asynchrone).
 #[tauri::command]
-pub async fn install_update(window: tauri::WebviewWindow, st: State<'_, AppState>, prebuilt: Option<bool>) -> R<()> {
+pub(crate) async fn install_update(window: tauri::WebviewWindow, st: State<'_, AppState>, prebuilt: Option<bool>) -> R<()> {
     main_window_only(&window)?;
     st.core.install_update(prebuilt.unwrap_or(false)).map_err(er)
 }
 
 /// Redémarre l'app (nouvelle version installée par `make install`).
 #[tauri::command]
-pub fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
+pub(crate) fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     if st.core.db().live_meeting().map_err(er)?.is_some() {
         return Err(e("une réunion est en cours : redémarrez après la réunion"));
@@ -302,29 +303,32 @@ pub fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, A
 }
 
 #[tauri::command]
-pub fn report_now(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+pub(crate) fn report_now(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.report_now(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn list_report_templates(st: State<'_, AppState>) -> Vec<steno_core::report::Template> {
+pub(crate) fn list_report_templates(st: State<'_, AppState>) -> Vec<steno_core::report::Template> {
     st.core.report_templates()
 }
 
 #[tauri::command]
-pub async fn steno_skill_status(st: State<'_, AppState>) -> R<steno_core::agents::skill::SkillStatus> {
+pub(crate) async fn steno_skill_status(st: State<'_, AppState>) -> R<steno_core::agents::skill::SkillStatus> {
     Ok(st.core.steno_skill_status().await)
 }
 
 #[tauri::command]
-pub async fn install_steno_skill(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<steno_core::agents::skill::SkillStatus> {
+pub(crate) async fn install_steno_skill(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+) -> R<steno_core::agents::skill::SkillStatus> {
     main_window_only(&window)?;
     st.core.install_steno_skill().await.map_err(er)
 }
 
 #[tauri::command]
-pub async fn template_from_example(
+pub(crate) async fn template_from_example(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     example: String,
@@ -334,19 +338,19 @@ pub async fn template_from_example(
 }
 
 #[tauri::command]
-pub fn correlate(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+pub(crate) fn correlate(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.correlate(&id).map_err(er)
 }
 
 #[tauri::command]
-pub fn export_meeting(st: State<'_, AppState>, id: String, format: Option<String>) -> R<String> {
+pub(crate) fn export_meeting(st: State<'_, AppState>, id: String, format: Option<String>) -> R<String> {
     st.core.export_meeting_as(&id, format.as_deref().unwrap_or("markdown")).map_err(er)
 }
 
 /// Fenêtre « Enregistrer sous… » puis écriture de l'export ; chemin choisi, ou null si annulé.
 #[tauri::command]
-pub async fn save_export(
+pub(crate) async fn save_export(
     window: tauri::WebviewWindow,
     app: AppHandle,
     st: State<'_, AppState>,
@@ -375,29 +379,29 @@ pub async fn save_export(
 
 /// Impression de la fenêtre principale (« Enregistrer au format PDF » dans la fenêtre système).
 #[tauri::command]
-pub fn print_window(window: tauri::WebviewWindow) -> R<()> {
+pub(crate) fn print_window(window: tauri::WebviewWindow) -> R<()> {
     window.print().map_err(e)
 }
 
 /// Shows the main window (and the Dock icon) and opens `route` in it. Called by the menu bar
 /// panel, which cannot change the app's activation policy on its own.
 #[tauri::command]
-pub fn open_main(app: AppHandle, route: Option<String>) {
+pub(crate) fn open_main(app: AppHandle, route: Option<String>) {
     crate::tray::show_main(&app, route.as_deref());
 }
 
 #[tauri::command]
-pub fn search(st: State<'_, AppState>, query: String) -> R<Vec<SearchHit>> {
+pub(crate) fn search(st: State<'_, AppState>, query: String) -> R<Vec<SearchHit>> {
     st.core.db().search(&query, 100).map_err(er)
 }
 
 #[tauri::command]
-pub fn list_actions(st: State<'_, AppState>, filter: Option<ActionFilter>) -> R<Vec<Action>> {
+pub(crate) fn list_actions(st: State<'_, AppState>, filter: Option<ActionFilter>) -> R<Vec<Action>> {
     st.core.db().list_actions(&filter.unwrap_or_default()).map_err(er)
 }
 
 #[tauri::command]
-pub fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, status: String) -> R<()> {
+pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, status: String) -> R<()> {
     main_window_only(&window)?;
     if status != "open" && status != "done" {
         return Err(e("statut inconnu"));
@@ -406,19 +410,19 @@ pub fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppState>, 
 }
 
 #[tauri::command]
-pub fn list_decisions(st: State<'_, AppState>, since: Option<String>) -> R<Vec<Decision>> {
+pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>) -> R<Vec<Decision>> {
     st.core.db().list_decisions(since.as_deref()).map_err(er)
 }
 
 // ------------------------------------------------------------------ réglages
 
 #[tauri::command]
-pub fn get_settings(st: State<'_, AppState>) -> Settings {
+pub(crate) fn get_settings(st: State<'_, AppState>) -> Settings {
     st.core.settings()
 }
 
 #[tauri::command]
-pub fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
+pub(crate) fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
     main_window_only(&window)?;
     let s = st.core.save_settings(settings).map_err(er)?;
     crate::shortcuts::register(&app, &st.core);
@@ -427,13 +431,13 @@ pub fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_,
 }
 
 #[tauri::command]
-pub fn export_settings(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<String> {
+pub(crate) fn export_settings(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<String> {
     main_window_only(&window)?;
     st.core.export_settings().map_err(er)
 }
 
 #[tauri::command]
-pub fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, toml: String) -> R<Settings> {
+pub(crate) fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, toml: String) -> R<Settings> {
     main_window_only(&window)?;
     let s = st.core.import_settings(&toml).map_err(er)?;
     crate::shortcuts::register(&app, &st.core);
@@ -442,29 +446,29 @@ pub fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'
 }
 
 #[tauri::command]
-pub async fn detect_agents(st: State<'_, AppState>) -> R<Vec<steno_core::agents::AgentInfo>> {
+pub(crate) async fn detect_agents(st: State<'_, AppState>) -> R<Vec<steno_core::agents::AgentInfo>> {
     Ok(st.core.detect_agents().await)
 }
 
 #[derive(Serialize)]
-pub struct TestAgentResult {
+pub(crate) struct TestAgentResult {
     ok: bool,
     message: String,
     duration_ms: u128,
 }
 
 #[tauri::command]
-pub fn list_audio_devices(st: State<'_, AppState>) -> steno_core::sidecar::AudioDevices {
+pub(crate) fn list_audio_devices(st: State<'_, AppState>) -> steno_core::sidecar::AudioDevices {
     st.core.audio_devices()
 }
 
 #[tauri::command]
-pub async fn list_models(st: State<'_, AppState>, provider: String) -> R<Vec<steno_core::agents::ModelInfo>> {
+pub(crate) async fn list_models(st: State<'_, AppState>, provider: String) -> R<Vec<steno_core::agents::ModelInfo>> {
     st.core.list_models(&provider).await.map_err(er)
 }
 
 #[tauri::command]
-pub async fn test_agent(
+pub(crate) async fn test_agent(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     provider: String,
@@ -477,18 +481,18 @@ pub async fn test_agent(
 }
 
 #[tauri::command]
-pub fn list_connectors(st: State<'_, AppState>) -> R<Vec<Connector>> {
+pub(crate) fn list_connectors(st: State<'_, AppState>) -> R<Vec<Connector>> {
     st.core.list_connectors().map_err(er)
 }
 
 #[tauri::command]
-pub async fn refresh_connectors(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<Vec<Connector>> {
+pub(crate) async fn refresh_connectors(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<Vec<Connector>> {
     main_window_only(&window)?;
     st.core.refresh_connectors().await.map_err(er)
 }
 
 #[tauri::command]
-pub fn update_connector(
+pub(crate) fn update_connector(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: i64,
@@ -500,12 +504,12 @@ pub fn update_connector(
 }
 
 #[tauri::command]
-pub fn list_repos(st: State<'_, AppState>) -> R<Vec<Repo>> {
+pub(crate) fn list_repos(st: State<'_, AppState>) -> R<Vec<Repo>> {
     st.core.db().list_repos().map_err(er)
 }
 
 #[tauri::command]
-pub fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, path: String, label: Option<String>) -> R<Repo> {
+pub(crate) fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, path: String, label: Option<String>) -> R<Repo> {
     main_window_only(&window)?;
     let p = std::path::Path::new(&path);
     if !p.is_dir() {
@@ -518,19 +522,19 @@ pub fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, path: Str
 }
 
 #[tauri::command]
-pub fn update_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, repo: Repo) -> R<Repo> {
+pub(crate) fn update_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, repo: Repo) -> R<Repo> {
     main_window_only(&window)?;
     st.core.db().update_repo(&repo).map_err(er)
 }
 
 #[tauri::command]
-pub fn remove_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+pub(crate) fn remove_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.db().remove_repo(id).map_err(er)
 }
 
 #[tauri::command]
-pub async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle) -> R<Option<String>> {
+pub(crate) async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle) -> R<Option<String>> {
     main_window_only(&window)?;
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -544,29 +548,29 @@ pub async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle) -> R<Opti
 // ------------------------------------------------------------------ voix
 
 #[tauri::command]
-pub fn check_wake_word(st: State<'_, AppState>, word: String, strict: bool) -> R<WakeCheck> {
+pub(crate) fn check_wake_word(st: State<'_, AppState>, word: String, strict: bool) -> R<WakeCheck> {
     st.core.check_wake_word(&word, strict).map_err(er)
 }
 
 #[tauri::command]
-pub fn generate_variants(st: State<'_, AppState>, word: String) -> VariantCheck {
+pub(crate) fn generate_variants(st: State<'_, AppState>, word: String) -> VariantCheck {
     st.core.generate_variants(&word)
 }
 
 #[tauri::command]
-pub fn check_variants(st: State<'_, AppState>, word: String, variants: Vec<String>) -> VariantCheck {
+pub(crate) fn check_variants(st: State<'_, AppState>, word: String, variants: Vec<String>) -> VariantCheck {
     st.core.check_variants(&word, &variants)
 }
 
 #[derive(Serialize)]
-pub struct WakeDetect {
+pub(crate) struct WakeDetect {
     detected: bool,
     intent: Option<String>,
     query: Option<String>,
 }
 
 #[tauri::command]
-pub fn wake_detect(st: State<'_, AppState>, text: String) -> WakeDetect {
+pub(crate) fn wake_detect(st: State<'_, AppState>, text: String) -> WakeDetect {
     match st.core.wake_detect(&text) {
         Some(d) => WakeDetect { detected: true, intent: Some(d.intent.as_str().into()), query: Some(d.query) },
         None => WakeDetect { detected: false, intent: None, query: None },
@@ -574,12 +578,12 @@ pub fn wake_detect(st: State<'_, AppState>, text: String) -> WakeDetect {
 }
 
 #[derive(Serialize)]
-pub struct WakeText {
+pub(crate) struct WakeText {
     text: String,
 }
 
 #[tauri::command]
-pub async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppState>, seconds: u32) -> R<WakeText> {
+pub(crate) async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppState>, seconds: u32) -> R<WakeText> {
     main_window_only(&window)?;
     let seconds = seconds.clamp(1, 60);
     let fut = st.core.wake_test_record(seconds);
@@ -593,13 +597,13 @@ pub async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppSta
 // ------------------------------------------------------------------ divers
 
 #[tauri::command]
-pub async fn doctor(st: State<'_, AppState>) -> R<Vec<DoctorItem>> {
+pub(crate) async fn doctor(st: State<'_, AppState>) -> R<Vec<DoctorItem>> {
     Ok(steno_core::doctor::run(&st.core, false).await)
 }
 
 /// Removes files and rewrites the database off the UI thread.
 #[tauri::command]
-pub async fn delete_all_data(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
+pub(crate) async fn delete_all_data(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.delete_all_data()).await.map_err(|e| e.to_string())?.map_err(er)
@@ -609,51 +613,51 @@ pub async fn delete_all_data(window: tauri::WebviewWindow, st: State<'_, AppStat
 
 /// Off the UI thread: on Linux, reading the sound server state runs `pactl`.
 #[tauri::command]
-pub async fn get_permissions(st: State<'_, AppState>) -> R<steno_core::permissions::Permissions> {
+pub(crate) async fn get_permissions(st: State<'_, AppState>) -> R<steno_core::permissions::Permissions> {
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.permissions()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn request_permission(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
+pub(crate) fn request_permission(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
     main_window_only(&window)?;
     st.core.request_permission(&kind).map_err(er)
 }
 
 #[tauri::command]
-pub fn open_permission_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
+pub(crate) fn open_permission_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
     main_window_only(&window)?;
     st.core.open_permission_settings(&kind).map_err(er)
 }
 
 #[tauri::command]
-pub fn pause_meeting(st: State<'_, AppState>) -> R<()> {
+pub(crate) fn pause_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(true).map_err(er)
 }
 
 #[tauri::command]
-pub fn resume_meeting(st: State<'_, AppState>) -> R<()> {
+pub(crate) fn resume_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(false).map_err(er)
 }
 
 #[tauri::command]
-pub fn set_mic_muted(st: State<'_, AppState>, on: bool) {
+pub(crate) fn set_mic_muted(st: State<'_, AppState>, on: bool) {
     st.core.set_mic_muted(on);
 }
 
 #[tauri::command]
-pub fn delete_segment(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+pub(crate) fn delete_segment(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_segment(id).map_err(er)
 }
 
 #[tauri::command]
-pub fn complete_onboarding(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
+pub(crate) fn complete_onboarding(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     st.core.complete_onboarding().map_err(er)
 }
 
 #[tauri::command]
-pub fn log_ui_error(message: String) {
+pub(crate) fn log_ui_error(message: String) {
     steno_core::core::log_ui_error(&message);
 }

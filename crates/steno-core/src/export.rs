@@ -3,7 +3,7 @@
 
 use crate::db::Db;
 use crate::model::Segment;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -10,7 +10,7 @@
 //! (PulseAudio, ou PipeWire avec pipewire-pulse), la session graphique (Wayland ou X11) et l'état
 //! des raccourcis globaux, enregistré par l'app (`runtime.app_shortcuts`).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
 pub const KINDS: [&str; 4] = ["microphone", "system_audio", "accessibility", "calendar"];
@@ -139,13 +139,13 @@ pub fn sound_server() -> Option<String> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
-    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(5) {
-            return v.clone();
-        }
+    if let Some((at, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < Duration::from_secs(5)
+    {
+        return v.clone();
     }
     let v = probe_sound_server();
-    *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
     v
 }
 

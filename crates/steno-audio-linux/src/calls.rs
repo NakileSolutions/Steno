@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use crate::procinfo::{self, ProcInfo};
 use crate::protocol::WatchedApp;
@@ -23,10 +23,10 @@ use crate::pulse::{AudioClient, ClientKind, Pulse};
 // MARK: - Relevés
 
 /// Flux de lecture d'une app : (index du sink input, index du puits).
-pub type PlaybackStream = (u32, u32);
+pub(crate) type PlaybackStream = (u32, u32);
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct AppSnapshot {
+pub(crate) struct AppSnapshot {
     pub app: WatchedApp,
     /// Flux de lecture de l'app (triés), à capter.
     pub streams: Vec<PlaybackStream>,
@@ -37,20 +37,20 @@ pub struct AppSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct CallSnapshot {
+pub(crate) struct CallSnapshot {
     pub apps: Vec<AppSnapshot>,
 }
 
 impl CallSnapshot {
     /// Union triée, sans doublon, des flux de lecture des apps `ids`.
-    pub fn streams(&self, ids: &[String]) -> Vec<PlaybackStream> {
+    pub(crate) fn streams(&self, ids: &[String]) -> Vec<PlaybackStream> {
         let mut v: Vec<PlaybackStream> = self.apps.iter().filter(|a| ids.contains(&a.app.id)).flat_map(|a| a.streams.clone()).collect();
         v.sort();
         v.dedup();
         v
     }
 
-    pub fn watched(&self) -> Vec<WatchedApp> {
+    pub(crate) fn watched(&self) -> Vec<WatchedApp> {
         self.apps.iter().map(|a| a.app.clone()).collect()
     }
 }
@@ -58,7 +58,7 @@ impl CallSnapshot {
 // MARK: - Anti-rebond (pur, testé)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Transition {
+pub(crate) enum Transition {
     None,
     Started,
     Ended,
@@ -67,7 +67,7 @@ pub enum Transition {
 /// Début dès qu'un processus enregistre le micro, fin après `inactive_polls_to_end` relevés
 /// négatifs consécutifs.
 #[derive(Debug, Clone)]
-pub struct CallActivity {
+pub(crate) struct CallActivity {
     pub active: bool,
     inactive_polls: u32,
     inactive_polls_to_end: u32,
@@ -80,7 +80,7 @@ impl Default for CallActivity {
 }
 
 impl CallActivity {
-    pub fn update(&mut self, input_active: bool) -> Transition {
+    pub(crate) fn update(&mut self, input_active: bool) -> Transition {
         if input_active {
             self.inactive_polls = 0;
             if self.active {
@@ -104,7 +104,7 @@ impl CallActivity {
 
 /// `start.apps` résolu contre la liste surveillée : les apps demandées connues, ou toutes les
 /// apps surveillées si la demande est vide ou ne désigne aucune app connue.
-pub fn resolve_capture(requested: &[String], watched: &[WatchedApp]) -> (Vec<WatchedApp>, Vec<String>) {
+pub(crate) fn resolve_capture(requested: &[String], watched: &[WatchedApp]) -> (Vec<WatchedApp>, Vec<String>) {
     let known: Vec<WatchedApp> = requested.iter().filter_map(|id| watched.iter().find(|a| &a.id == id).cloned()).collect();
     let unknown: Vec<String> = requested.iter().filter(|id| !watched.iter().any(|a| &a.id == *id)).cloned().collect();
     (if known.is_empty() { watched.to_vec() } else { known }, unknown)
@@ -116,10 +116,10 @@ pub fn resolve_capture(requested: &[String], watched: &[WatchedApp]) -> (Vec<Wat
 fn match_names<'a>(names: &[String], apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
     let mut best: Option<(&WatchedApp, usize)> = None;
     for n in names {
-        if let Some((a, len)) = WatchedApp::best_match(n, apps) {
-            if len > best.map(|b| b.1).unwrap_or(0) {
-                best = Some((a, len));
-            }
+        if let Some((a, len)) = WatchedApp::best_match(n, apps)
+            && len > best.map(|b| b.1).unwrap_or(0)
+        {
+            best = Some((a, len));
         }
     }
     best.map(|b| b.0)
@@ -142,7 +142,7 @@ fn owner_by_ancestry<'a>(pid: u32, procs: &HashMap<u32, ProcInfo>, apps: &'a [Wa
 }
 
 /// Rattache un flux audio à une app.
-pub fn attribute<'a>(client: &AudioClient, procs: &HashMap<u32, ProcInfo>, apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
+pub(crate) fn attribute<'a>(client: &AudioClient, procs: &HashMap<u32, ProcInfo>, apps: &'a [WatchedApp]) -> Option<&'a WatchedApp> {
     let mut names: Vec<String> = client.binary.iter().cloned().collect();
     names.extend(client.app_ids.iter().cloned());
     if let Some(a) = match_names(&names, apps) {
@@ -162,7 +162,7 @@ pub fn attribute<'a>(client: &AudioClient, procs: &HashMap<u32, ProcInfo>, apps:
         .filter(|a| crate::titles::kind(a) != crate::titles::Kind::Browser)
 }
 
-pub fn build_snapshot(clients: &[AudioClient], procs: &HashMap<u32, ProcInfo>, apps: &[WatchedApp], self_pid: u32) -> CallSnapshot {
+pub(crate) fn build_snapshot(clients: &[AudioClient], procs: &HashMap<u32, ProcInfo>, apps: &[WatchedApp], self_pid: u32) -> CallSnapshot {
     let mut streams: HashMap<String, Vec<PlaybackStream>> = HashMap::new();
     let mut input: HashSet<String> = HashSet::new();
     for c in clients {
@@ -205,7 +205,7 @@ pub fn build_snapshot(clients: &[AudioClient], procs: &HashMap<u32, ProcInfo>, a
 }
 
 /// Relevé instantané.
-pub fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
+pub(crate) fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
     if apps.is_empty() {
         return CallSnapshot::default();
     }
@@ -219,7 +219,7 @@ pub fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
 
 // MARK: - Moniteur
 
-pub enum MonitorEvent {
+pub(crate) enum MonitorEvent {
     Call { app: WatchedApp, active: bool, title: Option<String> },
     Snapshot(CallSnapshot),
 }
@@ -232,7 +232,7 @@ enum Cmd {
 }
 
 #[derive(Clone)]
-pub struct CallMonitor {
+pub(crate) struct CallMonitor {
     tx: Sender<Cmd>,
 }
 
@@ -243,19 +243,23 @@ struct Tracking {
 }
 
 impl CallMonitor {
-    pub fn start(pulse: Pulse, events: Sender<MonitorEvent>) -> CallMonitor {
+    pub(crate) fn start(pulse: Pulse, events: Sender<MonitorEvent>) -> CallMonitor {
         let (tx, rx) = unbounded();
+        #[expect(
+            clippy::expect_used,
+            reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
+        )]
         std::thread::Builder::new().name("steno.calls".into()).spawn(move || run(pulse, rx, events)).expect("thread des appels");
         CallMonitor { tx }
     }
 
     /// Remplace la liste surveillée ; un appel en cours dans une app retirée est déclaré terminé.
-    pub fn set_apps(&self, apps: Vec<WatchedApp>) {
+    pub(crate) fn set_apps(&self, apps: Vec<WatchedApp>) {
         let _ = self.tx.send(Cmd::SetApps(apps));
     }
 
     /// Relevé immédiat avec la liste courante, sans toucher à l'état des appels.
-    pub fn scan_now(&self) -> CallSnapshot {
+    pub(crate) fn scan_now(&self) -> CallSnapshot {
         let (tx, rx) = bounded(1);
         if self.tx.send(Cmd::ScanNow(tx)).is_err() {
             return CallSnapshot::default();
@@ -264,11 +268,11 @@ impl CallMonitor {
     }
 
     /// Relevé anticipé (un flux audio vient d'apparaître ou de disparaître).
-    pub fn poke(&self) {
+    pub(crate) fn poke(&self) {
         let _ = self.tx.send(Cmd::Poke);
     }
 
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         let _ = self.tx.send(Cmd::Stop);
     }
 }
@@ -350,11 +354,12 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
                 }
                 Transition::None => {
                     // Le titre est figé dès qu'on en trouve un plausible.
-                    if t.activity.active && t.title.is_none() {
-                        if let Some(title) = read_title(&mut x11, &mut x11_retry, entry) {
-                            t.title = Some(title.clone());
-                            let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: Some(title) });
-                        }
+                    if t.activity.active
+                        && t.title.is_none()
+                        && let Some(title) = read_title(&mut x11, &mut x11_retry, entry)
+                    {
+                        t.title = Some(title.clone());
+                        let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: Some(title) });
                     }
                 }
             }

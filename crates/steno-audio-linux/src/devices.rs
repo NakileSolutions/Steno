@@ -9,7 +9,7 @@ use crate::text::natural_cmp;
 
 /// Propriétés utiles d'une source ou d'un puits.
 #[derive(Debug, Clone, Default)]
-pub struct NodeProps {
+pub(crate) struct NodeProps {
     pub name: String,
     pub bus: Option<String>,
     pub api: Option<String>,
@@ -20,7 +20,7 @@ pub struct NodeProps {
 }
 
 /// `builtin | usb | bluetooth | virtual | aggregate | other`.
-pub fn transport(p: &NodeProps) -> &'static str {
+pub(crate) fn transport(p: &NodeProps) -> &'static str {
     let lower = |o: &Option<String>| o.as_deref().unwrap_or("").to_lowercase();
     let (bus, api, ff, class, driver, profile, name) =
         (lower(&p.bus), lower(&p.api), lower(&p.form_factor), lower(&p.class), lower(&p.driver), lower(&p.profile), p.name.to_lowercase());
@@ -54,7 +54,7 @@ pub fn transport(p: &NodeProps) -> &'static str {
 
 /// Casque ou écouteurs : port actif « headphones » / « headset » (prise jack), type d'appareil
 /// (`device.form_factor`), ou sortie Bluetooth (presque toujours des écouteurs en réunion).
-pub fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
+pub(crate) fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
     let port = active_port.unwrap_or("").to_lowercase();
     let ff = p.form_factor.as_deref().unwrap_or("").to_lowercase();
     port.contains("headphone")
@@ -64,13 +64,13 @@ pub fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
 }
 
 /// Tri stable et déterministe : défaut d'abord, puis nom (ordre naturel), puis identifiant.
-pub fn sorted(mut devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
+pub(crate) fn sorted(mut devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
     devices.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.id.cmp(&b.id)));
     devices
 }
 
 /// Exclut les entrées sans identifiant ni nom et les doublons d'identifiant.
-pub fn cleaned(devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
+pub(crate) fn cleaned(devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
     let mut out: Vec<AudioDeviceInfo> = vec![];
     for d in devices {
         if d.id.trim().is_empty() || d.name.trim().is_empty() || out.iter().any(|o| o.id == d.id) {
@@ -83,10 +83,10 @@ pub fn cleaned(devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
 
 // MARK: - Signal sonore
 
-pub const TONE_RATE: u32 = 48_000;
+pub(crate) const TONE_RATE: u32 = 48_000;
 
 /// Deux notes douces (mi5 puis la5, 55 + 65 ms ≈ 120 ms, crête ≈ −15 dBFS, fondus de 8 ms).
-pub fn detect_tone() -> Vec<f32> {
+pub(crate) fn detect_tone() -> Vec<f32> {
     let notes = [(659.25f64, 0.055f64), (880.0, 0.065)];
     let gain = 0.18f64;
     let rate = TONE_RATE as f64;

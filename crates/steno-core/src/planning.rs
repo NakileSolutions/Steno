@@ -9,15 +9,13 @@
 //! - La **préparation guidée** : l'agent pose quelques questions, puis rédige le contexte à
 //!   partir des réponses.
 
-use crate::agents::{SessionMode, ToolAccess};
-use crate::core::Inner;
+use crate::core::{AgentCall, Inner};
 use crate::live::LiveCmd;
 use crate::model::{Meeting, Tier};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
 
 /// Une réunion prévue est reprise si l'écoute démarre entre 30 min avant et 30 min après
 /// l'heure prévue (en minutes).
@@ -142,13 +140,13 @@ pub fn event_for_now<'a>(
             _ => false,
         })
         .collect();
-    if let Some(t) = call_title.map(crate::text::normalize).filter(|t| !t.is_empty()) {
-        if let Some(e) = current.iter().find(|e| {
+    if let Some(t) = call_title.map(crate::text::normalize).filter(|t| !t.is_empty())
+        && let Some(e) = current.iter().find(|e| {
             let et = crate::text::normalize(&e.title);
             !et.is_empty() && (t.contains(&et) || et.contains(&t))
-        }) {
-            return Some(e);
-        }
+        })
+    {
+        return Some(e);
     }
     // Sinon, celui qui a des invités (une vraie réunion) et commence le plus tard.
     current.into_iter().filter(|e| !e.attendees.is_empty()).max_by_key(|e| e.start.clone())
@@ -210,12 +208,13 @@ pub async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
 /// Crée une réunion prévue (éventuellement depuis un événement du calendrier).
 pub fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event_id: Option<&str>) -> Result<Meeting> {
     let start = parse_time(scheduled_at).context("date prévue invalide (ISO 8601 attendu)")?;
-    if let Some(eid) = event_id {
-        if let Some(id) = inner.db.meeting_for_event(eid)? {
-            return inner.db.get_meeting(&id)?.context("réunion introuvable");
-        }
+    if let Some(eid) = event_id
+        && let Some(id) = inner.db.meeting_for_event(eid)?
+    {
+        return inner.db.get_meeting(&id)?.context("réunion introuvable");
     }
-    let event = event_id.and_then(|eid| inner.calendar_cache.lock().unwrap().iter().find(|e| e.id == eid).cloned());
+    let event =
+        event_id.and_then(|eid| inner.calendar_cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.id == eid).cloned());
     let title = Some(title.trim()).filter(|t| !t.is_empty()).map(String::from).or_else(|| event.as_ref().map(|e| e.title.clone()));
     let title = title.unwrap_or_else(|| inner.tr("Réunion prévue", "Planned meeting"));
     let local = start.with_timezone(&chrono::Local);
@@ -299,12 +298,11 @@ fn prep_material(inner: &Inner, m: &Meeting) -> Result<String> {
 /// Questions extraites de la réponse de l'agent (liste à puces ou numérotée, ou JSON).
 pub fn parse_questions(answer: &str) -> Vec<String> {
     let body = answer.trim();
-    if let Some(start) = body.find('[') {
-        if let Some(end) = body.rfind(']') {
-            if let Ok(v) = serde_json::from_str::<Vec<String>>(&body[start..=end]) {
-                return v.into_iter().map(|q| q.trim().to_string()).filter(|q| !q.is_empty()).take(6).collect();
-            }
-        }
+    if let Some(start) = body.find('[')
+        && let Some(end) = body.rfind(']')
+        && let Ok(v) = serde_json::from_str::<Vec<String>>(&body[start..=end])
+    {
+        return v.into_iter().map(|q| q.trim().to_string()).filter(|q| !q.is_empty()).take(6).collect();
     }
     body.lines()
         .map(str::trim)
@@ -318,8 +316,7 @@ pub fn parse_questions(answer: &str) -> Vec<String> {
 }
 
 async fn ask_agent(inner: &Inner, m: &Meeting, prompt: String) -> Result<String> {
-    let res =
-        inner.run_agent_with(Some(m), Tier::Quick, ToolAccess::None, SessionMode::None, prompt, 0, None, CancellationToken::new()).await?;
+    let res = inner.run_agent(AgentCall::new(Some(m), Tier::Quick, prompt)).await?;
     Ok(res.answer)
 }
 

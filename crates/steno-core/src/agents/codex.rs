@@ -6,7 +6,7 @@
 //! À VÉRIFIER au spike S3).
 
 use super::*;
-use crate::agents::process::{run_streaming, ProcOutput};
+use crate::agents::process::{ProcOutput, run_streaming};
 use serde_json::Value;
 
 /// Checks a finished run, in order: cancellation, failure (timeout or exit code), then a dropped
@@ -97,7 +97,7 @@ pub(crate) struct JsonlParser {
 }
 
 impl JsonlParser {
-    pub fn line(&mut self, line: &str) -> Option<AgentEvent> {
+    pub(super) fn line(&mut self, line: &str) -> Option<AgentEvent> {
         let v: Value = serde_json::from_str(line.trim()).ok()?;
         let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         match ty {

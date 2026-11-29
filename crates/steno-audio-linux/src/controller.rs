@@ -11,18 +11,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{select, unbounded, Receiver};
+use crossbeam_channel::{Receiver, select, unbounded};
 
-use crate::calls::{resolve_capture, CallMonitor, CallSnapshot, MonitorEvent};
+use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent, resolve_capture};
 use crate::capture::{Session, SessionConfig, TapTargets};
 use crate::log;
 use crate::models::{self, SpeechModels};
 use crate::protocol::{
-    self, selection_label, AudioDeviceList, CaptureState, Command, ErrorCode, Outgoing, PermissionValue, PermissionsSnapshot, StartOptions,
+    self, AudioDeviceList, CaptureState, Command, ErrorCode, Outgoing, PermissionValue, PermissionsSnapshot, StartOptions, selection_label,
 };
 use crate::pulse::{DeviceSnapshot, Pulse, PulseEvent, RecordSource};
 
-pub static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 /// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
 #[derive(Default)]
@@ -33,19 +33,19 @@ struct StopSignal {
 
 impl StopSignal {
     fn set(&self) {
-        *self.done.lock().unwrap() = true;
+        *self.done.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.cv.notify_all();
     }
     fn wait(&self, timeout: Option<Duration>) -> bool {
-        let g = self.done.lock().unwrap();
+        let g = self.done.lock().unwrap_or_else(|e| e.into_inner());
         match timeout {
-            Some(t) => *self.cv.wait_timeout_while(g, t, |d| !*d).unwrap().0,
-            None => *self.cv.wait_while(g, |d| !*d).unwrap(),
+            Some(t) => *self.cv.wait_timeout_while(g, t, |d| !*d).unwrap_or_else(|e| e.into_inner()).0,
+            None => *self.cv.wait_while(g, |d| !*d).unwrap_or_else(|e| e.into_inner()),
         }
     }
 }
 
-pub struct Controller {
+pub(crate) struct Controller {
     pulse: Pulse,
     pulse_events: Receiver<PulseEvent>,
     monitor: CallMonitor,
@@ -66,7 +66,7 @@ pub struct Controller {
 }
 
 impl Controller {
-    pub fn new() -> Controller {
+    pub(crate) fn new() -> Controller {
         let (pulse, pulse_events) = Pulse::start();
         let (mtx, monitor_events) = unbounded();
         let monitor = CallMonitor::start(pulse.clone(), mtx);
@@ -155,7 +155,7 @@ impl Controller {
 
     /// Serves the protocol until `shutdown`, the end of stdin or a signal, then returns the
     /// process exit code to `main`, so the controller and its owners are dropped normally.
-    pub fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
+    pub(crate) fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
         self.boot();
         let ticker = crossbeam_channel::tick(Duration::from_millis(200));
         loop {
@@ -178,14 +178,14 @@ impl Controller {
     }
 
     fn tick(&mut self) {
-        if let Some(t) = self.devices_due {
-            if Instant::now() >= t {
-                self.devices_due = None;
-                if self.refresh_devices() {
-                    self.emit_devices(false);
-                    if let Some(s) = &self.session {
-                        s.devices_changed(&self.devices);
-                    }
+        if let Some(t) = self.devices_due
+            && Instant::now() >= t
+        {
+            self.devices_due = None;
+            if self.refresh_devices() {
+                self.emit_devices(false);
+                if let Some(s) = &self.session {
+                    s.devices_changed(&self.devices);
                 }
             }
         }
@@ -348,12 +348,12 @@ impl Controller {
     fn start(&mut self, o: StartOptions) {
         if let Some(s) = self.session.clone() {
             log::warn("start reçu alors que la capture tourne déjà : ignoré (sauf input_device)");
-            if let Some(sel) = o.input_device {
-                if sel != self.input_selection {
-                    self.input_selection = sel.clone();
-                    self.refresh_devices();
-                    s.set_input(sel, &self.devices);
-                }
+            if let Some(sel) = o.input_device
+                && sel != self.input_selection
+            {
+                self.input_selection = sel.clone();
+                self.refresh_devices();
+                s.set_input(sel, &self.devices);
             }
             log::send(&Outgoing::State(CaptureState::Listening));
             return;
@@ -463,7 +463,9 @@ impl Controller {
         std::thread::spawn(move || {
             let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
             let b = buf.clone();
-            match pulse.open(RecordSource::Source(device), Box::new(move |s| b.lock().unwrap().extend_from_slice(&s))) {
+            match pulse
+                .open(RecordSource::Source(device), Box::new(move |s| b.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&s)))
+            {
                 Ok((id, _)) => {
                     std::thread::sleep(dur);
                     pulse.close(id);
@@ -477,7 +479,7 @@ impl Controller {
                     return;
                 }
             }
-            let samples = std::mem::take(&mut *buf.lock().unwrap());
+            let samples = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
             finish_wake_test(&models, samples);
         });
     }

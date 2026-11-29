@@ -1,15 +1,15 @@
 //! Outils de texte communs (repli des accents et de la casse, comparaison naturelle).
 
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// Minuscules, sans accents, sans espaces aux extrémités.
-pub fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase().trim().to_string()
 }
 
 /// Comparaison « naturelle » : sans casse ni accents, nombres dans l'ordre numérique.
-pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     fn chunks(s: &str) -> Vec<(bool, String)> {
         let mut out: Vec<(bool, String)> = vec![];
         for c in fold(s).chars() {
