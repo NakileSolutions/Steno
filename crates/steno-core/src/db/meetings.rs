@@ -14,7 +14,7 @@ impl Db {
     pub fn insert_meeting(&self, m: &Meeting) -> Result<()> {
         self.with(|c| {
             c.execute(
-                &format!("INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
+                &format!("INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)"),
                 params![
                     m.id,
                     m.title,
@@ -26,7 +26,8 @@ impl Db {
                     m.agent_provider,
                     m.agent_session_id,
                     m.correlation,
-                    m.call_app
+                    m.call_app,
+                    m.project_id
                 ],
             )
         })?;
@@ -60,7 +61,7 @@ impl Db {
         self.with(|c| {
             let mut sql = String::from(
                 "SELECT m.id, m.title, m.title_source, m.started_at, m.ended_at, m.status, m.confidential, \
-                 m.agent_provider, m.agent_session_id, m.correlation, m.call_app, \
+                 m.agent_provider, m.agent_session_id, m.correlation, m.call_app, m.project_id, \
                  COALESCE((SELECT correlated FROM reports r WHERE r.meeting_id=m.id),0), \
                  (SELECT COUNT(*) FROM actions a WHERE a.meeting_id=m.id AND a.status='open'), \
                  (SELECT COUNT(*) FROM segments s WHERE s.meeting_id=m.id AND s.is_echo=0), ",
@@ -101,15 +102,21 @@ impl Db {
             if f.open_actions == Some(true) {
                 sql.push_str("AND EXISTS (SELECT 1 FROM actions a WHERE a.meeting_id=m.id AND a.status='open') ");
             }
+            if let Some(p) = f.project_id {
+                sql.push_str(&format!("AND m.project_id = ?{} ", args.len() + 1));
+                args.push(p.into());
+            } else if f.no_project == Some(true) {
+                sql.push_str("AND m.project_id IS NULL ");
+            }
             sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
                 Ok(MeetingSummary {
                     meeting: meeting_row(r)?,
-                    correlated: b(r.get(11)?),
-                    open_actions: r.get(12)?,
-                    segment_count: r.get(13)?,
-                    snippet: r.get(14)?,
+                    correlated: b(r.get(12)?),
+                    open_actions: r.get(13)?,
+                    segment_count: r.get(14)?,
+                    snippet: r.get(15)?,
                 })
             })?;
             let mut list: Vec<MeetingSummary> = rows.collect::<rusqlite::Result<_>>()?;
@@ -155,6 +162,12 @@ impl Db {
                 params![id, title, source],
             )
         })?;
+        Ok(())
+    }
+
+    /// Attaches a meeting to a project, or detaches it (`None`).
+    pub(crate) fn set_meeting_project(&self, id: &str, project_id: Option<i64>) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET project_id=?2 WHERE id=?1", params![id, project_id]))?;
         Ok(())
     }
 
@@ -228,6 +241,7 @@ impl Db {
                 files,
                 report_at: None,
                 inherited_template: None,
+                inherited_source: None,
             })
         })
     }

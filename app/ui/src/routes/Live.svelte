@@ -19,6 +19,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { loadProjects, pickable, projects } from '../lib/projects.svelte';
 
   const s = $derived(live.s);
   const meeting = $derived(s.meeting);
@@ -52,6 +53,8 @@
   let unseen = $state(0);
   let query = $state('');
   let newTitle = $state('');
+  /** Projet choisi avant de démarrer (facultatif). */
+  let newProject = $state('');
   let busy = $state(false);
 
   /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
@@ -170,12 +173,22 @@
   async function start(inPerson = false) {
     busy = true;
     try {
-      await api.startMeeting(newTitle.trim() || undefined, inPerson);
+      await api.startMeeting(newTitle.trim() || undefined, inPerson, newProject ? Number(newProject) : null);
       newTitle = '';
+      newProject = '';
     } catch (e) {
       toastError(e);
     } finally {
       busy = false;
+    }
+  }
+  async function changeProject(v: string) {
+    if (!meeting) return;
+    try {
+      await api.setMeetingProject(meeting.id, v ? Number(v) : null);
+      await loadProjects();
+    } catch (e) {
+      toastError(e);
     }
   }
   let ctxOpen = $state(false);
@@ -266,6 +279,14 @@
           <p class="sub">
             <span class="st {s.state}">{t(STATE_LABEL[s.state])}</span>
             {#if appChip}<span class="chip"><Icon name={inPerson ? 'user' : 'phone'} size={11} />{appChip}</span>{/if}
+            {#if projects.list.length && s.state !== 'processing'}
+              <span class="chip projchip"><Icon name="project" size={11} />
+                <select value={meeting.project_id ? String(meeting.project_id) : ''} onchange={(e) => changeProject(e.currentTarget.value)} aria-label={t('Projet de la réunion')}>
+                  <option value="">{t('Sans projet')}</option>
+                  {#each pickable(projects.list, meeting.project_id) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+                </select>
+              </span>
+            {/if}
             {#if micGone}<span class="chip micgone" title={missingInputLabel(prefs.inputDeviceName, prefs.inputDevice)}><Icon name="mic" size={11} />{t('micro par défaut')}</span>{/if}
             {#if s.pending_requests}<span class="pend"><span class="spin" aria-hidden="true"></span>{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
             {#if s.sidecar !== 'running'}<span class="warn">{t('Audio : {state}', { state: s.sidecar })}</span>{/if}
@@ -433,6 +454,15 @@
           <Icon name="user" size={15} />{t('Réunion en présentiel')}
         </button>
       {/if}
+      {#if s.state !== 'processing' && pickable(projects.list).length}
+        <label class="projpick small">
+          <Icon name="project" size={13} />
+          <select class="input" bind:value={newProject} aria-label={t('Projet de la réunion')}>
+            <option value="">{t('Sans projet (facultatif)')}</option>
+            {#each pickable(projects.list) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
       {#if s.state !== 'processing'}
         <p class="tiny faint howto">{t('Pour arrêter ensuite : le bouton « Arrêter l’écoute », le raccourci, le menu de la barre d’état, ou à la voix.')}</p>
       {/if}
@@ -442,6 +472,9 @@
 {/if}
 
 <style>
+  .projchip select { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; max-width: 180px; }
+  .projpick { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); }
+  .projpick .input { width: auto; min-width: 220px; height: 30px; font-size: 12.5px; }
   .live { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .lbar {
     position: relative;

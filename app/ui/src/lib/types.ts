@@ -14,6 +14,8 @@ export type Meeting = {
   correlation: 'off' | 'on_demand' | 'auto';
   /** Identifiant de l'app de l'appel (teams, slack…) ; `null` si l'écoute a démarré sans appel. */
   call_app: string | null;
+  /** Projet de la réunion (un au plus) ; `null` ou absent : sans projet. */
+  project_id?: number | null;
 };
 
 export type MeetingSummary = Meeting & {
@@ -364,8 +366,10 @@ export type MeetingContext = {
   files: ContextFile[];
   /** Heure (UTC) de départ de la rédaction si elle attend encore le délai de contexte. */
   report_at?: string | null;
-  /** Format repris de la dernière réunion du même titre quand aucun n'est choisi ici. */
+  /** Format repris quand aucun n'est choisi ici : celui du projet, sinon de la dernière réunion du même titre. */
   inherited_template?: string | null;
+  /** Origine de `inherited_template`. */
+  inherited_source?: 'project' | 'title' | null;
 };
 
 export type MeetingFilter = {
@@ -374,6 +378,10 @@ export type MeetingFilter = {
   to?: string;
   correlated?: boolean;
   openActions?: boolean;
+  /** Réunions de ce projet seulement. */
+  projectId?: number;
+  /** Réunions sans projet seulement (ignoré avec `projectId`). */
+  noProject?: boolean;
   limit?: number;
   offset?: number;
 };
@@ -421,7 +429,44 @@ export type UpdateStatus = {
   log_path: string | null;
 };
 
-export type ActionFilter = { status?: 'open' | 'done'; owner?: string; from?: string; to?: string };
+export type ActionFilter = { status?: 'open' | 'done'; owner?: string; from?: string; to?: string; projectId?: number };
+
+// --- Projets ---
+
+/** Projet : réunions regroupées à la main, avec un contexte de base et un format communs. */
+export type Project = {
+  id: number;
+  name: string;
+  /** Contexte de base (texte libre), envoyé avec chaque réunion du projet. */
+  context: string;
+  /** Format du compte rendu (`null` = défaut des réglages). */
+  template: string | null;
+  archived: boolean;
+  created_at: string;
+  updated_at: string | null;
+};
+export type ProjectSummary = Project & {
+  meeting_count: number;
+  open_actions: number;
+  last_meeting_at: string | null;
+  next_meeting_at: string | null;
+};
+export type ProjectFile = Omit<ContextFile, 'meeting_id'> & { project_id: number };
+export type ProjectDetail = Project & {
+  files: ProjectFile[];
+  /** Caractères du texte des documents. */
+  doc_chars: number;
+  /** Caractères de documents envoyés avec chaque compte rendu ; au-delà, les derniers sont laissés de côté. */
+  doc_limit: number;
+};
+export type ProjectReport = {
+  meeting_id: string;
+  title: string | null;
+  started_at: string;
+  version: number;
+  generated_at: string;
+  markdown: string;
+};
 
 // --- Événements ---
 

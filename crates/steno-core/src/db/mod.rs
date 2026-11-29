@@ -3,6 +3,7 @@
 mod jobs;
 mod maintenance;
 mod meetings;
+mod projects;
 mod reports;
 mod requests;
 mod rows;
@@ -29,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/003_context.sql"),
     include_str!("migrations/004_job_not_before.sql"),
     include_str!("migrations/005_planning.sql"),
+    include_str!("migrations/006_projects.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

@@ -49,8 +49,13 @@ pub(crate) fn live_state(st: State<'_, AppState>) -> LiveState {
 }
 
 #[tauri::command]
-pub(crate) async fn start_meeting(st: State<'_, AppState>, title: Option<String>, in_person: Option<bool>) -> R<Meeting> {
-    st.core.start_meeting_with(title, in_person.unwrap_or(false)).await.map_err(er)
+pub(crate) async fn start_meeting(
+    st: State<'_, AppState>,
+    title: Option<String>,
+    in_person: Option<bool>,
+    project_id: Option<i64>,
+) -> R<Meeting> {
+    st.core.start_meeting_in(title, in_person.unwrap_or(false), project_id).await.map_err(er)
 }
 
 #[tauri::command]
@@ -410,8 +415,92 @@ pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppS
 }
 
 #[tauri::command]
-pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>) -> R<Vec<Decision>> {
-    st.core.db().list_decisions(since.as_deref()).map_err(er)
+pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>, project_id: Option<i64>) -> R<Vec<Decision>> {
+    st.core.db().list_decisions(since.as_deref(), project_id).map_err(er)
+}
+
+// ------------------------------------------------------------------ projets
+
+#[tauri::command]
+pub(crate) fn list_projects(st: State<'_, AppState>, include_archived: Option<bool>) -> R<Vec<ProjectSummary>> {
+    st.core.list_projects(include_archived.unwrap_or(false)).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn get_project(st: State<'_, AppState>, id: i64) -> R<ProjectDetail> {
+    st.core.project_detail(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn create_project(window: tauri::WebviewWindow, st: State<'_, AppState>, name: String) -> R<ProjectDetail> {
+    main_window_only(&window)?;
+    st.core.create_project(&name).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn update_project(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: i64,
+    name: String,
+    context: Option<String>,
+    template: Option<String>,
+) -> R<ProjectDetail> {
+    main_window_only(&window)?;
+    st.core.update_project(id, &name, context.as_deref().unwrap_or_default(), template.as_deref()).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_project_archived(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, on: bool) -> R<()> {
+    main_window_only(&window)?;
+    st.core.set_project_archived(id, on).map_err(er)
+}
+
+/// Deleting the meetings too removes their folders: off the main thread.
+#[tauri::command]
+pub(crate) async fn delete_project(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, delete_meetings: Option<bool>) -> R<()> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.delete_project(id, delete_meetings.unwrap_or(false)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(er)
+}
+
+/// Extraction du texte (PDF, classeurs) hors du fil principal.
+#[tauri::command]
+pub(crate) async fn add_project_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: i64,
+    name: String,
+    data: String,
+) -> R<ProjectFile> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.add_project_file(id, &name, &data)).await.map_err(|e| e.to_string())?.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn delete_project_file(window: tauri::WebviewWindow, st: State<'_, AppState>, file_id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.delete_project_file(file_id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn list_project_reports(st: State<'_, AppState>, id: i64) -> R<Vec<ProjectReport>> {
+    st.core.project_reports(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_meeting_project(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    meeting_id: String,
+    project_id: Option<i64>,
+) -> R<()> {
+    main_window_only(&window)?;
+    st.core.set_meeting_project(&meeting_id, project_id).map_err(er)
 }
 
 // ------------------------------------------------------------------ réglages

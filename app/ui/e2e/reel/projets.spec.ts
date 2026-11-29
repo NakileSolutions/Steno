@@ -1,0 +1,58 @@
+// Projets contre le cœur réel : création dans l'interface, contexte de base et format,
+// rattachement d'une réunion, filtres, archivage. Tout est supprimé à la fin : le serveur est
+// partagé avec le scénario complet.
+import { expect, test } from '@playwright/test';
+import { go, main } from './helpers';
+
+test('projets : création, contexte de base, rattachement et filtres', async ({ page }) => {
+  const invoke = async (cmd: string, data: Record<string, unknown> = {}) => {
+    const r = await page.request.post(`/api/invoke/${cmd}`, { data });
+    expect(r.ok(), `${cmd} : ${await r.text()}`).toBe(true);
+    return r.json();
+  };
+  await invoke('complete_onboarding');
+  const planned = await invoke('plan_meeting', { title: 'Comité Atlas', scheduledAt: new Date(Date.now() + 86_400_000).toISOString() });
+  let projectId: number | null = null;
+  try {
+    await go(page, '/projects');
+    await page.getByRole('button', { name: 'Nouveau projet' }).first().click();
+    await page.getByRole('dialog').getByLabel('Nom du projet').fill('  Migration   Atlas ');
+    await page.getByRole('dialog').getByRole('button', { name: 'Créer' }).click();
+    await expect(page).toHaveURL(/#\/projects\/\d+\?tab=context/);
+    projectId = Number(/projects\/(\d+)/.exec(page.url())![1]);
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await expect(detail.getByRole('heading', { name: 'Migration Atlas', exact: true })).toBeVisible();
+
+    await detail.getByLabel('Contexte de base').fill('Bascule prévue le 12 mars.');
+    await detail.getByLabel('Format du compte rendu').selectOption('client');
+    await expect(detail.getByText('Format : Point client')).toBeVisible();
+    const p = await invoke('get_project', { id: projectId });
+    expect([p.name, p.context, p.template]).toEqual(['Migration Atlas', 'Bascule prévue le 12 mars.', 'client']);
+
+    // Rattachement depuis la page de la réunion : son format devient celui du projet.
+    await go(page, `/meetings/${planned.id}`);
+    await page.getByLabel('Projet de la réunion', { exact: true }).selectOption({ label: 'Migration Atlas' });
+    await expect.poll(async () => (await invoke('get_meeting', { id: planned.id })).meeting.project_id).toBe(projectId);
+    const ctx = await invoke('get_meeting_context', { id: planned.id });
+    expect([ctx.inherited_template, ctx.inherited_source]).toEqual(['client', 'project']);
+
+    // Filtres : réunions du projet, sans projet.
+    expect((await invoke('list_meetings', { filter: { projectId } })).map((m: { id: string }) => m.id)).toEqual([planned.id]);
+    const without = await invoke('list_meetings', { filter: { noProject: true } });
+    expect(without.some((m: { id: string }) => m.id === planned.id)).toBe(false);
+
+    await go(page, `/projects/${projectId}`);
+    await expect(main(page).getByRole('link', { name: /Comité Atlas/ })).toBeVisible();
+
+    // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
+    await invoke('set_project_archived', { id: projectId, on: true });
+    expect((await invoke('list_projects')).some((x: { id: number }) => x.id === projectId)).toBe(false);
+    expect((await invoke('list_projects', { includeArchived: true })).some((x: { id: number }) => x.id === projectId)).toBe(true);
+    const refused = await page.request.post('/api/invoke/start_meeting', { data: { projectId } });
+    expect(refused.ok()).toBe(false);
+  } finally {
+    if (projectId) await invoke('delete_project', { id: projectId });
+    await invoke('delete_meeting', { id: planned.id });
+  }
+  expect((await invoke('list_projects', { includeArchived: true })).length).toBe(0);
+});

@@ -54,6 +54,7 @@ fn recherche_sur_500_reunions() {
             agent_session_id: None,
             correlation: None,
             call_app: None,
+            project_id: None,
         })
         .unwrap();
         for s in 0..300 {

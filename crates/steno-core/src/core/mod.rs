@@ -2,6 +2,7 @@
 
 mod agent_run;
 mod meetings;
+mod projects;
 mod requests;
 mod session;
 mod system;

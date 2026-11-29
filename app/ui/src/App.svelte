@@ -51,7 +51,7 @@
       }
       return;
     }
-    if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key) && !isTray) {
+    if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key) && Number(e.key) <= MAIN_SECTIONS.length && !isTray) {
       e.preventDefault();
       navigate(MAIN_SECTIONS[Number(e.key) - 1].path);
     }

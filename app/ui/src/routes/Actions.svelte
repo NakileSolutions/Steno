@@ -9,12 +9,14 @@
   import { isOverdue } from '../lib/group';
   import { initial, speakerColor } from '../lib/components/speakers';
   import { t } from '../lib/i18n.svelte';
+  import { pickable, projects } from '../lib/projects.svelte';
 
   let view = $state<'actions' | 'decisions'>('actions');
   let status = $state<'open' | 'done' | 'all'>('open');
   let owner = $state('');
   let from = $state('');
   let to = $state('');
+  let project = $state('');
   let actions = $state<Action[]>([]);
   let allOwners = $state<string[]>([]);
   let decisions = $state<Decision[]>([]);
@@ -26,6 +28,7 @@
     if (owner) f.owner = owner;
     if (from) f.from = from;
     if (to) f.to = to;
+    if (project) f.projectId = Number(project);
     try {
       actions = await api.listActions(f);
     } catch (e) {
@@ -34,7 +37,7 @@
   }
   async function loadOthers() {
     try {
-      const [all, decs, ms] = await Promise.all([api.listActions({}), api.listDecisions(from || undefined), api.listMeetings({ limit: 500 })]);
+      const [all, decs, ms] = await Promise.all([api.listActions({}), api.listDecisions(from || undefined, project ? Number(project) : undefined), api.listMeetings({ limit: 500 })]);
       allOwners = [...new Set(all.map((a) => a.owner).filter(Boolean) as string[])].sort();
       decisions = decs.filter((d) => !to || d.created_at.slice(0, 10) <= to);
       meetings = ms;
@@ -44,7 +47,7 @@
   }
 
   $effect(() => {
-    void [status, owner, from, to];
+    void [status, owner, from, to, project];
     loadActions();
     loadOthers();
   });
@@ -86,10 +89,16 @@
           {#each allOwners as o}<option value={o}>{o}</option>{/each}
         </select>
       {/if}
+      {#if projects.list.length}
+        <select class="input" bind:value={project} aria-label={t('Projet')}>
+          <option value="">{t('Tous les projets')}</option>
+          {#each pickable(projects.list, project ? Number(project) : null) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+        </select>
+      {/if}
       <label class="row small faint dl">{t('Du')} <input class="input" type="date" bind:value={from} /></label>
       <label class="row small faint dl">{t('au')} <input class="input" type="date" bind:value={to} /></label>
-      {#if owner || from || to}
-        <button class="btn ghost sm" onclick={() => { owner = ''; from = ''; to = ''; }}><Icon name="x" size={12} />{t('Effacer les filtres')}</button>
+      {#if owner || from || to || project}
+        <button class="btn ghost sm" onclick={() => { owner = ''; from = ''; to = ''; project = ''; }}><Icon name="x" size={12} />{t('Effacer les filtres')}</button>
       {/if}
     </div>
 

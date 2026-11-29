@@ -380,6 +380,19 @@ pub(crate) async fn template_from_example(inner: &Inner, example: &str) -> Resul
     parse_template_draft(&res.answer).context("l'agent n'a pas proposé de format")
 }
 
+/// Format used when the meeting has none of its own: its project's, else the last meeting
+/// with the same title's (when it still exists). Returns (template id, `project | title`).
+pub(crate) fn inherited_template_source(inner: &Inner, meeting: &Meeting) -> Result<Option<(String, &'static str)>> {
+    let s = inner.settings();
+    if let Some(pid) = meeting.project_id
+        && let Some(t) = inner.db.get_project(pid)?.and_then(|p| p.template)
+        && template(&s, &t).is_some()
+    {
+        return Ok(Some((t, "project")));
+    }
+    Ok(inherited_template(inner, meeting)?.map(|t| (t, "title")))
+}
+
 /// Format repris de la dernière réunion du même titre (s'il existe encore).
 pub(crate) fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Option<String>> {
     let Some(title) = meeting.title.as_deref() else {
@@ -398,12 +411,20 @@ pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::
     let s = inner.settings();
     let id = match c.template.clone() {
         Some(id) => id,
-        None => inherited_template(inner, meeting)?.unwrap_or_else(|| s.report.default_template.clone()),
+        None => inherited_template_source(inner, meeting)?.map(|(t, _)| t).unwrap_or_else(|| s.report.default_template.clone()),
     };
     let template = template(&s, &id).or_else(|| template(&s, "standard")).map(|t| (t.name, t.instructions));
+    let project = match meeting.project_id {
+        Some(pid) => inner.db.get_project(pid)?.map(|p| -> Result<_> {
+            Ok(crate::prompts::ProjectMaterial { name: p.name, text: p.context, docs: inner.db.project_texts(pid)? })
+        }),
+        None => None,
+    }
+    .transpose()?;
     Ok(crate::prompts::ReportContext {
         text: c.text,
         docs: inner.db.context_texts(&meeting.id)?,
+        project,
         template,
         lang: s.lang().to_string(),
         participants: inner.db.participants(&meeting.id)?.into_iter().map(|p| p.name).collect(),

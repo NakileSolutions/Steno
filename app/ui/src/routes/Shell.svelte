@@ -5,6 +5,7 @@
   import { callOffer, isListening } from '../lib/listening';
   import { prefs } from '../lib/prefs.svelte';
   import { recent, initRecent } from '../lib/meetings.svelte';
+  import { initProjects } from '../lib/projects.svelte';
   import { markOpened } from '../lib/opened.svelte';
   import { updates, initUpdates, updateBadge } from '../lib/updates.svelte';
   import { api, isTauri } from '../lib/api';
@@ -19,6 +20,7 @@
   import Live from './Live.svelte';
   import Search from './Search.svelte';
   import Actions from './Actions.svelte';
+  import Projects from './Projects.svelte';
   import Settings from './Settings.svelte';
   import { t } from '../lib/i18n.svelte';
 
@@ -104,7 +106,10 @@
   const offer = $derived(callOffer(s, prefs.callApps));
   const elapsed = $derived(s.meeting ? clockDuration(Math.max(0, Math.round((clock.now - new Date(s.meeting.started_at).getTime()) / 1000))) : '');
 
-  onMount(initRecent);
+  onMount(() => {
+    initRecent();
+    initProjects();
+  });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
   });
@@ -309,6 +314,8 @@
           <Search />
         {:else if section === 'actions'}
           <Actions />
+        {:else if section === 'projects'}
+          <Projects />
         {:else if section === 'settings'}
           <Settings />
         {:else}

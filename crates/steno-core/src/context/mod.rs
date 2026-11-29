@@ -26,6 +26,9 @@ pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
 pub(crate) const MAX_FILE_CHARS: usize = 60_000;
 /// Texte de tous les documents d'une réunion envoyé à l'agent (caractères).
 pub(crate) const MAX_TOTAL_CHARS: usize = 150_000;
+/// Text of a project's documents sent with each of its meetings (characters), within
+/// `MAX_TOTAL_CHARS`: the meeting's own documents come first.
+pub const MAX_PROJECT_CHARS: usize = 100_000;
 /// Archive (xlsx, ods, docx, odt): total decompressed size and number of internal files.
 pub(crate) const MAX_UNZIPPED_BYTES: u64 = 200 * 1024 * 1024;
 pub(crate) const MAX_ZIP_ENTRIES: usize = 2_000;
@@ -89,6 +92,10 @@ pub struct MeetingContext {
     /// (prime sur le format par défaut des réglages).
     #[serde(default)]
     pub inherited_template: Option<String>,
+    /// Where `inherited_template` comes from: `project` (the meeting's project) or `title`
+    /// (the last meeting with the same title).
+    #[serde(default)]
+    pub inherited_source: Option<String>,
 }
 
 fn extension(name: &str) -> String {

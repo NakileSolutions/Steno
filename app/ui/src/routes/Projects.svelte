@@ -1,0 +1,139 @@
+<script lang="ts">
+  // Onglet Projets : liste à gauche, page du projet à droite (`#/projects/<id>?tab=…`).
+  import { router, href, navigate } from '../lib/router.svelte';
+  import { api } from '../lib/api';
+  import { projects, loadProjects } from '../lib/projects.svelte';
+  import { relDay } from '../lib/format';
+  import { promptDialog, toastError } from '../lib/ui.svelte';
+  import Icon from '../lib/components/Icon.svelte';
+  import ProjectDetail from './ProjectDetail.svelte';
+  import { t, tn } from '../lib/i18n.svelte';
+
+  let showArchived = $state(false);
+  const selected = $derived(router.route.parts[1] ? Number(router.route.parts[1]) : null);
+  const list = $derived(projects.list.filter((p) => showArchived || !p.archived || p.id === selected));
+  const archivedCount = $derived(projects.list.filter((p) => p.archived).length);
+
+  async function create() {
+    const name = await promptDialog({
+      title: t('Nouveau projet'),
+      message: t('Un projet regroupe des réunions : comité hebdomadaire, suivi d’un client, chantier… Son contexte et son format de compte rendu servent à chacune.'),
+      placeholder: t('Nom du projet (ex. Refonte Nova)'),
+      label: t('Nom du projet'),
+      confirm: t('Créer'),
+    });
+    if (name === null || !name.trim()) return;
+    try {
+      const p = await api.createProject(name.trim());
+      await loadProjects();
+      navigate(`/projects/${p.id}?tab=context`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  function listKeydown(e: KeyboardEvent) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.plist a.pitem')];
+    const i = links.indexOf(document.activeElement as HTMLAnchorElement);
+    const next = links[e.key === 'ArrowDown' ? Math.min(links.length - 1, i + 1) : Math.max(0, i - 1)];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+      next.click();
+    }
+  }
+</script>
+
+<div class="split">
+  <section class="listpane" aria-label={t('Liste des projets')}>
+    <header class="lhead">
+      <div class="row">
+        <h1 class="grow">{t('Projets')}</h1>
+        <button class="btn sm" onclick={create}><Icon name="plus" size={13} />{t('Nouveau projet')}</button>
+      </div>
+      {#if archivedCount}
+        <label class="check small"><input type="checkbox" bind:checked={showArchived} /> {tn(archivedCount, 'Afficher le projet archivé', 'Afficher les {n} projets archivés')}</label>
+      {/if}
+    </header>
+
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="plist scroll" onkeydown={listKeydown}>
+      {#if !projects.loaded}
+        <div class="skel" aria-hidden="true">
+          {#each [0, 1, 2] as k (k)}
+            <div class="skel-item"><span class="skeleton" style="width: {60 - k * 10}%"></span></div>
+          {/each}
+        </div>
+      {:else if !list.length}
+        <div class="empty">
+          <Icon name="project" size={24} stroke={1.5} />
+          <p>{t('Aucun projet pour l’instant.')}</p>
+          <p class="small faint">{t('Regroupez les réunions d’un même sujet pour retrouver leurs comptes rendus, décisions et actions au même endroit.')}</p>
+          <button class="btn sm primary" onclick={create}><Icon name="plus" size={13} />{t('Créer un projet')}</button>
+        </div>
+      {/if}
+      {#each list as p (p.id)}
+        <a class="pitem" class:sel={selected === p.id} href={href(`/projects/${p.id}`)} aria-current={selected === p.id ? 'true' : undefined}>
+          <div class="row top">
+            <span class="title grow ellipsis">{p.name}</span>
+            {#if p.last_meeting_at}<span class="when">{relDay(p.last_meeting_at)}</span>{/if}
+          </div>
+          <div class="row meta">
+            <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
+            {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
+            {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {relDay(p.next_meeting_at)}</span>{/if}
+            {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
+          </div>
+        </a>
+      {/each}
+    </div>
+  </section>
+
+  <section class="detailpane" aria-label={t('Détail du projet')}>
+    {#if selected}
+      {#key selected}
+        <ProjectDetail id={selected} />
+      {/key}
+    {:else}
+      <div class="empty full">
+        <Icon name="project" size={26} stroke={1.5} />
+        <h2>{t('Sélectionnez un projet')}</h2>
+        <p class="small">{t('Ses réunions, comptes rendus, actions en attente et son contexte de base.')}</p>
+      </div>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .split { display: grid; grid-template-columns: minmax(270px, 320px) 1fr; height: 100%; }
+  .listpane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--bg); }
+  .lhead { padding: 20px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .lhead h1 { font-size: var(--fs-h2); }
+  .plist { flex: 1; min-height: 0; padding: 8px 10px 16px; border-top: 1px solid var(--line); }
+  .pitem {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 10px;
+    text-decoration: none;
+    color: inherit;
+    margin-bottom: 2px;
+    position: relative;
+    transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  }
+  .pitem:hover { background: var(--hover); }
+  .pitem.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-md); }
+  .pitem.sel::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+  .pitem:focus-visible { outline-offset: -2px; }
+  .title { font-weight: 600; font-size: 13.5px; }
+  .when { font-size: var(--fs-meta); color: var(--text-3); }
+  .top { gap: 8px; }
+  .meta { gap: 6px; color: var(--text-3); font-size: var(--fs-meta); margin-top: 4px; flex-wrap: wrap; align-items: center; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 7px; border-radius: var(--r-pill); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-micro); font-weight: 500; color: var(--text-2); }
+  .pill.acc { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
+  .empty { gap: 8px; text-align: center; }
+  .skel { padding: 18px 4px; display: flex; flex-direction: column; gap: 18px; }
+  .skel-item { padding: 0 8px; }
+  .detailpane { min-width: 0; min-height: 0; height: 100%; background: var(--surface); }
+  .empty.full { height: 100%; }
+</style>

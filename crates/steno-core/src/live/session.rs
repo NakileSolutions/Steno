@@ -194,6 +194,7 @@ impl Session {
             agent_session_id: None,
             correlation: Some(s.correlation.mode.clone()),
             call_app,
+            project_id: None,
         };
         self.inner.db.insert_meeting(&m)?;
         self.begin_meeting(m, call_title)

@@ -1,0 +1,169 @@
+//! Projects: meetings grouped by hand, their base context and documents.
+
+use super::Db;
+use super::rows::b;
+use crate::model::{Project, ProjectFile, ProjectReport, ProjectSummary};
+use crate::now_iso;
+use anyhow::Result;
+use rusqlite::{OptionalExtension, Row, params};
+
+const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at";
+
+fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        context: r.get(2)?,
+        template: r.get(3)?,
+        archived: b(r.get(4)?),
+        created_at: r.get(5)?,
+        updated_at: r.get(6)?,
+    })
+}
+
+impl Db {
+    pub(crate) fn insert_project(&self, name: &str) -> Result<i64> {
+        self.with(|c| {
+            c.execute("INSERT INTO projects (name, created_at, updated_at) VALUES (?1,?2,?2)", params![name, now_iso()])?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    pub fn get_project(&self, id: i64) -> Result<Option<Project>> {
+        self.with(|c| c.query_row(&format!("SELECT {PROJECT_COLS} FROM projects p WHERE p.id=?1"), [id], project_row).optional())
+    }
+
+    /// Projects with their counters, most recently used first (archived ones only on request).
+    pub fn list_projects(&self, include_archived: bool) -> Result<Vec<ProjectSummary>> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {PROJECT_COLS}, \
+                   (SELECT COUNT(*) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned'), \
+                   (SELECT COUNT(*) FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                     WHERE m.project_id=p.id AND a.status='open'), \
+                   (SELECT MAX(m.started_at) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned'), \
+                   (SELECT MIN(m.started_at) FROM meetings m WHERE m.project_id=p.id AND m.status = 'planned') \
+                 FROM projects p WHERE (?1 OR p.archived = 0) \
+                 ORDER BY p.archived, COALESCE((SELECT MAX(m.started_at) FROM meetings m WHERE m.project_id=p.id), p.created_at) DESC, p.id DESC"
+            ))?;
+            let rows = st.query_map([include_archived], |r| {
+                Ok(ProjectSummary {
+                    project: project_row(r)?,
+                    meeting_count: r.get(7)?,
+                    open_actions: r.get(8)?,
+                    last_meeting_at: r.get(9)?,
+                    next_meeting_at: r.get(10)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub(crate) fn update_project(&self, id: i64, name: &str, context: &str, template: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE projects SET name=?2, context=?3, template=?4, updated_at=?5 WHERE id=?1",
+                params![id, name, context, template, now_iso()],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn set_project_archived(&self, id: i64, on: bool) -> Result<()> {
+        self.with(|c| c.execute("UPDATE projects SET archived=?2, updated_at=?3 WHERE id=?1", params![id, on as i64, now_iso()]))?;
+        Ok(())
+    }
+
+    /// Deletes a project and its documents; its meetings are detached (`ON DELETE SET NULL`).
+    pub(crate) fn delete_project(&self, id: i64) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM projects WHERE id=?1", [id]))?;
+        Ok(())
+    }
+
+    /// Ids of a project's meetings, planned ones included.
+    pub(crate) fn project_meeting_ids(&self, id: i64) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id FROM meetings WHERE project_id=?1 ORDER BY started_at")?;
+            let rows = st.query_map([id], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// Current report of each of a project's meetings, newest meeting first.
+    pub fn project_reports(&self, id: i64) -> Result<Vec<ProjectReport>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.id, m.title, m.started_at, COALESCE(r.version, 1), COALESCE(r.generated_at, ''), COALESCE(r.markdown, '') \
+                 FROM reports r JOIN meetings m ON m.id = r.meeting_id \
+                 WHERE m.project_id=?1 AND m.confidential = 0 ORDER BY m.started_at DESC",
+            )?;
+            let rows = st.query_map([id], |r| {
+                Ok(ProjectReport {
+                    meeting_id: r.get(0)?,
+                    title: r.get(1)?,
+                    started_at: r.get(2)?,
+                    version: r.get(3)?,
+                    generated_at: r.get(4)?,
+                    markdown: r.get(5)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    // ---------- Documents of the base context ----------
+
+    pub fn project_files(&self, project_id: i64) -> Result<Vec<ProjectFile>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, project_id, name, kind, size, length(text), truncated, added_at FROM project_files \
+                 WHERE project_id=?1 ORDER BY id",
+            )?;
+            let rows = st.query_map([project_id], |r| {
+                Ok(ProjectFile {
+                    id: r.get(0)?,
+                    project_id: r.get(1)?,
+                    name: r.get(2)?,
+                    kind: r.get(3)?,
+                    size: r.get(4)?,
+                    chars: r.get(5)?,
+                    truncated: b(r.get(6)?),
+                    added_at: r.get(7)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub(crate) fn add_project_file(&self, project_id: i64, name: &str, kind: &str, size: i64, text: &str, truncated: bool) -> Result<i64> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO project_files (project_id, name, kind, size, text, truncated, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![project_id, name, kind, size, text, truncated as i64, now_iso()],
+            )?;
+            c.execute("UPDATE projects SET updated_at=?2 WHERE id=?1", params![project_id, now_iso()])?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    /// Deletes a document; returns its project's id.
+    pub(crate) fn delete_project_file(&self, id: i64) -> Result<Option<i64>> {
+        self.tx(|t| {
+            let pid: Option<i64> = t.query_row("SELECT project_id FROM project_files WHERE id=?1", [id], |r| r.get(0)).optional()?;
+            t.execute("DELETE FROM project_files WHERE id=?1", [id])?;
+            if let Some(pid) = pid {
+                t.execute("UPDATE projects SET updated_at=?2 WHERE id=?1", params![pid, now_iso()])?;
+            }
+            Ok(pid)
+        })
+    }
+
+    /// Text of a project's documents: (name, text, truncated).
+    pub(crate) fn project_texts(&self, project_id: i64) -> Result<Vec<(String, String, bool)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT name, text, truncated FROM project_files WHERE project_id=?1 ORDER BY id")?;
+            let rows = st.query_map([project_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?;
+            rows.collect()
+        })
+    }
+}

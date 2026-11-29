@@ -103,8 +103,11 @@ impl Core {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         let mut c = self.inner.db.meeting_context(id)?;
         c.report_at = crate::report::report_at(&self.inner, &m)?;
-        if c.template.is_none() {
-            c.inherited_template = crate::report::inherited_template(&self.inner, &m)?;
+        if c.template.is_none()
+            && let Some((t, source)) = crate::report::inherited_template_source(&self.inner, &m)?
+        {
+            c.inherited_template = Some(t);
+            c.inherited_source = Some(source.to_string());
         }
         Ok(c)
     }
@@ -124,23 +127,9 @@ impl Core {
 
     /// Joint un document (contenu en base64) : son texte est extrait et gardé en base.
     pub fn add_context_file(&self, id: &str, name: &str, data_base64: &str) -> Result<crate::context::ContextFile> {
-        use base64::Engine;
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        let name = std::path::Path::new(name.trim())
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| !n.is_empty())
-            .context("nom de fichier manquant")?
-            .to_string();
-        // Size checked before decoding: oversized content is never decoded in memory.
-        if data_base64.trim().len() > crate::context::MAX_FILE_BYTES / 3 * 4 + 64 {
-            bail!("« {name} » dépasse {} Mo", crate::context::MAX_FILE_BYTES / 1024 / 1024);
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data_base64.trim())
-            .context("contenu du fichier illisible (base64 attendu)")?;
-        let (kind, text, truncated) = crate::context::extract(&name, &bytes)?;
-        let fid = self.inner.db.add_context_file(id, &name, kind, bytes.len() as i64, &text, truncated)?;
+        let d = decode_document(name, data_base64)?;
+        let fid = self.inner.db.add_context_file(id, &d.name, d.kind, d.size, &d.text, d.truncated)?;
         crate::report::context_touched(&self.inner, id)?;
         self.inner.db.meeting_context(id)?.files.into_iter().find(|f| f.id == fid).context("document introuvable")
     }
@@ -216,4 +205,32 @@ impl Core {
     pub fn add_note(&self, meeting_id: &str, text: &str) -> Result<Note> {
         self.inner.db.add_note(meeting_id, text.trim(), "user")
     }
+}
+
+/// A document sent by the UI, decoded and converted to text.
+pub(super) struct Document {
+    pub name: String,
+    pub kind: &'static str,
+    pub size: i64,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Decodes a document (content in base64) and extracts its text.
+pub(super) fn decode_document(name: &str, data_base64: &str) -> Result<Document> {
+    use base64::Engine;
+    let name = std::path::Path::new(name.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .context("nom de fichier manquant")?
+        .to_string();
+    // Size checked before decoding: oversized content is never decoded in memory.
+    if data_base64.trim().len() > crate::context::MAX_FILE_BYTES / 3 * 4 + 64 {
+        bail!("« {name} » dépasse {} Mo", crate::context::MAX_FILE_BYTES / 1024 / 1024);
+    }
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(data_base64.trim()).context("contenu du fichier illisible (base64 attendu)")?;
+    let (kind, text, truncated) = crate::context::extract(&name, &bytes)?;
+    Ok(Document { name, kind, size: bytes.len() as i64, text, truncated })
 }
