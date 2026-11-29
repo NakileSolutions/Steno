@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Renders the README contributor wall as an SVG, from the repository's GitHub contributors.
 
-Used by .github/workflows/contributors.yml. Excludes the `claude` account (it only appears
-through `Co-Authored-By` trailers) and bot accounts. Avatars are embedded in the SVG, because
-an image shown in a README cannot load other images.
+Used by .github/workflows/contributors.yml. Excludes AI coding agents' accounts (`claude`,
+`codex`, `copilot`, `cursor`, `devin`, `gemini`, which appear through `Co-Authored-By` trailers
+or agent commits) and bot accounts. Avatars are embedded in the SVG, because an image shown in
+a README cannot load other images.
 
     contributors.py --repo OWNER/NAME --out contributors.svg      # GitHub API (GH_TOKEN)
     contributors.py --input contributors.json --out x.svg --no-avatars   # offline rendering
@@ -15,7 +16,8 @@ import json
 import os
 import urllib.request
 
-EXCLUDED = {"claude"}
+# AI coding agents (compared in lower case); `*[bot]` accounts are excluded separately.
+EXCLUDED = {"claude", "codex", "copilot", "cursor", "cursoragent", "devin", "gemini"}
 PER_ROW = 12
 CELL = 72  # avatar 56 px + margin
 SIZE = 56
