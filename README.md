@@ -322,9 +322,9 @@ Releasing a version: [`RELEASING.md`](RELEASING.md).
 
 ## License
 
-[MIT](LICENSE) © 2026 Nakile Solutions. Audio models and third-party libraries have their own
+[MIT](LICENSE) © 2026 The Sténo contributors. Audio models and third-party libraries have their own
 licenses: see [`NOTICE.md`](NOTICE.md).
 
 ---
 
-<sub>Built by Nakile Solutions.</sub>
+<sub>Website: <a href="https://getsteno.app">getsteno.app</a></sub>

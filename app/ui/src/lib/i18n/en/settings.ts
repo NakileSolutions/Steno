@@ -8,7 +8,7 @@ const en: Record<string, string> = {
   'Enregistrement…': 'Saving…',
   'Enregistrer': 'Save',
   'Droits accordés à Sténo par macOS. Un droit refusé ne peut être rétabli que dans les Réglages Système.': 'Permissions granted to Sténo by macOS. A denied permission can only be restored in System Settings.',
-  'Sténo {version} · Développé par Nakile Solutions': 'Sténo {version} · Developed by Nakile Solutions',
+  'Site de Sténo': 'Sténo website',
   'Supporté': 'Supported',
   'Expérimental': 'Experimental',
   'Générique': 'Generic',

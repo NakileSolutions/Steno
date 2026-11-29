@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '../lib/api';
+  import { api, openExternal } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
   import { withLocalizedConsent } from '../lib/listening';
   import { router, setQuery } from '../lib/router.svelte';
@@ -21,6 +21,7 @@
   import UpdatesSection from './settings/UpdatesSection.svelte';
   import ImportSection from './settings/ImportSection.svelte';
   import { version } from '../../package.json';
+  const SITE = 'https://getsteno.app';
   import { t } from '../lib/i18n.svelte';
   import { isLinux, modKey } from '../lib/platform';
   import DesktopShortcuts from '../lib/components/DesktopShortcuts.svelte';
@@ -127,7 +128,10 @@
           {#each [0, 1, 2] as k (k)}<div class="sk-row"><span class="skeleton" style="width: 30%"></span><span class="skeleton" style="width: {60 - k * 12}%"></span></div>{/each}
         </div>
       {/if}
-      <p class="credit">{t('Sténo {version} · Développé par Nakile Solutions', { version })}</p>
+      <p class="credit">
+        Sténo {version} ·
+        <a href={SITE} onclick={(e) => { e.preventDefault(); openExternal(SITE); }} title={t('Site de Sténo')}>getsteno.app</a>
+      </p>
     </div>
   </div>
 </div>
@@ -145,6 +149,8 @@
   .inner { max-width: 880px; padding: 4px 40px 64px; }
   .perm-sec { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; }
   .credit { margin-top: 40px; text-align: center; font-size: 11.5px; color: var(--text-3); letter-spacing: 0.01em; }
+  .credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .credit a:hover { color: var(--text-2); }
   .skel { margin-top: 20px; padding: 20px; border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 22px; }
   .sk-row { display: grid; grid-template-columns: 200px 1fr; gap: 24px; }
   .sk-row .skeleton + .skeleton { margin-top: 0; }

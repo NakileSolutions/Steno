@@ -321,9 +321,9 @@ Codex…) : [`AGENTS.md`](AGENTS.md). Chaque participant respecte le
 
 ## Licence
 
-[MIT](LICENSE) © 2026 Nakile Solutions. Les modèles audio et les bibliothèques tierces ont
+[MIT](LICENSE) © 2026 The Sténo contributors. Les modèles audio et les bibliothèques tierces ont
 leur propre licence : voir [`NOTICE.md`](NOTICE.md).
 
 ---
 
-<sub>Développé par Nakile Solutions.</sub>
+<sub>Site : <a href="https://getsteno.app">getsteno.app</a></sub>

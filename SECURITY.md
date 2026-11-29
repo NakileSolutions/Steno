@@ -7,7 +7,7 @@ the heart of the project. Please report any vulnerability responsibly.
 
 - **Do not disclose** the vulnerability in a public issue.
 - Use GitHub's private reporting (the repository's **Security → Report a vulnerability** tab)
-  or write to **dev@nakile.fr** with the subject "Sténo security".
+  or write to **contact@getsteno.app** with the subject "Sténo security".
 - Describe the vulnerability, the version (`steno --version` or Settings), the steps to
   reproduce it, and its impact.
 

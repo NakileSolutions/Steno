@@ -153,8 +153,12 @@ test.describe('palette de commandes', () => {
     await expect(dlg).toBeVisible();
     await box.fill('voix');
     await expect(dlg.getByRole('option', { name: /Réglages › Voix/ })).toHaveAttribute('aria-selected', 'true');
-    await box.press('Enter');
-    await expect(page).toHaveURL(/#\/settings\?section=voice/);
+    // Enter can land while the meeting page is still in its view transition and be lost
+    // (seen on Linux in CI): press it again while the palette is still open.
+    await expect(async () => {
+      if (await dlg.isVisible()) await box.press('Enter');
+      await expect(page).toHaveURL(/#\/settings\?section=voice/, { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator('#wake')).toBeVisible();
   });
 });
@@ -418,8 +422,9 @@ test.describe('réglages', () => {
 
   test('agent IA : modèle et réflexion par usage, enregistrés', async ({ page }) => {
     await open(page, '/settings?section=agent');
-    // Mention de l'auteur, discrète, en bas des Réglages.
-    await expect(page.getByText(/^Sténo \d+\.\d+\.\d+ · Développé par Nakile Solutions$/)).toBeVisible();
+    // Version and link to the project's website, discreet, at the bottom of Settings.
+    await expect(page.getByText(/^Sténo \d+\.\d+\.\d+ ·/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'getsteno.app' })).toHaveAttribute('href', 'https://getsteno.app');
     await expect(page.getByText('Modèle par niveau')).toHaveCount(0);
 
     const defaults = page.getByRole('radiogroup', { name: 'Agent par défaut' });
