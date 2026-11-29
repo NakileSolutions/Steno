@@ -187,7 +187,7 @@ pub(crate) fn pause_label(st: &LiveState, lang: &str) -> String {
 
 /// Raccourci affiché à côté de « Démarrer l'écoute » : rien sous Wayland, où les raccourcis
 /// globaux de l'app ne fonctionnent pas.
-fn toggle_hint(core: &steno_core::Core) -> String {
+fn toggle_hint(core: &steno_core::core::Core) -> String {
     if steno_core::permissions::session_type().as_deref() == Some("wayland") {
         String::new()
     } else {

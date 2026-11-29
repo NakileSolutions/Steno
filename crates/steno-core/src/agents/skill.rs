@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Contenu du skill (intégré au binaire).
-pub const SKILL_MD: &str = include_str!("../../../../agent/skills/steno/SKILL.md");
+pub(crate) const SKILL_MD: &str = include_str!("../../../../agent/skills/steno/SKILL.md");
 /// Nom du skill et du serveur MCP.
-pub const NAME: &str = "steno";
+pub(crate) const NAME: &str = "steno";
 
 /// Un dossier de skills et l'état du skill Sténo dedans.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -40,7 +40,7 @@ pub struct SkillStatus {
 
 /// Dossiers de skills des agents présents sur la machine : `~/.claude/skills` (Claude Code) et
 /// `~/.agents/skills` (dossier commun lu par Codex et d'autres CLI).
-pub fn skill_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
+pub(crate) fn skill_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
     let mut out = vec![];
     if home.join(".claude").is_dir() {
         out.push(("Claude Code", home.join(".claude").join("skills").join(NAME)));
@@ -60,7 +60,7 @@ fn target_state(dir: &Path) -> &'static str {
 }
 
 /// CLI `steno` installée par `make install` (`~/.local/bin/steno`), sinon celle du PATH.
-pub fn steno_cli(home: &Path) -> Option<PathBuf> {
+pub(crate) fn steno_cli(home: &Path) -> Option<PathBuf> {
     let local = home.join(".local").join("bin").join("steno");
     if local.is_file() {
         return Some(local);

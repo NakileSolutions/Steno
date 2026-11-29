@@ -18,12 +18,12 @@ fn word_list(src: &str) -> BTreeSet<String> {
 }
 
 /// Mots interdits intégrés.
-pub fn builtin_forbidden() -> BTreeSet<String> {
+pub(crate) fn builtin_forbidden() -> BTreeSet<String> {
     word_list(FORBIDDEN)
 }
 
 /// Mots très courants en français.
-pub fn common_words() -> BTreeSet<String> {
+pub(crate) fn common_words() -> BTreeSet<String> {
     word_list(COMMON)
 }
 
@@ -108,7 +108,7 @@ fn word_variants(w: &str) -> Vec<String> {
 
 /// Génère les variantes d'un mot d'appel (éventuellement de plusieurs mots : seule la
 /// dernière partie varie).
-pub fn generate(wake_word: &str) -> Vec<String> {
+pub(crate) fn generate(wake_word: &str) -> Vec<String> {
     let n = normalize(wake_word);
     let parts: Vec<&str> = n.split(' ').collect();
     let Some((last, head)) = parts.split_last() else { return vec![] };
@@ -117,7 +117,7 @@ pub fn generate(wake_word: &str) -> Vec<String> {
 }
 
 /// Raison du refus d'une variante, ou `None` si elle est acceptable.
-pub fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String]) -> Option<String> {
+pub(crate) fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String]) -> Option<String> {
     let v = normalize(variant);
     if v.is_empty() {
         return Some("variante vide".into());
@@ -152,7 +152,7 @@ pub fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String]) -> O
 }
 
 /// Filtre une liste de variantes.
-pub fn check(wake_word: &str, variants: &[String], team_vocabulary: &[String]) -> VariantCheck {
+pub(crate) fn check(wake_word: &str, variants: &[String], team_vocabulary: &[String]) -> VariantCheck {
     let mut out = VariantCheck::default();
     let mut seen = BTreeSet::new();
     for v in variants {

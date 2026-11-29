@@ -15,10 +15,10 @@ use serde_json::Value;
 /// be incomplete.
 fn check_outcome(out: &ProcOutput, parser: &JsonlParser) -> Result<()> {
     if out.cancelled {
-        anyhow::bail!("annulée");
+        return Err(AgentError::Cancelled.into());
     }
     if !out.success() {
-        anyhow::bail!("{}", parser.error.clone().unwrap_or_else(|| out.error_message("Codex")));
+        return Err(parser.error.clone().map_or_else(|| out.failure("Codex"), AgentError::reported).into());
     }
     out.ensure_every_line_streamed("Codex")
 }
@@ -27,7 +27,7 @@ const BIN: &str = "codex";
 const API_KEY_ENV: &[&str] = &["OPENAI_API_KEY", "CODEX_API_KEY"];
 
 #[derive(Default)]
-pub struct Codex;
+pub(crate) struct Codex;
 
 pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["exec".into()];
@@ -103,7 +103,7 @@ impl JsonlParser {
         match ty {
             "thread.started" | "session.created" => {
                 self.thread_id = v.get("thread_id").or_else(|| v.get("session_id")).and_then(|t| t.as_str()).map(String::from);
-                return Some(AgentEvent::Started { session_id: self.thread_id.clone() });
+                return Some(AgentEvent::Started);
             }
             "turn.failed" | "error" => {
                 self.error = v.pointer("/error/message").or_else(|| v.get("message")).and_then(|m| m.as_str()).map(String::from);
@@ -119,7 +119,7 @@ impl JsonlParser {
                 "agent_message" | "assistant_message" if done => {
                     let t = item.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
                     self.messages.push(t.clone());
-                    return Some(AgentEvent::Text(t));
+                    return Some(AgentEvent::Text);
                 }
                 "command_execution" if done => {
                     let c = item.get("command").and_then(|c| c.as_str()).unwrap_or("shell");
@@ -145,7 +145,7 @@ impl JsonlParser {
                 Some("agent_message") => {
                     let t = msg.get("message").and_then(|t| t.as_str()).unwrap_or("").to_string();
                     self.messages.push(t.clone());
-                    return Some(AgentEvent::Text(t));
+                    return Some(AgentEvent::Text);
                 }
                 Some("session_configured") => {
                     self.thread_id = msg.get("session_id").and_then(|t| t.as_str()).map(String::from);
@@ -204,7 +204,7 @@ impl AgentAdapter for Codex {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Codex ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("Codex (« codex ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Codex", bin: BIN })?;
         std::fs::create_dir_all(req.run_dir.join(".steno"))?;
         let last = req.run_dir.join(".steno").join(format!("last-{}.md", req.run_id));
         let mut prompt = req.prompt.clone();
@@ -236,7 +236,7 @@ impl AgentAdapter for Codex {
             SessionMode::Resume(id) => Some(id.clone()),
             _ => None,
         });
-        Ok(RunResult { answer, session_id, tools_used: parser.tools.clone(), model: req.model.clone(), denied_tools: vec![] })
+        Ok(RunResult { answer, session_id, tools_used: parser.tools.clone(), model: req.model.clone() })
     }
 }
 
@@ -274,7 +274,6 @@ mod tests {
         let r = RunRequest {
             run_dir: PathBuf::from("/tmp/r"),
             prompt: String::new(),
-            tier: Tier::Quick,
             model: None,
             effort: Some("high".into()),
             session: SessionMode::Resume("th-1".into()),

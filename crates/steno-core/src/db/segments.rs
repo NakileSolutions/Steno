@@ -1,0 +1,198 @@
+//! Transcript segments, speakers and notes.
+
+use super::Db;
+use super::rows::{SEGMENT_COLS, segment_row};
+use crate::model::*;
+use crate::now_iso;
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+
+/// Segment à insérer (le `seq` est attribué par la base).
+#[derive(Debug, Clone)]
+pub struct NewSegment {
+    pub meeting_id: String,
+    pub ts: String,
+    pub t0: Option<f64>,
+    pub t1: Option<f64>,
+    pub channel: String,
+    pub speaker: String,
+    pub text: String,
+    pub private: bool,
+    pub is_echo: bool,
+}
+
+impl Db {
+    // ---------------------------------------------------------------- segments
+
+    pub fn insert_segment(&self, s: &NewSegment) -> Result<Segment> {
+        self.tx(|t| {
+            let seq: i64 = t.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM segments WHERE meeting_id=?1", [&s.meeting_id], |r| r.get(0))?;
+            t.execute(
+                "INSERT INTO segments (meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![s.meeting_id, seq, s.ts, s.t0, s.t1, s.channel, s.speaker, s.text, s.private as i64, s.is_echo as i64],
+            )?;
+            let id = t.last_insert_rowid();
+            Ok(Segment {
+                id,
+                meeting_id: s.meeting_id.clone(),
+                seq,
+                ts: s.ts.clone(),
+                t0: s.t0,
+                t1: s.t1,
+                channel: s.channel.clone(),
+                speaker: s.speaker.clone(),
+                text: s.text.clone(),
+                private: s.private,
+                is_echo: s.is_echo,
+                request_id: None,
+            })
+        })
+    }
+
+    pub(crate) fn get_segment(&self, id: i64) -> Result<Option<Segment>> {
+        self.with(|c| c.query_row(&format!("SELECT {SEGMENT_COLS} FROM segments WHERE id=?1"), [id], segment_row).optional())
+    }
+
+    pub(crate) fn mark_echo(&self, segment_id: i64) -> Result<()> {
+        self.with(|c| c.execute("UPDATE segments SET is_echo=1 WHERE id=?1", [segment_id]))?;
+        Ok(())
+    }
+
+    pub(crate) fn link_segments_to_request(&self, ids: &[i64], request_id: &str) -> Result<()> {
+        self.tx(|t| {
+            for id in ids {
+                t.execute("UPDATE segments SET request_id=?2 WHERE id=?1", params![id, request_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn segments(&self, meeting_id: &str, include_private: bool, include_echo: bool) -> Result<Vec<Segment>> {
+        self.with(|c| {
+            let mut sql = format!("SELECT {SEGMENT_COLS} FROM segments WHERE meeting_id=?1 ");
+            if !include_private {
+                sql.push_str("AND private=0 ");
+            }
+            if !include_echo {
+                sql.push_str("AND is_echo=0 ");
+            }
+            // Ordre chronologique : les deux canaux arrivent avec un décalage (une longue phrase
+            // du micro est enregistrée après les réponses courtes de l'appel). Une phrase sans
+            // horodatage reste derrière la précédente.
+            sql.push_str(
+                "ORDER BY COALESCE(t0, (SELECT p.t0 FROM segments p WHERE p.meeting_id=segments.meeting_id \
+                 AND p.seq < segments.seq AND p.t0 IS NOT NULL ORDER BY p.seq DESC LIMIT 1), 0), seq",
+            );
+            let mut st = c.prepare(&sql)?;
+            let rows = st.query_map([meeting_id], segment_row)?;
+            rows.collect()
+        })
+    }
+
+    /// Supprime une phrase de la transcription ; renvoie l'identifiant de sa réunion.
+    pub(crate) fn delete_segment(&self, segment_id: i64) -> Result<Option<String>> {
+        self.with(|c| {
+            let mid: Option<String> = c.query_row("SELECT meeting_id FROM segments WHERE id=?1", [segment_id], |r| r.get(0)).optional()?;
+            c.execute("DELETE FROM segments WHERE id=?1", [segment_id])?;
+            Ok(mid)
+        })
+    }
+
+    /// Remplace le texte d'une phrase (retranscription de fin de réunion).
+    pub(crate) fn set_segment_text(&self, segment_id: i64, text: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("UPDATE segments SET text=?2 WHERE id=?1", params![segment_id, text])?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn set_segment_speaker(&self, segment_id: i64, speaker: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE segments SET speaker=?2 WHERE id=?1", params![segment_id, speaker]))?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- intervenants
+
+    pub(crate) fn upsert_speaker(&self, meeting_id: &str, label: &str, display_name: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO speakers (meeting_id, label, display_name) VALUES (?1,?2,?3) \
+                 ON CONFLICT(meeting_id, label) DO UPDATE SET display_name=COALESCE(excluded.display_name, display_name)",
+                params![meeting_id, label, display_name],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn rename_speaker(&self, meeting_id: &str, label: &str, display_name: &str) -> Result<()> {
+        let dn = display_name.trim();
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO speakers (meeting_id, label, display_name) VALUES (?1,?2,?3) \
+                 ON CONFLICT(meeting_id, label) DO UPDATE SET display_name=excluded.display_name",
+                params![meeting_id, label, if dn.is_empty() { None } else { Some(dn) }],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn speakers(&self, meeting_id: &str) -> Result<Vec<Speaker>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT label, display_name FROM speakers WHERE meeting_id=?1 \
+                 UNION SELECT DISTINCT speaker, NULL FROM segments WHERE meeting_id=?1 \
+                   AND speaker NOT IN (SELECT label FROM speakers WHERE meeting_id=?1) \
+                 ORDER BY 1",
+            )?;
+            let rows = st.query_map([meeting_id], |r| Ok(Speaker { label: r.get(0)?, display_name: r.get(1)? }))?;
+            rows.collect()
+        })
+    }
+
+    /// Tous les noms d'intervenants connus (pour les contrôles du mot d'appel).
+    pub(crate) fn all_speaker_names(&self) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT DISTINCT display_name FROM speakers WHERE display_name IS NOT NULL AND display_name <> ''")?;
+            let rows = st.query_map([], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    // ---------------------------------------------------------------- notes
+
+    pub(crate) fn add_note(&self, meeting_id: &str, text: &str, source: &str) -> Result<Note> {
+        let ts = now_iso();
+        let id = self.with(|c| {
+            c.execute("INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)", params![meeting_id, ts, text, source])?;
+            Ok(c.last_insert_rowid())
+        })?;
+        Ok(Note { id, meeting_id: meeting_id.into(), ts, text: text.into(), source: source.into() })
+    }
+
+    pub fn update_note(&self, id: i64, text: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE notes SET text=?2 WHERE id=?1", params![id, text]))?;
+        Ok(())
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM notes WHERE id=?1", [id]))?;
+        Ok(())
+    }
+
+    pub fn notes(&self, meeting_id: &str) -> Result<Vec<Note>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, meeting_id, ts, text, source FROM notes WHERE meeting_id=?1 ORDER BY ts, id")?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(Note {
+                    id: r.get(0)?,
+                    meeting_id: r.get(1)?,
+                    ts: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    text: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    source: r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "user".into()),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+}

@@ -28,11 +28,12 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
+use steno_core::core::Core;
 use steno_core::core::CoreOptions;
+use steno_core::db::Db;
 use steno_core::events::CoreEvent;
 use steno_core::live::SidecarSpec;
 use steno_core::model::MeetingFilter;
-use steno_core::{Core, Db};
 
 /// Longest wait for the background work (live session, jobs) when a long-running command stops.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -177,7 +178,7 @@ enum SettingsCmd {
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     steno_core::paths::ensure_dirs()?;
     let db = Db::open_default()?;
-    Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar, agent_override: None })
+    Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
 }
 
 fn print_request(r: &steno_core::model::Request) -> std::io::Result<()> {
@@ -307,7 +308,7 @@ async fn run() -> Result<ExitCode> {
                             "Installation (quelques minutes, journal : {})…",
                             steno_core::paths::logs_dir().join("update.log").display()
                         )?;
-                        steno_core::updates::install(core.inner(), prebuilt).await?;
+                        core.install_update_now(prebuilt).await?;
                         outln!("Installé : relancez Sténo.")?;
                     } else if let Some(why) = &st.message {
                         outln!("Installation automatique impossible : {why}")?;

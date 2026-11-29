@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use std::time::Instant;
-use steno_core::Db;
+use steno_core::db::Db;
 use steno_core::db::NewSegment;
 use steno_core::model::{Meeting, MeetingFilter};
 

@@ -16,7 +16,7 @@ Everyone taking part in the project follows the [code of conduct](CODE_OF_CONDUC
 1. **Made-up data only.** No real company, customer, colleague, project or internal tool names,
    no personal paths, no keys or tokens: not in code, tests, fixtures, screenshots or examples.
 2. **Sténo never publishes anything.** The agent only reads. Do not weaken the read-only policy
-   (`crates/steno-core/src/policy.rs`, `agent/policy.toml`) unless an issue explicitly asks for
+   (`crates/steno-core/src/policy/`, `agent/policy.toml`) unless an issue explicitly asks for
    it, with tests.
 3. **Audio never leaves the computer.** No telemetry, no Sténo server.
 4. **Listening never starts or stops on its own.**

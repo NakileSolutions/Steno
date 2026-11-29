@@ -1,0 +1,347 @@
+//! Façade du cœur : état partagé (`Inner`) et API utilisée par l'app et la CLI.
+
+mod agent_run;
+mod meetings;
+mod requests;
+mod session;
+mod system;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use agent_run::AgentCall;
+pub(crate) use requests::{cancel_request, create_request, run_control};
+
+use crate::agents::{self, AgentAdapter};
+use crate::db::Db;
+use crate::events::{CoreEvent, LiveState};
+use crate::live::{LiveCmd, LiveHandle, SidecarSpec};
+use crate::model::*;
+use crate::prompts::Sources;
+use crate::settings::Settings;
+use anyhow::{Context, Result};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+use tokio::sync::{Notify, broadcast};
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+/// Options de construction du cœur.
+#[derive(Debug, Clone, Default)]
+pub struct CoreOptions {
+    /// Exécutable qui répond à `policy-hook` (l'app ou la CLI elle-même).
+    pub hook_exe: Option<PathBuf>,
+    /// Sidecar audio à lancer (absent : pas de capture, demandes texte uniquement).
+    pub sidecar: Option<SidecarSpec>,
+}
+
+/// `runtime` key changed on every settings save (see `Inner::reload_settings_if_changed`).
+const SETTINGS_REV: &str = "settings_rev";
+
+/// État partagé entre l'app, la file de tâches et la session en direct.
+pub(crate) struct Inner {
+    pub db: Db,
+    pub(super) events: broadcast::Sender<CoreEvent>,
+    pub(super) settings: RwLock<Settings>,
+    /// Revision of the saved settings this process last loaded or wrote (`settings_rev` in
+    /// `runtime`): another process (the CLI) changing it means the settings must be reloaded.
+    pub(super) settings_rev: Mutex<Option<String>>,
+    pub hook_exe: Option<PathBuf>,
+    pub jobs_notify: Notify,
+    pub cancels: Mutex<HashMap<String, CancellationToken>>,
+    /// Réunions dont le compte rendu doit partir sans attendre (« Rédiger maintenant » cliqué
+    /// avant que la tâche de rédaction n'existe).
+    pub report_now: Mutex<std::collections::HashSet<String>>,
+    /// État des mises à jour (voir `updates`).
+    pub update: Mutex<crate::updates::UpdateStatus>,
+    /// Derniers événements du calendrier reçus du sidecar.
+    pub calendar_cache: Mutex<Vec<crate::planning::CalendarEvent>>,
+    pub(super) meeting_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub live_state: Mutex<LiveState>,
+    pub live: Mutex<Option<LiveHandle>>,
+    /// Dernière liste de périphériques reçue du sidecar.
+    pub audio_devices: Mutex<crate::sidecar::AudioDevices>,
+    pub sidecar_spec: Option<SidecarSpec>,
+    pub shutdown: CancellationToken,
+    /// Owner of the background loops and of the job tasks, awaited by `Core::shutdown_and_wait`.
+    pub(crate) tasks: TaskTracker,
+}
+
+impl Inner {
+    pub(crate) fn emit(&self, e: CoreEvent) {
+        let _ = self.events.send(e);
+    }
+
+    pub(crate) fn settings(&self) -> Settings {
+        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn apply_settings(&self, s: Settings) {
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
+        self.send_live(LiveCmd::SettingsChanged);
+        self.emit(CoreEvent::SettingsChanged(Box::new(s)));
+    }
+
+    /// Reloads the settings when another process (`steno settings import`) saved them, so
+    /// the next save from the UI does not overwrite them. True if they were reloaded.
+    pub(crate) fn reload_settings_if_changed(&self) -> Result<bool> {
+        let rev = self.db.get_runtime(SETTINGS_REV)?.map(|(v, _)| v);
+        {
+            let mut seen = self.settings_rev.lock().unwrap_or_else(|e| e.into_inner());
+            if *seen == rev {
+                return Ok(false);
+            }
+            *seen = rev;
+        }
+        self.apply_settings(Settings::load(&self.db)?);
+        Ok(true)
+    }
+
+    pub(crate) fn adapter(&self) -> Result<Arc<dyn AgentAdapter>> {
+        let s = self.settings();
+        agents::adapter_for(&s.agent.provider, &s.agent.custom_command).with_context(|| format!("agent inconnu : {}", s.agent.provider))
+    }
+
+    /// Agent choisi pour un usage (Réglages → Agent IA → Modèles et réflexion).
+    pub(crate) fn adapter_for_tier(&self, tier: Tier) -> Result<Arc<dyn AgentAdapter>> {
+        let s = self.settings();
+        let id = s.agent.agent_for(tier);
+        agents::adapter_for(&id, &s.agent.custom_command).with_context(|| format!("agent inconnu : {id}"))
+    }
+
+    /// Sources cochées pour le direct (`live = true`) ou la corrélation (connecteurs de l'agent
+    /// des recherches).
+    pub(crate) fn sources(&self, live: bool) -> Result<Sources> {
+        let s = self.settings();
+        let provider = self.adapter_for_tier(Tier::Search)?.id().to_string();
+        let repos = self
+            .db
+            .list_repos()?
+            .into_iter()
+            .filter(|r| if live { r.use_live } else { r.use_correlation })
+            .filter(|r| std::path::Path::new(&r.path).is_dir())
+            .map(|r| (if r.label.is_empty() { r.path.clone() } else { r.label.clone() }, r.path))
+            .collect::<Vec<(String, String)>>();
+        let projects = repos.iter().flat_map(|(_, p)| crate::prompts::find_projects(std::path::Path::new(p))).collect();
+        let connectors = self
+            .db
+            .list_connectors(Some(&provider))?
+            .into_iter()
+            .filter(|c| c.write_blockable && c.status != "absent")
+            .filter(|c| if live { c.use_live } else { c.use_correlation })
+            .map(|c| c.name)
+            .collect();
+        Ok(Sources { repos, projects, connectors, budget: if live { s.agent.live_tool_budget } else { s.correlation.budget } })
+    }
+
+    /// Excluded patterns (`Repo.exclude_globs`, one per line or comma-separated) of a run's
+    /// readable repositories.
+    fn exclude_globs_for(&self, repos: &[PathBuf]) -> Vec<String> {
+        let Ok(all) = self.db.list_repos() else { return vec![] };
+        let mut out: Vec<String> = vec![];
+        for r in all.iter().filter(|r| repos.iter().any(|p| p == std::path::Path::new(&r.path))) {
+            for g in r.exclude_globs.split(['\n', ',']).map(str::trim).filter(|g| !g.is_empty()) {
+                if !out.iter().any(|x| x == g) {
+                    out.push(g.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    fn meeting_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.meeting_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub(crate) fn set_live_state(&self, f: impl FnOnce(&mut LiveState)) {
+        let st = {
+            let mut s = self.live_state.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut s);
+            s.clone()
+        };
+        self.emit(CoreEvent::Live(self.localized_live(st)));
+    }
+
+    /// État du direct publié : dernière erreur dans la langue des réglages.
+    pub(crate) fn localized_live(&self, mut st: LiveState) -> LiveState {
+        if let Some(e) = &st.last_error {
+            st.last_error = Some(crate::i18n_messages::localize(self.lang(), e));
+        }
+        st
+    }
+
+    pub(crate) fn send_live(&self, cmd: LiveCmd) -> bool {
+        if let Some(h) = self.live.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return h.send(cmd);
+        }
+        false
+    }
+}
+
+/// Cœur de Sténo (clonable).
+#[derive(Clone)]
+pub struct Core {
+    pub(crate) inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core").field("db", &self.inner.db).finish_non_exhaustive()
+    }
+}
+
+impl Core {
+    pub fn new(db: Db, opts: CoreOptions) -> Result<Core> {
+        let settings = Settings::load(&db)?;
+        let settings_rev = db.get_runtime(SETTINGS_REV)?.map(|(v, _)| v);
+        let (tx, _) = broadcast::channel(1024);
+        Ok(Core {
+            inner: Arc::new(Inner {
+                db,
+                events: tx,
+                settings: RwLock::new(settings),
+                settings_rev: Mutex::new(settings_rev),
+                hook_exe: opts.hook_exe,
+                jobs_notify: Notify::new(),
+                cancels: Mutex::new(HashMap::new()),
+                report_now: Mutex::new(Default::default()),
+                update: Mutex::new(crate::updates::initial_status()),
+                calendar_cache: Mutex::new(vec![]),
+                meeting_locks: Mutex::new(HashMap::new()),
+                live_state: Mutex::new(LiveState::default()),
+                live: Mutex::new(None),
+                audio_devices: Mutex::new(Default::default()),
+                sidecar_spec: opts.sidecar,
+                shutdown: CancellationToken::new(),
+                tasks: TaskTracker::new(),
+            }),
+        })
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.inner.db
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// Démarre les tâches de fond : file de tâches, battement de cœur, maintenance,
+    /// session en direct (sidecar).
+    pub fn start_background(&self) {
+        // Quit before the app finished starting: nothing would stop a live session started now.
+        if self.inner.shutdown.is_cancelled() {
+            return;
+        }
+        let _ = self.inner.db.recover_jobs();
+        // Read before our own heartbeat overwrites it: another running process (the app while
+        // `steno serve` starts) owns the meeting still marked live.
+        let other_alive = self.inner.db.other_process_running().unwrap_or(false);
+        crate::jobs::spawn_runner(self.inner.clone());
+        crate::maintenance::spawn(self.inner.clone());
+        crate::updates::spawn(self.inner.clone());
+        let handle = crate::live::spawn(self.inner.clone(), !other_alive);
+        *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+    }
+
+    /// Signals every background task to stop and closes the task tracker, so that a wait ends
+    /// once the tracked work is over; returns at once (callable from a thread without an async
+    /// runtime, such as Tauri's exit handler).
+    pub fn shutdown(&self) {
+        self.inner.send_live(LiveCmd::Shutdown);
+        self.inner.shutdown.cancel();
+        self.inner.tasks.close();
+    }
+
+    /// Signals the shutdown, then waits up to `timeout` for the background loops and the job
+    /// tasks to finish (the live session ends the meeting and stops the sidecar). Returns
+    /// `false` when some work was still running at the deadline: an interrupted job is picked
+    /// up again on the next start.
+    pub async fn shutdown_and_wait(&self, timeout: Duration) -> bool {
+        self.shutdown();
+        tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok()
+    }
+
+    // ------------------------------------------------------------------ réglages
+
+    pub fn settings(&self) -> Settings {
+        self.inner.settings()
+    }
+
+    pub fn save_settings(&self, s: Settings) -> Result<Settings> {
+        let s = s.validated()?;
+        s.save(&self.inner.db)?;
+        let rev = uuid::Uuid::new_v4().to_string();
+        self.inner.db.set_runtime(SETTINGS_REV, &rev)?;
+        *self.inner.settings_rev.lock().unwrap_or_else(|e| e.into_inner()) = Some(rev);
+        self.inner.apply_settings(s.clone());
+        Ok(s)
+    }
+
+    pub fn export_settings(&self) -> Result<String> {
+        self.settings().to_team_toml()
+    }
+
+    pub fn import_settings(&self, toml: &str) -> Result<Settings> {
+        let s = self.settings().merge_team_toml(toml)?;
+        self.save_settings(s)
+    }
+
+    // ------------------------------------------------------------------ divers
+
+    pub fn delete_all_data(&self) -> Result<()> {
+        self.inner.db.delete_all()?;
+        let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
+        let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
+        let _ = crate::paths::ensure_dirs();
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
+    /// Exécute toutes les tâches en attente (CLI quand l'app ne tourne pas).
+    pub async fn run_pending_jobs(&self) -> Result<usize> {
+        crate::jobs::drain(self.inner.clone()).await
+    }
+
+    /// Runs pending jobs in a tracked background task until `request_id` is answered (CLI while
+    /// the app is not running): older jobs first, as the queue orders them, and none after the
+    /// answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
+    pub fn spawn_jobs_until_answered(&self, request_id: &str) {
+        let (inner, rid) = (self.inner.clone(), request_id.to_string());
+        self.inner.tasks.spawn(async move {
+            let unanswered = |i: &Inner| match i.db.get_request(&rid) {
+                Ok(r) => r.is_some_and(|r| matches!(r.status.as_str(), "queued" | "running")),
+                Err(e) => {
+                    tracing::warn!("pending jobs stopped, request {rid} unreadable: {e:#}");
+                    false
+                }
+            };
+            if let Err(e) = crate::jobs::drain_while(inner, unanswered).await {
+                tracing::warn!("pending jobs: {e:#}");
+            }
+        });
+    }
+}
+
+/// Longest UI error message written to the log, in characters.
+const UI_ERROR_MAX_CHARS: usize = 4000;
+
+/// Logs an error reported by the UI (app and HTTP backend). The text comes from the WebView:
+/// it is cut at a character boundary and recorded as a debug-escaped field, so a newline or an
+/// ANSI sequence in it can neither forge a log line nor rewrite the terminal.
+pub fn log_ui_error(message: &str) {
+    tracing::error!(target: "ui", text = ?ui_error_text(message), "ui error");
+}
+
+fn ui_error_text(message: &str) -> &str {
+    match message.char_indices().nth(UI_ERROR_MAX_CHARS) {
+        Some((end, _)) => &message[..end],
+        None => message,
+    }
+}

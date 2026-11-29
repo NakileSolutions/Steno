@@ -27,7 +27,8 @@ fn macos_version() -> Option<(u32, u32, u32)> {
 }
 
 /// Nom de la distribution dans `/etc/os-release` (`PRETTY_NAME`, sinon `NAME VERSION`).
-pub fn parse_os_release(text: &str) -> Option<String> {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn parse_os_release(text: &str) -> Option<String> {
     let field = |key: &str| {
         text.lines().find_map(|l| {
             let v = l.trim().strip_prefix(key)?.strip_prefix('=')?;
@@ -59,7 +60,8 @@ fn flatpak_apps() -> Vec<String> {
 
 /// Une app de visio est installée sous Linux : un de ses `bundles` est un exécutable du PATH
 /// (Snap compris, via `/snap/bin`) ou le préfixe (sans casse) d'une app Flatpak installée.
-pub fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: impl Fn(&str) -> bool) -> bool {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: impl Fn(&str) -> bool) -> bool {
     bundles.iter().any(|b| {
         let lower = b.to_lowercase();
         (!b.contains('/') && in_path(b)) || flatpaks.iter().any(|f| f.to_lowercase().starts_with(&lower))
@@ -67,14 +69,16 @@ pub fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: imp
 }
 
 /// Le dossier des modèles contient Parakeet (sous-dossier dont le nom contient « parakeet »).
-pub fn parakeet_present(dir: &std::path::Path) -> bool {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn parakeet_present(dir: &std::path::Path) -> bool {
     std::fs::read_dir(dir)
         .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.file_name().to_string_lossy().to_lowercase().contains("parakeet")))
         .unwrap_or(false)
 }
 
 /// Commande à lier à un raccourci personnalisé du bureau (Wayland) : `<app> --toggle`…
-pub fn app_command(db: &crate::Db) -> String {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn app_command(db: &crate::Db) -> String {
     crate::permissions::app_shortcuts(db).map(|s| s.command).filter(|c| !c.is_empty()).unwrap_or_else(|| "steno-app".into())
 }
 
@@ -165,7 +169,7 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
 }
 
 /// Écrit sur des outils d'écriture connus ? (vérifie que la politique les refuse).
-pub fn policy_self_test() -> Result<(), String> {
+pub(crate) fn policy_self_test() -> Result<(), String> {
     let mut p = ReadOnlyPolicy::no_tools();
     p.tools_enabled = true;
     p.allowed_mcp_servers = vec!["slack".into(), "atlassian".into(), "datadog".into(), "gitlab".into()];

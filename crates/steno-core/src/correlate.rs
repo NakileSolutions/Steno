@@ -6,10 +6,10 @@ use crate::events::CoreEvent;
 use crate::model::{Meeting, ReportRef, Tier};
 use anyhow::{Context, Result, bail};
 
-pub const SECTION: &str = "Liens avec le code et les outils";
+pub(crate) const SECTION: &str = "Liens avec le code et les outils";
 
 /// Pourquoi la corrélation est impossible pour cette réunion (ou `None`).
-pub fn blocked_reason(inner: &Inner, meeting: &Meeting) -> Option<String> {
+pub(crate) fn blocked_reason(inner: &Inner, meeting: &Meeting) -> Option<String> {
     let s = inner.settings();
     if meeting.confidential {
         return Some("réunion confidentielle : aucun appel IA".into());
@@ -24,12 +24,12 @@ pub fn blocked_reason(inner: &Inner, meeting: &Meeting) -> Option<String> {
 }
 
 /// Faut-il lancer la corrélation automatiquement après le compte rendu ?
-pub fn should_auto(inner: &Inner, meeting: &Meeting) -> bool {
+pub(crate) fn should_auto(inner: &Inner, meeting: &Meeting) -> bool {
     let mode = meeting.correlation.clone().unwrap_or_else(|| inner.settings().correlation.mode.clone());
     mode == "auto" && blocked_reason(inner, meeting).is_none()
 }
 
-pub async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
+pub(crate) async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if let Some(r) = blocked_reason(inner, &meeting) {
         bail!("corrélation impossible : {r}");

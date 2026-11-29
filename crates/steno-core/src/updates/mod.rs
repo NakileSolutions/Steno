@@ -1,0 +1,339 @@
+//! Mises à jour : détection des nouvelles versions publiées sur GitHub et installation.
+//!
+//! On lit la dernière version publiée (API GitHub, sans authentification ni donnée envoyée),
+//! puis, à la demande ou automatiquement, on l'installe de l'une de deux façons :
+//! - **depuis les sources**, si Sténo a été compilé ici (`make install`) et que le clone est
+//!   utilisable : on l'amène sur le tag de la version et on relance `make install` ;
+//! - sinon, **version précompilée** : `scripts/install.sh` (embarqué dans ce binaire, donc la
+//!   version installée, déjà vérifiée) télécharge le paquet de la release, vérifie son
+//!   attestation GitHub (dépôt, workflow de release, tag) et l'installe ; sur macOS, l'app est
+//!   signée sur place avec l'identité locale « Steno Local Signing ».
+//!
+//! L'app installée est remplacée à la fin seulement : un échec laisse la version courante en
+//! place. Le redémarrage reste à l'initiative de l'utilisateur (jamais pendant une réunion).
+//!
+//! Guarantees before building: strict `X.Y.Z` version, clone tied to the official repository, tag
+//! signed by a release key known to this binary (`RELEASE_SIGNERS`) and present on
+//! `main`.
+
+use install::install_method;
+mod explain;
+mod install;
+#[cfg(test)]
+mod tests;
+mod verify;
+
+pub(crate) use explain::{install_blocker, prebuilt_blocker};
+pub(crate) use install::{build_path, install, missing_tools};
+pub(crate) use verify::{source_dir, verify_tag};
+
+use crate::core::Inner;
+use crate::events::CoreEvent;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Dépôt public dont on suit les versions.
+pub(crate) const REPO: &str = "NakileSolutions/Steno";
+/// Version de ce binaire.
+pub(crate) const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+/// SSH keys allowed to sign version tags (`allowed_signers` format of `ssh-keygen`), shared
+/// with the release workflow. To change keys: first release, signed with the old one, a
+/// version that adds the new line (RELEASING.md).
+pub(crate) const RELEASE_SIGNERS: &str = include_str!("../../release-signers");
+
+/// `SHA256:…` fingerprints of the keys in an `allowed_signers` file.
+pub(crate) fn signer_fingerprints(signers: &str) -> Vec<String> {
+    use base64::Engine;
+    use sha2::Digest;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    signers
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            words.find(|w| w.starts_with("ssh-") || w.starts_with("ecdsa-") || w.starts_with("sk-"))?;
+            let blob = b64.decode(words.next()?).ok()?;
+            let digest = sha2::Sha256::digest(&blob);
+            Some(format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(digest)))
+        })
+        .collect()
+}
+
+/// Releasable version number: exactly `X.Y.Z` (digits only, no suffix).
+pub(crate) fn valid_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Official repository address: GitHub over HTTPS or SSH (trailing `.git` optional), with or
+/// without a user (`https://me@github.com/…`) and the usual SSH ports (`ssh.github.com:443`, `:22`).
+pub(crate) fn official_remote(url: &str) -> bool {
+    let u = url.trim();
+    let path = if let Some(rest) = u.strip_prefix("https://").or_else(|| u.strip_prefix("ssh://")) {
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_ascii_lowercase();
+        let ok = if u.starts_with("https://") {
+            host == "github.com"
+        } else {
+            ["github.com", "github.com:22", "ssh.github.com:443"].contains(&host.as_str())
+        };
+        if !ok {
+            return false;
+        }
+        path
+    } else {
+        let Some(path) = u.strip_prefix("git@github.com:") else { return false };
+        path
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    path.eq_ignore_ascii_case(REPO)
+}
+
+/// État des mises à jour, tel qu'affiché par l'interface (`steno://update`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct UpdateStatus {
+    pub current: String,
+    /// Dernière version publiée (sans le « v »), si connue.
+    pub latest: Option<String>,
+    /// Une version plus récente que `current` est publiée.
+    pub available: bool,
+    /// Page de la version (notes), notes en Markdown, date de publication.
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    pub published_at: Option<String>,
+    pub checked_at: Option<String>,
+    /// `idle | checking | installing | installed | error`.
+    pub state: String,
+    /// Dernier message (erreur, ou raison pour laquelle l'installation automatique est impossible).
+    pub message: Option<String>,
+    /// Dossier des sources utilisé pour l'installation, s'il est utilisable.
+    pub source_dir: Option<String>,
+    /// L'installation depuis l'app est possible (sources trouvées et propres).
+    pub can_install: bool,
+    /// Sténo was built here but its sources cannot be updated (local changes, other branch,
+    /// missing tools): the verified prebuilt release can replace it instead. Only after the
+    /// user confirms; never automatically.
+    #[serde(default)]
+    pub prebuilt_fallback: bool,
+    /// Journal de la dernière installation.
+    pub log_path: Option<String>,
+}
+
+/// Compares two `x.y.z` versions. `true` if `a` (published version) is newer than `b`
+/// (installed version). A published pre-release (`0.3.0-rc1`) is never offered; a final
+/// version wins over the installed pre-release of the same number.
+pub(crate) fn newer(a: &str, b: &str) -> bool {
+    fn split(v: &str) -> (Vec<u64>, bool) {
+        let v = v.trim();
+        let v = v.strip_prefix('v').unwrap_or(v);
+        let pre = v.contains(['-', '+']);
+        let nums = v.split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse().unwrap_or(0)).collect();
+        (nums, pre)
+    }
+    let ((a, a_pre), (b, b_pre)) = (split(a), split(b));
+    if a_pre {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    b_pre
+}
+
+#[derive(Debug, Deserialize)]
+struct Release {
+    tag_name: String,
+    html_url: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+/// Interprète la réponse de `GET /repos/{REPO}/releases/latest`.
+fn parse_release(json: &str) -> Result<Option<Release>> {
+    let r: Release = serde_json::from_str(json).context("réponse GitHub illisible")?;
+    Ok((!r.draft && !r.prerelease).then_some(r))
+}
+
+/// Dernière version publiée. `Ok(None)` : aucune version publiée.
+fn fetch_latest() -> Result<Option<Release>> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let curl = which::which("curl").or_else(|_| which::which_in("curl", Some(build_path()), std::env::temp_dir()));
+    let out = Command::new(curl.context("curl introuvable")?)
+        .args(["-sS", "--max-time", "20", "-w", "\n%{http_code}"])
+        .args(["-H", "Accept: application/vnd.github+json", "-H", "User-Agent: steno-updater"])
+        .arg(&url)
+        .output()
+        .context("curl introuvable")?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body, code) = text.rsplit_once('\n').unwrap_or((text.as_str(), ""));
+    match code.trim() {
+        "200" => parse_release(body),
+        "404" => Ok(None),
+        "" => bail!("GitHub injoignable : {}", String::from_utf8_lossy(&out.stderr).trim()),
+        c => bail!("GitHub a répondu {c}"),
+    }
+}
+
+impl Inner {
+    pub(crate) fn update_status(&self) -> UpdateStatus {
+        self.localized_update(self.update.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// Message traduit dans la langue des réglages (l'état stocké reste en français).
+    fn localized_update(&self, mut st: UpdateStatus) -> UpdateStatus {
+        st.message = st.message.map(|m| crate::i18n_messages::localize(self.lang(), &m));
+        st
+    }
+
+    fn set_update(&self, f: impl FnOnce(&mut UpdateStatus)) {
+        let st = {
+            let mut u = self.update.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut u);
+            u.clone()
+        };
+        self.emit(CoreEvent::Update(self.localized_update(st)));
+    }
+}
+
+/// The prebuilt release can be offered instead of a blocked source update.
+fn prebuilt_fallback(has_source: bool, source_blocked: bool, prebuilt_ok: bool) -> bool {
+    has_source && source_blocked && prebuilt_ok
+}
+
+/// `prebuilt_fallback` for this computer.
+fn fallback_here(blocker: &Option<String>) -> bool {
+    prebuilt_fallback(source_dir().is_some(), blocker.is_some(), prebuilt_blocker().is_none())
+}
+
+/// État initial (avant toute vérification).
+pub(crate) fn initial_status() -> UpdateStatus {
+    let dir = source_dir();
+    let blocker = install_method().err();
+    UpdateStatus {
+        current: CURRENT.into(),
+        state: "idle".into(),
+        source_dir: dir.map(|d| d.display().to_string()),
+        can_install: blocker.is_none(),
+        prebuilt_fallback: fallback_here(&blocker),
+        message: blocker,
+        ..Default::default()
+    }
+}
+
+/// Vérifie la dernière version publiée ; notifie une seule fois par nouvelle version.
+pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
+    // Test and switch to "checking" under a single lock: an install that starts at the same
+    // moment is never overwritten.
+    let installing = {
+        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
+        let installing = u.state == "installing";
+        if !installing {
+            u.state = "checking".into();
+        }
+        installing
+    };
+    if installing {
+        return Ok(inner.update_status());
+    }
+    inner.set_update(|_| {});
+    let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
+    let dir = source_dir();
+    let blocker = install_method().err();
+    let fallback = fallback_here(&blocker);
+    match res {
+        Ok(rel) => {
+            // Only a strict `vX.Y.Z` tag is an offered version.
+            let latest = rel.as_ref().map(|r| r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name).to_string()).filter(|v| valid_version(v));
+            let available = latest.as_deref().map(|l| newer(l, CURRENT)).unwrap_or(false);
+            let was_installed = inner.update_status().state == "installed";
+            inner.set_update(|u| {
+                u.latest = latest.clone();
+                u.available = available;
+                u.url = rel.as_ref().and_then(|r| r.html_url.clone());
+                u.notes = rel.as_ref().and_then(|r| r.body.clone());
+                u.published_at = rel.as_ref().and_then(|r| r.published_at.clone());
+                u.checked_at = Some(crate::now_iso());
+                // An install started during the check keeps its state and its message.
+                if u.state != "installing" {
+                    u.state = if was_installed { "installed".into() } else { "idle".into() };
+                    u.source_dir = dir.as_ref().map(|d| d.display().to_string());
+                    u.can_install = blocker.is_none();
+                    u.prebuilt_fallback = fallback;
+                    u.message = blocker.clone();
+                }
+            });
+            if let (true, Some(v)) = (available, latest.as_deref()) {
+                let seen = inner.db.get_runtime("update_notified").ok().flatten().map(|(v, _)| v);
+                if seen.as_deref() != Some(v) && !was_installed {
+                    let _ = inner.db.set_runtime("update_notified", v);
+                    inner.emit(CoreEvent::Notify {
+                        title: if inner.lang() == "en" { format!("Sténo {v} is available") } else { format!("Sténo {v} est disponible") },
+                        body: inner.tr(
+                            "Cliquez pour voir les nouveautés et installer la mise à jour.",
+                            "Click to see what’s new and install the update.",
+                        ),
+                        route: Some("/settings?section=updates".into()),
+                    });
+                }
+            }
+        }
+        Err(e) => {
+            let msg = format!("{e:#}");
+            inner.set_update(|u| {
+                if u.state != "installing" {
+                    u.state = "error".into();
+                    u.message = Some(format!("Vérification impossible : {msg}"));
+                }
+                u.checked_at = Some(crate::now_iso());
+            });
+            return Err(e);
+        }
+    }
+    Ok(inner.update_status())
+}
+
+/// Vérification au démarrage puis toutes les 6 h ; installation automatique si demandée,
+/// hors réunion.
+pub(crate) fn spawn(inner: Arc<Inner>) {
+    let tasks = inner.tasks.clone();
+    tasks.spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+            _ = inner.shutdown.cancelled() => return,
+        }
+        loop {
+            let s = inner.settings().updates;
+            if s.check
+                && let Ok(st) = check(&inner).await
+            {
+                let idle = inner.db.live_meeting().ok().flatten().is_none();
+                if s.auto_install
+                    && st.available
+                    && st.can_install
+                    && st.state == "idle"
+                    && idle
+                    && let Err(e) = install(inner.clone(), false).await
+                {
+                    tracing::warn!("installation automatique : {e:#}");
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(6 * 3600)) => {}
+                _ = inner.shutdown.cancelled() => break,
+            }
+        }
+    });
+}

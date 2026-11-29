@@ -1,0 +1,231 @@
+//! Requests: creation, control commands and cancellation.
+
+use super::agent_run::is_publish_request;
+use super::{Core, Inner};
+use crate::events::CoreEvent;
+use crate::live::LiveCmd;
+use crate::model::*;
+use crate::now_iso;
+use anyhow::{Result, bail};
+
+impl Core {
+    // ------------------------------------------------------------------ demandes
+
+    /// Demande tapée (ou CLI). `meeting_id` absent : réunion en cours s'il y en a une.
+    /// `Stop` or `Cancel` when the text starts with such a command verb.
+    pub(crate) fn control_intent(&self, query: &str) -> Option<Intent> {
+        crate::wake::Detector::new(&self.settings().voice)
+            .detect_aside(query.trim())
+            .filter(|d| d.verb.is_some() && matches!(d.intent, Intent::Stop | Intent::Cancel))
+            .map(|d| d.intent)
+    }
+
+    pub fn ask(&self, query: &str, meeting_id: Option<&str>, origin: &str) -> Result<Request> {
+        let q = query.trim();
+        if q.is_empty() {
+            bail!("la demande est vide");
+        }
+        let meeting_id = match meeting_id {
+            Some(id) => Some(id.to_string()),
+            None => self.inner.db.live_meeting()?.map(|m| m.id),
+        };
+        // Un verbe en tête choisit l'intention (« note … », « vérifie … »), sinon recherche.
+        let det = crate::wake::Detector::new(&self.settings().voice);
+        let (intent, query, verb) = match det.detect_aside(q) {
+            Some(d) if d.verb.is_some() => (d.intent, if d.query.is_empty() { q.to_string() } else { d.query }, d.verb),
+            _ => (Intent::Search, q.to_string(), None),
+        };
+        create_request(&self.inner, meeting_id.as_deref(), origin, intent, &query, verb.as_deref(), &[])
+    }
+
+    /// Question sur l'historique des réunions.
+    pub fn ask_history(&self, query: &str, origin: &str) -> Result<Request> {
+        // « arrête l'écoute », « annule » are commands, not questions about past meetings.
+        if self.control_intent(query).is_some() {
+            return self.ask(query, None, origin);
+        }
+        create_request(&self.inner, None, origin, Intent::History, query.trim(), None, &[])
+    }
+
+    pub fn cancel_request(&self, id: &str) -> Result<()> {
+        cancel_request(&self.inner, id)
+    }
+
+    pub fn recent_requests(&self, limit: i64) -> Result<Vec<Request>> {
+        self.inner.db.recent_requests(limit)
+    }
+}
+
+/// Crée une demande et, si besoin, la tâche correspondante.
+pub(crate) fn create_request(
+    inner: &Inner,
+    meeting_id: Option<&str>,
+    origin: &str,
+    intent: Intent,
+    query: &str,
+    verb: Option<&str>,
+    segment_ids: &[i64],
+) -> Result<Request> {
+    let meeting = match meeting_id {
+        Some(id) => inner.db.get_meeting(id)?,
+        None => None,
+    };
+    let s = inner.settings();
+    let mut r = Request {
+        id: uuid::Uuid::new_v4().to_string(),
+        meeting_id: meeting.as_ref().map(|m| m.id.clone()),
+        created_at: now_iso(),
+        origin: origin.into(),
+        intent: intent.as_str().into(),
+        query: query.into(),
+        context_seconds: matches!(intent, Intent::Search | Intent::Check).then_some(s.agent.live_context_seconds as i64),
+        tier: intent.tier().as_str().into(),
+        status: "queued".into(),
+        started_at: None,
+        finished_at: None,
+        error: None,
+        summary: None,
+        answer_md: None,
+        tools_used: vec![],
+    };
+    let finish = |r: &mut Request, status: &str, summary: String, answer: String| {
+        r.status = status.into();
+        r.finished_at = Some(now_iso());
+        r.summary = Some(summary);
+        r.answer_md = Some(answer);
+    };
+    match intent {
+        // Another process (the app) owns the live session and the running agents: the request
+        // stays queued and a `control` job hands it over (see `jobs::run_control`).
+        Intent::Cancel | Intent::Stop if inner.db.other_process_running()? => {}
+        Intent::Cancel | Intent::Stop => {
+            if let Some((summary, answer)) = run_control(inner, intent, meeting_id)? {
+                finish(&mut r, "done", summary, answer);
+            }
+        }
+        Intent::Note => {
+            let Some(m) = &meeting else { bail!("aucune réunion en cours pour cette note") };
+            let is_action = verb.map(|v| crate::text::normalize(v).contains("action")).unwrap_or(false)
+                || crate::text::normalize(query).starts_with("action");
+            let mut text = query.trim_start_matches([':', ' ']).to_string();
+            for p in ["que ", "qu'", "qu’"] {
+                if text.to_lowercase().starts_with(p) {
+                    text = text[p.len()..].trim_start().to_string();
+                    break;
+                }
+            }
+            if let Some(first) = text.chars().next() {
+                text = first.to_uppercase().collect::<String>() + &text[first.len_utf8()..];
+            }
+            if origin == "hotkey" {
+                // Aside: the note stays in this private request, never in the meeting's notes or
+                // actions (summary, export, MCP).
+                let short = crate::text::truncate(&text, 120);
+                let summary = if inner.lang() == "en" {
+                    format!("🔒 Noted privately: {short}")
+                } else {
+                    format!("🔒 Noté en aparté : {short}")
+                };
+                finish(&mut r, "done", summary, text.clone());
+            } else {
+                inner.db.add_note(&m.id, &text, if origin == "voice" { "voice" } else { "user" })?;
+                if is_action {
+                    inner.db.add_action(&m.id, None, &text, None)?;
+                }
+                let label = if is_action { "✅ Action notée" } else { "📝 Noté" };
+                finish(&mut r, "done", format!("{label} : {}", crate::text::truncate(&text, 120)), text.clone());
+            }
+        }
+        _ => {
+            if meeting.as_ref().map(|m| m.confidential).unwrap_or(false) {
+                r.status = "refused".into();
+                r.error = Some("réunion confidentielle : aucun appel IA".into());
+                r.summary = Some("Réunion confidentielle : aucune recherche.".into());
+            } else if is_publish_request(query) {
+                finish(
+                    &mut r,
+                    "refused",
+                    "Je ne publie rien à l'extérieur.".into(),
+                    "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). \
+                     Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même."
+                        .into(),
+                );
+                r.status = "refused".into();
+            }
+        }
+    }
+    inner.db.insert_request(&r)?;
+    if !segment_ids.is_empty() {
+        inner.db.link_segments_to_request(segment_ids, &r.id)?;
+        // L'interface affiche le badge « Demande » sur ces phrases.
+        for id in segment_ids {
+            if let Some(seg) = inner.db.get_segment(*id)? {
+                inner.emit(CoreEvent::Segment(seg));
+            }
+        }
+    }
+    inner.emit(CoreEvent::Request(r.clone()));
+    // Notifications of an aside: no private text in the banner (shared screen).
+    let aside = origin == "hotkey";
+    if r.status == "queued" && matches!(intent, Intent::Cancel | Intent::Stop) {
+        // Not an AI job: never waits behind `agent.max_parallel` (the search it cancels).
+        inner.db.enqueue_job("control", r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
+    } else if r.status == "queued" {
+        inner.db.enqueue_job("request", r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
+        inner.jobs_notify.notify_one();
+        inner.emit(CoreEvent::Notify {
+            title: inner.tr("🔎 Je cherche…", "🔎 Searching…"),
+            body: if aside { inner.tr("Recherche en aparté.", "Private search.") } else { crate::text::truncate(query, 120) },
+            route: None,
+        });
+    } else if let Some(sum) = &r.summary {
+        let body = if aside { inner.tr("Aparté traité dans Sténo.", "Private request handled in Sténo.") } else { sum.clone() };
+        inner.emit(CoreEvent::Notify { title: "Sténo".into(), body, route: None });
+    }
+    Ok(r)
+}
+
+/// Runs « annule » (the last active request) or « arrête l'écoute » in this process.
+/// Returns the request's summary and answer; `None` for any other intent.
+pub(crate) fn run_control(inner: &Inner, intent: Intent, meeting_id: Option<&str>) -> Result<Option<(String, String)>> {
+    Ok(Some(match intent {
+        Intent::Cancel => match inner.db.last_active_request(meeting_id)? {
+            Some(last) => {
+                cancel_request(inner, &last.id)?;
+                // Aside or confidential meeting: the request's text does not come out.
+                let private = last.origin == "hotkey"
+                    || last.meeting_id.as_deref().and_then(|id| inner.db.get_meeting(id).ok().flatten()).is_some_and(|m| m.confidential);
+                let summary = if private {
+                    "Demande annulée.".to_string()
+                } else {
+                    format!("Demande annulée : {}", crate::text::truncate(&last.query, 80))
+                };
+                (summary, "Demande annulée.".into())
+            }
+            None => ("Aucune demande en cours.".into(), "Aucune demande en cours.".into()),
+        },
+        Intent::Stop => match inner.db.live_meeting()? {
+            Some(_) => {
+                inner.send_live(LiveCmd::StopRequested);
+                ("⏹ Écoute arrêtée.".into(), "Écoute arrêtée. Le compte rendu est en préparation.".into())
+            }
+            None => ("Aucune écoute en cours.".into(), "Aucune écoute en cours.".into()),
+        },
+        _ => return Ok(None),
+    }))
+}
+
+pub(crate) fn cancel_request(inner: &Inner, id: &str) -> Result<()> {
+    if let Some(tok) = inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
+        tok.cancel();
+    }
+    if let Some(r) = inner.db.get_request(id)?
+        && (r.status == "queued" || r.status == "running")
+    {
+        inner.db.finish_request(id, "cancelled", Some("Demande annulée."), None, &[], None)?;
+        if let Some(r) = inner.db.get_request(id)? {
+            inner.emit(CoreEvent::Request(r));
+        }
+    }
+    Ok(())
+}

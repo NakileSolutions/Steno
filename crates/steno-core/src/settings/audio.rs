@@ -1,0 +1,181 @@
+//! Audio settings and the call apps watched for calls.
+
+use super::*;
+
+/// App de visio surveillée (appel détecté quand elle utilise le micro).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CallApp {
+    pub id: String,
+    pub name: String,
+    /// Préfixes d'identifiant de bundle (auxiliaires compris).
+    pub bundles: Vec<String>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Navigateur : on capte tout son audio (autres onglets compris).
+    #[serde(default)]
+    pub browser: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn call_app(id: &str, name: &str, bundles: &[&str], enabled: bool, browser: bool) -> CallApp {
+    CallApp { id: id.into(), name: name.into(), bundles: bundles.iter().map(|b| b.to_string()).collect(), enabled, browser }
+}
+
+/// Catalogue par défaut des apps de visio pour le système courant.
+pub(crate) fn default_call_apps() -> Vec<CallApp> {
+    if cfg!(target_os = "linux") { linux_call_apps() } else { macos_call_apps() }
+}
+
+/// macOS : préfixes d'identifiant de bundle (auxiliaires compris).
+pub(crate) fn macos_call_apps() -> Vec<CallApp> {
+    vec![
+        call_app("teams", "Microsoft Teams", &["com.microsoft.teams2", "com.microsoft.teams"], true, false),
+        call_app("slack", "Slack", &["com.tinyspeck.slackmacgap"], true, false),
+        call_app("zoom", "Zoom", &["us.zoom.xos", "us.zoom.CptHost"], true, false),
+        call_app("webex", "Webex", &["Cisco-Systems.Spark", "com.cisco.webexmeetingsapp", "com.webex.meetingmanager"], true, false),
+        call_app("discord", "Discord", &["com.hnc.Discord"], true, false),
+        call_app("facetime", "FaceTime", &["com.apple.FaceTime"], true, false),
+        call_app(
+            "browser",
+            "Navigateur (Google Meet…)",
+            &[
+                "com.google.Chrome",
+                "com.apple.Safari",
+                "company.thebrowser.Browser",
+                "com.microsoft.edgemac",
+                "org.mozilla.firefox",
+                "com.brave.Browser",
+            ],
+            false,
+            true,
+        ),
+    ]
+}
+
+/// Linux : le sidecar compare chaque entrée (préfixe, sans casse) au nom de l'exécutable du
+/// processus audio (`application.process.binary`, `/proc/<pid>/comm`), à l'identifiant d'app
+/// Flatpak ou Snap, puis en dernier recours à `application.name` ; un processus enfant
+/// appartient à l'app de son ancêtre.
+pub(crate) fn linux_call_apps() -> Vec<CallApp> {
+    vec![
+        call_app("teams", "Microsoft Teams", LINUX_BUNDLES[0].1, true, false),
+        call_app("slack", "Slack", LINUX_BUNDLES[1].1, true, false),
+        call_app("zoom", "Zoom", LINUX_BUNDLES[2].1, true, false),
+        call_app("webex", "Webex", LINUX_BUNDLES[3].1, true, false),
+        call_app("discord", "Discord", LINUX_BUNDLES[4].1, true, false),
+        call_app("browser", "Navigateur (Google Meet…)", LINUX_BUNDLES[5].1, false, true),
+    ]
+}
+
+/// Valeurs Linux des apps connues (même ordre que `linux_call_apps`).
+const LINUX_BUNDLES: [(&str, &[&str]); 6] = [
+    ("teams", &["teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "teams"]),
+    ("slack", &["slack", "com.slack.Slack"]),
+    // « zoom » couvre aussi ZoomWebviewHost.
+    ("zoom", &["zoom", "us.zoom.Zoom"]),
+    ("webex", &["webex", "CiscoCollabHost", "com.cisco.webex"]),
+    ("discord", &["discord", "Discord", "com.discordapp.Discord", "vesktop", "dev.vencord.Vesktop"]),
+    (
+        "browser",
+        &[
+            "chrome",
+            "google-chrome",
+            "chromium",
+            "com.google.Chrome",
+            "org.chromium.Chromium",
+            "firefox",
+            "org.mozilla.firefox",
+            "msedge",
+            "microsoft-edge",
+            "com.microsoft.Edge",
+            "brave",
+            "com.brave.Browser",
+            "vivaldi",
+            "opera",
+        ],
+    ),
+];
+
+/// Identifiant de bundle macOS (`com.…`, `us.zoom.…`, `Cisco-Systems.…`…), sans valeur sous Linux.
+fn is_macos_bundle(b: &str) -> bool {
+    b.contains('.') && ["com.", "us.", "org.", "Cisco-", "company."].iter().any(|p| b.starts_with(p))
+}
+
+/// Réglages venus d'un Mac (base ou TOML importés) : une app connue qui n'a que des bundles
+/// macOS reçoit en plus les valeurs Linux, pour être reconnue par le sidecar Linux.
+pub(crate) fn complete_linux_bundles(apps: &mut [CallApp]) {
+    for app in apps.iter_mut() {
+        let Some((_, linux)) = LINUX_BUNDLES.iter().find(|(id, _)| *id == app.id) else { continue };
+        if app.bundles.is_empty() || !app.bundles.iter().all(|b| is_macos_bundle(b)) {
+            continue;
+        }
+        for b in linux.iter() {
+            if !app.bundles.iter().any(|x| x == b) {
+                app.bundles.push(b.to_string());
+            }
+        }
+    }
+}
+
+/// Nom court pour les libellés (« Teams », « Slack »…).
+pub(crate) fn short_app_name(app: &CallApp) -> String {
+    match app.id.as_str() {
+        "teams" => "Teams".into(),
+        _ => app.name.split(" (").next().unwrap_or(&app.name).to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// Proposer de démarrer l'écoute quand un appel commence dans une app surveillée
+    /// (notification seulement : l'écoute ne démarre jamais toute seule).
+    #[serde(alias = "auto_detect_teams")]
+    pub auto_detect_calls: bool,
+    /// UID du micro choisi (`None` = micro par défaut du système).
+    pub input_device: Option<String>,
+    /// Nom du micro au moment du choix (affiché s'il est débranché).
+    pub input_device_name: Option<String>,
+    /// Apps de visio surveillées.
+    pub call_apps: Vec<CallApp>,
+    pub silence_ms: u32,
+    pub vocabulary: Vec<String>,
+    /// Obsolète (l'écoute ne s'arrête plus à la fin de l'appel Teams) ; conservé pour la
+    /// compatibilité des réglages enregistrés.
+    pub end_grace_s: u32,
+    pub shortcuts: Shortcuts,
+    /// Retranscription de fin de réunion avec un modèle plus précis, langue imposée
+    /// (code ISO, ex. `fr`) ; `off` pour garder la transcription du direct.
+    pub final_transcription: String,
+}
+
+impl AudioSettings {
+    pub(crate) fn call_app(&self, id: &str) -> Option<&CallApp> {
+        self.call_apps.iter().find(|a| a.id == id)
+    }
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            auto_detect_calls: true,
+            input_device: None,
+            input_device_name: None,
+            call_apps: default_call_apps(),
+            silence_ms: 1000,
+            vocabulary: vec![],
+            end_grace_s: 60,
+            shortcuts: Shortcuts::default(),
+            final_transcription: "fr".into(),
+        }
+    }
+}
+
+/// Langues de la retranscription de fin de réunion (modèle Canary 1B v2).
+pub(crate) const FINAL_LANGUAGES: &[&str] = &[
+    "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk",
+    "sl", "sv", "uk",
+];

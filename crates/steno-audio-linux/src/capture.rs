@@ -19,9 +19,10 @@ use crate::levels::LevelMeter;
 use crate::log::{self, RateLimiter};
 use crate::models::SpeechModels;
 use crate::pipeline::{ChannelPipeline, PipelineConfig, PipelineFeed};
-use crate::protocol::{Channel, ErrorCode, Outgoing, SegmentPayload, iso8601};
+use crate::protocol::{Outgoing, SegmentPayload};
 use crate::pulse::{DeviceSnapshot, Pulse, RecordSource};
 use crate::wav::WavWriter;
+use steno_protocol::{Channel, ErrorCode, iso8601};
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionConfig {

@@ -5,7 +5,7 @@
 //! - `variants` : génère et filtre les variantes acceptées ;
 //! - `check` : contrôles à la saisie du mot d'appel.
 
-pub mod assembler;
+pub(crate) mod assembler;
 pub mod check;
 pub mod variants;
 
@@ -245,7 +245,7 @@ impl Detector {
     }
 
     /// L'énoncé contient-il le mot d'appel (au début, ou précédé d'un préfixe) ?
-    pub fn contains_wake(&self, text: &str) -> bool {
+    pub(crate) fn contains_wake(&self, text: &str) -> bool {
         self.wake_end(&tokenize(text)).is_some()
     }
 
@@ -325,7 +325,7 @@ impl Detector {
     }
 
     /// Commande en aparté : pas de mot d'appel ; verbe facultatif (recherche par défaut).
-    pub fn detect_aside(&self, text: &str) -> Option<Detection> {
+    pub(crate) fn detect_aside(&self, text: &str) -> Option<Detection> {
         let toks = tokenize(text);
         if toks.is_empty() {
             return None;

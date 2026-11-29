@@ -6,10 +6,11 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use steno_core::core::Core;
 use steno_core::core::CoreOptions;
+use steno_core::db::Db;
 use steno_core::live::SidecarSpec;
 use steno_core::model::Request;
-use steno_core::{Core, Db};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -85,8 +86,7 @@ fn env() -> &'static PathBuf {
 fn core(name: &str, sidecar: Option<SidecarSpec>) -> Core {
     let home = env();
     let db = Db::open(&home.join(format!("{name}.db"))).unwrap();
-    let c =
-        Core::new(db, CoreOptions { hook_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_steno"))), sidecar, agent_override: None }).unwrap();
+    let c = Core::new(db, CoreOptions { hook_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_steno"))), sidecar }).unwrap();
     // Compte rendu sans délai de contexte (testé à part dans `delai_de_contexte_avant_la_redaction`).
     let mut s = c.settings();
     s.report.context_delay_s = 0;
@@ -1005,7 +1005,7 @@ async fn delai_de_contexte_avant_la_redaction() {
             is_echo: false,
         })
         .unwrap();
-    let start = steno_core::db::queries_utc_in(20);
+    let start = steno_core::db::utc_in(20);
     c.db().enqueue_job_at("report", Some(&m.id), &serde_json::json!({}), Some(&start)).unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(c.db().get_report(&m.id).unwrap().is_none(), "la rédaction attend la fin du délai");
@@ -1068,23 +1068,6 @@ async fn reunion_prevue_reprise_et_participants() {
     assert!(last.contains("Revue de la v2 de Nova."));
     // Une réunion qui a démarré n'est plus « à venir ».
     assert!(!c.upcoming(7).await.unwrap().planned.iter().any(|x| x.id == m.id));
-    c.shutdown();
-}
-
-/// Régression : « Installer » depuis une commande synchrone (fil principal de l'app, sans
-/// moteur asynchrone) arrêtait l'app (panique de `tokio::spawn`). Le cœur doit refuser
-/// proprement.
-#[tokio::test(flavor = "multi_thread")]
-async fn installation_hors_moteur_asynchrone_sans_plantage() {
-    if run_in_child("installation_hors_moteur_asynchrone_sans_plantage") {
-        return;
-    }
-    let c = core("installation", None);
-    c.inner().update.lock().unwrap().available = true;
-    c.inner().update.lock().unwrap().latest = Some("99.0.0".into());
-    let c2 = c.clone();
-    let res = std::thread::spawn(move || c2.install_update(false)).join().expect("pas de panique");
-    assert!(res.unwrap_err().to_string().contains("hors du moteur asynchrone"));
     c.shutdown();
 }
 

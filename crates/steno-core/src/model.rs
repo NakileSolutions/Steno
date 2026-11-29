@@ -4,25 +4,18 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "lowercase")]
-pub enum Tier {
+pub(crate) enum Tier {
     Quick,
     Search,
     Summary,
 }
 
 impl Tier {
-    pub fn as_str(&self) -> &'static str {
+    pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Tier::Quick => "quick",
             Tier::Search => "search",
             Tier::Summary => "summary",
-        }
-    }
-    pub fn parse(s: &str) -> Tier {
-        match s {
-            "quick" => Tier::Quick,
-            "summary" => Tier::Summary,
-            _ => Tier::Search,
         }
     }
 }
@@ -53,7 +46,7 @@ impl Intent {
             Intent::History => "history",
         }
     }
-    pub fn parse(s: &str) -> Option<Intent> {
+    pub(crate) fn parse(s: &str) -> Option<Intent> {
         Some(match s {
             "search" => Intent::Search,
             "check" => Intent::Check,
@@ -65,11 +58,8 @@ impl Intent {
             _ => return None,
         })
     }
-    pub fn all() -> [Intent; 6] {
-        [Intent::Search, Intent::Check, Intent::Note, Intent::Recap, Intent::Cancel, Intent::Stop]
-    }
     /// Niveau de modèle utilisé pour cette intention.
-    pub fn tier(&self) -> Tier {
+    pub(crate) fn tier(&self) -> Tier {
         match self {
             Intent::Search | Intent::Check | Intent::History => Tier::Search,
             Intent::Note | Intent::Recap | Intent::Cancel | Intent::Stop => Tier::Quick,
@@ -96,11 +86,11 @@ pub struct Meeting {
 }
 
 /// `call_app` d'une réunion en présentiel : seul le micro du Mac est écouté.
-pub const ROOM: &str = "room";
+pub(crate) const ROOM: &str = "room";
 
 impl Meeting {
     /// Réunion en présentiel : toutes les voix passent par le micro (pas de son d'app).
-    pub fn in_person(&self) -> bool {
+    pub(crate) fn in_person(&self) -> bool {
         self.call_app.as_deref() == Some(ROOM)
     }
 }

@@ -26,7 +26,7 @@ const API_KEY_ENV: &[&str] = &[
 ];
 
 #[derive(Default)]
-pub struct OpenCode;
+pub(crate) struct OpenCode;
 
 const AGENT_READ: &str = "steno-lecture";
 const AGENT_NO_TOOLS: &str = "steno-sans-outil";
@@ -162,7 +162,7 @@ impl AgentAdapter for OpenCode {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("OpenCode ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("OpenCode (« opencode ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "OpenCode", bin: BIN })?;
         let mut prompt = req.prompt.clone();
         if req.tools == ToolAccess::None {
             prompt.push_str("\n\nN'utilise aucun outil : réponds directement.");
@@ -183,13 +183,13 @@ impl AgentAdapter for OpenCode {
         })
         .await?;
         if out.cancelled {
-            anyhow::bail!("annulée");
+            return Err(AgentError::Cancelled.into());
         }
         if !out.success() {
-            anyhow::bail!("{}", out.error_message("OpenCode"));
+            return Err(out.failure("OpenCode").into());
         }
         let (answer, session, tools) = parse_output(out.complete_stdout("OpenCode")?);
-        Ok(RunResult { answer, session_id: session, tools_used: tools, model: req.model.clone(), denied_tools: vec![] })
+        Ok(RunResult { answer, session_id: session, tools_used: tools, model: req.model.clone() })
     }
 }
 
@@ -201,7 +201,6 @@ mod tests {
         RunRequest {
             run_dir: PathBuf::from("/tmp"),
             prompt: "Transcription confidentielle".into(),
-            tier: Tier::Quick,
             model: Some("fournisseur/modele".into()),
             effort: None,
             session: SessionMode::Resume("ses_1".into()),

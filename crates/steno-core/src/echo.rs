@@ -3,8 +3,8 @@
 
 use std::collections::VecDeque;
 
-pub const SIMILARITY_THRESHOLD: f64 = 0.8;
-pub const WINDOW_S: f64 = 2.0;
+pub(crate) const SIMILARITY_THRESHOLD: f64 = 0.8;
+pub(crate) const WINDOW_S: f64 = 2.0;
 
 #[derive(Debug, Clone)]
 struct Recent {
@@ -16,7 +16,7 @@ struct Recent {
 
 /// Mémoire courte des derniers segments de chaque canal.
 #[derive(Debug, Default)]
-pub struct EchoFilter {
+pub(crate) struct EchoFilter {
     them: VecDeque<Recent>,
     me: VecDeque<Recent>,
 }
@@ -26,7 +26,7 @@ fn overlaps(a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
 }
 
 impl EchoFilter {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
@@ -40,7 +40,7 @@ impl EchoFilter {
     }
 
     /// Un segment `me` arrive : renvoie vrai s'il s'agit d'un écho d'un segment `them` récent.
-    pub fn check_me(&mut self, id: i64, t0: f64, t1: f64, text: &str) -> bool {
+    pub(crate) fn check_me(&mut self, id: i64, t0: f64, t1: f64, text: &str) -> bool {
         Self::prune(&mut self.them, t1);
         let echo = self.them.iter().any(|r| overlaps(t0, t1, r.t0, r.t1) && crate::text::similarity(&r.text, text) > SIMILARITY_THRESHOLD);
         if !echo {
@@ -52,7 +52,7 @@ impl EchoFilter {
 
     /// Un segment `them` arrive : renvoie les segments `me` déjà reçus qui en étaient l'écho
     /// (le micro a pu être transcrit avant le canal Teams).
-    pub fn add_them(&mut self, t0: f64, t1: f64, text: &str) -> Vec<i64> {
+    pub(crate) fn add_them(&mut self, t0: f64, t1: f64, text: &str) -> Vec<i64> {
         Self::prune(&mut self.them, t1);
         self.them.push_back(Recent { id: 0, t0, t1, text: text.to_string() });
         let mut echoes = vec![];

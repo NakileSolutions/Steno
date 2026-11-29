@@ -14,6 +14,7 @@ tokio-util.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
 serde.workspace = true
+steno-protocol.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true

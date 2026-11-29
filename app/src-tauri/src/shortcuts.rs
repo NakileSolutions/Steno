@@ -7,7 +7,7 @@
 //! Paramètres › Clavier › Raccourcis personnalisés). L'état des raccourcis globaux et la
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
-use steno_core::Core;
+use steno_core::core::Core;
 use steno_core::permissions::AppShortcuts;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};

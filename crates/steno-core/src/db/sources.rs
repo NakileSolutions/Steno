@@ -1,0 +1,92 @@
+//! Readable repositories and MCP connectors.
+
+use super::Db;
+use super::rows::{connector_row, repo_row};
+use crate::model::*;
+use crate::now_iso;
+use anyhow::Result;
+use rusqlite::params;
+
+impl Db {
+    // ---------------------------------------------------------------- dépôts
+
+    pub fn list_repos(&self) -> Result<Vec<Repo>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos ORDER BY label, id")?;
+            let rows = st.query_map([], repo_row)?;
+            rows.collect()
+        })
+    }
+
+    pub fn add_repo(&self, path: &str, label: &str) -> Result<Repo> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO repos (label, path, use_live, use_correlation, exclude_globs) VALUES (?1,?2,1,1,'') \
+                 ON CONFLICT(path) DO UPDATE SET label=excluded.label",
+                params![label, path],
+            )?;
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1", [path], repo_row)
+        })
+    }
+
+    pub fn update_repo(&self, r: &Repo) -> Result<Repo> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE repos SET label=?2, path=?3, use_live=?4, use_correlation=?5, exclude_globs=?6 WHERE id=?1",
+                params![r.id, r.label, r.path, r.use_live as i64, r.use_correlation as i64, r.exclude_globs],
+            )?;
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE id=?1", [r.id], repo_row)
+        })
+    }
+
+    pub fn remove_repo(&self, id: i64) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM repos WHERE id=?1", [id]))?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- connecteurs
+
+    pub(crate) fn list_connectors(&self, provider: Option<&str>) -> Result<Vec<Connector>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, provider, name, status, detected_at, use_live, use_correlation, write_blockable \
+                 FROM connectors WHERE (?1 IS NULL OR provider=?1) ORDER BY name",
+            )?;
+            let rows = st.query_map([provider], connector_row)?;
+            rows.collect()
+        })
+    }
+
+    /// Met à jour la liste détectée pour un agent. Les connecteurs disparus sont marqués
+    /// `absent`. Un connecteur non bloquable est forcé à « non utilisé ».
+    pub(crate) fn sync_connectors(&self, provider: &str, servers: &[(String, String)], write_blockable: bool) -> Result<()> {
+        let now = now_iso();
+        self.tx(|t| {
+            t.execute("UPDATE connectors SET status='absent' WHERE provider=?1", [provider])?;
+            for (name, status) in servers {
+                t.execute(
+                    "INSERT INTO connectors (provider, name, status, detected_at, use_live, use_correlation, write_blockable) \
+                     VALUES (?1,?2,?3,?4,0,0,?5) \
+                     ON CONFLICT(provider, name) DO UPDATE SET status=excluded.status, detected_at=excluded.detected_at, \
+                     write_blockable=excluded.write_blockable",
+                    params![provider, name, status, now, write_blockable as i64],
+                )?;
+            }
+            t.execute("UPDATE connectors SET use_live=0, use_correlation=0 WHERE provider=?1 AND write_blockable=0", [provider])?;
+            Ok(())
+        })
+    }
+
+    pub fn update_connector(&self, id: i64, use_live: bool, use_correlation: bool) -> Result<Connector> {
+        self.with(|c| {
+            let wb: i64 = c.query_row("SELECT write_blockable FROM connectors WHERE id=?1", [id], |r| r.get(0))?;
+            let (l, co) = if wb == 0 { (false, false) } else { (use_live, use_correlation) };
+            c.execute("UPDATE connectors SET use_live=?2, use_correlation=?3 WHERE id=?1", params![id, l as i64, co as i64])?;
+            c.query_row(
+                "SELECT id, provider, name, status, detected_at, use_live, use_correlation, write_blockable FROM connectors WHERE id=?1",
+                [id],
+                connector_row,
+            )
+        })
+    }
+}

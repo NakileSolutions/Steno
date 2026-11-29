@@ -47,19 +47,19 @@ fn fill(md: String, s: &Settings) -> String {
 
 /// Consignes communes à toutes les demandes (fichier de consignes du CLI). Les procédures
 /// n'y figurent pas : chaque demande joint seulement celle dont elle a besoin (voir `expand`).
-pub fn build(s: &Settings) -> Instructions {
+pub(crate) fn build(s: &Settings) -> Instructions {
     Instructions { markdown: fill(read_override("INSTRUCTIONS.md", INSTRUCTIONS), s) }
 }
 
 /// Marqueur à placer dans une demande ; `expand` le remplace par la procédure.
-pub fn marker(name: &str) -> String {
+pub(crate) fn marker(name: &str) -> String {
     format!("{{{{PROCEDURE:{name}}}}}")
 }
 
 /// Remplace les marqueurs `{{PROCEDURE:<nom>}}` d'une demande par le texte des procédures
 /// (fichiers intégrés ou remplacés dans le dossier des données). Seules les procédures
 /// connues sont remplacées : le texte d'une transcription ne peut rien injecter d'autre.
-pub fn expand(prompt: &str, s: &Settings) -> String {
+pub(crate) fn expand(prompt: &str, s: &Settings) -> String {
     let mut out = prompt.to_string();
     for (name, builtin) in PLAYBOOKS {
         let m = marker(name);

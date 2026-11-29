@@ -111,6 +111,10 @@ Transport : le sidecar est lancé par le cœur ; une ligne JSON par message sur 
 sidecar vont sur **stderr** uniquement. Le cœur ignore les champs inconnus et les types
 inconnus (compatibilité ascendante).
 
+The Rust wire types (messages, payloads, codes, bounds) live in `crates/steno-protocol`, shared by
+the core and the Linux sidecar; round-trip tests in `crates/steno-audio-linux` check every
+command and every message against both sides.
+
 ### Sidecar → cœur
 
 ```json
@@ -194,6 +198,8 @@ inconnus (compatibilité ascendante).
   it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
+- `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
+  core never asks for more.
 
 #### Sidecar Linux (`crates/steno-audio-linux`)
 
@@ -570,7 +576,7 @@ type Settings = /* section 4 */;
 | `generate_variants` | `word` | `VariantCheck` |
 | `check_variants` | `word, variants: string[]` | `VariantCheck` |
 | `wake_detect` | `text` | `WakeDetect` |
-| `wake_test_record` | `seconds: number` | `{ text: string }` |
+| `wake_test_record` | `seconds: number` (1–30, default 5) | `{ text: string }` |
 | `doctor` | — | `DoctorItem[]` |
 | `delete_all_data` | — | `null` |
 | `log_ui_error` | `message` | `null` (consigné dans logs/steno.log) |

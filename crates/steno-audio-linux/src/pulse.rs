@@ -33,7 +33,7 @@ use pa::stream::{FlagSet as StreamFlags, PeekResult, SeekMode, State as StreamSt
 use pa::time::MicroSeconds;
 
 use crate::devices::{NodeProps, transport};
-use crate::protocol::AudioDeviceInfo;
+use steno_protocol::AudioDevice;
 
 pub(crate) const RATE: u32 = 16_000;
 
@@ -49,8 +49,8 @@ pub(crate) struct SinkLite {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DeviceSnapshot {
-    pub inputs: Vec<AudioDeviceInfo>,
-    pub outputs: Vec<AudioDeviceInfo>,
+    pub inputs: Vec<AudioDevice>,
+    pub outputs: Vec<AudioDevice>,
     pub sinks: Vec<SinkLite>,
     pub default_source: Option<String>,
     pub default_sink: Option<String>,
@@ -381,10 +381,10 @@ fn list_devices(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<DeviceSnapshot>
                 let ds = snap.default_source.clone();
                 let dk = snap.default_sink.clone();
                 for d in snap.inputs.iter_mut() {
-                    d.is_default = Some(&d.id) == ds.as_ref();
+                    d.default = Some(&d.id) == ds.as_ref();
                 }
                 for d in snap.outputs.iter_mut() {
-                    d.is_default = Some(&d.id) == dk.as_ref();
+                    d.default = Some(&d.id) == dk.as_ref();
                 }
                 snap.inputs = crate::devices::cleaned(snap.inputs);
                 snap.outputs = crate::devices::cleaned(snap.outputs);
@@ -415,10 +415,10 @@ fn list_devices(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<DeviceSnapshot>
                 }
                 let name = s.name.as_deref().unwrap_or("").to_string();
                 let props = node_props(&name, &s.proplist, s.driver.as_deref());
-                acc.borrow_mut().snap.inputs.push(AudioDeviceInfo {
+                acc.borrow_mut().snap.inputs.push(AudioDevice {
                     id: name.clone(),
                     name: s.description.as_deref().unwrap_or(&name).to_string(),
-                    is_default: false,
+                    default: false,
                     transport: transport(&props).into(),
                 });
             }
@@ -444,10 +444,10 @@ fn list_devices(ctx: &Rc<RefCell<Context>>, reply: Sender<Result<DeviceSnapshot>
                     monitor_source: s.monitor_source_name.as_deref().unwrap_or("").to_string(),
                     headphones,
                 });
-                a.snap.outputs.push(AudioDeviceInfo {
+                a.snap.outputs.push(AudioDevice {
                     id: name.clone(),
                     name: s.description.as_deref().unwrap_or(&name).to_string(),
-                    is_default: false,
+                    default: false,
                     transport: transport(&props).into(),
                 });
             }

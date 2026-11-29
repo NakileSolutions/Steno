@@ -1,0 +1,207 @@
+//! Payloads shared by commands and events, and the closed sets of values a sidecar sends.
+
+use serde::{Deserialize, Serialize};
+
+/// Microphone or output device (`devices` event). `default` is the system's current choice;
+/// `transport` is one of `builtin | usb | bluetooth | virtual | aggregate | other`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub default: bool,
+    #[serde(default)]
+    pub transport: String,
+}
+
+/// Available microphones and outputs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct AudioDevices {
+    pub inputs: Vec<AudioDevice>,
+    pub outputs: Vec<AudioDevice>,
+}
+
+/// Speaker turn found by diarization, in seconds from the start of the recording.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Turn {
+    pub t0: f64,
+    pub t1: f64,
+    pub speaker: String,
+}
+
+/// Segment to transcribe again: recording (one of [`crate::AUDIO_FILES`]) and bounds in seconds.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct RetranscribeItem {
+    pub id: i64,
+    pub file: String,
+    pub t0: f64,
+    pub t1: f64,
+}
+
+/// New text of a segment transcribed again.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct RetranscribedItem {
+    pub id: i64,
+    pub text: String,
+}
+
+/// Attendee of a calendar event. `status` is one of
+/// `accepted | declined | tentative | pending | unknown`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CalendarAttendee {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub organizer: bool,
+    #[serde(default)]
+    pub me: bool,
+}
+
+/// Calendar event (`calendar` event), with ISO 8601 `start` and `end`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub start: String,
+    pub end: String,
+    #[serde(default)]
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    pub calendar: Option<String>,
+    #[serde(default)]
+    pub attendees: Vec<CalendarAttendee>,
+}
+
+/// Call app to watch (`watch` command): `bundles` are macOS bundle identifiers or, on Linux,
+/// executable and Flatpak or Snap application id prefixes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WatchApp {
+    pub id: String,
+    pub name: String,
+    pub bundles: Vec<String>,
+}
+
+/// State of one permission (`permissions` event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionValue {
+    Granted,
+    Denied,
+    Unknown,
+}
+
+/// Capture state (`state` event).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureState {
+    Listening,
+    Paused,
+    Stopped,
+}
+
+/// Audio channel of a segment: the user's microphone (`me`) or the call app (`them`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Me,
+    Them,
+}
+
+impl Channel {
+    /// Wire name of the channel.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Me => "me",
+            Channel::Them => "them",
+        }
+    }
+}
+
+/// Code of an `error` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    MicDenied,
+    SystemAudioDenied,
+    TapFailed,
+    DeviceChanged,
+    /// The requested microphone is missing (or was unplugged): the default one is used.
+    DeviceMissing,
+    AsrFailed,
+    ModelMissing,
+    BadCommand,
+}
+
+impl ErrorCode {
+    /// Wire name of the code.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorCode::MicDenied => "mic_denied",
+            ErrorCode::SystemAudioDenied => "system_audio_denied",
+            ErrorCode::TapFailed => "tap_failed",
+            ErrorCode::DeviceChanged => "device_changed",
+            ErrorCode::DeviceMissing => "device_missing",
+            ErrorCode::AsrFailed => "asr_failed",
+            ErrorCode::ModelMissing => "model_missing",
+            ErrorCode::BadCommand => "bad_command",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire<T: Serialize>(v: T) -> String {
+        serde_json::to_value(v).unwrap().as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn as_str_matches_the_serialized_name() {
+        for c in [Channel::Me, Channel::Them] {
+            assert_eq!(wire(c), c.as_str());
+        }
+        for c in [
+            ErrorCode::MicDenied,
+            ErrorCode::SystemAudioDenied,
+            ErrorCode::TapFailed,
+            ErrorCode::DeviceChanged,
+            ErrorCode::DeviceMissing,
+            ErrorCode::AsrFailed,
+            ErrorCode::ModelMissing,
+            ErrorCode::BadCommand,
+        ] {
+            assert_eq!(wire(c), c.as_str());
+        }
+        assert_eq!(wire(PermissionValue::Granted), "granted");
+        assert_eq!(wire(CaptureState::Listening), "listening");
+    }
+
+    #[test]
+    fn audio_device_default_flag_on_the_wire() {
+        let d = AudioDevice { id: "a".into(), name: "A".into(), default: true, transport: "usb".into() };
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v, serde_json::json!({"id": "a", "name": "A", "default": true, "transport": "usb"}));
+        let lenient: AudioDevice = serde_json::from_str(r#"{"id":"b","name":"B"}"#).unwrap();
+        assert!(!lenient.default);
+        assert_eq!(lenient.transport, "");
+    }
+
+    #[test]
+    fn calendar_event_defaults() {
+        let e: CalendarEvent = serde_json::from_str(
+            r#"{"id":"e","title":"Daily","start":"2026-11-27T09:30:00+01:00","end":"2026-11-27T09:45:00+01:00","location":null,"url":null,"notes":null,"calendar":null}"#,
+        )
+        .unwrap();
+        assert!(!e.all_day);
+        assert!(e.attendees.is_empty());
+        let v = serde_json::to_value(&e).unwrap();
+        assert!(v["location"].is_null(), "unknown optional fields stay explicit nulls");
+    }
+}

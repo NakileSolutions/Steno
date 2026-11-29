@@ -1,0 +1,297 @@
+//! Session lifecycle: sidecar process, meeting creation, start and end.
+
+use super::post_meeting::diarize_file;
+use super::*;
+
+impl Session {
+    pub(super) async fn run(&mut self, mut cmds: mpsc::UnboundedReceiver<LiveCmd>) {
+        // Une réunion restée « live » (plantage) est close au démarrage.
+        if let Some(m) = self.inner.db.live_meeting().ok().flatten().filter(|_| self.close_stale) {
+            let _ = self.inner.db.end_meeting(&m.id, &now_iso());
+            let _ = self.after_end(&m);
+        }
+        self.start_sidecar();
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                c = cmds.recv() => match c {
+                    Some(LiveCmd::Shutdown) | None => break,
+                    Some(c) => self.on_cmd(c).await,
+                },
+                ev = recv_opt(&mut self.events) => match ev {
+                    Some(ev) => self.on_event(ev).await,
+                    None => self.on_sidecar_exit(),
+                },
+                _ = tick.tick() => self.on_tick().await,
+            }
+        }
+        if self.meeting.is_some() {
+            let _ = self.end_meeting().await;
+        }
+        if let Some(sc) = self.sidecar.take() {
+            sc.shutdown().await;
+        }
+    }
+
+    pub(super) fn start_sidecar(&mut self) {
+        let Some(spec) = self.inner.sidecar_spec.clone() else {
+            self.inner.set_live_state(|s| s.sidecar = "missing".into());
+            return;
+        };
+        self.inner.set_live_state(|s| s.sidecar = "starting".into());
+        match SidecarProcess::spawn(&spec.program, &spec.args) {
+            Ok((p, rx)) => {
+                self.sidecar = Some(p);
+                self.events = Some(rx);
+                self.inner.set_live_state(|s| {
+                    s.sidecar = "running".into();
+                    s.last_error = None;
+                });
+                self.send_watch();
+                self.input_device = self.inner.settings().audio.input_device;
+                // Reprise d'une capture interrompue.
+                if self.capturing {
+                    self.t_offset = self.t_max;
+                    self.send_start();
+                }
+                if self.mic_muted {
+                    self.send(SidecarCommand::Mute { on: true });
+                }
+                if self.capturing && self.paused {
+                    self.send(SidecarCommand::Pause);
+                }
+            }
+            Err(e) => {
+                let missing = !std::path::Path::new(&spec.program).exists() && which::which(&spec.program).is_err();
+                self.inner.set_live_state(|s| {
+                    s.sidecar = if missing { "missing".into() } else { "error".into() };
+                    s.last_error = Some(format!("{e:#}"));
+                });
+                if !missing {
+                    self.restart_at = Some(Instant::now() + self.backoff);
+                    self.backoff = (self.backoff * 2).min(Duration::from_secs(60));
+                }
+            }
+        }
+    }
+
+    pub(super) fn send(&self, cmd: SidecarCommand) -> bool {
+        match &self.sidecar {
+            Some(s) => {
+                s.send(cmd);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn send_start(&self) {
+        let s = self.inner.settings();
+        let Some(m) = &self.meeting else { return };
+        let mut vocab = vec![s.voice.wake_word.clone()];
+        vocab.extend(s.audio.vocabulary.iter().cloned());
+        let dir = crate::paths::cache_dir().join(&m.id);
+        let _ = crate::paths::create_private_dir(&dir);
+        // Son capté : celui de l'app de l'appel ; sans appel connu, toutes les apps surveillées ;
+        // en présentiel, aucune app (micro seul).
+        let room = m.in_person();
+        let apps = if room { vec![] } else { m.call_app.clone().into_iter().collect() };
+        self.send(SidecarCommand::Start {
+            vocabulary: vocab,
+            silence_ms: s.audio.silence_ms,
+            keep_audio: true,
+            audio_dir: dir.display().to_string(),
+            apps,
+            input_device: s.audio.input_device.clone(),
+            room,
+            language: s.live_language(),
+        });
+    }
+
+    /// Commande vocale détectée : signal discret joué par le sidecar sur la sortie choisie
+    /// (jamais dans le son de l'appel) ; sans sidecar, l'app peut le jouer elle-même.
+    pub(super) fn signal_command(&self) {
+        let s = self.inner.settings();
+        let mut played = false;
+        if s.voice.feedback != "none" && self.sidecar.is_some() {
+            let device = match (s.voice.feedback.as_str(), &s.voice.feedback_device) {
+                (_, Some(d)) => Some(Some(d.clone())),
+                // « Casque uniquement » sans sortie choisie : la sortie par défaut si c'est un casque.
+                ("headset", None) => headset_default(&self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner())).map(Some),
+                _ => Some(None),
+            };
+            if let Some(device) = device {
+                self.send(SidecarCommand::Play { sound: "detect".into(), device });
+            }
+            played = true;
+        }
+        self.inner.emit(CoreEvent::CommandDetected { played });
+    }
+
+    /// Envoie au sidecar la liste des apps de visio à surveiller.
+    pub(super) fn send_watch(&self) {
+        self.send(SidecarCommand::Watch { apps: watch_list(&self.inner.settings().audio) });
+    }
+
+    pub(super) fn current_call(&self) -> Option<&(String, Option<String>)> {
+        self.calls.last()
+    }
+
+    pub(super) fn publish_call_state(&self) {
+        let s = self.inner.settings();
+        let st = match self.current_call() {
+            Some((app, title)) => crate::events::CallState {
+                active: true,
+                app: Some(app.clone()),
+                app_name: Some(s.audio.call_app(app).map(|a| a.name.clone()).unwrap_or_else(|| app.clone())),
+                title: title.clone(),
+            },
+            None => crate::events::CallState::default(),
+        };
+        self.inner.set_live_state(|l| l.call = st);
+    }
+
+    pub(super) fn title_excluded(&self, title: Option<&str>) -> bool {
+        let Some(t) = title else { return false };
+        let s = self.inner.settings();
+        let nt = crate::text::normalize(t);
+        s.privacy.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && nt.contains(&w))
+    }
+
+    pub(super) fn create_meeting(&mut self, title: Option<String>, source: &str, call_app: Option<String>) -> Result<Meeting> {
+        let s = self.inner.settings();
+        let now = chrono::Local::now();
+        let call_title = self.current_call().and_then(|c| c.1.clone()).or_else(|| title.clone());
+        // Réunion prévue à cette heure-ci : on la reprend (contexte, documents, participants).
+        if let Some(p) = self.inner.db.due_planned_meeting(now, crate::planning::DUE_BEFORE_MIN, crate::planning::DUE_AFTER_MIN)? {
+            let started = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+            self.inner.db.activate_planned(&p.id, &started, call_app.as_deref())?;
+            let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
+            tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
+            return self.begin_meeting(m, call_title);
+        }
+        let base =
+            format!("{}-{}", now.format("%Y-%m-%d-%H%M"), crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion"));
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.inner.db.meeting_exists(&id)? {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        let m = Meeting {
+            id,
+            title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.format("%d/%m à %H:%M")))),
+            title_source: Some(if title.is_some() { source.to_string() } else { "inferred".into() }),
+            started_at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+            ended_at: None,
+            status: "live".into(),
+            // Réunion exclue (Réglages → Confidentialité) : écoute possible, mais aucune IA.
+            confidential: std::mem::take(&mut self.next_confidential) || self.title_excluded(title.as_deref()),
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: Some(s.correlation.mode.clone()),
+            call_app,
+        };
+        self.inner.db.insert_meeting(&m)?;
+        self.begin_meeting(m, call_title)
+    }
+
+    /// Démarre la capture pour une réunion (nouvelle ou prévue) et rattache les invités du
+    /// calendrier en arrière-plan.
+    fn begin_meeting(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
+        {
+            let inner = self.inner.clone();
+            let id = m.id.clone();
+            self.inner.tasks.spawn(async move {
+                if let Err(e) = crate::planning::link_calendar(&inner, &id, call_title.as_deref()).await {
+                    tracing::debug!("calendrier non rattaché : {e:#}");
+                }
+            });
+        }
+        self.meeting = Some(m.clone());
+        self.capturing = true;
+        self.assembler = CommandAssembler::new();
+        self.echo = EchoFilter::new();
+        self.echo_ids.clear();
+        self.t_offset = 0.0;
+        self.t_max = 0.0;
+        self.end_at = None;
+        self.send_start();
+        let mc = m.clone();
+        self.inner.set_live_state(|st| {
+            st.state = "listening".into();
+            st.meeting = Some(mc);
+            st.aside = false;
+        });
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(m)
+    }
+
+    pub(super) async fn end_meeting(&mut self) -> Result<()> {
+        if let Some(a) = self.assembler.flush(&self.detector) {
+            self.handle_assembled(a);
+        }
+        self.flush_aside();
+        self.send(SidecarCommand::Stop);
+        self.capturing = false;
+        self.end_at = None;
+        let Some(m) = self.meeting.take() else { return Ok(()) };
+        self.inner.db.end_meeting(&m.id, &now_iso())?;
+        self.inner.set_live_state(|st| {
+            st.state = "idle".into();
+            st.meeting = None;
+            st.aside = false;
+            st.levels = Levels { me: -90.0, them: -90.0 };
+        });
+        self.aside = false;
+        self.paused = false;
+        // Réunion suivante : micro rétabli (comme dans l'app de visio).
+        if self.mic_muted {
+            self.mic_muted = false;
+            self.send(SidecarCommand::Mute { on: false });
+            self.inner.set_live_state(|s| s.mic_muted = false);
+        }
+        self.after_end(&m)?;
+        Ok(())
+    }
+
+    /// Après la fin : diarisation puis compte rendu (sauf réunion confidentielle).
+    fn after_end(&self, m: &Meeting) -> Result<()> {
+        let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
+        if fresh.confidential {
+            self.inner.db.set_meeting_status(&m.id, "done")?;
+        } else {
+            let wav = crate::paths::cache_dir().join(&m.id).join(diarize_file(&fresh));
+            let kind = if wav.exists() && self.sidecar.is_some() { "diarize" } else { "report" };
+            let start = if kind == "report" { crate::report::scheduled_start(&self.inner, &fresh)? } else { None };
+            self.inner.db.enqueue_job_at(kind, Some(&m.id), &serde_json::json!({}), start.as_deref())?;
+            self.inner.jobs_notify.notify_one();
+            let delay = self.inner.settings().report.context_delay_s;
+            let en = self.inner.lang() == "en";
+            let body = match (delay > 0, en) {
+                (true, false) => {
+                    format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
+                }
+                (true, true) => format!("Summary in {}: click to add context or documents.", crate::text::human_delay(delay)),
+                (false, false) => "Compte rendu en préparation…".into(),
+                (false, true) => "Preparing the summary…".into(),
+            };
+            self.inner.emit(CoreEvent::Notify {
+                title: self.inner.tr("Réunion terminée", "Meeting ended"),
+                body,
+                route: Some(format!("/meetings/{}", m.id)),
+            });
+        }
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+}
+
+trait IfEmpty {
+    fn if_empty(self, d: &str) -> String;
+}
+impl IfEmpty for String {
+    fn if_empty(self, d: &str) -> String {
+        if self.is_empty() { d.to_string() } else { self }
+    }
+}

@@ -19,36 +19,10 @@ use tokio::sync::oneshot;
 
 /// Une réunion prévue est reprise si l'écoute démarre entre 30 min avant et 30 min après
 /// l'heure prévue (en minutes).
-pub const DUE_BEFORE_MIN: i64 = 30;
-pub const DUE_AFTER_MIN: i64 = 30;
+pub(crate) const DUE_BEFORE_MIN: i64 = 30;
+pub(crate) const DUE_AFTER_MIN: i64 = 30;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct CalendarAttendee {
-    pub name: Option<String>,
-    pub email: Option<String>,
-    #[serde(default)]
-    pub status: String,
-    #[serde(default)]
-    pub organizer: bool,
-    #[serde(default)]
-    pub me: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct CalendarEvent {
-    pub id: String,
-    pub title: String,
-    pub start: String,
-    pub end: String,
-    #[serde(default)]
-    pub all_day: bool,
-    pub location: Option<String>,
-    pub url: Option<String>,
-    pub notes: Option<String>,
-    pub calendar: Option<String>,
-    #[serde(default)]
-    pub attendees: Vec<CalendarAttendee>,
-}
+pub use steno_protocol::{CalendarAttendee, CalendarEvent};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Participant {
@@ -89,7 +63,7 @@ pub struct PrepAnswer {
 }
 
 /// Invités d'un événement, sans l'utilisateur lui-même ni ceux qui ont décliné.
-pub fn participants_from_event(ev: &CalendarEvent) -> Vec<Participant> {
+pub(crate) fn participants_from_event(ev: &CalendarEvent) -> Vec<Participant> {
     let mut out: Vec<Participant> = vec![];
     for a in &ev.attendees {
         if a.me || a.status == "declined" {
@@ -110,7 +84,7 @@ pub fn participants_from_event(ev: &CalendarEvent) -> Vec<Participant> {
 }
 
 /// « marie.dupont@exemple.fr » → « Marie Dupont ».
-pub fn name_from_email(email: &str) -> String {
+pub(crate) fn name_from_email(email: &str) -> String {
     let local = email.split('@').next().unwrap_or(email);
     local
         .split(['.', '_', '-'])
@@ -128,7 +102,7 @@ fn parse_time(s: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 }
 
 /// Événement en cours (ou qui commence dans les 10 min) le plus proche du titre de l'appel.
-pub fn event_for_now<'a>(
+pub(crate) fn event_for_now<'a>(
     events: &'a [CalendarEvent],
     call_title: Option<&str>,
     now: chrono::DateTime<chrono::Local>,
@@ -153,7 +127,7 @@ pub fn event_for_now<'a>(
 }
 
 /// Événements du calendrier entre deux instants (via le sidecar).
-pub async fn calendar_events(inner: &Inner, from: Option<String>, to: Option<String>) -> Result<Vec<CalendarEvent>> {
+pub(crate) async fn calendar_events(inner: &Inner, from: Option<String>, to: Option<String>) -> Result<Vec<CalendarEvent>> {
     let (tx, rx) = oneshot::channel();
     if !inner.send_live(LiveCmd::Calendar { from, to, reply: tx }) {
         bail!("session en direct indisponible");
@@ -165,7 +139,7 @@ pub async fn calendar_events(inner: &Inner, from: Option<String>, to: Option<Str
 }
 
 /// État de la permission Calendriers (dernier relevé du sidecar).
-pub fn calendar_permission(inner: &Inner) -> String {
+pub(crate) fn calendar_permission(inner: &Inner) -> String {
     inner
         .db
         .get_runtime("permissions")
@@ -177,7 +151,7 @@ pub fn calendar_permission(inner: &Inner) -> String {
 }
 
 /// Réunions prévues et événements des `days` prochains jours.
-pub async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
+pub(crate) async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
     let planned = inner.db.planned_meetings()?;
     let perm = calendar_permission(inner);
     let mut events = vec![];
@@ -206,7 +180,7 @@ pub async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
 }
 
 /// Crée une réunion prévue (éventuellement depuis un événement du calendrier).
-pub fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event_id: Option<&str>) -> Result<Meeting> {
+pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event_id: Option<&str>) -> Result<Meeting> {
     let start = parse_time(scheduled_at).context("date prévue invalide (ISO 8601 attendu)")?;
     if let Some(eid) = event_id
         && let Some(id) = inner.db.meeting_for_event(eid)?
@@ -258,7 +232,7 @@ pub fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event_id: Op
 
 /// Rattache à une réunion qui vient de démarrer les invités de l'événement en cours, si elle
 /// n'a pas encore de participants.
-pub async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: Option<&str>) -> Result<()> {
+pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: Option<&str>) -> Result<()> {
     if calendar_permission(inner) != "granted" || !inner.db.participants(meeting_id)?.is_empty() {
         return Ok(());
     }
@@ -296,7 +270,7 @@ fn prep_material(inner: &Inner, m: &Meeting) -> Result<String> {
 }
 
 /// Questions extraites de la réponse de l'agent (liste à puces ou numérotée, ou JSON).
-pub fn parse_questions(answer: &str) -> Vec<String> {
+pub(crate) fn parse_questions(answer: &str) -> Vec<String> {
     let body = answer.trim();
     if let Some(start) = body.find('[')
         && let Some(end) = body.rfind(']')
@@ -321,7 +295,7 @@ async fn ask_agent(inner: &Inner, m: &Meeting, prompt: String) -> Result<String>
 }
 
 /// Préparation guidée, étape 1 : 3 à 5 questions pour cerner la réunion.
-pub async fn prepare_questions(inner: &Inner, meeting_id: &str) -> Result<Vec<String>> {
+pub(crate) async fn prepare_questions(inner: &Inner, meeting_id: &str) -> Result<Vec<String>> {
     let m = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     let prompt = format!(
         "# Préparation de réunion\n\nAide l'utilisateur à préparer cette réunion. Pose 3 à 5 questions courtes et \
@@ -340,7 +314,7 @@ pub async fn prepare_questions(inner: &Inner, meeting_id: &str) -> Result<Vec<St
 
 /// Préparation guidée, étape 2 : l'agent rédige le contexte à partir des réponses ; il est
 /// ajouté au contexte de la réunion.
-pub async fn prepare_apply(inner: &Inner, meeting_id: &str, answers: &[PrepAnswer]) -> Result<crate::context::MeetingContext> {
+pub(crate) async fn prepare_apply(inner: &Inner, meeting_id: &str, answers: &[PrepAnswer]) -> Result<crate::context::MeetingContext> {
     let m = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     let qa: Vec<String> = answers
         .iter()

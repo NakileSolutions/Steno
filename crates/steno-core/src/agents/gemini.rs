@@ -12,7 +12,7 @@ const BIN: &str = "gemini";
 const API_KEY_ENV: &[&str] = &["GEMINI_API_KEY", "GOOGLE_API_KEY"];
 
 #[derive(Default)]
-pub struct Gemini;
+pub(crate) struct Gemini;
 
 pub(crate) fn build_args(req: &RunRequest) -> Vec<String> {
     let mut a: Vec<String> = vec![
@@ -79,19 +79,19 @@ impl AgentAdapter for Gemini {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Gemini CLI ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("Gemini CLI (« gemini ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Gemini CLI", bin: BIN })?;
         let mut cmd = tokio::process::Command::new(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |_| {}).await?;
         if out.cancelled {
-            anyhow::bail!("annulée");
+            return Err(AgentError::Cancelled.into());
         }
         if !out.success() {
-            anyhow::bail!("{}", out.error_message("Gemini CLI"));
+            return Err(out.failure("Gemini CLI").into());
         }
         let (answer, model) = parse_output(out.complete_stdout("Gemini CLI")?);
-        Ok(RunResult { answer, session_id: None, tools_used: vec![], model: model.or(req.model.clone()), denied_tools: vec![] })
+        Ok(RunResult { answer, session_id: None, tools_used: vec![], model: model.or(req.model.clone()) })
     }
 }
 

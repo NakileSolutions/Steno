@@ -283,6 +283,9 @@ crates/steno-audio-linux/
                      ASR Parakeet v3 et Canary (sherpa-onnx), diarisation, calendrier EDS
 crates/steno-core/  Rust : SQLite (WAL + FTS5), file de tâches, mot d'appel, anti-écho,
                      adaptateurs d'agent, politique lecture seule, compte rendu, contexte
+crates/steno-protocol/
+                     Rust : types du protocole du sidecar, partagés par le cœur et le
+                     sidecar Linux
 crates/steno-cli/   CLI `steno` : ask, doctor, init, export, mcp, serve, replay, simulate
 app/src-tauri/       app Tauri 2 (barre de menu, notifications, raccourcis globaux)
 app/ui/              interface Svelte 5 + Vite

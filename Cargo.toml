@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
-default-members = ["crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
+members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
+default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
 
 [workspace.package]
 version = "0.4.1"
@@ -30,6 +30,7 @@ dirs = "6"
 which = "8"
 clap = { version = "4", features = ["derive"] }
 steno-core = { path = "crates/steno-core" }
+steno-protocol = { path = "crates/steno-protocol" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

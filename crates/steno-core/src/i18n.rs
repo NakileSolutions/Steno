@@ -10,24 +10,24 @@ pub fn tr(lang: &str, fr: &str, en: &str) -> String {
 
 impl Inner {
     /// Langue effective (`fr` ou `en`).
-    pub fn lang(&self) -> &'static str {
+    pub(crate) fn lang(&self) -> &'static str {
         self.settings().lang()
     }
 
     /// Texte dans la langue des réglages.
-    pub fn tr(&self, fr: &str, en: &str) -> String {
+    pub(crate) fn tr(&self, fr: &str, en: &str) -> String {
         tr(self.lang(), fr, en)
     }
 }
 
 /// Consigne de langue ajoutée aux demandes à l'agent (réponses en direct, récapitulatifs,
 /// historique, corrélation). Vide en français, langue des consignes.
-pub fn answer_language(lang: &str) -> &'static str {
+pub(crate) fn answer_language(lang: &str) -> &'static str {
     if lang == "en" { "\n\n**Langue** : réponds en anglais (la première ligne reste `TL;DR: …`).\n" } else { "" }
 }
 
 /// Consigne de langue et titres du compte rendu en anglais.
-pub fn report_language(lang: &str) -> &'static str {
+pub(crate) fn report_language(lang: &str) -> &'static str {
     if lang == "en" {
         "\n\n**Langue** : rédige tout le compte rendu en anglais, avec ces titres à la place des titres \
          français de la procédure : `## Summary`, `## ⚠️ Important changes` (si besoin), `## Decisions`, \
@@ -40,7 +40,7 @@ pub fn report_language(lang: &str) -> &'static str {
 
 /// Titres anglais équivalents d'un titre de section français (pour lire un compte rendu
 /// rédigé dans l'une ou l'autre langue).
-pub fn heading_aliases(fr: &str) -> &'static [&'static str] {
+pub(crate) fn heading_aliases(fr: &str) -> &'static [&'static str] {
     match crate::text::normalize(fr).as_str() {
         n if n.starts_with("en bref") => &["Summary", "TL;DR"],
         n if n.starts_with("changements importants") => &["Important changes"],

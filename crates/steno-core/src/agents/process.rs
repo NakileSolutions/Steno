@@ -1,5 +1,6 @@
 //! Lancement d'un CLI d'agent : entrée standard, lecture ligne à ligne, délai et annulation.
 
+use super::AgentError;
 use anyhow::{Context, Result};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
@@ -9,7 +10,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 /// Upper bound on the stdout kept in [`ProcOutput::stdout`], and on a single stdout line.
-const STDOUT_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const STDOUT_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Bytes of stderr kept while draining it; enough for [`STDERR_TAIL_CHARS`] characters.
 const STDERR_TAIL_BYTES: usize = 16 * 1024;
 const STDERR_TAIL_CHARS: usize = 4000;
@@ -17,7 +18,7 @@ const STDERR_TAIL_CHARS: usize = 4000;
 const KILL_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
-pub struct ProcOutput {
+pub(crate) struct ProcOutput {
     pub code: Option<i32>,
     pub stdout: String,
     /// Stdout went over `STDOUT_MAX_BYTES` in total: `stdout` only holds its first lines, but
@@ -32,50 +33,47 @@ pub struct ProcOutput {
 }
 
 impl ProcOutput {
-    pub fn success(&self) -> bool {
+    pub(crate) fn success(&self) -> bool {
         self.code == Some(0) && !self.timed_out && !self.cancelled
     }
 
     /// `stdout` misses part of the output (see `stdout_truncated` and `stdout_line_dropped`).
-    pub fn stdout_incomplete(&self) -> bool {
+    pub(crate) fn stdout_incomplete(&self) -> bool {
         self.stdout_truncated || self.stdout_line_dropped
     }
 
     /// The whole stdout, for adapters that parse it after the run. Fails when part of it is
     /// missing: parsing a partial output could return a wrong answer.
-    pub fn complete_stdout(&self, what: &str) -> Result<&str> {
+    pub(crate) fn complete_stdout(&self, agent: &'static str) -> Result<&str> {
         if self.stdout_incomplete() {
-            return Err(output_too_large(what));
+            return Err(AgentError::OutputTooLarge { agent }.into());
         }
         Ok(&self.stdout)
     }
 
     /// For adapters that parse stdout event by event in `on_line`: fails when a line was dropped,
     /// since the missing event may be the answer, a tool call or a denial.
-    pub fn ensure_every_line_streamed(&self, what: &str) -> Result<()> {
+    pub(crate) fn ensure_every_line_streamed(&self, agent: &'static str) -> Result<()> {
         if self.stdout_line_dropped {
-            return Err(output_too_large(what));
+            return Err(AgentError::OutputTooLarge { agent }.into());
         }
         Ok(())
     }
 
-    /// Message d'erreur lisible.
-    pub fn error_message(&self, what: &str) -> String {
+    /// Why the run failed: cancelled, timed out, or the exit code and the end of stderr (stdout
+    /// when stderr is empty).
+    pub(crate) fn failure(&self, agent: &'static str) -> AgentError {
         if self.cancelled {
-            return "annulée".into();
+            return AgentError::Cancelled;
         }
         if self.timed_out {
-            return format!("{what} : délai dépassé");
+            return AgentError::TimedOut { agent };
         }
         let tail = self.stderr_tail.trim();
         let tail = if tail.is_empty() { self.stdout.trim() } else { tail };
         let tail: String = tail.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
-        format!("{what} a échoué (code {:?}) : {tail}", self.code)
+        AgentError::exited(agent, self.code, tail)
     }
-}
-
-fn output_too_large(what: &str) -> anyhow::Error {
-    anyhow::anyhow!("{what} : sortie trop volumineuse (plus de {} Mio)", STDOUT_MAX_BYTES / (1024 * 1024))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -342,7 +340,7 @@ fn tail_text(bytes: &[u8], max_bytes: usize, max_chars: usize) -> String {
 /// left of its process group is SIGKILLed, so none of its descendants outlives the run. On
 /// timeout or cancellation the group gets SIGTERM first, and up to `KILL_GRACE` for the agent
 /// to exit and for its stderr to close. Dropping the returned future SIGKILLs the group too.
-pub async fn run_streaming(
+pub(crate) async fn run_streaming(
     mut cmd: Command,
     stdin_data: Option<String>,
     timeout: Duration,

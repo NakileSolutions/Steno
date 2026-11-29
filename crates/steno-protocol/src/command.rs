@@ -1,0 +1,127 @@
+//! Core → sidecar messages.
+
+use crate::types::{RetranscribeItem, WatchApp};
+use serde::{Deserialize, Serialize};
+
+/// Command sent by the core (`"cmd"` field). Device fields are `null` for the system default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum SidecarCommand {
+    /// Call apps to watch.
+    Watch {
+        apps: Vec<WatchApp>,
+    },
+    Start {
+        vocabulary: Vec<String>,
+        silence_ms: u32,
+        keep_audio: bool,
+        audio_dir: String,
+        /// Apps whose sound is captured (empty: every watched app).
+        #[serde(default)]
+        apps: Vec<String>,
+        /// Microphone id (`None`: the system default).
+        #[serde(default)]
+        input_device: Option<String>,
+        /// In-person meeting: microphone only, no app capture and no echo cancellation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        room: bool,
+        /// Spoken language hint for the live recognizer (ISO code, e.g. `fr`, `en`).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        language: String,
+    },
+    /// Changes the microphone (during the capture or for the next `start`).
+    SetInput {
+        device: Option<String>,
+    },
+    /// Asks for the device list.
+    Devices,
+    /// Plays one of [`crate::SOUNDS`] on an output (`None`: the default output).
+    Play {
+        sound: String,
+        device: Option<String>,
+    },
+    Stop,
+    Aside {
+        on: bool,
+    },
+    /// Mutes (or unmutes) the microphone in Sténo.
+    Mute {
+        on: bool,
+    },
+    /// Pauses the capture (nothing is transcribed).
+    Pause,
+    Resume,
+    /// Records for `seconds`, within [`crate::WAKE_TEST_SECONDS`].
+    WakeTest {
+        seconds: u32,
+    },
+    Diarize {
+        meeting_id: String,
+        audio_dir: String,
+        /// Recording to analyze in `audio_dir`: `them.wav` (call, the default) or `me.wav`
+        /// (in-person meeting).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
+    /// End-of-meeting transcription in a given language.
+    Retranscribe {
+        meeting_id: String,
+        audio_dir: String,
+        language: String,
+        vocabulary: Vec<String>,
+        items: Vec<RetranscribeItem>,
+    },
+    Permissions,
+    /// Shows the system prompt of a permission (one of [`crate::PERMISSION_KINDS`]).
+    RequestPermission {
+        kind: String,
+    },
+    /// Calendar events between two ISO 8601 instants.
+    CalendarEvents {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    Shutdown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format() {
+        let c = serde_json::to_string(&SidecarCommand::Aside { on: true }).unwrap();
+        assert_eq!(c, r#"{"cmd":"aside","on":true}"#);
+        let w = serde_json::to_string(&SidecarCommand::Watch {
+            apps: vec![WatchApp { id: "slack".into(), name: "Slack".into(), bundles: vec!["com.tinyspeck.slackmacgap".into()] }],
+        })
+        .unwrap();
+        assert_eq!(w, r#"{"cmd":"watch","apps":[{"id":"slack","name":"Slack","bundles":["com.tinyspeck.slackmacgap"]}]}"#);
+        assert_eq!(serde_json::to_string(&SidecarCommand::Stop).unwrap(), r#"{"cmd":"stop"}"#);
+        let d = SidecarCommand::Diarize { meeting_id: "m".into(), audio_dir: "/a".into(), file: None };
+        assert_eq!(serde_json::to_string(&d).unwrap(), r#"{"cmd":"diarize","meeting_id":"m","audio_dir":"/a"}"#);
+        let c = SidecarCommand::CalendarEvents { from: None, to: None };
+        assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"cmd":"calendar_events"}"#);
+    }
+
+    #[test]
+    fn start_carries_the_live_language() {
+        let start = |language: &str| SidecarCommand::Start {
+            vocabulary: vec![],
+            silence_ms: 1000,
+            keep_audio: true,
+            audio_dir: "/tmp/m".into(),
+            apps: vec![],
+            input_device: None,
+            room: false,
+            language: language.into(),
+        };
+        let c = serde_json::to_string(&start("en")).unwrap();
+        assert!(c.ends_with(r#""input_device":null,"language":"en"}"#), "{c}");
+        // An empty language is left out, so the sidecar keeps its default.
+        let c = serde_json::to_string(&start("")).unwrap();
+        assert!(!c.contains("language"), "{c}");
+    }
+}

@@ -5,7 +5,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use steno_core::Db;
+use steno_core::db::Db;
 use steno_core::model::{ActionFilter, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";

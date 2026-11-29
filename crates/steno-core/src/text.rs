@@ -3,20 +3,20 @@
 use unicode_normalization::UnicodeNormalization;
 
 /// Minuscules, sans accents, ponctuation remplacée par des espaces, espaces fusionnés.
-pub fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     normalize_keep(s, "")
 }
 
 /// Clé de comparaison d'un titre de réunion récurrente : partie avant un éventuel ` | `
 /// (suffixe de l'app de visio), normalisée, sans les mots qui contiennent des chiffres
 /// (dates, numéros). « Daily équipe 12/11 | Microsoft Teams » → « daily equipe ».
-pub fn title_key(title: &str) -> String {
+pub(crate) fn title_key(title: &str) -> String {
     let head = title.split('|').next().unwrap_or("");
     normalize(head).split_whitespace().filter(|w| !w.chars().any(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ")
 }
 
 /// Comme `normalize`, en gardant certains caractères de ponctuation (ex. `":"`).
-pub fn normalize_keep(s: &str, keep: &str) -> String {
+pub(crate) fn normalize_keep(s: &str, keep: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_space = true;
     for c in s.nfd() {
@@ -56,13 +56,8 @@ pub fn normalize_keep(s: &str, keep: &str) -> String {
     t.split(' ').map(|w| w.trim_matches(|c| c == '-' || c == '_')).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// Mots normalisés.
-pub fn words(s: &str) -> Vec<String> {
-    normalize(s).split(' ').filter(|w| !w.is_empty()).map(String::from).collect()
-}
-
 /// Distance d'édition (Levenshtein) sur les caractères.
-pub fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     if a.is_empty() {
@@ -85,7 +80,7 @@ pub fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 /// Similarité de Sørensen–Dice sur les bigrammes de caractères (0..1), après normalisation.
-pub fn similarity(a: &str, b: &str) -> f64 {
+pub(crate) fn similarity(a: &str, b: &str) -> f64 {
     let a = normalize(a).replace(' ', "");
     let b = normalize(b).replace(' ', "");
     if a.is_empty() && b.is_empty() {
@@ -115,7 +110,7 @@ pub fn similarity(a: &str, b: &str) -> f64 {
 }
 
 /// Estimation du nombre de syllabes d'un mot français (groupes de voyelles, e muet final).
-pub fn syllables_fr(word: &str) -> usize {
+pub(crate) fn syllables_fr(word: &str) -> usize {
     let w = normalize(word);
     let mut total = 0;
     for part in w.split(' ') {
@@ -152,7 +147,7 @@ pub fn syllables_fr(word: &str) -> usize {
 }
 
 /// Tronque proprement à `max` caractères en ajoutant « … ».
-pub fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= max {
         return s.to_string();
@@ -164,7 +159,7 @@ pub fn truncate(s: &str, max: usize) -> String {
 }
 
 /// Transforme un titre en identifiant (`daily-orion`).
-pub fn slugify(s: &str) -> String {
+pub(crate) fn slugify(s: &str) -> String {
     let n = normalize(s);
     let mut out = String::new();
     for c in n.chars() {
@@ -179,7 +174,7 @@ pub fn slugify(s: &str) -> String {
 }
 
 /// Délai lisible : « 45 s », « 1 min », « 1 min 30 ».
-pub fn human_delay(secs: u32) -> String {
+pub(crate) fn human_delay(secs: u32) -> String {
     match (secs / 60, secs % 60) {
         (0, s) => format!("{s} s"),
         (m, 0) => format!("{m} min"),

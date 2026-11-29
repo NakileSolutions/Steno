@@ -21,7 +21,7 @@ pub fn extension(format: &str) -> Result<&'static str> {
 }
 
 /// Contenu de l'export au format demandé.
-pub fn meeting_export(db: &Db, id: &str, format: &str) -> Result<String> {
+pub(crate) fn meeting_export(db: &Db, id: &str, format: &str) -> Result<String> {
     match format {
         "markdown" => meeting_markdown(db, id),
         "txt" | "srt" | "vtt" => {
@@ -46,7 +46,7 @@ pub fn meeting_export(db: &Db, id: &str, format: &str) -> Result<String> {
 }
 
 /// Nom de fichier proposé : `2026-11-27-point-dev.md`.
-pub fn file_name(db: &Db, id: &str, format: &str) -> Result<String> {
+pub(crate) fn file_name(db: &Db, id: &str, format: &str) -> Result<String> {
     let m = db.get_meeting(id)?.context("réunion introuvable")?;
     let date = m.started_at.get(..10).unwrap_or("reunion");
     let title = crate::text::slugify(m.title.as_deref().unwrap_or("reunion"));
@@ -85,14 +85,14 @@ fn subtitles(segments: &[Segment], names: &HashMap<String, String>, vtt: bool) -
 }
 
 /// « Eux-3 » → « Intervenant 3 » (comme dans l'interface).
-pub fn display_label(label: &str) -> String {
+pub(crate) fn display_label(label: &str) -> String {
     match label.strip_prefix("Eux-") {
         Some(n) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => format!("Intervenant {n}"),
         _ => label.to_string(),
     }
 }
 
-pub fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
+pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
     let d = db.meeting_detail(id)?.context("réunion introuvable")?;
     let m = &d.meeting;
     let date = crate::report::meeting_date(m);
@@ -160,10 +160,6 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
     let p = dir.join(format!("{id}.md"));
     std::fs::rename(&tmp, &p)?;
     Ok(Some(p))
-}
-
-pub fn export_to_dir(db: &Db, id: &str, dir: &Path) -> Result<PathBuf> {
-    export_to_dir_as(db, id, dir, "markdown")
 }
 
 /// Writes `<dir>/<id>.<extension>` in the given format (see [`FORMATS`]) and returns the path.

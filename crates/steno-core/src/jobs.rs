@@ -2,7 +2,7 @@
 //! `export`, `control` (stop / cancel typed in another process).
 //! Les tâches IA sont limitées à `agent.max_parallel` en parallèle.
 
-use crate::agents::{SessionMode, ToolAccess};
+use crate::agents::{AgentError, SessionMode, ToolAccess};
 use crate::core::{AgentCall, Inner};
 use crate::events::CoreEvent;
 use crate::model::{Intent, Job, Tier};
@@ -26,7 +26,7 @@ const MAX_PARALLEL_OTHER: usize = 4;
 const PANIC_ERROR: &str = "tâche interrompue par une erreur interne";
 
 /// Lance la boucle de traitement en tâche de fond.
-pub fn spawn_runner(inner: Arc<Inner>) {
+pub(crate) fn spawn_runner(inner: Arc<Inner>) {
     let tasks = inner.tasks.clone();
     tasks.spawn(async move {
         let running_ai = Arc::new(AtomicUsize::new(0));
@@ -103,7 +103,7 @@ fn spawn_bounded(inner: &Arc<Inner>, kinds: &[&str], running: &Arc<AtomicUsize>,
 }
 
 /// Exécute toutes les tâches en attente puis rend la main (CLI sans app).
-pub async fn drain(inner: Arc<Inner>) -> Result<usize> {
+pub(crate) async fn drain(inner: Arc<Inner>) -> Result<usize> {
     drain_while(inner, |_| true).await
 }
 
@@ -197,6 +197,12 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
+/// Status of a failed job or request: `cancelled` only for an agent run that was cancelled,
+/// whatever the message says (an agent's own output may mention "annulée").
+fn failed_status(err: &anyhow::Error) -> &'static str {
+    if AgentError::is_cancelled(err) { "cancelled" } else { "error" }
+}
+
 pub(crate) async fn execute(inner: &Inner, job: Job) {
     let id = job.id;
     #[cfg(test)]
@@ -224,7 +230,7 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
         Err(e) => {
             let msg = format!("{e:#}");
             tracing::warn!("tâche {id} ({kind}) en échec : {msg}");
-            let status = if msg.contains("annulée") { "cancelled" } else { "error" };
+            let status = failed_status(&e);
             let _ = inner.db.finish_job(id, status, Some(&msg));
             // Cancelled (meeting switched to confidential): not a failure to report.
             if status != "cancelled" {
@@ -379,7 +385,7 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
         }
         Err(e) => {
             let msg = format!("{e:#}");
-            let status = if msg.contains("annulée") { "cancelled" } else { "error" };
+            let status = failed_status(&e);
             inner.db.finish_request(&rid, status, None, None, &[], Some(&msg))?;
             emit_request(inner, &rid);
             if status == "error" {
@@ -747,5 +753,18 @@ mod tests {
         assert!(!public.contains("salaire de Marie"), "a public request never receives an aside");
         assert!(!public.contains("en cours"), "the request itself is not replayed");
         assert!(previous_exchanges(&all, "c", true).join("\n").contains("salaire de Marie"), "an aside sees the asides");
+    }
+
+    #[test]
+    fn only_a_cancelled_agent_run_is_recorded_as_cancelled() {
+        let cancelled = anyhow::Error::new(AgentError::Cancelled).context("compte rendu");
+        assert_eq!(failed_status(&cancelled), "cancelled");
+        let stderr_mentions_it =
+            anyhow::Error::new(AgentError::exited("Codex", Some(1), "erreur : la réunion a été annulée par l'organisateur".into()));
+        assert!(format!("{stderr_mentions_it:#}").contains("annulée"));
+        assert_eq!(failed_status(&stderr_mentions_it), "error");
+        let reported = anyhow::Error::new(AgentError::reported("tâche annulée côté serveur".into()));
+        assert_eq!(failed_status(&reported), "error");
+        assert_eq!(failed_status(&anyhow::anyhow!("annulée")), "error", "only the type counts");
     }
 }

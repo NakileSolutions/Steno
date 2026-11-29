@@ -4,8 +4,8 @@
 //! L'identifiant (`id`) est le nom du nœud PulseAudio (`alsa_input.usb-…`), stable d'un
 //! branchement à l'autre, comme l'UID Core Audio sur macOS.
 
-use crate::protocol::AudioDeviceInfo;
 use crate::text::natural_cmp;
+use steno_protocol::AudioDevice;
 
 /// Propriétés utiles d'une source ou d'un puits.
 #[derive(Debug, Clone, Default)]
@@ -64,14 +64,14 @@ pub(crate) fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
 }
 
 /// Tri stable et déterministe : défaut d'abord, puis nom (ordre naturel), puis identifiant.
-pub(crate) fn sorted(mut devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
-    devices.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.id.cmp(&b.id)));
+pub(crate) fn sorted(mut devices: Vec<AudioDevice>) -> Vec<AudioDevice> {
+    devices.sort_by(|a, b| b.default.cmp(&a.default).then_with(|| natural_cmp(&a.name, &b.name)).then_with(|| a.id.cmp(&b.id)));
     devices
 }
 
 /// Exclut les entrées sans identifiant ni nom et les doublons d'identifiant.
-pub(crate) fn cleaned(devices: Vec<AudioDeviceInfo>) -> Vec<AudioDeviceInfo> {
-    let mut out: Vec<AudioDeviceInfo> = vec![];
+pub(crate) fn cleaned(devices: Vec<AudioDevice>) -> Vec<AudioDevice> {
+    let mut out: Vec<AudioDevice> = vec![];
     for d in devices {
         if d.id.trim().is_empty() || d.name.trim().is_empty() || out.iter().any(|o| o.id == d.id) {
             continue;
@@ -113,8 +113,8 @@ pub(crate) fn detect_tone() -> Vec<f32> {
 mod tests {
     use super::*;
 
-    fn dev(id: &str, name: &str, d: bool) -> AudioDeviceInfo {
-        AudioDeviceInfo { id: id.into(), name: name.into(), is_default: d, transport: "usb".into() }
+    fn dev(id: &str, name: &str, d: bool) -> AudioDevice {
+        AudioDevice { id: id.into(), name: name.into(), default: d, transport: "usb".into() }
     }
 
     #[test]
