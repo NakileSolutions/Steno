@@ -202,6 +202,7 @@ static TABLE: &[(&str, &str)] = &[
     ("la liste des connecteurs ne répond pas (90 s)", "the connector list is not responding (90 s)"),
     ("impossible de lancer l'agent", "cannot start the agent"),
     ("{} : délai dépassé", "{}: timed out"),
+    ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
     (
         "crochet de politique indisponible : exécution de Claude Code refusée",

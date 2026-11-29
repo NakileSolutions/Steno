@@ -188,7 +188,7 @@ impl AgentAdapter for OpenCode {
         if !out.success() {
             anyhow::bail!("{}", out.error_message("OpenCode"));
         }
-        let (answer, session, tools) = parse_output(&out.stdout);
+        let (answer, session, tools) = parse_output(out.complete_stdout("OpenCode")?);
         Ok(RunResult { answer, session_id: session, tools_used: tools, model: req.model.clone(), denied_tools: vec![] })
     }
 }
