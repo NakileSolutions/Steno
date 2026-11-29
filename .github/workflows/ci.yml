@@ -54,7 +54,9 @@ jobs:
         if: failure()
         with:
           name: rapport-playwright
-          path: app/ui/playwright-report
+          # The CI reporter is `line` (no HTML report): failure screenshots and error contexts
+          # are written to test-results.
+          path: app/ui/test-results
 
   lint:
     name: Format and lints (rustfmt, clippy)

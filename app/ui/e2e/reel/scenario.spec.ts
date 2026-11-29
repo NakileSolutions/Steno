@@ -139,11 +139,16 @@ test('réglages : apps de visio enregistrées par le cœur', async ({ page }) =>
   await expect(page.getByLabel('Surveiller Navigateur (Google Meet…)')).not.toBeChecked();
   await expect(apps.getByText(/capte tout le son du navigateur/)).toBeVisible();
   await page.getByLabel('Surveiller Zoom').uncheck();
+  await expect(page.getByText('Modifications non enregistrées')).toBeVisible();
   await apps.getByRole('button', { name: 'Ajouter une app' }).click();
   const form = apps.getByRole('form', { name: 'Ajouter une app' });
   await form.getByLabel('Nom').fill('Google Chat');
   await form.getByLabel('Identifiant de bundle').fill('com.google.chat');
+  await expect(form.getByText('google-chat', { exact: true })).toBeVisible();
   await form.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  // Save only once the new app is in the list: a CI run once saved without it.
+  await expect(form).toHaveCount(0);
+  await expect(page.getByLabel('Surveiller Google Chat')).toBeChecked();
   await page.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
 

@@ -300,7 +300,10 @@ test.describe('écoute', () => {
     await open(page, '/live');
     const live = main(page);
     await live.getByRole('button', { name: /présentiel/ }).click();
-    await expect(live.getByText('En présentiel')).toBeVisible();
+    // Exact match: a substring would also match the start button just clicked
+    // ("Plutôt une réunion en présentiel") and the meeting title.
+    await expect(live.locator('.chip').getByText('En présentiel', { exact: true })).toBeVisible();
+    await expect(live.getByRole('heading', { level: 1, name: 'Réunion en présentiel' })).toBeVisible();
     // Pas de son d'app en présentiel : un seul indicateur de niveau (le micro).
     await expect(live.locator('.meters .meter')).toHaveCount(1);
     await expect(live.getByText('Prévenez les participants que la réunion est transcrite.')).toBeVisible();
