@@ -311,6 +311,7 @@ are in **English** (some older docs and comments are still being migrated from F
 
 How to contribute: [`CONTRIBUTING.md`](CONTRIBUTING.md). Project rules, including for coding
 agents (Claude Code, Codex…): [`AGENTS.md`](AGENTS.md).
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 Releasing a version: [`RELEASING.md`](RELEASING.md).
 
 ## Contributors
