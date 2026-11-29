@@ -93,7 +93,7 @@ attestation, verified with the GitHub CLI `gh`). It then installs it:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o install.sh
 less install.sh   # read it first
-sh install.sh     # or: sh install.sh 0.4.0
+sh install.sh     # or: sh install.sh 0.4.1
 ```
 
 To build from source instead (contributors, Intel Macs, other Linux systems), follow the

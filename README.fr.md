@@ -92,7 +92,7 @@ qu'elle a bien été produite par le workflow de release de ce dépôt, à parti
 ```bash
 curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o install.sh
 less install.sh   # lisez-le d'abord
-sh install.sh     # ou : sh install.sh 0.4.0
+sh install.sh     # ou : sh install.sh 0.4.1
 ```
 
 Pour compiler depuis les sources (contributeurs, Mac Intel, autres systèmes Linux), suivez les
