@@ -135,7 +135,7 @@ Lancez « Sténo » depuis les applications. Rien n'est installé hors de votre 
 d'autorisation système à accorder : le micro et le son des apps de visio passent par le serveur
 son de votre session.
 
-Paquet Debian à la place : `make deb` produit `target/release/bundle/deb/steno_<version>_*.deb`
+Paquet Debian à la place : `make deb` produit `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`) ; les modèles sont alors téléchargés au
 premier lancement.
 
