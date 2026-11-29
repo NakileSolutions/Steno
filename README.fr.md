@@ -94,10 +94,11 @@ qu'elle a bien été produite par le workflow de release de ce dépôt, à parti
 - sur Linux, en installant le `.deb` avec `apt`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o install.sh
-less install.sh   # lisez-le d'abord
-sh install.sh     # ou : sh install.sh 0.4.1
+curl -fsSL https://steno.nakile.fr/install -o install.sh && sh install.sh
 ```
+
+`https://steno.nakile.fr/install` sert [`scripts/install.sh`](scripts/install.sh) de `main` :
+lisez-le avant de le lancer si vous le souhaitez. Une version précise : `sh install.sh 0.4.1`.
 
 Ce qu'il installe : sur macOS, `/Applications/Steno.app` (`APP_DIR=…` pour changer) et le CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), puis les modèles de transcription ; sur Linux, le paquet
@@ -120,8 +121,7 @@ qui manque et comment l'installer.
    demande de se connecter pendant la vérification, lancez une fois `gh auth login`.
 2. **Installation** (sans question, sauf `sudo` sous Linux) :
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o /tmp/steno-install.sh
-   sh /tmp/steno-install.sh
+   curl -fsSL https://steno.nakile.fr/install -o install.sh && sh install.sh
    ```
    Le succès se termine par `✅ Sténo X.Y.Z is installed`. Si la vérification d'origine
    échoue, rien n'est installé.

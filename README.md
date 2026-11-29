@@ -95,10 +95,11 @@ attestation, verified with the GitHub CLI `gh`). It then installs it:
 - on Linux, it installs the `.deb` with `apt`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o install.sh
-less install.sh   # read it first
-sh install.sh     # or: sh install.sh 0.4.1
+curl -fsSL https://steno.nakile.fr/install -o install.sh && sh install.sh
 ```
+
+`https://steno.nakile.fr/install` serves [`scripts/install.sh`](scripts/install.sh) from `main`:
+read it before running it if you like. A given version: `sh install.sh 0.4.1`.
 
 What it installs: on macOS, `/Applications/Steno.app` (`APP_DIR=…` to change it) and the CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), then the speech models; on Linux, the `steno` package
@@ -121,8 +122,7 @@ how to install it.
    `gh` asks you to sign in during the check, run `gh auth login` once.
 2. **Install** (non-interactive except for `sudo` on Linux):
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o /tmp/steno-install.sh
-   sh /tmp/steno-install.sh
+   curl -fsSL https://steno.nakile.fr/install -o install.sh && sh install.sh
    ```
    Success ends with `✅ Sténo X.Y.Z is installed`. A failed origin check installs nothing.
 3. **Check**:
