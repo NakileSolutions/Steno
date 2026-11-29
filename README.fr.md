@@ -43,6 +43,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   Google ou Microsoft 365, ou fichiers et adresses `.ics`), participants invités pour nommer les intervenants, et préparation
   guidée par l'IA (quelques questions, puis un contexte rédigé). Démarrer l'écoute à l'heure
   prévue reprend la réunion préparée.
+- **Projets** : regroupez les réunions à la main (comité hebdomadaire, suivi d'un client…) et
+  retrouvez au même endroit leurs réunions, comptes rendus, actions en attente et décisions.
+  Chaque projet a un contexte de base (texte et documents de référence) et un format de compte
+  rendu repris pour chacune de ses réunions ; choisissez le projet en démarrant l'écoute ou
+  après, et filtrez réunions et actions par projet.
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi
@@ -239,7 +244,7 @@ pour que le menu n'affiche pas Sténo en double.
 | Où | Quoi |
 |---|---|
 | Barre de menu (barre d'état sous Linux) | Démarrer / arrêter l'écoute, réunion en présentiel, pause, micro coupé, dernières réponses, ouvrir Sténo |
-| Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), En direct, Recherche, Décisions & actions, Réglages |
+| Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
 | CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno doctor` · `steno mcp` · `steno skill install` |

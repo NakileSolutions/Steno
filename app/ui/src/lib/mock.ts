@@ -7,6 +7,7 @@ import type {
   MeetingFilter, MeetingSummary, Note, Repo, Request, SearchHit, Segment, Settings,
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
+  ProjectDetail, ProjectFile, ProjectReport, ProjectSummary,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -80,6 +81,49 @@ export function createMockBackend(): Backend {
   };
 
   let meetings: MeetingStore[] = seedMeetings();
+  // --- Projets (fictifs) : ORION regroupe le daily, Brindille la revue d'architecture ---
+  const PROJECT_DOC_LIMIT = 100_000;
+  let nextProjectId = 3;
+  let nextProjectFileId = 1;
+  const seedDay = (days: number) => iso(new Date(Date.now() - days * 86_400_000));
+  let projects: ProjectDetail[] = [
+    {
+      id: 1, name: 'ORION', template: 'daily', archived: false, created_at: seedDay(40), updated_at: seedDay(3),
+      context: 'Plateforme de réservation ORION (service ms-booking). Mise en production prévue fin janvier ; surveiller le verrou de créneau et les erreurs 409.',
+      files: [{ id: nextProjectFileId++, project_id: 1, name: 'cadrage-orion.md', kind: 'texte', size: 4200, chars: 4100, truncated: false, added_at: seedDay(40) }],
+      doc_chars: 4100, doc_limit: PROJECT_DOC_LIMIT,
+    },
+    {
+      id: 2, name: 'Brindille', template: 'client', archived: false, created_at: seedDay(20), updated_at: null,
+      context: 'Client Brindille : export comptable mensuel. Livrables validés par la direction financière.',
+      files: [], doc_chars: 0, doc_limit: PROJECT_DOC_LIMIT,
+    },
+  ];
+  for (const m of meetings) {
+    if (m.meeting.id === 'daily-orion') m.meeting.project_id = 1;
+    if (m.meeting.id === 'revue-archi-brindille') m.meeting.project_id = 2;
+  }
+  const findProject = (id: unknown) => {
+    const p = projects.find((x) => x.id === Number(id));
+    if (!p) throw 'Projet introuvable.';
+    return p;
+  };
+  const projectName = (name: unknown) => {
+    const n = String(name ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 120);
+    if (!n) throw 'Le nom du projet est vide.';
+    return n;
+  };
+  const projectSummary = (p: ProjectDetail): ProjectSummary => {
+    const ms = meetings.filter((m) => m.meeting.project_id === p.id);
+    const past = ms.filter((m) => m.meeting.status !== 'planned').map((m) => m.meeting.started_at).sort();
+    const next = ms.filter((m) => m.meeting.status === 'planned').map((m) => m.meeting.started_at).sort();
+    const { files: _f, doc_chars: _c, doc_limit: _l, ...base } = p;
+    return {
+      ...clone(base), meeting_count: past.length, open_actions: ms.flatMap((m) => m.actions).filter((a) => a.status === 'open').length,
+      last_meeting_at: past.at(-1) ?? null, next_meeting_at: next[0] ?? null,
+    };
+  };
+  const projectOfMeeting = (meetingId: string) => meetings.find((m) => m.meeting.id === meetingId)?.meeting.project_id ?? null;
   let historyRequests: Request[] = seedHistoryRequests();
   let settings: Settings = loadSettings();
   let connectors = seedConnectors();
@@ -548,6 +592,7 @@ export function createMockBackend(): Backend {
         due.meeting.status = 'live';
         due.meeting.started_at = iso(start);
         due.meeting.call_app = a.inPerson ? 'room' : live.call.active ? live.call.app : null;
+        if (a.projectId) due.meeting.project_id = findProject(a.projectId).id;
         scriptPos = 0;
         live.state = 'listening';
         emitLive();
@@ -561,6 +606,7 @@ export function createMockBackend(): Backend {
         started_at: iso(start), ended_at: null, status: 'live', confidential: false,
         agent_provider: settings.agent.provider, correlation: settings.correlation.mode,
         call_app: a.inPerson ? 'room' : live.call.active ? live.call.app : null,
+        project_id: a.projectId ? findProject(a.projectId).id : null,
       };
       meetings.unshift({ meeting, segments: [], speakers: [{ label: 'Moi', display_name: null }], notes: [], requests: [], reports: [], refs: [], decisions: [], actions: [], drafts: [] });
       scriptPos = 0;
@@ -615,6 +661,8 @@ export function createMockBackend(): Backend {
       if (f.to) list = list.filter((s) => s.meeting.started_at.slice(0, 10) <= f.to!);
       if (f.correlated !== undefined) list = list.filter((s) => !!s.reports.at(-1)?.correlated === f.correlated);
       if (f.openActions) list = list.filter((s) => s.actions.some((x) => x.status === 'open'));
+      if (f.projectId) list = list.filter((s) => s.meeting.project_id === f.projectId);
+      else if (f.noProject) list = list.filter((s) => !s.meeting.project_id);
       list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at));
       const off = f.offset ?? 0;
       return list.slice(off, off + (f.limit ?? 200)).map((s) => summary(s, f.query?.trim()));
@@ -766,6 +814,7 @@ export function createMockBackend(): Backend {
       return meetings
         .flatMap((s) => s.actions.map(actionWithMeeting))
         .filter((x) => (!f.status || x.status === f.status) && (!f.owner || x.owner === f.owner))
+        .filter((x) => !f.projectId || projectOfMeeting(x.meeting_id) === f.projectId)
         .filter((x) => (!f.from || (x.meeting_started_at ?? '').slice(0, 10) >= f.from) && (!f.to || (x.meeting_started_at ?? '').slice(0, 10) <= f.to))
         .sort((x, y) => (y.meeting_started_at ?? '').localeCompare(x.meeting_started_at ?? ''));
     },
@@ -778,7 +827,90 @@ export function createMockBackend(): Backend {
       return null;
     },
     list_decisions: (a) =>
-      clone(meetings.flatMap((s) => s.decisions).filter((d) => !a.since || d.created_at >= (a.since as string)).sort((x, y) => y.created_at.localeCompare(x.created_at))),
+      clone(meetings.flatMap((s) => s.decisions).filter((d) => !a.since || d.created_at >= (a.since as string))
+        .filter((d) => !a.projectId || projectOfMeeting(d.meeting_id) === Number(a.projectId))
+        .sort((x, y) => y.created_at.localeCompare(x.created_at))),
+    list_projects: (a) =>
+      projects.filter((p) => a.includeArchived || !p.archived).map(projectSummary)
+        .sort((x, y) => Number(x.archived) - Number(y.archived) || (y.last_meeting_at ?? y.created_at).localeCompare(x.last_meeting_at ?? x.created_at)),
+    get_project: (a) => clone(findProject(a.id)),
+    create_project: (a) => {
+      const p: ProjectDetail = {
+        id: nextProjectId++, name: projectName(a.name), context: '', template: null, archived: false, created_at: iso(new Date()), updated_at: null,
+        files: [], doc_chars: 0, doc_limit: PROJECT_DOC_LIMIT,
+      };
+      projects.push(p);
+      emit('steno://meetings', null);
+      return clone(p);
+    },
+    update_project: (a) => {
+      const p = findProject(a.id);
+      const t = (a.template as string | null) || null;
+      if (t && !templatesList().some((x) => x.id === t)) throw `Format de compte rendu inconnu : ${t}`;
+      Object.assign(p, { name: projectName(a.name), context: String(a.context ?? '').trim(), template: t, updated_at: iso(new Date()) });
+      emit('steno://meetings', null);
+      return clone(p);
+    },
+    set_project_archived: (a) => {
+      findProject(a.id).archived = !!a.on;
+      emit('steno://meetings', null);
+      return null;
+    },
+    delete_project: (a) => {
+      const p = findProject(a.id);
+      const ms = meetings.filter((m) => m.meeting.project_id === p.id);
+      if (a.deleteMeetings) {
+        if (ms.some((m) => m.meeting.status === 'live')) throw 'Une réunion du projet est en cours.';
+        meetings = meetings.filter((m) => m.meeting.project_id !== p.id);
+      } else {
+        for (const m of ms) m.meeting.project_id = null;
+      }
+      projects = projects.filter((x) => x.id !== p.id);
+      emit('steno://meetings', null);
+      emitLive();
+      return null;
+    },
+    add_project_file: (a) => {
+      const p = findProject(a.id);
+      const name = String(a.name);
+      const kind = KINDS[name.split('.').pop()?.toLowerCase() ?? ''];
+      if (!kind) throw `Format non pris en charge : « ${name} » (PDF, Excel, CSV, Word, Markdown ou texte)`;
+      const size = Math.floor((String(a.data).length * 3) / 4);
+      const f: ProjectFile = { id: nextProjectFileId++, project_id: p.id, name, kind, size, chars: Math.min(size, 60000), truncated: size > 60000, added_at: iso(new Date()) };
+      p.files.push(f);
+      p.doc_chars += f.chars;
+      return clone(f);
+    },
+    delete_project_file: (a) => {
+      for (const p of projects) {
+        const f = p.files.find((x) => x.id === Number(a.fileId));
+        if (f) {
+          p.files = p.files.filter((x) => x !== f);
+          p.doc_chars -= f.chars;
+        }
+      }
+      return null;
+    },
+    list_project_reports: (a) => {
+      const p = findProject(a.id);
+      return meetings
+        .filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential && m.reports.length)
+        .sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at))
+        .map((m): ProjectReport => {
+          const r = m.reports.at(-1)!;
+          return { meeting_id: m.meeting.id, title: m.meeting.title, started_at: m.meeting.started_at, version: r.version, generated_at: r.generated_at, markdown: r.markdown };
+        });
+    },
+    set_meeting_project: (a) => {
+      const m = find(String(a.meetingId));
+      const pid = a.projectId == null ? null : findProject(a.projectId).id;
+      if (pid && pid !== m.meeting.project_id && findProject(pid).archived) throw 'Ce projet est archivé.';
+      m.meeting.project_id = pid;
+      contextTouched(m.meeting.id);
+      emit('steno://meetings', null);
+      emitLive();
+      return null;
+    },
     get_settings: () => clone(settings),
     save_settings: (a) => {
       settings = clone(a.settings as Settings);
@@ -1014,7 +1146,13 @@ export function createMockBackend(): Backend {
     },
     get_meeting_context: (a) => {
       const p = pendingReports.get(String(a.id));
-      return { ...clone(ctxOf(String(a.id))), report_at: p && p.at > Date.now() + 1000 ? new Date(p.at).toISOString() : null };
+      const c = clone(ctxOf(String(a.id)));
+      const pid = projectOfMeeting(String(a.id));
+      const fromProject = !c.template && pid ? projects.find((x) => x.id === pid)?.template ?? null : null;
+      return {
+        ...c, report_at: p && p.at > Date.now() + 1000 ? new Date(p.at).toISOString() : null,
+        inherited_template: fromProject, inherited_source: fromProject ? 'project' : null,
+      };
     },
     report_now: (a) => {
       const store = find(String(a.id));
@@ -1071,6 +1209,7 @@ export function createMockBackend(): Backend {
     },
     delete_all_data: () => {
       meetings = [];
+      projects = [];
       historyRequests = [];
       repos = [];
       live.state = 'idle';

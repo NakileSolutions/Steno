@@ -83,6 +83,9 @@ pub struct Meeting {
     /// `None` si l'écoute a démarré sans appel.
     #[serde(default)]
     pub call_app: Option<String>,
+    /// Project the meeting belongs to (at most one), `None` without a project.
+    #[serde(default)]
+    pub project_id: Option<i64>,
 }
 
 /// `call_app` d'une réunion en présentiel : seul le micro du Mac est écouté.
@@ -289,14 +292,88 @@ pub struct MeetingFilter {
     pub to: Option<String>,
     pub correlated: Option<bool>,
     pub open_actions: Option<bool>,
+    /// Meetings of this project only.
+    pub project_id: Option<i64>,
+    /// Meetings without a project only (ignored with `project_id`).
+    pub no_project: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActionFilter {
     pub status: Option<String>,
     pub owner: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
+    /// Actions of this project's meetings only.
+    pub project_id: Option<i64>,
+}
+
+/// Project: meetings grouped by hand, with a base context reused for each of them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    /// Base context (free text), sent with each meeting of the project.
+    pub context: String,
+    /// Report format of the project's meetings (`None` = the settings' default).
+    pub template: Option<String>,
+    pub archived: bool,
+    pub created_at: String,
+    pub updated_at: Option<String>,
+}
+
+/// A project in the list, with its counters.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    #[serde(flatten)]
+    pub project: Project,
+    /// Meetings that took place (planned ones excluded).
+    pub meeting_count: i64,
+    pub open_actions: i64,
+    /// Start of the latest meeting that took place.
+    pub last_meeting_at: Option<String>,
+    /// Next planned meeting.
+    pub next_meeting_at: Option<String>,
+}
+
+/// Document of a project's base context (without its text).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectFile {
+    pub id: i64,
+    pub project_id: i64,
+    pub name: String,
+    /// `pdf | tableur | csv | document | texte`.
+    pub kind: String,
+    /// Size of the original file (bytes).
+    pub size: i64,
+    /// Length of the extracted text (characters).
+    pub chars: i64,
+    pub truncated: bool,
+    pub added_at: String,
+}
+
+/// A project with its documents and the size of its base context.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDetail {
+    #[serde(flatten)]
+    pub project: Project,
+    pub files: Vec<ProjectFile>,
+    /// Characters of the documents' text.
+    pub doc_chars: i64,
+    /// Characters of documents sent with each report: beyond, the last documents are left out.
+    pub doc_limit: i64,
+}
+
+/// Report of one of a project's meetings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectReport {
+    pub meeting_id: String,
+    pub title: Option<String>,
+    pub started_at: String,
+    pub version: i64,
+    pub generated_at: String,
+    pub markdown: String,
 }

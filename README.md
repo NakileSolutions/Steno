@@ -46,6 +46,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   accounts, or `.ics` files and URLs), invited participants to name the speakers, and
   AI-guided preparation (a few questions, then a written context). Starting to listen at the
   planned time picks up the prepared meeting.
+- **Projects**: group meetings by hand (a weekly committee, a client follow-up…) and find their
+  meetings, summaries, pending actions and decisions in one place. Each project has a base
+  context (text and reference documents) and a summary format used for each of its meetings;
+  pick the project when you start listening or later, and filter meetings and actions by project.
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
@@ -236,7 +240,7 @@ menu does not show Sténo twice.
 | Where | What |
 |---|---|
 | Menu bar (status bar on Linux) | Start / stop listening, in-person meeting, pause, mute mic, latest answers, open Sténo |
-| Window | Meetings (summary, transcript, requests, notes, context), Live, Search, Decisions & actions, Settings |
+| Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings) |
 | CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno doctor` · `steno mcp` · `steno skill install` |

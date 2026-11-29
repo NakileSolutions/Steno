@@ -166,13 +166,15 @@ impl Db {
         })
     }
 
-    pub fn list_decisions(&self, since: Option<&str>) -> Result<Vec<Decision>> {
+    /// Decisions since a date, of one project's meetings when `project_id` is given.
+    pub fn list_decisions(&self, since: Option<&str>, project_id: Option<i64>) -> Result<Vec<Decision>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT d.id, d.meeting_id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
-                 WHERE (?1 IS NULL OR m.started_at >= ?1) ORDER BY m.started_at DESC, d.id",
+                 WHERE (?1 IS NULL OR m.started_at >= ?1) AND (?2 IS NULL OR m.project_id = ?2) \
+                 ORDER BY m.started_at DESC, d.id",
             )?;
-            let rows = st.query_map([since], |r| {
+            let rows = st.query_map(params![since, project_id], |r| {
                 Ok(Decision {
                     id: r.get(0)?,
                     meeting_id: r.get(1)?,
@@ -201,9 +203,10 @@ impl Db {
                    AND (?2 IS NULL OR a.owner LIKE '%' || ?2 || '%') \
                    AND (?3 IS NULL OR m.started_at >= ?3) \
                    AND (?4 IS NULL OR substr(m.started_at,1,10) <= ?4) \
+                   AND (?5 IS NULL OR m.project_id = ?5) \
                  ORDER BY a.status='done', m.started_at DESC, a.id",
             )?;
-            let rows = st.query_map(params![f.status, f.owner, f.from, f.to], |r| {
+            let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], |r| {
                 let mut a = action_row(r)?;
                 a.meeting_title = r.get(6)?;
                 a.meeting_started_at = r.get(7)?;

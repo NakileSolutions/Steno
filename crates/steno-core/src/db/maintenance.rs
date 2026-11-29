@@ -26,6 +26,8 @@ impl Db {
                 "drafts",
                 "jobs",
                 "meetings",
+                "project_files",
+                "projects",
             ] {
                 t.execute(&format!("DELETE FROM {table}"), [])?;
             }

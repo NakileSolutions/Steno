@@ -108,7 +108,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            let mut v = db.list_decisions(arg(a, "since"))?;
+            let mut v = db.list_decisions(arg(a, "since"), None)?;
             v.retain(|d| !hidden.contains(&d.meeting_id));
             serde_json::to_value(v)?
         }
@@ -233,6 +233,7 @@ mod tests {
             agent_session_id: None,
             correlation: None,
             call_app: None,
+            project_id: None,
         }
     }
 

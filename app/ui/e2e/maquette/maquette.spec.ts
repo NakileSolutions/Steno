@@ -27,11 +27,11 @@ test.describe('navigation', () => {
     }
   });
 
-  test('raccourcis ⌘1 à ⌘5', async ({ page }) => {
+  test('raccourcis ⌘1 à ⌘6', async ({ page }) => {
     await open(page);
     await page.locator('body').click({ position: { x: 900, y: 450 } });
-    const expected = ['/meetings', '/live', '/search', '/actions', '/settings'];
-    for (const [i, path] of [1, 2, 3, 4, 5].map((n, i) => [n, expected[i]] as const)) {
+    const expected = ['/meetings', '/projects', '/live', '/search', '/actions', '/settings'];
+    for (const [i, path] of [1, 2, 3, 4, 5, 6].map((n, i) => [n, expected[i]] as const)) {
       await page.locator('body').press(`ControlOrMeta+${i}`);
       await expect(page).toHaveURL(new RegExp(`#${path}`));
       // La recherche donne le focus à son champ : on le quitte pour que le raccourci suivant s'applique.
@@ -885,5 +885,59 @@ test.describe('Linux : panneau de la barre d’état', () => {
     await page.goto('/?platform=linux#/tray');
     await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
     await expect(page.getByText('Pour arrêter : bouton, Ctrl+Alt+S, ou dites « Sténo, arrête l’écoute »')).toBeVisible();
+  });
+});
+
+test.describe('projets', () => {
+  test('page du projet, création, contexte de base et filtres', async ({ page }) => {
+    await open(page, '/projects');
+    const list = page.getByRole('region', { name: 'Liste des projets' });
+    await list.getByRole('link', { name: /ORION/ }).click();
+    await expect(page).toHaveURL(/#\/projects\/1/);
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await expect(detail.getByRole('heading', { name: 'ORION', exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: /Daily ORION/ })).toBeVisible();
+    await detail.getByRole('tab', { name: /Comptes rendus/ }).click();
+    await expect(detail.locator('article').first()).toBeVisible();
+    await detail.getByRole('tab', { name: /Actions/ }).click();
+    await expect(detail.getByLabel('Fait : Ajouter la reprise sur erreur dans ms-booking')).toBeVisible();
+
+    // Nouveau projet : nom, contexte de base, format.
+    await page.getByRole('button', { name: 'Nouveau projet' }).click();
+    await page.getByRole('dialog').getByLabel('Nom du projet').fill('Atlas');
+    await page.getByRole('dialog').getByRole('button', { name: 'Créer' }).click();
+    await expect(page).toHaveURL(/#\/projects\/3\?tab=context/);
+    await expect(detail.getByRole('heading', { name: 'Atlas', exact: true })).toBeVisible();
+    await detail.getByLabel('Contexte de base').fill('Migration Atlas : bascule prévue le 12 mars.');
+    await detail.getByLabel('Format du compte rendu').selectOption('client');
+    await expect(detail.getByText('Format : Point client')).toBeVisible();
+
+    // Rattacher une réunion depuis sa page, puis filtrer la liste des réunions.
+    await open(page, '/meetings/huddle-equipe-flotte');
+    await page.getByLabel('Projet de la réunion', { exact: true }).selectOption({ label: 'Atlas' });
+    await expect(page.getByRole('link', { name: 'Ouvrir le projet' })).toBeVisible();
+    await page.getByRole('button', { name: /Filtres/ }).click();
+    await page.getByLabel('Projet', { exact: true }).selectOption({ label: 'Atlas' });
+    const meetings = page.getByRole('region', { name: 'Liste des réunions' });
+    await expect(meetings.locator('a.mitem')).toHaveCount(1);
+    await expect(meetings.locator('a.mitem').first()).toContainText('Atlas');
+
+    // Archiver : le projet sort de la liste par défaut.
+    await open(page, '/projects/3');
+    await page.getByRole('button', { name: 'Actions du projet' }).click();
+    await page.getByRole('menuitem', { name: 'Archiver' }).click();
+    await expect(list.getByRole('link', { name: /Atlas/ })).toBeVisible();
+    await open(page, '/projects');
+    await expect(list.getByRole('link', { name: /Atlas/ })).toHaveCount(0);
+    await list.getByLabel(/Afficher le projet archivé/).check();
+    await expect(list.getByRole('link', { name: /Atlas/ })).toBeVisible();
+  });
+
+  test('démarrer l’écoute dans un projet', async ({ page }) => {
+    await open(page, '/live');
+    await page.getByLabel('Projet de la réunion', { exact: true }).selectOption({ label: 'Brindille' });
+    await page.getByRole('button', { name: 'Démarrer l’écoute' }).first().click();
+    const live = main(page);
+    await expect(live.getByLabel('Projet de la réunion', { exact: true })).toHaveValue('2');
   });
 });

@@ -911,6 +911,7 @@ async fn contexte_documents_et_format_du_compte_rendu() {
         agent_session_id: None,
         correlation: Some("on_demand".into()),
         call_app: None,
+        project_id: None,
     };
     c.db().insert_meeting(&m).unwrap();
     c.db()
@@ -990,6 +991,7 @@ async fn delai_de_contexte_avant_la_redaction() {
         agent_session_id: None,
         correlation: Some("on_demand".into()),
         call_app: None,
+        project_id: None,
     };
     c.db().insert_meeting(&m).unwrap();
     c.db()

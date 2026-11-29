@@ -1,0 +1,508 @@
+<script lang="ts">
+  // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
+  // (texte, documents, format du compte rendu).
+  import { onMount } from 'svelte';
+  import { api, onEvent } from '../lib/api';
+  import { router, setQuery, href, navigate } from '../lib/router.svelte';
+  import type { Action, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ReportTemplate, Settings } from '../lib/types';
+  import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
+  import { groupByDay, isOverdue } from '../lib/group';
+  import { isListening } from '../lib/listening';
+  import { live } from '../lib/live.svelte';
+  import { loadProjects } from '../lib/projects.svelte';
+  import { confirmDialog, promptDialog, toast, toastError } from '../lib/ui.svelte';
+  import { initial, speakerColor } from '../lib/components/speakers';
+  import Icon from '../lib/components/Icon.svelte';
+  import Markdown from '../lib/components/Markdown.svelte';
+  import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
+  import { i18n, t, tk, tn } from '../lib/i18n.svelte';
+
+  let { id }: { id: number } = $props();
+
+  const ACCEPT = '.pdf,.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.docx,.doc,.rtf,.odt,.html,.htm,.md,.markdown,.txt,.json,.yaml,.yml,.xml,.log';
+  const KIND_LABEL: Record<string, string> = { pdf: 'PDF', tableur: tk('Tableur'), csv: 'CSV', document: tk('Document'), texte: tk('Texte') };
+  const TABS = [
+    { id: 'meetings', label: tk('Réunions') },
+    { id: 'reports', label: tk('Comptes rendus') },
+    { id: 'actions', label: tk('Actions') },
+    { id: 'decisions', label: tk('Décisions') },
+    { id: 'context', label: tk('Contexte') },
+  ] as const;
+  const tab = $derived(TABS.some((x) => x.id === router.route.query.tab) ? router.route.query.tab : 'meetings');
+
+  let project = $state<ProjectDetail | null>(null);
+  let error = $state<string | null>(null);
+  let meetings = $state<MeetingSummary[]>([]);
+  let reports = $state<ProjectReport[]>([]);
+  let actions = $state<Action[]>([]);
+  let decisions = $state<Decision[]>([]);
+  let templates = $state<ReportTemplate[]>([]);
+  let defaultTemplate = $state('standard');
+  let unassigned = $state<MeetingSummary[]>([]);
+  let attachId = $state('');
+  let actionStatus = $state<'open' | 'done' | 'all'>('open');
+  let contextText = $state('');
+  let uploading = $state(0);
+  let fileInput: HTMLInputElement | undefined = $state();
+
+  async function load() {
+    try {
+      const [p, ms, rs, acts, decs, tl, s, free] = await Promise.all([
+        api.getProject(id),
+        api.listMeetings({ projectId: id, limit: 500 }),
+        api.listProjectReports(id),
+        api.listActions({ projectId: id }),
+        api.listDecisions(undefined, id),
+        api.listReportTemplates(),
+        api.getSettings() as Promise<Settings>,
+        api.listMeetings({ noProject: true, limit: 100 }),
+      ]);
+      // Le texte en cours de saisie n'est pas écrasé par un rechargement.
+      if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
+      project = p;
+      meetings = ms;
+      reports = rs;
+      actions = acts;
+      decisions = decs;
+      templates = tl;
+      defaultTemplate = s.report?.default_template ?? 'standard';
+      unassigned = free.filter((m) => m.status !== 'live');
+      error = null;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  onMount(() => {
+    load();
+    const uns = [onEvent('steno://meetings', () => load()), onEvent('steno://report', () => load())];
+    return () => uns.forEach((u) => u());
+  });
+
+  const planned = $derived(meetings.filter((m) => m.status === 'planned').sort((a, b) => a.started_at.localeCompare(b.started_at)));
+  const groups = $derived.by(() => {
+    void i18n.lang;
+    return groupByDay(meetings.filter((m) => m.status !== 'planned'));
+  });
+  const openActions = $derived(actions.filter((a) => a.status === 'open'));
+  const shownActions = $derived(
+    (actionStatus === 'all' ? actions : actions.filter((a) => a.status === actionStatus))
+      .slice()
+      .sort((a, b) => Number(isOverdue(b)) - Number(isOverdue(a))),
+  );
+  const templateName = (tid: string | null) => templates.find((x) => x.id === (tid ?? defaultTemplate))?.name ?? t('Standard');
+  const listening = $derived(isListening(live.s) || live.s.state === 'processing');
+  const overLimit = $derived(!!project && project.doc_chars > project.doc_limit);
+
+  const counts = $derived({
+    meetings: meetings.filter((m) => m.status !== 'planned').length ? String(meetings.filter((m) => m.status !== 'planned').length) : '',
+    reports: reports.length ? String(reports.length) : '',
+    actions: openActions.length ? String(openActions.length) : '',
+    decisions: decisions.length ? String(decisions.length) : '',
+    context: '',
+  } as Record<string, string>);
+
+  async function save(patch: { name?: string; context?: string; template?: string | null } = {}) {
+    if (!project) return;
+    const name = patch.name ?? project.name;
+    const context = patch.context ?? contextText;
+    const template = patch.template === undefined ? project.template : patch.template;
+    if (name === project.name && context.trim() === project.context && template === project.template) return;
+    try {
+      project = await api.updateProject(id, name, context, template);
+      contextText = project.context;
+      await loadProjects();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function rename() {
+    if (!project) return;
+    const name = await promptDialog({ title: t('Renommer le projet'), value: project.name, placeholder: t('Nom du projet') });
+    if (name === null || !name.trim()) return;
+    await save({ name: name.trim() });
+  }
+
+  async function toggleArchived() {
+    if (!project) return;
+    const on = !project.archived;
+    try {
+      await api.setProjectArchived(id, on);
+      await load();
+      await loadProjects();
+      toast(on ? t('Projet archivé : ses réunions le gardent, il n’est plus proposé.') : t('Projet désarchivé.'));
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function remove(withMeetings: boolean) {
+    if (!project) return;
+    const n = meetings.length;
+    const ok = await confirmDialog(
+      withMeetings
+        ? {
+            title: t('Supprimer le projet et ses réunions ?'),
+            message: tn(n, '« {name} » et sa réunion (transcription, compte rendu, notes) seront supprimés définitivement.', '« {name} » et ses {n} réunions (transcriptions, comptes rendus, notes) seront supprimés définitivement.', { name: project.name }),
+            confirm: t('Tout supprimer'),
+            danger: true,
+            typeToConfirm: project.name,
+          }
+        : {
+            title: t('Supprimer ce projet ?'),
+            message: n
+              ? tn(n, 'Sa réunion reste dans Sténo, sans projet. Le contexte et les documents du projet sont supprimés.', 'Ses {n} réunions restent dans Sténo, sans projet. Le contexte et les documents du projet sont supprimés.')
+              : t('Le contexte et les documents du projet sont supprimés.'),
+            confirm: t('Supprimer le projet'),
+            danger: true,
+          },
+    );
+    if (!ok) return;
+    try {
+      await api.deleteProject(id, withMeetings);
+      await loadProjects();
+      toast(t('Projet supprimé.'));
+      navigate('/projects');
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  const menuItems: MenuItem[] = $derived([
+    { label: t('Renommer'), icon: 'pencil', action: rename },
+    { label: project?.archived ? t('Désarchiver') : t('Archiver'), icon: 'download', action: toggleArchived },
+    { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
+    { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
+  ]);
+
+  async function startHere() {
+    try {
+      await api.startMeeting(undefined, false, id);
+      navigate('/live');
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function attach() {
+    if (!attachId) return;
+    try {
+      await api.setMeetingProject(attachId, id);
+      attachId = '';
+      await load();
+      await loadProjects();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function detach(m: MeetingSummary) {
+    try {
+      await api.setMeetingProject(m.id, null);
+      await load();
+      await loadProjects();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function toggleAction(a: Action, done: boolean) {
+    try {
+      await api.setActionStatus(a.id, done ? 'done' : 'open');
+      a.status = done ? 'done' : 'open';
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function addFiles(list: FileList | null) {
+    if (!list?.length || !project) return;
+    for (const f of Array.from(list)) {
+      uploading++;
+      try {
+        const added: ProjectFile = await api.addProjectFile(id, f);
+        project.files.push(added);
+        project.doc_chars += added.chars;
+      } catch (e) {
+        toastError(e);
+      } finally {
+        uploading--;
+      }
+    }
+    if (fileInput) fileInput.value = '';
+  }
+
+  async function removeFile(f: ProjectFile) {
+    if (!project) return;
+    try {
+      await api.deleteProjectFile(f.id);
+      project.files = project.files.filter((x) => x.id !== f.id);
+      project.doc_chars -= f.chars;
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  const size = (n: number) =>
+    n < 1024 ? t('{n} o', { n }) : n < 1048576 ? t('{n} Ko', { n: Math.round(n / 1024) }) : t('{n} Mo', { n: (n / 1048576).toFixed(1) });
+
+  function tabKey(e: KeyboardEvent) {
+    const i = TABS.findIndex((x) => x.id === tab);
+    let j = -1;
+    if (e.key === 'ArrowRight') j = (i + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') j = (i - 1 + TABS.length) % TABS.length;
+    if (j < 0) return;
+    e.preventDefault();
+    setQuery({ tab: TABS[j].id });
+    document.getElementById(`ptab-${TABS[j].id}`)?.focus();
+  }
+</script>
+
+{#if error}
+  <div class="empty full">
+    <Icon name="warn" size={28} />
+    <h2>{error}</h2>
+    <a class="btn" href={href('/projects')}>{t('Retour à la liste')}</a>
+  </div>
+{:else if project}
+  <div class="detail">
+    <header class="dhead">
+      <div class="row titlerow">
+        <h1 class="grow">{project.name}</h1>
+        <div class="row tools">
+          {#if !project.archived}
+            <button class="btn sm" onclick={startHere} disabled={listening} title={listening ? t('Une réunion est déjà en cours') : t('Démarrer l’écoute dans ce projet')}>
+              <Icon name="play" size={12} stroke={2} />{t('Démarrer l’écoute')}
+            </button>
+          {/if}
+          <Menu icon="dots" items={menuItems} title={t('Actions du projet')} />
+        </div>
+      </div>
+      <div class="row meta wrap">
+        <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
+        {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
+        <span class="mi"><Icon name="note" size={13} />{t('Format : {name}', { name: templateName(project.template) })}</span>
+        {#if project.archived}<span class="badge">{t('Archivé')}</span>{/if}
+      </div>
+      <div class="tabs" role="tablist" aria-label={t('Sections du projet')} tabindex="-1" onkeydown={tabKey}>
+        {#each TABS as tb (tb.id)}
+          <button id="ptab-{tb.id}" role="tab" aria-selected={tab === tb.id} aria-controls="ppanel" tabindex={tab === tb.id ? 0 : -1} onclick={() => setQuery({ tab: tb.id })}>
+            {t(tb.label)}{#if counts[tb.id]}<span class="cnt">{counts[tb.id]}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    </header>
+
+    {#key tab}<div class="panel scroll" id="ppanel" role="tabpanel" aria-labelledby="ptab-{tab}">
+      {#if tab === 'meetings'}
+        {#if !project.archived && unassigned.length}
+          <div class="row attach">
+            <select class="input" bind:value={attachId} aria-label={t('Réunion à rattacher')}>
+              <option value="">{t('Rattacher une réunion sans projet…')}</option>
+              {#each unassigned as m (m.id)}<option value={m.id}>{m.title ?? t('Réunion sans titre')} — {shortDate(m.started_at)}</option>{/each}
+            </select>
+            <button class="btn sm" onclick={attach} disabled={!attachId}>{t('Rattacher')}</button>
+          </div>
+        {/if}
+        {#if planned.length}
+          <h2 class="label day">{t('À venir')}</h2>
+          {#each planned as m (m.id)}
+            <div class="mrow">
+              <a class="grow mlink" href={href(`/meetings/${m.id}`)}><span class="title ellipsis">{m.title ?? t('Réunion sans titre')}</span></a>
+              <span class="when">{relDay(m.started_at)} · {time(m.started_at)}</span>
+            </div>
+          {/each}
+        {/if}
+        {#each groups as g (g.day)}
+          <h2 class="label day">{g.day}</h2>
+          {#each g.items as m (m.id)}
+            <div class="mrow">
+              <a class="grow mlink" href={href(`/meetings/${m.id}`)}>
+                <span class="title ellipsis">{m.title ?? t('Réunion sans titre')}</span>
+                <span class="sub">
+                  {time(m.started_at)} · {duration(m.started_at, m.ended_at)}
+                  {#if m.open_actions}<span class="sep">·</span>{tn(m.open_actions, '{n} action', '{n} actions')}{/if}
+                  {#if m.confidential}<span class="sep">·</span>{t('Confidentielle')}{/if}
+                </span>
+              </a>
+              <button class="btn ghost sm icon" onclick={() => detach(m)} title={t('Retirer du projet')} aria-label={t('Retirer « {title} » du projet', { title: m.title ?? t('Sans titre') })}><Icon name="x" size={13} /></button>
+            </div>
+          {/each}
+        {/each}
+        {#if !meetings.length}
+          <div class="empty"><Icon name="meetings" size={24} stroke={1.5} /><p>{t('Aucune réunion dans ce projet.')}</p>
+            <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
+        {/if}
+      {:else if tab === 'reports'}
+        {#each reports as r (r.meeting_id)}
+          <article class="rcard">
+            <header class="row">
+              <a class="grow rtitle" href={href(`/meetings/${r.meeting_id}`)}>{r.title ?? t('Réunion sans titre')}</a>
+              <span class="when">{dayLabel(r.started_at)}{#if r.version > 1} · v{r.version}{/if}</span>
+            </header>
+            <Markdown source={r.markdown} compact />
+          </article>
+        {:else}
+          <div class="empty"><Icon name="note" size={24} stroke={1.5} /><p>{t('Aucun compte rendu pour l’instant.')}</p></div>
+        {/each}
+      {:else if tab === 'actions'}
+        <div class="row filters">
+          <select class="input" bind:value={actionStatus} aria-label={t('Statut')}>
+            <option value="open">{t('À faire')}</option>
+            <option value="done">{t('Faites')}</option>
+            <option value="all">{t('Toutes')}</option>
+          </select>
+        </div>
+        {#if shownActions.length}
+          <ul class="list">
+            {#each shownActions as a (a.id)}
+              <li class:done={a.status === 'done'}>
+                <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggleAction(a, e.currentTarget.checked)} aria-label={t('Fait : {text}', { text: a.text })} />
+                <div class="grow">
+                  <p class="txt">{a.text}</p>
+                  <p class="sub small"><a href={href(`/meetings/${a.meeting_id}`)}><Icon name="meetings" size={12} />{a.meeting_title ?? t('Réunion')}</a>{#if a.meeting_started_at}<span class="sep">·</span>{dayLabel(a.meeting_started_at)}{/if}</p>
+                </div>
+                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
+                <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <div class="empty"><Icon name="check" size={24} stroke={1.5} /><p>{actionStatus === 'open' ? t('Aucune action en attente.') : t('Aucune action.')}</p></div>
+        {/if}
+      {:else if tab === 'decisions'}
+        {#if decisions.length}
+          <ul class="list">
+            {#each decisions as d (d.id)}
+              <li>
+                <span class="bullet" aria-hidden="true"><Icon name="check" size={11} stroke={2.2} /></span>
+                <div class="grow">
+                  <p class="txt">{d.text}</p>
+                  <p class="sub small"><a href={href(`/meetings/${d.meeting_id}`)}><Icon name="meetings" size={12} />{meetings.find((m) => m.id === d.meeting_id)?.title ?? t('Réunion')}</a><span class="sep">·</span>{dayLabel(d.created_at)}</p>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <div class="empty"><Icon name="actions" size={24} stroke={1.5} /><p>{t('Aucune décision pour l’instant.')}</p></div>
+        {/if}
+      {:else}
+        <div class="ctx">
+          <label class="lbl" for="pctx-{id}">{t('Contexte de base')}</label>
+          <p class="faint small">{t('Repris pour chaque réunion du projet. Le contexte d’une réunion l’emporte en cas de contradiction.')}</p>
+          <textarea
+            id="pctx-{id}"
+            class="input"
+            rows="6"
+            bind:value={contextText}
+            onblur={() => save()}
+            placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
+          ></textarea>
+
+          <div class="row docs-h">
+            <span class="lbl">{t('Documents de référence')}</span>
+            <span class="faint small">{t('Lus par l’IA pour chaque compte rendu du projet.')}</span>
+          </div>
+          {#if project.files.length}
+            <ul class="files">
+              {#each project.files as f (f.id)}
+                <li>
+                  <Icon name="file" size={14} />
+                  <span class="grow ellipsis" title={f.name}>{f.name}</span>
+                  <span class="badge outline">{KIND_LABEL[f.kind] ? t(KIND_LABEL[f.kind]) : f.kind}</span>
+                  <span class="faint small tnum">{size(f.size)}</span>
+                  {#if f.truncated}<span class="badge warn" title={t('Document long : seul le début est lu par l’IA')}>{t('extrait')}</span>{/if}
+                  <button class="btn ghost sm icon" onclick={() => removeFile(f)} title={t('Retirer ce document')} aria-label={t('Retirer {name}', { name: f.name })}><Icon name="x" size={13} /></button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if overLimit}
+            <p class="warnline small" role="status"><Icon name="warn" size={13} />{t('Les documents dépassent ce que l’IA lit pour chaque compte rendu : les derniers seront laissés de côté. Retirez ceux qui ne servent plus.')}</p>
+          {/if}
+          <div class="row">
+            <button class="btn sm" onclick={() => fileInput?.click()} disabled={uploading > 0}>
+              {#if uploading}<span class="spin" aria-hidden="true"></span>{t('Lecture…')}{:else}<Icon name="paperclip" size={14} />{t('Ajouter des documents')}{/if}
+            </button>
+            <input bind:this={fileInput} type="file" multiple accept={ACCEPT} hidden onchange={(e) => addFiles(e.currentTarget.files)} />
+          </div>
+
+          <label class="lbl" for="ptpl-{id}">{t('Format du compte rendu')}</label>
+          <select id="ptpl-{id}" class="input tpl" value={project.template ?? ''} onchange={(e) => save({ template: e.currentTarget.value || null })}>
+            <option value="">{t('Par défaut ({name})', { name: templateName(null) })}</option>
+            <optgroup label={t('Formats prédéfinis')}>
+              {#each templates.filter((x) => x.builtin) as tpl (tpl.id)}<option value={tpl.id}>{tpl.name}</option>{/each}
+            </optgroup>
+            {#if templates.some((x) => !x.builtin)}
+              <optgroup label={t('Mes formats')}>
+                {#each templates.filter((x) => !x.builtin) as tpl (tpl.id)}<option value={tpl.id}>{tpl.name}</option>{/each}
+              </optgroup>
+            {/if}
+          </select>
+          <p class="faint small">{t('Utilisé pour les réunions du projet qui n’ont pas de format choisi.')}</p>
+        </div>
+      {/if}
+    </div>{/key}
+  </div>
+{/if}
+
+<style>
+  .detail { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .dhead { padding: 24px 32px 0; border-bottom: 1px solid var(--line); flex: none; }
+  .titlerow { align-items: flex-start; gap: 12px; }
+  .tools { gap: 4px; color: var(--text-2); }
+  .meta { gap: 6px 14px; margin-top: 8px; color: var(--text-2); font-size: 12.5px; }
+  .mi { display: inline-flex; align-items: center; gap: 6px; }
+  .mi :global(.icon) { color: var(--text-3); }
+  .tabs { display: flex; gap: 4px; margin-top: 18px; margin-left: -10px; }
+  .tabs button { position: relative; border: 0; background: none; height: 36px; padding: 0 10px 2px; font: inherit; font-weight: 500; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .tabs button:hover { color: var(--text); }
+  .tabs button[aria-selected='true'] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  .cnt { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-micro); color: var(--text-3); font-weight: 600; display: inline-grid; place-items: center; }
+  .tabs button[aria-selected='true'] .cnt { background: var(--accent-soft); color: var(--accent-text); }
+  .panel { flex: 1; min-height: 0; padding: 20px 32px 48px; animation: appear var(--t) var(--ease); }
+  .day { padding: 14px 0 6px; }
+  .attach { gap: 8px; margin-bottom: 8px; }
+  .attach .input { max-width: 420px; height: 30px; font-size: 12.5px; }
+  .mrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; }
+  .mrow:hover { background: var(--hover); }
+  .mlink { display: flex; flex-direction: column; min-width: 0; text-decoration: none; color: inherit; }
+  .title { font-weight: 600; font-size: 13.5px; }
+  .sub { color: var(--text-3); font-size: var(--fs-meta); margin-top: 2px; display: flex; align-items: center; flex-wrap: wrap; }
+  .sub a { color: var(--text-2); text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
+  .sep { margin: 0 6px; }
+  .when { font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; }
+  .rcard { padding: 16px 18px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+  .rcard header { gap: 10px; margin-bottom: 8px; align-items: baseline; }
+  .rtitle { font-weight: 600; color: var(--text); text-decoration: none; }
+  .rtitle:hover { color: var(--accent-text); }
+  .filters { margin-bottom: 12px; }
+  .filters .input { width: auto; height: 30px; font-size: 12.5px; }
+  .list { list-style: none; margin: 0; padding: 4px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .list li { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .txt { font-size: var(--fs-body); line-height: 1.45; }
+  li.done .txt { color: var(--text-3); text-decoration: line-through; }
+  .owner { display: inline-flex; align-items: center; gap: 7px; min-width: 100px; justify-content: flex-end; color: var(--text-2); font-size: 12.5px; }
+  .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
+  .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
+  .due.none { background: transparent; }
+  .due.late { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
+  .ctx { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
+  .lbl { font-weight: 600; font-size: var(--fs-ui); margin-top: 6px; }
+  .ctx > .lbl:first-child { margin-top: 0; }
+  textarea { resize: vertical; min-height: 96px; line-height: 1.5; font: inherit; }
+  .docs-h { gap: 8px; align-items: baseline; flex-wrap: wrap; margin-top: 10px; }
+  .docs-h .lbl { margin-top: 0; }
+  .files { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-lg, 10px); background: var(--surface); }
+  .files li { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-top: 1px solid var(--line); color: var(--text-2); }
+  .files li:first-child { border-top: 0; }
+  .files li .grow { color: var(--text); }
+  .warnline { display: flex; align-items: center; gap: 6px; color: var(--warn); }
+  .tpl { max-width: 360px; }
+  .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty.full { height: 100%; }
+</style>

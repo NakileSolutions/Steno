@@ -208,6 +208,7 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         agent_session_id: None,
         correlation: Some(s.correlation.mode.clone()),
         call_app: None,
+        project_id: None,
     };
     inner.db.insert_meeting(&m)?;
     if let Some(ev) = &event {

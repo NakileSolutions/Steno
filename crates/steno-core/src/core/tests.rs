@@ -101,6 +101,7 @@ async fn live_meeting_closed_only_without_another_process() {
             agent_session_id: None,
             correlation: None,
             call_app: None,
+            project_id: None,
         })
         .unwrap();
     let wait = || tokio::time::sleep(Duration::from_millis(300));

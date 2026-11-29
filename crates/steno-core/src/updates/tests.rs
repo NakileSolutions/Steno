@@ -310,6 +310,7 @@ async fn refused_install_does_not_stay_stuck() {
         agent_session_id: None,
         correlation: None,
         call_app: None,
+        project_id: None,
     };
     inner.db.insert_meeting(&m).unwrap();
     let e = install(inner.clone(), false).await.unwrap_err().to_string();

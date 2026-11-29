@@ -16,6 +16,7 @@ fn meeting(id: &str, title: &str) -> Meeting {
         agent_session_id: None,
         correlation: Some("on_demand".into()),
         call_app: None,
+        project_id: None,
     }
 }
 
@@ -302,4 +303,70 @@ fn read_only_open() {
     assert!(ro.with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('b', '2')", [])).is_err());
     assert!(Db::open_read_only(&dir.path().join("absente.db")).is_err(), "no database created");
     assert!(!dir.path().join("absente.db").exists());
+}
+
+/// Projects: filters on meetings, actions and decisions; deleting a project detaches its
+/// meetings; deleting everything removes the projects too.
+#[test]
+fn projects_filter_and_detach_meetings() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    let orion = db.insert_project("Orion").unwrap();
+    for (id, project) in [("a", Some(nova)), ("b", Some(nova)), ("c", Some(orion)), ("d", None)] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        m.status = "done".into();
+        m.project_id = project;
+        db.insert_meeting(&m).unwrap();
+        db.replace_decisions_actions(id, &[format!("décision {id}")], &[(None, format!("action {id}"), None)]).unwrap();
+    }
+    let ids = |f: MeetingFilter| db.list_meetings(&f).unwrap().into_iter().map(|m| m.meeting.id).collect::<Vec<_>>();
+    let mut of_nova = ids(MeetingFilter { project_id: Some(nova), ..Default::default() });
+    of_nova.sort();
+    assert_eq!(of_nova, ["a", "b"]);
+    assert_eq!(ids(MeetingFilter { no_project: Some(true), ..Default::default() }), ["d"]);
+    assert_eq!(db.get_meeting("c").unwrap().unwrap().project_id, Some(orion));
+
+    let actions = db.list_actions(&ActionFilter { project_id: Some(orion), ..Default::default() }).unwrap();
+    assert_eq!(actions.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["action c"]);
+    let decisions = db.list_decisions(None, Some(nova)).unwrap();
+    assert_eq!(decisions.len(), 2);
+    assert_eq!(db.list_decisions(None, None).unwrap().len(), 4);
+
+    let summary = db.list_projects(false).unwrap();
+    let n = summary.iter().find(|p| p.project.id == nova).unwrap();
+    assert_eq!((n.meeting_count, n.open_actions), (2, 2));
+
+    db.set_project_archived(orion, true).unwrap();
+    assert_eq!(db.list_projects(false).unwrap().len(), 1);
+    assert_eq!(db.list_projects(true).unwrap().len(), 2);
+
+    db.add_project_file(nova, "cadrage.md", "texte", 12, "Objectif : TVA belge", false).unwrap();
+    db.delete_project(nova).unwrap();
+    assert_eq!(db.get_meeting("a").unwrap().unwrap().project_id, None, "meeting detached, not deleted");
+    assert!(db.project_texts(nova).unwrap().is_empty(), "documents go with the project");
+
+    db.delete_all().unwrap();
+    assert!(db.list_projects(true).unwrap().is_empty());
+}
+
+/// A database created before projects keeps its meetings, now without a project.
+#[test]
+fn projects_migration_keeps_existing_meetings() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let before = &MIGRATIONS[..MIGRATIONS.len() - 1];
+    Migrations::new(before.iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES ('old', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0)",
+        [],
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    let m = db.get_meeting("old").unwrap().unwrap();
+    assert_eq!((m.title.as_deref(), m.project_id), (Some("Daily"), None));
+    let p = db.insert_project("Nova").unwrap();
+    db.set_meeting_project("old", Some(p)).unwrap();
+    assert_eq!(db.get_meeting("old").unwrap().unwrap().project_id, Some(p));
 }

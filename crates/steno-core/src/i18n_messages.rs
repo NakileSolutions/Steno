@@ -49,6 +49,10 @@ static TABLE: &[(&str, &str)] = &[
     ("écriture de {}", "writing {}"),
     ("aucune réunion en cours pour cette note", "no meeting in progress for this note"),
     ("identifiant de réunion invalide", "invalid meeting identifier"),
+    ("projet introuvable", "project not found"),
+    ("le nom du projet est vide", "the project name is empty"),
+    ("ce projet est archivé", "this project is archived"),
+    ("une réunion du projet est en cours", "a meeting of the project is in progress"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
     // ------------------------------------------------------------ updates/

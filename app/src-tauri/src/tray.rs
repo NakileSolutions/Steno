@@ -465,6 +465,7 @@ mod tests {
             agent_session_id: None,
             correlation: None,
             call_app: None,
+            project_id: None,
         });
         let (s, t) = labels(&st, "");
         assert_eq!(s, "● Écoute en cours — Daily");

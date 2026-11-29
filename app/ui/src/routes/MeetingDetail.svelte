@@ -14,6 +14,7 @@
   import NotesTab from './meeting/NotesTab.svelte';
   import PlannedPanel from './meeting/PlannedPanel.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
+  import { loadProjects, pickable, projects } from '../lib/projects.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -91,6 +92,18 @@
     }
   }
 
+  async function changeProject(v: string) {
+    if (!m) return;
+    try {
+      await api.setMeetingProject(id, v ? Number(v) : null);
+      await load();
+      await loadProjects();
+      if (v && detail?.report && m.status !== 'live') toast(t('Projet changé. Régénérez le compte rendu pour utiliser son contexte et son format.'));
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function remove() {
     if (!m) return;
     if (!(await confirmDialog({
@@ -158,6 +171,14 @@
         <span class="mi"><Icon name="calendar" size={13} />{fullDate(m.started_at)}</span>
         <span class="mi tnum"><Icon name="clock" size={13} />{time(m.started_at)}{#if m.ended_at}{' – '}{time(m.ended_at)}{/if}{#if m.status !== 'planned'}<span class="sep">·</span>{duration(m.started_at, m.ended_at)}{/if}</span>
         {#if callApp}<span class="mi app" title={t('Appel {app}', { app: callApp })}><Icon name="phone" size={13} />{callApp}</span>{/if}
+        <span class="mi proj">
+          <Icon name="project" size={13} />
+          <select class="projsel" value={m.project_id ? String(m.project_id) : ''} onchange={(e) => changeProject(e.currentTarget.value)} aria-label={t('Projet de la réunion')}>
+            <option value="">{t('Sans projet')}</option>
+            {#each pickable(projects.list, m.project_id) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+          </select>
+          {#if m.project_id}<a class="projlink" href={href(`/projects/${m.project_id}`)} title={t('Ouvrir le projet')} aria-label={t('Ouvrir le projet')}><Icon name="arrowright" size={12} /></a>{/if}
+        </span>
         {#if detail.speakers.length}
           <span class="mi"><Icon name="users" size={13} />{tn(detail.speakers.length, '{n} intervenant', '{n} intervenants')}</span>
         {/if}
@@ -214,6 +235,10 @@
   .meta { gap: 6px 14px; margin-top: 8px; color: var(--text-2); font-size: 12.5px; }
   .mi { display: inline-flex; align-items: center; gap: 6px; }
   .mi :global(.icon) { color: var(--text-3); }
+  .projsel { border: 0; background: transparent; color: inherit; font: inherit; padding: 0 2px; margin: 0 -2px; border-radius: 5px; cursor: pointer; max-width: 220px; }
+  .projsel:hover { background: var(--hover); }
+  .projlink { display: inline-flex; color: var(--text-3); }
+  .projlink:hover { color: var(--accent-text); }
   .sep { color: var(--text-3); margin: 0 6px; }
   .tabs { position: relative; display: flex; gap: 4px; margin-top: 18px; margin-left: -10px; }
   .tabs button {

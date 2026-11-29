@@ -92,6 +92,16 @@ pub const COMMANDS: &[&str] = &[
     "set_participants",
     "prepare_questions",
     "prepare_apply",
+    "list_projects",
+    "get_project",
+    "create_project",
+    "update_project",
+    "set_project_archived",
+    "delete_project",
+    "add_project_file",
+    "delete_project_file",
+    "list_project_reports",
+    "set_meeting_project",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -193,7 +203,9 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
     let db = core.db();
     match cmd {
         "live_state" => ok(core.live_state()),
-        "start_meeting" => ok(core.start_meeting_with(a.opt("title")?, a.opt("inPerson")?.unwrap_or(false)).await.map_err(e)?),
+        "start_meeting" => {
+            ok(core.start_meeting_in(a.opt("title")?, a.opt("inPerson")?.unwrap_or(false), a.opt("projectId")?).await.map_err(e)?)
+        }
         "stop_meeting" => ok(core.stop_meeting().await.map_err(e)?),
         "set_aside" => {
             core.set_aside(a.get("on")?);
@@ -275,7 +287,25 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             }
             ok(db.set_action_status(a.get("id")?, &st).map_err(e)?)
         }
-        "list_decisions" => ok(db.list_decisions(a.opt::<String>("since")?.as_deref()).map_err(e)?),
+        "list_decisions" => ok(db.list_decisions(a.opt::<String>("since")?.as_deref(), a.opt("projectId")?).map_err(e)?),
+        "list_projects" => ok(core.list_projects(a.opt("includeArchived")?.unwrap_or(false)).map_err(e)?),
+        "get_project" => ok(core.project_detail(a.get("id")?).map_err(e)?),
+        "create_project" => ok(core.create_project(&a.s("name")?).map_err(e)?),
+        "update_project" => {
+            let template: Option<String> = a.opt("template")?;
+            ok(core
+                .update_project(a.get("id")?, &a.s("name")?, &a.opt::<String>("context")?.unwrap_or_default(), template.as_deref())
+                .map_err(e)?)
+        }
+        "set_project_archived" => ok(core.set_project_archived(a.get("id")?, a.get("on")?).map_err(e)?),
+        "delete_project" => ok(core.delete_project(a.get("id")?, a.opt("deleteMeetings")?.unwrap_or(false)).map_err(e)?),
+        "add_project_file" => {
+            let (c, id, name, data) = (core.clone(), a.get::<i64>("id")?, a.s("name")?, a.s("data")?);
+            ok(blocking(move || c.add_project_file(id, &name, &data)).await?.map_err(e)?)
+        }
+        "delete_project_file" => ok(core.delete_project_file(a.get("fileId")?).map_err(e)?),
+        "list_project_reports" => ok(core.project_reports(a.get("id")?).map_err(e)?),
+        "set_meeting_project" => ok(core.set_meeting_project(&a.s("meetingId")?, a.opt("projectId")?).map_err(e)?),
         "get_settings" => ok(core.settings()),
         "save_settings" => ok(core.save_settings(a.get::<Settings>("settings")?).map_err(e)?),
         "export_settings" => ok(core.export_settings().map_err(e)?),

@@ -99,8 +99,9 @@ Migrations after `001_init.sql` (the schema above):
 | `003_context.sql` | `meeting_context(meeting_id PK, text, template, updated_at)`: free-text context and report template of a meeting; `context_files(id, meeting_id, name, kind, size, text, truncated, added_at)`: attached documents (extracted text), index `context_files(meeting_id, id)`. |
 | `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written). |
 | `005_planning.sql` | `meeting_context.event_id TEXT`: link to the calendar event; `meeting_participants(id, meeting_id, name, email, source DEFAULT 'manual')`: invited participants, index `meeting_participants(meeting_id, id)`. Planned meetings use `meetings.status = 'planned'`, with `started_at` set to the scheduled time. |
+| `006_projects.sql` | `projects(id, name, context DEFAULT '', template, archived DEFAULT 0, created_at, updated_at)`: meetings grouped by hand, with a base context (free text) and a report format; `project_files(id, project_id, name, kind, size, text, truncated, added_at)`: documents of the base context (`ON DELETE CASCADE` on `projects`), index `project_files(project_id, id)`; `meetings.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a meeting belongs to at most one project, deleting a project detaches its meetings; index `meetings(project_id, started_at)`. |
 
-The three new tables are children of `meetings` with `ON DELETE CASCADE`.
+The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
 ---
 
@@ -450,7 +451,8 @@ type Meeting = { id: string; title: string | null; title_source: string | null;
   started_at: string; ended_at: string | null;
   status: "planned" | "live" | "ended" | "processing" | "done" | "error"; /* planned: scheduled, started_at = scheduled time */
   confidential: boolean; agent_provider: string | null; correlation: "off" | "on_demand" | "auto";
-  call_app: string | null /* identifiant de l'app de l'appel (teams, slack…), null si démarrage sans appel */ };
+  call_app: string | null /* identifiant de l'app de l'appel (teams, slack…), null si démarrage sans appel */;
+  project_id: number | null /* project of the meeting (at most one) */ };
 type MeetingSummary = Meeting & { correlated: boolean; open_actions: number;
   segment_count: number; snippet: string | null };
 type Segment = { id: number; meeting_id: string; seq: number; ts: string; t0: number | null; t1: number | null;
@@ -501,6 +503,17 @@ type WakeCheck = { warnings: string[]; errors: string[]; syllables: number;
 type VariantCheck = { accepted: string[]; rejected: { variant: string; reason: string }[] };
 type WakeDetect = { detected: boolean; intent: string | null; query: string | null };
 type DoctorItem = { name: string; status: "ok" | "warn" | "error"; message: string; fix: string | null };
+type Project = { id: number; name: string; context: string /* base context, free text */;
+  template: string | null /* report format, null = the settings' default */; archived: boolean;
+  created_at: string; updated_at: string | null };
+type ProjectSummary = Project & { meeting_count: number /* planned ones excluded */; open_actions: number;
+  last_meeting_at: string | null; next_meeting_at: string | null /* next planned meeting */ };
+type ProjectFile = { id: number; project_id: number; name: string; kind: string; size: number; chars: number;
+  truncated: boolean; added_at: string };
+type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
+  doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */ };
+type ProjectReport = { meeting_id: string; title: string | null; started_at: string; version: number;
+  generated_at: string; markdown: string };
 type Settings = /* section 4 */;
 ```
 
@@ -509,7 +522,7 @@ type Settings = /* section 4 */;
 | Commande | Arguments | Retour |
 |---|---|---|
 | `live_state` | — | `LiveState` |
-| `start_meeting` | `title?: string, inPerson?: boolean` (sans titre : titre de l'appel en cours s'il y en a un ; le son capté est celui de cette app. `inPerson` : réunion en présentiel, micro du Mac seul, `call_app = "room"`, phrases « Salle » puis intervenants identifiés en fin de réunion sur `me.wav`) | `Meeting` |
+| `start_meeting` | `title?: string, inPerson?: boolean, projectId?: number` (`projectId`: the meeting goes in that project; refused for an archived project; sans titre : titre de l'appel en cours s'il y en a un ; le son capté est celui de cette app. `inPerson` : réunion en présentiel, micro du Mac seul, `call_app = "room"`, phrases « Salle » puis intervenants identifiés en fin de réunion sur `me.wav`) | `Meeting` |
 | `stop_meeting` | — | `null` |
 | `set_aside` | `on: boolean` | `null` |
 | `set_live_confidential` | `on: boolean` | `null` |
@@ -517,7 +530,7 @@ type Settings = /* section 4 */;
 | `ask_history` | `query: string` | `Request` |
 | `cancel_request` | `id: string` | `null` |
 | `recent_requests` | `limit: number` | `Request[]` |
-| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, limit?, offset? }` | `MeetingSummary[]` |
+| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`noProject`: meetings without a project; ignored with `projectId`) | `MeetingSummary[]` |
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
@@ -529,7 +542,7 @@ type Settings = /* section 4 */;
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore) |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`)) |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
 | `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
@@ -555,9 +568,9 @@ type Settings = /* section 4 */;
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
 | `search` | `query` | `SearchHit[]` |
-| `list_actions` | `filter: { status?, owner?, from?, to? }` | `Action[]` |
+| `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
-| `list_decisions` | `since?: string` | `Decision[]` |
+| `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |
 | `get_settings` | — | `Settings` |
 | `save_settings` | `settings: Settings` | `Settings` |
 | `export_settings` | — | `string` (TOML) |
@@ -589,6 +602,16 @@ type Settings = /* section 4 */;
 | `pause_meeting` | — | `null` (écoute en pause : la réunion continue, rien n'est transcrit ; `LiveState.state = "paused"`) |
 | `resume_meeting` | — | `null` (reprise de l'écoute) |
 | `set_mic_muted` | `on: boolean` | `null` (micro coupé dans Sténo : rien de ce que vous dites n'est transcrit ; rétabli à la fin de la réunion ; `LiveState.mic_muted`) |
+| `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first) |
+| `get_project` | `id: number` | `ProjectDetail` |
+| `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
+| `update_project` | `id: number, name, context?: string, template?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept) and report format of the project's meetings (`null` = the settings' default). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
+| `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
+| `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live) |
+| `add_project_file` | `id: number, name, data` (base64, 20 MB max) | `ProjectFile`: document of the base context, text extracted as for `add_context_file`. With each report of the project's meetings, the meeting's own documents come first within the 150,000 characters of documents; the project's get what is left, up to `doc_limit` (100,000) |
+| `delete_project_file` | `fileId` | `null` |
+| `list_project_reports` | `id: number` | `ProjectReport[]`: current report of each of the project's meetings (confidential ones excluded), newest meeting first |
+| `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |
 
 ### Événements (`listen`)

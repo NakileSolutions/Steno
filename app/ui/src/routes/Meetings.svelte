@@ -14,6 +14,7 @@
   import MeetingDetail from './MeetingDetail.svelte';
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
+  import { pickable, projectName, projects } from '../lib/projects.svelte';
 
   let query = $state('');
   let period = $state<'all' | '7' | '30' | 'custom'>('all');
@@ -21,12 +22,14 @@
   let to = $state('');
   let correlated = $state<'all' | 'yes' | 'no'>('all');
   let openActions = $state(false);
+  /** `all`, `none` (sans projet) ou l'identifiant d'un projet. */
+  let project = $state('all');
   let list = $state<MeetingSummary[]>([]);
   let loading = $state(true);
   let showFilters = $state(false);
 
   const selected = $derived(router.route.parts[1]);
-  const activeFilters = $derived((period !== 'all' ? 1 : 0) + (correlated !== 'all' ? 1 : 0) + (openActions ? 1 : 0));
+  const activeFilters = $derived((period !== 'all' ? 1 : 0) + (correlated !== 'all' ? 1 : 0) + (openActions ? 1 : 0) + (project !== 'all' ? 1 : 0));
 
   function filter(): MeetingFilter {
     const f: MeetingFilter = { limit: 200 };
@@ -41,6 +44,8 @@
     }
     if (correlated !== 'all') f.correlated = correlated === 'yes';
     if (openActions) f.openActions = true;
+    if (project === 'none') f.noProject = true;
+    else if (project !== 'all') f.projectId = Number(project);
     return f;
   }
 
@@ -61,7 +66,7 @@
   $effect(() => {
     // Reload on every filter change. The text query is not part of it: it goes through the
     // debounce (`loadSoon`), otherwise every keystroke would run one more search.
-    void [period, from, to, correlated, openActions];
+    void [period, from, to, correlated, openActions, project];
     untrack(load);
   });
 
@@ -167,6 +172,16 @@
               <option value="no">{t('Non corrélées')}</option>
             </select>
           </div>
+          {#if projects.list.length}
+            <div class="frow">
+              <span class="faint small">{t('Projet')}</span>
+              <select class="input" bind:value={project} aria-label={t('Projet')}>
+                <option value="all">{t('Tous')}</option>
+                <option value="none">{t('Sans projet')}</option>
+                {#each pickable(projects.list, project === 'all' || project === 'none' ? null : Number(project)) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+              </select>
+            </div>
+          {/if}
           <label class="check small"><input type="checkbox" bind:checked={openActions} /> {t('Avec des actions ouvertes')}</label>
         </div>
       {/if}
@@ -234,6 +249,7 @@
             </div>
             <div class="row meta">
               <span class="tnum">{duration(m.started_at, m.ended_at)}</span>
+              {#if projectName(projects.list, m.project_id)}<span class="pill proj" title={t('Projet')}><Icon name="project" size={11} /> {projectName(projects.list, m.project_id)}</span>{/if}
               {#if m.call_app}{@const app = meetingCallChip(m.call_app, prefs.callApps)}<span class="pill app" title={t('Appel {app}', { app: app ?? '' })}><Icon name="phone" size={11} /> {app}</span>{/if}
               {#if m.confidential}<span class="pill" title={t('Confidentielle')}><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
               {#if m.correlated}<span class="pill" title={t('Compte rendu corrélé')}><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}

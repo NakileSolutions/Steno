@@ -24,7 +24,7 @@ pub(super) fn b(v: i64) -> bool {
 }
 
 pub(super) const MEETING_COLS: &str = "id, title, title_source, started_at, ended_at, status, confidential, \
-     agent_provider, agent_session_id, correlation, call_app";
+     agent_provider, agent_session_id, correlation, call_app, project_id";
 
 pub(super) fn meeting_row(r: &Row<'_>) -> rusqlite::Result<Meeting> {
     Ok(Meeting {
@@ -39,6 +39,7 @@ pub(super) fn meeting_row(r: &Row<'_>) -> rusqlite::Result<Meeting> {
         agent_session_id: r.get(8)?,
         correlation: r.get(9)?,
         call_app: r.get(10)?,
+        project_id: r.get(11)?,
     })
 }
 
