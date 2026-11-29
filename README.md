@@ -50,6 +50,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   meetings, summaries, pending actions and decisions in one place. Each project has a base
   context (text and reference documents) and a summary format used for each of its meetings;
   pick the project when you start listening or later, and filter meetings and actions by project.
+  Recurring meetings already in your history are suggested as projects, to review before anything
+  is attached.
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.

@@ -1,7 +1,10 @@
 <script lang="ts">
   // Onglet Projets : liste à gauche, page du projet à droite (`#/projects/<id>?tab=…`).
+  import { onMount } from 'svelte';
   import { router, href, navigate } from '../lib/router.svelte';
-  import { api } from '../lib/api';
+  import { api, onEvent } from '../lib/api';
+  import type { ProjectSuggestion } from '../lib/types';
+  import SuggestionDialog from '../lib/components/SuggestionDialog.svelte';
   import { projects, loadProjects } from '../lib/projects.svelte';
   import { relDay } from '../lib/format';
   import { promptDialog, toastError } from '../lib/ui.svelte';
@@ -13,6 +16,29 @@
   const selected = $derived(router.route.parts[1] ? Number(router.route.parts[1]) : null);
   const list = $derived(projects.list.filter((p) => showArchived || !p.archived || p.id === selected));
   const archivedCount = $derived(projects.list.filter((p) => p.archived).length);
+
+  // Projets suggérés à partir de l'historique (titres récurrents, réunions sans projet).
+  let suggestions = $state<ProjectSuggestion[]>([]);
+  let reviewing = $state<ProjectSuggestion | null>(null);
+  async function loadSuggestions() {
+    try {
+      suggestions = await api.suggestProjects();
+    } catch {
+      suggestions = [];
+    }
+  }
+  onMount(() => {
+    loadSuggestions();
+    return onEvent('steno://meetings', loadSuggestions);
+  });
+  async function dismiss(s: ProjectSuggestion) {
+    try {
+      await api.dismissProjectSuggestion(s.key);
+      suggestions = suggestions.filter((x) => x.key !== s.key);
+    } catch (e) {
+      toastError(e);
+    }
+  }
 
   async function create() {
     const name = await promptDialog({
@@ -59,6 +85,21 @@
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="plist scroll" onkeydown={listKeydown}>
+      {#if suggestions.length}
+        <section class="sugg" aria-label={t('Projets suggérés')}>
+          <h2 class="label">{t('Suggérés d’après vos réunions')}</h2>
+          {#each suggestions.slice(0, 5) as s (s.key)}
+            <div class="scard">
+              <div class="grow">
+                <p class="sname ellipsis">{s.name}</p>
+                <p class="small faint">{tn(s.meetings.length, '{n} réunion', '{n} réunions')} · {relDay(s.meetings[0].started_at)}{#if s.project_id} · {t('projet existant')}{/if}</p>
+              </div>
+              <button class="btn sm" onclick={() => (reviewing = s)}>{s.project_id ? t('Ajouter') : t('Créer')}</button>
+              <button class="btn ghost sm icon" onclick={() => dismiss(s)} title={t('Ne plus proposer')} aria-label={t('Ne plus proposer « {name} »', { name: s.name })}><Icon name="x" size={13} /></button>
+            </div>
+          {/each}
+        </section>
+      {/if}
       {#if !projects.loaded}
         <div class="skel" aria-hidden="true">
           {#each [0, 1, 2] as k (k)}
@@ -90,6 +131,8 @@
     </div>
   </section>
 
+  <SuggestionDialog bind:suggestion={reviewing} ondone={loadSuggestions} />
+
   <section class="detailpane" aria-label={t('Détail du projet')}>
     {#if selected}
       {#key selected}
@@ -111,6 +154,10 @@
   .lhead { padding: 20px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
   .lhead h1 { font-size: var(--fs-h2); }
   .plist { flex: 1; min-height: 0; padding: 8px 10px 16px; border-top: 1px solid var(--line); }
+  .sugg { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .sugg .label { padding: 6px 4px 4px; }
+  .scard { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--surface); border: 1px dashed var(--line-strong); }
+  .sname { font-weight: 600; font-size: 13px; }
   .pitem {
     display: block;
     padding: 10px 12px;

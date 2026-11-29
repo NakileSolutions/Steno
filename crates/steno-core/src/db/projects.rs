@@ -89,6 +89,21 @@ impl Db {
         })
     }
 
+    /// Finished meetings without a project whose title was given (by the user, the calendar or
+    /// the call window, not inferred): (id, title, started_at), newest first.
+    pub(crate) fn titled_meetings_without_project(&self) -> Result<Vec<(String, String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, title, started_at FROM meetings WHERE project_id IS NULL AND title IS NOT NULL \
+                 AND status NOT IN ('planned', 'live') \
+                 AND COALESCE(title_source, '') IN ('user', 'calendar', 'call_window') \
+                 ORDER BY started_at DESC LIMIT 2000",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect()
+        })
+    }
+
     /// Current report of each of a project's meetings, newest meeting first.
     pub fn project_reports(&self, id: i64) -> Result<Vec<ProjectReport>> {
         self.with(|c| {

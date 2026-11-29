@@ -50,6 +50,11 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect((await invoke('list_projects', { includeArchived: true })).some((x: { id: number }) => x.id === projectId)).toBe(true);
     const refused = await page.request.post('/api/invoke/start_meeting', { data: { projectId } });
     expect(refused.ok()).toBe(false);
+
+    // Suggestions : rien ici (une seule réunion, rattachée) ; rattachement en lot et refus.
+    expect(await invoke('suggest_projects')).toEqual([]);
+    await invoke('dismiss_project_suggestion', { key: 'Comité Atlas 12/03' });
+    expect(await invoke('set_meetings_project', { meetingIds: [planned.id], projectId: null })).toBe(1);
   } finally {
     if (projectId) await invoke('delete_project', { id: projectId });
     await invoke('delete_meeting', { id: planned.id });

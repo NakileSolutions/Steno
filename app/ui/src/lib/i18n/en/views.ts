@@ -462,5 +462,10 @@ const en: Record<string, string> = {
   '« {name} » et ses {n} réunions (transcriptions, comptes rendus, notes) seront supprimés définitivement.': '“{name}” and its {n} meetings (transcripts, summaries, notes) will be permanently deleted.',
   'Sa réunion reste dans Sténo, sans projet. Le contexte et les documents du projet sont supprimés.': 'Its meeting stays in Sténo, without a project. The project’s context and documents are deleted.',
   'Ses {n} réunions restent dans Sténo, sans projet. Le contexte et les documents du projet sont supprimés.': 'Its {n} meetings stay in Sténo, without a project. The project’s context and documents are deleted.',
+
+  'Projets suggérés': 'Suggested projects',
+  'Suggérés d’après vos réunions': 'Suggested from your meetings',
+  'projet existant': 'existing project',
+  'Ne plus proposer « {name} »': 'Stop suggesting “{name}”',
 };
 export default en;

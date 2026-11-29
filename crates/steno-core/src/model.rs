@@ -377,3 +377,24 @@ pub struct ProjectReport {
     pub generated_at: String,
     pub markdown: String,
 }
+
+/// Meetings without a project that look like one series (same title once dates and numbers are
+/// left out): offered as a project, to create or to join, after the user reviews them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectSuggestion {
+    /// Normalized title shared by the meetings (also the key to dismiss the suggestion).
+    pub key: String,
+    /// Proposed project name, from the most recent meeting's title.
+    pub name: String,
+    /// Existing project with the same name: the meetings would join it.
+    pub project_id: Option<i64>,
+    /// Newest first.
+    pub meetings: Vec<SuggestedMeeting>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SuggestedMeeting {
+    pub id: String,
+    pub title: Option<String>,
+    pub started_at: String,
+}

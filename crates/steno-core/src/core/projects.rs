@@ -4,11 +4,17 @@
 use super::Core;
 use super::meetings::decode_document;
 use crate::events::CoreEvent;
-use crate::model::{Meeting, Project, ProjectDetail, ProjectFile, ProjectReport, ProjectSummary};
+use crate::model::{Meeting, Project, ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, SuggestedMeeting};
 use anyhow::{Context, Result, bail};
 
 /// Longest project name kept (characters).
 const MAX_NAME_CHARS: usize = 120;
+/// Meetings with the same title from which a project is suggested.
+const MIN_SERIES: usize = 2;
+/// Suggestions returned at most.
+const MAX_SUGGESTIONS: usize = 20;
+/// Runtime key: normalized titles whose suggestion the user dismissed (JSON array).
+const DISMISSED_KEY: &str = "project_suggestions_dismissed";
 
 fn clean_name(name: &str) -> Result<String> {
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_NAME_CHARS).collect();
@@ -129,6 +135,74 @@ impl Core {
         self.sync_live_project(&[meeting_id.to_string()], project_id);
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
+    }
+
+    /// Projects to create (or join) from the history: finished meetings without a project
+    /// whose titles match once dates and numbers are left out. Nothing is attached here.
+    pub fn suggest_projects(&self) -> Result<Vec<ProjectSuggestion>> {
+        let dismissed = self.dismissed_suggestions()?;
+        let projects = self.inner.db.list_projects(false)?;
+        let mut groups: Vec<(String, Vec<SuggestedMeeting>)> = vec![];
+        for (id, title, started_at) in self.inner.db.titled_meetings_without_project()? {
+            let key = crate::text::title_key(&title);
+            if key.is_empty() || dismissed.contains(&key) {
+                continue;
+            }
+            let m = SuggestedMeeting { id, title: Some(title), started_at };
+            match groups.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, list)) => list.push(m),
+                None => groups.push((key, vec![m])),
+            }
+        }
+        let mut out: Vec<ProjectSuggestion> = groups
+            .into_iter()
+            .filter(|(_, list)| list.len() >= MIN_SERIES)
+            .map(|(key, meetings)| {
+                // The most frequent spelling of the title, the most recent one on a tie.
+                let names: Vec<String> = meetings.iter().filter_map(|m| m.title.as_deref()).map(crate::text::series_name).collect();
+                let name = names
+                    .iter()
+                    .filter(|n| !n.is_empty())
+                    .max_by_key(|n| (names.iter().filter(|x| x == n).count(), std::cmp::Reverse(names.iter().position(|x| x == *n))))
+                    .cloned()
+                    .unwrap_or_else(|| key.clone());
+                let project_id = projects.iter().find(|p| crate::text::title_key(&p.project.name) == key).map(|p| p.project.id);
+                ProjectSuggestion { key, name, project_id, meetings }
+            })
+            .collect();
+        // Largest series first, then the most recently held.
+        out.sort_by(|a, b| b.meetings.len().cmp(&a.meetings.len()).then_with(|| b.meetings[0].started_at.cmp(&a.meetings[0].started_at)));
+        out.truncate(MAX_SUGGESTIONS);
+        Ok(out)
+    }
+
+    /// The suggestion for these titles is not offered again.
+    pub fn dismiss_project_suggestion(&self, key: &str) -> Result<()> {
+        let key = crate::text::title_key(key);
+        let mut list = self.dismissed_suggestions()?;
+        if !key.is_empty() && !list.contains(&key) {
+            list.push(key);
+            self.inner.db.set_runtime(DISMISSED_KEY, &serde_json::to_string(&list)?)?;
+        }
+        Ok(())
+    }
+
+    fn dismissed_suggestions(&self) -> Result<Vec<String>> {
+        Ok(self.inner.db.get_runtime(DISMISSED_KEY)?.and_then(|(v, _)| serde_json::from_str(&v).ok()).unwrap_or_default())
+    }
+
+    /// Attaches several meetings to a project (or detaches them with `None`), after the user
+    /// reviewed them. Returns how many changed.
+    pub fn set_meetings_project(&self, meeting_ids: &[String], project_id: Option<i64>) -> Result<usize> {
+        let mut changed = 0;
+        for id in meeting_ids {
+            let before = self.inner.db.get_meeting(id)?.context("réunion introuvable")?.project_id;
+            if before != project_id {
+                self.set_meeting_project(id, project_id)?;
+                changed += 1;
+            }
+        }
+        Ok(changed)
     }
 
     /// Starts listening, in a project if given (`None`: the planned meeting's project, if any).
@@ -281,6 +355,57 @@ mod tests {
 
         core.delete_project_file(f.id).unwrap();
         assert!(core.project_detail(p).unwrap().files.is_empty());
+    }
+
+    /// Recurring titles without a project become suggestions; inferred titles, single meetings,
+    /// planned ones and dismissed series are left out; a project with the same name is joined.
+    #[test]
+    fn suggestions_from_the_history() {
+        let core = core();
+        let dated = |id: &str, title: &str, day: u8, source: &str, status: &str| {
+            core.db()
+                .insert_meeting(&Meeting {
+                    id: id.into(),
+                    title: Some(title.into()),
+                    title_source: Some(source.into()),
+                    started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+                    ended_at: None,
+                    status: status.into(),
+                    confidential: false,
+                    agent_provider: None,
+                    agent_session_id: None,
+                    correlation: None,
+                    call_app: None,
+                    project_id: None,
+                })
+                .unwrap();
+        };
+        dated("d1", "Daily équipe 03/11 | Microsoft Teams", 3, "call_window", "done");
+        dated("d2", "Daily équipe 10/11", 10, "calendar", "done");
+        dated("d3", "DAILY ÉQUIPE 17/11", 17, "user", "done");
+        dated("guess", "Daily équipe", 18, "inferred", "done");
+        dated("next", "Daily équipe 24/11", 24, "calendar", "planned");
+        dated("c1", "Comité Orion", 4, "user", "done");
+        dated("c2", "Comité Orion", 11, "user", "done");
+        dated("one", "Point client Brindille", 12, "user", "done");
+
+        let s = core.suggest_projects().unwrap();
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert_eq!((s[0].name.as_str(), s[0].project_id), ("Daily équipe", None), "most frequent spelling");
+        assert_eq!(s[0].meetings.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["d3", "d2", "d1"]);
+        assert_eq!(s[1].name, "Comité Orion");
+
+        // A project with the same name: the series joins it.
+        let orion = core.create_project("comité orion").unwrap().project.id;
+        let s = core.suggest_projects().unwrap();
+        assert_eq!(s.iter().find(|x| x.key == "comite orion").unwrap().project_id, Some(orion));
+        assert_eq!(core.set_meetings_project(&["c1".into(), "c2".into()], Some(orion)).unwrap(), 2);
+        assert_eq!(core.set_meetings_project(&["c1".into()], Some(orion)).unwrap(), 0, "already there");
+        assert!(core.suggest_projects().unwrap().iter().all(|x| x.key != "comite orion"));
+
+        core.dismiss_project_suggestion(&s[0].key).unwrap();
+        core.dismiss_project_suggestion(&s[0].key).unwrap();
+        assert!(core.suggest_projects().unwrap().is_empty());
     }
 
     #[test]

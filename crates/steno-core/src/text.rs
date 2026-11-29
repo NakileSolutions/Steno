@@ -15,6 +15,26 @@ pub(crate) fn title_key(title: &str) -> String {
     normalize(head).split_whitespace().filter(|w| !w.chars().any(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ")
 }
 
+/// Readable name of a recurring meeting: the title before an optional ` | `, without the words
+/// that contain digits, trimmed of dangling separators. « Daily équipe 12/11 | Microsoft Teams »
+/// → « Daily équipe ».
+pub(crate) fn series_name(title: &str) -> String {
+    let is_sep = |w: &str| w.chars().all(|c| matches!(c, '-' | '–' | '—' | ':' | '·' | ',' | '/' | '(' | ')'));
+    let head = title.split('|').next().unwrap_or("");
+    let mut words: Vec<&str> = vec![];
+    for w in head.split_whitespace().filter(|w| !w.chars().any(|c| c.is_ascii_digit())) {
+        // A separator left alone by a removed date: kept once, never first.
+        if is_sep(w) && words.last().is_none_or(|l| is_sep(l)) {
+            continue;
+        }
+        words.push(w);
+    }
+    while words.last().is_some_and(|l| is_sep(l)) {
+        words.pop();
+    }
+    words.join(" ").trim_end_matches([':', ',', '-', '–', '—']).trim().to_string()
+}
+
 /// Comme `normalize`, en gardant certains caractères de ponctuation (ex. `":"`).
 pub(crate) fn normalize_keep(s: &str, keep: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -184,6 +204,15 @@ pub(crate) fn human_delay(secs: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn series_name_leaves_out_dates_and_the_call_app() {
+        assert_eq!(series_name("Daily équipe 12/11 | Microsoft Teams"), "Daily équipe");
+        assert_eq!(series_name("Point — 12/11 — client Brindille"), "Point — client Brindille");
+        assert_eq!(series_name("Comité 2026-11-24 —"), "Comité");
+        assert_eq!(series_name("Revue sprint 48:"), "Revue sprint");
+        assert_eq!(series_name("27/11"), "");
+    }
 
     #[test]
     fn cle_de_titre() {

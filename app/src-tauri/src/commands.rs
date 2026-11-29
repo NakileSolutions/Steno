@@ -493,6 +493,28 @@ pub(crate) fn list_project_reports(st: State<'_, AppState>, id: i64) -> R<Vec<Pr
 }
 
 #[tauri::command]
+pub(crate) fn suggest_projects(st: State<'_, AppState>) -> R<Vec<ProjectSuggestion>> {
+    st.core.suggest_projects().map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_meetings_project(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    meeting_ids: Vec<String>,
+    project_id: Option<i64>,
+) -> R<usize> {
+    main_window_only(&window)?;
+    st.core.set_meetings_project(&meeting_ids, project_id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn dismiss_project_suggestion(window: tauri::WebviewWindow, st: State<'_, AppState>, key: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.dismiss_project_suggestion(&key).map_err(er)
+}
+
+#[tauri::command]
 pub(crate) fn set_meeting_project(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,

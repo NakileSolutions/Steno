@@ -147,5 +147,15 @@ const en: Record<string, string> = {
   'Vérifiez le serveur son et le périphérique choisi dans les réglages du son. Une app confinée (Flatpak, Snap) peut aussi en être empêchée.': 'Check the sound server and the device selected in the sound settings. A sandboxed app (Flatpak, Snap) may also be blocked.',
   'Réglages du son': 'Sound settings',
   'Sous Linux, aucune autorisation n’est à accorder : Sténo capte le micro et le son des apps par le serveur son.': 'On Linux there is nothing to allow: Sténo records the microphone and app audio through the sound server.',
+
+  // Projet suggéré
+  'Ajouter au projet « {name} »': 'Add to the “{name}” project',
+  'Réunions au même titre, sans projet. Décochez celles qui n’en font pas partie.': 'Meetings with the same title and no project. Untick the ones that don’t belong.',
+  '{n} réunion ajoutée au projet.': '{n} meeting added to the project.',
+  '{n} réunions ajoutées au projet.': '{n} meetings added to the project.',
+  'Ajouter {n} réunion': 'Add {n} meeting',
+  'Ajouter {n} réunions': 'Add {n} meetings',
+  'Créer avec {n} réunion': 'Create with {n} meeting',
+  'Créer avec {n} réunions': 'Create with {n} meetings',
 };
 export default en;
