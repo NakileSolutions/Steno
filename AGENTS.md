@@ -8,6 +8,11 @@ people working on Sténo's code. `CLAUDE.md` imports it: edit this file, not tha
 > in the user's agent. They are compiled into the core (`include_str!`). Only touch them when
 > the task is about how Sténo itself behaves.
 
+> **Asked to install Sténo for a user** (not to work on its code)? Follow
+> `README.md` → Installation → "Step by step, for scripts and AI agents": prerequisites check,
+> `scripts/install.sh`, then `steno doctor`. Build from source only when no prebuilt package
+> fits the machine.
+
 ## The project in brief
 
 Local-first meeting assistant for macOS and Linux (Debian / Ubuntu). Read `README.md` first (French version:

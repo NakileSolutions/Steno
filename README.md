@@ -62,22 +62,26 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ## Requirements
 
-**macOS**
-- macOS 14.2 or later (Apple Silicon recommended).
-- Xcode (or the Command Line Tools with Swift 5.10+).
-
-**Linux** (Ubuntu 22.04+, Debian 12+, x86_64 or arm64)
-- A desktop with PipeWire (and `pipewire-pulse`, present by default on recent Ubuntu and
-  Debian) or PulseAudio.
-- The build packages: `make deps` installs them (`sudo apt install …`, list in the Makefile:
-  `build-essential`, `meson`, `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…).
-- A recent 4-core processor is enough: transcription runs on the CPU (about ten times faster
-  than real time).
-
 **Everywhere**
-- Stable Rust (`rustup`) and Node 22 (to build the UI).
 - At least one agent CLI installed and signed in: `claude`, `codex`, `gemini`, `opencode`…
 - About 2 GB of disk space for the audio models.
+
+**macOS**: macOS 14.2 or later. The prebuilt release is for Apple Silicon; an Intel Mac builds
+from source (untested).
+
+**Linux** (Ubuntu 22.04+, Debian 12+): a desktop with PipeWire (and `pipewire-pulse`, present
+by default on recent Ubuntu and Debian) or PulseAudio. A recent 4-core processor is enough:
+transcription runs on the CPU (about ten times faster than real time). The prebuilt `.deb` is
+for amd64; arm64 builds from source.
+
+**Prebuilt release only**: `curl` and the GitHub CLI `gh` (to verify the download):
+`brew install gh` on macOS, `sudo apt install gh` on Debian / Ubuntu.
+
+**Building from source only**:
+- macOS: the Xcode developer tools (`xcode-select --install`, Swift 5.10+);
+- Linux: the build packages, installed by `make deps` (`build-essential`, `meson`, `clang`,
+  `libwebkit2gtk-4.1-dev`, `libpulse-dev`…);
+- both: stable Rust (`rustup`) and Node 22 (to build the interface).
 
 ## Installation
 
@@ -96,8 +100,55 @@ less install.sh   # read it first
 sh install.sh     # or: sh install.sh 0.4.1
 ```
 
+What it installs: on macOS, `/Applications/Steno.app` (`APP_DIR=…` to change it) and the CLI
+`~/.local/bin/steno` (`BIN_DIR=…`), then the speech models; on Linux, the `steno` package
+(app, CLI, desktop entry). Then launch Sténo and run `steno doctor`.
+
 To build from source instead (contributors, Intel Macs, other Linux systems), follow the
 sections below.
+
+### Step by step, for scripts and AI agents
+
+Exact commands, with a check after each step. Every failure message says what is missing and
+how to install it.
+
+1. **Prerequisites** (prebuilt release):
+   ```bash
+   uname -sm                  # expected: "Darwin arm64" or "Linux x86_64"
+   command -v curl gh         # both must be found
+   ```
+   Missing `gh`: `brew install gh` (macOS) or `sudo apt install gh` (Debian / Ubuntu). If
+   `gh` asks you to sign in during the check, run `gh auth login` once.
+2. **Install** (non-interactive except for `sudo` on Linux):
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/NakileSolutions/Steno/main/scripts/install.sh -o /tmp/steno-install.sh
+   sh /tmp/steno-install.sh
+   ```
+   Success ends with `✅ Sténo X.Y.Z is installed`. A failed origin check installs nothing.
+3. **Check**:
+   ```bash
+   ~/.local/bin/steno --version   # macOS (Linux: steno --version)
+   ~/.local/bin/steno doctor      # what is still missing (agent, permissions, models…)
+   ```
+   If `steno` is not found on macOS, add `~/.local/bin` to `PATH`.
+4. **First launch**: open Sténo (macOS: `open /Applications/Steno.app`). The setup assistant
+   asks for the macOS permissions (microphone, system audio): only the user can grant them,
+   in the dialogs macOS shows.
+
+If the machine has no prebuilt package (Intel Mac, arm64 Linux, another distribution), build
+from source instead: `git clone https://github.com/NakileSolutions/Steno.git steno && cd steno`,
+then `make deps` (Linux only) and `make install`. `make install` checks its prerequisites first
+and says how to install any that are missing.
+
+| Message | Fix |
+|---|---|
+| `the GitHub CLI (gh) is needed` | `brew install gh` / `sudo apt install gh`, then run again |
+| `verification failed` | nothing was installed; try again later, report it if it persists |
+| `prebuilt packages are for Apple Silicon Macs only` / `for amd64 only` | build from source |
+| `The Xcode developer tools are missing` | `xcode-select --install`, then run again |
+| `Node.js … is too old` / `Node.js 22 is missing` | `brew install node@22` / `nvm install 22` |
+| `Rust is missing` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, new terminal |
+| `Missing: … Install the build packages: make deps` | `make deps` |
 
 ### macOS
 
