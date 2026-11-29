@@ -3,7 +3,7 @@
 # Release workflow from the matching tag (GitHub artifact attestation).
 #
 #   sh install.sh            # latest release
-#   sh install.sh 0.4.0      # a given version
+#   sh install.sh 0.4.1      # a given version
 #
 # macOS (Apple Silicon): Steno.app goes to /Applications (APP_DIR), and is signed on this Mac
 # with the local "Steno Local Signing" identity, so macOS keeps its permissions across
