@@ -331,11 +331,9 @@ async fn asides_isolated_from_the_meeting() {
     let mut rx = c.subscribe();
     let r2 = c.ask("où est le salaire de Marie ?", Some(&m.id), "hotkey").unwrap();
     assert_eq!(wait_request(&c, &r2.id).await.status, "done");
-    let log = std::fs::read_to_string(env().join("fake-claude.log")).unwrap();
-    let mine = format!("/runs/{}/", m.id);
-    let last: Vec<String> = serde_json::from_str(log.lines().rfind(|l| l.contains(&mine)).unwrap()).unwrap();
-    assert!(last.contains(&"--no-session-persistence".to_string()), "aside without the meeting's session: {last:?}");
-    assert!(!last.contains(&"--resume".to_string()));
+    let last = last_call("fake-claude.log", &format!("/runs/{}/", m.id));
+    assert!(last.contains("--no-session-persistence"), "aside without the meeting's session: {last}");
+    assert!(!last.contains("--resume"), "{last}");
     assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id, session, "meeting session untouched");
 
     // Note dictated in an aside: neither a note nor an action of the meeting.
@@ -399,10 +397,8 @@ async fn cancel_and_recap_of_an_aside_without_leak() {
     let r = c.ask("récapitule", Some(&m.id), "hotkey").unwrap();
     assert_eq!(r.intent, "recap");
     assert_eq!(wait_request(&c, &r.id).await.status, "done");
-    let log = std::fs::read_to_string(env().join("fake-claude.log")).unwrap();
-    let mine = format!("/runs/{}/", m.id);
-    let last: Vec<String> = serde_json::from_str(log.lines().rfind(|l| l.contains(&mine)).unwrap()).unwrap();
-    assert!(last.contains(&"--no-session-persistence".to_string()), "{last:?}");
+    let last = last_call("fake-claude.log", &format!("/runs/{}/", m.id));
+    assert!(last.contains("--no-session-persistence"), "{last}");
     assert!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.is_none(), "no session saved for the meeting");
     c.shutdown();
 }
