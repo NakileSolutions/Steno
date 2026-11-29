@@ -987,7 +987,7 @@ async fn installation_hors_moteur_asynchrone_sans_plantage() {
     c.inner().update.lock().unwrap().available = true;
     c.inner().update.lock().unwrap().latest = Some("99.0.0".into());
     let c2 = c.clone();
-    let res = std::thread::spawn(move || c2.install_update()).join().expect("pas de panique");
+    let res = std::thread::spawn(move || c2.install_update(false)).join().expect("pas de panique");
     assert!(res.unwrap_err().to_string().contains("hors du moteur asynchrone"));
     c.shutdown();
 }

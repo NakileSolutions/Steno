@@ -285,9 +285,9 @@ pub async fn check_update(st: State<'_, AppState>) -> R<steno_core::updates::Upd
 /// Asynchrone : l'installation est lancée sur le moteur de Tauri (une commande synchrone
 /// tourne sur le fil principal, sans moteur asynchrone).
 #[tauri::command]
-pub async fn install_update(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
+pub async fn install_update(window: tauri::WebviewWindow, st: State<'_, AppState>, prebuilt: Option<bool>) -> R<()> {
     main_window_only(&window)?;
-    st.core.install_update().map_err(er)
+    st.core.install_update(prebuilt.unwrap_or(false)).map_err(er)
 }
 
 /// Redémarre l'app (nouvelle version installée par `make install`).

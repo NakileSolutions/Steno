@@ -451,8 +451,9 @@ impl Core {
     }
 
     /// Lance l'installation en arrière-plan (quelques minutes) ; l'avancement arrive par
-    /// `steno://update`.
-    pub fn install_update(&self) -> Result<()> {
+    /// `steno://update`. `prebuilt`: the user confirmed replacing a build from source with the
+    /// verified prebuilt release (`UpdateStatus.prebuilt_fallback`).
+    pub fn install_update(&self, prebuilt: bool) -> Result<()> {
         let st = self.inner.update_status();
         if !st.available {
             bail!("aucune nouvelle version à installer");
@@ -466,7 +467,7 @@ impl Core {
             .map_err(|_| anyhow::anyhow!("installation impossible hors du moteur asynchrone de l'app"))?;
         let inner = self.inner.clone();
         rt.spawn(async move {
-            if let Err(e) = crate::updates::install(inner).await {
+            if let Err(e) = crate::updates::install(inner, prebuilt).await {
                 tracing::warn!("mise à jour : {e:#}");
             }
         });

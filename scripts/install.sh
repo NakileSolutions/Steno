@@ -67,6 +67,16 @@ say "Verified."
 if [ "$OS" = Linux ]; then
   say "Installing the package ($SUDO)…"
   $SUDO apt-get install -y "$TMP/$FILE"
+  # A previous build from source (`make install`) lives in ~/.local: remove it, otherwise the
+  # menu shows two Sténo and ~/.local/bin/steno shadows the packaged CLI. Your data
+  # (~/.local/share/Steno: meetings, settings, models) is kept.
+  if [ -e "$HOME/.local/lib/steno/steno-app" ]; then
+    say "Removing the previous build from source in ~/.local (your data is kept)…"
+    rm -rf "$HOME/.local/lib/steno"
+    rm -f "$HOME/.local/bin/steno" "$HOME/.local/bin/steno-app" "$HOME/.local/share/applications/steno.desktop"
+    for s in 32x32 128x128 256x256; do rm -f "$HOME/.local/share/icons/hicolor/$s/apps/steno.png"; done
+    command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
+  fi
   say ""
   say "✅ Sténo $VERSION is installed. Launch it from your applications, then check with: steno doctor"
   exit 0

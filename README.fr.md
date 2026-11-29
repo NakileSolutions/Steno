@@ -224,6 +224,16 @@ façons, et il ne reste qu'à redémarrer :
 L'installation peut être automatique (hors réunion). À la main : `git pull && make install`,
 `sh install.sh`, ou `steno update --install`.
 
+**Passer d'une version compilée à la version précompilée** : si vos sources ne peuvent pas être
+mises à jour (modifications locales, autre branche, outil de compilation manquant), Réglages →
+Mises à jour propose d'installer la version précompilée à la place, après confirmation
+(`steno update --install --prebuilt` en ligne de commande). Vous pouvez aussi lancer à tout
+moment la commande d'installation ci-dessus. Les mises à jour suivantes passent ensuite par la
+version précompilée. Vos réunions et vos réglages sont conservés ; sur Mac, l'app garde la même
+identité de signature, donc ses autorisations aussi. Sous Linux, le script d'installation retire
+l'ancienne version de `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, l'entrée du menu),
+pour que le menu n'affiche pas Sténo en double.
+
 ## Utilisation
 
 | Où | Quoi |

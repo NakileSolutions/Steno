@@ -189,7 +189,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             ok(core.prepare_apply(&a.s("id")?, &answers).await.map_err(e)?)
         }
         "check_update" => ok(core.check_update().await.map_err(e)?),
-        "install_update" => ok(core.install_update().map_err(e)?),
+        "install_update" => ok(core.install_update(a.opt::<bool>("prebuilt")?.unwrap_or(false)).map_err(e)?),
         // Redémarrage : propre à l'app Tauri.
         "restart_app" => Ok(Value::Null),
         "correlate" => ok(core.correlate(&a.s("id")?).map_err(e)?),

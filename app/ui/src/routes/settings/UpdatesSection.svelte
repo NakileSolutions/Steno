@@ -1,11 +1,11 @@
 <script lang="ts">
   // Mises à jour : version installée, dernière version publiée et ses notes, installation
-  // depuis les sources (quelques minutes), redémarrage.
+  // (depuis les sources, ou version précompilée vérifiée), redémarrage.
   import { api } from '../../lib/api';
   import type { Settings } from '../../lib/types';
   import { updates, initUpdates } from '../../lib/updates.svelte';
   import { shortDate, time } from '../../lib/format';
-  import { toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, toastError } from '../../lib/ui.svelte';
   import Markdown from '../../lib/components/Markdown.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
@@ -28,10 +28,22 @@
   }
   const check = () => run(async () => (updates.status = await api.checkUpdate()));
   const install = () => run(() => api.installUpdate());
+  // Sources blocked: the user confirms replacing the build from source with the prebuilt release.
+  async function installPrebuilt() {
+    const ok = await confirmDialog({
+      title: t('Installer la version précompilée ?'),
+      message: t(
+        'Vos sources ne peuvent pas être mises à jour. Sténo peut installer à la place la version précompilée {v}, après avoir vérifié son origine. Elle remplace la version que vous avez compilée, et les mises à jour suivantes passeront aussi par la version précompilée. Vos réunions et vos réglages sont conservés.',
+        { v: s?.latest ?? '' },
+      ),
+      confirm: t('Installer'),
+    });
+    if (ok) await run(() => api.installUpdate(true));
+  }
   const restart = () => run(() => api.restartApp());
 </script>
 
-<p class="intro muted">{t('Sténo vérifie sur GitHub si une nouvelle version est publiée (aucune donnée n’est envoyée). La mise à jour se fait depuis vos sources : récupération de la version, puis')} <code>make install</code>{t(', sans toucher à vos données.')}</p>
+<p class="intro muted">{t('Sténo vérifie sur GitHub si une nouvelle version est publiée (aucune donnée n’est envoyée). Compilé sur cet ordinateur, il se met à jour depuis vos sources (récupération de la version, puis')} <code>make install</code>{t(') ; sinon, il installe la version précompilée après avoir vérifié son origine. Vos données ne sont pas touchées.')}</p>
 
 <div class="card upd" aria-live="polite">
   {#if !s}
@@ -54,7 +66,11 @@
       {:else if s.state === 'installing'}
         <span class="badge"><span class="spin" aria-hidden="true"></span>{t('Installation…')}</span>
       {:else if s.available}
-        <button class="btn primary" onclick={install} disabled={busy || !s.can_install} title={s.can_install ? t('Installer depuis les sources (quelques minutes)') : (s.message ?? '')}><Icon name="download" size={14} />{t('Installer {v}', { v: s.latest ?? '' })}</button>
+        {#if !s.can_install && s.prebuilt_fallback}
+          <button class="btn primary" onclick={installPrebuilt} disabled={busy} title={t('Remplacer votre version compilée par la version précompilée vérifiée')}><Icon name="download" size={14} />{t('Installer la version précompilée {v}', { v: s.latest ?? '' })}</button>
+        {:else}
+          <button class="btn primary" onclick={install} disabled={busy || !s.can_install} title={s.can_install ? t('Installer la mise à jour (quelques minutes)') : (s.message ?? '')}><Icon name="download" size={14} />{t('Installer {v}', { v: s.latest ?? '' })}</button>
+        {/if}
       {/if}
       <button class="btn" onclick={check} disabled={busy || s.state === 'checking' || s.state === 'installing'}>{t('Vérifier')}</button>
     </div>

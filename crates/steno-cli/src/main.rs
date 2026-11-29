@@ -48,10 +48,14 @@ enum Cmd {
     },
     /// Premier lancement en ligne de commande (équivalent de l'assistant de l'app).
     Init,
-    /// Nouvelle version publiée ? `--install` : met à jour les sources et lance `make install`.
+    /// Nouvelle version publiée ? `--install` : met à jour les sources et lance `make install`,
+    /// ou installe la version précompilée vérifiée si Sténo n'a pas été compilé ici.
     Update {
         #[arg(long)]
         install: bool,
+        /// With --install: replace this build from source with the verified prebuilt release.
+        #[arg(long, requires = "install")]
+        prebuilt: bool,
     },
     /// Exporte une réunion (ou toutes) : compte rendu complet en markdown, ou transcription
     /// seule (txt, sous-titres srt / vtt).
@@ -231,7 +235,7 @@ async fn main() -> Result<()> {
             };
             print_request(&r);
         }
-        Cmd::Update { install } => {
+        Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
             let st = core.check_update().await?;
             println!("Version installée : {}", st.current);
@@ -245,10 +249,13 @@ async fn main() -> Result<()> {
                             "Installation (quelques minutes, journal : {})…",
                             steno_core::paths::logs_dir().join("update.log").display()
                         );
-                        steno_core::updates::install(core.inner()).await?;
+                        steno_core::updates::install(core.inner(), prebuilt).await?;
                         println!("Installé : relancez Sténo.");
                     } else if let Some(why) = &st.message {
                         println!("Installation automatique impossible : {why}");
+                        if st.prebuilt_fallback {
+                            println!("Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt");
+                        }
                     } else {
                         println!("Pour l'installer : steno update --install");
                     }

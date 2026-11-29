@@ -222,6 +222,15 @@ Linux specifics:
 Installation can be automatic (outside meetings). By hand: `git pull && make install`,
 `sh install.sh`, or `steno update --install`.
 
+**Switching from a build from source to the prebuilt release**: when your sources cannot be
+updated (local changes, another branch, a missing build tool), Settings → Updates offers to
+install the prebuilt version instead, after you confirm (`steno update --install --prebuilt`
+from the command line). You can also run the install command above at any time. Later updates
+then use the prebuilt release. Your meetings and settings are kept; on a Mac the app keeps the
+same signing identity, so its permissions too. On Linux, the install script removes the old
+build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop entry), so the
+menu does not show Sténo twice.
+
 ## Usage
 
 | Where | What |
