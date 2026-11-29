@@ -26,7 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
 unicode-normalization = "0.1"
-dirs = "6"
+dirs = "7"
 which = "8"
 clap = { version = "4", features = ["derive"] }
 steno-core = { path = "crates/steno-core" }
