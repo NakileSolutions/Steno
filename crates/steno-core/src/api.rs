@@ -296,9 +296,9 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "create_project" => ok(core.create_project(&a.s("name")?).map_err(e)?),
         "update_project" => {
             let template: Option<String> = a.opt("template")?;
-            ok(core
-                .update_project(a.get("id")?, &a.s("name")?, &a.opt::<String>("context")?.unwrap_or_default(), template.as_deref())
-                .map_err(e)?)
+            let language: Option<String> = a.opt("language")?;
+            let context = a.opt::<String>("context")?.unwrap_or_default();
+            ok(core.update_project(a.get("id")?, &a.s("name")?, &context, template.as_deref(), language.as_deref()).map_err(e)?)
         }
         "set_project_archived" => ok(core.set_project_archived(a.get("id")?, a.get("on")?).map_err(e)?),
         "delete_project" => ok(core.delete_project(a.get("id")?, a.opt("deleteMeetings")?.unwrap_or(false)).map_err(e)?),

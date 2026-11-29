@@ -104,7 +104,7 @@ impl Session {
             apps,
             input_device: s.audio.input_device.clone(),
             room,
-            language: s.live_language(),
+            language: crate::report::meeting_language(&self.inner, m).unwrap_or_else(|| s.live_language()),
         });
     }
 
@@ -158,7 +158,13 @@ impl Session {
         s.privacy.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && nt.contains(&w))
     }
 
-    pub(super) fn create_meeting(&mut self, title: Option<String>, source: &str, call_app: Option<String>) -> Result<Meeting> {
+    pub(super) fn create_meeting(
+        &mut self,
+        title: Option<String>,
+        source: &str,
+        call_app: Option<String>,
+        project_id: Option<i64>,
+    ) -> Result<Meeting> {
         let s = self.inner.settings();
         let now = jiff::ZonedDateTime::now();
         let call_title = self.current_call().and_then(|c| c.1.clone()).or_else(|| title.clone());
@@ -166,6 +172,9 @@ impl Session {
         if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
             let started = steno_protocol::iso8601(&now);
             self.inner.db.activate_planned(&p.id, &started, call_app.as_deref())?;
+            if project_id.is_some() {
+                self.inner.db.set_meeting_project(&p.id, project_id)?;
+            }
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
             return self.begin_meeting(m, call_title);
@@ -194,7 +203,7 @@ impl Session {
             agent_session_id: None,
             correlation: Some(s.correlation.mode.clone()),
             call_app,
-            project_id: None,
+            project_id,
         };
         self.inner.db.insert_meeting(&m)?;
         self.begin_meeting(m, call_title)

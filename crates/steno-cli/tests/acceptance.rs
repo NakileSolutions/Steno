@@ -1087,3 +1087,37 @@ async fn in_person_meeting_through_dispatcher() {
     c.stop_meeting().await.unwrap();
     c.shutdown();
 }
+
+/// A meeting started in a project gets the project's language from the first command sent to
+/// the audio sidecar; without a project, the settings' language.
+#[tokio::test(flavor = "multi_thread")]
+async fn project_language_sent_to_the_sidecar() {
+    if run_in_child("project_language_sent_to_the_sidecar") {
+        return;
+    }
+    let log = env().join("sidecar-commands.jsonl");
+    let c =
+        core("project-language", Some(SidecarSpec { program: "sh".into(), args: vec!["-c".into(), format!("cat > '{}'", log.display())] }));
+    let p = c.create_project("Acme").unwrap().project.id;
+    c.update_project(p, "Acme", "", None, Some("en")).unwrap();
+    let starts = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|v| v["cmd"] == "start")
+            .collect()
+    };
+
+    let m = c.start_meeting_in(Some("Weekly Acme".into()), false, Some(p)).await.unwrap();
+    assert_eq!(m.project_id, Some(p), "the project is set before the capture starts");
+    wait_until("start sent", 20, || !starts().is_empty()).await;
+    assert_eq!(starts()[0]["language"], "en");
+    c.stop_meeting().await.unwrap();
+
+    c.start_meeting(Some("Point interne".into())).await.unwrap();
+    wait_until("second start sent", 20, || starts().len() == 2).await;
+    assert_eq!(starts()[1]["language"], "fr", "settings' language without a project");
+    c.stop_meeting().await.unwrap();
+    c.shutdown();
+}

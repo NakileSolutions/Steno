@@ -282,8 +282,8 @@ export const api = {
   listProjects: (includeArchived = false) => call<ProjectSummary[]>('list_projects', includeArchived ? { includeArchived } : {}),
   getProject: (id: number) => call<ProjectDetail>('get_project', { id }),
   createProject: (name: string) => call<ProjectDetail>('create_project', { name }),
-  updateProject: (id: number, name: string, context: string, template: string | null) =>
-    call<ProjectDetail>('update_project', { id, name, context, template }),
+  updateProject: (id: number, name: string, context: string, template: string | null, language: string | null = null) =>
+    call<ProjectDetail>('update_project', { id, name, context, template, language }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

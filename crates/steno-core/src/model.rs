@@ -323,6 +323,9 @@ pub struct Project {
     pub archived: bool,
     pub created_at: String,
     pub updated_at: Option<String>,
+    /// Spoken language of the project's meetings (ISO 639-1), `None` = the settings'.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// A project in the list, with its counters.

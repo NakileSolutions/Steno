@@ -36,6 +36,8 @@ pub(crate) enum LiveCmd {
     Start {
         title: Option<String>,
         in_person: bool,
+        /// Project of the new meeting (or of the planned meeting picked up).
+        project_id: Option<i64>,
         reply: oneshot::Sender<Result<Meeting>>,
     },
     Stop {

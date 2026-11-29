@@ -201,8 +201,8 @@ export const DEFAULT_CONSENT_MESSAGE_EN =
   'For your information: I am using Sténo to transcribe this meeting and prepare its minutes. The transcript stays on my computer; an AI assistant uses it to write the minutes. Let me know if you would rather I did not transcribe.';
 
 /** Default consent message in the interface language. */
-export function defaultConsentMessage(): string {
-  return i18n.lang === 'en' ? DEFAULT_CONSENT_MESSAGE_EN : DEFAULT_CONSENT_MESSAGE;
+export function defaultConsentMessage(lang: string = i18n.lang): string {
+  return lang === 'en' ? DEFAULT_CONSENT_MESSAGE_EN : DEFAULT_CONSENT_MESSAGE;
 }
 
 /**
@@ -210,9 +210,11 @@ export function defaultConsentMessage(): string {
  * message that is empty or still one of the defaults (never edited) follows the interface
  * language; an edited message is kept as is.
  */
-export function consentMessage(saved: string | null | undefined): string {
+export function consentMessage(saved: string | null | undefined, lang?: string | null): string {
   const m = saved?.trim() ?? '';
-  return !m || m === DEFAULT_CONSENT_MESSAGE || m === DEFAULT_CONSENT_MESSAGE_EN ? defaultConsentMessage() : (saved as string);
+  // Language of the meeting's project (French or English default only), else the interface's.
+  const l = lang === 'en' || lang === 'fr' ? lang : undefined;
+  return !m || m === DEFAULT_CONSENT_MESSAGE || m === DEFAULT_CONSENT_MESSAGE_EN ? defaultConsentMessage(l) : (saved as string);
 }
 
 /** Settings with a never-edited consent message shown in the interface language. */

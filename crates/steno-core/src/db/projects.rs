@@ -7,7 +7,7 @@ use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
 
-const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at";
+const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at, p.language";
 
 fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -18,6 +18,7 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         archived: b(r.get(4)?),
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
+        language: r.get(7)?,
     })
 }
 
@@ -49,21 +50,21 @@ impl Db {
             let rows = st.query_map([include_archived], |r| {
                 Ok(ProjectSummary {
                     project: project_row(r)?,
-                    meeting_count: r.get(7)?,
-                    open_actions: r.get(8)?,
-                    last_meeting_at: r.get(9)?,
-                    next_meeting_at: r.get(10)?,
+                    meeting_count: r.get(8)?,
+                    open_actions: r.get(9)?,
+                    last_meeting_at: r.get(10)?,
+                    next_meeting_at: r.get(11)?,
                 })
             })?;
             rows.collect()
         })
     }
 
-    pub(crate) fn update_project(&self, id: i64, name: &str, context: &str, template: Option<&str>) -> Result<()> {
+    pub(crate) fn update_project(&self, id: i64, name: &str, context: &str, template: Option<&str>, language: Option<&str>) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE projects SET name=?2, context=?3, template=?4, updated_at=?5 WHERE id=?1",
-                params![id, name, context, template, now_iso()],
+                "UPDATE projects SET name=?2, context=?3, template=?4, language=?5, updated_at=?6 WHERE id=?1",
+                params![id, name, context, template, language, now_iso()],
             )
         })?;
         Ok(())

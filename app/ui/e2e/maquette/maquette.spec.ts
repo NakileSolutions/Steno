@@ -911,6 +911,8 @@ test.describe('projets', () => {
     await detail.getByLabel('Contexte de base').fill('Migration Atlas : bascule prévue le 12 mars.');
     await detail.getByLabel('Format du compte rendu').selectOption('client');
     await expect(detail.getByText('Format : Point client')).toBeVisible();
+    await detail.getByLabel('Langue des réunions').selectOption('en');
+    await expect(detail.getByText('Langue : Anglais')).toBeVisible();
 
     // Rattacher une réunion depuis sa page, puis filtrer la liste des réunions.
     await open(page, '/meetings/huddle-equipe-flotte');
