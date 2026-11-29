@@ -310,7 +310,8 @@ modification, et lancez `make test` avant de proposer une pull request. La branc
 n'accepte que des pull requests dont la CI est verte et dont les commits sont **signés**
 (GPG ou SSH). Le code, les commits, les pull requests et la documentation technique sont en
 **anglais**. Comment contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md) (en anglais). Règles du projet, y compris pour les agents de développement (Claude Code,
-Codex…) : [`AGENTS.md`](AGENTS.md). Publication d'une version : [`RELEASING.md`](RELEASING.md).
+Codex…) : [`AGENTS.md`](AGENTS.md). Chaque participant respecte le
+[code de conduite](CODE_OF_CONDUCT.md) (en anglais). Publication d'une version : [`RELEASING.md`](RELEASING.md).
 
 ## Contributeurs
 

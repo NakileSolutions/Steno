@@ -3,6 +3,8 @@
 Thanks for helping. Sténo is a public repository and a privacy-sensitive tool, so a few rules
 are strict. The full project rules, also for coding agents, are in [`AGENTS.md`](AGENTS.md).
 
+Everyone taking part in the project follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Before you start
 
 - For anything larger than a small fix, **open an issue first** to agree on the approach.
