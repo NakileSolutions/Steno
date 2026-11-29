@@ -61,7 +61,7 @@ describe('detectWake', () => {
 describe('wake word test', () => {
   afterEach(() => setLang('fr'));
 
-  // Same search verbs as the core defaults (`settings.rs`): French and English are both recognized.
+  // Same search verbs as the core defaults (`settings/voice.rs`): French and English are both recognized.
   const bilingual = () => voice({ verbs: { ...voice().verbs, search: ['cherche', 'recherche', 'regarde', 'trouve', 'search', 'find', 'look up', 'look for'] } });
 
   it('asks for a search command in the interface language', () => {

@@ -606,12 +606,274 @@ mod tests {
         }
     }
 
-    /// Littéraux des `bail!`, `anyhow!`, `.context(` et `.with_context(` (hors tests),
-    /// normalisés (`{nom}` → `{}`).
+    /// `fr` has an English translation with no French left in it.
+    fn assert_translated(fr: &str) {
+        let en = localize("en", fr);
+        assert_ne!(en, fr, "no English translation for: {fr}");
+        for word in
+            ["annulée", "introuvable", "délai", "dépassé", "volumineuse", "échoué", "personnalisée", "inconnu", "invalide", "«", "»"]
+        {
+            assert!(!en.contains(word), "French left in the translation of {fr:?}: {en:?}");
+        }
+    }
+
+    #[test]
+    fn agent_errors_are_translated() {
+        use crate::agents::AgentError;
+        assert_translated(&AgentError::Cancelled.to_string());
+        for agent in ["Claude Code", "La commande personnalisée"] {
+            for err in [
+                AgentError::NotFound { agent, bin: "fake-agent" },
+                AgentError::TimedOut { agent },
+                AgentError::OutputTooLarge { agent },
+                AgentError::exited(agent, Some(2), "boom".into()),
+                AgentError::exited(agent, None, "boom".into()),
+            ] {
+                assert_translated(&err.to_string());
+            }
+        }
+        assert_eq!(
+            localize("en", &AgentError::TimedOut { agent: "La commande personnalisée" }.to_string()),
+            "The custom command: timed out"
+        );
+    }
+
+    #[tokio::test]
+    async fn api_errors_are_translated() {
+        let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut settings = core.settings();
+        settings.profile.language = "fr".into();
+        core.save_settings(settings).unwrap();
+        let unknown = crate::api::dispatch(&core, "unknown_cmd", serde_json::Value::Null).await.unwrap_err();
+        assert!(matches!(unknown, crate::api::ApiError::UnknownCommand { .. }), "{unknown}");
+        let missing = std::env::temp_dir().join("steno-i18n-missing-folder");
+        for (cmd, args) in [
+            ("get_meeting", serde_json::json!({ "id": 42 })),
+            ("set_action_status", serde_json::json!({ "id": 1, "status": "maybe" })),
+            ("add_repo", serde_json::json!({ "path": missing })),
+        ] {
+            let err = crate::api::dispatch(&core, cmd, args).await.unwrap_err();
+            assert!(matches!(err, crate::api::ApiError::InvalidArgument(_)), "{cmd}: {err}");
+            assert_translated(&err.to_string());
+        }
+        assert_translated(&unknown.to_string());
+    }
+
+    #[test]
+    fn error_literals_scan_after_a_test_module_declaration() {
+        let src = "#[cfg(test)]\nmod tests;\npub fn prod() -> anyhow::Result<()> { anyhow::bail!(\"erreur après mod tests\"); }";
+        assert_eq!(error_literals(src), ["erreur après mod tests"]);
+    }
+
+    #[test]
+    fn error_literals_skip_only_the_test_helper() {
+        let src = "#[cfg(test)]\nfn helper() -> anyhow::Result<()> { anyhow::bail!(\"erreur de test\"); }\npub fn prod() -> anyhow::Result<()> { anyhow::bail!(\"erreur après helper\"); }";
+        assert_eq!(error_literals(src), ["erreur après helper"]);
+    }
+
+    #[test]
+    fn error_literals_skip_an_inline_test_module() {
+        assert!(error_literals("#[cfg(test)]\nmod tests {\n    fn t() { anyhow::bail!(\"dans mod tests\"); }\n}").is_empty());
+    }
+
+    #[test]
+    fn error_literals_ignore_braces_in_literals_and_comments_of_test_code() {
+        let src = r##"
+#[cfg(test)]
+fn helper<'a>(x: &'a str) -> [u8; 2] {
+    // don't count this brace: {
+    let _ = ('{', '\'', "}}", r#"{"#, b'}', 'é');
+    anyhow::bail!("erreur de test");
+}
+fn prod() { anyhow::bail!("erreur après {x}"); }
+"##;
+        assert_eq!(error_literals(src), ["erreur après {}"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "unsupported by the scanner")]
+    fn error_literals_reject_cfg_test_outside_an_item() {
+        error_literals("fn f(x: u8) -> anyhow::Result<()> { match x { #[cfg(test)] 0 => Ok(()), _ => anyhow::bail!(\"erreur\") } }");
+    }
+
+    #[test]
+    fn error_literals_handle_nested_block_comments_in_test_code() {
+        let src = "#[cfg(test)]\n#[allow(dead_code)] // helper\nfn t() { /* a /* b */ { */ }\nfn prod() { anyhow::bail!(\"erreur\"); }";
+        assert_eq!(error_literals(src), ["erreur"]);
+    }
+
+    /// Index just past the string literal, char literal or comment that starts at `i`, if any.
+    fn skip_non_code(src: &str, i: usize) -> Option<usize> {
+        let b = src.as_bytes();
+        let find = |from: usize, pat: &[u8]| {
+            b.get(from..).and_then(|rest| rest.windows(pat.len()).position(|w| w == pat)).map_or(b.len(), |p| from + p + pat.len())
+        };
+        let ident_before = |k: usize| k > 0 && (b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_');
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => Some(find(i + 2, b"\n")),
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                let (mut k, mut depth) = (i + 2, 1usize);
+                while k < b.len() {
+                    if b[k..].starts_with(b"/*") {
+                        depth += 1;
+                        k += 2;
+                    } else if b[k..].starts_with(b"*/") {
+                        depth -= 1;
+                        k += 2;
+                        if depth == 0 {
+                            return Some(k);
+                        }
+                    } else {
+                        k += 1;
+                    }
+                }
+                Some(b.len())
+            }
+            b'"' => {
+                let mut k = i + 1;
+                while k < b.len() {
+                    match b[k] {
+                        b'\\' => k += 2,
+                        b'"' => return Some(k + 1),
+                        _ => k += 1,
+                    }
+                }
+                Some(b.len())
+            }
+            b'r' if !ident_before(i) || (b[i - 1] == b'b' && !ident_before(i - 1)) => {
+                let hashes = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
+                if b.get(i + 1 + hashes) != Some(&b'"') {
+                    return None;
+                }
+                let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
+                Some(find(i + 2 + hashes, &close))
+            }
+            b'\'' => {
+                let mut chars = src[i + 1..].chars();
+                match chars.next()? {
+                    '\\' => Some(find(i + 3, b"'")),
+                    c if chars.next() == Some('\'') => Some(i + 2 + c.len_utf8()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Index just past the item that starts at `i`: its `;`, or its `{ … }` block, whichever
+    /// comes first outside parentheses and brackets.
+    fn item_end(src: &str, mut i: usize) -> usize {
+        let b = src.as_bytes();
+        let (mut nesting, mut braces) = (0usize, 0usize);
+        while i < b.len() {
+            if let Some(end) = skip_non_code(src, i) {
+                i = end;
+                continue;
+            }
+            match b[i] {
+                b'(' | b'[' if braces == 0 => nesting += 1,
+                b')' | b']' if braces == 0 => nesting = nesting.saturating_sub(1),
+                b';' if braces == 0 && nesting == 0 => return i + 1,
+                b'{' => braces += 1,
+                b'}' if braces == 0 => return i,
+                b'}' if braces == 1 => return i + 1,
+                b'}' => braces -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        b.len()
+    }
+
+    /// First word of the item that starts at `i`, after whitespace, comments and other attributes.
+    fn item_keyword(src: &str, mut i: usize) -> &str {
+        let b = src.as_bytes();
+        while i < b.len() {
+            if b[i].is_ascii_whitespace() {
+                i += 1;
+            } else if let Some(end) = skip_non_code(src, i).filter(|_| b[i] == b'/') {
+                i = end;
+            } else if b[i..].starts_with(b"#[") {
+                let mut depth = 0usize;
+                while i < b.len() {
+                    if let Some(end) = skip_non_code(src, i) {
+                        i = end;
+                        continue;
+                    }
+                    match b[i] {
+                        b'[' => depth += 1,
+                        b']' if depth <= 1 => {
+                            i += 1;
+                            break;
+                        }
+                        b']' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let rest = &src[i..];
+        let word = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+        if word == 0 { rest.chars().next().map_or("", |c| &rest[..c.len_utf8()]) } else { &rest[..word] }
+    }
+
+    /// `src` without the items marked `#[cfg(test)]` (a `mod tests;` declaration, an inline test
+    /// module, a test helper): the production code after them is kept.
+    fn strip_cfg_test(src: &str) -> String {
+        const ATTR: &[u8] = b"#[cfg(test)]";
+        const ITEM_KEYWORDS: &[&str] = &[
+            "mod",
+            "fn",
+            "use",
+            "impl",
+            "struct",
+            "enum",
+            "const",
+            "static",
+            "type",
+            "trait",
+            "pub",
+            "async",
+            "unsafe",
+            "extern",
+            "macro_rules",
+            "if",
+            "let",
+            "{",
+        ];
+        let b = src.as_bytes();
+        let mut out = String::with_capacity(src.len());
+        let (mut i, mut kept) = (0, 0);
+        while i < b.len() {
+            if let Some(end) = skip_non_code(src, i) {
+                i = end;
+            } else if b[i..].starts_with(ATTR) {
+                out.push_str(&src[kept..i]);
+                let start = i + ATTR.len();
+                let keyword = item_keyword(src, start);
+                assert!(
+                    ITEM_KEYWORDS.contains(&keyword),
+                    "#[cfg(test)] before `{keyword}` at byte {i}: unsupported by the scanner, which would drop the code after it"
+                );
+                i = item_end(src, start);
+                kept = i;
+            } else {
+                i += 1;
+            }
+        }
+        out.push_str(&src[kept..]);
+        out
+    }
+
+    /// Literals of `bail!`, `anyhow!`, `.context(`, `.with_context(` and of the `ApiError`
+    /// constructors, outside test code, normalized (`{name}` → `{}`).
     fn error_literals(src: &str) -> Vec<String> {
-        let src = src.split("#[cfg(test)]").next().unwrap_or(src);
+        let src = strip_cfg_test(src);
         let mut out = vec![];
-        for tok in ["bail!(", "anyhow!(", ".context(", ".with_context("] {
+        for tok in ["bail!(", "anyhow!(", ".context(", ".with_context(", "ApiError::InvalidArgument(", "ApiError::Failed("] {
             let mut from = 0;
             while let Some(pos) = src[from..].find(tok) {
                 let start = from + pos + tok.len();
@@ -656,7 +918,10 @@ mod tests {
             let p = e.path();
             if p.is_dir() {
                 rs_files(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") {
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && !p.file_name().is_some_and(|n| n == "tests.rs")
+                && !std::fs::read_to_string(&p).unwrap().lines().any(|l| l.trim() == "#![cfg(test)]")
+            {
                 out.push(p);
             }
         }
@@ -689,7 +954,7 @@ mod tests {
                 }
             }
         }
-        assert!(count > 100, "trop peu de littéraux trouvés ({count}) : analyse cassée ?");
+        assert!(count >= 175, "trop peu de littéraux trouvés ({count}) : analyse cassée ?");
         assert!(missing.is_empty(), "messages sans traduction anglaise :\n{}", missing.join("\n"));
     }
 }
