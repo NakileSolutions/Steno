@@ -28,11 +28,11 @@ pub(crate) fn list_devices() -> i32 {
         Ok(d) => {
             println!("Micros (input_device / set_input) :");
             for i in &d.inputs {
-                println!("  {} {:<40} {:<10} {}", if i.is_default { "*" } else { " " }, i.name, i.transport, i.id);
+                println!("  {} {:<40} {:<10} {}", if i.default { "*" } else { " " }, i.name, i.transport, i.id);
             }
             println!("Sorties (play.device) :");
             for o in &d.outputs {
-                println!("  {} {:<40} {:<10} {}", if o.is_default { "*" } else { " " }, o.name, o.transport, o.id);
+                println!("  {} {:<40} {:<10} {}", if o.default { "*" } else { " " }, o.name, o.transport, o.id);
             }
             0
         }

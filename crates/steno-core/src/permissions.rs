@@ -12,11 +12,10 @@
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-
-pub const KINDS: [&str; 4] = ["microphone", "system_audio", "accessibility", "calendar"];
+use steno_protocol::PERMISSION_KINDS;
 
 /// Clé `runtime` où l'app note l'état de ses raccourcis globaux et sa ligne de commande.
-pub const APP_SHORTCUTS_KEY: &str = "app_shortcuts";
+pub(crate) const APP_SHORTCUTS_KEY: &str = "app_shortcuts";
 
 fn unknown() -> String {
     "unknown".into()
@@ -84,7 +83,7 @@ pub struct AppShortcuts {
 }
 
 /// Système d'exploitation du cœur : `macos`, `linux` ou `other`.
-pub fn platform() -> &'static str {
+pub(crate) fn platform() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "linux") {
@@ -119,7 +118,7 @@ fn session_from(xdg: Option<&str>, wayland_display: bool, display: bool) -> Opti
 }
 
 /// Nom du serveur son dans la sortie de `LC_ALL=C pactl info`.
-pub fn parse_pactl_info(out: &str) -> Option<String> {
+pub(crate) fn parse_pactl_info(out: &str) -> Option<String> {
     let field = |key: &str| out.lines().find_map(|l| l.trim().strip_prefix(key)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let name = field("Server Name:")?;
     Some(match field("Server Version:") {
@@ -169,17 +168,18 @@ fn runtime_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Prise du protocole PulseAudio (`$XDG_RUNTIME_DIR/pulse/native`).
-pub fn pulse_socket() -> Option<std::path::PathBuf> {
+pub(crate) fn pulse_socket() -> Option<std::path::PathBuf> {
     runtime_dir().map(|d| d.join("pulse").join("native"))
 }
 
 /// PipeWire tourne (`$XDG_RUNTIME_DIR/pipewire-0`) : utile pour conseiller pipewire-pulse.
-pub fn pipewire_running() -> bool {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used on Linux"))]
+pub(crate) fn pipewire_running() -> bool {
     runtime_dir().is_some_and(|d| d.join("pipewire-0").exists())
 }
 
 /// Raccourcis globaux notés par l'app.
-pub fn app_shortcuts(db: &crate::Db) -> Option<AppShortcuts> {
+pub(crate) fn app_shortcuts(db: &crate::Db) -> Option<AppShortcuts> {
     db.get_runtime(APP_SHORTCUTS_KEY).ok().flatten().and_then(|(v, _)| serde_json::from_str(&v).ok())
 }
 
@@ -190,7 +190,7 @@ pub fn record_app_shortcuts(db: &crate::Db, s: &AppShortcuts) -> Result<()> {
 }
 
 /// Complète l'état avec ce que le cœur sait du système.
-pub fn with_system_info(mut p: Permissions, db: &crate::Db) -> Permissions {
+pub(crate) fn with_system_info(mut p: Permissions, db: &crate::Db) -> Permissions {
     p.platform = platform().into();
     p.session = session_type();
     p.sound_server = sound_server();
@@ -201,8 +201,8 @@ pub fn with_system_info(mut p: Permissions, db: &crate::Db) -> Permissions {
     p
 }
 
-pub fn check_kind(kind: &str) -> Result<()> {
-    if !KINDS.contains(&kind) {
+pub(crate) fn check_kind(kind: &str) -> Result<()> {
+    if !PERMISSION_KINDS.contains(&kind) {
         bail!("permission inconnue : {kind}");
     }
     Ok(())
@@ -210,7 +210,7 @@ pub fn check_kind(kind: &str) -> Result<()> {
 
 /// Page des Réglages Système (macOS) correspondant au droit (adresses fixes, jamais fournies
 /// par l'UI).
-pub fn settings_url(kind: &str) -> Result<&'static str> {
+pub(crate) fn settings_url(kind: &str) -> Result<&'static str> {
     Ok(match kind {
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "system_audio" => "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
@@ -222,11 +222,12 @@ pub fn settings_url(kind: &str) -> Result<&'static str> {
 
 /// Linux : réglages du son à ouvrir pour le micro et l'audio des apps (programme, arguments),
 /// dans l'ordre de préférence.
-pub const LINUX_SOUND_SETTINGS: &[(&str, &[&str])] = &[("gnome-control-center", &["sound"]), ("pavucontrol", &[])];
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used on Linux"))]
+pub(crate) const LINUX_SOUND_SETTINGS: &[(&str, &[&str])] = &[("gnome-control-center", &["sound"]), ("pavucontrol", &[])];
 
 /// Ouvre la page des réglages du droit demandé : Réglages Système sur macOS, réglages du son
 /// sous Linux (micro et audio des apps seulement).
-pub fn open_settings(kind: &str) -> Result<()> {
+pub(crate) fn open_settings(kind: &str) -> Result<()> {
     let url = settings_url(kind)?;
     #[cfg(target_os = "macos")]
     {
@@ -271,7 +272,7 @@ mod tests {
 
     #[test]
     fn droits_connus_et_adresses_fixes() {
-        for k in KINDS {
+        for k in PERMISSION_KINDS {
             assert!(check_kind(k).is_ok());
             assert!(settings_url(k).unwrap().starts_with("x-apple.systempreferences:"));
         }

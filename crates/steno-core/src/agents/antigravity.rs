@@ -21,21 +21,21 @@ const BIN: &str = "agy";
 /// incomplete reports "output too large".
 fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
     if out.cancelled {
-        anyhow::bail!("annulée");
+        return Err(AgentError::Cancelled.into());
     }
     if !out.success() && out.stdout_incomplete() {
-        anyhow::bail!("{}", out.error_message("Antigravity"));
+        return Err(out.failure("Antigravity").into());
     }
     let (answer, conv, err) = parse_output(out.complete_stdout("Antigravity")?);
     if !out.success() || (answer.is_empty() && err.is_some()) {
-        anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Antigravity")));
+        return Err(err.map_or_else(|| out.failure("Antigravity"), AgentError::reported).into());
     }
     Ok((answer, conv))
 }
 const API_KEY_ENV: &[&str] = &["GEMINI_API_KEY", "GOOGLE_API_KEY"];
 
 #[derive(Default)]
-pub struct Antigravity;
+pub(crate) struct Antigravity;
 
 pub(crate) fn build_args(req: &RunRequest, prompt: &str) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), prompt.into(), "--output-format".into(), "json".into()];
@@ -112,7 +112,7 @@ impl AgentAdapter for Antigravity {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Antigravity ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("Antigravity (« agy ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Antigravity", bin: BIN })?;
         let instructions = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = format!("{instructions}\n\n---\n\n{}", req.prompt);
         match &req.tools {
@@ -130,7 +130,7 @@ impl AgentAdapter for Antigravity {
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
         let (answer, conv) = outcome(&out)?;
-        Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model.clone(), denied_tools: vec![] })
+        Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model.clone() })
     }
 }
 
@@ -147,7 +147,6 @@ mod tests {
         let r = RunRequest {
             run_dir: PathBuf::from("/tmp"),
             prompt: String::new(),
-            tier: Tier::Summary,
             model: Some("gemini-x".into()),
             effort: Some("max".into()),
             session: SessionMode::Resume("c-1".into()),

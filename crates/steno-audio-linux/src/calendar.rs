@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local};
 
 use crate::ical;
-use crate::protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
+use steno_protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
 
 struct Source {
     name: Option<String>,

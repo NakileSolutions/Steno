@@ -1,0 +1,201 @@
+//! Session en direct : pilote le sidecar audio, le cycle de vie des réunions, l'écriture
+//! des segments, l'anti-écho, le mot d'appel et l'aparté (PLAN §5.1, §6, §7.1).
+
+mod commands;
+mod events;
+mod post_meeting;
+mod session;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use post_meeting::{diarize, retranscribe};
+
+use crate::core::{Inner, create_request};
+use crate::echo::EchoFilter;
+use crate::events::{CoreEvent, Levels};
+use crate::model::{Meeting, Segment};
+use crate::sidecar::{RetranscribeItem, RetranscribedItem, SidecarCommand, SidecarEvent, SidecarProcess, Turn};
+use crate::wake::Detector;
+use crate::wake::assembler::{Assembled, CommandAssembler, Utterance};
+use crate::{db::NewSegment, now_iso};
+use anyhow::{Context, Result, anyhow, bail};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot};
+
+/// Commande de lancement du sidecar.
+#[derive(Debug, Clone)]
+pub struct SidecarSpec {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+pub(crate) enum LiveCmd {
+    /// `in_person` : réunion en présentiel (micro seul).
+    Start {
+        title: Option<String>,
+        in_person: bool,
+        reply: oneshot::Sender<Result<Meeting>>,
+    },
+    Stop {
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Aside(bool),
+    /// Coupe (ou rétablit) le micro dans Sténo.
+    Mute(bool),
+    /// Pause / reprise de l'écoute (la réunion continue, rien n'est transcrit).
+    Pause(bool),
+    NextConfidential(bool),
+    /// Arrêt demandé à la voix ou par une demande tapée (« arrête l'écoute »).
+    StopRequested,
+    SettingsChanged,
+    WakeTest {
+        seconds: u32,
+        reply: oneshot::Sender<Result<String>>,
+    },
+    Diarize {
+        meeting_id: String,
+        reply: oneshot::Sender<Result<Vec<Turn>>>,
+    },
+    /// Événements du calendrier entre deux instants (ISO 8601).
+    Calendar {
+        from: Option<String>,
+        to: Option<String>,
+        reply: oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>>,
+    },
+    Retranscribe {
+        meeting_id: String,
+        language: String,
+        items: Vec<RetranscribeItem>,
+        reply: oneshot::Sender<Result<Vec<RetranscribedItem>>>,
+    },
+    /// Redemande l'état des permissions au sidecar.
+    RefreshPermissions,
+    /// Déclenche l'invite système d'un droit.
+    RequestPermission(String),
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub(crate) struct LiveHandle {
+    tx: mpsc::UnboundedSender<LiveCmd>,
+}
+
+impl LiveHandle {
+    pub(crate) fn send(&self, cmd: LiveCmd) -> bool {
+        self.tx.send(cmd).is_ok()
+    }
+}
+
+/// Délai avant de clore la commande d'aparté après le relâchement du raccourci.
+const ASIDE_GRACE: Duration = Duration::from_millis(2500);
+
+/// A transcribed sentence received from the sidecar (`SidecarEvent::Segment`).
+struct IncomingSegment<'a> {
+    ts: String,
+    t0: Option<f64>,
+    t1: Option<f64>,
+    channel: &'a str,
+    text: &'a str,
+    private: bool,
+    /// Speaker recognized live on the "them" channel (`S3`).
+    live_speaker: Option<&'a str>,
+}
+
+struct Session {
+    inner: Arc<Inner>,
+    sidecar: Option<SidecarProcess>,
+    events: Option<mpsc::UnboundedReceiver<SidecarEvent>>,
+    meeting: Option<Meeting>,
+    capturing: bool,
+    detector: Detector,
+    assembler: CommandAssembler,
+    echo: EchoFilter,
+    echo_ids: HashSet<i64>,
+    aside: bool,
+    aside_buf: Vec<(i64, String)>,
+    aside_flush_at: Option<Instant>,
+    end_at: Option<Instant>,
+    /// Appels en cours (app, titre), du plus ancien au plus récent.
+    calls: Vec<(String, Option<String>)>,
+    /// Micro demandé au sidecar (UID, `None` = défaut du système).
+    input_device: Option<String>,
+    next_confidential: bool,
+    mic_muted: bool,
+    paused: bool,
+    wake_waiters: Vec<oneshot::Sender<Result<String>>>,
+    diarize_waiters: HashMap<String, oneshot::Sender<Result<Vec<Turn>>>>,
+    retranscribe_waiters: HashMap<String, oneshot::Sender<Result<Vec<RetranscribedItem>>>>,
+    calendar_waiters: Vec<oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>>>,
+    restart_at: Option<Instant>,
+    backoff: Duration,
+    t_offset: f64,
+    t_max: f64,
+    levels: Levels,
+    last_level_emit: Instant,
+    close_stale: bool,
+}
+
+/// `close_stale`: close a meeting left live by a crash. False when another process (the app)
+/// is running and still records that meeting.
+pub(crate) fn spawn(inner: Arc<Inner>, close_stale: bool) -> LiveHandle {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let detector = Detector::new(&inner.settings().voice);
+    let mut s = Session {
+        inner,
+        sidecar: None,
+        events: None,
+        meeting: None,
+        capturing: false,
+        detector,
+        assembler: CommandAssembler::new(),
+        echo: EchoFilter::new(),
+        echo_ids: HashSet::new(),
+        aside: false,
+        aside_buf: vec![],
+        aside_flush_at: None,
+        end_at: None,
+        calls: vec![],
+        input_device: None,
+        next_confidential: false,
+        mic_muted: false,
+        paused: false,
+        wake_waiters: vec![],
+        diarize_waiters: HashMap::new(),
+        retranscribe_waiters: HashMap::new(),
+        calendar_waiters: vec![],
+        restart_at: None,
+        backoff: Duration::from_secs(2),
+        t_offset: 0.0,
+        t_max: 0.0,
+        levels: Levels { me: -90.0, them: -90.0 },
+        last_level_emit: Instant::now(),
+        close_stale,
+    };
+    let tasks = s.inner.tasks.clone();
+    tasks.spawn(async move { s.run(rx).await });
+    LiveHandle { tx }
+}
+
+async fn recv_opt(rx: &mut Option<mpsc::UnboundedReceiver<SidecarEvent>>) -> Option<SidecarEvent> {
+    match rx {
+        Some(r) => r.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Sortie par défaut si c'est un casque ou des écouteurs (Bluetooth, USB).
+pub(crate) fn headset_default(d: &crate::sidecar::AudioDevices) -> Option<String> {
+    d.outputs.iter().find(|o| o.default && matches!(o.transport.as_str(), "bluetooth" | "usb")).map(|o| o.id.clone())
+}
+
+/// Apps surveillées (activées) au format du protocole.
+pub fn watch_list(audio: &crate::settings::AudioSettings) -> Vec<crate::sidecar::WatchApp> {
+    audio
+        .call_apps
+        .iter()
+        .filter(|a| a.enabled)
+        .map(|a| crate::sidecar::WatchApp { id: a.id.clone(), name: a.name.clone(), bundles: a.bundles.clone() })
+        .collect()
+}

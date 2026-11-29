@@ -22,7 +22,8 @@ use futures_util::stream::Stream;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::path::PathBuf;
-use steno_core::Core;
+use steno_core::api::ApiError;
+use steno_core::core::Core;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
@@ -111,11 +112,16 @@ async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: axum::b
             Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("JSON invalide : {e}") }))).into_response(),
         }
     };
-    // Unknown command: 404, whatever the language of the error message.
-    let status = if steno_core::api::COMMANDS.contains(&cmd.as_str()) { StatusCode::BAD_REQUEST } else { StatusCode::NOT_FOUND };
     match steno_core::api::dispatch(&core, &cmd, args).await {
         Ok(v) => Json(v).into_response(),
-        Err(msg) => (status, Json(json!({ "error": msg }))).into_response(),
+        Err(err) => {
+            // Unknown command: 404, whatever the language of the error message.
+            let status = match err {
+                ApiError::UnknownCommand { .. } => StatusCode::NOT_FOUND,
+                ApiError::InvalidArgument(_) | ApiError::Failed(_) => StatusCode::BAD_REQUEST,
+            };
+            (status, Json(json!({ "error": err.to_string() }))).into_response()
+        }
     }
 }
 

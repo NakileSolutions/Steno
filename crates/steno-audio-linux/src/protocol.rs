@@ -5,22 +5,19 @@
 //! - Sidecar → cœur : [`Outgoing`] (champ "type").
 //! - Cœur → sidecar : [`Command`] (champ "cmd"). Les champs inconnus sont ignorés ; une commande
 //!   inconnue ou illisible produit une erreur `bad_command`.
+//!
+//! The wire types shared with the core come from `steno-protocol`; the round-trip tests below
+//! check that what the core sends and reads matches this strict side.
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use steno_protocol::{
+    AUDIO_FILES, AudioDevices, CalendarEvent, CaptureState, Channel, ErrorCode, PERMISSION_KINDS, PermissionValue, RetranscribeItem,
+    RetranscribedItem, SILENCE_RANGE, SOUNDS, Turn, WAKE_TEST_SECONDS, round,
+};
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // MARK: - Types partagés
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-#[expect(dead_code, reason = "`Denied` is part of the protocol contract but never true on Linux, which has no permission prompts")]
-pub(crate) enum PermissionValue {
-    Granted,
-    Denied,
-    Unknown,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PermissionsSnapshot {
@@ -28,67 +25,6 @@ pub(crate) struct PermissionsSnapshot {
     pub system_audio: PermissionValue,
     pub accessibility: PermissionValue,
     pub calendar: PermissionValue,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum CaptureState {
-    Listening,
-    Paused,
-    Stopped,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Channel {
-    Me,
-    Them,
-}
-
-impl Channel {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Channel::Me => "me",
-            Channel::Them => "them",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[expect(dead_code, reason = "`MicDenied` and `SystemAudioDenied` are part of the protocol contract but only sent on macOS")]
-pub(crate) enum ErrorCode {
-    #[serde(rename = "mic_denied")]
-    MicDenied,
-    #[serde(rename = "system_audio_denied")]
-    SystemAudioDenied,
-    #[serde(rename = "tap_failed")]
-    TapFailed,
-    #[serde(rename = "device_changed")]
-    DeviceChanged,
-    /// Micro demandé introuvable (ou débranché) : le micro par défaut est utilisé.
-    #[serde(rename = "device_missing")]
-    DeviceMissing,
-    #[serde(rename = "asr_failed")]
-    AsrFailed,
-    #[serde(rename = "model_missing")]
-    ModelMissing,
-    #[serde(rename = "bad_command")]
-    BadCommand,
-}
-
-impl ErrorCode {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            ErrorCode::MicDenied => "mic_denied",
-            ErrorCode::SystemAudioDenied => "system_audio_denied",
-            ErrorCode::TapFailed => "tap_failed",
-            ErrorCode::DeviceChanged => "device_changed",
-            ErrorCode::DeviceMissing => "device_missing",
-            ErrorCode::AsrFailed => "asr_failed",
-            ErrorCode::ModelMissing => "model_missing",
-            ErrorCode::BadCommand => "bad_command",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,67 +140,6 @@ pub(crate) fn selection_label(s: &DeviceSelection) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct DiarizationTurn {
-    pub t0: f64,
-    pub t1: f64,
-    pub speaker: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-pub(crate) struct RetranscribeItem {
-    pub id: i64,
-    pub file: String,
-    pub t0: f64,
-    pub t1: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct RetranscribedItem {
-    pub id: i64,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct AudioDeviceInfo {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "default")]
-    pub is_default: bool,
-    /// `builtin | usb | bluetooth | virtual | aggregate | other`.
-    pub transport: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct AudioDeviceList {
-    pub inputs: Vec<AudioDeviceInfo>,
-    pub outputs: Vec<AudioDeviceInfo>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct CalendarAttendee {
-    pub name: Option<String>,
-    pub email: Option<String>,
-    /// `accepted | declined | tentative | pending | unknown`.
-    pub status: String,
-    pub organizer: bool,
-    pub me: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct CalendarEvent {
-    pub id: String,
-    pub title: String,
-    pub start: String,
-    pub end: String,
-    pub all_day: bool,
-    pub location: Option<String>,
-    pub url: Option<String>,
-    pub notes: Option<String>,
-    pub calendar: Option<String>,
-    pub attendees: Vec<CalendarAttendee>,
-}
-
 // MARK: - Sidecar → cœur
 
 #[derive(Debug, Clone, PartialEq)]
@@ -285,14 +160,14 @@ pub(crate) enum Outgoing {
         me: f64,
         them: f64,
     },
-    Devices(AudioDeviceList),
+    Devices(AudioDevices),
     State(CaptureState),
     WakeTest {
         text: String,
     },
     Diarization {
         meeting_id: String,
-        turns: Vec<DiarizationTurn>,
+        turns: Vec<Turn>,
     },
     Calendar {
         events: Vec<CalendarEvent>,
@@ -306,15 +181,6 @@ pub(crate) enum Outgoing {
         message: String,
         recoverable: bool,
     },
-}
-
-/// Arrondit et neutralise les valeurs non finies.
-pub(crate) fn round(value: f64, decimals: i32) -> f64 {
-    if !value.is_finite() {
-        return 0.0;
-    }
-    let f = 10f64.powi(decimals);
-    (value * f).round() / f
 }
 
 impl Outgoing {
@@ -392,9 +258,6 @@ impl Default for StartOptions {
     }
 }
 
-/// Bornes raisonnables pour `silence_ms`.
-pub(crate) const SILENCE_RANGE: (u32, u32) = (300, 3000);
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Command {
     Watch(Vec<WatchedApp>),
@@ -435,10 +298,6 @@ impl ParseError {
         }
     }
 }
-
-pub(crate) const SOUNDS: [&str; 1] = ["detect"];
-pub(crate) const PERMISSION_KINDS: [&str; 4] = ["microphone", "system_audio", "accessibility", "calendar"];
-const AUDIO_FILES: [&str; 2] = ["them.wav", "me.wav"];
 
 struct Fields<'a> {
     cmd: &'a str,
@@ -594,7 +453,8 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
             if !s.is_finite() {
                 s = 8.0;
             }
-            Ok(Command::WakeTest { seconds: s.clamp(1.0, 30.0) })
+            let (min, max) = WAKE_TEST_SECONDS;
+            Ok(Command::WakeTest { seconds: s.clamp(f64::from(min), f64::from(max)) })
         }
         "diarize" => {
             let meeting_id = f.string("meeting_id")?.filter(|s| !s.is_empty()).ok_or_else(|| f.bad("meeting_id"))?;
@@ -641,14 +501,13 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
     }
 }
 
-/// `2026-11-26T10:41:12+01:00` : ISO 8601, heure locale, décalage avec deux-points (jamais « Z »).
-pub(crate) fn iso8601(t: chrono::DateTime<chrono::Local>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
-}
+#[cfg(test)]
+mod round_trip;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use steno_protocol::AudioDevice;
 
     #[test]
     fn messages_sortants_au_format_du_contrat() {
@@ -673,8 +532,8 @@ mod tests {
         assert_eq!(l["them"], -24.1);
         let e = Outgoing::Error { code: ErrorCode::TapFailed, message: "x".into(), recoverable: true }.to_json();
         assert_eq!(e["code"], "tap_failed");
-        let d = Outgoing::Devices(AudioDeviceList {
-            inputs: vec![AudioDeviceInfo { id: "a".into(), name: "A".into(), is_default: true, transport: "usb".into() }],
+        let d = Outgoing::Devices(AudioDevices {
+            inputs: vec![AudioDevice { id: "a".into(), name: "A".into(), default: true, transport: "usb".into() }],
             outputs: vec![],
         })
         .to_json();
@@ -749,13 +608,5 @@ mod tests {
         let (a, u) = WatchedApp::from_catalog("teams,slack,inconnue");
         assert_eq!(a.len(), 2);
         assert_eq!(u, vec!["inconnue"]);
-    }
-
-    #[test]
-    fn horodatage_sans_z() {
-        let t = chrono::Local::now();
-        let s = iso8601(t);
-        assert!(!s.ends_with('Z'));
-        assert_eq!(&s[s.len() - 3..s.len() - 2], ":");
     }
 }

@@ -1,0 +1,408 @@
+//! Meetings: lifecycle, planned meetings, participants and meeting context.
+
+use super::Db;
+use super::rows::{MEETING_COLS, b, meeting_row, utc_now};
+use super::search::fts_query;
+use crate::model::*;
+use crate::now_iso;
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+
+impl Db {
+    // ---------------------------------------------------------------- réunions
+
+    pub fn insert_meeting(&self, m: &Meeting) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                &format!("INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"),
+                params![
+                    m.id,
+                    m.title,
+                    m.title_source,
+                    m.started_at,
+                    m.ended_at,
+                    m.status,
+                    m.confidential as i64,
+                    m.agent_provider,
+                    m.agent_session_id,
+                    m.correlation,
+                    m.call_app
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn meeting_exists(&self, id: &str) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT 1 FROM meetings WHERE id=?1", [id], |_| Ok(())).optional().map(|o| o.is_some()))
+    }
+
+    pub fn get_meeting(&self, id: &str) -> Result<Option<Meeting>> {
+        self.with(|c| c.query_row(&format!("SELECT {MEETING_COLS} FROM meetings WHERE id=?1"), [id], meeting_row).optional())
+    }
+
+    /// Réunion en cours (statut `live`), la plus récente.
+    pub fn live_meeting(&self) -> Result<Option<Meeting>> {
+        self.with(|c| {
+            c.query_row(
+                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY started_at DESC LIMIT 1"),
+                [],
+                meeting_row,
+            )
+            .optional()
+        })
+    }
+
+    pub fn list_meetings(&self, f: &MeetingFilter) -> Result<Vec<MeetingSummary>> {
+        let limit = f.limit.unwrap_or(200).clamp(1, 5000);
+        let offset = f.offset.unwrap_or(0).max(0);
+        let fts = f.query.as_deref().and_then(fts_query);
+        self.with(|c| {
+            let mut sql = String::from(
+                "SELECT m.id, m.title, m.title_source, m.started_at, m.ended_at, m.status, m.confidential, \
+                 m.agent_provider, m.agent_session_id, m.correlation, m.call_app, \
+                 COALESCE((SELECT correlated FROM reports r WHERE r.meeting_id=m.id),0), \
+                 (SELECT COUNT(*) FROM actions a WHERE a.meeting_id=m.id AND a.status='open'), \
+                 (SELECT COUNT(*) FROM segments s WHERE s.meeting_id=m.id AND s.is_echo=0), ",
+            );
+            let mut args: Vec<rusqlite::types::Value> = vec![];
+            if let Some(q) = &fts {
+                // ?1 est utilisé plus bas ; l'extrait est calculé après coup (une requête par réunion
+                // affichée, bornée par les identifiants de ses segments).
+                args.push(q.clone().into());
+            }
+            sql.push_str("NULL AS snip ");
+            sql.push_str("FROM meetings m WHERE 1=1 ");
+            if fts.is_some() {
+                sql.push_str(
+                    "AND (m.id IN (SELECT s.meeting_id FROM segments_fts JOIN segments s ON s.id = segments_fts.rowid \
+                       WHERE segments_fts MATCH ?1 AND s.private = 0) \
+                     OR m.id IN (SELECT r.meeting_id FROM reports_fts JOIN reports r ON r.rowid = reports_fts.rowid \
+                       WHERE reports_fts MATCH ?1) \
+                     OR m.title LIKE '%' || ?2 || '%') ",
+                );
+                args.push(f.query.clone().unwrap_or_default().into());
+            }
+            if let Some(from) = &f.from {
+                sql.push_str(&format!("AND m.started_at >= ?{} ", args.len() + 1));
+                args.push(from.clone().into());
+            }
+            if let Some(to) = &f.to {
+                sql.push_str(&format!("AND substr(m.started_at,1,10) <= ?{} ", args.len() + 1));
+                args.push(to.clone().into());
+            }
+            if let Some(cor) = f.correlated {
+                sql.push_str(if cor {
+                    "AND EXISTS (SELECT 1 FROM reports r WHERE r.meeting_id=m.id AND r.correlated=1) "
+                } else {
+                    "AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.meeting_id=m.id AND r.correlated=1) "
+                });
+            }
+            if f.open_actions == Some(true) {
+                sql.push_str("AND EXISTS (SELECT 1 FROM actions a WHERE a.meeting_id=m.id AND a.status='open') ");
+            }
+            sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
+            let mut st = c.prepare(&sql)?;
+            let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(MeetingSummary {
+                    meeting: meeting_row(r)?,
+                    correlated: b(r.get(11)?),
+                    open_actions: r.get(12)?,
+                    segment_count: r.get(13)?,
+                    snippet: r.get(14)?,
+                })
+            })?;
+            let mut list: Vec<MeetingSummary> = rows.collect::<rusqlite::Result<_>>()?;
+            if let Some(q) = &fts {
+                let mut range = c.prepare("SELECT MIN(id), MAX(id) FROM segments WHERE meeting_id=?1")?;
+                let mut snip = c.prepare(
+                    "SELECT snippet(segments_fts, 0, '', '', '…', 12) FROM segments_fts \
+                     JOIN segments s ON s.id = segments_fts.rowid \
+                     WHERE segments_fts MATCH ?1 AND segments_fts.rowid BETWEEN ?2 AND ?3 \
+                       AND s.meeting_id = ?4 AND s.private = 0 LIMIT 1",
+                )?;
+                for m in list.iter_mut() {
+                    let (lo, hi): (Option<i64>, Option<i64>) = range.query_row([&m.meeting.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    if let (Some(lo), Some(hi)) = (lo, hi) {
+                        m.snippet = snip.query_row(params![q, lo, hi, m.meeting.id], |r| r.get(0)).optional()?;
+                    }
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    pub fn set_meeting_status(&self, id: &str, status: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET status=?2 WHERE id=?1", params![id, status]))?;
+        Ok(())
+    }
+
+    pub(crate) fn end_meeting(&self, id: &str, ended_at: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET status='ended', ended_at=?2 WHERE id=?1 AND status='live'", params![id, ended_at]))?;
+        Ok(())
+    }
+
+    pub(crate) fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
+        Ok(())
+    }
+
+    /// Met à jour le titre seulement s'il ne vient pas de l'utilisateur.
+    pub(crate) fn set_meeting_title_auto(&self, id: &str, title: &str, source: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE meetings SET title=?2, title_source=?3 WHERE id=?1 AND COALESCE(title_source,'') <> 'user'",
+                params![id, title, source],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET confidential=?2 WHERE id=?1", params![id, on as i64]))?;
+        Ok(())
+    }
+
+    pub(crate) fn set_agent_session(&self, id: &str, provider: &str, session: Option<&str>) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=?3 WHERE id=?1", params![id, provider, session]))?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_meeting(&self, id: &str) -> Result<()> {
+        self.tx(|t| {
+            t.execute("DELETE FROM jobs WHERE meeting_id=?1", [id])?;
+            t.execute("DELETE FROM meetings WHERE id=?1", [id])
+        })?;
+        Ok(())
+    }
+
+    /// Identifiants des N dernières réunions terminées.
+    pub(crate) fn recent_meeting_ids(&self, n: i64) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id FROM meetings ORDER BY started_at DESC LIMIT ?1")?;
+            let rows = st.query_map([n], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// Ids of the confidential meetings.
+    pub fn confidential_meeting_ids(&self) -> Result<std::collections::HashSet<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id FROM meetings WHERE confidential = 1")?;
+            let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect()
+        })
+    }
+
+    // ---------- Contexte de réunion ----------
+
+    /// Contexte d'une réunion : texte, modèle et liste des documents (sans leur texte).
+    pub(crate) fn meeting_context(&self, meeting_id: &str) -> Result<crate::context::MeetingContext> {
+        self.with(|c| {
+            let (text, template): (String, Option<String>) = c
+                .query_row("SELECT text, template FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+                .unwrap_or_default();
+            let mut st = c.prepare(
+                "SELECT id, meeting_id, name, kind, size, length(text), truncated, added_at FROM context_files \
+                 WHERE meeting_id=?1 ORDER BY id",
+            )?;
+            let files = st
+                .query_map([meeting_id], |r| {
+                    Ok(crate::context::ContextFile {
+                        id: r.get(0)?,
+                        meeting_id: r.get(1)?,
+                        name: r.get(2)?,
+                        kind: r.get(3)?,
+                        size: r.get(4)?,
+                        chars: r.get(5)?,
+                        truncated: r.get::<_, i64>(6)? != 0,
+                        added_at: r.get(7)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(crate::context::MeetingContext {
+                meeting_id: meeting_id.into(),
+                text,
+                template,
+                files,
+                report_at: None,
+                inherited_template: None,
+            })
+        })
+    }
+
+    // ---------- Réunions prévues et participants ----------
+
+    /// Réunions prévues, de la plus proche à la plus lointaine (celles de plus d'un jour dans le
+    /// passé sont ignorées).
+    pub(crate) fn planned_meetings(&self) -> Result<Vec<Meeting>> {
+        let since = (chrono::Local::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        self.with(|c| {
+            let mut st =
+                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"))?;
+            let rows = st.query_map([since], meeting_row)?;
+            rows.collect()
+        })
+    }
+
+    /// Réunion prévue à reprendre maintenant : heure prévue entre `before_min` minutes avant et
+    /// `after_min` minutes après `now`, la plus proche.
+    pub(crate) fn due_planned_meeting(
+        &self,
+        now: chrono::DateTime<chrono::Local>,
+        before_min: i64,
+        after_min: i64,
+    ) -> Result<Option<Meeting>> {
+        let lo = (now - chrono::Duration::minutes(after_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        let hi = (now + chrono::Duration::minutes(before_min)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+        let list: Vec<Meeting> = self.with(|c| {
+            let mut st =
+                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"))?;
+            let rows = st.query_map([lo, hi], meeting_row)?;
+            rows.collect()
+        })?;
+        Ok(list.into_iter().min_by_key(|m| {
+            chrono::DateTime::parse_from_rfc3339(&m.started_at).map(|t| (t.timestamp() - now.timestamp()).abs()).unwrap_or(i64::MAX)
+        }))
+    }
+
+    /// Une réunion prévue démarre : statut `live`, heure réelle de début, app de l'appel.
+    pub(crate) fn activate_planned(&self, id: &str, started_at: &str, call_app: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE meetings SET status='live', started_at=?2, call_app=COALESCE(?3, call_app) WHERE id=?1 AND status='planned'",
+                params![id, started_at, call_app],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn set_meeting_event(&self, meeting_id: &str, event_id: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO meeting_context (meeting_id, text, event_id, updated_at) VALUES (?1,'',?2,NULL) \
+                 ON CONFLICT(meeting_id) DO UPDATE SET event_id=excluded.event_id",
+                params![meeting_id, event_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Réunion (prévue ou passée) liée à un événement du calendrier.
+    pub(crate) fn meeting_for_event(&self, event_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT x.meeting_id FROM meeting_context x JOIN meetings m ON m.id = x.meeting_id WHERE x.event_id=?1 \
+                 ORDER BY m.started_at DESC LIMIT 1",
+                [event_id],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn participants(&self, meeting_id: &str) -> Result<Vec<crate::planning::Participant>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT name, email, source FROM meeting_participants WHERE meeting_id=?1 ORDER BY id")?;
+            let rows =
+                st.query_map([meeting_id], |r| Ok(crate::planning::Participant { name: r.get(0)?, email: r.get(1)?, source: r.get(2)? }))?;
+            rows.collect()
+        })
+    }
+
+    pub(crate) fn set_participants(&self, meeting_id: &str, list: &[crate::planning::Participant]) -> Result<()> {
+        self.tx(|t| {
+            t.execute("DELETE FROM meeting_participants WHERE meeting_id=?1", [meeting_id])?;
+            for p in list {
+                let name = p.name.trim();
+                if name.is_empty() {
+                    continue;
+                }
+                t.execute(
+                    "INSERT INTO meeting_participants (meeting_id, name, email, source) VALUES (?1,?2,?3,?4)",
+                    params![meeting_id, name, p.email.as_deref().map(str::trim).filter(|e| !e.is_empty()), p.source],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Dernière modification du contexte (texte, format ou documents), UTC.
+    pub(crate) fn touch_meeting_context(&self, meeting_id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO meeting_context (meeting_id, text, updated_at) VALUES (?1,'',?2) \
+                 ON CONFLICT(meeting_id) DO UPDATE SET updated_at=excluded.updated_at",
+                params![meeting_id, utc_now()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn context_updated_at(&self, meeting_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            Ok(c.query_row("SELECT updated_at FROM meeting_context WHERE meeting_id=?1", [meeting_id], |r| r.get(0)).optional()?.flatten())
+        })
+    }
+
+    /// Format choisi explicitement pour la réunion la plus récente du même titre (titre
+    /// normalisé : casse, chiffres et ponctuation ignorés ; titres déduits exclus).
+    pub(crate) fn template_for_title(&self, title: &str, exclude_meeting: &str) -> Result<Option<String>> {
+        let key = crate::text::title_key(title);
+        if key.is_empty() {
+            return Ok(None);
+        }
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.title, mc.template FROM meetings m JOIN meeting_context mc ON mc.meeting_id = m.id \
+                 WHERE mc.template IS NOT NULL AND mc.template <> '' AND m.id <> ?1 AND m.title IS NOT NULL \
+                 AND COALESCE(m.title_source, '') IN ('user', 'calendar', 'call_window') \
+                 ORDER BY m.started_at DESC LIMIT 500",
+            )?;
+            let rows = st
+                .query_map([exclude_meeting], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows.into_iter().find(|(t, _)| crate::text::title_key(t) == key).map(|(_, tpl)| tpl))
+        })
+    }
+
+    pub(crate) fn set_meeting_context(&self, meeting_id: &str, text: &str, template: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO meeting_context (meeting_id, text, template, updated_at) VALUES (?1,?2,?3,?4) \
+                 ON CONFLICT(meeting_id) DO UPDATE SET text=excluded.text, template=excluded.template, updated_at=excluded.updated_at",
+                params![meeting_id, text, template, utc_now()],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn add_context_file(&self, meeting_id: &str, name: &str, kind: &str, size: i64, text: &str, truncated: bool) -> Result<i64> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO context_files (meeting_id, name, kind, size, text, truncated, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![meeting_id, name, kind, size, text, truncated as i64, now_iso()],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    /// Supprime un document ; renvoie l'identifiant de sa réunion.
+    pub(crate) fn delete_context_file(&self, id: i64) -> Result<Option<String>> {
+        self.with(|c| {
+            let mid: Option<String> = c.query_row("SELECT meeting_id FROM context_files WHERE id=?1", [id], |r| r.get(0)).optional()?;
+            c.execute("DELETE FROM context_files WHERE id=?1", [id])?;
+            Ok(mid)
+        })
+    }
+
+    /// Texte des documents d'une réunion : (nom, texte, tronqué).
+    pub(crate) fn context_texts(&self, meeting_id: &str) -> Result<Vec<(String, String, bool)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT name, text, truncated FROM context_files WHERE meeting_id=?1 ORDER BY id")?;
+            let rows = st.query_map([meeting_id], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?;
+            rows.collect()
+        })
+    }
+}

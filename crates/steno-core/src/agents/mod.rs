@@ -5,13 +5,13 @@ mod antigravity;
 mod claude_code;
 mod codex;
 mod custom;
+mod error;
 mod gemini;
 mod grok;
 mod opencode;
-pub mod process;
+pub(crate) mod process;
 pub mod skill;
 
-use crate::model::Tier;
 use crate::policy::ReadOnlyPolicy;
 use anyhow::Result;
 use async_trait::async_trait;
@@ -22,13 +22,14 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub use antigravity::Antigravity;
-pub use claude_code::ClaudeCode;
-pub use codex::Codex;
-pub use custom::Custom;
-pub use gemini::Gemini;
-pub use grok::Grok;
-pub use opencode::OpenCode;
+pub(crate) use antigravity::Antigravity;
+pub(crate) use claude_code::ClaudeCode;
+pub(crate) use codex::Codex;
+pub(crate) use custom::Custom;
+pub(crate) use error::AgentError;
+pub(crate) use gemini::Gemini;
+pub(crate) use grok::Grok;
+pub(crate) use opencode::OpenCode;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -39,7 +40,7 @@ pub enum Support {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct Detection {
+pub(crate) struct Detection {
     pub installed: bool,
     pub version: Option<String>,
     pub path: Option<String>,
@@ -56,7 +57,7 @@ pub struct Capabilities {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpServer {
+pub(crate) struct McpServer {
     pub name: String,
     pub status: String,
 }
@@ -70,7 +71,7 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    pub fn new(id: &str, name: &str, note: Option<&str>) -> ModelInfo {
+    pub(crate) fn new(id: &str, name: &str, note: Option<&str>) -> ModelInfo {
         ModelInfo { id: id.into(), name: name.into(), note: note.map(String::from) }
     }
 }
@@ -92,28 +93,27 @@ pub struct AgentInfo {
 
 /// Consignes à installer dans le dossier d'exécution.
 #[derive(Debug, Clone)]
-pub struct Instructions {
+pub(crate) struct Instructions {
     pub markdown: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum SessionMode {
+pub(crate) enum SessionMode {
     None,
     New(String),
     Resume(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ToolAccess {
+pub(crate) enum ToolAccess {
     None,
     ReadOnly { connectors: Vec<String> },
 }
 
 #[derive(Debug, Clone)]
-pub struct RunRequest {
+pub(crate) struct RunRequest {
     pub run_dir: PathBuf,
     pub prompt: String,
-    pub tier: Tier,
     pub model: Option<String>,
     /// Niveau de réflexion (« low », « high »…), `None` = défaut du CLI.
     pub effort: Option<String>,
@@ -135,24 +135,22 @@ pub struct RunRequest {
 }
 
 #[derive(Debug, Clone)]
-pub enum AgentEvent {
-    Started { session_id: Option<String> },
+pub(crate) enum AgentEvent {
+    Started,
     ToolCall { name: String },
-    Text(String),
-    Stderr(String),
+    Text,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct RunResult {
+pub(crate) struct RunResult {
     pub answer: String,
     pub session_id: Option<String>,
     pub tools_used: Vec<String>,
     pub model: Option<String>,
-    pub denied_tools: Vec<String>,
 }
 
 #[async_trait]
-pub trait AgentAdapter: Send + Sync {
+pub(crate) trait AgentAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &'static str;
     fn support(&self) -> Support;
@@ -177,7 +175,7 @@ pub trait AgentAdapter: Send + Sync {
 }
 
 /// Construit l'adaptateur choisi. `custom_command` sert à l'adaptateur `custom`.
-pub fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn AgentAdapter>> {
+pub(crate) fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn AgentAdapter>> {
     Some(match id {
         "claude-code" => Arc::new(ClaudeCode),
         "codex" => Arc::new(Codex),
@@ -190,10 +188,10 @@ pub fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn AgentAdapte
     })
 }
 
-pub const ALL_IDS: [&str; 7] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom"];
+pub(crate) const ALL_IDS: [&str; 7] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom"];
 
 /// Détecte tous les agents connus.
-pub async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
+pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
     let mut out = vec![];
     for id in ALL_IDS {
         #[expect(clippy::expect_used, reason = "every id in `ALL_IDS` has an arm in `adapter_for`")]
@@ -215,7 +213,7 @@ pub async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
 }
 
 /// Prépare le dossier d'exécution : dossier, consignes, politique.
-pub async fn prepare_run_dir(
+pub(crate) async fn prepare_run_dir(
     adapter: &dyn AgentAdapter,
     run_dir: &Path,
     instructions: &Instructions,
@@ -229,12 +227,12 @@ pub async fn prepare_run_dir(
 }
 
 /// Chemin du fichier de politique d'une exécution.
-pub fn policy_file(run_dir: &Path, run_id: &str) -> PathBuf {
+pub(crate) fn policy_file(run_dir: &Path, run_id: &str) -> PathBuf {
     run_dir.join(".steno").join(format!("policy-{run_id}.json"))
 }
 
 /// Construit la politique d'une exécution et l'écrit sur disque.
-pub fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
+pub(crate) fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
     let mut readable = vec![req.run_dir.clone()];
     readable.extend(req.repos.iter().cloned());
     let (tools_enabled, servers) = match &req.tools {
@@ -259,7 +257,7 @@ pub fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
 }
 
 /// Supprime les fichiers temporaires d'une exécution.
-pub fn cleanup_run(req: &RunRequest) {
+pub(crate) fn cleanup_run(req: &RunRequest) {
     let d = req.run_dir.join(".steno");
     let _ = std::fs::remove_file(policy_file(&req.run_dir, &req.run_id));
     let _ = std::fs::remove_file(d.join(format!("count-{}", req.run_id)));
@@ -268,7 +266,7 @@ pub fn cleanup_run(req: &RunRequest) {
 }
 
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
-pub fn parse_mcp_list(out: &str) -> Vec<McpServer> {
+pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
     let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
         .expect("valid regex literal");
@@ -375,7 +373,7 @@ pub(crate) async fn detect_binary(bin: &str) -> Detection {
 
 /// Analyse générique d'une liste de modèles affichée par un CLI : une ligne par modèle,
 /// identifiant en premier mot, nom lisible ensuite (en-têtes et lignes décoratives ignorés).
-pub fn parse_model_list(out: &str) -> Vec<ModelInfo> {
+pub(crate) fn parse_model_list(out: &str) -> Vec<ModelInfo> {
     let mut v: Vec<ModelInfo> = vec![];
     for line in out.lines() {
         let l = line.trim().trim_start_matches(['*', '•', '-', '>', ' ']).trim();

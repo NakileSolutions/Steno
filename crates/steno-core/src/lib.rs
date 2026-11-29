@@ -7,33 +7,32 @@ pub mod agents;
 pub mod api;
 pub mod context;
 pub mod core;
-pub mod correlate;
+pub(crate) mod correlate;
 pub mod db;
 pub mod doctor;
-pub mod echo;
+pub(crate) mod echo;
 pub mod events;
 pub mod export;
 pub mod i18n;
 pub mod i18n_messages;
-pub mod instructions;
-pub mod jobs;
+pub(crate) mod instructions;
+pub(crate) mod jobs;
 pub mod live;
-pub mod maintenance;
+pub(crate) mod maintenance;
 pub mod model;
 pub mod paths;
 pub mod permissions;
 pub mod planning;
 pub mod policy;
-pub mod prompts;
+pub(crate) mod prompts;
 pub mod report;
 pub mod settings;
 pub mod sidecar;
-pub mod text;
+pub(crate) mod text;
 pub mod updates;
 pub mod wake;
 
-pub use crate::core::Core;
-pub use db::Db;
+pub(crate) use db::Db;
 
 /// Horodatage courant au format ISO 8601 avec fuseau local.
 pub fn now_iso() -> String {

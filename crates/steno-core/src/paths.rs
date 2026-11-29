@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 /// Dossier des données : `~/Library/Application Support/Steno` sur macOS,
 /// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`).
-pub fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     if let Ok(h) = std::env::var("STENO_HOME")
         && !h.is_empty()
     {
@@ -18,7 +18,7 @@ pub fn db_path() -> PathBuf {
 }
 
 /// Tampons audio temporaires : `~/Library/Caches/Steno` sur macOS, `~/.cache/Steno` sous Linux.
-pub fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     if std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
         return home().join("cache");
     }
@@ -26,19 +26,19 @@ pub fn cache_dir() -> PathBuf {
 }
 
 /// Dossiers d'exécution des agents (un par réunion, stable pour la reprise de session).
-pub fn runs_dir() -> PathBuf {
+pub(crate) fn runs_dir() -> PathBuf {
     home().join("runs")
 }
 
 /// Meeting id usable as a folder name: 1 to 128 characters among `A-Z a-z 0-9 _ -`
 /// (never `.`, `..` or `/`).
-pub fn valid_meeting_id(id: &str) -> bool {
+pub(crate) fn valid_meeting_id(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Folder of a meeting, direct child of `base` (`runs`, `cache`); `None` if the id cannot
 /// name such a folder.
-pub fn meeting_subdir(base: &std::path::Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn meeting_subdir(base: &std::path::Path, id: &str) -> Option<PathBuf> {
     if !valid_meeting_id(id) {
         return None;
     }
@@ -46,7 +46,7 @@ pub fn meeting_subdir(base: &std::path::Path, id: &str) -> Option<PathBuf> {
     (dir.parent() == Some(base) && dir.file_name().map(|n| n == id).unwrap_or(false)).then_some(dir)
 }
 
-pub fn backups_dir() -> PathBuf {
+pub(crate) fn backups_dir() -> PathBuf {
     home().join("backups")
 }
 
@@ -57,10 +57,12 @@ pub fn logs_dir() -> PathBuf {
 /// Modèles audio du sidecar Linux (Parakeet, Silero…) : `STENO_MODELS_DIR`, sinon
 /// `$STENO_HOME/models` si `STENO_HOME` est fixé, sinon `~/.local/share/Steno/models`.
 /// (Sur macOS, le sidecar Swift range ses modèles lui-même, via FluidAudio.)
-pub fn models_dir() -> PathBuf {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux sidecar has a models folder"))]
+pub(crate) fn models_dir() -> PathBuf {
     models_dir_from(std::env::var("STENO_MODELS_DIR").ok().as_deref(), std::env::var("STENO_HOME").ok().as_deref(), dirs::data_dir())
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only the Linux sidecar has a models folder"))]
 fn models_dir_from(models: Option<&str>, steno_home: Option<&str>, data: Option<PathBuf>) -> PathBuf {
     if let Some(m) = models.filter(|m| !m.is_empty()) {
         return PathBuf::from(m);
@@ -113,7 +115,7 @@ pub fn ensure_dirs() -> std::io::Result<()> {
 /// Creates a folder (and its parents) readable by the user only (0700 on Unix); an existing
 /// folder is brought back to 0700 when possible. Transcripts, prompts and logs are stored
 /// there.
-pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
     }
@@ -131,7 +133,7 @@ pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Writes a file readable by the user only (0600 on Unix), even if it already existed.
-pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);

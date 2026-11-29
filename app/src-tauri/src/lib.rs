@@ -6,10 +6,11 @@ mod notify;
 mod shortcuts;
 mod tray;
 
+use steno_core::core::Core;
 use steno_core::core::CoreOptions;
+use steno_core::db::Db;
 use steno_core::events::CoreEvent;
 use steno_core::live::SidecarSpec;
-use steno_core::{Core, Db};
 use tauri::{Emitter, Manager, WindowEvent};
 
 pub struct AppState {
@@ -296,8 +297,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             steno_core::paths::ensure_dirs()?;
             let db = Db::open_default()?;
-            let core =
-                Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()), agent_override: None })?;
+            let core = Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()) })?;
             // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
             // même si l'app a été relancée entre-temps.
             let first_run = !core.onboarded()?;

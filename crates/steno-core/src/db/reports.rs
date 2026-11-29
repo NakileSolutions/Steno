@@ -1,0 +1,269 @@
+//! Reports, references, decisions, actions and drafts.
+
+use super::Db;
+use super::rows::{action_row, b, report_row};
+use crate::model::*;
+use crate::now_iso;
+use anyhow::Result;
+use rusqlite::{OptionalExtension, params};
+
+impl Db {
+    // ---------------------------------------------------------------- comptes rendus
+
+    /// Enregistre une nouvelle version du compte rendu et renvoie son numéro.
+    pub fn save_report(
+        &self,
+        meeting_id: &str,
+        markdown: &str,
+        provider: Option<&str>,
+        model: Option<&str>,
+        correlated: bool,
+    ) -> Result<i64> {
+        let now = now_iso();
+        self.tx(|t| {
+            let version: i64 =
+                t.query_row("SELECT COALESCE(MAX(version),0)+1 FROM report_versions WHERE meeting_id=?1", [meeting_id], |r| r.get(0))?;
+            t.execute(
+                "INSERT INTO report_versions (meeting_id, version, markdown, generated_at, provider, model, correlated) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![meeting_id, version, markdown, now, provider, model, correlated as i64],
+            )?;
+            t.execute(
+                "INSERT INTO reports (meeting_id, markdown, generated_at, provider, model, correlated, version) \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7) \
+                 ON CONFLICT(meeting_id) DO UPDATE SET markdown=excluded.markdown, generated_at=excluded.generated_at, \
+                 provider=excluded.provider, model=excluded.model, correlated=excluded.correlated, version=excluded.version",
+                params![meeting_id, markdown, now, provider, model, correlated as i64, version],
+            )?;
+            Ok(version)
+        })
+    }
+
+    pub fn get_report(&self, meeting_id: &str) -> Result<Option<Report>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT meeting_id, markdown, generated_at, provider, model, correlated, version FROM reports WHERE meeting_id=?1",
+                [meeting_id],
+                report_row,
+            )
+            .optional()
+        })
+    }
+
+    pub fn get_report_version(&self, meeting_id: &str, version: i64) -> Result<Option<Report>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT meeting_id, markdown, generated_at, provider, model, correlated, version \
+                 FROM report_versions WHERE meeting_id=?1 AND version=?2",
+                params![meeting_id, version],
+                report_row,
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn report_versions(&self, meeting_id: &str) -> Result<Vec<ReportVersion>> {
+        self.with(|c| {
+            let mut st =
+                c.prepare("SELECT version, generated_at, correlated FROM report_versions WHERE meeting_id=?1 ORDER BY version DESC")?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(ReportVersion {
+                    version: r.get(0)?,
+                    generated_at: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    correlated: b(r.get(2)?),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub(crate) fn replace_refs(&self, meeting_id: &str, refs: &[ReportRef]) -> Result<()> {
+        self.tx(|t| {
+            t.execute("DELETE FROM report_refs WHERE meeting_id=?1", [meeting_id])?;
+            for r in refs {
+                t.execute(
+                    "INSERT INTO report_refs (meeting_id, kind, ref, title, url, verified, note) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                    params![meeting_id, r.kind, r.reference, r.title, r.url, r.verified as i64, r.note],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn refs(&self, meeting_id: &str) -> Result<Vec<ReportRef>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, kind, ref, title, url, verified, note FROM report_refs WHERE meeting_id=?1 ORDER BY id")?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(ReportRef {
+                    id: r.get(0)?,
+                    kind: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    reference: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    title: r.get(3)?,
+                    url: r.get(4)?,
+                    verified: b(r.get::<_, Option<i64>>(5)?.unwrap_or(0)),
+                    note: r.get(6)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    // ---------------------------------------------------------------- décisions et actions
+
+    /// Remplace décisions et actions d'une réunion en conservant l'état « fait »
+    /// des actions dont le texte n'a pas changé.
+    pub fn replace_decisions_actions(
+        &self,
+        meeting_id: &str,
+        decisions: &[String],
+        actions: &[(Option<String>, String, Option<String>)],
+    ) -> Result<()> {
+        let now = now_iso();
+        self.tx(|t| {
+            let done: Vec<String> = {
+                let mut st = t.prepare("SELECT text FROM actions WHERE meeting_id=?1 AND status='done'")?;
+                let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
+            t.execute("DELETE FROM actions WHERE meeting_id=?1", [meeting_id])?;
+            for d in decisions {
+                t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
+            }
+            for (owner, text, due) in actions {
+                let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
+                t.execute(
+                    "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
+                    params![meeting_id, owner, text, due, status],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn add_action(&self, meeting_id: &str, owner: Option<&str>, text: &str, due: Option<&str>) -> Result<i64> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,'open')",
+                params![meeting_id, owner, text, due],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    pub fn decisions(&self, meeting_id: &str) -> Result<Vec<Decision>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, meeting_id, text, created_at FROM decisions WHERE meeting_id=?1 ORDER BY id")?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(Decision {
+                    id: r.get(0)?,
+                    meeting_id: r.get(1)?,
+                    text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub fn list_decisions(&self, since: Option<&str>) -> Result<Vec<Decision>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT d.id, d.meeting_id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
+                 WHERE (?1 IS NULL OR m.started_at >= ?1) ORDER BY m.started_at DESC, d.id",
+            )?;
+            let rows = st.query_map([since], |r| {
+                Ok(Decision {
+                    id: r.get(0)?,
+                    meeting_id: r.get(1)?,
+                    text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub fn actions(&self, meeting_id: &str) -> Result<Vec<Action>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, meeting_id, owner, text, due, status FROM actions WHERE meeting_id=?1 ORDER BY id")?;
+            let rows = st.query_map([meeting_id], action_row)?;
+            rows.collect()
+        })
+    }
+
+    pub fn list_actions(&self, f: &ActionFilter) -> Result<Vec<Action>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, m.title, m.started_at \
+                 FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                 WHERE (?1 IS NULL OR a.status=?1) \
+                   AND (?2 IS NULL OR a.owner LIKE '%' || ?2 || '%') \
+                   AND (?3 IS NULL OR m.started_at >= ?3) \
+                   AND (?4 IS NULL OR substr(m.started_at,1,10) <= ?4) \
+                 ORDER BY a.status='done', m.started_at DESC, a.id",
+            )?;
+            let rows = st.query_map(params![f.status, f.owner, f.from, f.to], |r| {
+                let mut a = action_row(r)?;
+                a.meeting_title = r.get(6)?;
+                a.meeting_started_at = r.get(7)?;
+                Ok(a)
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub fn set_action_status(&self, id: i64, status: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE actions SET status=?2 WHERE id=?1", params![id, status]))?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- brouillons
+
+    pub(crate) fn add_draft(&self, meeting_id: &str, kind: &str, target: Option<&str>, body: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO drafts (meeting_id, kind, target, body, created_at) VALUES (?1,?2,?3,?4,?5)",
+                params![meeting_id, kind, target, body, now_iso()],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_drafts(&self, meeting_id: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM drafts WHERE meeting_id=?1", [meeting_id]))?;
+        Ok(())
+    }
+
+    pub(crate) fn drafts(&self, meeting_id: &str) -> Result<Vec<Draft>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, kind, target, body, created_at FROM drafts WHERE meeting_id=?1 ORDER BY id")?;
+            let rows = st.query_map([meeting_id], |r| {
+                Ok(Draft {
+                    id: r.get(0)?,
+                    kind: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    target: r.get(2)?,
+                    body: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    created_at: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    pub fn meeting_detail(&self, id: &str) -> Result<Option<MeetingDetail>> {
+        let Some(meeting) = self.get_meeting(id)? else { return Ok(None) };
+        Ok(Some(MeetingDetail {
+            speakers: self.speakers(id)?,
+            notes: self.notes(id)?,
+            requests: self.requests(id)?,
+            report: self.get_report(id)?,
+            report_versions: self.report_versions(id)?,
+            refs: self.refs(id)?,
+            decisions: self.decisions(id)?,
+            actions: self.actions(id)?,
+            drafts: self.drafts(id)?,
+            meeting,
+        }))
+    }
+}

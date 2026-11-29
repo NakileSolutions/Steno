@@ -7,12 +7,12 @@
 use super::*;
 use crate::agents::process::run_streaming;
 
-pub struct Custom {
+pub(crate) struct Custom {
     template: String,
 }
 
 impl Custom {
-    pub fn new(template: &str) -> Custom {
+    pub(crate) fn new(template: &str) -> Custom {
         Custom { template: template.trim().to_string() }
     }
 }
@@ -96,10 +96,10 @@ impl AgentAdapter for Custom {
         let _ = std::fs::remove_file(&pf);
         let out = out?;
         if out.cancelled {
-            anyhow::bail!("annulée");
+            return Err(AgentError::Cancelled.into());
         }
         if !out.success() {
-            anyhow::bail!("{}", out.error_message("La commande personnalisée"));
+            return Err(out.failure("La commande personnalisée").into());
         }
         let answer = out.complete_stdout("La commande personnalisée")?.trim().to_string();
         Ok(RunResult { answer, model: req.model.clone(), ..Default::default() })
@@ -127,7 +127,6 @@ mod tests {
                 RunRequest {
                     run_dir: d.path().to_path_buf(),
                     prompt: "DEMANDE: bonjour".into(),
-                    tier: Tier::Quick,
                     model: None,
                     effort: None,
                     session: SessionMode::None,
@@ -154,7 +153,6 @@ mod tests {
         let req = RunRequest {
             run_dir: PathBuf::from("/tmp"),
             prompt: String::new(),
-            tier: Tier::Quick,
             model: None,
             effort: None,
             session: SessionMode::None,

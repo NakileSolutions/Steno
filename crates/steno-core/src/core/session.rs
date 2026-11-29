@@ -1,0 +1,164 @@
+//! Live session control: start, stop, pause, aside and meeting preparation.
+
+use super::Core;
+use crate::events::LiveState;
+use crate::live::LiveCmd;
+use crate::model::*;
+use crate::now_iso;
+use anyhow::{Context, Result, anyhow, bail};
+
+impl Core {
+    pub fn live_state(&self) -> LiveState {
+        let mut s = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        s.pending_requests = self.inner.db.count_active_requests().unwrap_or(0);
+        if let Some(m) = &s.meeting
+            && let Ok(Some(fresh)) = self.inner.db.get_meeting(&m.id)
+        {
+            s.meeting = Some(fresh);
+        }
+        self.inner.localized_live(s)
+    }
+
+    /// Démarre une réunion manuellement.
+    pub async fn start_meeting(&self, title: Option<String>) -> Result<Meeting> {
+        self.start_meeting_with(title, false).await
+    }
+
+    /// `in_person` : réunion en présentiel, sans app de visio (micro du Mac seul).
+    pub async fn start_meeting_with(&self, title: Option<String>, in_person: bool) -> Result<Meeting> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.inner.send_live(LiveCmd::Start { title, in_person, reply: tx }) {
+            bail!("la session en direct n'est pas démarrée");
+        }
+        rx.await.context("session en direct arrêtée")?
+    }
+
+    // ------------------------------------------------------------------ préparation
+
+    /// Réunions prévues et événements du calendrier des `days` prochains jours.
+    pub async fn upcoming(&self, days: i64) -> Result<crate::planning::Upcoming> {
+        crate::planning::upcoming(&self.inner, days).await
+    }
+
+    pub fn plan_meeting(&self, title: &str, scheduled_at: &str, event_id: Option<&str>) -> Result<Meeting> {
+        crate::planning::plan_meeting(&self.inner, title, scheduled_at, event_id)
+    }
+
+    /// Démarre l'écoute d'une réunion prévue, même en avance sur l'heure prévue.
+    pub async fn start_planned(&self, id: &str, in_person: bool) -> Result<Meeting> {
+        let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        if m.status != "planned" {
+            bail!("cette réunion n'est pas une réunion prévue");
+        }
+        // L'heure prévue devient maintenant : la réunion est reprise au démarrage.
+        self.inner.db.with(|c| c.execute("UPDATE meetings SET started_at=?2 WHERE id=?1", rusqlite::params![id, now_iso()]))?;
+        let started = self.start_meeting_with(None, in_person).await?;
+        if started.id != id {
+            bail!("une autre réunion a été démarrée ({})", started.id);
+        }
+        Ok(started)
+    }
+
+    pub fn participants(&self, id: &str) -> Result<Vec<crate::planning::Participant>> {
+        self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        self.inner.db.participants(id)
+    }
+
+    pub fn set_participants(&self, id: &str, list: &[crate::planning::Participant]) -> Result<Vec<crate::planning::Participant>> {
+        self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        self.inner.db.set_participants(id, list)?;
+        crate::report::context_touched(&self.inner, id)?;
+        self.inner.db.participants(id)
+    }
+
+    pub async fn prepare_questions(&self, id: &str) -> Result<Vec<String>> {
+        crate::planning::prepare_questions(&self.inner, id).await
+    }
+
+    pub async fn prepare_apply(&self, id: &str, answers: &[crate::planning::PrepAnswer]) -> Result<crate::context::MeetingContext> {
+        crate::planning::prepare_apply(&self.inner, id, answers).await?;
+        self.meeting_context(id)
+    }
+
+    pub async fn stop_meeting(&self) -> Result<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.inner.send_live(LiveCmd::Stop { reply: tx }) {
+            bail!("la session en direct n'est pas démarrée");
+        }
+        rx.await.context("session en direct arrêtée")?
+    }
+
+    pub fn set_aside(&self, on: bool) {
+        self.inner.send_live(LiveCmd::Aside(on));
+    }
+
+    /// Met l'écoute en pause (rien n'est transcrit, la réunion continue) ou la reprend.
+    pub fn pause_meeting(&self, on: bool) -> Result<()> {
+        if self.live_state().meeting.is_none() {
+            bail!("aucune écoute en cours");
+        }
+        self.inner.send_live(LiveCmd::Pause(on));
+        Ok(())
+    }
+
+    /// Coupe ou rétablit le micro dans Sténo (indépendant du micro de l'app de visio).
+    pub fn set_mic_muted(&self, on: bool) {
+        self.inner.send_live(LiveCmd::Mute(on));
+    }
+
+    pub fn set_live_confidential(&self, on: bool) -> Result<()> {
+        if let Some(m) = self.inner.db.live_meeting()? {
+            self.set_confidential(&m.id, on)?;
+        } else {
+            self.inner.send_live(LiveCmd::NextConfidential(on));
+        }
+        Ok(())
+    }
+
+    /// Micros et sorties disponibles (dernière liste reçue du sidecar).
+    pub fn audio_devices(&self) -> crate::sidecar::AudioDevices {
+        self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Enregistre un énoncé de test du mot d'appel (micro, N secondes).
+    /// Records the microphone for `seconds`, clamped to the bounds every sidecar applies
+    /// ([`steno_protocol::WAKE_TEST_SECONDS`]), and returns what was heard. Gives up 30 s after
+    /// the recording should have ended.
+    ///
+    /// # Errors
+    ///
+    /// Fails without a live session, when the sidecar reports an error, or when nothing comes
+    /// back in time.
+    pub async fn wake_test_record(&self, seconds: u32) -> Result<String> {
+        let seconds = wake_test_seconds(seconds);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.inner.send_live(LiveCmd::WakeTest { seconds, reply: tx }) {
+            bail!("la capture audio n'est pas disponible");
+        }
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(u64::from(seconds) + 30), rx)
+            .await
+            .map_err(|_| anyhow!("le micro n'a rien renvoyé à temps"))?;
+        reply.context("session en direct arrêtée")?
+    }
+}
+
+/// Recording length actually asked of the sidecar: both sidecars clamp to the same bounds, so
+/// asking for more would only lengthen the wait.
+fn wake_test_seconds(requested: u32) -> u32 {
+    let (min, max) = steno_protocol::WAKE_TEST_SECONDS;
+    requested.clamp(min, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wake_test_seconds;
+
+    #[test]
+    fn wake_test_length_within_the_sidecar_bounds() {
+        let (min, max) = steno_protocol::WAKE_TEST_SECONDS;
+        assert_eq!(wake_test_seconds(0), min);
+        assert_eq!(wake_test_seconds(8), 8);
+        assert_eq!(wake_test_seconds(45), max);
+        assert_eq!(wake_test_seconds(u32::MAX), max);
+    }
+}

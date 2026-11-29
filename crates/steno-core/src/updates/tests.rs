@@ -1,0 +1,325 @@
+use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
+use super::install::app_dir_of;
+use super::verify::{check_release_commit, git};
+use super::*;
+
+#[test]
+fn known_install_failures_are_explained() {
+    let p = Path::new("/tmp/update.log");
+    let ex = |log: &str| explain_failure(log, p);
+    // Only the last run counts.
+    let old_then_new = "=== a ===\nxcrun: error: invalid active developer path\n\n=== b ===\nerror: No space left on device\n";
+    assert!(ex(old_then_new).unwrap().contains("disque est plein"));
+    assert!(
+        ex("\n=== x ===\nxcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)")
+            .unwrap()
+            .contains("xcode-select --install")
+    );
+    assert!(ex("\n=== x ===\nerror: linker `cc` not found").unwrap().contains("build-essential"));
+    assert!(ex("\n=== x ===\nPackage webkit2gtk-4.1 was not found in the pkg-config search path.").unwrap().contains("make deps"));
+    assert!(ex("\n=== x ===\nerror: package `foo` cannot be built because it requires rustc 1.99").unwrap().contains("rustup update"));
+    assert!(ex("\n=== x ===\n❌ Node.js v18.2.0 is too old: version 22 or later is needed.").unwrap().contains("node@22"));
+    assert!(ex("\n=== x ===\ncurl: (6) Could not resolve host: github.com").unwrap().contains("connexion"));
+    assert!(
+        ex("\n=== x ===\nError: verification failed: this file does not come from the expected release.")
+            .unwrap()
+            .contains("rien n'a été installé")
+    );
+    assert!(ex("\n=== x ===\nError: the GitHub CLI (gh) is needed to verify the download.").unwrap().contains("brew install gh"));
+    assert!(ex("\n=== x ===\nError executing command as another user: Not authorized").unwrap().contains("autorisation"));
+    assert!(ex("\n=== x ===\nsomething else broke").is_none());
+    // The log path is shown, and every message has an English translation.
+    let m = ex("\n=== x ===\nENOSPC").unwrap();
+    assert!(m.ends_with("(journal : /tmp/update.log)"), "{m}");
+    for (_, fr) in FAILURE_CAUSES {
+        let en = crate::i18n_messages::localize("en", &fr.replace("{}", "/tmp/update.log"));
+        assert!(en.starts_with("Installation failed: ") && en.ends_with("(log: /tmp/update.log)"), "untranslated: {en}");
+    }
+}
+
+#[test]
+fn outils_manquants() {
+    assert_eq!(missing_tools("/dossier/inexistant").len(), if cfg!(target_os = "macos") { 3 } else { 5 });
+    assert!(missing_tools("/dossier/inexistant").iter().all(|t| t.contains(": ")), "each tool says how to install it");
+    assert!(missing_tools(&build_path()).iter().all(|t| !t.starts_with("make")), "make est présent sur la machine de test");
+}
+
+#[test]
+fn path_de_compilation() {
+    let p = build_path();
+    assert!(p.split(':').any(|d| d == "/usr/bin"));
+    let n = p.split(':').count();
+    let uniq: std::collections::HashSet<_> = p.split(':').collect();
+    assert_eq!(uniq.len(), n, "pas de doublon ajouté");
+}
+
+#[test]
+fn embedded_install_script_verifies_the_release() {
+    // The in-app update must never install a package without checking its attestation.
+    for needle in ["gh attestation verify", "--signer-workflow", "--source-ref \"refs/tags/v$VERSION\"", "--bundle", "local-signing.sh"] {
+        assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
+    }
+}
+
+#[test]
+fn prebuilt_offered_only_for_a_blocked_source_build() {
+    // Built here, sources blocked, prebuilt usable: offered (after confirmation).
+    assert!(prebuilt_fallback(true, true, true));
+    // Sources usable: the normal source update, nothing else to offer.
+    assert!(!prebuilt_fallback(true, false, true));
+    // No source clone: the prebuilt release is already the normal path.
+    assert!(!prebuilt_fallback(false, true, true));
+    // No prebuilt release for this computer, or its tools are missing.
+    assert!(!prebuilt_fallback(true, true, false));
+}
+
+#[test]
+fn running_app_folder() {
+    assert_eq!(app_dir_of(Path::new("/Applications/Steno.app/Contents/MacOS/steno-app")), Some(PathBuf::from("/Applications")));
+    assert_eq!(
+        app_dir_of(Path::new("/Users/x/Applications/Steno.app/Contents/MacOS/steno-app")),
+        Some(PathBuf::from("/Users/x/Applications"))
+    );
+    assert_eq!(app_dir_of(Path::new("/home/x/.local/bin/steno")), None);
+}
+
+#[test]
+fn comparaison_des_versions() {
+    assert!(newer("0.2.0", "0.1.0"));
+    assert!(newer("v1.0.0", "0.9.9"));
+    assert!(newer("0.1.10", "0.1.9"));
+    assert!(!newer("0.1.0", "0.1.0"));
+    assert!(!newer("0.1.0-beta", "0.1.0"));
+    assert!(!newer("0.0.9", "0.1"));
+    assert!(!newer("0.3.0-rc1", "0.2.2"), "a published pre-release is never offered");
+    assert!(newer("0.2.0", "0.2.0-rc1"), "final version after the installed pre-release");
+    assert!(!newer("0.1.9", "0.2.0-rc1"));
+}
+
+#[test]
+fn strict_version_numbers() {
+    for v in ["0.2.2", "1.0.0", "10.20.30"] {
+        assert!(valid_version(v), "{v}");
+    }
+    for v in ["0.2", "0.2.2.1", "0.3.0-rc1", "0.2.2+build", "-0.2.2", "0.2.x", "0..2", "v0.2.2", "0.2.2 ", "0.2.2;x", "１.2.3"] {
+        assert!(!valid_version(v), "{v:?}");
+    }
+}
+
+#[test]
+fn official_repository() {
+    for u in [
+        "https://github.com/NakileSolutions/Steno.git",
+        "https://github.com/NakileSolutions/Steno",
+        "https://github.com/nakilesolutions/steno/",
+        "git@github.com:NakileSolutions/Steno.git",
+        "ssh://git@github.com/NakileSolutions/Steno.git",
+        "https://moi@github.com/NakileSolutions/Steno.git",
+        "ssh://git@ssh.github.com:443/NakileSolutions/Steno.git",
+        "ssh://git@github.com:22/NakileSolutions/Steno.git",
+    ] {
+        assert!(official_remote(u), "{u}");
+    }
+    for u in [
+        "https://github.com/autre/Steno.git",
+        "https://github.com/NakileSolutions/Steno-fork.git",
+        "https://evil.example/NakileSolutions/Steno.git",
+        "https://github.com.evil.example/NakileSolutions/Steno.git",
+        "git@github.com:NakileSolutions/Steno/../autre.git",
+        "https://github.com@evil.example/NakileSolutions/Steno.git",
+        "ssh://git@github.com:2222/NakileSolutions/Steno.git",
+        "ssh://git@evil.example/NakileSolutions/Steno.git",
+        "/Users/moi/miroir/Steno",
+        "",
+    ] {
+        assert!(!official_remote(u), "{u}");
+    }
+}
+
+#[test]
+fn lecture_de_la_derniere_version() {
+    let r = parse_release(r#"{"tag_name":"v0.2.0","html_url":"https://github.com/x/y/releases/tag/v0.2.0","body":"- Nouveautés","published_at":"2026-12-01T10:00:00Z"}"#)
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.tag_name, "v0.2.0");
+    assert!(parse_release(r#"{"tag_name":"v0.3.0-rc1","prerelease":true}"#).unwrap().is_none());
+    assert!(parse_release("pas du json").is_err());
+}
+
+#[test]
+fn sources_modifiees_ou_autre_branche() {
+    let d = tempfile::tempdir().unwrap();
+    let g = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(d.path()).args(args).output().unwrap().status.success());
+    g(&["init", "-q", "-b", "main"]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
+    std::fs::write(d.path().join("Makefile"), "all:\n").unwrap();
+    assert!(install_blocker(Some(d.path())).unwrap().contains("origin"), "no remote: install impossible");
+    g(&["remote", "add", "origin", "https://github.com/NakileSolutions/Steno.git"]);
+    assert!(install_blocker(Some(d.path())).is_none(), "fichier non suivi : sans effet");
+    g(&["add", "Makefile"]);
+    assert!(install_blocker(Some(d.path())).unwrap().contains("modifications locales"));
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"]);
+    g(&["checkout", "-q", "-b", "essai"]);
+    assert!(install_blocker(Some(d.path())).unwrap().contains("essai"));
+    assert!(install_blocker(None).is_some());
+    g(&["checkout", "-q", "main"]);
+    g(&["remote", "set-url", "origin", "https://github.com/quelquun/Steno.git"]);
+    assert!(install_blocker(Some(d.path())).unwrap().contains("dépôt officiel"));
+    g(&["remote", "set-url", "origin", "https://github.com/NakileSolutions/Steno.git"]);
+    assert!(install_blocker(Some(d.path())).is_none());
+}
+
+/// Test repository with a tag signed by a throwaway SSH key.
+fn signed_repo() -> Option<(tempfile::TempDir, String)> {
+    let d = tempfile::tempdir().unwrap();
+    let key = d.path().join("cle");
+    let ok = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).status().ok()?.success();
+    if !ok {
+        return None;
+    }
+    let pubkey = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    let repo = d.path().join("depot");
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    g(&["init", "-q", "-b", "main"]);
+    let id = ["-c", "user.email=publication@test", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"];
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.9\"\n").unwrap();
+    g(&["add", "Cargo.toml"]);
+    g(&[&id[..], &["commit", "-q", "-m", "x"]].concat());
+    let k = format!("user.signingkey={}", key.display());
+    let sign = |name: &str| g(&[&id[..], &["-c", "gpg.format=ssh", "-c", &k, "tag", "-s", name, "-m", "signé"]].concat());
+    sign("v9.9.9");
+    sign("v0.1.0");
+    g(&[&id[..], &["tag", "-a", "v9.9.8", "-m", "annoté sans signature"]].concat());
+    g(&[&id[..], &["tag", "v9.9.7"]].concat());
+    // Old signed tag (v0.1.0) published again under another name.
+    let old = g(&["rev-parse", "refs/tags/v0.1.0"]);
+    g(&["update-ref", "refs/tags/v9.9.6", &old]);
+    // Fake SSH block in the message, final signature of another type.
+    let commit = g(&["rev-parse", "HEAD"]);
+    let forged = format!(
+        "object {commit}\ntype commit\ntag v9.9.5\ntagger t <publication@test> 1795000000 +0100\n\n\
+         -----BEGIN SSH SIGNATURE-----\nZmF1eA==\n-----END SSH SIGNATURE-----\n\
+         -----BEGIN PGP SIGNATURE-----\nZmF1eA==\n-----END PGP SIGNATURE-----\n"
+    );
+    let mut mk = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["hash-object", "-t", "tag", "-w", "--stdin", "--literally"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    mk.stdin.take().unwrap().write_all(forged.as_bytes()).unwrap();
+    let sha = String::from_utf8_lossy(&mk.wait_with_output().unwrap().stdout).trim().to_string();
+    g(&["update-ref", "refs/tags/v9.9.5", &sha]);
+    let signers = format!("publication@test namespaces=\"git\" {}", pubkey.trim());
+    Some((d, signers))
+}
+
+#[test]
+fn tag_signed_by_a_release_key() {
+    let Some((d, signers)) = signed_repo() else { return };
+    let repo = d.path().join("depot");
+    assert!(verify_tag(&repo, "v9.9.9", &signers).is_ok());
+    assert!(verify_tag(&repo, "v9.9.8", &signers).unwrap_err().to_string().contains("signé"));
+    assert!(verify_tag(&repo, "v9.9.7", &signers).unwrap_err().to_string().contains("n'est pas signé"));
+    assert!(verify_tag(&repo, "v9.9.9", RELEASE_SIGNERS).is_err(), "key unknown to Sténo: refused");
+    assert!(verify_tag(&repo, "v0.0.0", &signers).is_err());
+    let e = verify_tag(&repo, "v9.9.6", &signers).unwrap_err().to_string();
+    assert!(e.contains("renommé"), "old signed tag published again under another name: {e}");
+    assert!(verify_tag(&repo, "v9.9.5", &signers).is_err(), "faux bloc SSH, signature finale PGP");
+}
+
+#[test]
+fn real_version_tag_verified() {
+    // Published tags present in the clone (not in CI, where the repository is copied without tags).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if git(&root, &["cat-file", "-t", "refs/tags/v0.2.2"]).ok().as_deref() == Some("tag") {
+        assert!(verify_tag(&root, "v0.2.2", RELEASE_SIGNERS).is_ok());
+    }
+}
+
+#[test]
+fn release_key_fingerprint() {
+    assert_eq!(signer_fingerprints(RELEASE_SIGNERS), ["SHA256:cVy45Aj++geRYY+SECDc0QWkd3WQQ6H+nBMPjKV9+PY"]);
+    assert!(signer_fingerprints("# comment only\n").is_empty());
+}
+
+#[test]
+fn version_commit_checked() {
+    let Some((d, _)) = signed_repo() else { return };
+    let repo = d.path().join("depot");
+    let g = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}");
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let oid = g(&["rev-parse", "HEAD"]);
+    // No remote main: refused.
+    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("main"));
+    g(&["update-ref", "refs/remotes/origin/main", &oid]);
+    // Already on this commit: neither a downgrade nor an endless rebuild.
+    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("déjà"));
+    g(&["checkout", "-q", "--orphan", "autre"]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "y"]);
+    assert!(check_release_commit(&repo, "9.9.9", &oid).is_ok());
+    assert!(check_release_commit(&repo, "9.9.8", &oid).unwrap_err().to_string().contains("version"), "Cargo.toml at another version");
+    // A `version = …` line outside [workspace.package] does not count.
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"1.0.0\"\n[dependencies.x]\nversion = \"9.9.7\"\n").unwrap();
+    g(&["add", "Cargo.toml"]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "z"]);
+    let other = g(&["rev-parse", "HEAD"]);
+    g(&["update-ref", "refs/remotes/origin/main", &other]);
+    g(&["checkout", "-q", "--orphan", "encore"]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "w"]);
+    assert!(check_release_commit(&repo, "9.9.7", &other).is_err());
+    assert!(check_release_commit(&repo, "1.0.0", &other).is_ok());
+}
+
+#[tokio::test]
+async fn refused_install_does_not_stay_stuck() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    {
+        let mut u = inner.update.lock().unwrap();
+        u.latest = Some("9.9.9".into());
+        u.available = true;
+        u.state = "idle".into();
+        u.message = None;
+    }
+    let m = crate::model::Meeting {
+        id: "m".into(),
+        title: None,
+        title_source: None,
+        started_at: crate::now_iso(),
+        ended_at: None,
+        status: "live".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+    };
+    inner.db.insert_meeting(&m).unwrap();
+    let e = install(inner.clone(), false).await.unwrap_err().to_string();
+    assert!(e.contains("réunion est en cours"), "{e}");
+    let st = inner.update_status();
+    assert_eq!(st.state, "idle", "state restored after the refusal");
+    assert_eq!(st.message, None);
+    inner.update.lock().unwrap().state = "installing".into();
+    assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("déjà en cours"));
+    {
+        let mut u = inner.update.lock().unwrap();
+        u.state = "idle".into();
+        u.latest = Some("9.9.9-rc1".into());
+    }
+    assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("version invalide"));
+    assert_eq!(inner.update_status().state, "idle");
+    core.shutdown();
+}

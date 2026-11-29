@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use std::io::Write;
-use steno_core::Core;
+use steno_core::core::Core;
 
 fn ask(q: &str, default: &str) -> std::io::Result<String> {
     out!("{q}{} ", if default.is_empty() { String::new() } else { format!(" [{default}]") })?;

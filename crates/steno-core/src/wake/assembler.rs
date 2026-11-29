@@ -5,17 +5,17 @@ use super::{Detection, Detector};
 use crate::model::Intent;
 use std::time::{Duration, Instant};
 
-pub const MERGE_GAP_S: f64 = 2.0;
-pub const END_SILENCE_S: f64 = 1.5;
+pub(crate) const MERGE_GAP_S: f64 = 2.0;
+pub(crate) const END_SILENCE_S: f64 = 1.5;
 /// Attente maximale (horloge murale) d'une suite d'énoncé avant de clore la commande.
-pub const FLUSH_AFTER: Duration = Duration::from_millis(3500);
+pub(crate) const FLUSH_AFTER: Duration = Duration::from_millis(3500);
 /// Shorter wait for « arrête l'écoute » / « annule »: just enough for the `them` channel's copy
 /// of a loudspeaker echo to arrive and discard the command (`EchoFilter::add_them`), so a remote
 /// participant cannot stop the recording when hardware echo cancellation is off.
-pub const STOP_FLUSH_AFTER: Duration = Duration::from_millis(1000);
+pub(crate) const STOP_FLUSH_AFTER: Duration = Duration::from_millis(1000);
 
 #[derive(Debug, Clone)]
-pub struct Utterance {
+pub(crate) struct Utterance {
     pub id: i64,
     pub t0: f64,
     pub t1: f64,
@@ -35,25 +35,25 @@ struct Pending {
 
 /// Commande complète, prête à être analysée.
 #[derive(Debug, Clone)]
-pub struct Assembled {
+pub(crate) struct Assembled {
     pub segment_ids: Vec<i64>,
-    pub text: String,
     pub detection: Option<Detection>,
 }
 
 #[derive(Debug, Default)]
-pub struct CommandAssembler {
+pub(crate) struct CommandAssembler {
     pending: Option<Pending>,
     /// Dernier instant de parole vu sur l'un ou l'autre canal (horloge de capture).
     latest_t: f64,
 }
 
 impl CommandAssembler {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub fn is_pending(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
 
@@ -67,13 +67,12 @@ impl CommandAssembler {
     fn finalize(&mut self, det: &Detector) -> Option<Assembled> {
         let p = self.pending.take()?;
         // Les frontières d'énoncés comptent comme des pauses.
-        let text = p.parts.join(", ");
-        let detection = det.detect(&text);
-        Some(Assembled { segment_ids: p.ids, text, detection })
+        let detection = det.detect(&p.parts.join(", "));
+        Some(Assembled { segment_ids: p.ids, detection })
     }
 
     /// Un énoncé `me` (non écho, non privé) arrive.
-    pub fn push_me(&mut self, det: &Detector, u: &Utterance, now: Instant) -> Vec<Assembled> {
+    pub(crate) fn push_me(&mut self, det: &Detector, u: &Utterance, now: Instant) -> Vec<Assembled> {
         let mut out = vec![];
         self.latest_t = self.latest_t.max(u.t1);
         if let Some(p) = &mut self.pending {
@@ -102,7 +101,7 @@ impl CommandAssembler {
     }
 
     /// Un énoncé `them` arrive : il fait avancer l'horloge de capture.
-    pub fn observe_them(&mut self, det: &Detector, t0: f64) -> Option<Assembled> {
+    pub(crate) fn observe_them(&mut self, det: &Detector, t0: f64) -> Option<Assembled> {
         self.latest_t = self.latest_t.max(t0);
         let p = self.pending.as_ref()?;
         if t0 - p.last_t1 >= END_SILENCE_S + MERGE_GAP_S {
@@ -113,7 +112,7 @@ impl CommandAssembler {
 
     /// À appeler régulièrement (toutes les ~250 ms) : clôt la commande en attente
     /// si aucune suite n'est arrivée.
-    pub fn tick(&mut self, det: &Detector, now: Instant) -> Option<Assembled> {
+    pub(crate) fn tick(&mut self, det: &Detector, now: Instant) -> Option<Assembled> {
         let p = self.pending.as_ref()?;
         if now.duration_since(p.last_arrival) >= p.flush_after {
             return self.finalize(det);
@@ -122,7 +121,7 @@ impl CommandAssembler {
     }
 
     /// Clôt immédiatement (fin de réunion, fin de fichier).
-    pub fn flush(&mut self, det: &Detector) -> Option<Assembled> {
+    pub(crate) fn flush(&mut self, det: &Detector) -> Option<Assembled> {
         self.finalize(det)
     }
 }

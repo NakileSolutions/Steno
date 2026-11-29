@@ -94,44 +94,101 @@ pub const COMMANDS: &[&str] = &[
     "prepare_apply",
 ];
 
+/// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
+/// the HTTP backend which status to answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApiError {
+    /// `command` is not part of the API.
+    UnknownCommand { command: String, message: String },
+    /// An argument is missing or invalid.
+    InvalidArgument(String),
+    /// The command ran and failed.
+    Failed(String),
+}
+
+impl ApiError {
+    fn message(&self) -> &str {
+        match self {
+            ApiError::UnknownCommand { message, .. } | ApiError::InvalidArgument(message) | ApiError::Failed(message) => message,
+        }
+    }
+
+    fn localized(self, lang: &str) -> ApiError {
+        let tr = |m: &str| crate::i18n_messages::localize(lang, m);
+        match self {
+            ApiError::UnknownCommand { command, message } => ApiError::UnknownCommand { message: tr(&message), command },
+            ApiError::InvalidArgument(m) => ApiError::InvalidArgument(tr(&m)),
+            ApiError::Failed(m) => ApiError::Failed(tr(&m)),
+        }
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl From<String> for ApiError {
+    fn from(message: String) -> Self {
+        ApiError::Failed(message)
+    }
+}
+
+impl From<&str> for ApiError {
+    fn from(message: &str) -> Self {
+        ApiError::Failed(message.into())
+    }
+}
+
 struct Args(Value);
 
 impl Args {
-    fn get<T: DeserializeOwned>(&self, k: &str) -> Result<T, String> {
+    fn get<T: DeserializeOwned>(&self, k: &str) -> Result<T, ApiError> {
         let v = self.0.get(k).cloned().unwrap_or(Value::Null);
-        serde_json::from_value(v).map_err(|e| format!("argument « {k} » invalide : {e}"))
+        serde_json::from_value(v).map_err(|e| ApiError::InvalidArgument(format!("argument « {k} » invalide : {e}")))
     }
-    fn opt<T: DeserializeOwned>(&self, k: &str) -> Result<Option<T>, String> {
+    fn opt<T: DeserializeOwned>(&self, k: &str) -> Result<Option<T>, ApiError> {
         match self.0.get(k) {
             None | Some(Value::Null) => Ok(None),
-            Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| format!("argument « {k} » invalide : {e}")),
+            Some(v) => serde_json::from_value(v.clone())
+                .map(Some)
+                .map_err(|e| ApiError::InvalidArgument(format!("argument « {k} » invalide : {e}"))),
         }
     }
-    fn s(&self, k: &str) -> Result<String, String> {
+    fn s(&self, k: &str) -> Result<String, ApiError> {
         self.get::<String>(k)
     }
 }
 
-fn ok<T: serde::Serialize>(v: T) -> Result<Value, String> {
-    serde_json::to_value(v).map_err(|e| e.to_string())
+fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
+    serde_json::to_value(v).map_err(|e| ApiError::Failed(e.to_string()))
 }
 
-fn e(err: anyhow::Error) -> String {
-    format!("{err:#}")
+fn e(err: anyhow::Error) -> ApiError {
+    ApiError::Failed(format!("{err:#}"))
 }
 
 /// Runs blocking work (document parsing, child processes, directory removal) on the blocking
 /// pool, off the async workers that serve the other requests.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tokio::task::spawn_blocking(f).await.map_err(|err| err.to_string())
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(|err| ApiError::Failed(err.to_string()))
 }
 
 /// Exécute une commande. Erreur = message dans la langue des réglages.
-pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
-    run(core, cmd, args).await.map_err(|m| crate::i18n_messages::localize(core.settings().lang(), &m))
+///
+/// # Errors
+///
+/// [`ApiError::UnknownCommand`] for a command outside [`COMMANDS`],
+/// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Failed`] when
+/// the command itself fails.
+pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
+    run(core, cmd, args).await.map_err(|err| err.localized(core.settings().lang()))
 }
 
-async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
+async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
     let a = Args(if args.is_null() { json!({}) } else { args });
     let db = core.db();
     match cmd {
@@ -214,7 +271,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
         "set_action_status" => {
             let st = a.s("status")?;
             if st != "open" && st != "done" {
-                return Err("statut inconnu".into());
+                return Err(ApiError::InvalidArgument("statut inconnu".into()));
             }
             ok(db.set_action_status(a.get("id")?, &st).map_err(e)?)
         }
@@ -238,7 +295,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             let path = a.s("path")?;
             let p = std::path::Path::new(&path);
             if !p.is_dir() {
-                return Err(format!("dossier introuvable : {path}"));
+                return Err(ApiError::InvalidArgument(format!("dossier introuvable : {path}")));
             }
             let abs = p.canonicalize().map_err(|x| x.to_string())?;
             let label = a
@@ -260,12 +317,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             None => json!({ "detected": false, "intent": null, "query": null }),
         }),
         "wake_test_record" => {
-            let secs: u32 = a.opt("seconds")?.unwrap_or(5);
-            let secs = secs.clamp(1, 60);
-            let text = tokio::time::timeout(std::time::Duration::from_secs(secs as u64 + 30), core.wake_test_record(secs))
-                .await
-                .map_err(|_| "le micro n'a rien renvoyé à temps".to_string())?
-                .map_err(e)?;
+            let text = core.wake_test_record(a.opt("seconds")?.unwrap_or(5)).await.map_err(e)?;
             ok(json!({ "text": text }))
         }
         "doctor" => ok(crate::doctor::run(core, false).await),
@@ -291,7 +343,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, String> {
             crate::core::log_ui_error(&a.s("message").unwrap_or_default());
             ok(())
         }
-        other => Err(format!("commande inconnue : {other}")),
+        other => Err(ApiError::UnknownCommand { command: other.into(), message: format!("commande inconnue : {other}") }),
     }
 }
 
@@ -318,10 +370,14 @@ mod tests {
                 continue;
             }
             if let Err(m) = dispatch(&core, c, json!({})).await {
+                assert!(!matches!(m, ApiError::UnknownCommand { .. }), "{c} : {m}");
+                let m = m.to_string();
                 assert!(!m.contains("commande inconnue") && !m.contains("unknown command"), "{c} : {m}");
             }
         }
         let unknown = dispatch(&core, "nope", json!({})).await.unwrap_err();
+        assert!(matches!(&unknown, ApiError::UnknownCommand { command, .. } if command == "nope"), "{unknown}");
+        let unknown = unknown.to_string();
         assert!(unknown.contains("inconnue") || unknown.contains("unknown command"), "{unknown}");
         let s = dispatch(&core, "get_settings", Value::Null).await.unwrap();
         assert_eq!(s["voice"]["wake_word"], "Sténo");
@@ -345,5 +401,21 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn errors_are_typed_and_localized() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let err = dispatch(&core, "get_meeting", json!({ "id": 42 })).await.unwrap_err();
+        assert!(matches!(&err, ApiError::InvalidArgument(m) if m.starts_with("invalid argument “id”")), "{err}");
+        let err = dispatch(&core, "set_action_status", json!({ "id": 1, "status": "maybe" })).await.unwrap_err();
+        assert!(matches!(err, ApiError::InvalidArgument(_)), "{err}");
+        let err = dispatch(&core, "get_meeting", json!({ "id": "absent" })).await.unwrap_err();
+        assert_eq!(err, ApiError::Failed("meeting not found".into()));
+        let err = dispatch(&core, "nope", Value::Null).await.unwrap_err();
+        assert_eq!(err, ApiError::UnknownCommand { command: "nope".into(), message: "unknown command: nope".into() });
     }
 }

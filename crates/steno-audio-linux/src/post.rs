@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 
-use crate::protocol::{DiarizationTurn, RetranscribeItem, RetranscribedItem, round};
+use steno_protocol::{RetranscribeItem, RetranscribedItem, Turn, round};
 
 // MARK: - Retranscription
 
@@ -149,12 +149,12 @@ pub(crate) struct RawSpeakerTurn {
 
 /// Renomme les locuteurs S1, S2… par ordre de première prise de parole et fusionne les tours
 /// consécutifs d'un même locuteur séparés de moins de `merge_gap` secondes.
-pub(crate) fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<DiarizationTurn> {
+pub(crate) fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<Turn> {
     // Non-finite bounds (NaN, infinity) are dropped before any comparison or rounding.
     let mut sorted: Vec<&RawSpeakerTurn> = raw.iter().filter(|t| t.start.is_finite() && t.end.is_finite() && t.end > t.start).collect();
     sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
     let mut labels: Vec<(i32, String)> = vec![];
-    let mut result: Vec<DiarizationTurn> = vec![];
+    let mut result: Vec<Turn> = vec![];
     for t in sorted {
         let label = match labels.iter().find(|(id, _)| *id == t.speaker) {
             Some((_, l)) => l.clone(),
@@ -166,10 +166,10 @@ pub(crate) fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<DiarizationTu
         };
         match result.last_mut() {
             Some(last) if last.speaker == label && t.start - last.t1 <= merge_gap => last.t1 = last.t1.max(t.end),
-            _ => result.push(DiarizationTurn { t0: t.start, t1: t.end, speaker: label }),
+            _ => result.push(Turn { t0: t.start, t1: t.end, speaker: label }),
         }
     }
-    result.into_iter().map(|t| DiarizationTurn { t0: round(t.t0, 2), t1: round(t.t1, 2), speaker: t.speaker }).collect()
+    result.into_iter().map(|t| Turn { t0: round(t.t0, 2), t1: round(t.t1, 2), speaker: t.speaker }).collect()
 }
 
 #[cfg(test)]
@@ -225,10 +225,7 @@ mod tests {
             RawSpeakerTurn { speaker: 2, start: 2.5, end: 3.5 },
         ];
         let t = turns(&raw, 0.3);
-        assert_eq!(
-            t,
-            vec![DiarizationTurn { t0: 1.0, t1: 2.0, speaker: "S1".into() }, DiarizationTurn { t0: 2.5, t1: 3.5, speaker: "S2".into() },]
-        );
+        assert_eq!(t, vec![Turn { t0: 1.0, t1: 2.0, speaker: "S1".into() }, Turn { t0: 2.5, t1: 3.5, speaker: "S2".into() },]);
         assert!(serde_json::to_string(&t).is_ok());
     }
 

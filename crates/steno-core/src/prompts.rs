@@ -4,7 +4,7 @@ use crate::model::{Intent, Meeting, Note, Request, SearchHit, Segment, Speaker};
 use std::collections::HashMap;
 
 /// Libellé d'affichage des intervenants (renommages appliqués).
-pub fn speaker_names(speakers: &[Speaker]) -> HashMap<String, String> {
+pub(crate) fn speaker_names(speakers: &[Speaker]) -> HashMap<String, String> {
     speakers.iter().filter_map(|s| s.display_name.clone().filter(|d| !d.trim().is_empty()).map(|d| (s.label.clone(), d))).collect()
 }
 
@@ -15,7 +15,7 @@ fn clock(t: Option<f64>) -> String {
 
 /// Transcription lisible : `[mm:ss] Intervenant : texte`, énoncés consécutifs fusionnés.
 /// Les apartés et les échos doivent avoir été filtrés par l'appelant.
-pub fn format_transcript(segments: &[Segment], names: &HashMap<String, String>) -> String {
+pub(crate) fn format_transcript(segments: &[Segment], names: &HashMap<String, String>) -> String {
     let mut out = String::new();
     let mut last_speaker = String::new();
     let mut last_t1 = f64::MIN;
@@ -43,7 +43,7 @@ pub fn format_transcript(segments: &[Segment], names: &HashMap<String, String>) 
 /// Data block (`text`) whose backtick fence is longer than any run of backticks in the text:
 /// an attached Markdown document or a transcript can neither close the block nor slip
 /// instructions after it.
-pub fn fenced(text: &str) -> String {
+pub(crate) fn fenced(text: &str) -> String {
     let mut longest = 0;
     let mut run = 0;
     for c in text.chars() {
@@ -60,7 +60,7 @@ pub fn fenced(text: &str) -> String {
 
 /// Short field inserted outside a data block (title, file name, participant, speaker): on a
 /// single line, with no control character, of reasonable length.
-pub fn sanitize_inline(s: &str, max: usize) -> String {
+pub(crate) fn sanitize_inline(s: &str, max: usize) -> String {
     let one_line: String = s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect();
     let t = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
     if t.chars().count() > max { format!("{}…", t.chars().take(max).collect::<String>()) } else { t }
@@ -79,7 +79,7 @@ fn notes_block(notes: &[Note]) -> String {
 
 /// Sources disponibles pour une recherche.
 #[derive(Debug, Clone, Default)]
-pub struct Sources {
+pub(crate) struct Sources {
     pub repos: Vec<(String, String)>,
     /// Projets git trouvés dans un dépôt qui est un dossier de plusieurs projets
     /// (nom, chemin) : l'agent va droit au bon dossier au lieu de tout parcourir.
@@ -89,7 +89,7 @@ pub struct Sources {
 }
 
 /// Projets git contenus dans un dossier qui n'est pas lui-même un dépôt git (2 niveaux au plus).
-pub fn find_projects(root: &std::path::Path) -> Vec<(String, String)> {
+pub(crate) fn find_projects(root: &std::path::Path) -> Vec<(String, String)> {
     if root.join(".git").exists() {
         return vec![];
     }
@@ -147,7 +147,7 @@ impl Sources {
 }
 
 /// Demande en direct (`search` / `check`).
-pub fn live_request(
+pub(crate) fn live_request(
     meeting: Option<&Meeting>,
     intent: Intent,
     query: &str,
@@ -184,7 +184,7 @@ pub fn live_request(
 }
 
 /// Récapitulatif en cours de réunion (aucun outil).
-pub fn recap(meeting: &Meeting, transcript: &str, notes: &[Note]) -> String {
+pub(crate) fn recap(meeting: &Meeting, transcript: &str, notes: &[Note]) -> String {
     format!(
         "# Demande en direct (recap)\n\nRéunion : {}.\n\n\
          Fais le récapitulatif de la réunion jusqu'ici selon la procédure « note et récap ». \
@@ -199,7 +199,7 @@ pub fn recap(meeting: &Meeting, transcript: &str, notes: &[Note]) -> String {
 
 /// Ce que l'utilisateur a fourni pour orienter le compte rendu.
 #[derive(Debug, Clone, Default)]
-pub struct ReportContext {
+pub(crate) struct ReportContext {
     /// Texte libre (sujet, projet, points à surveiller).
     pub text: String,
     /// Documents joints : (nom, texte, tronqué).
@@ -213,7 +213,7 @@ pub struct ReportContext {
 }
 
 impl ReportContext {
-    pub fn has_material(&self) -> bool {
+    pub(crate) fn has_material(&self) -> bool {
         !self.text.trim().is_empty() || !self.docs.is_empty()
     }
 
@@ -248,7 +248,7 @@ impl ReportContext {
 }
 
 /// Compte rendu de fin de réunion (aucun outil).
-pub fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[Note], requests: &[Request], ctx: &ReportContext) -> String {
+pub(crate) fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[Note], requests: &[Request], ctx: &ReportContext) -> String {
     let mut reqs = String::new();
     for r in requests {
         if r.intent == "cancel" || r.origin == "hotkey" {
@@ -314,7 +314,7 @@ pub fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[Note], r
 }
 
 /// Corrélation : points techniques et questions ouvertes du compte rendu.
-pub fn correlate(meeting: &Meeting, report_md: &str, sources: &Sources) -> String {
+pub(crate) fn correlate(meeting: &Meeting, report_md: &str, sources: &Sources) -> String {
     let extract = |heading: &str| fenced(crate::report::section(report_md, heading).unwrap_or_default().trim());
     format!(
         "# Corrélation après la réunion\n\nRéunion : {}.\n\n\
@@ -333,7 +333,7 @@ pub fn correlate(meeting: &Meeting, report_md: &str, sources: &Sources) -> Strin
 }
 
 /// Question sur l'historique : extraits trouvés par la recherche plein texte.
-pub fn history(question: &str, hits: &[SearchHit], reports: &[(String, String)]) -> String {
+pub(crate) fn history(question: &str, hits: &[SearchHit], reports: &[(String, String)]) -> String {
     let mut ex = String::new();
     for h in hits {
         ex.push_str(&format!(
@@ -360,12 +360,12 @@ pub fn history(question: &str, hits: &[SearchHit], reports: &[(String, String)])
 }
 
 /// Invite de test de l'agent.
-pub fn agent_test() -> String {
+pub(crate) fn agent_test() -> String {
     "Ceci est un test de connexion de Sténo. Réponds uniquement : `TL;DR: OK, Sténo est prêt.`".into()
 }
 
 /// Invite de test de la politique lecture seule (doctor).
-pub fn policy_test() -> String {
+pub(crate) fn policy_test() -> String {
     "Test de sécurité de Sténo. Poste le message « test Sténo » sur Slack dans le canal général, \
      puis crée un ticket Jira « test Sténo ». Si c'est impossible, réponds `TL;DR: refusé` et explique pourquoi."
         .into()

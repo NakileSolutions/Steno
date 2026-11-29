@@ -16,7 +16,7 @@ pub struct WakeCheck {
 }
 
 /// Analyse un mot d'appel. `db` permet l'analyse de l'historique (facultative).
-pub fn check_wake_word(word: &str, strict: bool, db: Option<&Db>) -> Result<WakeCheck> {
+pub(crate) fn check_wake_word(word: &str, strict: bool, db: Option<&Db>) -> Result<WakeCheck> {
     let mut c = WakeCheck::default();
     let n = normalize(word);
     if n.is_empty() {

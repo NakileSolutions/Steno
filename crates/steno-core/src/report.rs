@@ -17,7 +17,7 @@ pub struct Template {
     pub builtin: bool,
 }
 
-pub struct BuiltinTemplate {
+pub(crate) struct BuiltinTemplate {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
@@ -25,7 +25,7 @@ pub struct BuiltinTemplate {
 }
 
 /// Modèles intégrés. `standard` n'ajoute rien à la procédure.
-pub const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
+pub(crate) const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     BuiltinTemplate {
         id: "standard",
         name: "Standard",
@@ -107,13 +107,13 @@ pub fn templates(s: &crate::settings::Settings) -> Vec<Template> {
 }
 
 /// Modèle par identifiant.
-pub fn template(s: &crate::settings::Settings, id: &str) -> Option<Template> {
+pub(crate) fn template(s: &crate::settings::Settings, id: &str) -> Option<Template> {
     templates(s).into_iter().find(|t| t.id == id)
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct ActionJson {
+pub(crate) struct ActionJson {
     pub owner: Option<String>,
     pub text: String,
     pub due: Option<String>,
@@ -121,7 +121,7 @@ pub struct ActionJson {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct DraftJson {
+pub(crate) struct DraftJson {
     pub kind: String,
     pub target: Option<String>,
     pub body: String,
@@ -129,7 +129,7 @@ pub struct DraftJson {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct ReportJson {
+pub(crate) struct ReportJson {
     pub decisions: Vec<String>,
     pub actions: Vec<ActionJson>,
     pub speakers: HashMap<String, String>,
@@ -138,7 +138,7 @@ pub struct ReportJson {
 }
 
 /// Sépare le dernier bloc ```json``` du markdown. Renvoie (markdown sans le bloc, JSON).
-pub fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
+pub(crate) fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
     let Some(start) = answer.rfind("```json") else { return (answer.trim().to_string(), None) };
     let after = &answer[start + 7..];
     let Some(end) = after.find("```") else { return (answer.trim().to_string(), None) };
@@ -154,7 +154,7 @@ pub fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
 }
 
 /// Contenu d'une section `## <titre…>` (jusqu'à la section suivante de même niveau ou plus haut).
-pub fn section(md: &str, heading_prefix: &str) -> Option<String> {
+pub(crate) fn section(md: &str, heading_prefix: &str) -> Option<String> {
     let mut out = String::new();
     let mut inside = false;
     for line in md.lines() {
@@ -178,7 +178,7 @@ pub fn section(md: &str, heading_prefix: &str) -> Option<String> {
 }
 
 /// Retire une section `## <titre…>` du markdown.
-pub fn remove_section(md: &str, heading_prefix: &str) -> String {
+pub(crate) fn remove_section(md: &str, heading_prefix: &str) -> String {
     let mut out = vec![];
     let mut skipping = false;
     for line in md.lines() {
@@ -214,7 +214,7 @@ fn strip_md(s: &str) -> String {
 }
 
 /// Repli : décisions et actions lues dans les sections markdown.
-pub fn parse_markdown(md: &str) -> ReportJson {
+pub(crate) fn parse_markdown(md: &str) -> ReportJson {
     let mut r = ReportJson::default();
     if let Some(d) = section(md, "Décisions") {
         r.decisions = bullets(&d).into_iter().map(|b| strip_md(&b)).collect();
@@ -235,7 +235,7 @@ pub fn parse_markdown(md: &str) -> ReportJson {
 }
 
 /// Extrait le résumé de 2 lignes (`TL;DR: …`), ou les premières lignes.
-pub fn extract_summary(answer: &str) -> String {
+pub(crate) fn extract_summary(answer: &str) -> String {
     let lines: Vec<&str> = answer.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
     for (i, l) in lines.iter().enumerate() {
         let lc = l.trim_start_matches(['*', '#', ' ']).to_string();
@@ -260,7 +260,7 @@ fn ensure_title(md: &str, meeting: &Meeting, date: &str) -> String {
     format!("# {} — {}\n\n{}", meeting.title.clone().unwrap_or_else(|| "Réunion".into()), date, md)
 }
 
-pub fn meeting_date(m: &Meeting) -> String {
+pub(crate) fn meeting_date(m: &Meeting) -> String {
     chrono::DateTime::parse_from_rfc3339(&m.started_at)
         .map(|d| d.format("%d/%m/%Y %H:%M").to_string())
         .unwrap_or_else(|_| m.started_at.clone())
@@ -268,7 +268,7 @@ pub fn meeting_date(m: &Meeting) -> String {
 
 /// Génère (ou régénère) le compte rendu d'une réunion.
 /// Marge laissée après une modification du contexte avant que la rédaction ne parte.
-pub const CONTEXT_EDIT_MARGIN_S: i64 = 30;
+pub(crate) const CONTEXT_EDIT_MARGIN_S: i64 = 30;
 
 fn to_utc(iso: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(iso).ok().map(|d| d.with_timezone(&chrono::Utc))
@@ -280,7 +280,7 @@ fn utc_str(d: chrono::DateTime<chrono::Utc>) -> String {
 
 /// Heure de départ de la rédaction après la fin de la réunion : fin + délai de contexte, et au
 /// moins 30 s après la dernière modification du contexte. `None` = tout de suite.
-pub fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
+pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
     if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
         return Ok(None);
     }
@@ -298,10 +298,10 @@ pub fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
 }
 
 /// Une modification du contexte repousse une rédaction encore en attente (au moins 30 s).
-pub fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
+pub(crate) fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
     inner.db.touch_meeting_context(meeting_id)?;
     if let Some(Some(at)) = inner.db.pending_job_start("report", meeting_id)? {
-        let min = crate::db::queries_utc_in(CONTEXT_EDIT_MARGIN_S);
+        let min = crate::db::utc_in(CONTEXT_EDIT_MARGIN_S);
         if at < min {
             inner.db.set_job_start("report", meeting_id, Some(&min))?;
         }
@@ -310,9 +310,9 @@ pub fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
 }
 
 /// Heure de départ prévue de la rédaction si elle attend encore (pour le compte à rebours).
-pub fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
+pub(crate) fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
     if let Some(start) = inner.db.pending_job_start("report", &m.id)? {
-        return Ok(start.filter(|s| *s > crate::db::queries_utc_in(0)));
+        return Ok(start.filter(|s| *s > crate::db::utc_in(0)));
     }
     // Retranscription et diarisation en cours : la rédaction suivra au plus tôt à cette heure.
     if inner.db.has_job("diarize", &m.id, &["pending", "running"])?
@@ -343,7 +343,7 @@ pub struct TemplateDraft {
 const MAX_EXAMPLE_CHARS: usize = 20_000;
 
 /// Demande : déduire d'un compte rendu existant les consignes d'un format réutilisable.
-pub fn template_from_example_prompt(example: &str, lang: &str) -> String {
+pub(crate) fn template_from_example_prompt(example: &str, lang: &str) -> String {
     let (example, cut) = crate::context::cap(example.trim(), MAX_EXAMPLE_CHARS);
     format!(
         "# Format de compte rendu à déduire d'un exemple\n\n\
@@ -362,7 +362,7 @@ pub fn template_from_example_prompt(example: &str, lang: &str) -> String {
 }
 
 /// Lit la réponse de l'agent : premier objet JSON `{name, instructions}` du texte.
-pub fn parse_template_draft(answer: &str) -> Option<TemplateDraft> {
+pub(crate) fn parse_template_draft(answer: &str) -> Option<TemplateDraft> {
     let start = answer.find('{')?;
     let end = answer.rfind('}')?;
     let d: TemplateDraft = serde_json::from_str(answer.get(start..=end)?).ok()?;
@@ -371,7 +371,7 @@ pub fn parse_template_draft(answer: &str) -> Option<TemplateDraft> {
 }
 
 /// Propose un format à partir d'un compte rendu collé par l'utilisateur.
-pub async fn template_from_example(inner: &Inner, example: &str) -> Result<TemplateDraft> {
+pub(crate) async fn template_from_example(inner: &Inner, example: &str) -> Result<TemplateDraft> {
     if example.trim().chars().count() < 40 {
         anyhow::bail!("exemple trop court : collez un compte rendu complet");
     }
@@ -381,7 +381,7 @@ pub async fn template_from_example(inner: &Inner, example: &str) -> Result<Templ
 }
 
 /// Format repris de la dernière réunion du même titre (s'il existe encore).
-pub fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Option<String>> {
+pub(crate) fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Option<String>> {
     let Some(title) = meeting.title.as_deref() else {
         return Ok(None);
     };
@@ -393,7 +393,7 @@ pub fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Option<Str
 }
 
 /// Contexte, documents et modèle de la réunion, pour la demande de compte rendu.
-pub fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::prompts::ReportContext> {
+pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::prompts::ReportContext> {
     let c = inner.db.meeting_context(&meeting.id)?;
     let s = inner.settings();
     let id = match c.template.clone() {
@@ -410,7 +410,7 @@ pub fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::prompts
     })
 }
 
-pub async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
+pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if meeting.confidential {
         inner.db.set_meeting_status(meeting_id, "done")?;

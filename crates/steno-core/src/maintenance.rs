@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub fn spawn(inner: Arc<Inner>) {
+pub(crate) fn spawn(inner: Arc<Inner>) {
     // Battement de cœur (la CLI sait ainsi que l'app traite la file de tâches). A single
     // process owns it: see `Db::beat_heartbeat`.
     let i = inner.clone();
@@ -44,7 +44,7 @@ pub fn spawn(inner: Arc<Inner>) {
 }
 
 /// Sauvegarde du jour (`VACUUM INTO`), 7 dernières conservées.
-pub fn daily_backup(inner: &Inner) -> Result<()> {
+pub(crate) fn daily_backup(inner: &Inner) -> Result<()> {
     if inner.db.path().is_none() {
         return Ok(());
     }
@@ -73,7 +73,7 @@ pub fn daily_backup(inner: &Inner) -> Result<()> {
     Ok(())
 }
 
-pub fn run_once(inner: &Inner) -> Result<()> {
+pub(crate) fn run_once(inner: &Inner) -> Result<()> {
     daily_backup(inner)?;
     let s = inner.settings();
     if let Some(days) = s.privacy.transcript_retention_days.filter(|d| *d > 0) {

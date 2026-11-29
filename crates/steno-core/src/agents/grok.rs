@@ -22,21 +22,21 @@ const BIN: &str = "grok";
 /// incomplete reports "output too large".
 fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
     if out.cancelled {
-        anyhow::bail!("annulée");
+        return Err(AgentError::Cancelled.into());
     }
     if !out.success() && out.stdout_incomplete() {
-        anyhow::bail!("{}", out.error_message("Grok Build"));
+        return Err(out.failure("Grok Build").into());
     }
     let (answer, session, err) = parse_output(out.complete_stdout("Grok Build")?);
     if !out.success() || (answer.is_empty() && err.is_some()) {
-        anyhow::bail!("{}", err.unwrap_or_else(|| out.error_message("Grok Build")));
+        return Err(err.map_or_else(|| out.failure("Grok Build"), AgentError::reported).into());
     }
     Ok((answer, session))
 }
 const API_KEY_ENV: &[&str] = &["XAI_API_KEY"];
 
 #[derive(Default)]
-pub struct Grok;
+pub(crate) struct Grok;
 
 pub(crate) fn build_args(req: &RunRequest, prompt: &str, rules: &str) -> Vec<String> {
     let mut a: Vec<String> = vec![
@@ -146,7 +146,7 @@ impl AgentAdapter for Grok {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Grok ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("Grok Build (« grok ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
         let rules = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = req.prompt.clone();
         if req.tools == ToolAccess::None {
@@ -166,7 +166,7 @@ impl AgentAdapter for Grok {
             SessionMode::New(id) | SessionMode::Resume(id) if !id.is_empty() => Some(id.clone()),
             _ => None,
         });
-        Ok(RunResult { answer, session_id, tools_used: vec![], model: req.model.clone(), denied_tools: vec![] })
+        Ok(RunResult { answer, session_id, tools_used: vec![], model: req.model.clone() })
     }
 }
 
@@ -182,7 +182,6 @@ mod tests {
         let r = RunRequest {
             run_dir: PathBuf::from("/tmp"),
             prompt: String::new(),
-            tier: Tier::Search,
             model: Some("grok-4.7".into()),
             effort: Some("medium".into()),
             session: SessionMode::New("123e4567-e89b-12d3-a456-426614174000".into()),

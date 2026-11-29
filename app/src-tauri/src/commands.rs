@@ -13,10 +13,10 @@ use tauri::{AppHandle, State};
 type R<T> = Result<T, String>;
 
 /// Cœur de l'app, pour lire la langue des réglages au moment de traduire une erreur.
-static CORE: std::sync::OnceLock<steno_core::Core> = std::sync::OnceLock::new();
+static CORE: std::sync::OnceLock<steno_core::core::Core> = std::sync::OnceLock::new();
 
 /// Branche la traduction des erreurs des commandes sur les réglages du cœur.
-pub(crate) fn init(core: &steno_core::Core) {
+pub(crate) fn init(core: &steno_core::core::Core) {
     let _ = CORE.set(core.clone());
 }
 
@@ -585,12 +585,7 @@ pub(crate) struct WakeText {
 #[tauri::command]
 pub(crate) async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_, AppState>, seconds: u32) -> R<WakeText> {
     main_window_only(&window)?;
-    let seconds = seconds.clamp(1, 60);
-    let fut = st.core.wake_test_record(seconds);
-    let text = tokio::time::timeout(std::time::Duration::from_secs(seconds as u64 + 30), fut)
-        .await
-        .map_err(|_| e("le micro n'a rien renvoyé à temps"))?
-        .map_err(er)?;
+    let text = st.core.wake_test_record(seconds).await.map_err(er)?;
     Ok(WakeText { text })
 }
 

@@ -1,0 +1,329 @@
+//! Shell commands: tokenizer, per-command rules, risky options and operands.
+
+use super::*;
+
+/// Characters refused anywhere in a command, even inside quotes.
+const SHELL_META: &[&str] = &[";", "&", ">", "<", "`", "\n", "\r"];
+
+/// Options that run a program or write a file, refused for every command even when an older
+/// user `policy.toml` does not list them. Under Claude Code, `grep` and `find` are ugrep and bfs
+/// (`--filter`, `--pager`, `--view`, `--save-config`, `-rm`).
+const MANDATORY_DENIED_ARGUMENTS: &[&str] = &[
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "-delete",
+    "-rm",
+    "-fls",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "--output",
+    "--pre",
+    "--pre-glob",
+    "--hostname-bin",
+    "--compress-program",
+    "--filter",
+    "--pager",
+    "--view",
+    "--save-config",
+    "--config",
+    "--open-files-in-pager",
+];
+
+/// Rules specific to a command: short option letters searched across the whole group, and
+/// options refused on top of the common list.
+fn command_rules(name: &str, sub: &str) -> (&'static str, &'static [&'static str]) {
+    match (name, sub) {
+        // `sort -o` writes a file; `git grep -O` opens the files with a program (`-1Osh`).
+        ("sort", _) => ("o", &[]),
+        ("git", "grep") => ("O", &[]),
+        // Options that follow symbolic links during a walk (reads outside the repositories).
+        ("rg", _) => ("L", &["--follow"]),
+        ("grep", _) => ("RS", &["--dereference-recursive", "--dereference-files"]),
+        ("ls", _) => ("L", &["--dereference"]),
+        ("find", _) => ("", &["-L", "-follow"]),
+        _ => ("", &[]),
+    }
+}
+
+/// Options whose value is a file that is read (and sometimes printed, `git blame --ignore-revs-file`).
+const FILE_OPTIONS: &[&str] = &[
+    "--file",
+    "--contents",
+    "--ignore-file",
+    "--ignore-revs-file",
+    "--files-from",
+    "--files0-from",
+    "--exclude-from",
+    "--include-from",
+    "--pathspec-from-file",
+];
+
+/// Short option letters followed by a file that is read: `-f` (`rg`, `grep`, `git grep`) and, for
+/// `git blame`, `-S` (revisions file, each line of which shows up in the errors). `find` only
+/// has single-dash options made of whole words.
+fn file_letters(name: &str, sub: &str) -> &'static str {
+    match (name, sub) {
+        ("find", _) => "",
+        ("git", "blame") => "fS",
+        _ => "f",
+    }
+}
+
+/// Value glued to an option that reads a file (`--contents=.env`, `-f.env`, `-nf/etc/x`,
+/// `-S.env`), to check like an operand.
+fn file_option_value<'a>(t: &'a str, letters: &str) -> Option<&'a str> {
+    if let Some(long) = t.strip_prefix("--") {
+        let (name, value) = long.split_once('=')?;
+        let file = !name.is_empty() && FILE_OPTIONS.iter().any(|o| o[2..].starts_with(name));
+        return Some(value).filter(|v| file && !v.is_empty());
+    }
+    let i = t[1..].find(|c| letters.contains(c))? + 2;
+    t.get(i..).filter(|v| !v.is_empty())
+}
+
+/// Splits a command into pipeline steps (`|` outside quotes), then into words as the program
+/// will receive them (quotes and backslashes removed). Refuses what the shell would expand or
+/// run: `$` outside single quotes, `(` `)` outside quotes, `~user`, braces, patterns that can
+/// match `..` (`.*`).
+fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
+    #[derive(PartialEq)]
+    enum Q {
+        No,
+        Single,
+        Double,
+    }
+    let mut parts: Vec<Vec<String>> = vec![];
+    let mut step: Vec<String> = vec![];
+    let mut w = String::new();
+    let mut started = false;
+    let mut q = Q::No;
+    let mut chars = cmd.chars().peekable();
+    let dollar = || Err("variable ou expansion du shell interdite (« $ »)".to_string());
+    while let Some(c) = chars.next() {
+        match q {
+            Q::Single if c == '\'' => q = Q::No,
+            Q::Single => w.push(c),
+            Q::Double => match c {
+                '"' => q = Q::No,
+                '$' => return dollar(),
+                '\\' => match chars.next() {
+                    Some(n @ ('$' | '`' | '"' | '\\')) => w.push(n),
+                    Some(n) => {
+                        w.push('\\');
+                        w.push(n);
+                    }
+                    None => return Err("guillemet non fermé".into()),
+                },
+                _ => w.push(c),
+            },
+            Q::No => match c {
+                ' ' | '\t' | '|' => {
+                    if started {
+                        step.push(std::mem::take(&mut w));
+                        started = false;
+                    }
+                    if c == '|' {
+                        parts.push(std::mem::take(&mut step));
+                    }
+                }
+                '\'' => {
+                    q = Q::Single;
+                    started = true;
+                }
+                '"' => {
+                    q = Q::Double;
+                    started = true;
+                }
+                '\\' => {
+                    let Some(n) = chars.next() else { return Err("barre oblique inverse en fin de commande".into()) };
+                    w.push(n);
+                    started = true;
+                }
+                '$' => return dollar(),
+                '(' | ')' => return Err(format!("caractère « {c} » interdit hors guillemets")),
+                '{' if !w.ends_with('@') => return Err("accolades interdites hors guillemets".into()),
+                '~' if !started && !matches!(chars.peek(), None | Some('/' | ' ' | '\t' | '|')) => {
+                    return Err("« ~utilisateur » interdit".into());
+                }
+                '*' | '?' | '[' if w.rsplit('/').next().is_some_and(|comp| comp.starts_with('.')) => {
+                    return Err(format!("motif pouvant désigner un dossier parent : {w}{c}…"));
+                }
+                _ => {
+                    w.push(c);
+                    started = true;
+                }
+            },
+        }
+    }
+    if q != Q::No {
+        return Err("guillemet non fermé".into());
+    }
+    if started {
+        step.push(w);
+    }
+    parts.push(step);
+    Ok(parts)
+}
+
+/// Does the word name a path to check even if it does not exist?
+fn looks_like_path(t: &str) -> bool {
+    t.starts_with('/') || t.starts_with('~') || has_parent_component(t)
+}
+
+pub(super) fn has_parent_component(t: &str) -> bool {
+    t.split(['/', '\\']).any(|c| c == "..")
+}
+
+/// Fixed part of a file name pattern (`src/**/*.rs` → `src`).
+pub(super) fn fixed_prefix(pattern: &str) -> String {
+    let fixed: Vec<&str> = pattern.split('/').take_while(|c| !c.contains(['*', '?', '[', '{'])).collect();
+    match fixed.join("/") {
+        f if f.is_empty() && pattern.starts_with('/') => "/".into(),
+        f if f.is_empty() => ".".into(),
+        f => f,
+    }
+}
+
+/// `git branch`: read-only use (no creation, deletion or renaming).
+fn check_git_branch(args: &[&str]) -> Result<(), String> {
+    const OPTIONS: &[&str] = &[
+        "--list",
+        "-l",
+        "-a",
+        "--all",
+        "-r",
+        "--remotes",
+        "-v",
+        "-vv",
+        "--verbose",
+        "--show-current",
+        "--contains",
+        "--no-contains",
+        "--merged",
+        "--no-merged",
+        "--points-at",
+        "--sort",
+        "--format",
+        "--color",
+        "--no-color",
+        "--column",
+        "--no-column",
+        "--ignore-case",
+        "-i",
+    ];
+    const WITH_ARG: &[&str] = &["--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format"];
+    let list = args.iter().any(|t| *t == "--list" || *t == "-l");
+    let mut expect_arg = false;
+    for t in args {
+        if std::mem::take(&mut expect_arg) {
+            continue;
+        }
+        if t.starts_with('-') {
+            let name = t.split('=').next().unwrap_or(t);
+            let short = t.strip_prefix('-').is_some_and(|g| !g.is_empty() && g.chars().all(|c| "alrvi".contains(c)));
+            if !OPTIONS.contains(&name) && !short {
+                return Err(format!("git branch : option non autorisée (consultation seulement) : {t}"));
+            }
+            expect_arg = WITH_ARG.contains(&name) && !t.contains('=');
+        } else if !list {
+            return Err(format!("git branch : création ou modification de branche interdite ({t})"));
+        }
+    }
+    Ok(())
+}
+
+impl ReadOnlyPolicy {
+    /// Checks a shell command: syntax, allowed command, options, then paths.
+    pub(crate) fn check_command(&self, cmd: &str, cwd: &Path) -> Result<(), String> {
+        let cmd = cmd.trim();
+        if cmd.is_empty() {
+            return Err("commande vide".into());
+        }
+        for m in SHELL_META {
+            if cmd.contains(m) {
+                return Err(format!("caractère interdit « {} » dans la commande", m.escape_debug()));
+            }
+        }
+        self.check_path(".", cwd).map_err(|e| format!("dossier courant refusé ({e})"))?;
+        for (i, words) in shell_words(cmd)?.iter().enumerate() {
+            let toks: Vec<&str> = words.iter().map(String::as_str).collect();
+            self.check_step(i, &toks, cwd)?;
+        }
+        Ok(())
+    }
+
+    fn check_step(&self, i: usize, toks: &[&str], cwd: &Path) -> Result<(), String> {
+        let Some(&name) = toks.first() else { return Err("tube vide".into()) };
+        let prefix_len = |a: &str| {
+            let a: Vec<&str> = a.split_whitespace().collect();
+            (toks.len() >= a.len() && toks[..a.len()] == a[..]).then_some(a.len())
+        };
+        let skip = if i == 0 {
+            let n = self.base.allowed_commands.iter().filter_map(|a| prefix_len(a)).max();
+            n.ok_or_else(|| format!("commande non autorisée : {}", toks.join(" ")))?
+        } else if self.base.pipe_commands.iter().any(|p| p == name) {
+            1
+        } else {
+            return Err(format!("commande non autorisée après un tube : {name}"));
+        };
+        let sub = if name == "git" { toks.get(1).copied().unwrap_or("") } else { "" };
+        let (letters, extra) = command_rules(name, sub);
+        let args = &toks[skip..];
+        let mut operands = 0;
+        let mut only_operands = false;
+        for &t in args {
+            if t == "--" && !only_operands {
+                only_operands = true;
+                continue;
+            }
+            let option = t.starts_with('-') && t != "-";
+            // Refused even after `--`: for `find`, `--` only ends the leading options and the
+            // expression that follows still runs (`find -- . -delete`).
+            if option && self.denied_option(t, letters, extra) {
+                return Err(format!("option interdite : {t}"));
+            }
+            if option && !only_operands {
+                if let Some(v) = file_option_value(t, file_letters(name, sub)) {
+                    self.check_operand(v, false, cwd)?;
+                }
+            } else {
+                operands += 1;
+                self.check_operand(t, name == "git", cwd)?;
+            }
+        }
+        match (name, sub) {
+            ("git", "branch") => check_git_branch(args),
+            ("uniq", _) if operands > 1 => Err("uniq : un seul fichier en argument (le second serait écrit)".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Refused option: exact form, `--opt=…`, abbreviation (`--out`) or letter in a group.
+    fn denied_option(&self, t: &str, letters: &str, extra: &[&str]) -> bool {
+        let mut denied =
+            MANDATORY_DENIED_ARGUMENTS.iter().chain(extra).copied().chain(self.base.denied_arguments.iter().map(String::as_str));
+        if let Some(long) = t.strip_prefix("--") {
+            let name = long.split('=').next().unwrap_or(long);
+            name.starts_with('-') || (!name.is_empty() && denied.any(|d| d.strip_prefix("--").is_some_and(|d| d.starts_with(name))))
+        } else {
+            denied.any(|d| d == t) || t[1..].chars().any(|c| letters.contains(c))
+        }
+    }
+
+    /// Operand: path checked if it looks like one or exists (symbolic links resolved), and named
+    /// file or pattern (`.env`, `*.pem`, `HEAD:.env` for git) outside the exclusions.
+    fn check_operand(&self, t: &str, git: bool, cwd: &Path) -> Result<(), String> {
+        if looks_like_path(t) || cwd.join(t).symlink_metadata().is_ok() {
+            self.check_path(t, cwd)?;
+        }
+        let rev_path = if git { t.split_once(':').map(|(_, p)| p) } else { None };
+        let excluded = self.excluded_pattern(t, cwd).or_else(|| rev_path.and_then(|p| self.excluded_rel(p)));
+        match excluded {
+            Some(p) => Err(format!("fichier exclu par les réglages du dépôt (motif « {p} ») : {t}")),
+            None => Ok(()),
+        }
+    }
+}

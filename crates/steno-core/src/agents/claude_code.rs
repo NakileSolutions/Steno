@@ -18,11 +18,14 @@ use std::collections::HashMap;
 /// run unreliable even when it succeeded.
 fn check_outcome(out: &ProcOutput, parser: &StreamParser) -> Result<()> {
     if out.cancelled {
-        anyhow::bail!("annulée");
+        return Err(AgentError::Cancelled.into());
     }
     if !out.success() || parser.is_error {
-        let msg = parser.result.clone().filter(|r| !r.is_empty()).unwrap_or_else(|| out.error_message("Claude Code"));
-        anyhow::bail!("{msg}");
+        let err = match parser.result.clone().filter(|r| !r.is_empty()) {
+            Some(msg) => AgentError::reported(msg),
+            None => out.failure("Claude Code"),
+        };
+        return Err(err.into());
     }
     out.ensure_every_line_streamed("Claude Code")
 }
@@ -31,7 +34,7 @@ const BIN: &str = "claude";
 const API_KEY_ENV: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 #[derive(Default)]
-pub struct ClaudeCode;
+pub(crate) struct ClaudeCode;
 
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -159,7 +162,7 @@ impl StreamParser {
         match v.get("type").and_then(|t| t.as_str())? {
             "system" if v.get("subtype").and_then(|s| s.as_str()) == Some("init") => {
                 self.model = v.get("model").and_then(|m| m.as_str()).map(String::from);
-                Some(AgentEvent::Started { session_id: self.session_id.clone() })
+                Some(AgentEvent::Started)
             }
             "assistant" => {
                 let mut ev = None;
@@ -176,7 +179,7 @@ impl StreamParser {
                         Some("text") => {
                             if let Some(t) = c.get("text").and_then(|t| t.as_str()) {
                                 self.texts.push(t.to_string());
-                                ev = Some(AgentEvent::Text(t.to_string()));
+                                ev = Some(AgentEvent::Text);
                             }
                         }
                         _ => {}
@@ -288,7 +291,7 @@ impl AgentAdapter for ClaudeCode {
         Ok(())
     }
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
-        let bin = which::which(BIN).map_err(|_| anyhow::anyhow!("Claude Code (« claude ») introuvable"))?;
+        let bin = which::which(BIN).map_err(|_| AgentError::NotFound { agent: "Claude Code", bin: BIN })?;
         let settings = run_settings(&req)?;
         let policy = write_run_policy(&req)?;
         let settings_path = req.run_dir.join(".steno").join(format!("settings-{}.json", req.run_id));
@@ -309,13 +312,7 @@ impl AgentAdapter for ClaudeCode {
         let out = out?;
         check_outcome(&out, &parser)?;
         let answer = parser.result.clone().unwrap_or_else(|| parser.texts.join("\n"));
-        Ok(RunResult {
-            answer,
-            session_id: parser.session_id.clone(),
-            tools_used: parser.executed_tools(),
-            model: parser.model.clone(),
-            denied_tools: parser.denied.clone(),
-        })
+        Ok(RunResult { answer, session_id: parser.session_id.clone(), tools_used: parser.executed_tools(), model: parser.model.clone() })
     }
 }
 
@@ -327,7 +324,6 @@ mod tests {
         RunRequest {
             run_dir: PathBuf::from("/tmp/run"),
             prompt: "x".into(),
-            tier: Tier::Search,
             model: Some("modele-x".into()),
             effort: Some("high".into()),
             session: SessionMode::Resume("abc".into()),

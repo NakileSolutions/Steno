@@ -31,7 +31,7 @@ pub(crate) struct LevelMeter {
 }
 
 impl LevelMeter {
-    pub(crate) fn add(&self, samples: &[f32], channel: crate::protocol::Channel) {
+    pub(crate) fn add(&self, samples: &[f32], channel: steno_protocol::Channel) {
         if samples.is_empty() {
             return;
         }
@@ -55,7 +55,7 @@ impl LevelMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::Channel;
+    use steno_protocol::Channel;
 
     #[test]
     fn niveaux() {

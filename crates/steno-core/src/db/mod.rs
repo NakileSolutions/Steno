@@ -1,9 +1,20 @@
-//! Accès SQLite : ouverture, pragmas, migrations, et requêtes (dans `queries.rs`).
+//! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
-mod queries;
+mod jobs;
+mod maintenance;
+mod meetings;
+mod reports;
+mod requests;
+mod rows;
+mod runtime;
+mod search;
+mod segments;
+mod sources;
+#[cfg(test)]
+mod tests;
 
-pub use queries::NewSegment;
-pub use queries::utc_in as queries_utc_in;
+pub use rows::utc_in;
+pub use segments::NewSegment;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -99,12 +110,12 @@ impl Db {
         Ok(Db { conn: Arc::new(Mutex::new(conn)), path: None })
     }
 
-    pub fn path(&self) -> Option<&Path> {
+    pub(crate) fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
     /// Exécute une fonction avec la connexion.
-    pub fn with<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Result<R> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         Ok(f(&conn)?)
     }
@@ -114,7 +125,7 @@ impl Db {
     /// `BEGIN IMMEDIATE`: the app and the CLI share the database, and a deferred transaction
     /// that reads then writes fails with `SQLITE_BUSY_SNAPSHOT` without honouring
     /// `busy_timeout` when the other process wrote in between.
-    pub fn tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<R>) -> Result<R> {
+    pub(crate) fn tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<R>) -> Result<R> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let r = f(&tx)?;
@@ -123,52 +134,11 @@ impl Db {
     }
 
     /// Copie cohérente de la base (`VACUUM INTO`).
-    pub fn backup_to(&self, dest: &Path) -> Result<()> {
+    pub(crate) fn backup_to(&self, dest: &Path) -> Result<()> {
         if dest.exists() {
             std::fs::remove_file(dest)?;
         }
         self.with(|c| c.execute("VACUUM INTO ?1", [dest.to_string_lossy().to_string()]))?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn migrations_valides() {
-        migrations().validate().unwrap();
-    }
-
-    #[test]
-    fn ouverture_fichier_et_permissions() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("steno.db");
-        let db = Db::open(&p).unwrap();
-        db.with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('a', '1')", [])).unwrap();
-        drop(db);
-        let db = Db::open(&p).unwrap();
-        let v: String = db.with(|c| c.query_row("SELECT value FROM settings WHERE key='a'", [], |r| r.get(0))).unwrap();
-        assert_eq!(v, "1");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-    }
-
-    #[test]
-    fn read_only_open() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("steno.db");
-        Db::open(&p).unwrap().with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('a', '1')", [])).unwrap();
-        let ro = Db::open_read_only(&p).unwrap();
-        let v: String = ro.with(|c| c.query_row("SELECT value FROM settings WHERE key='a'", [], |r| r.get(0))).unwrap();
-        assert_eq!(v, "1");
-        assert!(ro.with(|c| c.execute("INSERT INTO settings(key, value) VALUES ('b', '2')", [])).is_err());
-        assert!(Db::open_read_only(&dir.path().join("absente.db")).is_err(), "no database created");
-        assert!(!dir.path().join("absente.db").exists());
     }
 }

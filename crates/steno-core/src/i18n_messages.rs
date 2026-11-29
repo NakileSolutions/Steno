@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 /// (motif français, modèle anglais).
 static TABLE: &[(&str, &str)] = &[
-    // ------------------------------------------------------------ core.rs
+    // ------------------------------------------------------------ core/
     ("agent inconnu", "unknown agent"),
     ("agent inconnu : {}", "unknown agent: {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),
@@ -51,7 +51,7 @@ static TABLE: &[(&str, &str)] = &[
     ("identifiant de réunion invalide", "invalid meeting identifier"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
-    // ------------------------------------------------------------ updates.rs
+    // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),
     ("GitHub injoignable : {}", "GitHub unreachable: {}"),
@@ -187,7 +187,7 @@ static TABLE: &[(&str, &str)] = &[
         "réglages du son introuvables : installez gnome-control-center ou pavucontrol",
         "sound settings not found: install gnome-control-center or pavucontrol",
     ),
-    // ------------------------------------------------------------ live.rs
+    // ------------------------------------------------------------ live/
     ("réunion prévue introuvable", "planned meeting not found"),
     ("sidecar absent", "sidecar missing"),
     ("la capture audio n'est pas disponible (sidecar absent)", "audio capture is not available (sidecar missing)"),
@@ -204,7 +204,7 @@ static TABLE: &[(&str, &str)] = &[
     ("date prévue invalide (ISO 8601 attendu)", "invalid scheduled date (ISO 8601 expected)"),
     ("l'agent n'a proposé aucune question", "the agent suggested no questions"),
     ("aucune réponse", "no answer"),
-    // ------------------------------------------------------------ settings.rs
+    // ------------------------------------------------------------ settings/
     ("le mot d'appel ne peut pas être vide", "the wake word cannot be empty"),
     ("mode de corrélation inconnu : {}", "unknown correlation mode: {}"),
     ("motif des clés Jira invalide", "invalid Jira key pattern"),
@@ -217,7 +217,7 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
-    // ------------------------------------------------------------ context.rs
+    // ------------------------------------------------------------ context/
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",
         "unsupported format: “{}” (PDF, Excel, CSV, Word, Markdown or text)",

@@ -28,6 +28,7 @@ see *Language* below.
 | Directory | Language | Role |
 |---|---|---|
 | `crates/steno-core` | Rust | core: SQLite, job queue, wake word, echo filter, agent adapters, read-only policy, API (`api.rs`) |
+| `crates/steno-protocol` | Rust | wire types of the sidecar protocol (`docs/contracts.md` §2), shared by the core and the Linux sidecar |
 | `crates/steno-cli` | Rust | `steno` CLI (ask, doctor, mcp, serve, replay, simulate…) |
 | `app/src-tauri` | Rust | Tauri 2 app: menu bar, shortcuts, notifications, commands |
 | `app/ui` | Svelte 5 + TS | UI; fake backend (`mock.ts`) and HTTP backend |
@@ -65,7 +66,7 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 1. **The repository is public.** No real data: no company, customer, colleague, project or
    internal tool names, no personal paths, no keys, no tokens. Screenshots, fixtures, tests
    and examples use an **entirely made-up** world. Review your diffs with that in mind.
-2. **Sténo never publishes anything.** The user's agent only reads (`policy.rs`,
+2. **Sténo never publishes anything.** The user's agent only reads (`policy/`,
    `agent/policy.toml`, the `policy-hook` command). Any change that weakens this policy
    (tool allowlist, MCP denials, call budget, readable repositories) must be explicitly
    requested and tested.

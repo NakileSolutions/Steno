@@ -36,6 +36,7 @@ Product rules added after the initial plan (applied everywhere):
 | Folder | Contents | Size |
 |---|---|---|
 | `crates/steno-core` | Rust lib: SQLite database, settings, job queue, live session, wake word, echo suppression, agent adapters, read-only policy, report, correlation, diagnostics, API dispatcher | ~8,700 lines |
+| `crates/steno-protocol` | Rust lib: wire types of the sidecar protocol, shared by `steno-core` and `steno-audio-linux` | ~500 lines, tests included |
 | `crates/steno-cli` | `steno` bin: ask, doctor, init, export, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
 | `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command | ~800 lines |
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests | ~7,500 lines |
@@ -63,7 +64,7 @@ Key points:
   exactly the same commands (82 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
-- **Agent security** (`crates/steno-core/src/policy.rs`, `agents/claude_code.rs`). With Claude Code:
+- **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
   - `dontAsk` mode and a tool allowlist;
   - explicit denials of write tools;
   - a `PreToolUse` hook → `<Sténo executable> policy-hook <policy.json>`, which denies write MCP tools (patterns and keywords) and servers that are not checked (exact name), shell commands not on the list, shell expansions and redirections, options that run a program, write a file or follow symbolic links, reads outside the checked repositories (symbolic links resolved) and excluded repository files read directly, and enforces the call budget. Any hook error denies, and Claude Code is not started without the hook.

@@ -17,10 +17,9 @@ use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent, resolve_capture};
 use crate::capture::{Session, SessionConfig, TapTargets};
 use crate::log;
 use crate::models::{self, SpeechModels};
-use crate::protocol::{
-    self, AudioDeviceList, CaptureState, Command, ErrorCode, Outgoing, PermissionValue, PermissionsSnapshot, StartOptions, selection_label,
-};
+use crate::protocol::{self, Command, Outgoing, PermissionsSnapshot, StartOptions, selection_label};
 use crate::pulse::{DeviceSnapshot, Pulse, PulseEvent, RecordSource};
+use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -58,7 +57,7 @@ pub(crate) struct Controller {
     input_selection: Option<String>,
     capture_request: Vec<String>,
     devices: DeviceSnapshot,
-    last_devices: Option<AudioDeviceList>,
+    last_devices: Option<AudioDevices>,
     devices_due: Option<Instant>,
     snapshot: CallSnapshot,
     connected: bool,
@@ -118,7 +117,7 @@ impl Controller {
     }
 
     fn emit_devices(&mut self, force: bool) {
-        let list = AudioDeviceList { inputs: self.devices.inputs.clone(), outputs: self.devices.outputs.clone() };
+        let list = AudioDevices { inputs: self.devices.inputs.clone(), outputs: self.devices.outputs.clone() };
         if force || self.last_devices.as_ref() != Some(&list) {
             log::send(&Outgoing::Devices(list.clone()));
             self.last_devices = Some(list);
@@ -588,7 +587,7 @@ fn retranscribe(
     dir: PathBuf,
     language: String,
     vocabulary: Vec<String>,
-    items: Vec<protocol::RetranscribeItem>,
+    items: Vec<steno_protocol::RetranscribeItem>,
 ) {
     wait_pending(pending);
     let started = Instant::now();

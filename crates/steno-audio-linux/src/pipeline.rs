@@ -16,9 +16,9 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::filters::{VocabularyCorrector, hallucination};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
-use crate::protocol::{Channel, ErrorCode};
 use crate::segmenter::{SAMPLE_RATE, SegmenterConfig, Utterance, UtteranceSegmenter};
 use crate::wav::WavWriter;
+use steno_protocol::{Channel, ErrorCode};
 
 pub(crate) type SegmentFn = Arc<dyn Fn(&Utterance, String) + Send + Sync>;
 pub(crate) type ErrorFn = Arc<dyn Fn(ErrorCode, String, bool) + Send + Sync>;

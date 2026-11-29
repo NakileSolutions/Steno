@@ -4805,6 +4805,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sherpa-onnx",
+ "steno-protocol",
  "tar",
  "tempfile",
  "unicode-normalization",
@@ -4856,6 +4857,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "steno-protocol",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -4865,6 +4867,15 @@ dependencies = [
  "uuid",
  "which",
  "zip",
+]
+
+[[package]]
+name = "steno-protocol"
+version = "0.4.1"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
