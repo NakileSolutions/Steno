@@ -6,17 +6,18 @@
 > `audio/StenoAudio/README.md`.
 
 > **Update (30 November 2026)**: the Swift sidecar builds on a Mac, its unit tests pass
-> (`swift test`), and the maintainer ran the spikes on a Mac: S1, S3 and S4 pass, S2 is mostly
-> fine, S5 has not been measured yet. The sections below keep the procedures, to run them again
-> after a change to capture, transcription or the agent adapters.
+> (`swift test`), and the maintainer ran the spikes on a Mac: S1 passes with Teams and Slack, S3
+> with Claude Code, S4 passes; S2 is mostly fine, except latency and French/English mixing; S5
+> has not been measured yet. The sections below keep the procedures, to run them again after a
+> change to capture, transcription or the agent adapters.
 
 ## Summary
 
 | Spike | Status | What was done in the Linux environment | What remains to do on the Mac |
 |---|---|---|---|
-| S1 Capture | ✅ passed on a Mac | Swift sidecar written (process tap on the whole Teams tree, AVAudioEngine + voice processing, `--spike-record`); builds on a Mac, `swift test` green | Nothing for this spike. Slack / Zoom (S1-bis) and devices (S1-ter) have their own checklists in `audio/StenoAudio/README.md` |
-| S2 ASR | 🟡 mostly fine on a Mac | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Write down here the measured latency and what is not right yet; compare WhisperKit if needed |
-| S3 Agents | ✅ passed on a Mac | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | Record the verified CLI versions in `docs/adapters.md` (entries still marked « À VÉRIFIER ») |
+| S1 Capture | ✅ passed on a Mac (Teams, Slack) | Swift sidecar written (process tap on the whole Teams tree, AVAudioEngine + voice processing, `--spike-record`); builds on a Mac, `swift test` green | Zoom (S1-bis) and devices (S1-ter): checklists in `audio/StenoAudio/README.md` |
+| S2 ASR | 🟡 mostly fine on a Mac | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Latency and French/English mixing are not right yet: measure both (latency against the < 1 s per sentence target); compare WhisperKit if needed |
+| S3 Agents | ✅ Claude Code · ⏳ Codex | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | Codex: `codex exec --json`, `codex exec resume`, `-c mcp_servers={}`; then record the verified versions in `docs/adapters.md` |
 | S4 Workstation | ✅ passed on a Mac | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Nothing |
 | S5 Footprint | ⏳ to do | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure Steno.app idle RAM (target < 120 MB) |
 
