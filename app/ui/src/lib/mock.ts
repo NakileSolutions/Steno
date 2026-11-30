@@ -898,6 +898,25 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return clone(p);
     },
+    export_project: (a) => {
+      const p = findProject(a.id);
+      const q = (v: string) => JSON.stringify(v);
+      return [
+        '# Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)',
+        `name = ${q(p.name)}`, `context = ${q(p.context)}`,
+        ...(p.template ? [`template = ${q(p.template)}`] : []), ...(p.language ? [`language = ${q(p.language)}`] : []),
+        ...(p.correlation ? [`correlation = ${q(p.correlation)}`] : []), `confidential = ${!!p.confidential}`,
+      ].join('\n') + '\n';
+    },
+    import_project: (a) => {
+      const toml = String(a.toml ?? '');
+      const get = (k: string) => toml.match(new RegExp(`^${k}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'm'))?.[1];
+      const name = get('name');
+      if (!name) throw 'TOML invalide';
+      const p = handlers.create_project({ name }) as ProjectDetail;
+      const tpl = get('template');
+      return handlers.update_project({ id: p.id, name, context: get('context') ?? '', template: tpl && templatesList().some((x) => x.id === tpl) ? tpl : null, language: get('language') ?? null });
+    },
     set_project_archived: (a) => {
       findProject(a.id).archived = !!a.on;
       emit('steno://meetings', null);

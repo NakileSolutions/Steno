@@ -501,5 +501,10 @@ const en: Record<string, string> = {
   'Modèle : {use}': 'Model: {use}',
   'Réflexion : {use}': 'Reasoning: {use}',
   'Réflexion (comme les réglages)': 'Reasoning (same as the settings)',
+  'Modèle exporté : contexte, format, langue, corrélation et agent, sans dépôts, connecteurs ni documents.': 'Template exported: context, format, language, correlation and agent, without repositories, connectors or documents.',
+  'Exporter comme modèle': 'Export as a template',
+  'Projet « {name} » créé à partir du modèle.': 'Project “{name}” created from the template.',
+  'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
+  'Importer un modèle de projet': 'Import a project template',
 };
 export default en;

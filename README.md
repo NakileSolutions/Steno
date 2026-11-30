@@ -59,7 +59,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   (an action restated in the meeting is not duplicated). A project can also narrow Sténo's
   settings for its meetings: readable folders and connectors, correlation, a shorter transcript
   retention, or make them all confidential. It can also use another agent, model or reasoning
-  level per use (searches, summary, notes).
+  level per use (searches, summary, notes). A project can be exported as a TOML template and
+  imported on another computer or by a teammate (no repositories, connectors or documents).
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
