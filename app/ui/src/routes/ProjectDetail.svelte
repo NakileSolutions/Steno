@@ -140,6 +140,29 @@
     context: '',
   } as Record<string, string>);
 
+  // Guided preparation of the base context: a few questions whose answers are added to it.
+  const GUIDE = [
+    { key: 'goal', label: tk('Objectif'), question: tk('À quoi sert le projet ? Ce qui doit être livré, pour qui.'), placeholder: tk('Ex. Refondre l’export comptable de Brindille pour la clôture de mars.') },
+    { key: 'people', label: tk('Interlocuteurs'), question: tk('Qui participe aux réunions, avec quel rôle ?'), placeholder: tk('Ex. Léa (cheffe de projet côté client), Malik (comptable), moi (dev).') },
+    { key: 'dates', label: tk('Échéances'), question: tk('Quelles sont les dates clés ?'), placeholder: tk('Ex. Recette le 3 mars, mise en production le 12 mars.') },
+    { key: 'vocab', label: tk('Vocabulaire'), question: tk('Sigles, noms de code, outils propres au projet ?'), placeholder: tk('Ex. « FEC » = fichier des écritures comptables ; ticket NOVA-12.') },
+    { key: 'watch', label: tk('Points d’attention'), question: tk('Chiffres, règles ou risques à surveiller ?'), placeholder: tk('Ex. TVA belge à 21 % ; pas de livraison le vendredi.') },
+  ] as const;
+  let guideOpen = $state(false);
+  let guide = $state<Record<string, string>>({});
+  const showGuide = $derived(guideOpen || (!!project && !project.context.trim() && !contextText.trim()));
+  const guideFilled = $derived(GUIDE.some((g) => guide[g.key]?.trim()));
+  async function applyGuide() {
+    const lines = GUIDE.filter((g) => guide[g.key]?.trim()).map((g) => `${t(g.label)} : ${guide[g.key].trim()}`);
+    if (!lines.length) return;
+    const before = contextText.trim();
+    // Reset first: the questions may be opened again while the save is on its way.
+    guide = {};
+    guideOpen = false;
+    contextText = (before ? `${before}\n\n` : '') + lines.join('\n');
+    await save({ context: contextText });
+  }
+
   async function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}) {
     if (!project) return;
     const name = patch.name ?? project.name;
@@ -705,7 +728,26 @@
       {:else}
         {@render proposal()}
         <div class="ctx">
-          <label class="lbl" for="pctx-{id}">{t('Contexte de base')}</label>
+          {#if showGuide}
+            <section class="guide" aria-label={t('Questions pour démarrer')}>
+              <p class="ptitle"><Icon name="note" size={13} />{t('Préparer le contexte de base')}</p>
+              <p class="small faint">{t('Quelques questions pour bien démarrer : l’IA s’en sert pour chaque compte rendu du projet. Répondez à celles qui comptent, laissez les autres vides.')}</p>
+              {#each GUIDE as g (g.key)}
+                <label class="gq">
+                  <span class="small">{t(g.question)}</span>
+                  <textarea class="input" rows="2" bind:value={guide[g.key]} placeholder={t(g.placeholder)} aria-label={t(g.label)}></textarea>
+                </label>
+              {/each}
+              <div class="row pacts">
+                <button class="btn sm primary" onclick={applyGuide} disabled={!guideFilled}>{t('Ajouter au contexte')}</button>
+                {#if guideOpen}<button class="btn sm ghost" onclick={() => { guideOpen = false; guide = {}; }}>{t('Annuler')}</button>{/if}
+              </div>
+            </section>
+          {/if}
+          <div class="row docs-h">
+            <label class="lbl" for="pctx-{id}">{t('Contexte de base')}</label>
+            {#if !showGuide}<button class="btn ghost sm" onclick={() => (guideOpen = true)}><Icon name="plus" size={12} />{t('Compléter avec les questions')}</button>{/if}
+          </div>
           <p class="faint small">{t('Repris pour chaque réunion du projet. Le contexte d’une réunion l’emporte en cas de contradiction.')}</p>
           <textarea
             id="pctx-{id}"
@@ -854,6 +896,8 @@
   li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
   .repl { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
   .repl a { color: var(--text-2); }
+  .guide { margin-bottom: 16px; padding: 12px 14px; border-radius: var(--radius-lg); border: 1px dashed var(--line-strong); display: flex; flex-direction: column; gap: 8px; }
+  .gq { display: flex; flex-direction: column; gap: 4px; }
   .proposal { margin-bottom: 14px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
   .ptitle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--accent-text); font-size: 13px; }
   .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }
