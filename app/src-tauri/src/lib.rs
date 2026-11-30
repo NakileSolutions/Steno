@@ -336,6 +336,7 @@ pub fn run() {
             commands::refresh_project_status,
             commands::apply_context_proposal,
             commands::dismiss_context_proposal,
+            commands::restore_decision,
             commands::check_update,
             commands::install_update,
             commands::restart_app,

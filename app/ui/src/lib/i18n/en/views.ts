@@ -530,6 +530,9 @@ const en: Record<string, string> = {
   'Mise à jour du contexte de base proposée': 'Suggested base context update',
   'L’agent propose de mettre à jour le contexte de base': 'The agent suggests updating the base context',
   'Remplacer le contexte': 'Replace the context',
+  'Remplacée par : {text}': 'Replaced by: {text}',
+  '« {text} » est toujours valable': '“{text}” still stands',
+  'Toujours valable': 'Still stands',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
 };

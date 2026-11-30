@@ -556,6 +556,12 @@ pub(crate) fn dismiss_context_proposal(window: tauri::WebviewWindow, st: State<'
 }
 
 #[tauri::command]
+pub(crate) fn restore_decision(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.restore_decision(id).map_err(er)
+}
+
+#[tauri::command]
 pub(crate) fn dismiss_action_check(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.dismiss_action_check(id).map_err(er)

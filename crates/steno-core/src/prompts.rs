@@ -219,16 +219,22 @@ pub(crate) struct ReportContext {
 /// Open action of an earlier meeting: (id, owner, text, due, meeting start).
 pub(crate) type CarriedAction = (i64, Option<String>, String, Option<String>, String);
 
-/// Open actions and open questions of earlier meetings of the project.
+/// Open actions, open questions and standing decisions of earlier meetings of the project.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Carried {
     pub actions: Vec<CarriedAction>,
     pub questions: String,
+    /// Decisions still standing: (id, text, meeting start).
+    pub decisions: Vec<(i64, String, String)>,
 }
 
 impl Carried {
     fn is_empty(&self) -> bool {
-        self.actions.is_empty() && self.questions.trim().is_empty()
+        !self.has_open_items() && self.decisions.is_empty()
+    }
+
+    fn has_open_items(&self) -> bool {
+        !self.actions.is_empty() || !self.questions.trim().is_empty()
     }
 
     /// Data block « Depuis la dernière fois ».
@@ -253,6 +259,14 @@ impl Carried {
         if !self.questions.trim().is_empty() {
             let (q, _) = crate::context::cap(self.questions.trim(), 3_000);
             out.push_str(&format!("### Questions restées ouvertes la dernière fois\n{}\n\n", fenced(&q)));
+        }
+        if !self.decisions.is_empty() {
+            let lines: Vec<String> = self
+                .decisions
+                .iter()
+                .map(|(id, text, at)| format!("- D{id} · {} (réunion du {})", sanitize_inline(text, 300), at.get(..10).unwrap_or(at)))
+                .collect();
+            out.push_str(&format!("### Décisions encore valables\n{}\n\n", fenced(&lines.join("\n"))));
         }
         out
     }
@@ -391,7 +405,7 @@ pub(crate) fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[N
         );
     }
     let carried = ctx.carried.as_ref().filter(|c| !c.is_empty());
-    if carried.is_some() {
+    if carried.is_some_and(Carried::has_open_items) {
         guidance.push_str(
             "\n\n**Depuis la dernière fois** : ajoute après « En bref » (et après « Changements importants » s'il y \
              en a) une section « ## Depuis la dernière fois » : pour chaque action encore ouverte, une puce \
@@ -400,6 +414,15 @@ pub(crate) fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[N
              qui restent ouvertes. Si une action de la réunion reprend une action encore ouverte (même tâche, même \
              personne, même reformulée), ne la redonne pas comme nouvelle : dans le bloc ```json```, mets \
              `\"continues\": <numéro sans #>` sur cette action.",
+        );
+    }
+    if carried.is_some_and(|c| !c.decisions.is_empty()) {
+        guidance.push_str(
+            "\n\n**Décisions remplacées** : si une décision de la réunion remplace ou contredit une décision encore \
+             valable du projet (même sujet, choix différent), écris-la dans « Décisions » suivie de \
+             « (remplace : <ancienne décision>) », et ajoute au bloc ```json``` \
+             `\"replaces\": [{\"id\": \"D<numéro>\", \"by\": \"<texte de la nouvelle décision>\"}]`. Une décision \
+             qui précise ou complète l'ancienne sans la changer ne la remplace pas. Dans le doute, ne mets rien.",
         );
     }
     if ctx.has_project_material() {
@@ -836,6 +859,7 @@ mod tests {
                 "2026-11-23T09:30:00+01:00".into(),
             )],
             questions: "- Pourquoi des 409 ?".into(),
+            decisions: vec![],
         };
         let ctx = ReportContext { carried: Some(carried), ..Default::default() };
         let p = report(&m, "30/11", "t", &[], &[], &ctx);
@@ -844,8 +868,17 @@ mod tests {
         assert!(p.contains("Pourquoi des 409 ?"));
         assert!(p.contains("« ## Depuis la dernière fois »") && p.contains("\"continues\""));
 
+        assert!(!p.contains("Décisions encore valables") && !p.contains("\"replaces\""));
+
         let empty = ReportContext { carried: Some(Carried::default()), ..Default::default() };
         let p = report(&m, "30/11", "t", &[], &[], &empty);
         assert!(!p.contains("Depuis la dernière fois") && !p.contains("Laissé ouvert"));
+
+        // Standing decisions only: the replaced-decisions instruction, without « Depuis la dernière fois ».
+        let decisions =
+            Carried { decisions: vec![(7, "Livrer le 12 mars".into(), "2026-11-16T09:30:00+01:00".into())], ..Default::default() };
+        let p = report(&m, "30/11", "t", &[], &[], &ReportContext { carried: Some(decisions), ..Default::default() });
+        assert!(p.contains("- D7 · Livrer le 12 mars (réunion du 2026-11-16)"), "{p}");
+        assert!(p.contains("\"replaces\"") && !p.contains("« ## Depuis la dernière fois »"));
     }
 }

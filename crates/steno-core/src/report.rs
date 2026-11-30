@@ -121,6 +121,40 @@ pub(crate) struct ActionJson {
     pub continues: Option<i64>,
 }
 
+/// A standing decision of the project replaced by one of the meeting (`id`: `"D12"` or `12`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ReplaceJson {
+    pub id: serde_json::Value,
+    pub by: String,
+}
+
+impl ReplaceJson {
+    fn decision_id(&self) -> Option<i64> {
+        match &self.id {
+            serde_json::Value::Number(n) => n.as_i64(),
+            serde_json::Value::String(s) => s.trim().trim_start_matches(['D', 'd', '#']).parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// Replaced decisions kept from the answer: only those listed in the request (`standing`), once
+/// each, with the new decision's text (empty: the replacement is not kept).
+pub(crate) fn replaced_decisions(replaces: &[ReplaceJson], standing: &[i64]) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for r in replaces {
+        let by = crate::text::truncate(r.by.trim(), 500);
+        if let Some(id) = r.decision_id().filter(|id| standing.contains(id))
+            && !by.is_empty()
+            && !out.iter().any(|(x, _)| *x == id)
+        {
+            out.push((id, by));
+        }
+    }
+    out
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct DraftJson {
@@ -137,6 +171,8 @@ pub(crate) struct ReportJson {
     pub speakers: HashMap<String, String>,
     pub drafts: Vec<DraftJson>,
     pub refs: Vec<crate::model::ReportRef>,
+    /// Standing decisions of the project that the meeting replaced.
+    pub replaces: Vec<ReplaceJson>,
 }
 
 /// Actions of a report split into those that restate an open action listed in the request
@@ -445,6 +481,7 @@ pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::
                 .previous_project_report(pid, &meeting.id)?
                 .and_then(|md| section(&md, "Questions ouvertes"))
                 .unwrap_or_default(),
+            decisions: inner.db.standing_decisions_before(pid, &meeting.id)?,
         }),
         None => None,
     };
@@ -490,6 +527,7 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     }
     let ctx = report_context(inner, &meeting)?;
     let carried_ids: Vec<i64> = ctx.carried.as_ref().map(|c| c.actions.iter().map(|a| a.0).collect()).unwrap_or_default();
+    let standing_ids: Vec<i64> = ctx.carried.as_ref().map(|c| c.decisions.iter().map(|d| d.0).collect()).unwrap_or_default();
     let prompt = crate::prompts::report(&meeting, &date, &transcript, &notes, &requests, &ctx);
     let res = inner.run_agent(AgentCall::new(Some(&meeting), Tier::Summary, prompt)).await;
     let res = match res {
@@ -525,6 +563,9 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
         &parsed.decisions,
         &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
     )?;
+    // Decisions of earlier meetings that this one replaced (a new version first restores those
+    // the previous version had marked).
+    inner.db.set_replaced_decisions(meeting_id, &replaced_decisions(&parsed.replaces, &standing_ids))?;
     for (label, name) in &parsed.speakers {
         let label_used = speakers.iter().any(|s| &s.label == label);
         if label.starts_with("Eux") && label_used && !name.trim().is_empty() {
@@ -613,6 +654,18 @@ mod tests {
         );
         assert_eq!(extract_summary("**TL;DR :** ok\n"), "ok");
         assert_eq!(extract_summary("# Titre\nPremière ligne\nDeuxième\nTroisième"), "Première ligne Deuxième");
+    }
+
+    #[test]
+    fn replaced_decisions_only_from_the_listed_ones() {
+        let json = r#"{"replaces":[{"id":"D7","by":"Livrer le 19 mars"},{"id":8,"by":"Garder Postgres"},
+            {"id":"D99","by":"inventée"},{"id":"D7","by":"doublon"},{"id":"D9","by":"  "},{"id":null,"by":"x"}]}"#;
+        let parsed: ReportJson = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            replaced_decisions(&parsed.replaces, &[7, 8, 9]),
+            vec![(7, "Livrer le 19 mars".to_string()), (8, "Garder Postgres".to_string())]
+        );
+        assert!(replaced_decisions(&parsed.replaces, &[]).is_empty());
     }
 
     #[test]

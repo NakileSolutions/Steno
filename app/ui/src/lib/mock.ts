@@ -100,7 +100,14 @@ export function createMockBackend(): Backend {
     },
   ];
   for (const m of meetings) {
-    if (m.meeting.id === 'daily-orion') m.meeting.project_id = 1;
+    if (m.meeting.id === 'daily-orion') {
+      m.meeting.project_id = 1;
+      // An earlier decision of the project that this daily replaced (shown struck through).
+      m.decisions.unshift({
+        id: 900, meeting_id: m.meeting.id, text: 'Le batch de stations passe en pagination par 1 000.', created_at: seedDay(7),
+        replaced_in: m.meeting.id, replaced_by: 'Le batch de stations (APP-1251) passe en pagination par 500, avec reprise sur erreur.',
+      });
+    }
     if (m.meeting.id === 'revue-archi-brindille') m.meeting.project_id = 2;
   }
   const findProject = (id: unknown) => {
@@ -960,6 +967,14 @@ export function createMockBackend(): Backend {
     dismiss_context_proposal: (a) => {
       const p = findProject(a.id);
       if (p.status) p.status.context_proposal = null;
+      emit('steno://meetings', null);
+      return null;
+    },
+    restore_decision: (a) => {
+      const d = meetings.flatMap((m) => m.decisions).find((x) => x.id === a.id);
+      if (!d) throw 'Décision introuvable.';
+      d.replaced_in = null;
+      d.replaced_by = null;
       emit('steno://meetings', null);
       return null;
     },

@@ -1072,6 +1072,17 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByRole('button', { name: 'Mettre à jour' })).toBeVisible();
   });
 
+  test('décision remplacée par une réunion plus récente, ou toujours valable', async ({ page }) => {
+    await open(page, '/projects/1?tab=decisions');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const old = detail.getByRole('listitem').filter({ hasText: 'pagination par 1 000' });
+    await expect(old).toContainText('Remplacée par : Le batch de stations (APP-1251) passe en pagination par 500');
+    await expect(detail.getByRole('listitem').last()).toContainText('pagination par 1 000');
+    await old.getByRole('button', { name: '« Le batch de stations passe en pagination par 1 000. » est toujours valable' }).click();
+    await expect(old).not.toContainText('Remplacée par');
+    await expect(old).not.toHaveClass(/replaced/);
+  });
+
   test('faire vérifier les actions par l’agent, puis confirmer ou écarter', async ({ page }) => {
     await open(page, '/projects/1?tab=actions');
     const detail = page.getByRole('region', { name: 'Détail du projet' });

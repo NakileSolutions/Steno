@@ -153,13 +153,17 @@ impl Db {
 
     pub fn decisions(&self, meeting_id: &str) -> Result<Vec<Decision>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id, meeting_id, text, created_at FROM decisions WHERE meeting_id=?1 ORDER BY id")?;
+            let mut st = c.prepare(
+                "SELECT id, meeting_id, text, created_at, replaced_in, replaced_by FROM decisions WHERE meeting_id=?1 ORDER BY id",
+            )?;
             let rows = st.query_map([meeting_id], |r| {
                 Ok(Decision {
                     id: r.get(0)?,
                     meeting_id: r.get(1)?,
                     text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    replaced_in: r.get(4)?,
+                    replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
                 })
             })?;
             rows.collect()
@@ -170,7 +174,7 @@ impl Db {
     pub fn list_decisions(&self, since: Option<&str>, project_id: Option<i64>) -> Result<Vec<Decision>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT d.id, d.meeting_id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
+                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
                  WHERE (?1 IS NULL OR m.started_at >= ?1) AND (?2 IS NULL OR m.project_id = ?2) \
                  ORDER BY m.started_at DESC, d.id",
             )?;
@@ -180,10 +184,50 @@ impl Db {
                     meeting_id: r.get(1)?,
                     text: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    replaced_in: r.get(4)?,
+                    replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
                 })
             })?;
             rows.collect()
         })
+    }
+
+    /// Standing decisions of the project's earlier meetings (not replaced, not confidential),
+    /// most recent first: (id, text, meeting start).
+    pub(crate) fn standing_decisions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<(i64, String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT d.id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
+                 WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 AND d.replaced_in IS NULL \
+                   AND COALESCE(d.text, '') <> '' \
+                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
+                 ORDER BY m.started_at DESC, d.id LIMIT 30",
+            )?;
+            let rows = st.query_map(params![project_id, meeting_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect()
+        })
+    }
+
+    /// Marks the decisions a meeting replaced, after first restoring those it had marked (its
+    /// summary is being written again). `replaced`: (decision id, text of the new decision).
+    pub(crate) fn set_replaced_decisions(&self, meeting_id: &str, replaced: &[(i64, String)]) -> Result<()> {
+        let now = now_iso();
+        self.tx(|t| {
+            t.execute("UPDATE decisions SET replaced_in=NULL, replaced_by=NULL, replaced_at=NULL WHERE replaced_in=?1", [meeting_id])?;
+            for (id, by) in replaced {
+                t.execute(
+                    "UPDATE decisions SET replaced_in=?2, replaced_by=?3, replaced_at=?4 WHERE id=?1 AND meeting_id<>?2",
+                    params![id, meeting_id, by, now],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The decision stands again (the user says it was not replaced). `false` if it does not exist.
+    pub(crate) fn restore_decision(&self, id: i64) -> Result<bool> {
+        let n = self.with(|c| c.execute("UPDATE decisions SET replaced_in=NULL, replaced_by=NULL, replaced_at=NULL WHERE id=?1", [id]))?;
+        Ok(n > 0)
     }
 
     pub fn actions(&self, meeting_id: &str) -> Result<Vec<Action>> {

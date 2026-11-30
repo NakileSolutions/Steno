@@ -127,11 +127,12 @@
       {#if decisions.length}
         <ul class="list">
           {#each decisions as d (d.id)}
-            <li>
-              <span class="bullet" aria-hidden="true"><Icon name="check" size={11} stroke={2.2} /></span>
+            <li class:replaced={!!d.replaced_in}>
+              <span class="bullet" aria-hidden="true"><Icon name={d.replaced_in ? 'swap' : 'check'} size={11} stroke={2.2} /></span>
               <div class="grow">
                 <p class="txt">{d.text}</p>
                 <p class="sub small"><a href={href(`/meetings/${d.meeting_id}`)}><Icon name="meetings" size={12} />{title(d.meeting_id)}</a><span class="sep">·</span>{dayLabel(d.created_at)}</p>
+                {#if d.replaced_in}<p class="sub small">{t('Remplacée par : {text}', { text: d.replaced_by ?? '' })}</p>{/if}
               </div>
             </li>
           {/each}
@@ -165,6 +166,8 @@
   .list li:hover { background: var(--hover); }
   .list li > input { margin-top: 1px; }
   .txt { font-size: var(--fs-body); line-height: 1.45; }
+  li.replaced .txt { color: var(--text-3); text-decoration: line-through; }
+  li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
   li.done .txt { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--line-strong); }
   .sub { color: var(--text-3); margin-top: 3px; display: flex; align-items: center; gap: 0; flex-wrap: wrap; }
   .sub a { color: var(--text-2); text-decoration: none; display: inline-flex; align-items: center; gap: 5px; }
