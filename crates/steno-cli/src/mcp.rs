@@ -308,6 +308,7 @@ mod tests {
             summary: None,
             answer_md: None,
             tools_used: vec![],
+            project_id: None,
         };
         db.insert_request(&q("voice", "où est le verrou de créneau")).unwrap();
         db.insert_request(&q("hotkey", "question en aparté sur l'entretien annuel")).unwrap();

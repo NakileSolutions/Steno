@@ -6,7 +6,7 @@ use crate::events::CoreEvent;
 use crate::live::LiveCmd;
 use crate::model::*;
 use crate::now_iso;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 impl Core {
     // ------------------------------------------------------------------ demandes
@@ -40,11 +40,23 @@ impl Core {
 
     /// Question sur l'historique des réunions.
     pub fn ask_history(&self, query: &str, origin: &str) -> Result<Request> {
+        self.ask_history_in(query, origin, None)
+    }
+
+    /// Question about the history of one project's meetings (`None`: all meetings). Refused for
+    /// a confidential project: no AI call.
+    pub fn ask_history_in(&self, query: &str, origin: &str, project_id: Option<i64>) -> Result<Request> {
         // « arrête l'écoute », « annule » are commands, not questions about past meetings.
         if self.control_intent(query).is_some() {
             return self.ask(query, None, origin);
         }
-        create_request(&self.inner, None, origin, Intent::History, query.trim(), None, &[])
+        if let Some(pid) = project_id {
+            let p = self.inner.db.get_project(pid)?.context("projet introuvable")?;
+            if p.confidential {
+                bail!("projet confidentiel : aucun appel IA");
+            }
+        }
+        create_request_in(&self.inner, None, origin, Intent::History, query.trim(), None, &[], project_id)
     }
 
     pub fn cancel_request(&self, id: &str) -> Result<()> {
@@ -65,6 +77,21 @@ pub(crate) fn create_request(
     query: &str,
     verb: Option<&str>,
     segment_ids: &[i64],
+) -> Result<Request> {
+    create_request_in(inner, meeting_id, origin, intent, query, verb, segment_ids, None)
+}
+
+/// [`create_request`] about one project (a question on its meetings only).
+#[expect(clippy::too_many_arguments, reason = "the request's fields, passed through")]
+pub(crate) fn create_request_in(
+    inner: &Inner,
+    meeting_id: Option<&str>,
+    origin: &str,
+    intent: Intent,
+    query: &str,
+    verb: Option<&str>,
+    segment_ids: &[i64],
+    project_id: Option<i64>,
 ) -> Result<Request> {
     let meeting = match meeting_id {
         Some(id) => inner.db.get_meeting(id)?,
@@ -87,6 +114,7 @@ pub(crate) fn create_request(
         summary: None,
         answer_md: None,
         tools_used: vec![],
+        project_id,
     };
     let finish = |r: &mut Request, status: &str, summary: String, answer: String| {
         r.status = status.into();

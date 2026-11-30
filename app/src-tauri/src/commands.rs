@@ -86,9 +86,9 @@ pub(crate) fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: 
 }
 
 #[tauri::command]
-pub(crate) fn ask_history(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String) -> R<Request> {
+pub(crate) fn ask_history(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Request> {
     main_window_only(&window)?;
-    st.core.ask_history(&query, "text").map_err(er)
+    st.core.ask_history_in(&query, "text", project_id).map_err(er)
 }
 
 #[tauri::command]

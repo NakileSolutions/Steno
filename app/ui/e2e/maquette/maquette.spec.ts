@@ -1072,6 +1072,17 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByRole('button', { name: 'Mettre à jour' })).toBeVisible();
   });
 
+  test('question à l’IA sur les réunions d’un projet', async ({ page }) => {
+    await open(page, '/projects/1?tab=status');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByLabel('Question sur ce projet').fill('Qu’a-t-on décidé pour la pagination ?');
+    await detail.getByRole('button', { name: 'Demander à l’IA' }).click();
+    const answer = detail.getByRole('region', { name: 'Réponse sur le projet' });
+    await expect(answer).toContainText('Qu’a-t-on décidé pour la pagination ?');
+    await answer.getByRole('button', { name: 'Fermer la réponse' }).click();
+    await expect(answer).toHaveCount(0);
+  });
+
   test('brief avant la prochaine réunion du projet', async ({ page }) => {
     await open(page, '/projects/1?tab=status');
     const brief = page.getByRole('region', { name: 'Brief avant la réunion' });

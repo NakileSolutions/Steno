@@ -554,6 +554,10 @@ const en: Record<string, string> = {
   'Compléter avec les questions': 'Complete with the questions',
   'Brief du projet': 'Project brief',
   'Avant la prochaine réunion': 'Before the next meeting',
+  'Ex. Qu’a-t-on décidé pour l’export ?': 'E.g. What did we decide about the export?',
+  'Question sur ce projet': 'Question about this project',
+  'Réponse sur le projet': 'Answer about the project',
+  'Réponse de l’IA, d’après les réunions du projet': 'AI answer, from the project’s meetings',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
 };

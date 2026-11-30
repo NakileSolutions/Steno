@@ -124,6 +124,7 @@ fn request(id: &str, status: &str) -> Request {
         summary: None,
         answer_md: None,
         tools_used: vec![],
+        project_id: None,
     }
 }
 

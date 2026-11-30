@@ -666,7 +666,16 @@ export function createMockBackend(): Backend {
       return null;
     },
     ask: (a) => createRequest(a.query as string, (a.meetingId as string) ?? null, 'text'),
-    ask_history: (a) => createRequest(a.query as string, null, 'text', 'history'),
+    ask_history: (a) => {
+      if (a.projectId && findProject(a.projectId).confidential) throw 'Projet confidentiel : aucun appel IA.';
+      const r = createRequest(a.query as string, null, 'text', 'history');
+      if (a.projectId) {
+        const stored = historyRequests.find((x) => x.id === r.id);
+        if (stored) stored.project_id = Number(a.projectId);
+        r.project_id = Number(a.projectId);
+      }
+      return r;
+    },
     cancel_request: (a) => {
       const r = allRequests().find((x) => x.id === a.id);
       if (r && (r.status === 'queued' || r.status === 'running')) {

@@ -1337,4 +1337,38 @@ mod tests {
         core.set_meeting_project("w1", Some(p)).unwrap();
         assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|e| !matches!(e, CoreEvent::Notify { .. })));
     }
+
+    #[test]
+    fn questions_about_one_project() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let other = core.create_project("Atlas").unwrap().project.id;
+        meeting(&core, "o1", "Comité Orion", "done");
+        meeting(&core, "a1", "Comité Atlas", "done");
+        core.set_meeting_project("o1", Some(p)).unwrap();
+        core.set_meeting_project("a1", Some(other)).unwrap();
+        db.save_report("o1", "# Comité Orion\n\nL'export passe au format CSV.\n", None, None, false).unwrap();
+        db.save_report("a1", "# Comité Atlas\n\nL'export reste en PDF.\n", None, None, false).unwrap();
+
+        let ids = |hits: Vec<crate::model::SearchHit>| hits.into_iter().map(|h| h.meeting_id).collect::<Vec<_>>();
+        let mut all = ids(db.search_relevant("Qu'a-t-on décidé pour l'export ?", 20).unwrap());
+        all.sort();
+        assert_eq!(all, ["a1", "o1"]);
+        assert_eq!(ids(db.search_relevant_in("Qu'a-t-on décidé pour l'export ?", 20, Some(p)).unwrap()), ["o1"]);
+
+        // The request keeps its project; a confidential project is refused.
+        let r = core.ask_history_in("Qu'a-t-on décidé pour l'export ?", "text", Some(p)).unwrap();
+        assert_eq!(r.project_id, Some(p));
+        assert_eq!(db.get_request(&r.id).unwrap().unwrap().project_id, Some(p));
+        assert_eq!(core.ask_history_in("x", "text", Some(9999)).unwrap_err().to_string(), "projet introuvable");
+        core.set_project_settings(other, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert_eq!(core.ask_history_in("export ?", "text", Some(other)).unwrap_err().to_string(), "projet confidentiel : aucun appel IA");
+
+        let prompt = crate::prompts::history_project("Orion", "Refonte de l'export.", Some("## Où en est le projet\n- Export en recette"));
+        assert!(
+            prompt.contains("« Orion »") && prompt.contains("Refonte de l'export.") && prompt.contains("Export en recette"),
+            "{prompt}"
+        );
+    }
 }

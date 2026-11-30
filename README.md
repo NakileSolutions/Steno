@@ -72,7 +72,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   (goal, people, deadlines, vocabulary, points of attention). Before a meeting, the project page
   and the preparation of a planned meeting show a brief: open actions (overdue first, with the
   agent's checks), what the last meeting decided and the questions it left open. When listening
-  starts in a project's meeting, a notification reminds you of its overdue actions.
+  starts in a project's meeting, a notification reminds you of its overdue actions. The project
+  page also takes questions to the AI about its meetings only ("what did we decide about the
+  export?").
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
