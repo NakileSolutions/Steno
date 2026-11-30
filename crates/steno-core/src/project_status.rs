@@ -68,7 +68,7 @@ pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
         if decisions.len() == MAX_DECISIONS {
             break;
         }
-        if !inner.db.get_meeting(&d.meeting_id)?.map(|m| m.confidential).unwrap_or(true) {
+        if d.replaced_in.is_none() && !inner.db.get_meeting(&d.meeting_id)?.map(|m| m.confidential).unwrap_or(true) {
             decisions.push((d.text, d.created_at));
         }
     }

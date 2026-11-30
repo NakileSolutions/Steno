@@ -114,6 +114,7 @@ pub const COMMANDS: &[&str] = &[
     "refresh_project_status",
     "apply_context_proposal",
     "dismiss_context_proposal",
+    "restore_decision",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -334,6 +335,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "refresh_project_status" => ok(core.refresh_project_status(a.get("id")?).map_err(e)?),
         "apply_context_proposal" => ok(core.apply_context_proposal(a.get("id")?).map_err(e)?),
         "dismiss_context_proposal" => ok(core.dismiss_context_proposal(a.get("id")?).map_err(e)?),
+        "restore_decision" => ok(core.restore_decision(a.get("id")?).map_err(e)?),
         "suggest_project" => {
             let (title, meeting_id): (Option<String>, Option<String>) = (a.opt("title")?, a.opt("meetingId")?);
             ok(core.suggest_project(title.as_deref(), meeting_id.as_deref()).map_err(e)?)

@@ -299,6 +299,8 @@ export const api = {
   /** Remplace le contexte de base par la proposition de l'agent. */
   applyContextProposal: (id: number) => call<ProjectDetail>('apply_context_proposal', { id }),
   dismissContextProposal: (id: number) => call<null>('dismiss_context_proposal', { id }),
+  /** Une décision marquée comme remplacée redevient valable. */
+  restoreDecision: (id: number) => call<null>('restore_decision', { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

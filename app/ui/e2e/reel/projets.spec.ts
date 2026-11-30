@@ -84,6 +84,9 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     await invoke('delete_project', { id: copy.id });
     const badToml = await page.request.post('/api/invoke/import_project', { data: { toml: 'pas = = du toml' } });
     expect(badToml.ok()).toBe(false);
+    // Décision remplacée : rien à rétablir pour une décision inconnue.
+    const badRestore = await page.request.post('/api/invoke/restore_decision', { data: { id: 999_999 } });
+    expect(badRestore.ok()).toBe(false);
 
     // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
     await invoke('set_project_archived', { id: projectId, on: true });

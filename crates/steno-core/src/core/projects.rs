@@ -289,6 +289,15 @@ impl Core {
         Ok(())
     }
 
+    /// A decision marked as replaced stands again (the user says it was not replaced).
+    pub fn restore_decision(&self, id: i64) -> Result<()> {
+        if !self.inner.db.restore_decision(id)? {
+            bail!("décision introuvable");
+        }
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
     /// Dismisses the agent's check of an action (the action itself is unchanged).
     pub fn dismiss_action_check(&self, action_id: i64) -> Result<()> {
         if !self.inner.db.set_action_check(action_id, None)? {
@@ -1135,5 +1144,63 @@ mod tests {
         db.with(|c| c.execute("DELETE FROM jobs", [])).unwrap();
         crate::project_status::after_report(&core.inner, p).unwrap();
         assert_eq!(jobs(), 0);
+    }
+
+    #[test]
+    fn replaced_decisions() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let at = |id: &str, day: u8| {
+            db.insert_meeting(&Meeting {
+                id: id.into(),
+                title: Some("Comité Orion".into()),
+                title_source: Some("user".into()),
+                started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+                ended_at: None,
+                status: "done".into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: Some(p),
+            })
+            .unwrap();
+        };
+        at("w1", 16);
+        at("secret", 18);
+        at("w2", 23);
+        at("w3", 30);
+        db.replace_decisions_actions("w1", &["Livrer le 12 mars".into(), "Garder Postgres".into()], &[]).unwrap();
+        db.replace_decisions_actions("secret", &["Geler les salaires".into()], &[]).unwrap();
+        db.set_confidential("secret", true).unwrap();
+        let ids: Vec<i64> = db.decisions("w1").unwrap().iter().map(|d| d.id).collect();
+
+        // Standing decisions sent with the next summary: earlier, not confidential, not replaced.
+        let standing = db.standing_decisions_before(p, "w2").unwrap();
+        assert_eq!(standing.iter().map(|d| d.1.as_str()).collect::<Vec<_>>(), ["Livrer le 12 mars", "Garder Postgres"]);
+
+        db.set_replaced_decisions("w2", &[(ids[0], "Livrer le 19 mars".into())]).unwrap();
+        let d = db.decisions("w1").unwrap();
+        assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (Some("w2"), Some("Livrer le 19 mars")));
+        assert_eq!(d[1].replaced_in, None);
+        assert_eq!(db.standing_decisions_before(p, "w3").unwrap().len(), 1, "a replaced decision is no longer sent");
+        let listed = db.list_decisions(None, Some(p)).unwrap();
+        assert!(listed.iter().any(|x| x.id == ids[0] && x.replaced_in.as_deref() == Some("w2")));
+
+        // A new version of w2's summary starts again from what the agent says now.
+        db.set_replaced_decisions("w2", &[(ids[1], "Passer à SQLite".into())]).unwrap();
+        let d = db.decisions("w1").unwrap();
+        assert_eq!((d[0].replaced_in.as_deref(), d[1].replaced_in.as_deref()), (None, Some("w2")));
+
+        // The user undoes it; deleting the replacing meeting does too.
+        core.restore_decision(ids[1]).unwrap();
+        assert_eq!(db.decisions("w1").unwrap()[1].replaced_in, None);
+        assert_eq!(core.restore_decision(9999).unwrap_err().to_string(), "décision introuvable");
+        db.set_replaced_decisions("w3", &[(ids[0], "Livrer le 26 mars".into())]).unwrap();
+        core.delete_meeting("w3").unwrap();
+        let d = db.decisions("w1").unwrap();
+        assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (None, None));
     }
 }

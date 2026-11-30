@@ -121,6 +121,7 @@ Migrations after `001_init.sql` (the schema above):
 | `009_project_agent.sql` | `projects.agent TEXT`: agent, model and reasoning effort per use (`search`, `summary`, `quick`, JSON like `agent.tiers`) for the project's meetings; blank fields and `NULL` = the settings'. |
 | `010_action_checks.sql` | `actions.check_status TEXT` (`done`, `in_progress`, `not_started`, `unknown`), `actions.check_evidence TEXT`, `actions.check_url TEXT`, `actions.checked_at TEXT`: the agent's last check of an open action, a suggestion the user confirms or dismisses; `NULL` = never checked. Regenerating a meeting's summary recreates its actions without a check. |
 | `011_project_status.sql` | `project_status(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, markdown, updated_at, context_proposal)`: the project status written by the agent and the base context update it suggests (`NULL` = none), applied only when the user accepts it. |
+| `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -493,7 +494,8 @@ type Report = { meeting_id: string; markdown: string; generated_at: string; prov
 type ReportVersion = { version: number; generated_at: string; correlated: boolean };
 type ReportRef = { id: number; kind: string; ref: string; title: string | null; url: string | null;
   verified: boolean; note: string | null };
-type Decision = { id: number; meeting_id: string; text: string; created_at: string };
+type Decision = { id: number; meeting_id: string; text: string; created_at: string;
+  replaced_in?: string | null /* meeting whose decision replaced this one */; replaced_by?: string | null };
 type Action = { id: number; meeting_id: string; owner: string | null; text: string; due: string | null;
   status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string;
   check?: ActionCheck };
@@ -660,6 +662,7 @@ type Settings = /* section 4 */;
 | `refresh_project_status` | `id: number` | `null`: queues a `project_status` job; refused with the reason when it cannot run or one is pending |
 | `apply_context_proposal` | `id: number` | `ProjectDetail`: the base context replaced by the agent's proposal, which is then cleared |
 | `dismiss_context_proposal` | `id: number` | `null`: clears the proposal; the base context is unchanged |
+| `restore_decision` | `id: number` | `null`: a decision marked as replaced stands again |
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |

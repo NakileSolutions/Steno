@@ -68,6 +68,7 @@ static TABLE: &[(&str, &str)] = &[
     ("l'agent n'a pas rédigé d'état du projet", "the agent did not write a project status"),
     ("l'état du projet est déjà en cours de mise à jour", "the project status is already being updated"),
     ("aucune proposition de contexte", "no context proposal"),
+    ("décision introuvable", "decision not found"),
     ("aucune action en attente à vérifier", "no pending action to check"),
     ("aucune source lisible pour ce projet", "no readable source for this project"),
     ("une vérification des actions est déjà en cours", "an action check is already in progress"),

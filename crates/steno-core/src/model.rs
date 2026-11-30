@@ -200,6 +200,12 @@ pub struct Decision {
     pub meeting_id: String,
     pub text: String,
     pub created_at: String,
+    /// Meeting of the project whose decision replaced this one; `None` while it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_in: Option<String>,
+    /// Text of the decision that replaced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

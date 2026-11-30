@@ -112,6 +112,17 @@
     return groupByDay(meetings.filter((m) => m.status !== 'planned'));
   });
   const openActions = $derived(actions.filter((a) => a.status === 'open'));
+  // Standing decisions first; those a later meeting replaced after them.
+  const sortedDecisions = $derived([...decisions.filter((d) => !d.replaced_in), ...decisions.filter((d) => d.replaced_in)]);
+  async function restoreDecision(d: Decision) {
+    try {
+      await api.restoreDecision(d.id);
+      d.replaced_in = null;
+      d.replaced_by = null;
+    } catch (e) {
+      toastError(e);
+    }
+  }
   const shownActions = $derived(
     (actionStatus === 'all' ? actions : actions.filter((a) => a.status === actionStatus))
       .slice()
@@ -604,12 +615,19 @@
       {:else if tab === 'decisions'}
         {#if decisions.length}
           <ul class="list">
-            {#each decisions as d (d.id)}
-              <li>
-                <span class="bullet" aria-hidden="true"><Icon name="check" size={11} stroke={2.2} /></span>
+            {#each sortedDecisions as d (d.id)}
+              <li class:replaced={!!d.replaced_in}>
+                <span class="bullet" aria-hidden="true"><Icon name={d.replaced_in ? 'swap' : 'check'} size={11} stroke={2.2} /></span>
                 <div class="grow">
                   <p class="txt">{d.text}</p>
                   <p class="sub small"><a href={href(`/meetings/${d.meeting_id}`)}><Icon name="meetings" size={12} />{meetings.find((m) => m.id === d.meeting_id)?.title ?? t('Réunion')}</a><span class="sep">·</span>{dayLabel(d.created_at)}</p>
+                  {#if d.replaced_in}
+                    <p class="repl small">
+                      <span>{t('Remplacée par : {text}', { text: d.replaced_by ?? '' })}</span>
+                      <a href={href(`/meetings/${d.replaced_in}`)}>{meetings.find((m) => m.id === d.replaced_in)?.title ?? t('Réunion')}</a>
+                      <button class="btn ghost sm" onclick={() => restoreDecision(d)} aria-label={t('« {text} » est toujours valable', { text: d.text })}>{t('Toujours valable')}</button>
+                    </p>
+                  {/if}
                 </div>
               </li>
             {/each}
@@ -832,6 +850,10 @@
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }
+  li.replaced .txt { color: var(--text-3); text-decoration: line-through; }
+  li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
+  .repl { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
+  .repl a { color: var(--text-2); }
   .proposal { margin-bottom: 14px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
   .ptitle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--accent-text); font-size: 13px; }
   .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }

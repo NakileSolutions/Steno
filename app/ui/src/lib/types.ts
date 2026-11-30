@@ -94,7 +94,16 @@ export type ReportRef = {
   note: string | null;
 };
 
-export type Decision = { id: number; meeting_id: string; text: string; created_at: string };
+export type Decision = {
+  id: number;
+  meeting_id: string;
+  text: string;
+  created_at: string;
+  /** Réunion du projet dont une décision a remplacé celle-ci ; absent tant qu'elle tient. */
+  replaced_in?: string | null;
+  /** Texte de la décision qui l'a remplacée. */
+  replaced_by?: string | null;
+};
 
 export type Action = {
   id: number;

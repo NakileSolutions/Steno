@@ -25,10 +25,15 @@ demandes fournies. Format exact :
   (chaque action : ✅ fait / ⏳ en cours / — pas abordé ; puis les questions répondues ou encore
   ouvertes). Une action qui reprend une action encore ouverte porte `"continues": <numéro>`
   dans le bloc ```json``` au lieu d'être donnée comme nouvelle.
+- Si la demande liste les **décisions encore valables** du projet : une décision de la réunion
+  qui en remplace ou en contredit une (même sujet, choix différent) s'écrit suivie de
+  « (remplace : <ancienne décision>) » et le bloc ```json``` porte
+  `"replaces": [{"id": "D<numéro>", "by": "<nouvelle décision>"}]`. Préciser ou compléter une
+  décision ne la remplace pas ; dans le doute, ne mets rien.
 - Les actions s'écrivent `- **Qui** — quoi — échéance` (échéance « — » si aucune).
 - « Mes notes » : fusionne les notes de l'utilisateur avec ce qui a été dit, comme le ferait
   un bon preneur de notes ; garde leur sens.
 - Si des participants sont nommés (« merci Marie »), propose les noms des intervenants.
 - Termine par un bloc ```json``` (il sera retiré du compte rendu) :
-  `{"decisions": ["…"], "actions": [{"owner": "…", "text": "…", "due": null, "continues": null}],
+  `{"decisions": ["…"], "actions": [{"owner": "…", "text": "…", "due": null, "continues": null}], "replaces": [],
     "speakers": {"Eux-1": "Marie"}, "drafts": [{"kind": "jira_comment", "target": "APP-1234", "body": "…"}]}`
