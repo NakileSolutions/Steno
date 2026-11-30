@@ -117,6 +117,8 @@ pub(crate) struct ActionJson {
     pub owner: Option<String>,
     pub text: String,
     pub due: Option<String>,
+    /// Open action of an earlier meeting of the project that this one restates (its id).
+    pub continues: Option<i64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -135,6 +137,13 @@ pub(crate) struct ReportJson {
     pub speakers: HashMap<String, String>,
     pub drafts: Vec<DraftJson>,
     pub refs: Vec<crate::model::ReportRef>,
+}
+
+/// Actions of a report split into those that restate an open action listed in the request
+/// (`continues` with one of `carried_ids`) and the new ones. Empty actions are dropped; an
+/// unknown `continues` (not listed) counts as new.
+pub(crate) fn split_continued<'a>(actions: &'a [ActionJson], carried_ids: &[i64]) -> (Vec<&'a ActionJson>, Vec<&'a ActionJson>) {
+    actions.iter().filter(|a| !a.text.trim().is_empty()).partition(|a| a.continues.is_some_and(|id| carried_ids.contains(&id)))
 }
 
 /// Sépare le dernier bloc ```json``` du markdown. Renvoie (markdown sans le bloc, JSON).
@@ -228,7 +237,7 @@ pub(crate) fn parse_markdown(md: &str) -> ReportJson {
                 _ => (Some(parts[0].clone()), parts[1].clone(), Some(parts[2].clone())),
             };
             let due = due.filter(|d| !d.is_empty() && d != "—" && d != "-");
-            r.actions.push(ActionJson { owner: owner.filter(|o| !o.is_empty()), text, due });
+            r.actions.push(ActionJson { owner: owner.filter(|o| !o.is_empty()), text, due, continues: None });
         }
     }
     r
@@ -428,10 +437,22 @@ pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::
         None => None,
     }
     .transpose()?;
+    let carried = match meeting.project_id {
+        Some(pid) => Some(crate::prompts::Carried {
+            actions: inner.db.open_actions_before(pid, &meeting.id)?,
+            questions: inner
+                .db
+                .previous_project_report(pid, &meeting.id)?
+                .and_then(|md| section(&md, "Questions ouvertes"))
+                .unwrap_or_default(),
+        }),
+        None => None,
+    };
     Ok(crate::prompts::ReportContext {
         text: c.text,
         docs: inner.db.context_texts(&meeting.id)?,
         project,
+        carried,
         template,
         // The project's language wins over the interface language for the summary.
         lang: meeting_language(inner, meeting).unwrap_or_else(|| s.lang().to_string()),
@@ -468,6 +489,7 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
         return Ok(());
     }
     let ctx = report_context(inner, &meeting)?;
+    let carried_ids: Vec<i64> = ctx.carried.as_ref().map(|c| c.actions.iter().map(|a| a.0).collect()).unwrap_or_default();
     let prompt = crate::prompts::report(&meeting, &date, &transcript, &notes, &requests, &ctx);
     let res = inner.run_agent(AgentCall::new(Some(&meeting), Tier::Summary, prompt)).await;
     let res = match res {
@@ -490,15 +512,18 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     let md = ensure_title(&md, &meeting, &date);
     let provider = inner.settings().agent.agent_for(Tier::Summary);
     let version = inner.db.save_report(meeting_id, &md, Some(&provider), res.model.as_deref(), false)?;
+    // An action that restates an open action of an earlier meeting of the project is not
+    // created again: the earlier one stays open, with the new due date if one was given.
+    let (continued, new) = split_continued(&parsed.actions, &carried_ids);
+    for a in continued {
+        if let (Some(id), Some(due)) = (a.continues, a.due.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != "—")) {
+            inner.db.refresh_action_due(id, due)?;
+        }
+    }
     inner.db.replace_decisions_actions(
         meeting_id,
         &parsed.decisions,
-        &parsed
-            .actions
-            .iter()
-            .filter(|a| !a.text.trim().is_empty())
-            .map(|a| (a.owner.clone(), a.text.clone(), a.due.clone()))
-            .collect::<Vec<_>>(),
+        &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
     )?;
     for (label, name) in &parsed.speakers {
         let label_used = speakers.iter().any(|s| &s.label == label);
@@ -588,5 +613,15 @@ mod tests {
         );
         assert_eq!(extract_summary("**TL;DR :** ok\n"), "ok");
         assert_eq!(extract_summary("# Titre\nPremière ligne\nDeuxième\nTroisième"), "Première ligne Deuxième");
+    }
+
+    #[test]
+    fn restated_actions_are_not_created_again() {
+        let json = r#"{"actions":[{"owner":"Marie","text":"Corriger APP-1234","due":"lundi","continues":12},
+            {"owner":"Moi","text":"Relire la MR"},{"text":"Suivre le ticket","continues":99},{"text":"  "}]}"#;
+        let parsed: ReportJson = serde_json::from_str(json).unwrap();
+        let (continued, new) = split_continued(&parsed.actions, &[12, 15]);
+        assert_eq!(continued.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Corriger APP-1234"]);
+        assert_eq!(new.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Relire la MR", "Suivre le ticket"], "unknown id: new action");
     }
 }

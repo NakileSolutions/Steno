@@ -533,6 +533,70 @@ mod tests {
         assert_eq!(core.suggest_project(Some("Daily Orion"), None).unwrap(), None);
     }
 
+    /// The next report of a project's meeting gets the open actions and open questions left by
+    /// earlier meetings of the project, not those of later meetings nor of other projects.
+    #[test]
+    fn open_items_carried_to_the_next_report() {
+        let core = core();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let at = |id: &str, day: u8, project: Option<i64>| {
+            core.db()
+                .insert_meeting(&Meeting {
+                    id: id.into(),
+                    title: Some("Comité Orion".into()),
+                    title_source: Some("user".into()),
+                    started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+                    ended_at: None,
+                    status: "done".into(),
+                    confidential: false,
+                    agent_provider: None,
+                    agent_session_id: None,
+                    correlation: None,
+                    call_app: None,
+                    project_id: project,
+                })
+                .unwrap();
+        };
+        at("w1", 16, Some(p));
+        at("w2", 23, Some(p));
+        at("w3", 30, Some(p));
+        at("other", 20, None);
+        let db = core.db();
+        db.replace_decisions_actions(
+            "w1",
+            &[],
+            &[(Some("Marie".into()), "Corriger APP-1234".into(), Some("vendredi".into())), (None, "Fait".into(), None)],
+        )
+        .unwrap();
+        let done = db.actions("w1").unwrap().into_iter().find(|a| a.text == "Fait").unwrap().id;
+        db.set_action_status(done, "done").unwrap();
+        db.replace_decisions_actions("other", &[], &[(None, "Hors projet".into(), None)]).unwrap();
+        db.replace_decisions_actions("w3", &[], &[(None, "Plus tard".into(), None)]).unwrap();
+        db.save_report("w1", "# Comité\n## Questions ouvertes\n- Ancienne question\n", None, None, false).unwrap();
+        db.save_report(
+            "w2",
+            "# Comité\n## Questions ouvertes\n- Pourquoi des 409 ?\n## Points techniques évoqués\n- x\n",
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let m = db.get_meeting("w3").unwrap().unwrap();
+        let ctx = crate::report::report_context(&core.inner, &m).unwrap();
+        let c = ctx.carried.unwrap();
+        assert_eq!(c.actions.iter().map(|a| a.2.as_str()).collect::<Vec<_>>(), ["Corriger APP-1234"]);
+        assert_eq!(c.questions.trim(), "- Pourquoi des 409 ?", "latest earlier report only");
+
+        // A restated action keeps its row; a due date given again replaces the old one.
+        db.refresh_action_due(c.actions[0].0, "lundi").unwrap();
+        assert_eq!(db.actions("w1").unwrap()[0].due.as_deref(), Some("lundi"));
+
+        // Without a project: nothing carried.
+        let o = db.get_meeting("other").unwrap().unwrap();
+        assert!(crate::report::report_context(&core.inner, &o).unwrap().carried.is_none());
+    }
+
     #[test]
     fn reports_of_the_project() {
         let core = core();
