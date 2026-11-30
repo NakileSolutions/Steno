@@ -290,6 +290,10 @@ export const api = {
   exportProject: (id: number) => call<string>('export_project', { id }),
   /** Crée un projet à partir d'un modèle TOML. */
   importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
+  /** Fait vérifier les actions en attente du projet par l'agent (lecture seule, en tâche de fond). */
+  checkProjectActions: (id: number) => call<null>('check_project_actions', { id }),
+  /** Écarte la vérification proposée pour une action (l'action ne change pas). */
+  dismissActionCheck: (id: number) => call<null>('dismiss_action_check', { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

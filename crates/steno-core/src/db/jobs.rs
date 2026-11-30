@@ -126,6 +126,20 @@ impl Db {
         })
     }
 
+    /// A pending or running job of this kind for a project (payload `project_id`).
+    pub(crate) fn has_project_job(&self, kind: &str, project_id: i64) -> Result<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT 1 FROM jobs WHERE type=?1 AND status IN ('pending','running') \
+                 AND json_extract(payload, '$.project_id')=?2 LIMIT 1",
+                params![kind, project_id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|o| o.is_some())
+        })
+    }
+
     pub fn has_job(&self, kind: &str, meeting_id: &str, statuses: &[&str]) -> Result<bool> {
         let st_list = statuses.iter().map(|s| format!("'{}'", s.replace('\'', ""))).collect::<Vec<_>>().join(",");
         self.with(|c| {

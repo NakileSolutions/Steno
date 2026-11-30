@@ -188,7 +188,8 @@ impl Db {
 
     pub fn actions(&self, meeting_id: &str) -> Result<Vec<Action>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id, meeting_id, owner, text, due, status FROM actions WHERE meeting_id=?1 ORDER BY id")?;
+            let mut st = c.prepare("SELECT id, meeting_id, owner, text, due, status, check_status, check_evidence, check_url, checked_at \
+                 FROM actions WHERE meeting_id=?1 ORDER BY id")?;
             let rows = st.query_map([meeting_id], action_row)?;
             rows.collect()
         })
@@ -197,7 +198,8 @@ impl Db {
     pub fn list_actions(&self, f: &ActionFilter) -> Result<Vec<Action>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, m.title, m.started_at \
+                "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
+                 m.title, m.started_at \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
                  WHERE (?1 IS NULL OR a.status=?1) \
                    AND (?2 IS NULL OR a.owner LIKE '%' || ?2 || '%') \
@@ -208,8 +210,8 @@ impl Db {
             )?;
             let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], |r| {
                 let mut a = action_row(r)?;
-                a.meeting_title = r.get(6)?;
-                a.meeting_started_at = r.get(7)?;
+                a.meeting_title = r.get(10)?;
+                a.meeting_started_at = r.get(11)?;
                 Ok(a)
             })?;
             rows.collect()
@@ -221,6 +223,22 @@ impl Db {
     pub(crate) fn refresh_action_due(&self, id: i64, due: &str) -> Result<()> {
         self.with(|c| c.execute("UPDATE actions SET due=?2 WHERE id=?1 AND status='open'", params![id, due]))?;
         Ok(())
+    }
+
+    /// Stores the agent's check of an action (status, evidence, link), or clears it (`None`).
+    /// `false` when the action does not exist.
+    pub(crate) fn set_action_check(&self, id: i64, check: Option<(&str, &str, Option<&str>)>) -> Result<bool> {
+        let (status, evidence, url, at) = match check {
+            Some((s, e, u)) => (Some(s), Some(e), u, Some(now_iso())),
+            None => (None, None, None, None),
+        };
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE actions SET check_status=?2, check_evidence=?3, check_url=?4, checked_at=?5 WHERE id=?1",
+                params![id, status, evidence, url, at],
+            )
+        })?;
+        Ok(n > 0)
     }
 
     pub fn set_action_status(&self, id: i64, status: &str) -> Result<()> {

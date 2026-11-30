@@ -2,9 +2,9 @@
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
   import { onMount } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Action, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -320,6 +320,41 @@
     }
   }
 
+  // Check of the open actions by the agent (read-only): a suggestion per action, which the
+  // user confirms (« Marquer faite ») or dismisses. Sténo never closes an action by itself.
+  const CHECK_LABEL: Record<ActionCheck['status'], string> = {
+    done: tk('Semble faite'),
+    in_progress: tk('En cours'),
+    not_started: tk('Pas commencée'),
+    unknown: tk('Rien trouvé'),
+  };
+  let checkingSince = $state<number | null>(null);
+  const checking = $derived(
+    checkingSince !== null && !openActions.some((a) => a.check && Date.parse(a.check.checked_at) >= checkingSince! - 2000),
+  );
+  async function checkActions() {
+    try {
+      await api.checkProjectActions(id);
+      const since = Date.now();
+      checkingSince = since;
+      // The job may fail (a notification says why): the button comes back after a while.
+      setTimeout(() => {
+        if (checkingSince === since) checkingSince = null;
+      }, 180_000);
+      toast(t('L’agent vérifie les actions en attente, en lecture seule. Ses propositions s’affichent ici.'));
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function dismissCheck(a: Action) {
+    try {
+      await api.dismissActionCheck(a.id);
+      a.check = undefined;
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function toggleAction(a: Action, done: boolean) {
     try {
       await api.setActionStatus(a.id, done ? 'done' : 'open');
@@ -467,6 +502,12 @@
             <option value="done">{t('Faites')}</option>
             <option value="all">{t('Toutes')}</option>
           </select>
+          <span class="grow"></span>
+          {#if openActions.length}
+            <button class="btn sm" onclick={checkActions} disabled={checking} title={t('L’agent cherche dans les dépôts et connecteurs du projet si chaque action est faite. Il ne modifie rien.')}>
+              <Icon name="search" size={13} />{checking ? t('Vérification…') : t('Vérifier avec l’agent')}
+            </button>
+          {/if}
         </div>
         {#if shownActions.length}
           <ul class="list">
@@ -476,6 +517,17 @@
                 <div class="grow">
                   <p class="txt">{a.text}</p>
                   <p class="sub small"><a href={href(`/meetings/${a.meeting_id}`)}><Icon name="meetings" size={12} />{a.meeting_title ?? t('Réunion')}</a>{#if a.meeting_started_at}<span class="sep">·</span>{dayLabel(a.meeting_started_at)}{/if}</p>
+                  {#if a.check && a.status === 'open'}
+                    <div class="check {a.check.status}" role="group" aria-label={t('Vérification de l’agent')}>
+                      <span class="cbadge">{t(CHECK_LABEL[a.check.status])}</span>
+                      <span class="evidence">{a.check.evidence || t('Pas de preuve donnée.')}</span>
+                      <span class="cacts">
+                        {#if a.check.url}<button class="btn ghost sm" onclick={() => openExternal(a.check!.url!)} title={a.check.url}><Icon name="external" size={11} />{t('Voir')}</button>{/if}
+                        {#if a.check.status === 'done'}<button class="btn sm" onclick={() => toggleAction(a, true)}><Icon name="check" size={11} />{t('Marquer faite')}</button>{/if}
+                        <button class="btn ghost sm" onclick={() => dismissCheck(a)} aria-label={t('Écarter la vérification de « {text} »', { text: a.text })}>{t('Écarter')}</button>
+                      </span>
+                    </div>
+                  {/if}
                 </div>
                 <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
                 <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
@@ -665,7 +717,13 @@
   .rcard header { gap: 10px; margin-bottom: 8px; align-items: baseline; }
   .rtitle { font-weight: 600; color: var(--text); text-decoration: none; }
   .rtitle:hover { color: var(--accent-text); }
-  .filters { margin-bottom: 12px; }
+  .filters { margin-bottom: 12px; gap: 8px; align-items: center; }
+  .check { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: var(--fs-meta); }
+  .check.done { background: var(--accent-soft); box-shadow: none; }
+  .cbadge { font-weight: 600; color: var(--text-2); }
+  .check.done .cbadge { color: var(--accent-text); }
+  .evidence { color: var(--text-2); flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+  .cacts { display: inline-flex; gap: 4px; margin-left: auto; }
   .filters .input { width: auto; height: 30px; font-size: 12.5px; }
   .list { list-style: none; margin: 0; padding: 4px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
   .list li { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }

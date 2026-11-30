@@ -77,6 +77,14 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   finished meeting. One runs at a time (both load large models in the audio sidecar and
   read the whole recording); the others stay `pending` until it ends. Not an AI job: it
   never waits behind `agent.max_parallel`.
+- `jobs.type = 'check_actions'` (payload `{"project_id": n}`, no `meeting_id`): read-only check
+  of a project's open actions by the agent (search use, the project's agent if it sets one),
+  with the project's correlation sources and budget. Up to 30 open actions, most recent first,
+  never those of a confidential meeting. Refused when the project is confidential or the
+  correlation is off (settings or project), when there is no open action or no readable source,
+  or while another check of the project is pending. The answer's `{"checks": [{id, status,
+  evidence, url}]}` is kept only for the ids sent, with a known status (`unknown` otherwise) and
+  an http(s) link; nothing else changes (an action is only closed by the user). An AI job.
 - `jobs.status`: a `request` job abandoned after 3 attempts also moves its request to
   `error`. A request is only set `running` from `queued` or `running` (never after a
   cancellation).
@@ -103,6 +111,7 @@ Migrations after `001_init.sql` (the schema above):
 | `007_project_language.sql` | `projects.language TEXT`: spoken language of the project's meetings (ISO 639-1, one of the retranscription languages), `NULL` = the settings'. |
 | `008_project_settings.sql` | `projects.repo_ids TEXT`, `projects.connectors TEXT` (JSON arrays, `NULL` = all those checked in Settings), `projects.correlation TEXT`, `projects.confidential INTEGER DEFAULT 0`, `projects.retention_days INTEGER`: settings that narrow the global ones for the project's meetings. |
 | `009_project_agent.sql` | `projects.agent TEXT`: agent, model and reasoning effort per use (`search`, `summary`, `quick`, JSON like `agent.tiers`) for the project's meetings; blank fields and `NULL` = the settings'. |
+| `010_action_checks.sql` | `actions.check_status TEXT` (`done`, `in_progress`, `not_started`, `unknown`), `actions.check_evidence TEXT`, `actions.check_url TEXT`, `actions.checked_at TEXT`: the agent's last check of an open action, a suggestion the user confirms or dismisses; `NULL` = never checked. Regenerating a meeting's summary recreates its actions without a check. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -477,7 +486,11 @@ type ReportRef = { id: number; kind: string; ref: string; title: string | null; 
   verified: boolean; note: string | null };
 type Decision = { id: number; meeting_id: string; text: string; created_at: string };
 type Action = { id: number; meeting_id: string; owner: string | null; text: string; due: string | null;
-  status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string };
+  status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string;
+  check?: ActionCheck };
+// Agent check of an action (`check_project_actions`): a suggestion, never applied by itself.
+type ActionCheck = { status: "done" | "in_progress" | "not_started" | "unknown"; evidence: string;
+  url: string | null; checked_at: string };
 type Draft = { id: number; kind: string; target: string | null; body: string; created_at: string };
 type MeetingDetail = { meeting: Meeting; speakers: Speaker[]; notes: Note[]; requests: Request[];
   report: Report | null; report_versions: ReportVersion[]; refs: ReportRef[];
@@ -629,6 +642,8 @@ type Settings = /* section 4 */;
 | `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
 | `export_project` | `id: number` | `string`: project template as TOML (`name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`). Repositories, connectors, documents, meetings and dates are never in it |
 | `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`, a retention longer than the settings' is shortened to theirs, unknown formats, languages and agents (and invalid efforts) are dropped; invalid TOML or a missing name is refused |
+| `check_project_actions` | `id: number` | `null`: queues a `check_actions` job (see `jobs.type`); refused with the reason when it cannot run |
+| `dismiss_action_check` | `id: number` (action) | `null`: clears the agent's check of the action; the action is unchanged |
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |

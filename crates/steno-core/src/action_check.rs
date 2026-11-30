@@ -1,0 +1,160 @@
+//! Check of a project's open actions by the agent (issue #116), read-only: for each action,
+//! the agent looks through the project's readable sources (repositories, connectors) and
+//! proposes a status with its evidence. Sténo never closes an action by itself: the user
+//! confirms or dismisses each suggestion.
+
+use crate::agents::ToolAccess;
+use crate::core::{AgentCall, Inner};
+use crate::events::CoreEvent;
+use crate::model::{Action, ActionFilter, Project, Tier};
+use anyhow::{Context, Result, bail};
+
+/// Job kind, payload `{"project_id": <id>}`.
+pub(crate) const KIND: &str = "check_actions";
+/// At most this many open actions per check (the most recent ones): one agent run, one budget.
+const MAX_ACTIONS: usize = 30;
+const STATUSES: &[&str] = &["done", "in_progress", "not_started", "unknown"];
+
+/// Why the project's actions cannot be checked (or `None`): same rules as the correlation,
+/// which reads the same sources.
+pub(crate) fn blocked_reason(inner: &Inner, project: &Project) -> Option<String> {
+    if project.confidential {
+        return Some("projet confidentiel : aucun appel IA".into());
+    }
+    if inner.settings().correlation.mode == "off" || project.correlation.as_deref() == Some("off") {
+        return Some("la corrélation est désactivée".into());
+    }
+    None
+}
+
+/// Open actions that may be sent to the agent: those of the project's non-confidential
+/// meetings, most recent first.
+pub(crate) fn open_actions(inner: &Inner, project_id: i64) -> Result<Vec<Action>> {
+    let all = inner.db.list_actions(&ActionFilter { status: Some("open".into()), project_id: Some(project_id), ..Default::default() })?;
+    let mut out = Vec::new();
+    let mut confidential: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for a in all {
+        let hidden = match confidential.get(&a.meeting_id) {
+            Some(c) => *c,
+            None => {
+                let c = inner.db.get_meeting(&a.meeting_id)?.map(|m| m.confidential).unwrap_or(true);
+                confidential.insert(a.meeting_id.clone(), c);
+                c
+            }
+        };
+        if !hidden {
+            out.push(a);
+        }
+        if out.len() == MAX_ACTIONS {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// One proposed check, validated against the actions that were sent.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Check {
+    pub id: i64,
+    pub status: String,
+    pub evidence: String,
+    pub url: Option<String>,
+}
+
+/// Reads the agent's `{"checks": [...]}`: only the ids that were sent, a known status
+/// (`unknown` otherwise), a short evidence and an http(s) link.
+pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Vec<Check> {
+    let (_, json) = crate::report::split_json(answer);
+    let Some(items) = json.as_ref().and_then(|j| j.get("checks")).and_then(|c| c.as_array()) else { return vec![] };
+    let mut out: Vec<Check> = Vec::new();
+    for it in items {
+        let Some(id) = it.get("id").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))) else {
+            continue;
+        };
+        if !sent.contains(&id) || out.iter().any(|c| c.id == id) {
+            continue;
+        }
+        let status = it.get("status").and_then(|v| v.as_str()).map(str::trim).filter(|s| STATUSES.contains(s)).unwrap_or("unknown");
+        let evidence = crate::text::truncate(it.get("evidence").and_then(|v| v.as_str()).unwrap_or("").trim(), 600);
+        let url = it
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() <= 500 && !u.contains(char::is_whitespace))
+            .map(str::to_string);
+        out.push(Check { id, status: status.to_string(), evidence, url });
+    }
+    out
+}
+
+pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
+    let project = inner.db.get_project(project_id)?.context("projet introuvable")?;
+    if let Some(r) = blocked_reason(inner, &project) {
+        bail!("Vérification des actions impossible : {r}");
+    }
+    let actions = open_actions(inner, project_id)?;
+    if actions.is_empty() {
+        return Ok(());
+    }
+    let sources = inner.sources_for_project(false, Some(project_id))?;
+    if sources.repos.is_empty() && sources.connectors.is_empty() {
+        bail!("aucune source lisible pour ce projet");
+    }
+    let budget = inner.settings().correlation.budget;
+    let mut src = sources.clone();
+    src.budget = budget;
+    let prompt = crate::prompts::check_actions(&project.name, &actions, &src) + crate::i18n::answer_language(inner.lang());
+    let call = AgentCall {
+        project: Some(project_id),
+        tools: ToolAccess::ReadOnly { connectors: sources.connectors.clone() },
+        budget,
+        repos: Some(sources.repo_paths()),
+        ..AgentCall::new(None, Tier::Search, prompt)
+    };
+    let res = inner.run_agent(call).await?;
+    // The project may have become confidential while the agent was reading.
+    if inner.db.get_project(project_id)?.map(|p| p.confidential).unwrap_or(true) {
+        bail!("Vérification des actions impossible : projet confidentiel : aucun appel IA");
+    }
+    let sent: Vec<i64> = actions.iter().map(|a| a.id).collect();
+    let checks = parse_checks(&res.answer, &sent);
+    for c in &checks {
+        inner.db.set_action_check(c.id, Some((&c.status, &c.evidence, c.url.as_deref())))?;
+    }
+    let done = checks.iter().filter(|c| c.status == "done").count();
+    inner.emit(CoreEvent::MeetingsChanged);
+    inner.emit(CoreEvent::Notify {
+        title: inner.tr("🔎 Actions vérifiées", "🔎 Actions checked"),
+        body: if inner.lang() == "en" {
+            format!("{}: {done} of {} action(s) look done", project.name, actions.len())
+        } else {
+            format!("{} : {done} action(s) sur {} semblent faites", project.name, actions.len())
+        },
+        route: Some(format!("/projects/{project_id}?tab=actions")),
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_keeps_sent_ids_and_known_statuses() {
+        let answer = "Vérifié.\n```json\n{\"checks\": [\
+            {\"id\": 3, \"status\": \"done\", \"evidence\": \"Ticket NOVA-12 fermé\", \"url\": \"https://tickets.example.test/NOVA-12\"},\
+            {\"id\": \"4\", \"status\": \"peut-être\", \"evidence\": \"\", \"url\": \"javascript:alert(1)\"},\
+            {\"id\": 99, \"status\": \"done\", \"evidence\": \"inventée\"},\
+            {\"id\": 3, \"status\": \"not_started\", \"evidence\": \"doublon\"}\
+        ]}\n```";
+        let got = parse_checks(answer, &[3, 4]);
+        assert_eq!(
+            got,
+            vec![
+                Check { id: 3, status: "done".into(), evidence: "Ticket NOVA-12 fermé".into(), url: Some("https://tickets.example.test/NOVA-12".into()) },
+                Check { id: 4, status: "unknown".into(), evidence: String::new(), url: None },
+            ]
+        );
+        assert!(parse_checks("pas de JSON", &[3]).is_empty());
+    }
+}

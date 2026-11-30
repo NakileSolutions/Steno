@@ -25,11 +25,11 @@ impl Inner {
     }
 
     pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
-        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos } = call;
+        let AgentCall { meeting, project, tier, mut tools, session, prompt, budget, repos } = call;
         if meeting.map(|m| m.confidential).unwrap_or(false) {
             bail!("réunion confidentielle : aucun appel IA");
         }
-        let s = self.settings_for(meeting);
+        let s = self.settings_for_project(meeting.and_then(|m| m.project_id).or(project));
         let adapter = self.adapter_in(&s, tier)?;
         let caps = adapter.capabilities();
         if let ToolAccess::ReadOnly { connectors } = &mut tools
@@ -197,6 +197,8 @@ pub(crate) struct AgentCall<'a> {
     /// Meeting the run belongs to: refused when it is confidential, and its agent session is
     /// resumed with `SessionMode::New("")`.
     pub meeting: Option<&'a Meeting>,
+    /// Project of a run without a meeting (a check of the project's actions): its agent applies.
+    pub project: Option<i64>,
     pub tier: Tier,
     pub tools: ToolAccess,
     pub session: SessionMode,
@@ -210,7 +212,7 @@ pub(crate) struct AgentCall<'a> {
 impl<'a> AgentCall<'a> {
     /// A run without tools, session, tool budget or repositories.
     pub(crate) fn new(meeting: Option<&'a Meeting>, tier: Tier, prompt: String) -> Self {
-        AgentCall { meeting, tier, tools: ToolAccess::None, session: SessionMode::None, prompt, budget: 0, repos: None }
+        AgentCall { meeting, project: None, tier, tools: ToolAccess::None, session: SessionMode::None, prompt, budget: 0, repos: None }
     }
 }
 

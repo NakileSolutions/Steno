@@ -61,6 +61,12 @@ static TABLE: &[(&str, &str)] = &[
     ),
     ("le projet de cette réunion est confidentiel", "this meeting's project is confidential"),
     ("une réunion du projet est en cours", "a meeting of the project is in progress"),
+    ("Vérification des actions impossible : {}", "Cannot check the actions: {}"),
+    ("projet confidentiel : aucun appel IA", "confidential project: no AI calls"),
+    ("aucune action en attente à vérifier", "no pending action to check"),
+    ("aucune source lisible pour ce projet", "no readable source for this project"),
+    ("une vérification des actions est déjà en cours", "an action check is already in progress"),
+    ("action introuvable", "action not found"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
     // ------------------------------------------------------------ updates/

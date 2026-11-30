@@ -3,6 +3,7 @@
 //!
 //! Aucun nom de fournisseur d'IA ne doit apparaître hors de `agents/`.
 
+pub(crate) mod action_check;
 pub mod agents;
 pub mod api;
 pub mod context;

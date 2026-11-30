@@ -449,6 +449,37 @@ pub(crate) fn correlate(meeting: &Meeting, report_md: &str, sources: &Sources) -
     )
 }
 
+/// Check of a project's open actions against its readable sources. The actions come from
+/// summaries of transcripts: data, listed with their id so the answer can refer to them.
+pub(crate) fn check_actions(project: &str, actions: &[crate::model::Action], sources: &Sources) -> String {
+    let mut list = String::new();
+    for a in actions {
+        let mut line = format!("- id {} : {}", a.id, sanitize_inline(&a.text, 500));
+        if let Some(o) = a.owner.as_deref().filter(|o| !o.trim().is_empty()) {
+            line.push_str(&format!(" (responsable : {})", sanitize_inline(o, 100)));
+        }
+        if let Some(d) = a.due.as_deref().filter(|d| !d.trim().is_empty()) {
+            line.push_str(&format!(" (échéance : {})", sanitize_inline(d, 40)));
+        }
+        if let Some(t) = &a.meeting_title {
+            let day = a.meeting_started_at.as_deref().and_then(|s| s.get(..10)).unwrap_or("");
+            line.push_str(&format!(" [réunion « {} » {day}]", sanitize_inline(t, 200)));
+        }
+        list.push_str(&line);
+        list.push('\n');
+    }
+    format!(
+        "# Vérification des actions en attente\n\nProjet : {}.\n\n\
+         Applique la procédure « vérification des actions » aux actions ci-dessous. Termine par le bloc ```json```.\n\n\
+         ## Procédure\n{}\n\n{}\n\n## Sources disponibles\n{}\n## Actions en attente\n{}\n",
+        sanitize_inline(project, 200),
+        crate::instructions::marker("verification-actions"),
+        crate::instructions::marker("recherche-croisee"),
+        sources.describe(),
+        fenced(list.trim_end()),
+    )
+}
+
 /// Question sur l'historique : extraits trouvés par la recherche plein texte.
 pub(crate) fn history(question: &str, hits: &[SearchHit], reports: &[(String, String)]) -> String {
     let mut ex = String::new();
