@@ -2,7 +2,7 @@
 
 use super::Db;
 use super::rows::b;
-use crate::model::{Project, ProjectFile, ProjectReport, ProjectSummary};
+use crate::model::{Project, ProjectFile, ProjectReport, ProjectStatus, ProjectSummary};
 use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
@@ -212,6 +212,49 @@ impl Db {
             })?;
             rows.collect()
         })
+    }
+
+    // ---------- Status ----------
+
+    /// The project's status, `stale` when a summary of one of its non-confidential meetings was
+    /// written after it.
+    pub fn project_status(&self, id: i64) -> Result<Option<ProjectStatus>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT s.markdown, s.updated_at, s.context_proposal, \
+                   EXISTS (SELECT 1 FROM reports r JOIN meetings m ON m.id = r.meeting_id \
+                           WHERE m.project_id = s.project_id AND m.confidential = 0 AND r.generated_at > s.updated_at) \
+                 FROM project_status s WHERE s.project_id = ?1",
+                [id],
+                |r| {
+                    Ok(ProjectStatus {
+                        markdown: r.get(0)?,
+                        updated_at: r.get(1)?,
+                        context_proposal: r.get(2)?,
+                        stale: r.get::<_, i64>(3)? != 0,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
+    /// Saves the status written by the agent and its base context proposal (replacing an older one).
+    pub(crate) fn save_project_status(&self, id: i64, markdown: &str, proposal: Option<&str>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO project_status (project_id, markdown, updated_at, context_proposal) VALUES (?1,?2,?3,?4) \
+                 ON CONFLICT(project_id) DO UPDATE SET markdown=excluded.markdown, updated_at=excluded.updated_at, \
+                 context_proposal=excluded.context_proposal",
+                params![id, markdown, now_iso(), proposal],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_context_proposal(&self, id: i64) -> Result<()> {
+        self.with(|c| c.execute("UPDATE project_status SET context_proposal=NULL WHERE project_id=?1", [id]))?;
+        Ok(())
     }
 
     // ---------- Documents of the base context ----------

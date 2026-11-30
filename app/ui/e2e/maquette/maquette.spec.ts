@@ -1054,6 +1054,24 @@ test.describe('réglages d’un projet', () => {
 });
 
 test.describe('modèles de projet', () => {
+  test('état du projet rédigé par l’agent et contexte de base proposé', async ({ page }) => {
+    await open(page, '/projects/1?tab=status');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await expect(detail.getByText('Pas encore d’état du projet.')).toBeVisible();
+    await detail.getByRole('button', { name: 'Rédiger l’état du projet' }).click();
+    await expect(detail.getByRole('article', { name: 'État du projet' })).toContainText('Où en est le projet');
+    const proposal = detail.getByRole('region', { name: 'Mise à jour du contexte de base proposée' });
+    await expect(proposal).toContainText('Mise en production prévue mardi.');
+    // Rien ne change sans nous : le contexte de base reste tel quel tant qu'on n'accepte pas.
+    await detail.getByRole('tab', { name: 'Contexte' }).click();
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).not.toHaveValue(/mardi/);
+    await proposal.getByRole('button', { name: 'Remplacer le contexte' }).click();
+    await expect(proposal).toHaveCount(0);
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).toHaveValue(/Mise en production prévue mardi\./);
+    await detail.getByRole('tab', { name: 'État' }).click();
+    await expect(detail.getByRole('button', { name: 'Mettre à jour' })).toBeVisible();
+  });
+
   test('faire vérifier les actions par l’agent, puis confirmer ou écarter', async ({ page }) => {
     await open(page, '/projects/1?tab=actions');
     const detail = page.getByRole('region', { name: 'Détail du projet' });

@@ -414,6 +414,22 @@ pub struct ProjectDetail {
     pub doc_chars: i64,
     /// Characters of documents sent with each report: beyond, the last documents are left out.
     pub doc_limit: i64,
+    /// Where the project stands, written by the agent (`refresh_project_status`); `None` until
+    /// the user first asks for it.
+    #[serde(default)]
+    pub status: Option<ProjectStatus>,
+}
+
+/// Status of a project written by the agent, with the base context update it suggests.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectStatus {
+    pub markdown: String,
+    pub updated_at: String,
+    /// New base context suggested by the agent, applied only when the user accepts it.
+    pub context_proposal: Option<String>,
+    /// A summary of the project was written after this status.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 /// Report of one of a project's meetings.

@@ -113,6 +113,13 @@ if "Corrélation après la réunion" in prompt:
                      {"kind": "code", "ref": "src/SlotLock.kt:42", "title": None, "url": None, "verified": False, "note": "supposé"}]}
     finish(md + "\n```json\n" + json.dumps(refs) + "\n```")
 
+if "État du projet à rédiger" in prompt:
+    md = ("## Où en est le projet\n- Le verrou de créneau est corrigé côté ms-booking (Daily ORION).\n\n"
+          "## Points d'attention\n- Format de l'export Brindille toujours ouvert (APP-1302).\n\n"
+          "## Prochaines étapes\n- Mise en production prévue mardi.\n")
+    data = {"context_proposal": "Plateforme de réservation ORION (ms-booking). Mise en production prévue mardi."}
+    finish(md + "\n```json\n" + json.dumps(data, ensure_ascii=False) + "\n```\n")
+
 if "Vérification des actions en attente" in prompt:
     tool("Grep", {"pattern": "export"})
     tool("mcp__claude_ai_Atlassian__transitionJiraIssue", {"issueIdOrKey": "NOVA-12", "transition": "Done"})

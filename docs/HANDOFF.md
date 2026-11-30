@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (101 in November 2026). Two tests check this:
+  exactly the same commands (104 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 10 (wave 3): project status written by the agent, kept up to date after each new summary, with a base context update the user accepts or dismisses | ✅ | `core::projects::tests::project_status_rules`, `project_status::tests`, Playwright `état du projet` (mock), scenario (real, fake agent) |
 | Projects, step 9 (wave 3): open actions checked by the agent, read-only, with evidence the user confirms or dismisses | ✅ | `core::projects::tests::action_check_rules`, `action_check::tests`, `db::tests::action_checks_migration_and_round_trip`, Playwright `vérifier les actions` (mock), scenario (real, fake agent) |
 | Projects, step 8: project templates exported and imported as TOML (no repositories, connectors, documents), an import never widening the user's choices | ✅ | `core::projects::tests::project_template_round_trip`, Playwright `modèles de projet`, `projets` (real) |
 | Projects, step 7: agent, model and reasoning effort per use for a project's meetings | ✅ | `core::projects::tests::project_agent_per_use`, Playwright `réglages d’un projet`, `projets` (real) |

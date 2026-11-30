@@ -64,6 +64,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   The agent can check a project's pending actions, read-only, in its repositories and
   connectors: for each one it suggests a status with its evidence (a merged change, a closed
   ticket…), and you confirm or dismiss it. Sténo never closes an action by itself.
+  On request, the agent also writes a project status (where it stands, points of attention,
+  next steps), kept up to date after each new summary, and may suggest an update of the base
+  context, which only applies if you accept it.
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
