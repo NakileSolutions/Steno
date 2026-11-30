@@ -114,8 +114,10 @@ pub(crate) fn run<S: ClipSource>(
             Ok(raw) => {
                 let raw = raw.trim();
                 if !usable(raw, item.t1 - item.t0) {
-                    crate::log::info(&format!(
-                        "retranscription : phrase {} gardée (texte douteux « {} »)",
+                    // The words stay out of steno.log: only the debug level prints them.
+                    crate::log::info(&doubtful_line(item.id, raw, item.t1 - item.t0));
+                    crate::log::debug(&format!(
+                        "retranscription: doubtful text of sentence {} « {} »",
                         item.id,
                         raw.chars().take(60).collect::<String>()
                     ));
@@ -172,9 +174,22 @@ pub(crate) fn turns(raw: &[RawSpeakerTurn], merge_gap: f64) -> Vec<Turn> {
     result.into_iter().map(|t| Turn { t0: round(t.t0, 2), t1: round(t.t1, 2), speaker: t.speaker }).collect()
 }
 
+/// INFO line for a sentence kept because its re-transcription looks doubtful: id, length and
+/// duration, never the words (steno.log ends up in bug reports).
+fn doubtful_line(id: i64, raw: &str, duration: f64) -> String {
+    format!("retranscription: sentence {id} kept (doubtful text, {} chars, {duration:.1} s)", raw.chars().count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doubtful_line_has_no_transcript_text() {
+        let line = doubtful_line(7, "merci merci merci", 2.04);
+        assert_eq!(line, "retranscription: sentence 7 kept (doubtful text, 17 chars, 2.0 s)");
+        assert!(!line.contains("merci"));
+    }
 
     #[test]
     fn extraits() {
