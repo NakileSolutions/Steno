@@ -129,28 +129,33 @@ pub(crate) fn similarity(a: &str, b: &str) -> f64 {
     2.0 * inter as f64 / total as f64
 }
 
-/// Character bigrams of the normalized text, spaces removed (same basis as `similarity`).
-pub(crate) fn bigrams(s: &str) -> Vec<(char, char)> {
+/// Length of the character n-grams used by `containment`. Bigrams are too common in French:
+/// "On en reparle en fin de semaine." finds 83 % of its bigrams in two unrelated sentences
+/// heard around it, against 23 % of its 4-grams.
+pub(crate) const CONTAINMENT_NGRAM: usize = 4;
+
+/// Character n-grams of the normalized text, spaces removed (same basis as `similarity`).
+pub(crate) fn char_ngrams(s: &str, n: usize) -> Vec<String> {
     let c: Vec<char> = normalize(s).replace(' ', "").chars().collect();
-    c.windows(2).map(|w| (w[0], w[1])).collect()
+    c.windows(n).map(|w| w.iter().collect()).collect()
 }
 
-/// Share (0..1) of `needle`'s character bigrams found in `haystack`, each haystack bigram used
+/// Share (0..1) of `needle`'s character 4-grams found in `haystack`, each haystack 4-gram used
 /// once. Unlike `similarity`, it does not penalize a haystack longer than the needle: a
 /// sentence cut at other points (the call's channel and the microphone do not split speech at
 /// the same moments) is still found whole in the concatenation of the overlapping sentences.
 pub(crate) fn containment(needle: &str, haystack: &str) -> f64 {
-    let x = bigrams(needle);
+    let x = char_ngrams(needle, CONTAINMENT_NGRAM);
     if x.is_empty() {
         return 0.0;
     }
-    let mut available: std::collections::HashMap<(char, char), usize> = std::collections::HashMap::new();
-    for p in bigrams(haystack) {
+    let mut available: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for p in char_ngrams(haystack, CONTAINMENT_NGRAM) {
         *available.entry(p).or_default() += 1;
     }
     let found = x
         .iter()
-        .filter(|p| match available.get_mut(p) {
+        .filter(|p| match available.get_mut(p.as_str()) {
             Some(n) if *n > 0 => {
                 *n -= 1;
                 true

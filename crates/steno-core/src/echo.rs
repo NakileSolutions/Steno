@@ -2,7 +2,7 @@
 //! records the call played on the speakers. A `me` segment is an echo when, within a ±2 s
 //! window (PLAN §5.1):
 //! - it is more than 80 % similar to one `them` segment, or
-//! - at least 70 % of its character bigrams are found in the text of all the overlapping
+//! - at least 60 % of its character 4-grams are found in the text of all the overlapping
 //!   `them` segments together. The two channels do not cut sentences at the same moments, so
 //!   an echoed `me` segment often spans two or three `them` segments and resembles none of
 //!   them on its own. Segments shorter than 20 characters only use the first rule: a short
@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 
 pub(crate) const SIMILARITY_THRESHOLD: f64 = 0.8;
-pub(crate) const CONTAINMENT_THRESHOLD: f64 = 0.7;
+pub(crate) const CONTAINMENT_THRESHOLD: f64 = 0.6;
 pub(crate) const CONTAINMENT_MIN_CHARS: usize = 20;
 pub(crate) const WINDOW_S: f64 = 2.0;
 
@@ -40,7 +40,7 @@ fn is_echo_of(them: &VecDeque<Recent>, t0: f64, t1: f64, text: &str) -> bool {
     if near.iter().any(|r| crate::text::similarity(&r.text, text) > SIMILARITY_THRESHOLD) {
         return true;
     }
-    if near.is_empty() || crate::text::bigrams(text).len() + 1 < CONTAINMENT_MIN_CHARS {
+    if near.is_empty() || crate::text::normalize(text).replace(' ', "").chars().count() < CONTAINMENT_MIN_CHARS {
         return false;
     }
     let heard = near.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -145,6 +145,19 @@ mod tests {
         assert!(!f.check_me(1, 6.0, 14.0, "attends, pour jeudi je préfère qu'on garde l'ancienne version en secours"));
         // A short interjection is not compared with the whole stretch of speech.
         assert!(!f.check_me(2, 8.0, 9.0, "oui, d'accord"));
+    }
+
+    #[test]
+    fn own_sentence_between_unrelated_call_sentences_is_kept() {
+        // Common French letter pairs: 83 % of this sentence's bigrams are in the two sentences
+        // around it, but few of its 4-grams.
+        let mut f = EchoFilter::new();
+        f.add_them(0.0, 4.0, "Le monitor de latence sur ms-booking a sonné deux fois cette semaine.");
+        f.add_them(8.0, 12.0, "Je vais pairer avec Paul sur la reprise des données clients.");
+        assert!(!f.check_me(1, 5.0, 7.0, "On en reparle en fin de semaine."));
+        // Restating a decision just heard is the user's own speech too.
+        f.add_them(20.0, 28.0, "Donc on décide de garder le verrou de créneau côté ms-booking jusqu'à la v2, on ne le déplace pas.");
+        assert!(!f.check_me(2, 28.5, 32.0, "D'accord, décision actée : on garde le verrou dans ms-booking jusqu'à la v2."));
     }
 
     #[test]
