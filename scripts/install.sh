@@ -1,6 +1,8 @@
 #!/bin/sh
-# Installs a prebuilt Sténo release, after checking that it was built by this repository's
-# Release workflow from the matching tag (GitHub artifact attestation).
+# Installs a prebuilt Sténo release, after checking that it is the published package: its
+# SHA-256 is listed in the release's SHA256SUMS, signed with the release key (ssh-keygen). The
+# maintainer signs on their own computer (scripts/sign-release.sh), after checking that each
+# package was built by this repository's Release workflow from the matching tag.
 #
 #   sh install.sh            # latest release
 #   sh install.sh 0.4.1      # a given version
@@ -10,13 +12,19 @@
 # versions. The `steno` CLI goes to ~/.local/bin (BIN_DIR).
 # Debian / Ubuntu (amd64): installs the .deb with apt (asks for sudo).
 #
-# Needs curl and the GitHub CLI (`gh`) to verify the download. Nothing is installed if the
-# verification fails.
+# Needs curl and ssh-keygen (OpenSSH, present on macOS, Debian and Ubuntu); no account. Nothing
+# is installed if the verification fails. Versions released before signed checksums
+# (< FIRST_SIGNED) are checked with their GitHub attestation instead, which needs the GitHub CLI.
 set -eu
 
 REPO=NakileSolutions/Steno
 APP_DIR=${APP_DIR:-/Applications}
 BIN_DIR=${BIN_DIR:-$HOME/.local/bin}
+
+# Release keys: the key lines of crates/steno-core/release-signers (a test keeps them identical).
+RELEASE_SIGNERS='contact@getsteno.app namespaces="git,steno-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMAIevH2R7H67cal0qhf8Mq2mCukK9br0G6TkfNgHbws'
+# First version whose release carries SHA256SUMS.sig.
+FIRST_SIGNED=0.7.1
 # Linux: how to get root for apt (the app passes `pkexec`, which asks graphically).
 SUDO=${STENO_SUDO:-sudo}
 
@@ -24,8 +32,24 @@ say() { printf '%s\n' "$*"; }
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 command -v curl >/dev/null || fail "curl is missing."
-command -v gh >/dev/null || fail "the GitHub CLI (gh) is needed to verify the download.
-  macOS: brew install gh    Debian / Ubuntu: sudo apt install gh    Other: https://cli.github.com"
+command -v ssh-keygen >/dev/null || fail "ssh-keygen is needed to verify the download.
+  Debian / Ubuntu: sudo apt install openssh-client"
+
+# sha256 FILE: the file's SHA-256 in hexadecimal.
+if command -v sha256sum >/dev/null; then
+  sha256() { sha256sum "$1" | awk '{print $1}'; }
+else
+  sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
+fi
+
+# older A B: version A (X.Y.Z) is older than B.
+older() {
+  a1=${1%%.*}; a=${1#*.}; a2=${a%%.*}; a3=${a#*.}
+  b1=${2%%.*}; b=${2#*.}; b2=${b%%.*}; b3=${b#*.}
+  [ "$a1" -lt "$b1" ] && return 0; [ "$a1" -gt "$b1" ] && return 1
+  [ "$a2" -lt "$b2" ] && return 0; [ "$a2" -gt "$b2" ] && return 1
+  [ "$a3" -lt "$b3" ]
+}
 
 # Version: argument, otherwise the latest published release.
 VERSION=${1:-}
@@ -55,13 +79,38 @@ trap 'rm -rf "$TMP"' EXIT
 URL="https://github.com/$REPO/releases/download/v$VERSION"
 say "Downloading Sténo ${VERSION}…"
 curl -fL --retry 3 --progress-bar -o "$TMP/$FILE" "$URL/$FILE" || fail "download failed: $URL/$FILE"
-curl -fsSL --retry 3 -o "$TMP/$FILE.sigstore.json" "$URL/$FILE.sigstore.json" \
-  || fail "the attestation of $FILE is missing from the release: not installing."
-
-say "Verifying that it was built by $REPO's Release workflow from tag v${VERSION}…"
-gh attestation verify "$TMP/$FILE" --bundle "$TMP/$FILE.sigstore.json" --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION" >/dev/null \
-  || fail "verification failed: this file does not come from the expected release. Nothing was installed."
+if older "$VERSION" "$FIRST_SIGNED"; then
+  # Released before signed checksums: GitHub attestation, checked with the GitHub CLI.
+  command -v gh >/dev/null || fail "Sténo $VERSION predates signed releases: the GitHub CLI (gh) is needed to verify it.
+  macOS: brew install gh    Debian / Ubuntu: sudo apt install gh    Or install a recent version."
+  curl -fsSL --retry 3 -o "$TMP/$FILE.sigstore.json" "$URL/$FILE.sigstore.json" \
+    || fail "the attestation of $FILE is missing from the release: not installing."
+  say "Verifying that it was built by $REPO's Release workflow from tag v${VERSION}…"
+  gh attestation verify "$TMP/$FILE" --bundle "$TMP/$FILE.sigstore.json" --repo "$REPO" \
+    --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION" >/dev/null \
+    || fail "verification failed: this file does not come from the expected release. Nothing was installed."
+else
+  curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$URL/SHA256SUMS" \
+    && curl -fsSL --retry 3 -o "$TMP/SHA256SUMS.sig" "$URL/SHA256SUMS.sig" \
+    || fail "the signature of v$VERSION is missing from the release: not installing."
+  say "Verifying the release signature…"
+  printf '%s\n' "$RELEASE_SIGNERS" > "$TMP/release-signers"
+  SIGNED=0
+  for P in $(printf '%s\n' "$RELEASE_SIGNERS" | awk 'NF {print $1}' | sort -u); do
+    if ssh-keygen -Y verify -f "$TMP/release-signers" -I "$P" -n steno-release \
+        -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1; then
+      SIGNED=1
+      break
+    fi
+  done
+  [ "$SIGNED" = 1 ] || fail "verification failed: SHA256SUMS is not signed by the release key. Nothing was installed."
+  # Exactly one line for this file name (it carries the version), and the same hash.
+  EXPECTED=$(awk -v f="$FILE" '$2 == f {print $1}' "$TMP/SHA256SUMS")
+  [ -n "$EXPECTED" ] && [ "$(printf '%s\n' "$EXPECTED" | wc -l | tr -d ' ')" = 1 ] \
+    || fail "verification failed: $FILE is not listed in the signed SHA256SUMS. Nothing was installed."
+  [ "$(sha256 "$TMP/$FILE")" = "$EXPECTED" ] \
+    || fail "verification failed: $FILE does not match the signed SHA256SUMS. Nothing was installed."
+fi
 say "Verified."
 
 if [ "$OS" = Linux ]; then

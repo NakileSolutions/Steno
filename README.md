@@ -116,8 +116,9 @@ by default on recent Ubuntu and Debian) or PulseAudio. A recent 4-core processor
 transcription runs on the CPU (about ten times faster than real time). The prebuilt `.deb` is
 for amd64; arm64 builds from source.
 
-**Prebuilt release only**: `curl` and the GitHub CLI `gh` (to verify the download):
-`brew install gh` on macOS, `sudo apt install gh` on Debian / Ubuntu.
+**Prebuilt release only**: `curl` and `ssh-keygen` (OpenSSH, to verify the download), both
+present on macOS, Debian and Ubuntu; if `ssh-keygen` is missing: `sudo apt install openssh-client`.
+No GitHub account needed.
 
 **Building from source only**:
 - macOS: the Xcode developer tools (`xcode-select --install`, Swift 5.10+);
@@ -129,9 +130,11 @@ for amd64; arm64 builds from source.
 
 ### Prebuilt release (Apple Silicon Mac, Debian / Ubuntu amd64)
 
-No Rust, Node or Xcode needed: the install script downloads the latest release and checks that
-it was built by this repository's Release workflow from the matching tag (GitHub artifact
-attestation, verified with the GitHub CLI `gh`). It then installs it:
+No Rust, Node or Xcode needed: the install script downloads the latest release and checks its
+signature: the package's SHA-256 must be listed in the release's `SHA256SUMS`, signed with the
+release key (`ssh-keygen`). The maintainer signs each release on their own computer, after
+checking that every package was built by this repository's Release workflow from the matching
+tag (GitHub artifact attestation). It then installs it:
 - on macOS, it signs the app on your Mac with the local "Steno Local Signing" identity, so
   permissions are kept across updates;
 - on Linux, it installs the `.deb` with `apt`.
@@ -158,15 +161,14 @@ how to install it.
 1. **Prerequisites** (prebuilt release):
    ```bash
    uname -sm                  # expected: "Darwin arm64" or "Linux x86_64"
-   command -v curl gh         # both must be found
+   command -v curl ssh-keygen # both must be found
    ```
-   Missing `gh`: `brew install gh` (macOS) or `sudo apt install gh` (Debian / Ubuntu). If
-   `gh` asks you to sign in during the check, run `gh auth login` once.
+   Missing `ssh-keygen` (Debian / Ubuntu): `sudo apt install openssh-client`.
 2. **Install** (non-interactive except for `sudo` on Linux):
    ```bash
    curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
    ```
-   Success ends with `✅ Sténo X.Y.Z is installed`. A failed origin check installs nothing.
+   Success ends with `✅ Sténo X.Y.Z is installed`. A failed signature check installs nothing.
 3. **Check**:
    ```bash
    ~/.local/bin/steno --version   # macOS (Linux: steno --version)
@@ -184,7 +186,8 @@ and says how to install any that are missing.
 
 | Message | Fix |
 |---|---|
-| `the GitHub CLI (gh) is needed` | `brew install gh` / `sudo apt install gh`, then run again |
+| `ssh-keygen is needed` | `sudo apt install openssh-client`, then run again |
+| `predates signed releases` | a version released before signed checksums: install a recent one, or `brew install gh` / `sudo apt install gh` |
 | `verification failed` | nothing was installed; try again later, report it if it persists |
 | `prebuilt packages are for Apple Silicon Macs only` / `for amd64 only` | build from source |
 | `The Xcode developer tools are missing` | `xcode-select --install`, then run again |
@@ -257,8 +260,8 @@ Linux specifics:
 "Install" (Settings → Updates) then works in one of two ways, and you only need to restart:
 - if you built Sténo from source, it moves your sources to the published version and runs
   `make install` again;
-- if you installed the prebuilt release, it downloads the new one, verifies its attestation
-  (GitHub CLI `gh` needed) and installs it. On a Mac the app is signed again with your local
+- if you installed the prebuilt release, it downloads the new one, verifies its signature
+  and installs it. On a Mac the app is signed again with your local
   identity; on Linux, `pkexec` asks for your password.
 
 Installation can be automatic (outside meetings). By hand: `git pull && make install`,

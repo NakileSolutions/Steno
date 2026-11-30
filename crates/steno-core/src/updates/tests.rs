@@ -26,7 +26,12 @@ fn known_install_failures_are_explained() {
             .unwrap()
             .contains("rien n'a été installé")
     );
-    assert!(ex("\n=== x ===\nError: the GitHub CLI (gh) is needed to verify the download.").unwrap().contains("brew install gh"));
+    assert!(ex("\n=== x ===\nError: ssh-keygen is needed to verify the download.").unwrap().contains("openssh-client"));
+    assert!(
+        ex("\n=== x ===\nError: the signature of v0.8.0 is missing from the release: not installing.")
+            .unwrap()
+            .contains("rien n'a été installé")
+    );
     assert!(ex("\n=== x ===\nError executing command as another user: Not authorized").unwrap().contains("autorisation"));
     assert!(ex("\n=== x ===\nsomething else broke").is_none());
     // The log path is shown, and every message has an English translation.
@@ -60,10 +65,52 @@ fn path_de_compilation() {
 
 #[test]
 fn embedded_install_script_verifies_the_release() {
-    // The in-app update must never install a package without checking its attestation.
-    for needle in ["gh attestation verify", "--signer-workflow", "--source-ref \"refs/tags/v$VERSION\"", "--bundle", "local-signing.sh"] {
+    // The in-app update must never install a package without checking the release signature
+    // (or, for versions released before signed checksums, its attestation).
+    for needle in [
+        "ssh-keygen -Y verify",
+        "-n steno-release",
+        "SHA256SUMS.sig",
+        "does not match the signed SHA256SUMS",
+        "gh attestation verify",
+        "--signer-workflow",
+        "--source-ref \"refs/tags/v$VERSION\"",
+        "--bundle",
+        "local-signing.sh",
+    ] {
         assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
     }
+}
+
+/// Value of `NAME='…'` (or `NAME=…`) in the install script.
+fn install_script_value(name: &str) -> String {
+    let start = INSTALL_SCRIPT.find(&format!("\n{name}=")).map(|i| i + name.len() + 2).unwrap_or_else(|| panic!("no {name} in install.sh"));
+    let rest = &INSTALL_SCRIPT[start..];
+    match rest.strip_prefix('\'') {
+        Some(quoted) => quoted[..quoted.find('\'').unwrap_or(0)].to_string(),
+        None => rest.lines().next().unwrap_or("").to_string(),
+    }
+}
+
+#[test]
+fn install_script_carries_the_release_keys() {
+    // Same keys as the app and the release workflow, and allowed to sign release checksums.
+    let keys: Vec<&str> = RELEASE_SIGNERS.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).collect();
+    assert!(!keys.is_empty());
+    assert!(keys.iter().all(|k| k.contains("namespaces=\"") && k.contains("steno-release")), "{keys:?}");
+    assert_eq!(install_script_value("RELEASE_SIGNERS").lines().collect::<Vec<_>>(), keys, "update RELEASE_SIGNERS in scripts/install.sh");
+}
+
+#[test]
+fn every_future_release_is_signed() {
+    // Versions older than FIRST_SIGNED fall back to the GitHub attestation: the next release
+    // must not be one of them.
+    let first = install_script_value("FIRST_SIGNED");
+    assert!(valid_version(&first), "{first}");
+    let mut parts: Vec<u64> = CURRENT.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    parts[2] += 1;
+    let next_patch = format!("{}.{}.{}", parts[0], parts[1], parts[2]);
+    assert!(!newer(&first, &next_patch), "FIRST_SIGNED {first} is after the next release ({next_patch})");
 }
 
 #[test]

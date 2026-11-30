@@ -49,8 +49,8 @@ fn xcode_tools_present() -> bool {
 /// The message says what went wrong and what to do; `{}` is the log path. Most specific first.
 pub(super) const FAILURE_CAUSES: &[(&[&str], &str)] = &[
     (
-        &["the GitHub CLI (gh) is needed"],
-        "Installation en échec : le CLI GitHub (gh) est nécessaire pour vérifier la version téléchargée. Installez-le (macOS : brew install gh ; Linux : sudo apt install gh), puis réessayez (journal : {})",
+        &["ssh-keygen is needed"],
+        "Installation en échec : ssh-keygen (OpenSSH) est nécessaire pour vérifier la signature de la version téléchargée. Installez-le (Linux : sudo apt install openssh-client), puis réessayez (journal : {})",
     ),
     (
         &["verification failed:", "attestation of", "is missing from the release"],
@@ -118,9 +118,9 @@ pub(crate) fn prebuilt_blocker() -> Option<String> {
     let cwd = std::env::temp_dir();
     // Each label says how to install the tool (commands are language-neutral).
     let mut tools = if cfg!(target_os = "macos") {
-        vec![("curl", "curl"), ("gh", "GitHub CLI: brew install gh")]
+        vec![("curl", "curl"), ("ssh-keygen", "ssh-keygen (OpenSSH)")]
     } else {
-        vec![("curl", "curl: sudo apt install curl"), ("gh", "GitHub CLI: sudo apt install gh")]
+        vec![("curl", "curl: sudo apt install curl"), ("ssh-keygen", "ssh-keygen: sudo apt install openssh-client")]
     };
     if cfg!(target_os = "linux") {
         tools.push(("apt-get", "apt-get (Debian / Ubuntu)"));

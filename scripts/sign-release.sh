@@ -1,0 +1,148 @@
+#!/bin/sh
+# Signs a release drafted by the Release workflow, then publishes it. Run it on the
+# maintainer's computer, from a clone of the repository: the release key never goes to GitHub.
+#
+#   scripts/sign-release.sh 0.8.0                 # key: git's user.signingkey (the tag's key)
+#   scripts/sign-release.sh 0.8.0 --key ~/.ssh/steno_release.pub
+#   scripts/sign-release.sh 0.8.0 --yes           # publish without asking
+#
+# Steps (nothing is uploaded until every check passes):
+#   1. the tag vX.Y.Z is signed by a key from crates/steno-core/release-signers (read from main);
+#   2. the release is still a draft and holds both packages and their attestations;
+#   3. each package was built by .github/workflows/release.yml from this tag (attestation);
+#   4. SHA256SUMS lists both packages, signed with `ssh-keygen -Y sign -n steno-release`,
+#      and the signature is checked against release-signers before upload;
+#   5. SHA256SUMS and SHA256SUMS.sig go on the draft, then the release is published (and
+#      becomes immutable).
+#
+# The key can be a private key file, or a public key whose private half is in the SSH agent
+# (hardware key, Secretive, 1Password…). Needs gh (signed in), git, ssh-keygen, shasum or
+# sha256sum. Works on macOS and Linux.
+set -eu
+
+REPO=NakileSolutions/Steno
+NAMESPACE=steno-release
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+VERSION=""
+KEY=${STENO_RELEASE_KEY:-}
+YES=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --key) [ $# -ge 2 ] || fail "--key needs a path"; KEY=$2; shift 2 ;;
+    --yes) YES=1; shift ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) fail "unknown option: $1" ;;
+    *) [ -z "$VERSION" ] || fail "one version only"; VERSION=${1#v}; shift ;;
+  esac
+done
+[ -n "$VERSION" ] || fail "usage: scripts/sign-release.sh X.Y.Z [--key path] [--yes]"
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || fail "invalid version: $VERSION (expected X.Y.Z or X.Y.Z-suffix)"
+TAG="v$VERSION"
+
+for tool in gh git ssh-keygen; do
+  command -v "$tool" >/dev/null || fail "$tool is missing."
+done
+if command -v sha256sum >/dev/null; then
+  sha256() { sha256sum "$1" | awk '{print $1}'; }
+elif command -v shasum >/dev/null; then
+  sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
+else
+  fail "sha256sum or shasum is missing."
+fi
+gh auth status >/dev/null 2>&1 || fail "gh is not signed in: run gh auth login."
+
+ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) || fail "run this script from a clone of $REPO."
+cd "$ROOT"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# 1. Keys from main, never from the tagged commit or the working tree (same rule as the
+# workflow and the app).
+say "Fetching main and $TAG…"
+git fetch --quiet --force origin "+refs/heads/main:refs/remotes/origin/main" "refs/tags/$TAG:refs/tags/$TAG" \
+  || fail "could not fetch main and $TAG from origin."
+git show origin/main:crates/steno-core/release-signers > "$TMP/release-signers"
+grep -v '^#' "$TMP/release-signers" | grep "namespaces=" | grep -q "$NAMESPACE" \
+  || fail "crates/steno-core/release-signers on main does not allow the \"$NAMESPACE\" namespace."
+git -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
+    -c gpg.ssh.allowedSignersFile="$TMP/release-signers" -c gpg.ssh.revocationFile= \
+    -c gpg.program=/usr/bin/false -c gpg.openpgp.program=/usr/bin/false -c gpg.x509.program=/usr/bin/false \
+    verify-tag "refs/tags/$TAG" 2>/dev/null \
+  || fail "$TAG is not signed by a release key."
+git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/main || fail "$TAG is not on main."
+say "Tag $TAG: signed by a release key, on main."
+
+# 2. Still a draft: a published release is immutable, nothing can be added to it.
+DRAFT=$(gh release view "$TAG" -R "$REPO" --json isDraft --jq .isDraft 2>/dev/null) \
+  || fail "no release $TAG on GitHub (has the Release workflow run?)."
+[ "$DRAFT" = true ] || fail "release $TAG is already published: it cannot be signed any more. Release the next version."
+PACKAGES="Steno-$VERSION-macos-arm64.tar.gz steno_${VERSION}_amd64.deb"
+ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name')
+for f in $PACKAGES; do
+  for a in "$f" "$f.sigstore.json"; do
+    echo "$ASSETS" | grep -qxF "$a" || fail "$a is missing from the draft: wait for the workflow, or re-run its failed jobs."
+  done
+done
+
+# 3. Download and check where each package comes from.
+say "Downloading the packages…"
+for f in $PACKAGES; do
+  gh release download "$TAG" -R "$REPO" -D "$TMP" -p "$f" -p "$f.sigstore.json"
+done
+: > "$TMP/SHA256SUMS"
+for f in $PACKAGES; do
+  gh attestation verify "$TMP/$f" --bundle "$TMP/$f.sigstore.json" --repo "$REPO" \
+    --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" >/dev/null \
+    || fail "$f was not built by the Release workflow from $TAG: not signing."
+  say "Attestation OK: $f"
+  printf '%s  %s\n' "$(sha256 "$TMP/$f")" "$f" >> "$TMP/SHA256SUMS"
+done
+
+# 4. Sign. A literal key in git's config (`key::ssh-…` or `ssh-…`) is written to a file:
+# ssh-keygen then signs with the agent.
+if [ -z "$KEY" ]; then
+  KEY=$(git config --get user.signingkey || true)
+  [ -n "$KEY" ] || fail "no key: pass --key, set STENO_RELEASE_KEY, or git config user.signingkey."
+fi
+case "$KEY" in
+  key::*) printf '%s\n' "${KEY#key::}" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
+  ssh-*|sk-ssh-*|ecdsa-*|sk-ecdsa-*) printf '%s\n' "$KEY" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
+  "~/"*) KEY="$HOME/${KEY#\~/}" ;;
+esac
+[ -f "$KEY" ] || fail "key not found: $KEY"
+
+say ""
+say "SHA256SUMS for Sténo $VERSION:"
+sed 's/^/  /' "$TMP/SHA256SUMS"
+say "Signing with $KEY (namespace $NAMESPACE)…"
+ssh-keygen -Y sign -q -f "$KEY" -n "$NAMESPACE" "$TMP/SHA256SUMS" \
+  || fail "signing failed (key unlocked, or in the SSH agent?)."
+
+# Same check as the installers, against the keys on main: a wrong key is caught here.
+VERIFIED=0
+for p in $(grep -v '^#' "$TMP/release-signers" | awk 'NF {print $1}' | sort -u); do
+  if ssh-keygen -Y verify -f "$TMP/release-signers" -I "$p" -n "$NAMESPACE" \
+      -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1; then
+    VERIFIED=1
+    break
+  fi
+done
+[ "$VERIFIED" = 1 ] || fail "the signature does not match any key in release-signers: wrong key? Nothing was uploaded."
+say "Signature OK."
+
+# 5. Upload, then publish.
+gh release upload --clobber "$TAG" -R "$REPO" "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"
+say "SHA256SUMS and SHA256SUMS.sig are on the draft."
+if [ "$YES" != 1 ]; then
+  printf 'Publish Sténo %s now? The release becomes immutable. [y/N] ' "$VERSION"
+  read -r answer < /dev/tty || answer=""
+  case "$answer" in
+    y|Y|yes|o|O|oui) ;;
+    *) say "Not published. Run again with --yes, or publish the draft on GitHub."; exit 0 ;;
+  esac
+fi
+gh release edit "$TAG" -R "$REPO" --draft=false >/dev/null
+say "✅ Sténo $VERSION is published: https://github.com/$REPO/releases/tag/$TAG"

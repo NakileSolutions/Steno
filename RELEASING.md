@@ -2,12 +2,14 @@
 
 A version is a **signed tag** `vX.Y.Z` on `main`. Pushing it runs the **Release** workflow
 (`.github/workflows/release.yml`), which builds the prebuilt packages, attests them and
-publishes the GitHub release. Installed apps detect the new release (GitHub public API, every
-6 hours) and offer to install it:
+attaches them to a draft release. The maintainer then signs and publishes it from their own
+computer (`scripts/sign-release.sh`): **the release key never goes to GitHub**, and the
+workflow cannot publish anything by itself. Installed apps detect the new release (GitHub
+public API, every 6 hours) and offer to install it:
 
 - **prebuilt install** (`scripts/install.sh` or the `.deb`): the app downloads the new
-  package, verifies its attestation, then installs it (signed again on the Mac, `apt` on
-  Linux);
+  package, checks it against the signed `SHA256SUMS`, then installs it (signed again on the
+  Mac, `apt` on Linux);
 - **build from source** (`make install`): the app moves the clone to the tag, checks its
   signature, then runs `make install`. If the build is blocked (missing tools), it offers the
   prebuilt package instead, after the user confirms (`steno update --install --prebuilt`).
@@ -40,9 +42,26 @@ publishes the GitHub release. Installed apps detect the new release (GitHub publ
        permissions across versions;
      - `steno_X.Y.Z_amd64.deb`: the Debian / Ubuntu package, installed and smoke-tested in
        the job;
-   - publishes the release once all four files are on the draft.
-4. **Check** the published release: both packages and both `.sigstore.json` files are there,
-   and the notes read well. The notes are shown in Settings → Updates; edit them on GitHub if
+   - checks that all four files are on the draft. It never publishes.
+4. **Sign and publish**, on your computer, from an up-to-date clone (needs `gh` signed in,
+   `git` and `ssh-keygen`):
+   ```sh
+   scripts/sign-release.sh 0.5.0
+   ```
+   The key is git's `user.signingkey` (the one that signed the tag), or `--key <file>`: a
+   private key, or a public key whose private half is in the SSH agent (hardware key,
+   Secretive, 1Password…). The script checks, before uploading anything:
+   - the tag is signed by a key from `crates/steno-core/release-signers` (read from `main`)
+     and is on `main`;
+   - the release is still a draft and holds both packages and their attestations;
+   - each package was built by `release.yml` from this tag (`gh attestation verify`);
+   - the signature of `SHA256SUMS` (namespace `steno-release`) verifies against
+     `release-signers`.
+
+   It then attaches `SHA256SUMS` and `SHA256SUMS.sig`, asks for confirmation (`--yes` to
+   skip) and publishes. Installers refuse a release without a valid `SHA256SUMS.sig`.
+5. **Check** the published release: both packages, both `.sigstore.json` files and
+   `SHA256SUMS` / `SHA256SUMS.sig` are there, and the notes read well. The notes are shown in Settings → Updates; edit them on GitHub if
    needed (the text can change, the files and the tag cannot).
 
 ## If something fails
@@ -52,13 +71,23 @@ publishes the GitHub release. Installed apps detect the new release (GitHub publ
   reused.
 - **The code itself is wrong**: never move or delete the tag. Delete the draft, fix it on
   `main`, and release the next patch version.
+- **Signed, not published** (answered no, or `gh` failed): run the script again, or publish
+  the draft on GitHub; it already carries the signature.
 - **Already published**: releases are immutable (repository setting): files can no longer
   be added or replaced and the tag cannot move. Release the next version.
 
 ## Verifying a package
 
-Anyone can check that a file was built by this workflow from this tag (the installers run the
-same check before installing anything):
+Anyone can check a package against the signed checksums (the installers run the same check
+before installing anything; `release-signers` comes from `main`):
+
+```sh
+ssh-keygen -Y verify -f crates/steno-core/release-signers -I contact@getsteno.app \
+  -n steno-release -s SHA256SUMS.sig < SHA256SUMS
+shasum -a 256 -c --ignore-missing SHA256SUMS
+```
+
+and that it was built by this workflow from this tag (the signing script runs this check):
 
 ```sh
 gh attestation verify Steno-0.5.0-macos-arm64.tar.gz \
@@ -79,8 +108,13 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
   `main`): `git verify-tag` against `crates/steno-core/release-signers`. The tag ruleset's
   `required_signatures` rule does not protect much: administrators bypass the ruleset and are
   the only ones allowed to create tags. To change keys: first release, signed with the old
-  key, a version that adds the new key to that file on `main`, then sign the following
-  versions with the new one.
+  key, a version that adds the new key to that file on `main` (and to `RELEASE_SIGNERS` in
+  `scripts/install.sh`: a test keeps them identical), then sign the following versions with
+  the new one. Each key line allows the `git` (tags) and `steno-release` (checksums)
+  namespaces.
+- Release `X.Y.Z` before this was signed: `FIRST_SIGNED` in `scripts/install.sh` is the first
+  version that carries `SHA256SUMS.sig`; older versions are still checked with their
+  attestation (GitHub CLI needed). A test checks it is not after the next release.
 - A published tag is never moved or deleted: if something is wrong, release the next version.
 - `X.Y.Z` versions only. A tag with a suffix (`v0.5.0-rc1`) is published as a
   **pre-release** and is never offered to installed apps.

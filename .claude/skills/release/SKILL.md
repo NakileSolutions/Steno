@@ -15,8 +15,12 @@ prepares the PR and stops there, unless the maintainer explicitly asks for more.
    previous version (`git log --oneline vPREVIOUS..`). The maintainer merges.
 4. After the merge, by an administrator:
    `git checkout main && git pull && git tag -s vX.Y.Z -m "Sténo X.Y.Z" && git push origin vX.Y.Z`.
-   The release workflow (`.github/workflows/release.yml`) checks the tag and creates the GitHub release.
-5. A published tag is never moved or deleted: if something is wrong, release the next version.
+   The release workflow (`.github/workflows/release.yml`) checks the tag and drafts the GitHub
+   release with both packages and their attestations. It holds no key and never publishes.
+5. Then, on the maintainer's computer only (the release key never goes to GitHub or to an
+   agent): `scripts/sign-release.sh X.Y.Z` checks the tag and attestations, signs
+   `SHA256SUMS`, attaches it with `SHA256SUMS.sig` and publishes. Never run it for them.
+6. A published tag is never moved or deleted: if something is wrong, release the next version.
 
 Reminder: users install from source, so a broken release blocks their automatic update.
 Run `make test` (and `make install` on macOS, `make deb` on Linux) before opening the PR.
