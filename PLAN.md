@@ -212,7 +212,7 @@ Core → sidecar (stdin):
 
 ### 5.1 Receiving segments
 - Writes segments to the database and feeds the "live" view.
-- **Anti-echo**: a `me` segment more than 80 % similar to a `them` segment within a ±2 s window → `is_echo = 1`, ignored.
+- **Anti-echo**: within a ±2 s window, a `me` segment more than 80 % similar to a `them` segment, or (20 characters or more) with at least 60 % of its character 4-grams found in the overlapping `them` segments taken together (the two channels cut sentences at different moments) → `is_echo = 1`, ignored.
 - **Wake-word detection** on non-echo `me` segments (section 6).
 
 ### 5.2 Job queue

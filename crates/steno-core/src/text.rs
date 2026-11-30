@@ -129,6 +129,43 @@ pub(crate) fn similarity(a: &str, b: &str) -> f64 {
     2.0 * inter as f64 / total as f64
 }
 
+/// Length of the character n-grams used by `containment`. Bigrams are too common in French:
+/// "On en reparle en fin de semaine." finds 83 % of its bigrams in two unrelated sentences
+/// heard around it, against 23 % of its 4-grams.
+pub(crate) const CONTAINMENT_NGRAM: usize = 4;
+
+/// Character n-grams of the normalized text, spaces removed (same basis as `similarity`).
+pub(crate) fn char_ngrams(s: &str, n: usize) -> Vec<String> {
+    let c: Vec<char> = normalize(s).replace(' ', "").chars().collect();
+    c.windows(n).map(|w| w.iter().collect()).collect()
+}
+
+/// Share (0..1) of `needle`'s character 4-grams found in `haystack`, each haystack 4-gram used
+/// once. Unlike `similarity`, it does not penalize a haystack longer than the needle: a
+/// sentence cut at other points (the call's channel and the microphone do not split speech at
+/// the same moments) is still found whole in the concatenation of the overlapping sentences.
+pub(crate) fn containment(needle: &str, haystack: &str) -> f64 {
+    let x = char_ngrams(needle, CONTAINMENT_NGRAM);
+    if x.is_empty() {
+        return 0.0;
+    }
+    let mut available: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for p in char_ngrams(haystack, CONTAINMENT_NGRAM) {
+        *available.entry(p).or_default() += 1;
+    }
+    let found = x
+        .iter()
+        .filter(|p| match available.get_mut(p.as_str()) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count();
+    found as f64 / x.len() as f64
+}
+
 /// Estimation du nombre de syllabes d'un mot français (groupes de voyelles, e muet final).
 pub(crate) fn syllables_fr(word: &str) -> usize {
     let w = normalize(word);
@@ -204,6 +241,19 @@ pub(crate) fn human_delay(secs: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn containment_finds_a_sentence_split_across_others() {
+        let whole = "on livre jeudi si les tests passent, sinon lundi";
+        let split = "bon, on livre jeudi. Si les tests passent. Sinon lundi, on verra";
+        assert_eq!(containment(whole, whole), 1.0);
+        assert!(containment(whole, split) > 0.95);
+        // Pairwise similarity is penalized by the extra words around the sentence.
+        assert!(similarity(whole, split) < 0.9);
+        assert!(containment("je pense qu'il faut décaler la démo", split) < 0.5);
+        assert_eq!(containment("", split), 0.0);
+        assert_eq!(containment(whole, ""), 0.0);
+    }
 
     #[test]
     fn series_name_leaves_out_dates_and_the_call_app() {
