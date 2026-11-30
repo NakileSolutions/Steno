@@ -181,6 +181,10 @@ impl Inner {
         }
         for id in &w.confidential {
             self.set_live_state_of(id, |m| m.confidential = true);
+            // Its summary was cancelled: with a 0-day retention, its recording goes now.
+            if let Err(e) = crate::maintenance::release_audio_if_done(self, id) {
+                tracing::warn!("cannot tell whether the audio of meeting {id} may be deleted: {e:#}");
+            }
         }
     }
 

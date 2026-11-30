@@ -189,6 +189,7 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
         }
         notify_failure(inner, job, PANIC_ERROR);
     }
+    release_audio(inner, job);
     Ok(())
 }
 
@@ -284,6 +285,17 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     };
     if let Err(e) = ended {
         tracing::error!(job = id, kind = %kind, "cannot record the end of the job: {e:#}");
+    }
+    release_audio(inner, &job);
+}
+
+/// After a job of a meeting ended, whatever the outcome: with a 0-day retention, its recording
+/// goes once its processing is over.
+fn release_audio(inner: &Inner, job: &Job) {
+    if let Some(mid) = job.meeting_id.as_deref()
+        && let Err(e) = crate::maintenance::release_audio_if_done(inner, mid)
+    {
+        tracing::warn!(job = job.id, "cannot tell whether the meeting's audio may be deleted: {e:#}");
     }
 }
 
@@ -702,12 +714,6 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
     let mid = job.meeting_id.clone().context("réunion manquante")?;
     crate::report::generate(inner, &mid, limit).await?;
     let meeting = inner.db.get_meeting(&mid)?.context("réunion introuvable")?;
-    // Suppression de l'audio selon la rétention.
-    if inner.settings().privacy.audio_retention_days == 0
-        && let Some(dir) = crate::paths::meeting_subdir(&crate::paths::cache_dir(), &mid)
-    {
-        let _ = std::fs::remove_dir_all(dir);
-    }
     // Confidential meeting: neither correlation nor automatic export.
     if meeting.confidential {
         return Ok(());
@@ -921,6 +927,89 @@ mod tests {
         assert_eq!(status(&core, job), "error");
         assert!(core.db().has_job("report", "m1", &["pending"]).unwrap());
         assert_eq!(meeting_status(&core, "m1"), "ended");
+    }
+
+    /// A meeting's recording in the cache folder (each test thread has its own).
+    fn recording(id: &str) -> std::path::PathBuf {
+        let dir = crate::paths::cache_dir().join(id);
+        crate::paths::create_private_dir(&dir).unwrap();
+        std::fs::write(dir.join("them.wav"), b"RIFF").unwrap();
+        dir
+    }
+
+    /// With a 0-day retention, the recording goes once the summary is over, whatever the outcome:
+    /// written, failed, or its job panicked.
+    #[tokio::test]
+    async fn summary_over_deletes_the_audio() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "written", "ended", true);
+        insert_meeting(&core, "failed", "ended", false);
+        insert_meeting(&core, "panicked", "ended", false);
+        let dirs = [recording("written"), recording("failed"), recording("panicked")];
+        core.db().enqueue_job("report", Some("written"), &serde_json::json!({})).unwrap();
+        // An unreadable job fails before any agent is asked.
+        core.db().enqueue_job("report", Some("failed"), &serde_json::json!({ "origin": 1 })).unwrap();
+        core.db().enqueue_job("report", Some("panicked"), &serde_json::json!({ "test_panic": true })).unwrap();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 3);
+        assert_eq!(
+            [meeting_status(&core, "written"), meeting_status(&core, "failed"), meeting_status(&core, "panicked")],
+            ["done", "error", "error"]
+        );
+        for dir in dirs {
+            assert!(!dir.exists(), "{} kept", dir.display());
+        }
+    }
+
+    /// The recording stays while the meeting is live or a diarization still reads it, and
+    /// whatever happens with a retention of a few days.
+    #[tokio::test]
+    async fn audio_stays_while_needed_or_retained() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "listening", "live", false);
+        insert_meeting(&core, "diarizing", "ended", false);
+        let (listening, diarizing) = (recording("listening"), recording("diarizing"));
+        // Any job of a live meeting ends while it still records.
+        core.db().enqueue_job("export", Some("listening"), &serde_json::json!({})).unwrap();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
+        assert!(listening.exists(), "the live meeting still records");
+        core.db().enqueue_job("diarize", Some("diarizing"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job("report", Some("diarizing"), &serde_json::json!({ "origin": 1 })).unwrap();
+        let report = core.db().claim_job(&["report"]).unwrap().unwrap();
+        execute(&core.inner, report).await;
+        assert_eq!(meeting_status(&core, "diarizing"), "error");
+        assert!(diarizing.exists(), "the pending diarization still reads it");
+
+        let mut s = core.settings();
+        s.privacy.audio_retention_days = 7;
+        core.save_settings(s).unwrap();
+        insert_meeting(&core, "retained", "ended", true);
+        let retained = recording("retained");
+        core.db().enqueue_job("report", Some("retained"), &serde_json::json!({})).unwrap();
+        let report = core.db().claim_job(&["report"]).unwrap().unwrap();
+        execute(&core.inner, report).await;
+        assert_eq!(meeting_status(&core, "retained"), "done");
+        assert!(retained.exists(), "kept for the retention chosen");
+        for dir in [listening, diarizing, retained] {
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// Made confidential after it ended: its summary is cancelled and its recording goes with it,
+    /// unless a diarization still reads it (the summary that follows deletes it then).
+    #[tokio::test]
+    async fn switch_to_confidential_deletes_the_audio_once_unused() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "summary-waiting", "ended", false);
+        insert_meeting(&core, "diarizing", "ended", false);
+        let (waiting, diarizing) = (recording("summary-waiting"), recording("diarizing"));
+        core.db().enqueue_job("report", Some("summary-waiting"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job("diarize", Some("diarizing"), &serde_json::json!({})).unwrap();
+        core.set_confidential("summary-waiting", true).unwrap();
+        core.set_confidential("diarizing", true).unwrap();
+        assert!(!core.db().has_job("report", "summary-waiting", &["pending", "running"]).unwrap());
+        assert!(!waiting.exists(), "nothing will process it any more");
+        assert!(diarizing.exists(), "the diarization still reads it");
+        std::fs::remove_dir_all(diarizing).unwrap();
     }
 
     /// Once the shutdown is signalled, draining starts no new job.

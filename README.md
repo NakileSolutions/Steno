@@ -293,7 +293,8 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 ## Privacy
 
 - **Audio never leaves your computer.** Transcription runs locally. Temporary audio files are
-  deleted after the summary (configurable retention, 0 days by default).
+  deleted once the meeting is processed: after the summary, written or failed, or as soon as a
+  confidential meeting ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600), daily local backups. No Sténo
   server, no telemetry, no account.

@@ -24,7 +24,8 @@ Only the latest version of the main branch receives security fixes.
 
 - **Audio**: captured and transcribed locally (Neural Engine / GPU on a Mac, CPU on Linux).
   Never sent over the network. Temporary files (`~/Library/Caches/Steno/<meeting>` on macOS,
-  `~/.cache/Steno/<meeting>` on Linux) are deleted after the summary, unless you chose a
+  `~/.cache/Steno/<meeting>` on Linux) are deleted once the meeting is processed (after the
+  summary, written or failed, or as soon as a confidential meeting ends), unless you chose a
   retention period (0 days by default).
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
   `~/.local/share/Steno/steno.db` on Linux, mode 600), daily local backup (last 7). No Sténo
