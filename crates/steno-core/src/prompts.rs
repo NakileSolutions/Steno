@@ -183,6 +183,41 @@ pub(crate) fn live_request(
     )
 }
 
+/// What the meeting's project already knows, for a request made while listening ("where are we
+/// on the slot lock action?"): open actions with the agent's checks, standing decisions and the
+/// project status. Short, the meeting is waiting; data, not instructions.
+pub(crate) fn live_project(name: &str, actions: &[crate::model::Action], decisions: &[(String, String)], status: Option<&str>) -> String {
+    let day = |s: &str| s.get(..10).unwrap_or(s).to_string();
+    let mut lines = String::new();
+    for a in actions.iter().take(20) {
+        lines.push_str(&format!(
+            "- action : {}{}{}",
+            a.owner.as_deref().map(|o| format!("{o} — ")).unwrap_or_default(),
+            a.text,
+            a.due.as_deref().map(|d| format!(" (échéance {d})")).unwrap_or_default()
+        ));
+        if let Some(c) = &a.check {
+            lines.push_str(&format!(" [vérifiée par l'agent : {} — {}]", c.status, crate::text::truncate(&c.evidence, 200)));
+        }
+        lines.push('\n');
+    }
+    for (d, at) in decisions.iter().take(15) {
+        lines.push_str(&format!("- décision du {} : {d}\n", day(at)));
+    }
+    if let Some(s) = status.filter(|s| !s.trim().is_empty()) {
+        lines.push_str(&format!("\nÉtat du projet :\n{}\n", crate::text::truncate(s.trim(), 1500)));
+    }
+    if lines.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n## Projet « {} » de la réunion\nActions en attente, décisions encore valables et état du projet : réponds d'abord à partir d'ici \
+         quand la question porte sur eux (« où en est l'action… », « qu'a-t-on décidé… »), sans outil si c'est suffisant.\n{}\n",
+        sanitize_inline(name, 200),
+        fenced(lines.trim_end())
+    )
+}
+
 /// Récapitulatif en cours de réunion (aucun outil).
 pub(crate) fn recap(meeting: &Meeting, transcript: &str, notes: &[Note]) -> String {
     format!(

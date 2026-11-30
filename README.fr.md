@@ -62,7 +62,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   un collègue (sans dépôts, connecteurs ni documents), et tout un projet s'exporte en un seul
   document Markdown (contexte, état, actions, décisions et tous les comptes rendus). Deux projets
   peuvent être fusionnés en un seul, et la Recherche peut se limiter à un projet (la question à
-  l'IA aussi).
+  l'IA aussi). Pendant l'écoute d'une réunion de projet, « *Sténo, où en est l'action sur le verrou
+  de créneau ?* » répond à partir des actions en attente du projet (avec leur vérification), de
+  ses décisions valables et de son état.
   L'agent peut vérifier les actions en attente d'un projet, en lecture seule, dans ses dépôts
   et connecteurs : pour chacune, il propose un état avec sa preuve (changement fusionné, ticket
   fermé…), que vous confirmez ou écartez. Sténo ne ferme jamais une action tout seul.
