@@ -118,8 +118,9 @@ défaut sur Ubuntu et Debian récents) ou PulseAudio. Un processeur récent à 4
 transcription tourne sur le CPU (environ dix fois plus vite que le temps réel). Le `.deb`
 précompilé est pour amd64 ; arm64 compile depuis les sources.
 
-**Version précompilée seulement** : `curl` et le CLI GitHub `gh` (pour vérifier le
-téléchargement) : `brew install gh` sur macOS, `sudo apt install gh` sur Debian / Ubuntu.
+**Version précompilée seulement** : `curl` et `ssh-keygen` (OpenSSH, pour vérifier le
+téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manque :
+`sudo apt install openssh-client`. Aucun compte GitHub n'est nécessaire.
 
 **Compilation depuis les sources seulement** :
 - macOS : les outils de développement Xcode (`xcode-select --install`, Swift 5.10+) ;
@@ -132,8 +133,10 @@ téléchargement) : `brew install gh` sur macOS, `sudo apt install gh` sur Debia
 ### Version précompilée (Mac Apple Silicon, Debian / Ubuntu amd64)
 
 Ni Rust, ni Node, ni Xcode : le script d'installation télécharge la dernière version et vérifie
-qu'elle a bien été produite par le workflow de release de ce dépôt, à partir du bon tag
-(attestation GitHub, vérifiée avec le CLI GitHub `gh`). Il l'installe ensuite :
+sa signature : le SHA-256 du paquet doit figurer dans le `SHA256SUMS` de la release, signé avec
+la clé de publication (`ssh-keygen`). Le mainteneur signe chaque release sur son propre
+ordinateur, après avoir vérifié que chaque paquet a bien été produit par le workflow de release
+de ce dépôt, à partir du bon tag (attestation GitHub). Il l'installe ensuite :
 - sur macOS, en signant l'app sur votre Mac avec l'identité locale « Steno Local Signing », pour
   que les autorisations soient conservées d'une mise à jour à l'autre ;
 - sur Linux, en installant le `.deb` avec `apt`.
@@ -160,16 +163,15 @@ qui manque et comment l'installer.
 1. **Prérequis** (version précompilée) :
    ```bash
    uname -sm                  # attendu : « Darwin arm64 » ou « Linux x86_64 »
-   command -v curl gh         # les deux doivent être trouvés
+   command -v curl ssh-keygen # les deux doivent être trouvés
    ```
-   `gh` absent : `brew install gh` (macOS) ou `sudo apt install gh` (Debian / Ubuntu). Si `gh`
-   demande de se connecter pendant la vérification, lancez une fois `gh auth login`.
+   `ssh-keygen` absent (Debian / Ubuntu) : `sudo apt install openssh-client`.
 2. **Installation** (sans question, sauf `sudo` sous Linux) :
    ```bash
    curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
    ```
-   Le succès se termine par `✅ Sténo X.Y.Z is installed`. Si la vérification d'origine
-   échoue, rien n'est installé.
+   Le succès se termine par `✅ Sténo X.Y.Z is installed`. Si la vérification de la
+   signature échoue, rien n'est installé.
 3. **Vérification** :
    ```bash
    ~/.local/bin/steno --version   # macOS (Linux : steno --version)
@@ -187,7 +189,8 @@ prérequis et dit comment installer ceux qui manquent.
 
 | Message | Solution |
 |---|---|
-| `the GitHub CLI (gh) is needed` | `brew install gh` / `sudo apt install gh`, puis relancer |
+| `ssh-keygen is needed` | `sudo apt install openssh-client`, puis relancer |
+| `predates signed releases` | version publiée avant les sommes de contrôle signées : installer une version récente, ou `brew install gh` / `sudo apt install gh` |
 | `verification failed` | rien n'a été installé ; réessayer plus tard, le signaler si cela persiste |
 | `prebuilt packages are for Apple Silicon Macs only` / `for amd64 only` | compiler depuis les sources |
 | `The Xcode developer tools are missing` | `xcode-select --install`, puis relancer |
@@ -262,8 +265,8 @@ dans la barre latérale. « Installer » (Réglages → Mises à jour) procède 
 façons, et il ne reste qu'à redémarrer :
 - si vous avez compilé Sténo depuis les sources, il met vos sources sur la version publiée puis
   relance `make install` ;
-- si vous avez installé la version précompilée, il télécharge la nouvelle, vérifie son
-  attestation (CLI GitHub `gh` nécessaire) et l'installe. Sur Mac, l'app est signée à nouveau
+- si vous avez installé la version précompilée, il télécharge la nouvelle, vérifie sa
+  signature et l'installe. Sur Mac, l'app est signée à nouveau
   avec votre identité locale ; sous Linux, `pkexec` demande votre mot de passe.
 
 L'installation peut être automatique (hors réunion). À la main : `git pull && make install`,

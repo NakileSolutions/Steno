@@ -1,20 +1,21 @@
 name: Release
 
-# A vX.Y.Z tag (signed, pushed by an administrator: tags are protected) publishes the release on
+# A vX.Y.Z tag (signed, pushed by an administrator: tags are protected) drafts the release on
 # GitHub with prebuilt binaries:
 #   - Steno-X.Y.Z-macos-arm64.tar.gz: Steno.app (with the Swift sidecar) and the `steno` CLI,
 #     ad hoc signed here; the installer re-signs it on the user's Mac with the local
 #     "Steno Local Signing" identity (scripts/local-signing.sh), so macOS keeps its permissions;
 #   - steno_X.Y.Z_amd64.deb: the Debian / Ubuntu package.
 # Each file gets a GitHub artifact attestation (build provenance), attached as
-# <file>.sigstore.json. Installers verify it before installing:
-#   gh attestation verify <file> --repo NakileSolutions/Steno \
-#     --signer-workflow NakileSolutions/Steno/.github/workflows/release.yml \
-#     --source-ref refs/tags/vX.Y.Z
-# Releases are immutable once published (repository setting): the release is created as a
-# draft, both packages are attached to the draft, and the last job publishes it. A failed job
-# leaves an unpublished draft: re-run the failed jobs, nothing is visible to users meanwhile.
-# Installed Sténo apps detect the release and offer the update.
+# <file>.sigstore.json.
+# This workflow holds no signing key and never publishes. Once the draft is complete, the
+# maintainer runs scripts/sign-release.sh X.Y.Z on their own computer: it checks the tag and
+# each attestation, signs SHA256SUMS with the release key (crates/steno-core/release-signers,
+# namespace "steno-release"), attaches SHA256SUMS and SHA256SUMS.sig, then publishes. Installers
+# (scripts/install.sh, the in-app update) check that signature before installing anything.
+# Releases are immutable once published (repository setting). A failed job leaves an
+# unpublished draft: re-run the failed jobs, nothing is visible to users meanwhile.
+# Installed Sténo apps detect the published release and offer the update.
 #
 # A pull request that changes this workflow runs a dry run: both packages are built and kept as
 # workflow artifacts, with no attestation and no release.
@@ -180,12 +181,13 @@ jobs:
           name: steno-deb
           path: ${{ steps.pkg.outputs.file }}
 
-  publish:
-    name: Publish the release
+  draft-complete:
+    name: Draft ready to sign
     needs: [release, macos, linux]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
+      # Draft releases are only listed for tokens with write access.
       contents: write
     steps:
       - name: Both packages and their attestations are on the draft
@@ -199,7 +201,6 @@ jobs:
               echo "$ASSETS" | grep -qxF "$a" || { echo "::error::$a is missing from the draft release"; exit 1; }
             done
           done
-      - name: Publish (the release becomes immutable)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false
+      - name: Next step (on the maintainer's computer)
+        run: |
+          echo "::notice::Draft $GITHUB_REF_NAME is complete. Sign and publish it on the maintainer's computer: scripts/sign-release.sh ${GITHUB_REF_NAME#v}"

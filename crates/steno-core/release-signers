@@ -1,4 +1,7 @@
-# SSH keys allowed to sign Sténo version tags (allowed_signers format of ssh-keygen).
-# Read by the app (crates/steno-core/src/updates/) and by the release workflow (from main).
+# SSH keys allowed to sign Sténo version tags (namespace "git") and release checksums
+# (namespace "steno-release", SHA256SUMS signed by scripts/sign-release.sh), in the
+# allowed_signers format of ssh-keygen. Read by the app (crates/steno-core/src/updates/), by the
+# release workflow and scripts/sign-release.sh (from main). scripts/install.sh carries a copy
+# (RELEASE_SIGNERS), kept identical by a test.
 # Fingerprint: SHA256:cVy45Aj++geRYY+SECDc0QWkd3WQQ6H+nBMPjKV9+PY
-contact@getsteno.app namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMAIevH2R7H67cal0qhf8Mq2mCukK9br0G6TkfNgHbws
+contact@getsteno.app namespaces="git,steno-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMAIevH2R7H67cal0qhf8Mq2mCukK9br0G6TkfNgHbws

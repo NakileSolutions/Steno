@@ -138,8 +138,8 @@ static TABLE: &[(&str, &str)] = &[
     ("l'installation de la version précompilée a échoué (voir {})", "installing the prebuilt version failed (see {})"),
     ("sh introuvable", "sh not found"),
     (
-        "Installation en échec : le CLI GitHub (gh) est nécessaire pour vérifier la version téléchargée. Installez-le (macOS : brew install gh ; Linux : sudo apt install gh), puis réessayez (journal : {})",
-        "Installation failed: the GitHub CLI (gh) is needed to verify the downloaded version. Install it (macOS: brew install gh; Linux: sudo apt install gh), then try again (log: {})",
+        "Installation en échec : ssh-keygen (OpenSSH) est nécessaire pour vérifier la signature de la version téléchargée. Installez-le (Linux : sudo apt install openssh-client), puis réessayez (journal : {})",
+        "Installation failed: ssh-keygen (OpenSSH) is needed to verify the signature of the downloaded version. Install it (Linux: sudo apt install openssh-client), then try again (log: {})",
     ),
     (
         "Installation en échec : la version téléchargée n'a pas passé la vérification de son origine, rien n'a été installé. Réessayez plus tard ; si cela persiste, signalez-le sur GitHub (journal : {})",

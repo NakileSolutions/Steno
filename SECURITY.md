@@ -57,7 +57,12 @@ Only the latest version of the main branch receives security fixes.
   the version is exactly `X.Y.Z`, the tag carries this name in its header and is SSH-signed by
   the release key known to the app (`crates/steno-core/release-signers`, fingerprint checked,
   GPG disabled), its code is at this version, and it is on `main` and newer than the sources;
-  exactly that commit, unmodified, is built. An imported team setting cannot enable automatic
+  exactly that commit, unmodified, is built. A prebuilt install (`scripts/install.sh`, also
+  embedded in the app) installs a package only if its SHA-256 is listed in the release's
+  `SHA256SUMS` and that file is signed by the same release key (`ssh-keygen -Y verify`,
+  namespace `steno-release`). The key never goes to GitHub: the maintainer signs on their own
+  computer with `scripts/sign-release.sh`, after checking the signed tag and each package's
+  GitHub attestation. An imported team setting cannot enable automatic
   install, API keys or automatic correlation, change the agent or remove an excluded meeting.
 
 ### The agent only reads
