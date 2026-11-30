@@ -70,6 +70,8 @@ export type Request = {
   summary: string | null;
   answer_md: string | null;
   tools_used: string[];
+  /** Question sur les réunions de ce projet seulement. */
+  project_id?: number | null;
 };
 
 export type Report = {

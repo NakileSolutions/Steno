@@ -156,6 +156,9 @@ pub struct Request {
     pub summary: Option<String>,
     pub answer_md: Option<String>,
     pub tools_used: Vec<String>,
+    /// Question about this project's meetings only (`ask_history` with `projectId`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

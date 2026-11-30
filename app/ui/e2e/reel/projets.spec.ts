@@ -45,6 +45,11 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     const ctx = await invoke('get_meeting_context', { id: planned.id });
     expect([ctx.inherited_template, ctx.inherited_source]).toEqual(['client', 'project']);
 
+    // Question sur les réunions du projet : la demande garde son projet, l'agent répond.
+    const asked = await invoke('ask_history', { query: 'Qu’a-t-on décidé pour la bascule ?', projectId });
+    expect(asked.project_id).toBe(projectId);
+    await expect.poll(async () => (await invoke('recent_requests', { limit: 20 })).find((r: { id: string }) => r.id === asked.id)?.status, { timeout: 30_000 }).toBe('done');
+
     // Brief : rien à préparer encore (aucune réunion passée, aucune action) ; affiché dans la préparation.
     const brief = await invoke('project_brief', { id: projectId, meetingId: planned.id });
     expect([brief.last_meeting, brief.decisions, brief.questions, brief.actions]).toEqual([null, [], '', []]);

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -16,6 +16,7 @@
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
+  import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
 
@@ -101,9 +102,28 @@
     }
   }
 
+  // Question to the AI about this project's meetings only.
+  let question = $state('');
+  let answer = $state<Request | null>(null);
+  async function askProject() {
+    const q = question.trim();
+    if (!q) return;
+    try {
+      answer = await api.askHistory(q, id);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   onMount(() => {
     load();
-    const uns = [onEvent('steno://meetings', () => load()), onEvent('steno://report', () => load())];
+    const uns = [
+      onEvent('steno://meetings', () => load()),
+      onEvent('steno://report', () => load()),
+      onEvent('steno://request', (r) => {
+        if (answer && r.id === answer.id) answer = r;
+      }),
+    ];
     return () => uns.forEach((u) => u());
   });
 
@@ -556,6 +576,18 @@
             <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
         {/if}
       {:else if tab === 'status'}
+        {#if !project.confidential}
+          <form class="row ask" onsubmit={(e) => { e.preventDefault(); askProject(); }}>
+            <input class="input grow" bind:value={question} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
+            <button class="btn" type="submit" disabled={!question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+          </form>
+          {#if answer}
+            <section class="answer" aria-label={t('Réponse sur le projet')}>
+              <div class="row"><span class="label grow">{t('Réponse de l’IA, d’après les réunions du projet')}</span><button class="btn ghost sm icon" onclick={() => (answer = null)} aria-label={t('Fermer la réponse')}><Icon name="x" size={13} /></button></div>
+              <RequestCard req={answer} />
+            </section>
+          {/if}
+        {/if}
         <article class="rcard">
           <h2 class="bhead"><Icon name="calendar" size={14} />{t('Avant la prochaine réunion')}</h2>
           <ProjectBrief projectId={id} />
@@ -901,6 +933,8 @@
   li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
   .repl { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
   .repl a { color: var(--text-2); }
+  .ask { gap: 8px; margin-bottom: 12px; }
+  .answer { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
   .bhead { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 6px; }
   .guide { margin-bottom: 16px; padding: 12px 14px; border-radius: var(--radius-lg); border: 1px dashed var(--line-strong); display: flex; flex-direction: column; gap: 8px; }
   .gq { display: flex; flex-direction: column; gap: 4px; }

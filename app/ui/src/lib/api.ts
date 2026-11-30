@@ -227,7 +227,8 @@ export const api = {
   // Demandes
   ask: (query: string, meetingId?: string) =>
     call<Request>('ask', meetingId ? { query, meetingId } : { query }),
-  askHistory: (query: string) => call<Request>('ask_history', { query }),
+  /** Question sur l'historique ; `projectId` : sur les réunions de ce projet seulement. */
+  askHistory: (query: string, projectId?: number) => call<Request>('ask_history', projectId ? { query, projectId } : { query }),
   cancelRequest: (id: string) => call<null>('cancel_request', { id }),
   recentRequests: (limit: number) => call<Request[]>('recent_requests', { limit }),
 

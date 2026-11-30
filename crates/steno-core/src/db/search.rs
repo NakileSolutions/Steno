@@ -39,32 +39,38 @@ impl Db {
     /// themselves (confidential meetings included).
     pub fn search(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, true)
+        self.search_fts(&q, limit, true, None)
     }
 
     /// Full-text search without confidential meetings (MCP server, third-party tools).
     pub fn search_public(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, false)
+        self.search_fts(&q, limit, false, None)
     }
 
     /// "At least one word" search for natural-language questions. The excerpts go to the AI
     /// agent: never a confidential meeting.
     pub fn search_relevant(&self, question: &str, limit: i64) -> Result<Vec<SearchHit>> {
-        let Some(q) = fts_query_any(question) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, false)
+        self.search_relevant_in(question, limit, None)
     }
 
-    fn search_fts(&self, q: &str, limit: i64, include_confidential: bool) -> Result<Vec<SearchHit>> {
+    /// [`Db::search_relevant`] limited to one project's meetings (`None`: all of them).
+    pub fn search_relevant_in(&self, question: &str, limit: i64, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
+        let Some(q) = fts_query_any(question) else { return Ok(vec![]) };
+        self.search_fts(&q, limit, false, project_id)
+    }
+
+    fn search_fts(&self, q: &str, limit: i64, include_confidential: bool, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
         self.with(|c| {
             let mut out = vec![];
             let mut st = c.prepare(
                 "SELECT s.meeting_id, m.title, m.started_at, snippet(segments_fts, 0, '', '', '…', 16), s.ts \
                  FROM segments_fts JOIN segments s ON s.id = segments_fts.rowid JOIN meetings m ON m.id = s.meeting_id \
                  WHERE segments_fts MATCH ?1 AND s.private = 0 AND s.is_echo = 0 AND (?3 OR m.confidential = 0) \
+                   AND (?4 IS NULL OR m.project_id = ?4) \
                  ORDER BY bm25(segments_fts) LIMIT ?2",
             )?;
-            let rows = st.query_map(params![q, limit, include_confidential], |r| {
+            let rows = st.query_map(params![q, limit, include_confidential, project_id], |r| {
                 Ok(SearchHit {
                     meeting_id: r.get(0)?,
                     title: r.get(1)?,
@@ -80,9 +86,10 @@ impl Db {
             let mut st = c.prepare(
                 "SELECT r.meeting_id, m.title, m.started_at, snippet(reports_fts, 0, '', '', '…', 16) \
                  FROM reports_fts JOIN reports r ON r.rowid = reports_fts.rowid JOIN meetings m ON m.id = r.meeting_id \
-                 WHERE reports_fts MATCH ?1 AND (?3 OR m.confidential = 0) ORDER BY bm25(reports_fts) LIMIT ?2",
+                 WHERE reports_fts MATCH ?1 AND (?3 OR m.confidential = 0) AND (?4 IS NULL OR m.project_id = ?4) \
+                 ORDER BY bm25(reports_fts) LIMIT ?2",
             )?;
-            let rows = st.query_map(params![q, limit, include_confidential], |r| {
+            let rows = st.query_map(params![q, limit, include_confidential, project_id], |r| {
                 Ok(SearchHit {
                     meeting_id: r.get(0)?,
                     title: r.get(1)?,

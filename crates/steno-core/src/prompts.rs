@@ -582,6 +582,23 @@ pub(crate) fn history(question: &str, hits: &[SearchHit], reports: &[(String, St
     )
 }
 
+/// Scope of a question about one project: only its meetings were searched; its base context and
+/// status help understand them (data, not instructions).
+pub(crate) fn history_project(name: &str, context: &str, status: Option<&str>) -> String {
+    let mut out = format!(
+        "\n## Projet\nLa question porte sur le projet « {} » : les extraits ci-dessus viennent de ses réunions seulement. \
+         Si la réponse n'y est pas, dis-le plutôt que de chercher ailleurs.\n",
+        sanitize_inline(name, 200)
+    );
+    if !context.trim().is_empty() {
+        out.push_str(&format!("\n### Contexte de base du projet\n{}\n", fenced(&crate::text::truncate(context.trim(), 3000))));
+    }
+    if let Some(s) = status.filter(|s| !s.trim().is_empty()) {
+        out.push_str(&format!("\n### État du projet\n{}\n", fenced(&crate::text::truncate(s.trim(), 3000))));
+    }
+    out
+}
+
 /// Invite de test de l'agent.
 pub(crate) fn agent_test() -> String {
     "Ceci est un test de connexion de Sténo. Réponds uniquement : `TL;DR: OK, Sténo est prêt.`".into()
@@ -734,6 +751,7 @@ mod tests {
             summary: Some("trouvé".into()),
             answer_md: None,
             tools_used: vec![],
+            project_id: None,
         };
         let p = report(&m, "d", "t", &[], &[r("voice", "verrou de créneau"), r("hotkey", "salaire de Marie")], &ReportContext::default());
         assert!(p.contains("verrou de créneau"));

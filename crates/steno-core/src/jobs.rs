@@ -314,7 +314,15 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
             inner.run_agent_with(call, cancel.clone()).await
         }
         Intent::History => {
-            let hits = inner.db.search_relevant(&req.query, 20)?;
+            // A question about one project: its meetings only, its status and base context, its agent.
+            let project = match req.project_id {
+                Some(pid) => Some(inner.db.get_project(pid)?.context("projet introuvable")?),
+                None => None,
+            };
+            if project.as_ref().is_some_and(|p| p.confidential) {
+                anyhow::bail!("projet confidentiel : aucun appel IA");
+            }
+            let hits = inner.db.search_relevant_in(&req.query, 20, req.project_id)?;
             let mut ids: Vec<String> = vec![];
             for h in &hits {
                 if !ids.contains(&h.meeting_id) {
@@ -327,8 +335,14 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
                     reports.push((format!("{} — {}", m.title.unwrap_or_default(), m.started_at.get(..10).unwrap_or("")), r.markdown));
                 }
             }
-            let prompt = crate::prompts::history(&req.query, &hits, &reports) + crate::i18n::answer_language(inner.lang());
-            inner.run_agent_with(AgentCall::new(None, Tier::Search, prompt), cancel.clone()).await
+            let mut prompt = crate::prompts::history(&req.query, &hits, &reports);
+            if let Some(p) = &project {
+                let status = inner.db.project_status(p.id)?.map(|s| s.markdown);
+                prompt.push_str(&crate::prompts::history_project(&p.name, &p.context, status.as_deref()));
+            }
+            prompt.push_str(crate::i18n::answer_language(inner.lang()));
+            let call = AgentCall { project: req.project_id, ..AgentCall::new(None, Tier::Search, prompt) };
+            inner.run_agent_with(call, cancel.clone()).await
         }
         _ => {
             let sources = inner.sources_for(true, meeting.as_ref())?;
@@ -757,6 +771,7 @@ mod tests {
             summary: Some("trouvé".into()),
             answer_md: None,
             tools_used: vec![],
+            project_id: None,
         }
     }
 

@@ -13,7 +13,7 @@ impl Db {
     pub fn insert_request(&self, r: &Request) -> Result<()> {
         self.with(|c| {
             c.execute(
-                &format!("INSERT INTO requests ({REQUEST_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
+                &format!("INSERT INTO requests ({REQUEST_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)"),
                 params![
                     r.id,
                     r.meeting_id,
@@ -29,7 +29,8 @@ impl Db {
                     r.error,
                     r.summary,
                     r.answer_md,
-                    serde_json::to_string(&r.tools_used).unwrap_or_else(|_| "[]".into())
+                    serde_json::to_string(&r.tools_used).unwrap_or_else(|_| "[]".into()),
+                    r.project_id
                 ],
             )
         })?;

@@ -126,6 +126,7 @@ Migrations after `001_init.sql` (the schema above):
 | `010_action_checks.sql` | `actions.check_status TEXT` (`done`, `in_progress`, `not_started`, `unknown`), `actions.check_evidence TEXT`, `actions.check_url TEXT`, `actions.checked_at TEXT`: the agent's last check of an open action, a suggestion the user confirms or dismisses; `NULL` = never checked. Regenerating a meeting's summary recreates its actions without a check. |
 | `011_project_status.sql` | `project_status(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, markdown, updated_at, context_proposal)`: the project status written by the agent and the base context update it suggests (`NULL` = none), applied only when the user accepts it. |
 | `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. |
+| `013_request_project.sql` | `requests.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a history question about one project's meetings (`ask_history` with `projectId`); `NULL` = all meetings. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -492,7 +493,8 @@ type Request = { id: string; meeting_id: string | null; created_at: string;
   query: string; context_seconds: number | null; tier: "quick" | "search" | "summary";
   status: "queued" | "running" | "done" | "error" | "cancelled" | "refused";
   started_at: string | null; finished_at: string | null; error: string | null;
-  summary: string | null; answer_md: string | null; tools_used: string[] };
+  summary: string | null; answer_md: string | null; tools_used: string[];
+  project_id?: number | null /* history question about one project's meetings */ };
 type Report = { meeting_id: string; markdown: string; generated_at: string; provider: string | null;
   model: string | null; correlated: boolean; version: number };
 type ReportVersion = { version: number; generated_at: string; correlated: boolean };
@@ -573,7 +575,7 @@ type Settings = /* section 4 */;
 | `set_aside` | `on: boolean` | `null` |
 | `set_live_confidential` | `on: boolean` | `null` |
 | `ask` | `query: string, meetingId?: string` | `Request` |
-| `ask_history` | `query: string` | `Request` |
+| `ask_history` | `query: string, projectId?: number` | `Request`. With `projectId`: only that project's meetings are searched, its base context and status are added, its agent answers (`Request.project_id`); refused for a confidential project |
 | `cancel_request` | `id: string` | `null` |
 | `recent_requests` | `limit: number` | `Request[]` |
 | `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`noProject`: meetings without a project; ignored with `projectId`) | `MeetingSummary[]` |
