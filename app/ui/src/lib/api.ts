@@ -286,6 +286,10 @@ export const api = {
     call<ProjectDetail>('update_project', { id, name, context, template, language }),
   /** Dépôts, connecteurs, corrélation, confidentialité et conservation du projet. */
   setProjectSettings: (id: number, settings: ProjectSettings) => call<ProjectDetail>('set_project_settings', { id, settings }),
+  /** Modèle de projet en TOML (sans dépôts, connecteurs, documents ni réunions). */
+  exportProject: (id: number) => call<string>('export_project', { id }),
+  /** Crée un projet à partir d'un modèle TOML. */
+  importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

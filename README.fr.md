@@ -58,7 +58,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   aussi restreindre les réglages de Sténo pour ses réunions : dossiers lisibles et connecteurs,
   corrélation, conservation plus courte des transcriptions, ou toutes confidentielles. Il peut
   aussi utiliser un autre agent, modèle ou niveau de réflexion par usage (recherches, compte
-  rendu, notes).
+  rendu, notes). Un projet s'exporte en modèle TOML et s'importe sur un autre ordinateur ou chez
+  un collègue (sans dépôts, connecteurs ni documents).
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi

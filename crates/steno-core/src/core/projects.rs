@@ -9,6 +9,21 @@ use crate::model::{
 };
 use anyhow::{Context, Result, bail};
 
+/// Project template shared as TOML: what a project means, never what belongs to one computer
+/// or one person (repositories, connectors, documents, meetings, dates).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub(super) struct ProjectTemplate {
+    pub name: String,
+    pub context: String,
+    pub template: Option<String>,
+    pub language: Option<String>,
+    pub correlation: Option<String>,
+    pub confidential: bool,
+    pub retention_days: Option<i64>,
+    pub agent: Option<crate::settings::TierChoices>,
+}
+
 /// Longest project name kept (characters).
 const MAX_NAME_CHARS: usize = 120;
 /// Meetings with the same title from which a project is suggested.
@@ -215,6 +230,64 @@ impl Core {
         self.sync_live_project(&[meeting_id.to_string()], project_id);
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
+    }
+
+    /// Project template as TOML: name, base context text, format, language, correlation,
+    /// confidentiality, retention and agent per use. Repositories, connectors, documents,
+    /// meetings and dates stay on this computer.
+    pub fn export_project(&self, id: i64) -> Result<String> {
+        let p = self.project(id)?;
+        let t = ProjectTemplate {
+            name: p.name,
+            context: p.context,
+            template: p.template,
+            language: p.language,
+            correlation: p.correlation,
+            confidential: p.confidential,
+            retention_days: p.retention_days,
+            agent: p.agent,
+        };
+        Ok(format!(
+            "# Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)\n# Exporté le {}\n\n{}",
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
+            toml::to_string_pretty(&t)?
+        ))
+    }
+
+    /// Creates a project from a template. As for team settings, an import never widens what the
+    /// user chose: automatic correlation becomes « on demand », a retention longer than the
+    /// settings' is shortened to theirs, and unknown formats, languages and agents (or invalid
+    /// efforts) are dropped instead of failing.
+    pub fn import_project(&self, input: &str) -> Result<ProjectDetail> {
+        let t: ProjectTemplate = toml::from_str(input).context("TOML invalide")?;
+        let s = self.settings();
+        let template = t.template.filter(|id| crate::report::template(&s, id).is_some());
+        let language = t.language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str()));
+        let correlation = match t.correlation.as_deref() {
+            Some("auto") => Some("on_demand".to_string()),
+            Some(m @ ("off" | "on_demand")) => Some(m.to_string()),
+            _ => None,
+        };
+        let global = s.privacy.transcript_retention_days.filter(|d| *d > 0).map(i64::from);
+        let retention_days = t.retention_days.filter(|d| *d > 0).map(|d| global.map_or(d, |g| d.min(g)));
+        let agent = t.agent.map(|mut a| {
+            for c in [&mut a.search, &mut a.summary, &mut a.quick] {
+                if !c.agent.trim().is_empty() && crate::agents::adapter_for(c.agent.trim(), &s.agent.custom_command).is_none() {
+                    *c = crate::settings::TierChoice::default();
+                }
+                if !c.effort.is_empty() && !crate::settings::valid_effort(c.effort.trim()) {
+                    c.effort.clear();
+                }
+            }
+            a
+        });
+        let detail = self.create_project(&t.name)?;
+        let id = detail.project.id;
+        self.update_project(id, &t.name, &t.context, template.as_deref(), language.as_deref())?;
+        self.set_project_settings(
+            id,
+            &ProjectSettings { repo_ids: None, connectors: None, correlation, confidential: t.confidential, retention_days, agent },
+        )
     }
 
     /// Projects to create (or join) from the history: finished meetings without a project
@@ -817,6 +890,55 @@ mod tests {
         }
         assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["datadog"]);
         assert_eq!(core.inner.sources_for(true, Some(&m2)).unwrap().connectors, ["jira"]);
+    }
+
+    /// A template carries what a project means, never repositories, connectors or documents;
+    /// importing it never widens the user's choices.
+    #[test]
+    fn project_template_round_trip() {
+        use crate::settings::{TierChoice, TierChoices};
+        let core = core();
+        let p = core.create_project("Acme").unwrap().project.id;
+        core.update_project(p, "Acme", "Client Acme : livraison en mars.", Some("client"), Some("en")).unwrap();
+        let agent = TierChoices {
+            summary: TierChoice { agent: "codex".into(), model: "gpt-5.5".into(), effort: "high".into() },
+            ..Default::default()
+        };
+        core.set_project_settings(
+            p,
+            &ProjectSettings {
+                repo_ids: Some(vec![]),
+                connectors: Some(vec![]),
+                correlation: Some("auto".into()),
+                confidential: false,
+                retention_days: Some(90),
+                agent: Some(agent),
+            },
+        )
+        .unwrap();
+        let toml = core.export_project(p).unwrap();
+        assert!(toml.contains("Client Acme") && toml.contains("language = \"en\"") && toml.contains("codex"));
+        assert!(!toml.contains("repo_ids") && !toml.contains("connectors"), "{toml}");
+
+        // Settings with a shorter retention: the import is shortened, « auto » is not kept.
+        let mut s = core.settings();
+        s.privacy.transcript_retention_days = Some(30);
+        core.save_settings(s).unwrap();
+        let d = core.import_project(&toml).unwrap();
+        assert_ne!(d.project.id, p);
+        assert_eq!((d.project.name.as_str(), d.project.context.as_str()), ("Acme", "Client Acme : livraison en mars."));
+        assert_eq!((d.project.template.as_deref(), d.project.language.as_deref()), (Some("client"), Some("en")));
+        assert_eq!(d.project.correlation.as_deref(), Some("on_demand"), "automatic correlation is never turned on by an import");
+        assert_eq!(d.project.retention_days, Some(30));
+        assert_eq!(d.project.agent.unwrap().summary.agent, "codex");
+        assert_eq!((d.project.repo_ids, d.project.connectors), (None, None));
+
+        // Unknown values are dropped, not fatal.
+        let odd = "name = \"Bizarre\"\ntemplate = \"inconnu\"\nlanguage = \"xx\"\ncorrelation = \"souvent\"\n[agent.search]\nagent = \"inconnu\"\nmodel = \"m\"\neffort = \"x\"\n";
+        let d = core.import_project(odd).unwrap();
+        assert_eq!((d.project.template, d.project.language, d.project.correlation, d.project.agent), (None, None, None, None));
+        assert!(core.import_project("pas du toml = = =").is_err());
+        assert!(core.import_project("context = \"sans nom\"").is_err(), "a project needs a name");
     }
 
     #[test]

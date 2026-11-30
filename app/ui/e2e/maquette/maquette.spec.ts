@@ -1052,3 +1052,21 @@ test.describe('réglages d’un projet', () => {
     await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
   });
 });
+
+test.describe('modèles de projet', () => {
+  test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
+    await open(page, '/projects/2');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('button', { name: 'Actions du projet' }).click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Exporter comme modèle' }).click()]);
+    expect(download.suggestedFilename()).toBe('brindille.toml');
+    const toml = await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8'));
+    expect(toml).toContain('name = "Brindille"');
+    expect(toml).toContain('template = "client"');
+
+    await page.locator('input[type=file][accept=".toml,text/plain"]').setInputFiles({ name: 'brindille.toml', mimeType: 'application/toml', buffer: Buffer.from(toml.replace('Brindille', 'Brindille 2027')) });
+    await expect(page).toHaveURL(/#\/projects\/3\?tab=context/);
+    await expect(detail.getByRole('heading', { name: 'Brindille 2027', exact: true })).toBeVisible();
+    await expect(detail.getByText('Format : Point client')).toBeVisible();
+  });
+});

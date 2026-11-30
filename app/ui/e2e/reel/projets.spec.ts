@@ -75,6 +75,16 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect(badAgent.ok()).toBe(false);
     await invoke('set_project_settings', { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null } });
 
+    // Modèle de projet : exporté sans dépôts ni connecteurs, réimporté en un nouveau projet.
+    const toml: string = await invoke('export_project', { id: projectId });
+    expect(toml).toContain('name = "Migration Atlas"');
+    expect(toml).not.toContain('repo_ids');
+    const copy = await invoke('import_project', { toml: toml.replace('name = "Migration Atlas"', 'name = "Atlas bis"') });
+    expect([copy.name, copy.template, copy.language]).toEqual(['Atlas bis', 'client', 'en']);
+    await invoke('delete_project', { id: copy.id });
+    const badToml = await page.request.post('/api/invoke/import_project', { data: { toml: 'pas = = du toml' } });
+    expect(badToml.ok()).toBe(false);
+
     // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
     await invoke('set_project_archived', { id: projectId, on: true });
     expect((await invoke('list_projects')).some((x: { id: number }) => x.id === projectId)).toBe(false);

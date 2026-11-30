@@ -520,6 +520,17 @@ pub(crate) fn set_project_settings(
     st.core.set_project_settings(id, &settings).map_err(er)
 }
 
+#[tauri::command]
+pub(crate) fn export_project(st: State<'_, AppState>, id: i64) -> R<String> {
+    st.core.export_project(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn import_project(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<ProjectDetail> {
+    main_window_only(&window)?;
+    st.core.import_project(&toml).map_err(er)
+}
+
 /// Read-only: also called by the menu bar panel before it starts listening.
 #[tauri::command]
 pub(crate) fn suggest_project(st: State<'_, AppState>, title: Option<String>, meeting_id: Option<String>) -> R<Option<i64>> {

@@ -7,7 +7,7 @@
   import SuggestionDialog from '../lib/components/SuggestionDialog.svelte';
   import { projects, loadProjects } from '../lib/projects.svelte';
   import { relDay } from '../lib/format';
-  import { promptDialog, toastError } from '../lib/ui.svelte';
+  import { promptDialog, toast, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import ProjectDetail from './ProjectDetail.svelte';
   import { t, tn } from '../lib/i18n.svelte';
@@ -37,6 +37,22 @@
       suggestions = suggestions.filter((x) => x.key !== s.key);
     } catch (e) {
       toastError(e);
+    }
+  }
+
+  let importInput: HTMLInputElement | undefined = $state();
+  async function importTemplate(list: FileList | null) {
+    const f = list?.[0];
+    if (!f) return;
+    try {
+      const p = await api.importProject(await f.text());
+      await loadProjects();
+      toast(t('Projet « {name} » créé à partir du modèle.', { name: p.name }));
+      navigate(`/projects/${p.id}?tab=context`);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      if (importInput) importInput.value = '';
     }
   }
 
@@ -76,6 +92,8 @@
     <header class="lhead">
       <div class="row">
         <h1 class="grow">{t('Projets')}</h1>
+        <button class="btn sm ghost icon" onclick={() => importInput?.click()} title={t('Importer un modèle de projet (TOML)')} aria-label={t('Importer un modèle de projet')}><Icon name="download" size={14} /></button>
+        <input bind:this={importInput} type="file" accept=".toml,text/plain" hidden onchange={(e) => importTemplate(e.currentTarget.files)} />
         <button class="btn sm" onclick={create}><Icon name="plus" size={13} />{t('Nouveau projet')}</button>
       </div>
       {#if archivedCount}
