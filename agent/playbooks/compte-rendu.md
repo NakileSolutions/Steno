@@ -20,10 +20,15 @@ demandes fournies. Format exact :
   `## ⚠️ Changements importants` (`- **Sujet** : avant → après (source)`), sinon omets-la.
 - Si la demande indique un **format demandé**, ses consignes priment sur le format ci-dessus
   (structure, ton, longueur) ; le bloc ```json``` final reste obligatoire.
+- Si la demande liste ce que les **réunions précédentes du projet** ont laissé ouvert : ajoute
+  après « En bref » (et « Changements importants ») une section `## Depuis la dernière fois`
+  (chaque action : ✅ fait / ⏳ en cours / — pas abordé ; puis les questions répondues ou encore
+  ouvertes). Une action qui reprend une action encore ouverte porte `"continues": <numéro>`
+  dans le bloc ```json``` au lieu d'être donnée comme nouvelle.
 - Les actions s'écrivent `- **Qui** — quoi — échéance` (échéance « — » si aucune).
 - « Mes notes » : fusionne les notes de l'utilisateur avec ce qui a été dit, comme le ferait
   un bon preneur de notes ; garde leur sens.
 - Si des participants sont nommés (« merci Marie »), propose les noms des intervenants.
 - Termine par un bloc ```json``` (il sera retiré du compte rendu) :
-  `{"decisions": ["…"], "actions": [{"owner": "…", "text": "…", "due": null}],
+  `{"decisions": ["…"], "actions": [{"owner": "…", "text": "…", "due": null, "continues": null}],
     "speakers": {"Eux-1": "Marie"}, "drafts": [{"kind": "jira_comment", "target": "APP-1234", "body": "…"}]}`

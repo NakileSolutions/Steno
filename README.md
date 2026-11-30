@@ -54,7 +54,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   ⌘K too) or later, and filter meetings and actions by project.
   Recurring meetings already in your history are suggested as projects, to review before anything
   is attached. A project can set its meetings' language (an English-speaking client, for
-  example): transcription, re-transcription and summary.
+  example): transcription, re-transcription and summary. Each summary of a project starts with
+  "Since last time": what happened to the actions and questions the previous meetings left open
+  (an action restated in the meeting is not duplicated).
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.

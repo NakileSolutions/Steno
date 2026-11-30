@@ -121,6 +121,36 @@ impl Db {
         })
     }
 
+    /// Open actions of the project's meetings held before `meeting_id`, newest meeting first
+    /// (30 at most): (id, owner, text, due, meeting start).
+    pub(crate) fn open_actions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<crate::prompts::CarriedAction>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT a.id, a.owner, a.text, a.due, m.started_at FROM actions a JOIN meetings m ON m.id = a.meeting_id \
+                 WHERE m.project_id = ?1 AND a.status = 'open' AND m.id <> ?2 \
+                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
+                 ORDER BY m.started_at DESC, a.id LIMIT 30",
+            )?;
+            let rows = st.query_map(params![project_id, meeting_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+            rows.collect()
+        })
+    }
+
+    /// Report of the project's latest meeting held before `meeting_id`, if any.
+    pub(crate) fn previous_project_report(&self, project_id: i64, meeting_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT r.markdown FROM reports r JOIN meetings m ON m.id = r.meeting_id \
+                 WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 \
+                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
+                 ORDER BY m.started_at DESC LIMIT 1",
+                params![project_id, meeting_id],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
     /// Current report of each of a project's meetings, newest meeting first.
     pub fn project_reports(&self, id: i64) -> Result<Vec<ProjectReport>> {
         self.with(|c| {

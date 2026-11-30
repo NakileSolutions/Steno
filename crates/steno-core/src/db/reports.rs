@@ -216,6 +216,13 @@ impl Db {
         })
     }
 
+    /// An action restated in a later meeting keeps its row; a due date given again replaces
+    /// the old one.
+    pub(crate) fn refresh_action_due(&self, id: i64, due: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE actions SET due=?2 WHERE id=?1 AND status='open'", params![id, due]))?;
+        Ok(())
+    }
+
     pub fn set_action_status(&self, id: i64, status: &str) -> Result<()> {
         self.with(|c| c.execute("UPDATE actions SET status=?2 WHERE id=?1", params![id, status]))?;
         Ok(())

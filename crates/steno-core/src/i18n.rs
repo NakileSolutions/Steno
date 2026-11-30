@@ -38,7 +38,7 @@ pub(crate) fn report_language(lang: &str) -> std::borrow::Cow<'static, str> {
     }
     if lang == "en" {
         "\n\n**Langue** : rédige tout le compte rendu en anglais, avec ces titres à la place des titres \
-         français de la procédure : `## Summary`, `## ⚠️ Important changes` (si besoin), `## Decisions`, \
+         français de la procédure : `## Summary`, `## ⚠️ Important changes` (si besoin), `## Since last time` (si besoin), `## Decisions`, \
          `## Actions — who / what / due` (puces `- **Who** — what — due`), `## Open questions`, \
          `## Technical points`, `## Searches during the meeting`, `## My notes`. Le bloc ```json``` final ne change pas."
             .into()
@@ -53,6 +53,7 @@ pub(crate) fn heading_aliases(fr: &str) -> &'static [&'static str] {
     match crate::text::normalize(fr).as_str() {
         n if n.starts_with("en bref") => &["Summary", "TL;DR"],
         n if n.starts_with("changements importants") => &["Important changes"],
+        n if n.starts_with("depuis la derniere fois") => &["Since last time"],
         n if n.starts_with("decisions") => &["Decisions"],
         n if n.starts_with("actions") => &["Actions"],
         n if n.starts_with("questions ouvertes") => &["Open questions"],

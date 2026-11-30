@@ -1,5 +1,6 @@
 <script lang="ts">
   // Apps de visio surveillées (audio.call_apps) et proposition de démarrage (audio.auto_detect_calls).
+  import { tick } from 'svelte';
   import type { Settings } from '../../lib/types';
   import { callAppId, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
   import Icon from '../../lib/components/Icon.svelte';
@@ -16,10 +17,13 @@
 
   const newId = $derived(callAppId(name, settings.audio.call_apps.map((a) => a.id)));
 
-  function open() {
+  async function open() {
     adding = true;
     error = '';
-    setTimeout(() => nameInput?.focus(), 0);
+    // Focus once the form is rendered, never later: a delayed focus could land after the user
+    // (or a test) moved to the next field and steal what they type.
+    await tick();
+    nameInput?.focus();
   }
   function cancel() {
     adding = false;
