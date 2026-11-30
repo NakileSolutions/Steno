@@ -219,6 +219,15 @@ final class MicCapture {
         // others (fallback to the direct HAL capture) instead of aborting the sidecar.
         let engine = AVAudioEngine()
         let input = try ObjCException.catching { engine.inputNode }
+        // Voice processing drives input AND output, so the graph needs its output. Build it
+        // (main mixer → output node) BEFORE enabling voice processing: built afterwards, the
+        // output node is configured from the voice processing unit's output format and its
+        // initialization fails with -10875 (kAudioUnitErr_FailedInitialization), seen on macOS 26
+        // during a Teams call on the built-in speakers. That failure left the microphone
+        // without echo cancellation, so the call played on the speakers was transcribed as "me".
+        if voiceProcessing {
+            try ObjCException.catching { _ = engine.mainMixerNode }
+        }
 
         // Ordre retenu : périphérique réglé AVANT le voice processing, puis relu après son
         // activation (qui remplace l'unité d'E/S par VoiceProcessingIO) et réglé de nouveau s'il
