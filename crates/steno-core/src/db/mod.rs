@@ -90,7 +90,7 @@ impl Db {
             let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
             if current > MIGRATIONS.len() as i64 {
                 anyhow::bail!(
-                    "the database {} was written by a newer version of Sténo (schema version {current}, this version knows up to {}): install the latest version",
+                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
                     path.display(),
                     MIGRATIONS.len()
                 );

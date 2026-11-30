@@ -252,7 +252,9 @@ fn startup_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
     tracing::error!("startup failed: {error:#}");
     eprintln!("Sténo: startup failed: {error:#}");
     app.manage(StartupFailed);
-    let text = startup_error_message(startup_lang(), &format!("{error:#}"), &steno_core::paths::logs_dir());
+    let lang = startup_lang();
+    let cause = steno_core::i18n_messages::localize(lang, &format!("{error:#}"));
+    let text = startup_error_message(lang, &cause, &steno_core::paths::logs_dir());
     // An accessory app has no Dock icon and its dialog may stay behind other windows.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -270,23 +272,23 @@ fn startup_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
 fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-    steno_core::paths::ensure_dirs().context("creating the data folders")?;
+    steno_core::paths::ensure_dirs().context("création des dossiers de données")?;
     // Asks the login shell for its PATH now, off the main thread, rather than at the first
     // program lookup (see `steno_core::paths::effective_path`).
     std::thread::spawn(|| tracing::info!("PATH: {} directories", std::env::split_paths(&steno_core::paths::effective_path()).count()));
-    let db = Db::open_default().context("opening the database")?;
+    let db = Db::open_default().context("ouverture de la base de données")?;
     let core = Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()) })
-        .context("loading the settings")?;
+        .context("chargement des réglages")?;
     // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
     // même si l'app a été relancée entre-temps.
-    let first_run = !core.onboarded().context("reading the onboarding state")?;
+    let first_run = !core.onboarded().context("lecture de l'état de l'assistant de démarrage")?;
     commands::init(&core);
     app.manage(AppState { core: core.clone() });
     let c = core.clone();
     tauri::async_runtime::spawn(async move { c.start_background() });
     notify::init(app.handle());
     forward_events(app.handle().clone(), core.clone());
-    tray::setup(app.handle()).context("creating the menu bar icon")?;
+    tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
     shortcuts::register(app.handle(), &core);
     apply_theme(app.handle(), &core.settings().profile.theme);
     if first_run {
