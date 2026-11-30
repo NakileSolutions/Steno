@@ -129,6 +129,38 @@ pub(crate) fn similarity(a: &str, b: &str) -> f64 {
     2.0 * inter as f64 / total as f64
 }
 
+/// Character bigrams of the normalized text, spaces removed (same basis as `similarity`).
+pub(crate) fn bigrams(s: &str) -> Vec<(char, char)> {
+    let c: Vec<char> = normalize(s).replace(' ', "").chars().collect();
+    c.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
+/// Share (0..1) of `needle`'s character bigrams found in `haystack`, each haystack bigram used
+/// once. Unlike `similarity`, it does not penalize a haystack longer than the needle: a
+/// sentence cut at other points (the call's channel and the microphone do not split speech at
+/// the same moments) is still found whole in the concatenation of the overlapping sentences.
+pub(crate) fn containment(needle: &str, haystack: &str) -> f64 {
+    let x = bigrams(needle);
+    if x.is_empty() {
+        return 0.0;
+    }
+    let mut available: std::collections::HashMap<(char, char), usize> = std::collections::HashMap::new();
+    for p in bigrams(haystack) {
+        *available.entry(p).or_default() += 1;
+    }
+    let found = x
+        .iter()
+        .filter(|p| match available.get_mut(p) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                true
+            }
+            _ => false,
+        })
+        .count();
+    found as f64 / x.len() as f64
+}
+
 /// Estimation du nombre de syllabes d'un mot français (groupes de voyelles, e muet final).
 pub(crate) fn syllables_fr(word: &str) -> usize {
     let w = normalize(word);
@@ -204,6 +236,19 @@ pub(crate) fn human_delay(secs: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn containment_finds_a_sentence_split_across_others() {
+        let whole = "on livre jeudi si les tests passent, sinon lundi";
+        let split = "bon, on livre jeudi. Si les tests passent. Sinon lundi, on verra";
+        assert_eq!(containment(whole, whole), 1.0);
+        assert!(containment(whole, split) > 0.95);
+        // Pairwise similarity is penalized by the extra words around the sentence.
+        assert!(similarity(whole, split) < 0.9);
+        assert!(containment("je pense qu'il faut décaler la démo", split) < 0.5);
+        assert_eq!(containment("", split), 0.0);
+        assert_eq!(containment(whole, ""), 0.0);
+    }
 
     #[test]
     fn series_name_leaves_out_dates_and_the_call_app() {
