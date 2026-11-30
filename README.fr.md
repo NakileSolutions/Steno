@@ -61,7 +61,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   rendu, notes). Un projet s'exporte en modèle TOML et s'importe sur un autre ordinateur ou chez
   un collègue (sans dépôts, connecteurs ni documents), et tout un projet s'exporte en un seul
   document Markdown (contexte, état, actions, décisions et tous les comptes rendus). Deux projets
-  peuvent être fusionnés en un seul.
+  peuvent être fusionnés en un seul, et la Recherche peut se limiter à un projet (la question à
+  l'IA aussi).
   L'agent peut vérifier les actions en attente d'un projet, en lecture seule, dans ses dépôts
   et connecteurs : pour chacune, il propose un état avec sa preuve (changement fusionné, ticket
   fermé…), que vous confirmez ou écartez. Sténo ne ferme jamais une action tout seul.

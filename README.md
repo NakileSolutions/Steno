@@ -62,7 +62,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   level per use (searches, summary, notes). A project can be exported as a TOML template and
   imported on another computer or by a teammate (no repositories, connectors or documents), and
   a whole project can be exported as one Markdown document (context, status, actions,
-  decisions and every summary). Two projects can be merged into one.
+  decisions and every summary). Two projects can be merged into one, and Search can be limited to
+  one project (the question to the AI too).
   The agent can check a project's pending actions, read-only, in its repositories and
   connectors: for each one it suggests a status with its evidence (a merged change, a closed
   ticket…), and you confirm or dismiss it. Sténo never closes an action by itself.

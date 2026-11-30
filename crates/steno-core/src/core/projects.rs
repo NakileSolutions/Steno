@@ -1491,6 +1491,9 @@ mod tests {
         all.sort();
         assert_eq!(all, ["a1", "o1"]);
         assert_eq!(ids(db.search_relevant_in("Qu'a-t-on décidé pour l'export ?", 20, Some(p)).unwrap()), ["o1"]);
+        // The Search page's project filter.
+        assert_eq!(ids(db.search_in("export", 100, Some(other)).unwrap()), ["a1"]);
+        assert_eq!(db.search_in("export", 100, None).unwrap().len(), 2);
 
         // The request keeps its project; a confidential project is refused.
         let r = core.ask_history_in("Qu'a-t-on décidé pour l'export ?", "text", Some(p)).unwrap();

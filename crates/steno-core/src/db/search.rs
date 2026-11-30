@@ -38,8 +38,13 @@ impl Db {
     /// Full-text search in transcripts (asides excluded) and summaries, for the user
     /// themselves (confidential meetings included).
     pub fn search(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
+        self.search_in(query, limit, None)
+    }
+
+    /// [`Db::search`] limited to one project's meetings (`None`: all of them).
+    pub fn search_in(&self, query: &str, limit: i64, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, true, None)
+        self.search_fts(&q, limit, true, project_id)
     }
 
     /// Full-text search without confidential meetings (MCP server, third-party tools).

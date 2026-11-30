@@ -8,9 +8,13 @@
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { groupHits } from '../lib/group';
+  import { projects, loadProjects } from '../lib/projects.svelte';
   import { t, tn } from '../lib/i18n.svelte';
 
   let query = $state(router.route.query.q ?? '');
+  // Project filter (`?project=<id>`): the search, and a question to the AI, stay in its meetings.
+  let projectId = $state(router.route.query.project ?? '');
+  const scope = $derived(projectId ? Number(projectId) : undefined);
   let hits = $state<SearchHit[]>([]);
   let searched = $state('');
   let aiReq = $state<Request | null>(null);
@@ -20,14 +24,14 @@
     // Recherche différée arrivée après avoir quitté la page : ne pas toucher à l'URL.
     if (router.route.path !== '/search') return;
     const q = query.trim();
-    setQuery({ q: q || null });
+    setQuery({ q: q || null, project: projectId || null });
     if (!q) {
       hits = [];
       searched = '';
       return;
     }
     try {
-      hits = await api.search(q);
+      hits = await api.search(q, scope);
       searched = q;
     } catch (e) {
       toastError(e);
@@ -51,6 +55,7 @@
   });
 
   onMount(() => {
+    if (!projects.loaded) loadProjects();
     if (query) run();
     input?.focus();
     return onEvent('steno://request', (r) => {
@@ -67,7 +72,7 @@
     const q = query.trim();
     if (!q) return;
     try {
-      aiReq = await api.askHistory(q);
+      aiReq = await api.askHistory(q, scope);
     } catch (e) {
       toastError(e);
     }
@@ -96,6 +101,12 @@
         />
         <kbd>/</kbd>
       </label>
+      {#if projects.list.length}
+        <select class="input projsel" bind:value={projectId} onchange={run} aria-label={t('Projet')}>
+          <option value="">{t('Tous les projets')}</option>
+          {#each projects.list as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+        </select>
+      {/if}
       <button type="button" class="btn aibtn" onclick={askAi} disabled={!query.trim()} title={t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
         <Icon name="ask" size={15} />{t('Demander à l’IA')}
       </button>
@@ -151,6 +162,7 @@
 </div>
 
 <style>
+  .projsel { width: auto; max-width: 200px; }
   .page { height: 100%; }
   .inner { max-width: 860px; padding: 32px 40px 56px; }
   .head { display: flex; flex-direction: column; gap: 4px; }

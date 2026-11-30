@@ -615,7 +615,7 @@ type Settings = /* section 4 */;
 | `save_export` | `id, format` | `string \| null` (app : fenêtre « Enregistrer sous… » puis écriture ; null si annulé ou hors app) |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
-| `search` | `query` | `SearchHit[]` |
+| `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
 | `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
 | `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |

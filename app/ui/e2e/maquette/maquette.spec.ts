@@ -1154,6 +1154,19 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByLabel('Fait : Vérifier le quota de l\'API des stations avec l\'équipe plateforme')).toBeVisible();
   });
 
+  test('recherche limitée à un projet', async ({ page }) => {
+    await open(page, '/search');
+    // « reprise » : dans la daily ORION et dans la revue Brindille.
+    await page.getByLabel('Rechercher dans toutes les réunions').fill('reprise');
+    const results = main(page);
+    await expect(results.getByRole('link', { name: /Daily ORION/ }).first()).toBeVisible();
+    await expect(results.getByRole('link', { name: /Revue d'architecture — export Brindille/ }).first()).toBeVisible();
+    await page.getByLabel('Projet', { exact: true }).selectOption({ label: 'Brindille' });
+    await expect(results.getByRole('link', { name: /Revue d'architecture — export Brindille/ }).first()).toBeVisible();
+    await expect(results.getByRole('link', { name: /Daily ORION/ })).toHaveCount(0);
+    await expect(page).toHaveURL(/project=2/);
+  });
+
   test('fusionner un projet dans un autre', async ({ page }) => {
     await open(page, '/projects/2');
     const detail = page.getByRole('region', { name: 'Détail du projet' });
