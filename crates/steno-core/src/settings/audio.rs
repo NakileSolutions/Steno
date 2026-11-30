@@ -99,6 +99,56 @@ const LINUX_BUNDLES: [(&str, &[&str]); 6] = [
     ),
 ];
 
+/// Identifiers of the browsers Sténo knows, macOS bundles and Linux executables or app ids:
+/// every browser of the default catalogs, and other common ones.
+const BROWSER_BUNDLES: &[&str] = &[
+    "com.google.Chrome",
+    "com.apple.Safari",
+    "company.thebrowser.Browser",
+    "company.thebrowser.dia",
+    "com.microsoft.edgemac",
+    "org.mozilla.firefox",
+    "org.mozilla.nightly",
+    "com.brave.Browser",
+    "com.vivaldi.Vivaldi",
+    "com.operasoftware.Opera",
+    "org.chromium.Chromium",
+    "com.duckduckgo.macos.browser",
+    "app.zen-browser.zen",
+    "chrome",
+    "google-chrome",
+    "chromium",
+    "firefox",
+    "msedge",
+    "microsoft-edge",
+    "com.microsoft.Edge",
+    "brave",
+    "vivaldi",
+    "opera",
+];
+
+/// Does this bundle prefix capture a browser? Either it names one (or one of its helpers), or
+/// it is short enough to match one (`com.google`). Case is ignored, as when apps are matched.
+pub(crate) fn is_browser_bundle(bundle: &str) -> bool {
+    let b = bundle.trim().to_lowercase();
+    !b.is_empty()
+        && BROWSER_BUNDLES.iter().any(|k| {
+            let k = k.to_lowercase();
+            b.starts_with(&k) || k.starts_with(&b)
+        })
+}
+
+/// First labels of reverse-DNS identifiers: alone, one matches the apps of every vendor.
+const BUNDLE_ROOTS: &[&str] = &["com", "org", "net", "io", "us", "co", "app", "dev", "company", "me", "ai"];
+
+/// Bundle prefix that matches far more than one app: fewer than three characters, or a single
+/// reverse-DNS label (`com.`, `org`).
+pub(crate) fn too_broad_bundle(bundle: &str) -> bool {
+    let b = bundle.trim();
+    let label = b.trim_end_matches('.');
+    label.chars().count() < 3 || (!label.contains('.') && (b.ends_with('.') || BUNDLE_ROOTS.iter().any(|r| r.eq_ignore_ascii_case(label))))
+}
+
 /// Identifiant de bundle macOS (`com.…`, `us.zoom.…`, `Cisco-Systems.…`…), sans valeur sous Linux.
 fn is_macos_bundle(b: &str) -> bool {
     b.contains('.') && ["com.", "us.", "org.", "Cisco-", "company."].iter().any(|p| b.starts_with(p))

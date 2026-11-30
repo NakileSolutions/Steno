@@ -43,18 +43,14 @@ pub(crate) fn build_args(req: &RunRequest, last_message: &Path) -> Vec<String> {
     a.push(req.run_dir.display().to_string());
     a.push("--output-last-message".into());
     a.push(last_message.display().to_string());
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("-m".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
     // The value is inserted into TOML (`-c key=value`): strict allowlist.
-    match &req.effort {
-        Some(e) if crate::settings::valid_effort(e) => {
-            a.push("-c".into());
-            a.push(format!("model_reasoning_effort=\"{e}\""));
-        }
-        Some(e) => tracing::warn!("reasoning level ignored (characters not allowed): {e:?}"),
-        None => {}
+    if let Some(e) = req.effort_arg() {
+        a.push("-c".into());
+        a.push(format!("model_reasoning_effort=\"{e}\""));
     }
     // L'invite est lue sur l'entrée standard.
     a.push("-".into());
@@ -236,7 +232,7 @@ impl AgentAdapter for Codex {
             SessionMode::Resume(id) => Some(id.clone()),
             _ => None,
         });
-        Ok(RunResult { answer, session_id, tools_used: parser.tools.clone(), model: req.model.clone() })
+        Ok(RunResult { answer, session_id, tools_used: parser.tools.clone(), model: req.model_arg().map(String::from) })
     }
 }
 

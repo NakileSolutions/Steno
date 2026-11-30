@@ -134,6 +134,30 @@ pub(crate) struct RunRequest {
     pub skills: bool,
 }
 
+impl RunRequest {
+    /// Model to put on the agent's command line. A value that is not a valid identifier
+    /// (`valid_model_id`) is left out, whatever let it through: starting with `-`, a CLI would
+    /// read it as an option.
+    pub(crate) fn model_arg(&self) -> Option<&str> {
+        let m = self.model.as_deref()?;
+        if crate::settings::valid_model_id(m) {
+            return Some(m);
+        }
+        tracing::warn!("model ignored (not a valid identifier): {m:?}");
+        None
+    }
+
+    /// Reasoning level to put on the agent's command line, under the same rule (`valid_effort`).
+    pub(crate) fn effort_arg(&self) -> Option<&str> {
+        let e = self.effort.as_deref()?;
+        if crate::settings::valid_effort(e) {
+            return Some(e);
+        }
+        tracing::warn!("reasoning level ignored (characters not allowed): {e:?}");
+        None
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum AgentEvent {
     Started,
@@ -250,6 +274,7 @@ pub(crate) fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
         max_tool_calls: req.max_tool_calls,
         counter_file: Some(counter),
         allow_skills: req.skills && tools_enabled,
+        skill_roots: if req.skills && tools_enabled { crate::policy::user_skill_roots() } else { vec![] },
         exclude_globs: req.exclude_globs.clone(),
     };
     p.write_to(&policy_file(&req.run_dir, &req.run_id))?;
@@ -439,6 +464,98 @@ mod tests {
         let v = parse_model_list("MODEL       CONTEXT\ngrok-4.7    2M\ngrok-4.5    256k\n");
         assert_eq!(v.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["grok-4.7", "grok-4.5"]);
         assert_eq!(v[0].name, "grok-4.7", "la taille de contexte n'est pas un nom");
+    }
+
+    fn request(model: &str, effort: &str) -> RunRequest {
+        RunRequest {
+            run_dir: PathBuf::from("/tmp/run"),
+            prompt: "x".into(),
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+            session: SessionMode::None,
+            repos: vec![],
+            exclude_globs: vec![],
+            tools: ToolAccess::None,
+            max_tool_calls: 0,
+            timeout: Duration::from_secs(5),
+            allow_api_key: false,
+            run_id: "r1".into(),
+            hook_exe: None,
+            skills: false,
+        }
+    }
+
+    /// Command line of every adapter for a request, with the flag each one uses for the model.
+    fn command_lines(req: &RunRequest) -> Vec<(&'static str, &'static str, Vec<String>)> {
+        let policy = ReadOnlyPolicy::no_tools();
+        vec![
+            ("claude-code", "--model", claude_code::build_args(req, Path::new("/tmp/s.json"), &policy)),
+            ("codex", "-m", codex::build_args(req, Path::new("/tmp/last"))),
+            ("gemini", "-m", gemini::build_args(req)),
+            ("grok", "-m", grok::build_args(req, "prompt", "")),
+            ("opencode", "-m", opencode::build_args(req)),
+            ("antigravity", "--model", antigravity::build_args(req, "prompt")),
+        ]
+    }
+
+    #[test]
+    fn model_reaches_the_command_line_only_as_a_valid_identifier() {
+        let long = "m".repeat(129);
+        for bad in [
+            "--include-directories=/etc",
+            "-m",
+            "--attach=http://example.test",
+            "--allowed-mcp-server-names=jira",
+            "gpt 5",
+            "gpt-5\n--yolo",
+            " gpt-5",
+            "gpt-5\t",
+            "modèle",
+            "",
+            long.as_str(),
+        ] {
+            let req = request(bad, "high");
+            assert_eq!(req.model_arg(), None, "{bad:?}");
+            for (agent, flag, args) in command_lines(&req) {
+                assert!(!args.iter().any(|a| a == flag), "{agent}: no model flag for {bad:?}");
+                assert!(bad.is_empty() || !args.iter().any(|a| a == bad), "{agent}: {bad:?} left out");
+            }
+            let line =
+                custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
+            assert_eq!(line, "ia --model '' '/tmp/p.md'", "custom command: {bad:?} left out");
+        }
+        for good in [
+            "claude-opus-4-6",
+            "gpt-5.4",
+            "gemini-2.5-pro",
+            "provider/model:latest",
+            "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-v2:1",
+            "claude-opus-4-6[1m]",
+            "user@deployment_1+beta",
+        ] {
+            let req = request(good, "high");
+            for (agent, flag, args) in command_lines(&req) {
+                assert!(args.windows(2).any(|w| w[0] == flag && w[1] == good), "{agent}: {good} passed after {flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn reasoning_level_reaches_the_command_line_only_from_the_allowlist() {
+        for bad in ["--dangerously-skip-permissions", "--yolo", "-e", "high low", "HIGH", ""] {
+            let req = request("gpt-5", bad);
+            assert_eq!(req.effort_arg(), None, "{bad:?}");
+            for (agent, _, args) in command_lines(&req) {
+                assert!(!args.iter().any(|a| a == "--effort" || a.starts_with("model_reasoning_effort")), "{agent}: {bad:?} left out");
+                assert!(bad.is_empty() || !args.iter().any(|a| a == bad), "{agent}: {bad:?} left out");
+            }
+        }
+        let req = request("gpt-5", "high");
+        let lines = command_lines(&req);
+        for agent in ["claude-code", "grok", "antigravity"] {
+            let args = &lines.iter().find(|(a, _, _)| *a == agent).unwrap().2;
+            assert!(args.windows(2).any(|w| w[0] == "--effort" && w[1] == "high"), "{agent}");
+        }
     }
 
     #[test]

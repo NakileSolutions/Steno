@@ -1,0 +1,5 @@
+# Dependency cooldown for `cargo add` and `cargo update`: a version published less than a week
+# ago is not picked up, unless Cargo.lock already holds it. Needs Cargo 1.100; older Cargo
+# ignores the key. CI builds with `--locked` and is not affected.
+[registry]
+global-min-publish-age = "7 days"

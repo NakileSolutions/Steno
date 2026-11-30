@@ -32,6 +32,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
+          # keeps that folder without its files, and Cargo's record that the build script ran:
+          # from a restored cache the crate cannot be compiled again ("could not find native
+          # static library"), it only links because its compiled form is cached too. A profile
+          # change forces that compilation, so a cache made under another workspace manifest
+          # or Cargo configuration is never restored.
+          key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -53,9 +61,9 @@ jobs:
         working-directory: app/ui
         run: npm ci && npm run check && npm run test:unit && npm run build
       - name: Rust tests (unit, CLI functional, acceptance with the fake agent, command conformance)
-        run: make sidecar-placeholder && cargo test --workspace
+        run: make sidecar-placeholder && cargo test --workspace --locked
       - name: Search performance (500 meetings)
-        run: cargo test -p steno-core --release --test perf -- --ignored
+        run: cargo test -p steno-core --release --locked --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)
         working-directory: app/ui
         # The UI (npm run build) and target/debug/steno (cargo test) are already built above:
@@ -96,9 +104,12 @@ jobs:
         working-directory: app/ui
         run: npm ci && npm run build
       - name: clippy
-        run: make sidecar-placeholder && cargo clippy --workspace --all-targets -- -D warnings
+        run: make sidecar-placeholder && cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The sidecar also builds without echo cancellation (`aec`, on by default).
+      - name: clippy (Linux sidecar without its default features)
+        run: cargo clippy -p steno-audio-linux --no-default-features --all-targets --locked -- -D warnings
       - name: rustdoc
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
       # Advisories, licenses, bans and sources, configured in deny.toml.
@@ -143,6 +154,14 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
+          # keeps that folder without its files, and Cargo's record that the build script ran:
+          # from a restored cache the crate cannot be compiled again ("could not find native
+          # static library"), it only links because its compiled form is cached too. A profile
+          # change forces that compilation, so a cache made under another workspace manifest
+          # or Cargo configuration is never restored.
+          key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -162,7 +181,8 @@ jobs:
           path: target/release/bundle/deb/*.deb
 
   # macOS runs only when it matters: on demand, or when a pull request or a push to main
-  # touches macOS code (Swift sidecar, Tauri app, or the core and CLI that it bundles).
+  # touches macOS code (Swift sidecar, Tauri app, or the core and CLI that it bundles), the
+  # workspace manifest (lints, profiles) or this workflow.
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
@@ -180,7 +200,7 @@ jobs:
             echo "macos=${{ inputs.macos }}" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if git diff --name-only "$BASE" HEAD 2>/dev/null \
-            | grep -qE '^(audio/StenoAudio/|app/src-tauri/|crates/steno-core/|crates/steno-protocol/|Makefile$)'; then
+            | grep -qE '^(audio/StenoAudio/|app/src-tauri/|crates/steno-core/|crates/steno-protocol/|Makefile$|Cargo\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
@@ -196,6 +216,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+          components: clippy
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -204,3 +225,7 @@ jobs:
         run: swift build -c release && swift test
       - name: App
         run: make app
+      # The Linux lint job never compiles the `cfg(target_os = "macos")` code. `make app` has
+      # just built what the workspace embeds (app/ui/dist and the sidecar binary).
+      - name: clippy (macOS-only code)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings

@@ -71,6 +71,38 @@ resolved; and excluded repository files read directly. Exit code 0 means allowed
 error of the hook, panic included, exits with 2. Without a hook executable, Claude Code is not
 started.
 
+A word the shell would expand (`*`, `?` or `[` outside quotes) is expanded by the hook first,
+as widely as any shell would (hidden names, any case, `**` both through every folder and as a
+single name, link to a folder included): each name found on disk is checked like a path
+written in full, so `cat ke?.pem` cannot name an excluded `key.pem` and `cat dir/*` cannot
+reach a symbolic link that leaves the repository. A matched name that starts with `-` (the
+command would read it as an option) is refused, and so is `***` (zsh follows symbolic links
+through it). Quoted patterns (`rg -g '*.rs'`, `find -name '*.rs'`) are left to the command.
+The file name pattern of a built-in tool (`pattern` of Glob, `glob` of Grep) is checked the
+same way, at any depth of the folder searched since these tools match below it (`*.pem` finds
+`certs/key.pem`); `{a,b}` groups are alternatives there (16 combinations at most, no group
+inside another).
+The hook must answer before the agent stops waiting for it (30 s), so this work is bounded for
+the whole command and anything beyond is refused: a command of 32 KB at most, 32 wildcard
+words, each of 4,096 bytes and 128 path components at most, 20,000 steps (entries read, names
+checked; 200,000 for the pattern of a built-in tool, which reads the whole folder searched)
+and 5 seconds in all, and 64 folders deep for `**`. Everything that is cheap to refuse
+(options, paths written in full) is checked before any word is looked up on disk.
+
+With `agent.use_skills`, the files of a skill or plugin are readable only where agents install
+them: under `~/.claude/skills`, `~/.claude/plugins`, `~/.agents/skills`, `~/.codex/skills` or
+`~/.gemini` (and `skills` or `plugins` under `CLAUDE_CONFIG_DIR`, `skills` under `CODEX_HOME`,
+when set), in the nearest folder holding a `SKILL.md` or a `.claude-plugin/plugin.json`
+(strictly inside the root, or linked from it). A `SKILL.md` anywhere else opens nothing; a
+skill inside a ticked repository is read as part of that repository. The repository
+exclusions apply to a skill's files as well.
+
+A `policy.toml` in the data folder adjusts `agent/policy.toml`: a key it leaves out keeps the
+built-in value, and an unknown key refuses the file (the built-in policy then applies). It
+chooses the allowed commands, but it can only add to `denied_tool_patterns` and
+`denied_tool_words` (the built-in MCP write denials always apply) and only narrow
+`builtin_read_tools` and `allowed_tool_exceptions` (entries that are not built-in are left out).
+
 Sortie : `system/init` (session, modèle), `assistant` (`tool_use` → outils utilisés), `user`
 (`tool_result` en erreur → outil refusé, retiré de `tools_used`), `result` (réponse finale).
 

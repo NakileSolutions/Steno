@@ -23,9 +23,9 @@ pub(crate) fn build_args(req: &RunRequest) -> Vec<String> {
         "--allowed-mcp-server-names".into(),
         "steno-aucun-serveur".into(),
     ];
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("-m".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
     if req.tools != ToolAccess::None {
         for r in &req.repos {
@@ -91,7 +91,7 @@ impl AgentAdapter for Gemini {
             return Err(out.failure("Gemini CLI").into());
         }
         let (answer, model) = parse_output(out.complete_stdout("Gemini CLI")?);
-        Ok(RunResult { answer, session_id: None, tools_used: vec![], model: model.or(req.model.clone()) })
+        Ok(RunResult { answer, session_id: None, tools_used: vec![], model: model.or_else(|| req.model_arg().map(String::from)) })
     }
 }
 

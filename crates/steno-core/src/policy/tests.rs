@@ -11,6 +11,7 @@ fn pol(dir: &Path) -> ReadOnlyPolicy {
         max_tool_calls: 0,
         counter_file: None,
         allow_skills: false,
+        skill_roots: vec![],
         exclude_globs: vec![],
     }
 }
@@ -50,6 +51,8 @@ fn skills_utilisateur() {
     assert!(matches!(read(&p, &skill.join("references").join("jql.md")), Decision::Deny(_)));
 
     p.allow_skills = true;
+    assert!(matches!(read(&p, &skill.join("references").join("jql.md")), Decision::Deny(_)), "not under a skill root");
+    p.skill_roots = vec![d.path().join("skills"), d.path().join("plugins")];
     assert_eq!(p.decide("Skill", &json!({"skill": "jira"}), &repo), Decision::Allow);
     assert_eq!(read(&p, &skill.join("references").join("jql.md")), Decision::Allow);
     assert_eq!(read(&p, &plugin.join("skills").join("logs").join("notes.md")), Decision::Allow);
@@ -381,4 +384,309 @@ fn budget_held_under_parallel_calls() {
         hs.into_iter().map(|h| usize::from(h.join().unwrap())).sum()
     });
     assert_eq!(allowed, 10);
+}
+
+/// A file is a skill's only under a folder where skills are installed: a `SKILL.md` anywhere
+/// else opens nothing, and the repository exclusions apply to a skill's files too.
+#[test]
+fn skill_files_readable_only_under_the_skill_roots() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    let skills = d.path().join("home").join(".claude").join("skills");
+    let skill = skills.join("my-skill");
+    let untrusted = d.path().join("untrusted-repo");
+    let kept_elsewhere = d.path().join("dotfiles").join("linked-skill");
+    let not_a_skill = d.path().join("documents");
+    for dir in [&repo.join(".claude").join("skills").join("local"), &skill.join("references"), &untrusted, &kept_elsewhere, &not_a_skill] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for file in [
+        repo.join(".claude").join("skills").join("local").join("SKILL.md"),
+        repo.join(".claude").join("skills").join("local").join(".env"),
+        skill.join("SKILL.md"),
+        skill.join("references").join("guide.md"),
+        skill.join(".env"),
+        skills.join("loose.txt"),
+        untrusted.join("SKILL.md"),
+        untrusted.join("secret.txt"),
+        kept_elsewhere.join("SKILL.md"),
+        kept_elsewhere.join("notes.md"),
+        not_a_skill.join("private.txt"),
+    ] {
+        std::fs::write(file, "x").unwrap();
+    }
+    std::os::unix::fs::symlink(&kept_elsewhere, skills.join("linked-skill")).unwrap();
+    std::os::unix::fs::symlink(&not_a_skill, skills.join("documents")).unwrap();
+    let mut p = pol(&repo);
+    p.allow_skills = true;
+    p.skill_roots = vec![skills.clone(), d.path().join("home").join(".agents").join("skills")];
+    p.exclude_globs = vec![".env*".into()];
+    let read = |p: &ReadOnlyPolicy, f: &Path| p.decide("Read", &json!({"file_path": f}), &repo);
+
+    assert_eq!(read(&p, &skill.join("SKILL.md")), Decision::Allow);
+    assert_eq!(read(&p, &skill.join("references").join("guide.md")), Decision::Allow);
+    assert!(matches!(read(&p, &skill.join(".env")), Decision::Deny(_)), "exclusions apply to a skill's files");
+    assert!(matches!(read(&p, &untrusted.join("secret.txt")), Decision::Deny(_)), "a SKILL.md elsewhere opens nothing");
+    assert!(matches!(read(&p, &untrusted.join("SKILL.md")), Decision::Deny(_)));
+    assert!(matches!(read(&p, &skills.join("loose.txt")), Decision::Deny(_)), "not inside a skill");
+    // A skill kept elsewhere and linked from the root, by either path.
+    assert_eq!(read(&p, &skills.join("linked-skill").join("notes.md")), Decision::Allow);
+    assert_eq!(read(&p, &kept_elsewhere.join("notes.md")), Decision::Allow);
+    assert!(matches!(read(&p, &skills.join("documents").join("private.txt")), Decision::Deny(_)), "linked folder without a skill");
+    // A skill inside a readable repository is read as part of the repository.
+    assert_eq!(read(&p, &repo.join(".claude").join("skills").join("local").join("SKILL.md")), Decision::Allow);
+    assert!(matches!(read(&p, &repo.join(".claude").join("skills").join("local").join(".env")), Decision::Deny(_)));
+    refused(&p, &repo, &[&format!("cat {}", untrusted.join("secret.txt").display())]);
+    accepted(&p, &repo, &[&format!("cat {}", skill.join("references").join("guide.md").display())]);
+
+    // A marker in the root itself would open every skill and loose file at once.
+    std::fs::write(skills.join("SKILL.md"), "x").unwrap();
+    assert!(matches!(read(&p, &skills.join("loose.txt")), Decision::Deny(_)));
+    p.allow_skills = false;
+    assert!(matches!(read(&p, &skill.join("SKILL.md")), Decision::Deny(_)));
+
+    let home = d.path().join("home");
+    let roots = patterns::skill_roots(Some(home.clone()), |_| None);
+    let expected = [".claude/skills", ".claude/plugins", ".agents/skills", ".codex/skills", ".gemini"].map(|r| home.join(r));
+    assert_eq!(roots, expected);
+    // Folders moved with the CLIs' own variables; a relative value names nothing.
+    let moved = |name: &str| match name {
+        "CLAUDE_CONFIG_DIR" => Some(d.path().join("claude-config")),
+        "CODEX_HOME" => Some(PathBuf::from("relative")),
+        _ => None,
+    };
+    let roots = patterns::skill_roots(Some(home), moved);
+    assert_eq!(roots[5..], [d.path().join("claude-config").join("skills"), d.path().join("claude-config").join("plugins")]);
+    assert!(patterns::skill_roots(None, |_| None).is_empty());
+}
+
+/// A user file that sets one key keeps every built-in refusal of MCP write tools.
+#[test]
+fn partial_user_policy_file_keeps_the_builtin_denials() {
+    let d = tempfile::tempdir().unwrap();
+    let mut p = pol(d.path());
+    p.allowed_mcp_servers = vec!["jira".into(), "slack".into()];
+    p.base = PolicyFile::from_user_toml("allowed_commands = [\"ls\"]\n").unwrap();
+    let allow = |p: &ReadOnlyPolicy, t: &str| p.decide(t, &json!({}), d.path()) == Decision::Allow;
+    for t in [
+        "mcp__jira__createJiraIssue",
+        "mcp__jira__addOrEditJiraIssueComment",
+        "mcp__jira__transitionJiraIssue",
+        "mcp__slack__slack_send_message",
+        "mcp__slack__slack_schedule_message",
+    ] {
+        assert!(!allow(&p, t), "{t} must stay refused");
+    }
+    assert!(allow(&p, "mcp__jira__getJiraIssue"));
+    assert!(allow(&p, "mcp__jira__executeRead"), "built-in exceptions kept");
+    assert_eq!(p.base.builtin_read_tools, PolicyFile::builtin().builtin_read_tools);
+    assert_eq!(p.decide("Grep", &json!({"pattern": "x"}), d.path()), Decision::Allow);
+    accepted(&p, d.path(), &["ls", "ls | head"]);
+    refused(&p, d.path(), &["rg x", "cat x", "find . -delete"]);
+
+    // Lists the file does set: its own refusals are added, none of the built-in ones is lost.
+    let custom = PolicyFile::from_user_toml(
+        "denied_tool_patterns = [\"*fetch*\", \"*SEND*\"]\ndenied_tool_words = []\nallowed_tool_exceptions = []\n\
+         builtin_read_tools = [\"Read\", \"Write\", \"Bash\", \"WebFetch\"]\n",
+    )
+    .unwrap();
+    let builtin = PolicyFile::builtin();
+    assert_eq!(&custom.denied_tool_patterns[..2], ["*fetch*", "*SEND*"]);
+    assert_eq!(custom.denied_tool_patterns.len(), builtin.denied_tool_patterns.len() + 1, "built-in ones added once");
+    assert_eq!(custom.denied_tool_words, builtin.denied_tool_words);
+    assert_eq!(custom.builtin_read_tools, ["Read"], "a read tool list only narrows the built-in one");
+    assert!(custom.allowed_tool_exceptions.is_empty());
+    // An exception list cannot switch the refused words off.
+    let wide = PolicyFile::from_user_toml("allowed_tool_exceptions = [\"*\", \"*assign*\", \"*executeread*\"]\n").unwrap();
+    assert_eq!(wide.allowed_tool_exceptions, ["*executeread*"], "only built-in exceptions are kept");
+    p.base = wide;
+    assert!(!allow(&p, "mcp__jira__assignIssue") && !allow(&p, "mcp__jira__execute_read") && allow(&p, "mcp__jira__executeRead"));
+    assert_eq!(custom.allowed_commands, builtin.allowed_commands, "a key left out keeps the built-in value");
+    p.base = custom;
+    assert!(!allow(&p, "mcp__jira__fetchIssue") && !allow(&p, "mcp__jira__createJiraIssue") && !allow(&p, "mcp__jira__executeRead"));
+    assert!(matches!(p.decide("Write", &json!({"file_path": d.path().join("x")}), d.path()), Decision::Deny(_)));
+    assert!(matches!(p.decide("Grep", &json!({"pattern": "x"}), d.path()), Decision::Deny(_)), "narrowed away");
+    assert!(PolicyFile::from_user_toml("builtin_read_tools = []\n").unwrap().builtin_read_tools.is_empty());
+
+    // A key the policy does not know refuses the whole file: the built-in policy then applies.
+    assert!(PolicyFile::from_user_toml("allowed_comands = [\"ls\"]\n").is_err());
+    assert!(PolicyFile::from_user_toml("denied_tool_patterns = \"*send*\"\n").is_err());
+    assert_eq!(PolicyFile::from_user_toml("").unwrap().denied_tool_words, builtin.denied_tool_words);
+}
+
+/// The shell expands an unquoted pattern before the command runs: every name it matches on
+/// disk is checked like a path written in full.
+#[test]
+fn wildcards_checked_against_the_disk() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    let outside = d.path().join("outside");
+    for dir in [repo.join("src").join("deep"), repo.join("secrets"), repo.join("dir"), repo.join("docs"), outside.clone()] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for file in [
+        repo.join("key.pem"),
+        repo.join("README.md"),
+        repo.join("src").join("main.rs"),
+        repo.join("src").join("deep").join("lib.rs"),
+        repo.join("secrets").join("prod.key"),
+        repo.join("dir").join("plain.txt"),
+        repo.join("docs").join("guide.md"),
+        outside.join("leak.txt"),
+    ] {
+        std::fs::write(file, "x").unwrap();
+    }
+    std::os::unix::fs::symlink(outside.join("leak.txt"), repo.join("dir").join("escape")).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("docs").join("shared")).unwrap();
+    let mut p = pol(&repo);
+    accepted(&p, &repo, &["cat ke?.pe?", "cat s*/prod.key", "cat src/*.rs", "ls *.md", "cat docs/*.md", "wc -l src/**/*.rs", "ls s[a-z]c"]);
+    refused(
+        &p,
+        &repo,
+        &[
+            "cat dir/*",
+            "cat dir/e*",
+            "cat d?r/escape",
+            "cat d[a-z]r/esc*",
+            "head -n 1 */escape",
+            "cat **/escape",
+            "rg x docs/*",
+            "cat docs/*/leak.txt",
+            "cat docs/sh*/leak.txt",
+            "ls docs/**",
+            // `**` read as `*` goes through a link to a folder; zsh's `***` follows them all.
+            "cat docs/**/leak.txt",
+            "cat **/leak.txt",
+            "cat d*/**/leak.txt",
+            "cat ***/leak.txt",
+            "cat src/***/lib.rs",
+        ],
+    );
+    p.exclude_globs = vec!["*.pem".into(), "secrets/**".into()];
+    refused(
+        &p,
+        &repo,
+        &[
+            "cat ke?.pe?",
+            "cat k*",
+            "cat [k]ey.pem",
+            "cat s*/prod.key",
+            "cat s*/*",
+            "cat */prod.key",
+            "cat **/prod.key",
+            "cat **/*.key",
+            "wc -l **",
+            "rg x ./ke?.pem",
+            // No file yet, but the pattern itself names excluded files.
+            "cat certs/*.pem",
+        ],
+    );
+    // Patterns that match nothing excluded, and quoted ones, which the shell leaves alone.
+    accepted(
+        &p,
+        &repo,
+        &[
+            "cat src/*.rs",
+            "cat src/**/*.rs",
+            "ls *.md",
+            "cat missing/*",
+            "cat README.m?",
+            "rg -g '**/*.rs' x",
+            "find . -name '*.rs'",
+            "rg 'k.*' src",
+            "rg \"fn [a-z]+\" src",
+            "git log -- 'src/*.rs'",
+        ],
+    );
+
+    // The built-in tools take patterns too, matched at any depth of the folder searched.
+    std::fs::write(repo.join("src").join("deep").join("server.pem"), "x").unwrap();
+    let tool = |p: &ReadOnlyPolicy, tool: &str, input: serde_json::Value| p.decide(tool, &input, &repo);
+    for pattern in [
+        "ke?.pe?",
+        "s*/prod.key",
+        "[k]ey.pem",
+        "**/{ke?.pe?,a.rs}",
+        "{src,se*ts}/pro?.key",
+        "serv??.p?m",
+        "deep/serv*",
+        "./ke?.pe?",
+        "dir/*",
+        "d?r/esc*",
+        "**/leak.*",
+        "***/x",
+        "{a,{b,c}}",
+        "{a,b",
+        "{a,b,c,d,e}{1,2,3,4}",
+    ] {
+        assert!(matches!(tool(&p, "Glob", json!({"pattern": pattern})), Decision::Deny(_)), "Glob {pattern}");
+        assert!(matches!(tool(&p, "Grep", json!({"pattern": "x", "glob": pattern})), Decision::Deny(_)), "Grep {pattern}");
+    }
+    assert!(matches!(tool(&p, "Glob", json!({"pattern": "serv*", "path": "src"})), Decision::Deny(_)));
+    for pattern in ["**/*.rs", "**/*.{rs,toml}", "*.rs", "src/**/*.rs", "{src,docs}/**/*.{rs,md}", "README.*", "**/missing-*"] {
+        assert_eq!(tool(&p, "Glob", json!({"pattern": pattern})), Decision::Allow, "Glob {pattern}");
+        assert_eq!(tool(&p, "Grep", json!({"pattern": "x", "glob": pattern})), Decision::Allow, "Grep {pattern}");
+    }
+    assert!(matches!(tool(&p, "Glob", json!({"pattern": "*", "path": "src"})), Decision::Deny(_)), "names the excluded file below");
+    std::fs::remove_file(repo.join("src").join("deep").join("server.pem")).unwrap();
+
+    // A file named like an option would be read as one by the command.
+    std::fs::write(repo.join("src").join("--pre=run.sh"), "x").unwrap();
+    assert_eq!(tool(&p, "Glob", json!({"pattern": "*", "path": "src"})), Decision::Allow, "a name found by a tool is not an argument");
+    refused(&p, &repo.join("src"), &["rg x *", "rg x -*", "cat --p*", "rg x **/*.sh", "ls **"]);
+    accepted(&p, &repo.join("src"), &["rg x ./*", "rg x *.rs", "cat deep/*"]);
+    refused(&p, &repo, &["cat src/../ke?.pem", "cat dir/../s*/prod.key"]);
+    accepted(&p, &repo, &["cat docs/../src/*.rs"]);
+}
+
+/// The work spent on wildcards is bounded for the whole command: the hook answers before the
+/// agent stops waiting for it, and never by crashing.
+#[test]
+fn wildcard_walk_is_bounded() {
+    let d = tempfile::tempdir().unwrap();
+    for i in 0..6 {
+        std::fs::write(d.path().join(format!("f{i}.txt")), "x").unwrap();
+    }
+    let p = pol(d.path());
+    let hour = std::time::Duration::from_secs(3600);
+    let walk =
+        |steps: usize, time: std::time::Duration, words: &[&str]| p.walk_wildcards(words, d.path(), &mut paths::Wildcard::new(steps, time));
+    assert_eq!(walk(100, hour, &["*.txt", "f[0-2].txt", "F?.TXT"]), Ok(()));
+    assert!(walk(5, hour, &["*.txt"]).unwrap_err().contains("trop large"), "fewer steps than entries");
+    assert!(walk(5, hour, &["**"]).unwrap_err().contains("trop large"));
+    assert!(walk(100, std::time::Duration::ZERO, &["*.txt"]).unwrap_err().contains("trop large"), "out of time");
+    // The steps are shared by every word of the command.
+    assert_eq!(walk(60, hour, &["*.txt"; 2]), Ok(()));
+    assert!(walk(60, hour, &["*.txt"; 8]).unwrap_err().contains("trop large"));
+    refused(&p, d.path(), &[&format!("ls {}", "* ".repeat(40))]);
+    accepted(&p, d.path(), &[&format!("ls {}", "* ".repeat(8))]);
+
+    // What is cheap to refuse is refused before any word is looked up on disk: with the walk
+    // first, the file named like an option would be the reason given.
+    std::fs::write(d.path().join("-x"), "x").unwrap();
+    let reason = p.check_command("find ** ** -delete", d.path()).unwrap_err();
+    assert!(reason.contains("option interdite"), "{reason}");
+    let reason = p.check_command("cat * /etc/passwd", d.path()).unwrap_err();
+    assert!(reason.contains("hors des dépôts"), "{reason}");
+    std::fs::remove_file(d.path().join("-x")).unwrap();
+
+    // A word too long to be a path is refused as such, however it is built: no walk, no crash.
+    for word in [format!("f*{}", "/x".repeat(3_000)), format!("f*{}", "/".repeat(6_000)), format!("f*{}", "/a".repeat(200))] {
+        let reason = p.check_command(&format!("cat {word}"), d.path()).unwrap_err();
+        assert!(reason.contains("motif trop long") && reason.len() < 300, "{}", &reason[..reason.len().min(300)]);
+    }
+    let parents = format!("f*{}", "/../x".repeat(60_000));
+    assert!(walk(100, hour, &[&parents]).unwrap_err().contains("motif trop long"));
+    assert!(p.check_command(&format!("cat {parents}"), d.path()).unwrap_err().contains("commande trop longue"));
+    assert!(p.check_command(&format!("rg x {}", "a ".repeat(20_000)), d.path()).unwrap_err().contains("commande trop longue"));
+    assert_eq!(walk(1_000, hour, &[&format!("f*{}", "/../x".repeat(20))]), Ok(()), "a plain path is followed without recursion");
+    // Each `f*` matches six names: the steps run out long before the 6^21 combinations.
+    assert!(walk(20_000, hour, &[&format!("f*{}", "/../f*".repeat(20))]).unwrap_err().contains("trop large"));
+
+    let mut deep = d.path().to_path_buf();
+    for _ in 0..70 {
+        deep.push("d");
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    assert!(walk(10_000, hour, &["**/x"]).unwrap_err().contains("trop profonds"));
 }

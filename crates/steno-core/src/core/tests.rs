@@ -221,3 +221,26 @@ async fn sidecar_exit_fails_pending_requests() {
     assert_eq!(core.live_state().sidecar, "error");
     core.shutdown();
 }
+
+/// The model and the reasoning level of an agent test go to a command line: an invalid one is
+/// refused before any agent is looked up or started.
+#[tokio::test]
+async fn agent_test_refuses_invalid_model_and_reasoning_level() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    for model in ["--include-directories=/etc", "-m", "--attach=http://example.test", "gpt 5", "gpt-5\n--yolo"] {
+        let err = core.test_agent_with("no-such-agent", Some(model.into()), None).await.unwrap_err().to_string();
+        assert!(err.starts_with("modèle invalide"), "{model:?}: {err}");
+        assert!(!err.contains('\n'), "{err:?}");
+    }
+    let too_long = "m".repeat(129);
+    assert!(core.test_agent_with("no-such-agent", Some(too_long), None).await.unwrap_err().to_string().starts_with("modèle invalide"));
+    for effort in ["--yolo", "high low", "x\"y"] {
+        let err = core.test_agent_with("no-such-agent", Some("gpt-5.4".into()), Some(effort.into())).await.unwrap_err().to_string();
+        assert!(err.starts_with("niveau de réflexion invalide"), "{effort:?}: {err}");
+    }
+    // Valid or blank values go on to the agent lookup.
+    for (model, effort) in [(Some("claude-opus-4-6"), Some(" HIGH ")), (Some("  "), None), (None, Some(""))] {
+        let err = core.test_agent_with("no-such-agent", model.map(String::from), effort.map(String::from)).await.unwrap_err();
+        assert_eq!(err.to_string(), "agent inconnu");
+    }
+}

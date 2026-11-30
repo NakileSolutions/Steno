@@ -240,6 +240,8 @@ static TABLE: &[(&str, &str)] = &[
     ("TOML invalide", "invalid TOML"),
     ("réglages importés invalides", "invalid imported settings"),
     ("niveau de réflexion invalide : {}", "invalid reasoning level: {}"),
+    ("modèle invalide : {}", "invalid model: {}"),
+    ("motif des clés Jira trop long ({} caractères au plus)", "Jira key pattern too long ({} characters at most)"),
     // ------------------------------------------------------------ jobs.rs
     ("type de tâche inconnu : {}", "unknown job type: {}"),
     ("request_id manquant", "missing request_id"),

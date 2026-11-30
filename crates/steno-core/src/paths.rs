@@ -112,7 +112,7 @@ fn migrate_db_file(dir: &Path) -> std::io::Result<()> {
 
 pub fn ensure_dirs() -> std::io::Result<()> {
     if let Err(e) = migrate_legacy() {
-        eprintln!("reprise des données de l'ancien nom impossible : {e}");
+        tracing::warn!("data kept under the former name could not be taken over: {e}");
     }
     for d in [home(), cache_dir(), runs_dir(), backups_dir(), logs_dir()] {
         create_private_dir(&d)?;

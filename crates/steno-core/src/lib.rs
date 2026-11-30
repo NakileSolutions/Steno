@@ -2,6 +2,9 @@
 //! détection du mot d'appel, compte rendu et corrélation.
 //!
 //! Aucun nom de fournisseur d'IA ne doit apparaître hors de `agents/`.
+// The core is a library: it reports through `tracing` or its return values, and leaves the
+// standard error stream to the program that embeds it.
+#![deny(clippy::print_stderr)]
 
 pub(crate) mod action_check;
 pub mod agents;
