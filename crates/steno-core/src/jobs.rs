@@ -206,6 +206,26 @@ fn failed_status(err: &anyhow::Error) -> &'static str {
     if AgentError::is_cancelled(err) { "cancelled" } else { "error" }
 }
 
+/// The project of the meeting, for a request made while listening: its open actions (with the
+/// agent's checks), standing decisions and status. Nothing for a meeting without a project, a
+/// confidential project, or a project with nothing to say yet.
+pub(crate) fn live_project_block(inner: &Inner, meeting: &crate::model::Meeting) -> Result<Option<String>> {
+    let Some(p) = meeting.project_id.map(|pid| inner.db.get_project(pid)).transpose()?.flatten() else { return Ok(None) };
+    if p.confidential {
+        return Ok(None);
+    }
+    let actions = crate::action_check::open_actions(inner, p.id)?;
+    let mut decisions = vec![];
+    for d in inner.db.list_decisions(None, Some(p.id))? {
+        if d.replaced_in.is_none() && !inner.db.get_meeting(&d.meeting_id)?.map(|m| m.confidential).unwrap_or(true) {
+            decisions.push((d.text, d.created_at));
+        }
+    }
+    let status = inner.db.project_status(p.id)?.map(|s| s.markdown);
+    let block = crate::prompts::live_project(&p.name, &actions, &decisions, status.as_deref());
+    Ok((!block.is_empty()).then_some(block))
+}
+
 pub(crate) async fn execute(inner: &Inner, job: Job) {
     let id = job.id;
     #[cfg(test)]
@@ -355,6 +375,9 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
                 None => vec![],
             };
             let mut prompt = crate::prompts::live_request(meeting.as_ref(), intent, &req.query, &context, &notes, &sources, &now);
+            if let Some(block) = meeting.as_ref().map(|m| live_project_block(inner, m)).transpose()?.flatten() {
+                prompt.push_str(&block);
+            }
             prompt.push_str(crate::i18n::answer_language(inner.lang()));
             // L'agent ne sait pas reprendre une session : on rejoue les échanges précédents.
             if !adapter_caps.resume_session

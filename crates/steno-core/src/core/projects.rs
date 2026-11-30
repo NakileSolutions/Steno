@@ -1590,4 +1590,34 @@ mod tests {
         core.set_project_archived(old, true).unwrap();
         assert_eq!(core.merge_projects(secret, old).unwrap_err().to_string(), "ce projet est archivé");
     }
+
+    #[test]
+    fn live_request_knows_the_project() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        meeting(&core, "w1", "Comité Orion", "done");
+        meeting(&core, "now", "Comité Orion", "live");
+        meeting(&core, "free", "Point libre", "live");
+        core.set_meeting_project("w1", Some(p)).unwrap();
+        core.set_meeting_project("now", Some(p)).unwrap();
+        let live = |id: &str| crate::jobs::live_project_block(&core.inner, &db.get_meeting(id).unwrap().unwrap()).unwrap();
+        assert_eq!(live("now"), None, "nothing to say yet");
+
+        db.replace_decisions_actions(
+            "w1",
+            &["Garder le verrou de créneau".into()],
+            &[(Some("Marie".into()), "Corriger le verrou de créneau".into(), Some("vendredi".into()))],
+        )
+        .unwrap();
+        let a = db.actions("w1").unwrap()[0].id;
+        db.set_action_check(a, Some(("in_progress", "Branche fix-verrou ouverte", None))).unwrap();
+        let block = live("now").unwrap();
+        assert!(block.contains("## Projet « Orion » de la réunion"), "{block}");
+        assert!(block.contains("- action : Marie — Corriger le verrou de créneau (échéance vendredi) [vérifiée par l'agent : in_progress — Branche fix-verrou ouverte]"), "{block}");
+        assert!(block.contains("décision du 2026-11-24 : Garder le verrou de créneau"), "{block}");
+        assert_eq!(live("free"), None, "a meeting without a project");
+        core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert_eq!(live("now"), None, "a confidential project");
+    }
 }
