@@ -90,6 +90,11 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect(badAgent.ok()).toBe(false);
     await invoke('set_project_settings', { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null } });
 
+    // Export de tout le projet en Markdown.
+    const md: string = await invoke('export_project_markdown', { id: projectId });
+    expect(md).toMatch(/^# Migration Atlas\n/);
+    expect(md).toContain('## Contexte de base\n\nBascule prévue le 12 mars.');
+
     // Modèle de projet : exporté sans dépôts ni connecteurs, réimporté en un nouveau projet.
     const toml: string = await invoke('export_project', { id: projectId });
     expect(toml).toContain('name = "Migration Atlas"');

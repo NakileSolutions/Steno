@@ -924,6 +924,20 @@ export function createMockBackend(): Backend {
         ...(p.correlation ? [`correlation = ${q(p.correlation)}`] : []), `confidential = ${!!p.confidential}`,
       ].join('\n') + '\n';
     },
+    export_project_markdown: (a) => {
+      const p = findProject(a.id);
+      const ms = meetings.filter((m) => m.meeting.project_id === p.id).sort((x, y) => x.meeting.started_at.localeCompare(y.meeting.started_at));
+      const acts = ms.flatMap((m) => m.actions);
+      const line = (x: Action) => `- ${x.owner ? `**${x.owner}** — ` : ''}${x.text}`;
+      return [
+        `# ${p.name}`, '', '_Exporté de Sténo_',
+        ...(p.context ? ['', '## Contexte de base', '', p.context] : []),
+        '', '## Actions en attente', '', ...acts.filter((x) => x.status === 'open').map(line),
+        '', '## Décisions', '', ...ms.flatMap((m) => m.decisions).filter((d) => !d.replaced_in).map((d) => `- ${d.text}`),
+        '', '## Comptes rendus',
+        ...ms.filter((m) => m.reports.length).flatMap((m) => ['', `### ${m.meeting.title ?? 'Réunion sans titre'} — ${m.meeting.started_at.slice(0, 10)}`, '', m.reports.at(-1)!.markdown.replace(/^# .*\n/, '').replace(/^(#+) /gm, '##$1 ')]),
+      ].join('\n') + '\n';
+    },
     import_project: (a) => {
       const toml = String(a.toml ?? '');
       const get = (k: string) => toml.match(new RegExp(`^${k}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'm'))?.[1];

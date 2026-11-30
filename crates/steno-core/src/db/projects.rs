@@ -230,6 +230,19 @@ impl Db {
         })
     }
 
+    /// Every report of the project's meetings, confidential ones included (a local export for
+    /// the user, never sent anywhere), oldest first: (title, start, markdown).
+    pub(crate) fn project_reports_for_export(&self, id: i64) -> Result<Vec<(Option<String>, String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.title, m.started_at, COALESCE(r.markdown, '') FROM reports r JOIN meetings m ON m.id = r.meeting_id \
+                 WHERE m.project_id = ?1 ORDER BY m.started_at",
+            )?;
+            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect()
+        })
+    }
+
     // ---------- Status ----------
 
     /// The project's status, `stale` when a summary of one of its non-confidential meetings was

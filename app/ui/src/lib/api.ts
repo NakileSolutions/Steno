@@ -289,6 +289,8 @@ export const api = {
   setProjectSettings: (id: number, settings: ProjectSettings) => call<ProjectDetail>('set_project_settings', { id, settings }),
   /** Modèle de projet en TOML (sans dépôts, connecteurs, documents ni réunions). */
   exportProject: (id: number) => call<string>('export_project', { id }),
+  /** Tout le projet en un document Markdown : contexte, état, actions, décisions, comptes rendus. */
+  exportProjectMarkdown: (id: number) => call<string>('export_project_markdown', { id }),
   /** Crée un projet à partir d'un modèle TOML. */
   importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
   /** Fait vérifier les actions en attente du projet par l'agent (lecture seule, en tâche de fond). */

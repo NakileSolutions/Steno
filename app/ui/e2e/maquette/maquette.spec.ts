@@ -1146,6 +1146,20 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByLabel('Fait : Vérifier le quota de l\'API des stations avec l\'équipe plateforme')).toBeVisible();
   });
 
+  test('exporter tout un projet en Markdown', async ({ page }) => {
+    await open(page, '/projects/1');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('button', { name: 'Actions du projet' }).click();
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: 'Exporter en Markdown' }).click()]);
+    expect(download.suggestedFilename()).toBe('orion.md');
+    const md = await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8'));
+    expect(md).toMatch(/^# ORION\n/);
+    expect(md).toContain('## Actions en attente');
+    expect(md).toContain('- **Moi** — Ajouter la reprise sur erreur dans ms-booking');
+    expect(md).toMatch(/### Daily ORION — \d{4}-\d{2}-\d{2}/);
+    expect(md).not.toContain('pagination par 1 000');
+  });
+
   test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
     await open(page, '/projects/2');
     const detail = page.getByRole('region', { name: 'Détail du projet' });

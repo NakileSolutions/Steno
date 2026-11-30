@@ -337,9 +337,21 @@
     }
   }
 
+  async function exportMarkdown() {
+    if (!project) return;
+    try {
+      const md = await api.exportProjectMarkdown(id);
+      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.md`;
+      downloadText(file, md, 'text/markdown');
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   const menuItems: MenuItem[] = $derived([
     { label: t('Renommer'), icon: 'pencil', action: rename },
     { label: project?.archived ? t('Désarchiver') : t('Archiver'), icon: 'download', action: toggleArchived },
+    { label: t('Exporter en Markdown'), icon: 'download', action: exportMarkdown },
     { label: t('Exporter comme modèle'), icon: 'share', action: exportTemplate },
     { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
     { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
