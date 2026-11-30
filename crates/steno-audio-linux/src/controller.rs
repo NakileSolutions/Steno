@@ -381,6 +381,8 @@ impl Controller {
             input_device: self.input_selection.clone(),
             room: o.room,
         };
+        // Acknowledge the new session before its audio callbacks can emit segments.
+        log::send(&Outgoing::State(CaptureState::Listening));
         let session = Session::start(cfg, self.pulse.clone(), self.models.clone(), self.mic_muted, &self.devices, targets);
         self.session = Some(Arc::new(session));
         self.session_active.store(true, Ordering::SeqCst);
@@ -396,7 +398,6 @@ impl Controller {
             o.vocabulary.len(),
             if o.keep_audio { "conservé" } else { "non conservé" }
         ));
-        log::send(&Outgoing::State(CaptureState::Listening));
     }
 
     fn stop_session(&mut self) -> Option<Arc<StopSignal>> {
@@ -428,13 +429,10 @@ impl Controller {
             log::send(&Outgoing::State(CaptureState::Stopped));
             return;
         };
-        // Vide les énoncés en cours ; au-delà de 15 s, l'arrêt est annoncé quand même et les
-        // derniers segments arriveront ensuite.
-        if done.wait(Some(Duration::from_secs(15))) {
-            log::info("capture arrêtée");
-        } else {
-            log::warn("vidage des segments plus long que prévu : arrêt annoncé avant la fin");
-        }
+        // Stopped is a drain boundary: no segment from this session may follow it.
+        // The core owns the bounded timeout and replaces an unresponsive process.
+        done.wait(None);
+        log::info("capture stopped");
         log::send(&Outgoing::State(CaptureState::Stopped));
         // Retour au niveau de repos, jamais pendant que les derniers énoncés sont transcrits.
         let (models, active) = (self.models.clone(), self.session_active.clone());

@@ -26,15 +26,36 @@ impl WavWriter {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .with_context(|| format!("création de {}", path.display()))?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).mode(0o600);
+        match options.open(path) {
+            Ok(mut file) => {
+                if let Some(data_bytes) = resume_bytes(&mut file, sample_rate)? {
+                    file.seek(SeekFrom::End(0))?;
+                    let mut writer = WavWriter { path: path.to_path_buf(), sample_rate, file, data_bytes, header_bytes: 0, closed: false };
+                    writer.refresh_header()?;
+                    return Ok(writer);
+                }
+                drop(file);
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+                std::fs::rename(path, path.with_extension(format!("corrupt-{stamp}.wav"))).context("preserve invalid recording")?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("open recording for resume"),
+        }
+        let mut file = options.create_new(true).open(path).with_context(|| format!("create {}", path.display()))?;
         file.write_all(&header(sample_rate, 0))?;
         Ok(WavWriter { path: path.to_path_buf(), sample_rate, file, data_bytes: 0, header_bytes: 0, closed: false })
+    }
+
+    /// Both pipelines start a new clock at zero, at the same existing file offset.
+    pub(crate) fn align_pair(a: &mut Self, b: &mut Self) -> Result<()> {
+        let end = a.data_bytes.max(b.data_bytes);
+        for writer in [a, b] {
+            writer.append_silence(((end - writer.data_bytes) / 2) as usize)?;
+            writer.refresh_header()?;
+        }
+        Ok(())
     }
 
     /// Ajoute des échantillons Float32 dans [-1, 1].
@@ -106,6 +127,28 @@ impl WavWriter {
         self.header_bytes = self.data_bytes;
         Ok(())
     }
+}
+
+/// Validate the fixed PCM layout produced by our writer, including stale crash headers.
+/// Never append to a partial sample or reinterpret a different audio format.
+fn resume_bytes(file: &mut File, sample_rate: u32) -> Result<Option<u32>> {
+    let len = file.metadata()?.len();
+    let Some(bytes) = len.checked_sub(44).and_then(|n| u32::try_from(n).ok()) else { return Ok(None) };
+    if bytes % 2 != 0 || bytes >= u32::MAX - 64 {
+        return Ok(None);
+    }
+    let mut h = [0; 44];
+    file.read_exact(&mut h)?;
+    let expected = header(sample_rate, bytes);
+    let declared = u32::from_le_bytes([h[40], h[41], h[42], h[43]]);
+    let riff = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+    Ok((h[..4] == expected[..4]
+        && h[8..40] == expected[8..40]
+        && declared % 2 == 0
+        && declared <= bytes
+        && riff >= 36
+        && u64::from(riff) + 8 <= len)
+        .then_some(bytes))
 }
 
 impl Drop for WavWriter {
@@ -415,6 +458,45 @@ pub(crate) fn load_mono_16k(path: &Path) -> Result<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_preserves_samples_and_aligns_both_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let me = dir.path().join("me.wav");
+        let them = dir.path().join("them.wav");
+        // Stale headers simulate SIGKILL before the next periodic header update.
+        std::fs::write(&me, [header(16_000, 0), vec![1, 0, 2, 0, 3, 0]].concat()).unwrap();
+        std::fs::write(&them, [header(16_000, 2), vec![4, 0]].concat()).unwrap();
+        let mut a = WavWriter::create(&me, 16_000).unwrap();
+        let mut b = WavWriter::create(&them, 16_000).unwrap();
+        WavWriter::align_pair(&mut a, &mut b).unwrap();
+        assert_eq!(a.duration_seconds(), 3.0 / 16_000.0);
+        assert_eq!(a.duration_seconds(), b.duration_seconds());
+        a.append(&[0.5]).unwrap();
+        b.append(&[-0.5]).unwrap();
+        a.close().unwrap();
+        b.close().unwrap();
+        assert_eq!(&std::fs::read(me).unwrap()[44..], &[1, 0, 2, 0, 3, 0, 255, 63]);
+        assert_eq!(&std::fs::read(them).unwrap()[44..], &[4, 0, 0, 0, 0, 0, 1, 192]);
+    }
+
+    #[test]
+    fn invalid_recording_is_backed_up_before_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        for bytes in [b"broken".to_vec(), [header(16_000, 0), vec![1]].concat(), header(48_000, 0)] {
+            let path = dir.path().join("me.wav");
+            std::fs::write(&path, &bytes).unwrap();
+            let mut writer = WavWriter::create(&path, 16_000).unwrap();
+            writer.close().unwrap();
+            assert!(
+                std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .map(|p| p.unwrap().path())
+                    .any(|p| p.to_string_lossy().contains(".corrupt-") && std::fs::read(p).unwrap() == bytes)
+            );
+            assert_eq!(std::fs::metadata(path).unwrap().len(), 44);
+        }
+    }
 
     #[test]
     fn ecriture_puis_lecture() {

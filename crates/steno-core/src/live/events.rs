@@ -42,6 +42,9 @@ impl Session {
                 }
             }
             SidecarEvent::State { state } => {
+                if self.capturing && matches!(state.as_str(), "listening" | "recording") {
+                    self.accepting_segments = true;
+                }
                 if self.meeting.is_some() {
                     let st = if self.paused {
                         "paused".to_string()
@@ -132,6 +135,7 @@ impl Session {
     /// The sidecar process ended (its event stream closed): pending requests fail and a
     /// restart is scheduled with a growing backoff.
     pub(super) fn on_sidecar_exit(&mut self) {
+        self.accepting_segments = false;
         self.sidecar = None;
         self.events = None;
         for w in self.wake_waiters.drain(..) {
@@ -205,6 +209,9 @@ impl Session {
     }
 
     fn on_segment(&mut self, segment: IncomingSegment<'_>) -> Result<()> {
+        if !self.accepting_segments {
+            return Ok(());
+        }
         let IncomingSegment { ts, t0, t1, channel, text, private, live_speaker } = segment;
         let Some(m) = self.meeting.clone() else { return Ok(()) };
         let text = text.trim();
@@ -255,6 +262,9 @@ impl Session {
             for id in self.echo.add_them(a, b, text) {
                 self.inner.db.mark_echo(id)?;
                 self.echo_ids.insert(id);
+                if let Some(updated) = self.inner.db.get_segment(id)? {
+                    self.inner.emit(CoreEvent::Segment(updated));
+                }
             }
             if let Some(cmd) = self.assembler.observe_them(&self.detector, a) {
                 self.handle_assembled(cmd);
@@ -321,7 +331,7 @@ impl Session {
         }
         if self.restart_at.map(|t| now >= t).unwrap_or(false) && self.sidecar.is_none() {
             self.restart_at = None;
-            self.start_sidecar();
+            self.start_sidecar().await;
         }
     }
 }

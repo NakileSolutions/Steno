@@ -1,6 +1,277 @@
 use super::post_meeting::{assign_speakers_on, reconcile_with_live, retranscribe_items};
 use super::*;
 
+fn test_meeting(id: &str) -> Meeting {
+    Meeting {
+        id: id.into(),
+        title: Some("Synthetic meeting".into()),
+        title_source: Some("user".into()),
+        started_at: now_iso(),
+        ended_at: None,
+        status: "live".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    }
+}
+
+#[tokio::test]
+async fn late_remote_speech_emits_updated_persisted_echo() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let m = test_meeting("echo-test");
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.meeting = Some(m);
+    session.accepting_segments = true;
+    let mut events = core.subscribe();
+    for channel in ["me", "them"] {
+        session
+            .on_event(SidecarEvent::Segment {
+                ts: now_iso(),
+                t0: Some(20.0),
+                t1: Some(22.0),
+                channel: channel.into(),
+                text: "We should review the synthetic ticket".into(),
+                private: false,
+                speaker: None,
+            })
+            .await;
+    }
+    let updates: Vec<_> =
+        std::iter::from_fn(|| events.try_recv().ok()).filter_map(|e| if let CoreEvent::Segment(s) = e { Some(s) } else { None }).collect();
+    assert_eq!(updates.len(), 3);
+    assert!(!updates[0].is_echo);
+    assert_eq!(updates[1].id, updates[0].id);
+    assert!(updates[1].is_echo);
+    assert_eq!(core.db().get_segment(updates[0].id).unwrap().unwrap(), updates[1]);
+    assert_eq!(updates[2].channel, "them");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_drains_into_a_before_finalization_and_queued_start_b() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("drain-gate");
+    assert!(crate::paths::command("mkfifo").arg(&gate).status().unwrap().success());
+    let script = r#"
+n=0
+while IFS= read -r line; do
+    case "$line" in
+        *'"cmd":"start"'*)
+            n=$((n + 1))
+            if [ "$n" -gt 1 ]; then
+                printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":1,"t1":2,"channel":"me","text":"stale A before B acknowledgement","private":false}'
+            fi
+            printf '%s\n' '{"type":"state","state":"listening"}'
+            if [ "$n" -gt 1 ]; then
+                printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"them","text":"B first sentence","private":false}'
+            fi
+            ;;
+        *'"cmd":"stop"'*)
+            if [ "$n" -eq 1 ]; then
+                printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"A final sentence","private":false}'
+                read -r ack < "$1"
+            fi
+            printf '%s\n' '{"type":"state","state":"stopped"}'
+            printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":1,"t1":2,"channel":"me","text":"stale A after stop","private":false}'
+            ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let spec =
+        SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into(), "fake-sidecar".into(), gate.display().to_string()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut events = core.subscribe();
+    let handle = spawn(core.inner.clone(), false);
+    let (reply, started) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some(format!("Drain A {}", uuid::Uuid::new_v4())), in_person: false, project_id: None, reply });
+    let a = started.await.unwrap().unwrap();
+    let (reply, stopped) = oneshot::channel();
+    handle.send(LiveCmd::Stop { reply });
+    let (reply, mut started_b) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some(format!("Drain B {}", uuid::Uuid::new_v4())), in_person: false, project_id: None, reply });
+    let final_a = next_segment(&mut events).await;
+    assert_eq!(final_a.meeting_id, a.id);
+    assert_eq!(final_a.text, "A final sentence");
+    assert!(core.db().get_meeting(&a.id).unwrap().unwrap().ended_at.is_none());
+    assert!(core.db().pending_jobs().unwrap().is_empty(), "post-processing must wait for the drain boundary");
+    assert!(matches!(started_b.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    tokio::task::spawn_blocking(move || std::fs::write(gate, b"drained\n").unwrap()).await.unwrap();
+    stopped.await.unwrap().unwrap();
+    let b = started_b.await.unwrap().unwrap();
+    let first_b = next_segment(&mut events).await;
+    assert_eq!(first_b.meeting_id, b.id);
+    assert_eq!(first_b.text, "B first sentence");
+    assert_eq!(core.db().segments(&a.id, true, true).unwrap().len(), 1);
+    assert_eq!(core.db().segments(&b.id, true, true).unwrap(), vec![first_b]);
+    assert!(core.db().pending_jobs().unwrap().iter().any(|job| job.meeting_id.as_deref() == Some(&a.id)));
+    handle.send(LiveCmd::Shutdown);
+    core.inner.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), core.inner.tasks.wait()).await.unwrap();
+    for m in [a, b] {
+        std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
+    }
+}
+
+async fn next_segment(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Segment {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let CoreEvent::Segment(s) = events.recv().await.unwrap() {
+                return s;
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn missing_stop_acknowledgement_retires_the_old_process() {
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), r#"while IFS= read -r line; do case "$line" in *'"cmd":"shutdown"'*)
+                printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"Final during retirement","private":false}'
+                printf '%s\n' '{"type":"state","state":"stopped"}'
+                exit 0;; esac; done"#.into()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let m = test_meeting("timeout-test");
+    core.db().insert_meeting(&m).unwrap();
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.accepting_segments = true;
+    session.end_meeting_with_timeout(Duration::ZERO).await.unwrap();
+    assert!(session.sidecar.is_none());
+    assert!(session.events.is_none(), "queued output from the retired process must be discarded");
+    assert!(!session.accepting_segments);
+    assert!(session.meeting.is_none());
+    assert!(core.db().get_meeting(&m.id).unwrap().unwrap().ended_at.is_some());
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Final during retirement");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_exit_during_stop_finalizes_after_its_last_segment() {
+    let script = r#"while IFS= read -r line; do case "$line" in *'"cmd":"stop"'*)
+        printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"Final before exit","private":false}'
+        exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let m = test_meeting("exit-test");
+    core.db().insert_meeting(&m).unwrap();
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.accepting_segments = true;
+    session.end_meeting().await.unwrap();
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Final before exit");
+    assert!(core.db().get_meeting(&m.id).unwrap().unwrap().ended_at.is_some());
+    assert!(session.sidecar.is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn restarted_segments_begin_at_the_preserved_wav_end() {
+    use std::io::{Seek, SeekFrom, Write};
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), r#"while IFS= read -r line; do case "$line" in *'"cmd":"shutdown"'*) exit 0;; esac; done"#.into()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let m = test_meeting(&format!("restart-{}", uuid::Uuid::new_v4()));
+    core.db().insert_meeting(&m).unwrap();
+    let dir = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&dir).unwrap();
+    recording::prepare_resume(&dir, 1.0, "en").unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(dir.join("me.wav")).unwrap();
+    file.set_len(44 + 32_000 * 2).unwrap();
+    file.seek(SeekFrom::Start(44)).unwrap();
+    file.write_all(&[42, 0]).unwrap();
+    drop(file);
+    let mut session = Session::new(core.inner.clone(), false);
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.t_max = 1.0;
+    session.start_sidecar().await;
+    assert_eq!(session.t_offset, 2.0, "trailing recorded silence is part of the timeline");
+    for channel in ["me", "them"] {
+        assert_eq!(std::fs::metadata(dir.join(format!("{channel}.wav"))).unwrap().len(), 44 + 32_000 * 2);
+    }
+    assert_eq!(&std::fs::read(dir.join("me.wav")).unwrap()[44..46], &[42, 0]);
+    session.on_event(SidecarEvent::State { state: "listening".into() }).await;
+    session
+        .on_event(SidecarEvent::Segment {
+            ts: now_iso(),
+            t0: Some(0.0),
+            t1: Some(1.0 / 16_000.0),
+            channel: "me".into(),
+            text: "Phase two".into(),
+            private: false,
+            speaker: None,
+        })
+        .await;
+    let segments = core.db().segments(&m.id, true, true).unwrap();
+    assert_eq!(segments[0].t0, Some(2.0));
+    assert_eq!(segments[0].t1, Some(2.0 + 1.0 / 16_000.0));
+    session.sidecar.take().unwrap().shutdown().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn failed_recording_preparation_releases_the_meeting() {
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), r#"while IFS= read -r line; do case "$line" in *'"cmd":"shutdown"'*) exit 0;; esac; done"#.into()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut m = test_meeting(&format!("unwritable-{}", uuid::Uuid::new_v4()));
+    m.status = "planned".into();
+    core.db().insert_meeting(&m).unwrap();
+    let path = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&crate::paths::cache_dir()).unwrap();
+    std::fs::write(&path, b"not a directory").unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    assert!(session.create_meeting(None, "user", None, None).await.is_err());
+    assert!(!session.capturing);
+    assert!(!session.accepting_segments);
+    assert!(session.meeting.is_none());
+    assert_eq!(core.db().get_meeting(&m.id).unwrap().unwrap().status, "error");
+    session.sidecar.take().unwrap().shutdown().await;
+    core.inner.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), core.inner.tasks.wait()).await.unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
 fn assign_speakers(segments: &[Segment], turns: &[Turn]) -> Vec<(i64, String)> {
     assign_speakers_on(segments, turns, "them")
 }

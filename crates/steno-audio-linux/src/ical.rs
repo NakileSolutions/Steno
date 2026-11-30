@@ -329,8 +329,12 @@ pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
             "BYDAY" => {
                 for d in v.split(',') {
                     let d = d.trim().to_ascii_uppercase();
-                    let (rank, day) = d.split_at(d.len().saturating_sub(2));
-                    r.by_day.push((rank.parse().ok(), weekday(day)?));
+                    if !d.is_ascii() || d.len() < 2 {
+                        return None;
+                    }
+                    let (rank, day) = d.split_at(d.len() - 2);
+                    let rank = if rank.is_empty() { None } else { Some(rank.parse().ok()?) };
+                    r.by_day.push((rank, weekday(day)?));
                 }
             }
             "BYMONTHDAY" => r.by_month_day = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
@@ -638,6 +642,15 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byday_rejects_non_ascii_and_invalid_ranks() {
+        for token in ["中", "😀", "éM", "", "M", "abcMO", "+MO", "--1FR", "2147483648MO"] {
+            assert!(parse_rrule(&format!("FREQ=WEEKLY;BYDAY={token}")).is_none(), "{token}");
+        }
+        let rule = parse_rrule("FREQ=MONTHLY;BYDAY=MO,2TU,-1FR").unwrap();
+        assert_eq!(rule.by_day, [(None, Weekday::Monday), (Some(2), Weekday::Tuesday), (Some(-1), Weekday::Friday)]);
+    }
 
     const ICS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily-1\r\nSUMMARY:Daily ORION\r\nDTSTART;TZID=Europe/Paris:20261123T093000\r\nDTEND;TZID=Europe/Paris:20261123T094500\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR\r\nEXDATE;TZID=Europe/Paris:20261125T093000\r\nORGANIZER;CN=Inès:mailto:ines@exemple.fr\r\nATTENDEE;CN=\"Martin, Paul\";PARTSTAT=ACCEPTED:mailto:paul@exemple.fr\r\nATTENDEE;PARTSTAT=TENTATIVE:mailto:moi@exemple.fr\r\nDESCRIPTION:Lien : https://meet\r\n .exemple.fr/abc\\, salle 2\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:rappel\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:daily-1\r\nRECURRENCE-ID;TZID=Europe/Paris:20261126T093000\r\nDTSTART;TZID=Europe/Paris:20261126T110000\r\nDTEND;TZID=Europe/Paris:20261126T111500\r\nSUMMARY:Daily ORION (décalée)\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:conge\r\nSUMMARY:Congé\r\nDTSTART;VALUE=DATE:20261124\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:revue\r\nSUMMARY:Revue Nova\r\nDTSTART:20261124T130000Z\r\nDURATION:PT1H\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 

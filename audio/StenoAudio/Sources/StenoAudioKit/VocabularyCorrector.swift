@@ -91,8 +91,8 @@ struct VocabularyCorrector {
         for length in 1..<window.count {
             for start in 0...(window.count - length) {
                 let inner = Array(window[start..<(start + length)])
-                if let match = windowMatch(inner, tokens: tokens, in: text),
-                   match.entry.key == entry.key, match.distance <= distance {
+                let joined = inner.map { Self.normalize(String(text[tokens[$0].range])) }.joined()
+                if Self.levenshtein(Array(joined), Array(entry.key), limit: distance) <= distance {
                     return true
                 }
             }

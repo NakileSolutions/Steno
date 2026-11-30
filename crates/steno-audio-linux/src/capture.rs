@@ -240,7 +240,51 @@ struct AppState {
     targets: TapTargets,
     streams: HashMap<PlaybackStream, u64>,
     global: Option<(u64, String)>,
+    retry_at: HashMap<PlaybackStream, Instant>,
+    global_retry: Option<(String, Instant)>,
     waiting: bool,
+}
+
+const APP_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+impl AppState {
+    fn open_missing(&mut self, now: Instant, mut open: impl FnMut(PlaybackStream) -> anyhow::Result<u64>) -> Vec<anyhow::Error> {
+        self.retry_at.retain(|target, _| self.targets.streams.contains(target));
+        let mut errors = Vec::new();
+        for &target in &self.targets.streams {
+            if self.streams.contains_key(&target) || self.retry_at.get(&target).is_some_and(|at| now < *at) {
+                continue;
+            }
+            // Keep the deadline after success too: a stream that immediately ends
+            // must not trigger a tight reopen loop.
+            self.retry_at.insert(target, now + APP_RETRY_DELAY);
+            match open(target) {
+                Ok(id) => {
+                    self.streams.insert(target, id);
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        errors
+    }
+
+    fn open_global(&mut self, now: Instant, monitor: &str, open: impl FnOnce() -> anyhow::Result<u64>) -> anyhow::Result<()> {
+        if self.global.as_ref().is_some_and(|(_, name)| name == monitor)
+            || self.global_retry.as_ref().is_some_and(|(name, at)| name == monitor && now < *at)
+        {
+            return Ok(());
+        }
+        self.global_retry = Some((monitor.to_owned(), now + APP_RETRY_DELAY));
+        self.global = Some((open()?, monitor.to_owned()));
+        Ok(())
+    }
+
+    fn stream_ended(&mut self, id: u64) {
+        self.streams.retain(|_, active| *active != id);
+        if self.global.as_ref().is_some_and(|(active, _)| *active == id) {
+            self.global = None;
+        }
+    }
 }
 
 pub(crate) struct Session {
@@ -281,11 +325,13 @@ impl Session {
         if cfg.keep_audio {
             match &cfg.audio_dir {
                 Some(dir) => match (WavWriter::create(&dir.join("me.wav"), 16_000), WavWriter::create(&dir.join("them.wav"), 16_000)) {
-                    (Ok(a), Ok(b)) => {
-                        me_wav = Some(a);
-                        them_wav = Some(b);
-                        log::info(&format!("audio conservé dans {}", dir.display()));
-                    }
+                    (Ok(mut a), Ok(mut b)) => match WavWriter::align_pair(&mut a, &mut b) {
+                        Ok(()) => {
+                            me_wav = Some(a);
+                            them_wav = Some(b);
+                        }
+                        Err(e) => log::error(&format!("cannot align resumed recordings: {e:#}")),
+                    },
                     (Err(e), _) | (_, Err(e)) => log::error(&format!("impossible de créer les WAV dans {} : {e:#}", dir.display())),
                 },
                 None => log::warn("keep_audio sans audio_dir : aucun fichier audio ne sera écrit"),
@@ -473,9 +519,6 @@ impl Session {
     pub(crate) fn update_targets(&self, targets: TapTargets, devices: &DeviceSnapshot) {
         {
             let mut a = lock(&self.apps);
-            if a.targets == targets {
-                return;
-            }
             if a.targets.app_names != targets.app_names {
                 log::info(&format!("apps captées : {}", targets.label()));
             }
@@ -499,17 +542,15 @@ impl Session {
                 self.pulse.close(id);
                 lock(&self.shared.mixer).remove(id);
             }
-            match self.open_app_stream(RecordSource::Monitor(sink.monitor_source.clone())) {
-                Ok(id) => {
-                    log::info(&format!("capture de tout le son de « {} » (mode global)", sink.name));
-                    a.global = Some((id, sink.monitor_source.clone()));
-                }
-                Err(e) => report(
+            if let Err(e) = a.open_global(Instant::now(), &sink.monitor_source, || {
+                self.open_app_stream(RecordSource::Monitor(sink.monitor_source.clone()))
+            }) {
+                report(
                     &self.errors,
                     ErrorCode::TapFailed,
                     format!("Capture du son du système impossible ({e:#}). Nouvel essai en cours."),
                     true,
-                ),
+                );
             }
             return;
         }
@@ -521,25 +562,16 @@ impl Session {
                 lock(&self.shared.mixer).remove(id);
             }
         }
-        for (index, sink) in desired {
-            if a.streams.contains_key(&(index, sink)) {
-                continue;
-            }
-            let Some(monitor) = devices.sinks.iter().find(|s| s.index == sink).map(|s| s.monitor_source.clone()) else { continue };
-            match self.open_app_stream(RecordSource::SinkInput { index, monitor_source: monitor }) {
-                Ok(id) => {
-                    a.streams.insert((index, sink), id);
-                }
-                Err(e) => {
-                    let label = a.targets.label();
-                    report(
-                        &self.errors,
-                        ErrorCode::TapFailed,
-                        format!("Capture du son de {label} impossible ({e:#}). Nouvel essai en cours."),
-                        true,
-                    );
-                }
-            }
+        for e in a.open_missing(Instant::now(), |(index, sink)| {
+            let monitor = devices
+                .sinks
+                .iter()
+                .find(|s| s.index == sink)
+                .map(|s| s.monitor_source.clone())
+                .ok_or_else(|| anyhow::anyhow!("capture sink is unavailable"))?;
+            self.open_app_stream(RecordSource::SinkInput { index, monitor_source: monitor })
+        }) {
+            report(&self.errors, ErrorCode::TapFailed, format!("Cannot capture app audio ({e:#}); retrying in 5 seconds"), true);
         }
         if a.waiting && !a.streams.is_empty() {
             a.waiting = false;
@@ -566,14 +598,8 @@ impl Session {
             return;
         }
         let mut a = lock(&self.apps);
-        if let Some(k) = a.streams.iter().find(|(_, v)| **v == id).map(|(k, _)| *k) {
-            a.streams.remove(&k);
-            lock(&self.shared.mixer).remove(id);
-        }
-        if a.global.as_ref().map(|g| g.0) == Some(id) {
-            a.global = None;
-            lock(&self.shared.mixer).remove(id);
-        }
+        a.stream_ended(id);
+        lock(&self.shared.mixer).remove(id);
     }
 
     /// Annulation d'écho selon la sortie : casque branché → inutile, haut-parleurs → nécessaire.
@@ -613,20 +639,25 @@ impl Session {
             let mut a = lock(&self.apps);
             a.streams.clear();
             a.global = None;
+            a.retry_at.clear();
+            a.global_retry = None;
         }
         *lock(&self.shared.mixer) = Mixer::default();
         self.open_mic(devices);
         self.reconcile(devices);
     }
 
-    /// Appelé chaque seconde : nouvel essai d'ouverture du micro si besoin.
+    /// Retry missing microphone and app streams; healthy streams stay open.
     pub(crate) fn tick(&self, devices: impl FnOnce() -> Option<DeviceSnapshot>) {
         let due = {
             let m = lock(&self.mic);
             m.stream.is_none() && m.retry_at.map(|t| Instant::now() >= t).unwrap_or(false)
         };
-        if due && let Some(d) = devices() {
-            self.open_mic(&d);
+        if let Some(d) = devices() {
+            if due {
+                self.open_mic(&d);
+            }
+            self.reconcile(&d);
         }
     }
 
@@ -702,6 +733,55 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_targets_retry_failures_and_ended_streams_without_reopening_healthy_ones() {
+        let now = Instant::now();
+        let mut apps = AppState { targets: TapTargets { streams: vec![(42, 7), (43, 7)], ..Default::default() }, ..Default::default() };
+        let mut attempts = Vec::new();
+        assert_eq!(
+            apps.open_missing(now, |target| {
+                attempts.push(target);
+                if target.0 == 42 {
+                    anyhow::bail!("simulated open failure")
+                }
+                Ok(2)
+            })
+            .len(),
+            1
+        );
+        apps.open_missing(now + Duration::from_secs(1), |_| panic!("retry before deadline"));
+        assert!(
+            apps.open_missing(now + APP_RETRY_DELAY, |target| {
+                attempts.push(target);
+                Ok(3)
+            })
+            .is_empty()
+        );
+        assert_eq!(attempts, [(42, 7), (43, 7), (42, 7)]);
+        apps.stream_ended(3);
+        apps.open_missing(now + APP_RETRY_DELAY, |_| panic!("ended stream must back off"));
+        apps.open_missing(now + APP_RETRY_DELAY * 2, |target| {
+            attempts.push(target);
+            Ok(4)
+        });
+        assert_eq!(apps.streams[&(42, 7)], 4);
+        assert_eq!(apps.streams[&(43, 7)], 2);
+        assert_eq!(attempts.len(), 4);
+    }
+
+    #[test]
+    fn global_capture_retries_failures_and_ended_streams() {
+        let now = Instant::now();
+        let mut apps = AppState::default();
+        assert!(apps.open_global(now, "monitor", || anyhow::bail!("simulated open failure")).is_err());
+        apps.open_global(now, "monitor", || panic!("retry before deadline")).unwrap();
+        apps.open_global(now + APP_RETRY_DELAY, "monitor", || Ok(1)).unwrap();
+        apps.open_global(now + APP_RETRY_DELAY * 2, "monitor", || panic!("healthy stream")).unwrap();
+        apps.stream_ended(1);
+        apps.open_global(now + APP_RETRY_DELAY * 2, "monitor", || Ok(2)).unwrap();
+        assert_eq!(apps.global, Some((2, "monitor".into())));
+    }
 
     #[test]
     fn melangeur() {

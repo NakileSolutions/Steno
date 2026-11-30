@@ -108,6 +108,7 @@ final class CaptureSession {
                 do {
                     meWav = try WavWriter(url: dir.appendingPathComponent("me.wav"))
                     themWav = try WavWriter(url: dir.appendingPathComponent("them.wav"))
+                    if let meWav, let themWav { try WavWriter.alignPair(meWav, themWav) }
                     Log.info("audio conservé dans \(dir.path)")
                 } catch {
                     Log.error("impossible de créer les WAV dans \(dir.path) : \(error)")

@@ -197,9 +197,11 @@ impl VocabularyCorrector {
             return false;
         }
         (1..window.len()).any(|len| {
-            window
-                .windows(len)
-                .any(|inner| self.window_match(inner, tokens, text).is_some_and(|(e, d)| std::ptr::eq(e, entry) && d <= distance))
+            window.windows(len).any(|inner| {
+                let joined: Vec<char> =
+                    inner.iter().flat_map(|w| normalize(&text[tokens[*w].start..tokens[*w].end]).chars().collect::<Vec<_>>()).collect();
+                levenshtein(&joined, &entry.key, distance) <= distance
+            })
         })
     }
 
@@ -559,7 +561,7 @@ fn tokenize(text: &str) -> Vec<Token> {
     let mut start = 0;
     let mut current: Option<bool> = None;
     for (idx, ch) in text.char_indices() {
-        let is_word = ch.is_alphanumeric();
+        let is_word = ch.is_alphanumeric() || (is_combining_mark(ch) && current == Some(true));
         if let Some(c) = current
             && c != is_word
         {
@@ -598,6 +600,31 @@ fn joinable(window: &[usize], tokens: &[Token], text: &str) -> bool {
 mod tests {
     use super::hallucination::*;
     use super::*;
+
+    #[test]
+    fn competing_terms_preserve_neighbours_and_exact_multiword_matches() {
+        for vocabulary in [["AtlasX", "Atlas"], ["Atlas", "AtlasX"]] {
+            let c = VocabularyCorrector::new(&vocabulary.map(str::to_owned));
+            for text in ["Atlas a redémarré", "l'Atlas a redémarré", "d’Atlas a redémarré", "Atlas l'allume", "Atlas d'abord"] {
+                assert_eq!(c.correct(text), text);
+            }
+        }
+        for vocabulary in [["Atlas Cloud", "Atlas"], ["Atlas", "Atlas Cloud"]] {
+            let c = VocabularyCorrector::new(&vocabulary.map(str::to_owned));
+            assert_eq!(c.correct("Atlas Cloud a redémarré"), "Atlas Cloud a redémarré");
+        }
+    }
+
+    #[test]
+    fn decomposed_accents_keep_original_token_boundaries() {
+        let c = VocabularyCorrector::new(&["Sténo".into()]);
+        assert_eq!(c.correct("ste\u{301}no"), "Sténo");
+        assert_eq!(c.correct("l'ste\u{301}no, d’ste\u{301}no!"), "l'Sténo, d’Sténo!");
+        assert_eq!(c.correct("🙂 ste\u{301}no a redémarré"), "🙂 Sténo a redémarré");
+        let tokens = tokenize("ste\u{301}no");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!((tokens[0].start, tokens[0].end), (0, 7));
+    }
 
     fn v(words: &[&str]) -> VocabularyCorrector {
         VocabularyCorrector::new(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())

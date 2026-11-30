@@ -4,6 +4,7 @@
 mod commands;
 mod events;
 mod post_meeting;
+mod recording;
 mod session;
 #[cfg(test)]
 mod tests;
@@ -111,6 +112,8 @@ struct Session {
     events: Option<mpsc::UnboundedReceiver<SidecarEvent>>,
     meeting: Option<Meeting>,
     capturing: bool,
+    /// Open only after this Start is acknowledged; remains open during Stop drain.
+    accepting_segments: bool,
     detector: Detector,
     assembler: CommandAssembler,
     echo: EchoFilter,
@@ -143,41 +146,48 @@ struct Session {
 /// is running and still records that meeting.
 pub(crate) fn spawn(inner: Arc<Inner>, close_stale: bool) -> LiveHandle {
     let (tx, rx) = mpsc::unbounded_channel();
-    let detector = Detector::new(&inner.settings().voice);
-    let mut s = Session {
-        inner,
-        sidecar: None,
-        events: None,
-        meeting: None,
-        capturing: false,
-        detector,
-        assembler: CommandAssembler::new(),
-        echo: EchoFilter::new(),
-        echo_ids: HashSet::new(),
-        aside: false,
-        aside_buf: vec![],
-        aside_flush_at: None,
-        end_at: None,
-        calls: vec![],
-        input_device: None,
-        next_confidential: false,
-        mic_muted: false,
-        paused: false,
-        wake_waiters: vec![],
-        diarize_waiters: HashMap::new(),
-        retranscribe_waiters: HashMap::new(),
-        calendar_waiters: vec![],
-        restart_at: None,
-        backoff: Duration::from_secs(2),
-        t_offset: 0.0,
-        t_max: 0.0,
-        levels: Levels { me: -90.0, them: -90.0 },
-        last_level_emit: Instant::now(),
-        close_stale,
-    };
+    let mut s = Session::new(inner, close_stale);
     let tasks = s.inner.tasks.clone();
     tasks.spawn(async move { s.run(rx).await });
     LiveHandle { tx }
+}
+
+impl Session {
+    fn new(inner: Arc<Inner>, close_stale: bool) -> Self {
+        let detector = Detector::new(&inner.settings().voice);
+        Session {
+            inner,
+            sidecar: None,
+            events: None,
+            meeting: None,
+            capturing: false,
+            accepting_segments: false,
+            detector,
+            assembler: CommandAssembler::new(),
+            echo: EchoFilter::new(),
+            echo_ids: HashSet::new(),
+            aside: false,
+            aside_buf: vec![],
+            aside_flush_at: None,
+            end_at: None,
+            calls: vec![],
+            input_device: None,
+            next_confidential: false,
+            mic_muted: false,
+            paused: false,
+            wake_waiters: vec![],
+            diarize_waiters: HashMap::new(),
+            retranscribe_waiters: HashMap::new(),
+            calendar_waiters: vec![],
+            restart_at: None,
+            backoff: Duration::from_secs(2),
+            t_offset: 0.0,
+            t_max: 0.0,
+            levels: Levels { me: -90.0, them: -90.0 },
+            last_level_emit: Instant::now(),
+            close_stale,
+        }
+    }
 }
 
 async fn recv_opt(rx: &mut Option<mpsc::UnboundedReceiver<SidecarEvent>>) -> Option<SidecarEvent> {

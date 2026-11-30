@@ -72,9 +72,9 @@ final class ChannelPipeline {
     }
 
     /// Fournit des échantillons 16 kHz mono. Sûr depuis n'importe quel thread.
-    func feed(_ samples: [Float]) {
+    func feed(_ samples: [Float], uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard !samples.isEmpty else { return }
-        chunkContinuation.yield(Chunk(samples: samples, uptime: ProcessInfo.processInfo.systemUptime))
+        chunkContinuation.yield(Chunk(samples: samples, uptime: uptime))
     }
 
     func start() {
@@ -94,6 +94,11 @@ final class ChannelPipeline {
     private func runVADLoop() async {
         let vad = await models.makeVAD()
         Log.info("canal \(channel.rawValue) : VAD \(vad.name)")
+        _ = await runVADLoop(vad: vad)
+    }
+
+    /// The elapsed sample count excludes the final VAD-only frame padding.
+    func runVADLoop(vad: VoiceActivityDetector) async -> Int {
         var segmenter = UtteranceSegmenter(config: segmenterConfig)
         var pending: [Float] = []
         let frameSize = vad.frameSize
@@ -105,6 +110,7 @@ final class ChannelPipeline {
             let expectedStart = Int(((chunk.uptime - sessionStartUptime) * rate).rounded()) - chunk.samples.count
             var gap = expectedStart - (segmenter.position + pending.count)
             if gap > gapThreshold {
+                let wavGap = gap
                 if !pending.isEmpty {
                     // Complète la trame en cours avec du silence avant de sauter.
                     let pad = frameSize - pending.count
@@ -115,7 +121,8 @@ final class ChannelPipeline {
                 }
                 Log.debug("canal \(channel.rawValue) : trou de \(String(format: "%.2f", Double(gap) / rate)) s")
                 if let u = segmenter.skip(samples: gap) { utteranceContinuation.yield(u) }
-                writeWav { try $0.appendSilence(gap) }
+                // VAD padding consumes gap time without writing samples to the WAV.
+                writeWav { try $0.appendSilence(wavGap) }
             }
 
             // 2. Audio réel.
@@ -129,6 +136,7 @@ final class ChannelPipeline {
             }
         }
 
+        let elapsedSamples = segmenter.position + pending.count
         // Fin de flux : dernière trame partielle puis vidage.
         if !pending.isEmpty {
             pending += [Float](repeating: 0, count: frameSize - pending.count)
@@ -139,6 +147,7 @@ final class ChannelPipeline {
         if let wav {
             do { try wav.close() } catch { Log.warn("fermeture de \(wav.url.lastPathComponent) : \(error)") }
         }
+        return elapsedSamples
     }
 
     private func process(frame: [Float], vad: VoiceActivityDetector, segmenter: inout UtteranceSegmenter) async {
