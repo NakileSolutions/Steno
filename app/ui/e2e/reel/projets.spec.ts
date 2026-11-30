@@ -23,7 +23,12 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     const detail = page.getByRole('region', { name: 'Détail du projet' });
     await expect(detail.getByRole('heading', { name: 'Migration Atlas', exact: true })).toBeVisible();
 
-    await detail.getByLabel('Contexte de base').fill('Bascule prévue le 12 mars.');
+    // Questions pour démarrer : les réponses composent le contexte de base, enregistré par le cœur.
+    const guide = detail.getByRole('region', { name: 'Questions pour démarrer' });
+    await guide.getByLabel('Objectif', { exact: true }).fill('Migrer la paie.');
+    await guide.getByRole('button', { name: 'Ajouter au contexte' }).click();
+    await expect.poll(async () => (await invoke('get_project', { id: projectId })).context).toBe('Objectif : Migrer la paie.');
+    await detail.getByLabel('Contexte de base', { exact: true }).fill('Bascule prévue le 12 mars.');
     await detail.getByLabel('Format du compte rendu').selectOption('client');
     await expect(detail.getByText('Format : Point client')).toBeVisible();
     await detail.getByLabel('Langue des réunions').selectOption('en');

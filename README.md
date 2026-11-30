@@ -68,7 +68,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   next steps), kept up to date after each new summary, and may suggest an update of the base
   context, which only applies if you accept it. When a meeting takes a decision that replaces an
   earlier one of the project, the summary says so and the old decision shows as replaced (you
-  can say it still stands).
+  can say it still stands). A new project's base context can be prepared with a few questions
+  (goal, people, deadlines, vocabulary, points of attention).
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.

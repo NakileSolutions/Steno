@@ -1072,6 +1072,26 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByRole('button', { name: 'Mettre à jour' })).toBeVisible();
   });
 
+  test('préparer le contexte de base d’un nouveau projet avec quelques questions', async ({ page }) => {
+    await open(page, '/projects');
+    await page.getByRole('button', { name: 'Nouveau projet' }).first().click();
+    await page.getByRole('dialog').getByLabel('Nom du projet').fill('Atlas');
+    await page.getByRole('dialog').getByRole('button', { name: 'Créer' }).click();
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const guide = detail.getByRole('region', { name: 'Questions pour démarrer' });
+    await expect(guide.getByRole('button', { name: 'Ajouter au contexte' })).toBeDisabled();
+    await guide.getByLabel('Objectif', { exact: true }).fill('Migrer la paie vers Atlas.');
+    await guide.getByLabel('Échéances', { exact: true }).fill('Bascule le 12 mars.');
+    await guide.getByRole('button', { name: 'Ajouter au contexte' }).click();
+    await expect(guide).toHaveCount(0);
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).toHaveValue('Objectif : Migrer la paie vers Atlas.\nÉchéances : Bascule le 12 mars.');
+    // Plus tard : les questions complètent le contexte existant.
+    await detail.getByRole('button', { name: 'Compléter avec les questions' }).click();
+    await guide.getByLabel('Points d’attention', { exact: true }).fill('Pas de bascule un vendredi.');
+    await guide.getByRole('button', { name: 'Ajouter au contexte' }).click();
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).toHaveValue(/12 mars\.\n\nPoints d’attention : Pas de bascule un vendredi\.$/);
+  });
+
   test('décision remplacée par une réunion plus récente, ou toujours valable', async ({ page }) => {
     await open(page, '/projects/1?tab=decisions');
     const detail = page.getByRole('region', { name: 'Détail du projet' });
