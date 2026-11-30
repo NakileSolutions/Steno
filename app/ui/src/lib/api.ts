@@ -273,7 +273,8 @@ export const api = {
   resumeMeeting: () => call<null>('resume_meeting'),
 
   // Recherche, décisions, actions
-  search: (query: string) => call<SearchHit[]>('search', { query }),
+  /** Recherche plein texte ; `projectId` : dans les réunions de ce projet seulement. */
+  search: (query: string, projectId?: number) => call<SearchHit[]>('search', projectId ? { query, projectId } : { query }),
   listActions: (filter: ActionFilter = {}) => call<Action[]>('list_actions', { filter }),
   setActionStatus: (id: number, status: 'open' | 'done') => call<null>('set_action_status', { id, status }),
   listDecisions: (since?: string, projectId?: number) =>

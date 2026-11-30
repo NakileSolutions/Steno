@@ -831,7 +831,7 @@ export function createMockBackend(): Backend {
       if (!q) return [];
       const fq = fold(q);
       const hits: SearchHit[] = [];
-      for (const s of meetings) {
+      for (const s of meetings.filter((m) => !a.projectId || m.meeting.project_id === Number(a.projectId))) {
         for (const seg of s.segments) {
           if (!seg.private && !seg.is_echo && fold(seg.text).includes(fq))
             hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts });

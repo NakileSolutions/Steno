@@ -396,8 +396,8 @@ pub(crate) fn open_main(app: AppHandle, route: Option<String>) {
 }
 
 #[tauri::command]
-pub(crate) fn search(st: State<'_, AppState>, query: String) -> R<Vec<SearchHit>> {
-    st.core.db().search(&query, 100).map_err(er)
+pub(crate) fn search(st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Vec<SearchHit>> {
+    st.core.db().search_in(&query, 100, project_id).map_err(er)
 }
 
 #[tauri::command]
