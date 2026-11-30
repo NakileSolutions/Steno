@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Réunions en présentiel** : tout passe par le micro de l'ordinateur, les intervenants sont distingués
   en fin de réunion.
 - **Retranscription de fin de réunion** avec un modèle plus précis et la langue imposée
-  (français par défaut) : fini le mélange français/anglais du direct.
+  (celle de l'interface par défaut) : fini le mélange français/anglais du direct.
 - **Intervenants** : identification en fin de réunion (« Intervenant 1, 2… »), renommables.
 - **Commandes vocales** : « *OK Sténo, cherche les erreurs Datadog sur ms-booking depuis
   hier* », reconnues même en pleine phrase, ou en aparté (⌃⌥Espace maintenu ; sous Linux,

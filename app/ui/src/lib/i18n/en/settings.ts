@@ -38,6 +38,7 @@ const en: Record<string, string> = {
   'Démarrer / arrêter l’écoute': 'Start / stop listening',
   'Aparté (maintenir)': 'Aside (hold)',
   'Note rapide': 'Quick note',
+  'Automatique (langue de l’interface)': 'Automatic (interface language)',
   'Désactivée (garder le direct)': 'Off (keep live transcript)',
   'Français': 'French',
   'Anglais': 'English',

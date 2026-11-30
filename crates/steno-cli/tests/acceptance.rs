@@ -1136,5 +1136,15 @@ done
     wait_until("second start sent", 20, || starts().len() == 2).await;
     assert_eq!(starts()[1]["language"], "fr", "settings' language without a project");
     c.stop_meeting().await.unwrap();
+
+    // Default retranscription (`auto`): the live hint follows the interface language.
+    let mut s = c.settings();
+    assert_eq!(s.audio.final_transcription, "auto");
+    s.profile.language = "en".into();
+    c.save_settings(s).unwrap();
+    c.start_meeting(Some("Daily stand-up".into())).await.unwrap();
+    wait_until("third start sent", 20, || starts().len() == 3).await;
+    assert_eq!(starts()[2]["language"], "en", "interface language with the default retranscription");
+    c.stop_meeting().await.unwrap();
     c.shutdown();
 }

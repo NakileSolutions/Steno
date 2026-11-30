@@ -11,7 +11,9 @@ mod voice;
 pub use agent::{AgentSettings, TierChoice, TierChoices, TierModels, TierTimeouts};
 pub(crate) use agent::{valid_effort, valid_model_id};
 pub use audio::{AudioSettings, CallApp};
-pub(crate) use audio::{FINAL_LANGUAGES, complete_linux_bundles, is_browser_bundle, short_app_name, too_broad_bundle};
+pub(crate) use audio::{
+    FINAL_LANGUAGES, FINAL_TRANSCRIPTION_AUTO, complete_linux_bundles, is_browser_bundle, short_app_name, too_broad_bundle,
+};
 pub(crate) use locale::system_lang;
 pub use voice::{Shortcuts, VoiceSettings};
 
@@ -186,11 +188,20 @@ impl Settings {
         }
     }
 
+    /// End-of-meeting retranscription language (ISO code): the interface language for
+    /// `auto`, `None` when the retranscription is off.
+    pub(crate) fn final_language(&self) -> Option<String> {
+        match self.audio.final_transcription.as_str() {
+            FINAL_TRANSCRIPTION_AUTO => Some(self.lang().to_string()),
+            lang if FINAL_LANGUAGES.contains(&lang) => Some(lang.to_string()),
+            _ => None,
+        }
+    }
+
     /// Spoken language hinted to the live recognizer: the end-of-meeting retranscription
     /// language when one is set, otherwise the interface language.
     pub(crate) fn live_language(&self) -> String {
-        let lang = self.audio.final_transcription.as_str();
-        if FINAL_LANGUAGES.contains(&lang) { lang.to_string() } else { self.lang().to_string() }
+        self.final_language().unwrap_or_else(|| self.lang().to_string())
     }
 
     /// Charge les réglages depuis la base (valeurs par défaut pour ce qui manque).
@@ -266,7 +277,8 @@ impl Settings {
             self.profile.theme = "auto".into();
         }
         let lang = self.audio.final_transcription.trim().to_lowercase();
-        self.audio.final_transcription = if FINAL_LANGUAGES.contains(&lang.as_str()) { lang } else { "off".into() };
+        self.audio.final_transcription =
+            if lang == FINAL_TRANSCRIPTION_AUTO || FINAL_LANGUAGES.contains(&lang.as_str()) { lang } else { "off".into() };
         if !["none", "system", "headset"].contains(&self.voice.feedback.as_str()) {
             self.voice.feedback = "system".into();
         }

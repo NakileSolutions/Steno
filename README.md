@@ -29,8 +29,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   product names, and spelled-out acronyms are written as such ("p d f" → "PDF", "plan b" → "plan B").
 - **In-person meetings**: everything goes through the computer's microphone; speakers are told
   apart at the end of the meeting.
-- **End-of-meeting re-transcription** with a more accurate model and a fixed language (French
-  by default): no more French/English mix from the live pass.
+- **End-of-meeting re-transcription** with a more accurate model and a fixed language (the
+  interface language by default): no more French/English mix from the live pass.
 - **Speakers**: identified at the end of the meeting ("Speaker 1, 2…"), and renamable.
 - **Voice commands**: "*Hey Sténo, search Datadog errors on ms-booking since yesterday*",
   recognized even mid-sentence, in French or English, or as an aside (hold ⌃⌥Space; on Linux,
