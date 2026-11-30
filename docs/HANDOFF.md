@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (108 in November 2026). Two tests check this:
+  exactly the same commands (110 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 21: calendar series linked to a project (sidecars give `series`; occurrences join the project when planned or linked at the start of listening) | ✅ | `core::projects::tests::calendar_series_join_their_project`, sidecar tests (`calendar::tests::mise_en_forme`, `ical`, Swift `CalendarTests`), Playwright `rattacher la série du calendrier` (mock) |
 | Projects, step 20 (wave 4): voice and typed requests while listening in a project's meeting get the project's open actions (with checks), standing decisions and status, answered from them first | ✅ | `core::projects::tests::live_request_knows_the_project` |
 | Projects, step 19 (wave 4): `steno mcp` exposes projects (`list_projects`, `get_project` with status, checked actions and standing decisions) and a `project` filter (id or name) on `search_meetings`, `list_decisions`, `list_actions`; confidential projects read as missing. The Sténo skill can stick to one project | ✅ | `mcp::tests::projects_and_project_filter`, `cli::serveur_mcp_lecture_seule` |
 | Projects, step 18: Search page filtered by project (full-text search and question to the AI) | ✅ | `core::projects::tests::questions_about_one_project`, Playwright `recherche limitée à un projet` (mock) |

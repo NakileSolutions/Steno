@@ -489,6 +489,8 @@ pub(crate) struct Occurrence {
     pub url: Option<String>,
     pub description: Option<String>,
     pub attendees: Vec<Attendee>,
+    /// Occurrence of a recurring event (`RRULE`, or an occurrence moved with `RECURRENCE-ID`).
+    pub recurring: bool,
 }
 
 fn mailto(v: &str) -> Option<String> {
@@ -555,6 +557,7 @@ fn occurrence_of(ev: &[Prop], start: ZonedDateTime, end: ZonedDateTime, all_day:
         url: text(ev, "URL"),
         description: text(ev, "DESCRIPTION").map(|d| d.chars().take(4000).collect()),
         attendees: attendees(ev),
+        recurring: false,
     }
 }
 
@@ -587,6 +590,7 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
             .flat_map(|p| p.value.split(',').filter_map(|v| parse_time(v, p.param("TZID"))).collect::<Vec<_>>())
             .filter_map(|t| t.to_local().map(|l| l.datetime()))
             .collect();
+        let recurring = get(ev, "RRULE").is_some();
         let starts: Vec<DateTime> = match get(ev, "RRULE").and_then(|r| parse_rrule(&r.value)) {
             Some(rule) => {
                 // Horizon dans l'heure du fuseau de l'événement (large d'un jour pour les décalages).
@@ -622,6 +626,7 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
                     occurrence_of(ev, start, end, dtstart.date_only)
                 }
             };
+            let occ = Occurrence { recurring, ..occ };
             if occ.end > *from && occ.start < *to {
                 out.push(occ);
             }
@@ -672,6 +677,10 @@ mod tests {
         assert!(titles.contains(&("Daily ORION".into(), "27 09:30".into())));
         assert!(occ.iter().any(|o| o.summary == "Congé" && o.all_day));
         assert!(!occ.iter().any(|o| o.summary == "Revue Nova"));
+        // Every occurrence of the daily, the moved one included, belongs to its series.
+        assert!(occ.iter().filter(|o| o.uid == "daily-1").all(|o| o.recurring));
+        assert!(occ.iter().any(|o| o.summary == "Daily ORION (décalée)" && o.recurring));
+        assert!(!occ.iter().find(|o| o.summary == "Congé").unwrap().recurring);
         let d = occ.iter().find(|o| o.summary == "Daily ORION").unwrap();
         assert_eq!(d.description.as_deref(), Some("Lien : https://meet.exemple.fr/abc, salle 2"));
         assert_eq!(d.start.duration_until(&d.end).as_mins(), 15);

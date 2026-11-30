@@ -116,6 +116,8 @@ pub const COMMANDS: &[&str] = &[
     "dismiss_context_proposal",
     "restore_decision",
     "project_brief",
+    "link_calendar_series",
+    "unlink_calendar_series",
     "export_project_markdown",
     "merge_projects",
 ];
@@ -341,6 +343,8 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "restore_decision" => ok(core.restore_decision(a.get("id")?).map_err(e)?),
         "merge_projects" => ok(core.merge_projects(a.get("from")?, a.get("into")?).map_err(e)?),
         "export_project_markdown" => ok(core.export_project_markdown(a.get("id")?).map_err(e)?),
+        "link_calendar_series" => ok(core.link_calendar_series(&a.s("meetingId")?, a.get("link")?).map_err(e)?),
+        "unlink_calendar_series" => ok(core.unlink_calendar_series(&a.s("series")?).map_err(e)?),
         "project_brief" => ok(core.project_brief(a.get("id")?, a.opt::<String>("meetingId")?.as_deref()).map_err(e)?),
         "suggest_project" => {
             let (title, meeting_id): (Option<String>, Option<String>) = (a.opt("title")?, a.opt("meetingId")?);

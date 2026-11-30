@@ -74,6 +74,10 @@ pub struct CalendarEvent {
     pub calendar: Option<String>,
     #[serde(default)]
     pub attendees: Vec<CalendarAttendee>,
+    /// Id of the recurring series the occurrence belongs to (`None`: a one-off event, or a
+    /// sidecar that does not say). The same for every occurrence of the series.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
 }
 
 /// Call app to watch (`watch` command): `bundles` are macOS bundle identifiers or, on Linux,

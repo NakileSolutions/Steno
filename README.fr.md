@@ -72,7 +72,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   prochaines étapes), tenu à jour après chaque nouveau compte rendu, et peut proposer une mise
   à jour du contexte de base, appliquée seulement si vous l'acceptez. Quand une réunion prend une
   décision qui en remplace une plus ancienne du projet, le compte rendu le signale et l'ancienne
-  décision apparaît comme remplacée (vous pouvez indiquer qu'elle tient toujours). Le contexte de
+  décision apparaît comme remplacée (vous pouvez indiquer qu'elle tient toujours). La série d'une
+  réunion récurrente du calendrier peut être rattachée à un projet : ses prochaines occurrences le
+  rejoignent d'elles-mêmes. Le contexte de
   base d'un nouveau projet se prépare avec quelques questions (objectif, interlocuteurs,
   échéances, vocabulaire, points d'attention). Avant une réunion, la page du projet et la
   préparation d'une réunion prévue affichent un brief : actions ouvertes (en retard d'abord, avec

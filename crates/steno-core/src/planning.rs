@@ -212,7 +212,7 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
     };
     inner.db.insert_meeting(&m)?;
     if let Some(ev) = &event {
-        inner.db.set_meeting_event(&id, Some(&ev.id))?;
+        inner.db.set_meeting_event(&id, Some(&ev.id), ev.series.as_deref(), Some(&ev.title))?;
         inner.db.set_participants(&id, &participants_from_event(ev))?;
         // Description de l'invitation : point de départ du contexte.
         if let Some(notes) = ev.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -221,8 +221,10 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
             inner.db.set_meeting_context(&id, &text, None)?;
         }
     } else if let Some(eid) = event_id {
-        inner.db.set_meeting_event(&id, Some(eid))?;
+        inner.db.set_meeting_event(&id, Some(eid), None, None)?;
     }
+    // An occurrence of a calendar series linked to a project joins it.
+    crate::core::join_series_project(inner, &id)?;
     inner.emit(crate::events::CoreEvent::MeetingsChanged);
     Ok(m)
 }
@@ -238,9 +240,10 @@ pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: O
     let to = steno_protocol::iso8601(&now.checked_add(jiff::SignedDuration::from_hours(1))?);
     let events = calendar_events(inner, Some(from), Some(to)).await?;
     if let Some(ev) = event_for_now(&events, call_title, now.timestamp()) {
-        inner.db.set_meeting_event(meeting_id, Some(&ev.id))?;
+        inner.db.set_meeting_event(meeting_id, Some(&ev.id), ev.series.as_deref(), Some(&ev.title))?;
         inner.db.set_participants(meeting_id, &participants_from_event(ev))?;
         tracing::info!("réunion {meeting_id} : invités de « {} » rattachés", ev.title);
+        crate::core::join_series_project(inner, meeting_id)?;
     }
     Ok(())
 }
@@ -354,6 +357,7 @@ mod tests {
             title: title.into(),
             start: start.into(),
             end: end.into(),
+            series: None,
             attendees: people
                 .iter()
                 .map(|(n, e, s, me)| CalendarAttendee {

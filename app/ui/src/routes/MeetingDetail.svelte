@@ -29,10 +29,14 @@
   ] as const;
   const tab = $derived(TABS.some((x) => x.id === router.route.query.tab) ? router.route.query.tab : 'report');
 
+  // Calendar series of the recurring event the meeting comes from, if any.
+  let series = $state<{ id: string; title: string; projectId: number | null } | null>(null);
   async function load() {
     try {
       detail = await api.getMeeting(id);
       error = null;
+      const c = await api.getMeetingContext(id).catch(() => null);
+      series = c?.series ? { id: c.series, title: c.series_title ?? '', projectId: c.series_project_id ?? null } : null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -99,6 +103,16 @@
       await load();
       await loadProjects();
       if (v && detail?.report && m.status !== 'live') toast(t('Projet changé. Régénérez le compte rendu pour utiliser son contexte et son format.'));
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  async function linkSeries(link: boolean) {
+    try {
+      const n = await api.linkCalendarSeries(id, link);
+      await load();
+      if (link) toast(n ? tn(n, 'Série rattachée : une autre réunion a rejoint le projet.', 'Série rattachée : {n} autres réunions ont rejoint le projet.') : t('Série rattachée : les prochaines réunions rejoindront le projet.'));
     } catch (e) {
       toastError(e);
     }
@@ -179,6 +193,16 @@
           </select>
           {#if m.project_id}<a class="projlink" href={href(`/projects/${m.project_id}`)} title={t('Ouvrir le projet')} aria-label={t('Ouvrir le projet')}><Icon name="arrowright" size={12} /></a>{/if}
         </span>
+        {#if series && m.project_id}
+          {#if series.projectId === m.project_id}
+            <span class="mi series" title={t('Toutes les réunions « {title} » du calendrier rejoignent ce projet.', { title: series.title })}>
+              <Icon name="refresh" size={13} />{t('Série rattachée')}
+              <button class="btn ghost sm icon" onclick={() => linkSeries(false)} aria-label={t('Détacher la série « {title} » du projet', { title: series.title })}><Icon name="x" size={11} /></button>
+            </span>
+          {:else}
+            <button class="btn ghost sm" onclick={() => linkSeries(true)} title={t('Toutes les réunions « {title} » du calendrier rejoindront ce projet.', { title: series.title })}><Icon name="refresh" size={12} />{t('Rattacher toute la série')}</button>
+          {/if}
+        {/if}
         {#if detail.speakers.length}
           <span class="mi"><Icon name="users" size={13} />{tn(detail.speakers.length, '{n} intervenant', '{n} intervenants')}</span>
         {/if}

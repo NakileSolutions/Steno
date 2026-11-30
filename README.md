@@ -73,7 +73,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   next steps), kept up to date after each new summary, and may suggest an update of the base
   context, which only applies if you accept it. When a meeting takes a decision that replaces an
   earlier one of the project, the summary says so and the old decision shows as replaced (you
-  can say it still stands). A new project's base context can be prepared with a few questions
+  can say it still stands). A recurring calendar meeting's series can be linked to a project:
+  its next occurrences join it on their own. A new project's base context can be prepared with
+  a few questions
   (goal, people, deadlines, vocabulary, points of attention). Before a meeting, the project page
   and the preparation of a planned meeting show a brief: open actions (overdue first, with the
   agent's checks), what the last meeting decided and the questions it left open. When listening

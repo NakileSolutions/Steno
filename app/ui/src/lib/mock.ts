@@ -110,6 +110,9 @@ export function createMockBackend(): Backend {
     }
     if (m.meeting.id === 'revue-archi-brindille') m.meeting.project_id = 2;
   }
+  // Calendar series: the ORION daily is a recurring event; series linked to projects.
+  const meetingSeries = new Map<string, { series: string; title: string }>([['daily-orion', { series: 'daily-orion-series', title: 'Daily ORION' }]]);
+  const seriesLinks = new Map<string, { project: number; title: string }>();
   const findProject = (id: unknown) => {
     const p = projects.find((x) => x.id === Number(id));
     if (!p) throw 'Projet introuvable.';
@@ -870,7 +873,38 @@ export function createMockBackend(): Backend {
     list_projects: (a) =>
       projects.filter((p) => a.includeArchived || !p.archived).map(projectSummary)
         .sort((x, y) => Number(x.archived) - Number(y.archived) || (y.last_meeting_at ?? y.created_at).localeCompare(x.last_meeting_at ?? x.created_at)),
-    get_project: (a) => clone(findProject(a.id)),
+    get_project: (a) => {
+      const p = findProject(a.id);
+      return clone({ ...p, series: [...seriesLinks].filter(([, l]) => l.project === p.id).map(([series, l]) => ({ series, title: l.title })) });
+    },
+    link_calendar_series: (a) => {
+      const id = String(a.meetingId);
+      const s = meetingSeries.get(id);
+      if (!s) throw 'Cette réunion ne vient pas d’un événement récurrent du calendrier.';
+      if (!a.link) {
+        seriesLinks.delete(s.series);
+        emit('steno://meetings', null);
+        return 0;
+      }
+      const pid = projectOfMeeting(id);
+      if (!pid) throw 'Choisissez d’abord le projet de la réunion.';
+      seriesLinks.set(s.series, { project: pid, title: s.title });
+      let n = 0;
+      for (const [mid, ms] of meetingSeries) {
+        const st = meetings.find((x) => x.meeting.id === mid);
+        if (ms.series === s.series && st && !st.meeting.project_id) {
+          st.meeting.project_id = pid;
+          n++;
+        }
+      }
+      emit('steno://meetings', null);
+      return n;
+    },
+    unlink_calendar_series: (a) => {
+      if (!seriesLinks.delete(String(a.series))) throw 'Série introuvable.';
+      emit('steno://meetings', null);
+      return null;
+    },
     create_project: (a) => {
       const p: ProjectDetail = {
         id: nextProjectId++, name: projectName(a.name), context: '', template: null, archived: false, created_at: iso(new Date()), updated_at: null,
@@ -1388,6 +1422,9 @@ export function createMockBackend(): Backend {
       return {
         ...c, report_at: p && p.at > Date.now() + 1000 ? new Date(p.at).toISOString() : null,
         inherited_template: fromProject, inherited_source: fromProject ? 'project' : null,
+        series: meetingSeries.get(String(a.id))?.series ?? null,
+        series_title: meetingSeries.get(String(a.id))?.title ?? null,
+        series_project_id: seriesLinks.get(meetingSeries.get(String(a.id))?.series ?? '')?.project ?? null,
       };
     },
     report_now: (a) => {

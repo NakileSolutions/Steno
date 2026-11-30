@@ -55,6 +55,13 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect([brief.last_meeting, brief.decisions, brief.questions, brief.actions]).toEqual([null, [], '', []]);
     await expect(page.getByRole('region', { name: 'Brief avant la réunion' })).toContainText('Rien à préparer');
 
+    // Série du calendrier : pas d'événement récurrent derrière cette réunion, rien à rattacher.
+    const noSeries = await page.request.post('/api/invoke/link_calendar_series', { data: { meetingId: planned.id, link: true } });
+    expect(noSeries.ok()).toBe(false);
+    expect((await invoke('get_meeting_context', { id: planned.id })).series ?? null).toBeNull();
+    const unknownSeries = await page.request.post('/api/invoke/unlink_calendar_series', { data: { series: 'inconnue' } });
+    expect(unknownSeries.ok()).toBe(false);
+
     // Filtres : réunions du projet, sans projet.
     expect((await invoke('list_meetings', { filter: { projectId } })).map((m: { id: string }) => m.id)).toEqual([planned.id]);
     const without = await invoke('list_meetings', { filter: { noProject: true } });
