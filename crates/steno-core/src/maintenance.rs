@@ -88,6 +88,17 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
             }
         }
     }
+    // Projects with a shorter transcript retention (never longer than the settings').
+    for p in inner.db.list_projects(true)? {
+        let Some(days) = p.project.retention_days.filter(|d| *d > 0) else { continue };
+        let age = jiff::SignedDuration::try_from_hours(days.saturating_mul(24));
+        if let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) {
+            let n = inner.db.purge_project_transcripts_before(p.project.id, &steno_protocol::iso8601(&cutoff))?;
+            if n > 0 {
+                tracing::info!("rétention du projet {} : {n} phrases de transcription supprimées", p.project.id);
+            }
+        }
+    }
     // Audio : supprimer les tampons plus vieux que la rétention (0 = dès que traités).
     let cache = crate::paths::cache_dir();
     if let Ok(rd) = std::fs::read_dir(&cache) {

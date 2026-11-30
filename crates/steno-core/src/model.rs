@@ -326,6 +326,33 @@ pub struct Project {
     /// Spoken language of the project's meetings (ISO 639-1), `None` = the settings'.
     #[serde(default)]
     pub language: Option<String>,
+    /// Readable repositories (ids), among those checked in Settings; `None` = all of them.
+    #[serde(default)]
+    pub repo_ids: Option<Vec<i64>>,
+    /// Connectors (names), among those checked in Settings; `None` = all of them.
+    #[serde(default)]
+    pub connectors: Option<Vec<String>>,
+    /// Correlation of the project's meetings (`off | on_demand | auto`), `None` = the meeting's.
+    #[serde(default)]
+    pub correlation: Option<String>,
+    /// Confidential project: its meetings are confidential (no AI call).
+    #[serde(default)]
+    pub confidential: bool,
+    /// Transcript retention (days) of the project's meetings, never longer than the settings'.
+    #[serde(default)]
+    pub retention_days: Option<i64>,
+}
+
+/// Settings of a project that narrow the global ones (`set_project_settings`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSettings {
+    pub repo_ids: Option<Vec<i64>>,
+    pub connectors: Option<Vec<String>>,
+    pub correlation: Option<String>,
+    #[serde(default)]
+    pub confidential: bool,
+    pub retention_days: Option<i64>,
 }
 
 /// A project in the list, with its counters.

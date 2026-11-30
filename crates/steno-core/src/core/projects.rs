@@ -4,7 +4,9 @@
 use super::Core;
 use super::meetings::decode_document;
 use crate::events::CoreEvent;
-use crate::model::{Meeting, Project, ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, SuggestedMeeting};
+use crate::model::{
+    Meeting, Project, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary, SuggestedMeeting,
+};
 use anyhow::{Context, Result, bail};
 
 /// Longest project name kept (characters).
@@ -72,6 +74,47 @@ impl Core {
         let (context, _) = crate::context::cap(context.trim(), crate::context::MAX_FILE_CHARS);
         self.inner.db.update_project(id, &name, &context, template, language)?;
         self.project_touched(id)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        self.project_detail(id)
+    }
+
+    /// Settings that narrow the global ones: readable repositories and connectors among those
+    /// checked in Settings, correlation mode, confidentiality, a shorter transcript retention.
+    /// A confidential project makes all its meetings confidential (no AI call).
+    pub fn set_project_settings(&self, id: i64, settings: &ProjectSettings) -> Result<ProjectDetail> {
+        self.project(id)?;
+        let mut s = settings.clone();
+        if let Some(mode) = s.correlation.as_deref()
+            && !["off", "on_demand", "auto"].contains(&mode)
+        {
+            bail!("mode de corrélation inconnu : {mode}");
+        }
+        if let Some(ids) = &mut s.repo_ids {
+            let known: Vec<i64> = self.inner.db.list_repos()?.into_iter().map(|r| r.id).collect();
+            ids.retain(|i| known.contains(i));
+            ids.dedup();
+        }
+        if let Some(names) = &mut s.connectors {
+            let known: Vec<String> = self.list_connectors()?.into_iter().map(|c| c.name).collect();
+            names.retain(|n| known.contains(n));
+            names.dedup();
+        }
+        if let Some(days) = s.retention_days {
+            if days <= 0 {
+                bail!("durée de conservation invalide");
+            }
+            if let Some(global) = self.settings().privacy.transcript_retention_days.filter(|d| *d > 0)
+                && days > i64::from(global)
+            {
+                bail!("la conservation d'un projet ne peut pas dépasser celle des réglages ({global} jours)");
+            }
+        }
+        self.inner.db.set_project_settings(id, &s)?;
+        if s.confidential {
+            for m in self.inner.db.unconfidential_meetings_of(id)? {
+                self.set_confidential(&m, true)?;
+            }
+        }
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(id)
     }
@@ -145,6 +188,12 @@ impl Core {
             return Ok(());
         }
         self.inner.db.set_meeting_project(meeting_id, project_id)?;
+        if let Some(pid) = project_id
+            && self.project(pid)?.confidential
+            && !m.confidential
+        {
+            self.set_confidential(meeting_id, true)?;
+        }
         self.meeting_context_changed(meeting_id)?;
         self.sync_live_project(&[meeting_id.to_string()], project_id);
         self.inner.emit(CoreEvent::MeetingsChanged);
@@ -595,6 +644,108 @@ mod tests {
         // Without a project: nothing carried.
         let o = db.get_meeting("other").unwrap().unwrap();
         assert!(crate::report::report_context(&core.inner, &o).unwrap().carried.is_none());
+    }
+
+    /// A project narrows the readable repositories and the connectors of its meetings' runs;
+    /// it never adds one that is not checked in Settings.
+    #[test]
+    fn project_narrows_repositories_and_connectors() {
+        let core = core();
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(&p).unwrap();
+            p.display().to_string()
+        };
+        let db = core.db();
+        let front = db.add_repo(&mk("front"), "front").unwrap();
+        let back = db.add_repo(&mk("back"), "back").unwrap();
+        let mut secret = db.add_repo(&mk("secret"), "secret").unwrap();
+        secret.use_live = false;
+        secret.use_correlation = false;
+        db.update_repo(&secret).unwrap();
+        db.sync_connectors("claude-code", &[("jira".into(), "ok".into()), ("datadog".into(), "ok".into())], true).unwrap();
+        for c in db.list_connectors(Some("claude-code")).unwrap() {
+            db.update_connector(c.id, true, true).unwrap();
+        }
+
+        meeting(&core, "m1", "Point Nova", "done");
+        let p = core.create_project("Nova").unwrap().project.id;
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        let m = || db.get_meeting("m1").unwrap().unwrap();
+        let paths = |s: &crate::prompts::Sources| s.repos.iter().map(|(l, _)| l.clone()).collect::<Vec<_>>();
+        // No setting on the project: the global sources.
+        let all = core.inner.sources_for(true, Some(&m())).unwrap();
+        assert_eq!(paths(&all).len(), 2);
+
+        let settings = ProjectSettings {
+            repo_ids: Some(vec![back.id, secret.id, 999]),
+            connectors: Some(vec!["jira".into(), "inconnu".into()]),
+            ..Default::default()
+        };
+        let d = core.set_project_settings(p, &settings).unwrap();
+        assert_eq!(d.project.repo_ids, Some(vec![back.id, secret.id]), "unknown ids dropped");
+        assert_eq!(d.project.connectors, Some(vec!["jira".to_string()]));
+        for live in [true, false] {
+            let s = core.inner.sources_for(live, Some(&m())).unwrap();
+            assert_eq!(paths(&s), ["back"], "the unchecked repository is never added (live = {live})");
+            assert_eq!(s.connectors, ["jira"]);
+        }
+        // Another meeting, or none: the global sources.
+        assert_eq!(paths(&core.inner.sources_for(true, None).unwrap()).len(), 2);
+        let _ = front;
+    }
+
+    /// A confidential project makes its meetings confidential, and keeps them so.
+    #[test]
+    fn confidential_project() {
+        let core = core();
+        meeting(&core, "m1", "Entretien", "done");
+        meeting(&core, "m2", "Entretien", "done");
+        let p = core.create_project("RH").unwrap().project.id;
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert!(core.db().get_meeting("m1").unwrap().unwrap().confidential);
+        assert!(core.set_confidential("m1", false).is_err(), "the project wins");
+        core.set_meeting_project("m2", Some(p)).unwrap();
+        assert!(core.db().get_meeting("m2").unwrap().unwrap().confidential, "joining makes it confidential");
+    }
+
+    /// Correlation mode and retention: validated, the project's mode used for its meetings.
+    #[test]
+    fn correlation_and_retention_of_a_project() {
+        let core = core();
+        meeting(&core, "m1", "Point", "done");
+        let p = core.create_project("Nova").unwrap().project.id;
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        assert!(core.set_project_settings(p, &ProjectSettings { correlation: Some("souvent".into()), ..Default::default() }).is_err());
+        core.set_project_settings(p, &ProjectSettings { correlation: Some("off".into()), ..Default::default() }).unwrap();
+        let m = core.db().get_meeting("m1").unwrap().unwrap();
+        assert_eq!(crate::correlate::blocked_reason(&core.inner, &m).as_deref(), Some("la corrélation est désactivée"));
+
+        assert!(core.set_project_settings(p, &ProjectSettings { retention_days: Some(0), ..Default::default() }).is_err());
+        let mut s = core.settings();
+        s.privacy.transcript_retention_days = Some(30);
+        core.save_settings(s).unwrap();
+        assert!(
+            core.set_project_settings(p, &ProjectSettings { retention_days: Some(90), ..Default::default() }).is_err(),
+            "never longer than the settings"
+        );
+        core.set_project_settings(p, &ProjectSettings { retention_days: Some(7), ..Default::default() }).unwrap();
+        core.db()
+            .insert_segment(&crate::db::NewSegment {
+                meeting_id: "m1".into(),
+                ts: crate::now_iso(),
+                t0: Some(1.0),
+                t1: Some(2.0),
+                channel: "them".into(),
+                speaker: "Eux".into(),
+                text: "Bonjour".into(),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        assert_eq!(core.db().purge_project_transcripts_before(p, "2026-11-25T00:00:00+01:00").unwrap(), 1, "meeting of 24/11 purged");
     }
 
     #[test]

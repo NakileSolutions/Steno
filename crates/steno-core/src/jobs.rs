@@ -320,7 +320,7 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
             inner.run_agent_with(AgentCall::new(None, Tier::Search, prompt), cancel.clone()).await
         }
         _ => {
-            let sources = inner.sources(true)?;
+            let sources = inner.sources_for(true, meeting.as_ref())?;
             let context = match &meeting {
                 Some(m) => context_for(inner, &m.id, &req.created_at, req.context_seconds.unwrap_or(120))?,
                 None => String::new(),

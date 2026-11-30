@@ -8,13 +8,23 @@ use anyhow::{Context, Result, bail};
 
 pub(crate) const SECTION: &str = "Liens avec le code et les outils";
 
+/// Correlation mode of a meeting: its project's when the project sets one, else the meeting's
+/// (copied from the settings when listening started). The settings' « off » still wins.
+fn meeting_mode(inner: &Inner, meeting: &Meeting) -> Option<String> {
+    meeting
+        .project_id
+        .and_then(|p| inner.db.get_project(p).ok().flatten())
+        .and_then(|p| p.correlation)
+        .or_else(|| meeting.correlation.clone())
+}
+
 /// Pourquoi la corrélation est impossible pour cette réunion (ou `None`).
 pub(crate) fn blocked_reason(inner: &Inner, meeting: &Meeting) -> Option<String> {
     let s = inner.settings();
     if meeting.confidential {
         return Some("réunion confidentielle : aucun appel IA".into());
     }
-    if s.correlation.mode == "off" || meeting.correlation.as_deref() == Some("off") {
+    if s.correlation.mode == "off" || meeting_mode(inner, meeting).as_deref() == Some("off") {
         return Some("la corrélation est désactivée".into());
     }
     if s.correlation.is_excluded(meeting.title.as_deref()) {
@@ -25,7 +35,7 @@ pub(crate) fn blocked_reason(inner: &Inner, meeting: &Meeting) -> Option<String>
 
 /// Faut-il lancer la corrélation automatiquement après le compte rendu ?
 pub(crate) fn should_auto(inner: &Inner, meeting: &Meeting) -> bool {
-    let mode = meeting.correlation.clone().unwrap_or_else(|| inner.settings().correlation.mode.clone());
+    let mode = meeting_mode(inner, meeting).unwrap_or_else(|| inner.settings().correlation.mode.clone());
     mode == "auto" && blocked_reason(inner, meeting).is_none()
 }
 
@@ -35,7 +45,7 @@ pub(crate) async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
         bail!("corrélation impossible : {r}");
     }
     let report = inner.db.get_report(meeting_id)?.context("aucun compte rendu à corréler")?;
-    let sources = inner.sources(false)?;
+    let sources = inner.sources_for(false, Some(&meeting))?;
     let connectors = sources.connectors.clone();
     let budget = inner.settings().correlation.budget;
     let mut src = sources.clone();

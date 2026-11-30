@@ -1011,3 +1011,29 @@ test.describe('panneau de barre de menu : projet', () => {
     await expect(main(page).getByLabel('Projet de la réunion', { exact: true })).toHaveValue('2');
   });
 });
+
+test.describe('réglages d’un projet', () => {
+  test('dossiers, connecteurs, corrélation, conservation, confidentialité', async ({ page }) => {
+    await open(page, '/projects/1?tab=settings');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('radio', { name: 'Seulement ceux-ci :' }).first().check();
+    const pricing = detail.getByRole('checkbox', { name: 'ms-pricing' });
+    await expect(pricing).toBeChecked();
+    await pricing.uncheck();
+    await expect(pricing).not.toBeChecked();
+    await expect(detail.getByRole('checkbox', { name: 'ms-booking' })).toBeChecked();
+    // Only what is checked in Settings: the connector that cannot block its write tools is absent.
+    await detail.getByRole('radio', { name: 'Seulement ceux-ci :' }).nth(1).check();
+    await expect(detail.getByRole('checkbox', { name: 'atlassian' })).toBeVisible();
+    await expect(detail.getByRole('checkbox', { name: 'slack' })).toHaveCount(0);
+    await detail.getByLabel('Corrélation').selectOption('off');
+    await detail.getByLabel('Conservation des transcriptions').selectOption('30');
+    await expect(detail.getByLabel('Conservation des transcriptions')).toHaveValue('30');
+
+    await detail.getByRole('checkbox', { name: 'Projet confidentiel' }).check();
+    await page.getByRole('dialog').getByRole('button', { name: 'Rendre confidentiel' }).click();
+    await expect(detail.getByRole('checkbox', { name: 'Projet confidentiel' })).toBeChecked();
+    await open(page, '/meetings/daily-orion');
+    await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
+  });
+});

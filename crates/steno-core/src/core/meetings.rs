@@ -10,6 +10,12 @@ impl Core {
     // ------------------------------------------------------------------ réunions
 
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
+        if !on
+            && let Some(pid) = self.inner.db.get_meeting(id)?.and_then(|m| m.project_id)
+            && self.inner.db.get_project(pid)?.is_some_and(|p| p.confidential)
+        {
+            bail!("le projet de cette réunion est confidentiel");
+        }
         self.inner.db.set_confidential(id, on)?;
         if on {
             // Annule les demandes en attente de cette réunion.

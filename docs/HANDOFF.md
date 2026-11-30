@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (96 in November 2026). Two tests check this:
+  exactly the same commands (97 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 6: per-project settings that narrow the global ones (readable repositories, connectors, correlation, confidential, transcript retention) | ✅ | `core::projects::tests::project_narrows_repositories_and_connectors`, `confidential_project`, `correlation_and_retention_of_a_project`, Playwright `réglages d’un projet` |
 | Projects, step 5: carry-over of open actions and questions into the next report ("Since last time"), restated actions not duplicated (`continues`) | ✅ | `core::projects::tests::open_items_carried_to_the_next_report`, `prompts::tests::report_with_carried_items`, `report::tests::restated_actions_are_not_created_again` |
 | Projects, step 4: likely project preselected before starting and offered while listening; project picker in the menu bar panel; ⌘K "start listening in a project" | ✅ | `core::projects::tests::project_suggested_at_start`, Playwright `projet au démarrage`, `panneau de barre de menu : projet` |
 | Projects, step 3: language per project (live transcription, retranscription, summary, consent message) | ✅ | `core::projects::tests::project_language_reaches_the_report`, acceptance `project_language_sent_to_the_sidecar`, Playwright `projets` |

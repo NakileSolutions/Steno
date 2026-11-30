@@ -328,6 +328,7 @@ pub fn run() {
             commands::set_meetings_project,
             commands::dismiss_project_suggestion,
             commands::suggest_project,
+            commands::set_project_settings,
             commands::check_update,
             commands::install_update,
             commands::restart_app,
