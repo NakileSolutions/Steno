@@ -194,6 +194,8 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         n += 1;
     }
     let s = inner.settings();
+    // Excluded meeting (Settings → Privacy): confidential from the start.
+    let confidential = s.privacy.title_excluded(&title);
     let m = Meeting {
         id: id.clone(),
         title: Some(title),
@@ -201,7 +203,7 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         started_at: steno_protocol::iso8601(&local),
         ended_at: None,
         status: "planned".into(),
-        confidential: false,
+        confidential,
         agent_provider: None,
         agent_session_id: None,
         correlation: Some(s.correlation.mode.clone()),
@@ -243,6 +245,8 @@ pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: O
         inner.db.set_participants(meeting_id, &participants_from_event(ev))?;
         tracing::info!("réunion {meeting_id} : invités de « {} » rattachés", ev.title);
         crate::core::join_series_project(inner, meeting_id)?;
+        // The event's title counts as the meeting's for the excluded meetings (Settings → Privacy).
+        inner.confidential_if_excluded(meeting_id, &ev.title)?;
     }
     Ok(())
 }

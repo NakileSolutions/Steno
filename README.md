@@ -303,6 +303,10 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
+- **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
+  is still transcribed, but made confidential, never sent to the AI. The title is checked when
+  the meeting starts and whenever it changes (call window, calendar event, rename); such a call
+  also gets no "call detected" notification.
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it

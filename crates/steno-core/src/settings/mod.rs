@@ -140,6 +140,15 @@ impl Default for PrivacySettings {
     }
 }
 
+impl PrivacySettings {
+    /// True when `title` contains one of the excluded words (case and accents ignored): such a
+    /// meeting is transcribed but confidential, so nothing of it goes to the agent.
+    pub fn title_excluded(&self, title: &str) -> bool {
+        let t = crate::text::normalize(title);
+        self.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && t.contains(&w))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ProfileSettings {

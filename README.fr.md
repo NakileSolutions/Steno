@@ -309,6 +309,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 - **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
   l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
+- **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
+  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à l'IA. Le titre
+  est vérifié au démarrage et à chaque changement (fenêtre d'appel, événement du calendrier,
+  renommage) ; un tel appel ne déclenche pas non plus la notification « appel détecté ».
 - **Les apartés** (raccourci maintenu) sont exclus du compte rendu, de l'export, de la
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le

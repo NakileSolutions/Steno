@@ -488,6 +488,14 @@ leurs valeurs par défaut. Structure (valeurs par défaut) :
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
   `audio.end_grace_s` : obsolète, ignoré.
 - `correlation.mode` : `off | on_demand | auto`.
+- `privacy.excluded_titles`: excluded meetings. A meeting whose title contains one of these words
+  (case and accents ignored) is still listened to and transcribed, but **confidential**: nothing
+  of it goes to the agent, and no "call detected" notification is shown for such a call. The
+  title is checked when the meeting is planned, when it starts (planned or not), and whenever it
+  gets a new one: call window title, linked calendar event, rename (`rename_meeting`, whatever
+  the meeting's status). The switch cancels its pending jobs and runs, as
+  `set_confidential(id, true)` does; a title without an excluded word never makes a meeting
+  non-confidential again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
   Team import (`import_settings`) also keeps the user's own security choices:

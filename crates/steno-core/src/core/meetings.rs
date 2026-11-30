@@ -28,9 +28,12 @@ impl Core {
         Ok(())
     }
 
+    /// Renames a meeting. A title with an excluded word (Settings → Privacy) makes it
+    /// confidential, whatever its status; a title without one never makes it non-confidential.
     pub fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
         self.inner.db.rename_meeting(id, title.trim())?;
         self.inner.emit(CoreEvent::MeetingsChanged);
+        self.inner.confidential_if_excluded(id, title)?;
         Ok(())
     }
 
@@ -199,6 +202,22 @@ impl Core {
 
     pub fn add_note(&self, meeting_id: &str, text: &str) -> Result<Note> {
         self.inner.db.add_note(meeting_id, text.trim(), "user")
+    }
+}
+
+impl super::Inner {
+    /// Makes a meeting confidential, as [`Core::set_confidential`] does, when `title` (a title it
+    /// just got: call window, calendar event, rename) contains an excluded word (Settings →
+    /// Privacy). Never the other way round. True when it was switched.
+    pub(crate) fn confidential_if_excluded(&self, meeting_id: &str, title: &str) -> Result<bool> {
+        if !self.settings().privacy.title_excluded(title) || self.db.get_meeting(meeting_id)?.is_none_or(|m| m.confidential) {
+            return Ok(false);
+        }
+        let withdrawn = self.db.change_confidentiality(meeting_id, true)?;
+        self.settle(&withdrawn);
+        self.emit(CoreEvent::MeetingsChanged);
+        tracing::info!("meeting {meeting_id}: excluded title, now confidential");
+        Ok(true)
     }
 }
 

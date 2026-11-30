@@ -173,10 +173,7 @@ impl Session {
     }
 
     pub(super) fn title_excluded(&self, title: Option<&str>) -> bool {
-        let Some(t) = title else { return false };
-        let s = self.inner.settings();
-        let nt = crate::text::normalize(t);
-        s.privacy.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && nt.contains(&w))
+        title.is_some_and(|t| self.inner.settings().privacy.title_excluded(t))
     }
 
     pub(super) async fn create_meeting(
@@ -193,8 +190,10 @@ impl Session {
         if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
             let started = steno_protocol::iso8601(&now);
             // A planned meeting of a confidential project (or moved into one) is confidential, and so
-            // is the one the user asked to keep so before it started.
-            let withdrawn = self.inner.db.activate_planned(&p.id, &started, call_app.as_deref(), project_id, self.next_confidential)?;
+            // are the one the user asked to keep so before it started and an excluded meeting
+            // (Settings → Privacy).
+            let confidential = self.next_confidential || self.title_excluded(p.title.as_deref());
+            let withdrawn = self.inner.db.activate_planned(&p.id, &started, call_app.as_deref(), project_id, confidential)?;
             self.inner.settle(&withdrawn);
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());

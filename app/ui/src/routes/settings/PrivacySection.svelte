@@ -83,7 +83,7 @@
   </div>
 </div>
 <div class="field">
-  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Jamais enregistrées si le titre contient l’un de ces mots.')}</span></div>
+  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Transcrites, mais jamais envoyées à l’IA (marquées confidentielles) si le titre contient l’un de ces mots.')}</span></div>
   <div class="field-body"><TagInput bind:values={settings.privacy.excluded_titles} label={t('Titres exclus')} placeholder={t('Ex. RH, médical…')} /></div>
 </div>
 <div class="field danger-zone">
