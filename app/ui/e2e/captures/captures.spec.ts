@@ -181,4 +181,15 @@ test('captures', async ({ page, browser }) => {
   await tray2.waitForTimeout(500);
   await shot(tray2, 'tray-slack');
   await ctx2.close();
+
+  // Project page, Actions tab, after the agent checked them (fake backend: the made-up ORION
+  // project with its checks and evidence; used on the website).
+  const ctx3 = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+  const proj = await ctx3.newPage();
+  await proj.goto('/#/projects/1?tab=actions');
+  const detail3 = proj.getByRole('region', { name: 'Détail du projet' });
+  await detail3.getByRole('button', { name: 'Vérifier avec l’agent' }).click();
+  await expect(detail3.getByRole('group', { name: 'Vérification de l’agent' })).toHaveCount(2);
+  await shot(proj, 'projet-actions');
+  await ctx3.close();
 });
