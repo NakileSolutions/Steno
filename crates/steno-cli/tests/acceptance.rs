@@ -1098,8 +1098,23 @@ async fn project_language_sent_to_the_sidecar() {
         return;
     }
     let log = env().join("sidecar-commands.jsonl");
-    let c =
-        core("project-language", Some(SidecarSpec { program: "sh".into(), args: vec!["-c".into(), format!("cat > '{}'", log.display())] }));
+    let script = r#"
+while IFS= read -r command; do
+    printf '%s\n' "$command" >> "$1"
+    case "$command" in
+        *'"cmd":"start"'*) printf '%s\n' '{"type":"state","state":"listening"}' ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let c = core(
+        "project-language",
+        Some(SidecarSpec {
+            program: "sh".into(),
+            args: vec!["-c".into(), script.into(), "fake-sidecar".into(), log.display().to_string()],
+        }),
+    );
     let p = c.create_project("Acme").unwrap().project.id;
     c.update_project(p, "Acme", "", None, Some("en")).unwrap();
     let starts = || -> Vec<serde_json::Value> {

@@ -77,6 +77,22 @@ final class VocabularyCorrectorTests: XCTestCase {
         XCTAssertEqual(empty.correct("steno"), "steno")
     }
 
+    func testCompetingTermsPreserveNeighboursAndExactMultiwordMatches() {
+        for vocabulary in [["AtlasX", "Atlas"], ["Atlas", "AtlasX"]] {
+            let c = VocabularyCorrector(vocabulary: vocabulary)
+            for text in ["Atlas a redémarré", "l'Atlas a redémarré", "d’Atlas a redémarré", "Atlas l'allume", "Atlas d'abord"] {
+                XCTAssertEqual(c.correct(text), text)
+            }
+        }
+        for vocabulary in [["Atlas Cloud", "Atlas"], ["Atlas", "Atlas Cloud"]] {
+            let c = VocabularyCorrector(vocabulary: vocabulary)
+            XCTAssertEqual(c.correct("Atlas Cloud a redémarré"), "Atlas Cloud a redémarré")
+        }
+        let c = VocabularyCorrector(vocabulary: ["Sténo"])
+        XCTAssertEqual(c.correct("ste\u{301}no"), "Sténo")
+        XCTAssertEqual(c.correct("l'ste\u{301}no, d’ste\u{301}no!"), "l'Sténo, d’Sténo!")
+    }
+
     func testNormalizeAndDistance() {
         XCTAssertEqual(VocabularyCorrector.normalize("Ms-Booking"), "msbooking")
         XCTAssertEqual(VocabularyCorrector.normalize("Éléonore"), "eleonore")

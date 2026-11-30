@@ -11,7 +11,7 @@ impl Session {
                     None if in_person => {
                         let given = title.filter(|t| !t.trim().is_empty());
                         let src = if given.is_some() { "user" } else { "inferred" };
-                        self.create_meeting(given, src, Some(crate::model::ROOM.to_string()), project_id)
+                        self.create_meeting(given, src, Some(crate::model::ROOM.to_string()), project_id).await
                     }
                     None => {
                         let given = title.filter(|t| !t.trim().is_empty());
@@ -21,7 +21,7 @@ impl Session {
                             (None, Some((_, title))) => (title.clone(), "call_window"),
                             (None, None) => (None, "inferred"),
                         };
-                        self.create_meeting(t, src, call.map(|(app, _)| app), project_id)
+                        self.create_meeting(t, src, call.map(|(app, _)| app), project_id).await
                     }
                 };
                 let _ = reply.send(r);

@@ -118,13 +118,25 @@ fn vad_loop(
     channel: Channel,
     start: Instant,
     config: SegmenterConfig,
-    mut wav: Option<WavWriter>,
+    wav: Option<WavWriter>,
     meter: Arc<LevelMeter>,
     rx: Receiver<Chunk>,
     out: Sender<Utterance>,
 ) {
     let mut vad = ChannelVad::make();
     crate::log::info(&format!("canal {} : VAD {}", channel.as_str(), vad.name()));
+    consume_chunks((channel, start), config, wav, meter, rx, out, |frame| vad.probability(frame));
+}
+
+fn consume_chunks(
+    (channel, start): (Channel, Instant),
+    config: SegmenterConfig,
+    mut wav: Option<WavWriter>,
+    meter: Arc<LevelMeter>,
+    rx: Receiver<Chunk>,
+    out: Sender<Utterance>,
+    mut probability: impl FnMut(&[f32]) -> f32,
+) -> usize {
     let mut segmenter = UtteranceSegmenter::new(config);
     let mut pending: Vec<f32> = Vec::with_capacity(VAD_FRAME * 4);
     let rate = SAMPLE_RATE as f64;
@@ -138,8 +150,8 @@ fn vad_loop(
             crate::log::error(&format!("écriture de {} impossible : {e:#}", w.path.display()));
         }
     };
-    let process = |frame: &[f32], segmenter: &mut UtteranceSegmenter, vad: &mut ChannelVad| {
-        let p = vad.probability(frame);
+    let mut process = |frame: &[f32], segmenter: &mut UtteranceSegmenter| {
+        let p = probability(frame);
         for u in segmenter.push(frame, p) {
             let _ = out.send(u);
         }
@@ -150,19 +162,21 @@ fn vad_loop(
         let expected_start = (chunk.at.duration_since(start).as_secs_f64() * rate).round() as i64 - chunk.samples.len() as i64;
         let mut gap = expected_start - (segmenter.position + pending.len()) as i64;
         if gap > gap_threshold {
+            let wav_gap = gap as usize;
             if !pending.is_empty() {
                 let pad = VAD_FRAME - pending.len();
                 pending.resize(VAD_FRAME, 0.0);
                 gap -= pad as i64;
-                process(&pending, &mut segmenter, &mut vad);
+                process(&pending, &mut segmenter);
                 pending.clear();
             }
             crate::log::debug(&format!("canal {} : trou de {:.2} s", channel.as_str(), gap as f64 / rate));
             if let Some(u) = segmenter.skip(gap.max(0) as usize) {
                 let _ = out.send(u);
             }
-            let g = gap.max(0) as usize;
-            write_wav(&mut wav, &mut |w| w.append_silence(g));
+            // The padded VAD frame consumes part of the gap, but none of its zeroes
+            // have reached the WAV: write the full elapsed gap here.
+            write_wav(&mut wav, &mut |w| w.append_silence(wav_gap));
         }
         // 2. Audio réel.
         write_wav(&mut wav, &mut |w| w.append(&chunk.samples));
@@ -171,16 +185,17 @@ fn vad_loop(
         let mut offset = 0;
         while pending.len() - offset >= VAD_FRAME {
             let frame = pending[offset..offset + VAD_FRAME].to_vec();
-            process(&frame, &mut segmenter, &mut vad);
+            process(&frame, &mut segmenter);
             offset += VAD_FRAME;
         }
         pending.drain(..offset);
     }
 
+    let elapsed_samples = segmenter.position + pending.len();
     // Fin de flux : dernière trame partielle puis vidage.
     if !pending.is_empty() {
         pending.resize(VAD_FRAME, 0.0);
-        process(&pending, &mut segmenter, &mut vad);
+        process(&pending, &mut segmenter);
     }
     if let Some(u) = segmenter.flush() {
         let _ = out.send(u);
@@ -190,6 +205,7 @@ fn vad_loop(
     {
         crate::log::warn(&format!("fermeture de {} : {e:#}", w.path.display()));
     }
+    elapsed_samples
 }
 
 fn asr_loop(
@@ -236,6 +252,43 @@ fn asr_loop(
                 on_segment(&u, text);
             }
             Err(e) => on_error(ErrorCode::AsrFailed, format!("Transcription impossible : {e:#}"), true),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn partial_frames_and_repeated_gaps_preserve_exact_wav_offsets() {
+        for initial in [1, 100, 511, 512] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("me.wav");
+            let start = Instant::now();
+            let (tx, rx) = unbounded();
+            let (out, _) = unbounded();
+            for (offset, count, value) in [(0, initial, 0.25), (16_000, 512, 0.5), (32_000, 100, 0.25), (48_000, 512, 0.5)] {
+                tx.send(Chunk { samples: vec![value; count], at: start + Duration::from_secs_f64((offset + count) as f64 / 16_000.0) })
+                    .unwrap();
+            }
+            drop(tx);
+            let elapsed = consume_chunks(
+                (Channel::Me, start),
+                SegmenterConfig::default(),
+                Some(WavWriter::create(&path, 16_000).unwrap()),
+                Arc::new(LevelMeter::default()),
+                rx,
+                out,
+                |_| 0.0,
+            );
+            let samples = crate::wav::load_mono_16k(&path).unwrap();
+            assert_eq!(elapsed, 48_512);
+            assert_eq!(samples.len(), elapsed);
+            assert!(samples[initial..16_000].iter().all(|s| *s == 0.0));
+            assert!(samples[16_000..16_512].iter().all(|s| *s > 0.49));
+            assert!(samples[48_000..48_512].iter().all(|s| *s > 0.49));
         }
     }
 }

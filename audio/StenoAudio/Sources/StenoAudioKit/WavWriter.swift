@@ -23,11 +23,54 @@ final class WavWriter {
         self.sampleRate = sampleRate
         let fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: url.path) {
+            let existing = try FileHandle(forUpdating: url)
+            do {
+                if let bytes = try Self.resumeBytes(existing, sampleRate: sampleRate) {
+                    handle = existing
+                    dataBytes = bytes
+                    try refreshHeader()
+                    return
+                }
+                try existing.close()
+            } catch {
+                try? existing.close()
+                throw error
+            }
+            let backup = url.deletingPathExtension().appendingPathExtension("corrupt-\(UUID().uuidString).wav")
+            try fm.moveItem(at: url, to: backup)
+        }
         guard fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }
         handle = try FileHandle(forWritingTo: url)
         try handle.write(contentsOf: Self.header(sampleRate: sampleRate, dataBytes: 0))
+    }
+
+    /// Only the writer's PCM layout is appendable; stale size fields are expected after a crash.
+    private static func resumeBytes(_ file: FileHandle, sampleRate: Int) throws -> UInt32? {
+        let length = try file.seekToEnd()
+        guard length >= 44, length - 44 < UInt64(UInt32.max - 64), (length - 44) % 2 == 0 else { return nil }
+        try file.seek(toOffset: 0)
+        guard let h = try file.read(upToCount: 44), h.count == 44 else { return nil }
+        let bytes = UInt32(length - 44)
+        let expected = header(sampleRate: sampleRate, dataBytes: bytes)
+        func u32(_ at: Int) -> UInt32 {
+            (0..<4).reduce(UInt32(0)) { $0 | (UInt32(h[at + $1]) << ($1 * 8)) }
+        }
+        guard h[0..<4] == expected[0..<4], h[8..<40] == expected[8..<40],
+              u32(40) % 2 == 0, u32(40) <= bytes, u32(4) >= 36,
+              UInt64(u32(4)) + 8 <= length else { return nil }
+        return bytes
+    }
+
+    /// The two new pipeline clocks share an exact offset in their resumed files.
+    static func alignPair(_ a: WavWriter, _ b: WavWriter) throws {
+        let end = max(a.dataBytes, b.dataBytes)
+        for writer in [a, b] {
+            try writer.appendSilence(Int((end - writer.dataBytes) / 2))
+            try writer.refreshHeader()
+        }
     }
 
     deinit {

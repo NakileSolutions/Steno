@@ -260,20 +260,30 @@ pub(crate) fn slack_huddle_title(windows: &[WindowCandidate]) -> Option<String> 
 
 const ZOOM_MARKERS: &[&str] = &["Zoom Meeting", "Réunion Zoom", "Zoom Réunion", "Zoom Webinar", "Webinaire Zoom"];
 
+/// Only original character boundaries may be used to cut a folded title.
+fn fold_with_boundaries(raw: &str) -> (String, Vec<Option<usize>>) {
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    let mut folded = String::new();
+    let mut boundaries = vec![Some(0)];
+    for (offset, ch) in raw.char_indices() {
+        let piece: String = ch.to_string().nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
+        folded.push_str(&piece);
+        boundaries.resize(folded.len() + 1, None);
+        boundaries[folded.len()] = Some(offset + ch.len_utf8());
+    }
+    (folded, boundaries)
+}
+
 pub(crate) fn zoom_meeting_title(windows: &[WindowCandidate]) -> Option<String> {
     let mut best: Option<(String, i32)> = None;
     for w in windows {
         let raw = strip_decorations(&w.title);
-        let folded_raw = fold(&raw);
-        // Recherche sans casse ni accents : on travaille sur le titre replié (même longueur en
-        // caractères pour du texte latin courant).
+        let (folded_raw, boundaries) = fold_with_boundaries(&raw);
         let Some((marker, pos)) = ZOOM_MARKERS.iter().find_map(|m| folded_raw.find(&fold(m)).map(|p| (*m, p))) else { continue };
         let marker_len = fold(marker).len();
-        let remainder = if folded_raw.len() == raw.len() {
-            format!("{} | {}", &raw[..pos], &raw[pos + marker_len..])
-        } else {
-            folded_raw.replacen(&fold(marker), " | ", 1)
-        };
+        let Some(prefix) = boundaries.get(pos).copied().flatten().and_then(|end| raw.get(..end)) else { continue };
+        let Some(suffix) = boundaries.get(pos + marker_len).copied().flatten().and_then(|start| raw.get(start..)) else { continue };
+        let remainder = format!("{prefix} | {suffix}");
         let topic = parts(&remainder).into_iter().find(|p| !is_zoom_generic(p));
         let score = if topic.is_some() { 3 } else { 2 };
         if score > best.as_ref().map(|b| b.1).unwrap_or(0) {
@@ -381,6 +391,20 @@ pub(crate) fn foreground_title(windows: &[WindowCandidate], app_names: &[&str]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_titles_preserve_original_unicode_boundaries() {
+        for (title, expected) in [
+            ("éZoom MeetingȺ", "é"),
+            ("İZoom Meeting", "İ"),
+            ("e\u{301}Zoom Meeting", "e\u{301}"),
+            ("会議 Zoom Meeting 😀", "会議"),
+            ("Zoom Meeting – Été 中", "Été 中"),
+            ("Zoom Re\u{301}union – Été", "Été"),
+        ] {
+            assert_eq!(zoom_meeting_title(&[w(title, true, true)]).as_deref(), Some(expected), "{title}");
+        }
+    }
 
     fn w(title: &str, main: bool, focused: bool) -> WindowCandidate {
         WindowCandidate { title: title.into(), is_main: main, is_focused: focused }

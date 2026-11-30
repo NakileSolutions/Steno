@@ -16,9 +16,8 @@ actor Controller {
     private var session: CaptureSession?
     /// Micro coupé dans Sténo : appliqué aussi à la capture suivante.
     private var micMuted = false
-    /// Arrêt de capture en cours ou terminé : les WAV ne sont complets (en-tête réécrit,
-    /// fichier fermé) qu'à sa fin. La diarisation l'attend toujours, même au-delà du délai
-    /// après lequel `stopped` est annoncé.
+    /// Capture drain owns the WAV files until their final headers are written and
+    /// the files close. Post-processing and the stopped acknowledgement wait for it.
     private var pendingStop: Task<Void, Never>?
     /// Micro choisi (`start.input_device` ou `set_input`), conservé d'une capture à l'autre.
     private var inputSelection: DeviceSelection = .systemDefault
@@ -206,9 +205,10 @@ actor Controller {
             Log.warn("start.apps : app(s) non surveillée(s) ignorée(s) : \(selection.unknown.joined(separator: ", "))")
         }
         s.setMicMuted(micMuted)
+        // Acknowledge the new session before its audio callbacks can emit segments.
+        output.send(.state(.listening))
         await s.start(tapSource: tapSource(for: snapshot))
         Log.info("capture démarrée (micro \(inputSelection.label), \(options.room ? "présentiel" : "apps " + selection.apps.map(\.id).joined(separator: ", ")), silence \(options.silenceMs) ms, vocabulaire \(options.vocabulary.count) mots, audio \(options.keepAudio ? "conservé" : "non conservé"))")
-        output.send(.state(.listening))
     }
 
     private func stop() async {
@@ -219,14 +219,10 @@ actor Controller {
         session = nil
         let stopping = Task { await s.stop() }
         pendingStop = stopping
-        // Vide les énoncés en cours ; au-delà de 15 s (modèle encore en chargement…), on
-        // annonce l'arrêt quand même et les derniers segments arriveront ensuite.
-        let complete = await runWithTimeout(seconds: 15) { await stopping.value }
-        if complete {
-            Log.info("capture arrêtée")
-        } else {
-            Log.warn("vidage des segments plus long que prévu : arrêt annoncé avant la fin")
-        }
+        // Stopped is a drain boundary. The core bounds the wait and replaces a
+        // stalled process instead of allowing its segments into the next meeting.
+        await stopping.value
+        Log.info("capture stopped")
         output.send(.state(.stopped))
         // Retour au niveau de repos (modèles rechargés au prochain `start`), mais jamais pendant
         // que les derniers énoncés sont encore transcrits.

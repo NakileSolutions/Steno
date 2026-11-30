@@ -10,7 +10,7 @@ impl Session {
             let _ = self.inner.db.end_meeting(&m.id, &now_iso());
             let _ = self.after_end(&m);
         }
-        self.start_sidecar();
+        self.start_sidecar().await;
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
@@ -33,7 +33,7 @@ impl Session {
         }
     }
 
-    pub(super) fn start_sidecar(&mut self) {
+    pub(super) async fn start_sidecar(&mut self) {
         let Some(spec) = self.inner.sidecar_spec.clone() else {
             self.inner.set_live_state(|s| s.sidecar = "missing".into());
             return;
@@ -50,9 +50,11 @@ impl Session {
                 self.send_watch();
                 self.input_device = self.inner.settings().audio.input_device;
                 // Reprise d'une capture interrompue.
-                if self.capturing {
-                    self.t_offset = self.t_max;
-                    self.send_start();
+                if self.capturing
+                    && let Err(e) = self.send_start().await
+                {
+                    let message = self.inner.tr("Reprise de l'enregistrement impossible", "Cannot resume recording");
+                    self.inner.set_live_state(|s| s.last_error = Some(format!("{message}: {e:#}")));
                 }
                 if self.mic_muted {
                     self.send(SidecarCommand::Mute { on: true });
@@ -85,13 +87,24 @@ impl Session {
         }
     }
 
-    fn send_start(&self) {
+    async fn send_start(&mut self) -> Result<()> {
+        if self.sidecar.is_none() {
+            return Ok(());
+        }
         let s = self.inner.settings();
-        let Some(m) = &self.meeting else { return };
+        let Some(m) = &self.meeting else { return Ok(()) };
         let mut vocab = vec![s.voice.wake_word.clone()];
         vocab.extend(s.audio.vocabulary.iter().cloned());
         let dir = crate::paths::cache_dir().join(&m.id);
-        let _ = crate::paths::create_private_dir(&dir);
+        let (resume_dir, last_end) = (dir.clone(), self.t_max);
+        let lang = self.inner.lang();
+        self.t_offset = tokio::task::spawn_blocking(move || {
+            crate::paths::create_private_dir(&resume_dir)?;
+            recording::prepare_resume(&resume_dir, last_end, lang)
+        })
+        .await
+        .with_context(|| self.inner.tr("préparation de l'enregistrement", "prepare recording task"))??;
+        self.accepting_segments = false;
         // Son capté : celui de l'app de l'appel ; sans appel connu, toutes les apps surveillées ;
         // en présentiel, aucune app (micro seul).
         let room = m.in_person();
@@ -106,6 +119,7 @@ impl Session {
             room,
             language: crate::report::meeting_language(&self.inner, m).unwrap_or_else(|| s.live_language()),
         });
+        Ok(())
     }
 
     /// Commande vocale détectée : signal discret joué par le sidecar sur la sortie choisie
@@ -158,7 +172,7 @@ impl Session {
         s.privacy.excluded_titles.iter().map(|w| crate::text::normalize(w)).any(|w| !w.is_empty() && nt.contains(&w))
     }
 
-    pub(super) fn create_meeting(
+    pub(super) async fn create_meeting(
         &mut self,
         title: Option<String>,
         source: &str,
@@ -182,7 +196,7 @@ impl Session {
             }
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
-            return self.begin_meeting(m, call_title);
+            return self.begin_meeting(m, call_title).await;
         }
         let base = format!(
             "{}-{}",
@@ -213,12 +227,12 @@ impl Session {
             project_id,
         };
         self.inner.db.insert_meeting(&m)?;
-        self.begin_meeting(m, call_title)
+        self.begin_meeting(m, call_title).await
     }
 
     /// Démarre la capture pour une réunion (nouvelle ou prévue) et rattache les invités du
     /// calendrier en arrière-plan.
-    fn begin_meeting(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
+    async fn begin_meeting(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
         {
             let inner = self.inner.clone();
             let id = m.id.clone();
@@ -236,7 +250,17 @@ impl Session {
         self.t_offset = 0.0;
         self.t_max = 0.0;
         self.end_at = None;
-        self.send_start();
+        if let Err(error) = self.send_start().await {
+            // No Start was sent. Release the failed meeting so a later Start can
+            // retry after the recording directory becomes writable again.
+            self.capturing = false;
+            self.accepting_segments = false;
+            self.meeting = None;
+            self.inner.db.end_meeting(&m.id, &now_iso())?;
+            self.inner.db.set_meeting_status(&m.id, "error")?;
+            self.inner.emit(CoreEvent::MeetingsChanged);
+            return Err(error);
+        }
         let mc = m.clone();
         self.inner.set_live_state(|st| {
             st.state = "listening".into();
@@ -253,13 +277,41 @@ impl Session {
     }
 
     pub(super) async fn end_meeting(&mut self) -> Result<()> {
+        self.end_meeting_with_timeout(Duration::from_secs(5)).await
+    }
+
+    pub(super) async fn end_meeting_with_timeout(&mut self, drain_timeout: Duration) -> Result<()> {
+        if self.meeting.is_none() {
+            return Ok(());
+        }
+        self.end_at = None;
+        if self.send(SidecarCommand::Stop) {
+            // Own the meeting until the sidecar drains. Commands, including the next
+            // Start, stay queued while final segments are persisted to this meeting.
+            let deadline = tokio::time::Instant::now() + drain_timeout;
+            loop {
+                match tokio::time::timeout_at(deadline, recv_opt(&mut self.events)).await {
+                    Ok(Some(SidecarEvent::State { state })) if state == "stopped" => break,
+                    Ok(Some(event)) => self.on_event(event).await,
+                    Ok(None) => {
+                        self.on_sidecar_exit();
+                        break;
+                    }
+                    Err(_) => {
+                        // Without a drain boundary the process cannot be reused: it
+                        // could still emit A's segments after B acknowledges Start.
+                        self.retire_draining_sidecar().await;
+                        break;
+                    }
+                }
+            }
+        }
+        self.capturing = false;
+        self.accepting_segments = false;
         if let Some(a) = self.assembler.flush(&self.detector) {
             self.handle_assembled(a);
         }
         self.flush_aside();
-        self.send(SidecarCommand::Stop);
-        self.capturing = false;
-        self.end_at = None;
         let Some(m) = self.meeting.take() else { return Ok(()) };
         self.inner.db.end_meeting(&m.id, &now_iso())?;
         self.inner.set_live_state(|st| {
@@ -278,6 +330,38 @@ impl Session {
         }
         self.after_end(&m)?;
         Ok(())
+    }
+
+    async fn retire_draining_sidecar(&mut self) {
+        if let Some(sidecar) = self.sidecar.take() {
+            let shutdown = sidecar.shutdown();
+            tokio::pin!(shutdown);
+            let mut draining = true;
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown => break,
+                    event = recv_opt(&mut self.events), if draining => {
+                        match event {
+                            Some(SidecarEvent::State { state }) if state == "stopped" => draining = false,
+                            Some(event) => self.on_event(event).await,
+                            None => draining = false,
+                        }
+                    }
+                }
+            }
+            if draining {
+                // Process exit can be observed before the stdout reader forwards its
+                // last buffered lines. Keep A's ownership while that reader finishes.
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+                while let Ok(Some(event)) = tokio::time::timeout_at(deadline, recv_opt(&mut self.events)).await {
+                    if matches!(&event, SidecarEvent::State { state } if state == "stopped") {
+                        break;
+                    }
+                    self.on_event(event).await;
+                }
+            }
+        }
+        self.on_sidecar_exit();
     }
 
     /// Après la fin : diarisation puis compte rendu (sauf réunion confidentielle).
