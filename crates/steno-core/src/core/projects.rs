@@ -358,6 +358,88 @@ impl Core {
         ))
     }
 
+    /// The whole project as one Markdown document, for the user to keep or share by hand: base
+    /// context, status, actions (open with their checks, then done), decisions (standing, then
+    /// replaced) and every summary, oldest first. A local export: nothing is sent anywhere.
+    pub fn export_project_markdown(&self, id: i64) -> Result<String> {
+        let p = self.project(id)?;
+        let tr = |fr: &str, en: &str| self.inner.tr(fr, en);
+        let day = |s: &str| s.get(..10).unwrap_or(s).to_string();
+        let mut out = format!(
+            "# {}\n\n_{} {}_\n",
+            p.name,
+            tr("Exporté de Sténo le", "Exported from Sténo on"),
+            jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
+        );
+        if !p.context.trim().is_empty() {
+            out.push_str(&format!("\n## {}\n\n{}\n", tr("Contexte de base", "Base context"), p.context.trim()));
+        }
+        if let Some(s) = self.inner.db.project_status(id)?.filter(|s| !s.markdown.trim().is_empty()) {
+            out.push_str(&format!(
+                "\n## {} ({})\n\n{}\n",
+                tr("État du projet", "Project status"),
+                day(&s.updated_at),
+                demote(&s.markdown, 1)
+            ));
+        }
+        let actions = self.inner.db.list_actions(&crate::model::ActionFilter { project_id: Some(id), ..Default::default() })?;
+        let line = |a: &crate::model::Action| {
+            let mut l = format!("- {}{}", a.owner.as_deref().map(|o| format!("**{o}** — ")).unwrap_or_default(), a.text);
+            if let Some(d) = a.due.as_deref().filter(|d| !d.trim().is_empty()) {
+                l.push_str(&format!(" — {d}"));
+            }
+            if let Some(m) = &a.meeting_started_at {
+                l.push_str(&format!(" ({})", day(m)));
+            }
+            if a.status == "open"
+                && let Some(c) = &a.check
+            {
+                // Same labels as the app (`ProjectBrief.svelte`), and the evidence's link.
+                let label = match c.status.as_str() {
+                    "done" => tr("semble faite", "looks done"),
+                    "in_progress" => tr("en cours", "in progress"),
+                    "not_started" => tr("pas commencée", "not started"),
+                    _ => tr("rien trouvé", "nothing found"),
+                };
+                let evidence = match c.url.as_deref() {
+                    Some(url) => format!("[{}]({url})", if c.evidence.is_empty() { url } else { &c.evidence }),
+                    None => c.evidence.clone(),
+                };
+                l.push_str(&format!("\n  - {} {label} — {evidence}", tr("Vérification de l'agent :", "Agent check:")));
+            }
+            l
+        };
+        for (status, fr, en) in [("open", "Actions en attente", "Pending actions"), ("done", "Actions faites", "Done actions")] {
+            let list: Vec<String> = actions.iter().filter(|a| a.status == status).map(line).collect();
+            if !list.is_empty() {
+                out.push_str(&format!("\n## {}\n\n{}\n", tr(fr, en), list.join("\n")));
+            }
+        }
+        let decisions = self.inner.db.list_decisions(None, Some(id))?;
+        let standing: Vec<String> =
+            decisions.iter().filter(|d| d.replaced_in.is_none()).map(|d| format!("- {} ({})", d.text, day(&d.created_at))).collect();
+        if !standing.is_empty() {
+            out.push_str(&format!("\n## {}\n\n{}\n", tr("Décisions", "Decisions"), standing.join("\n")));
+        }
+        let replaced: Vec<String> = decisions
+            .iter()
+            .filter(|d| d.replaced_in.is_some())
+            .map(|d| format!("- ~~{}~~ ({}) → {}", d.text, day(&d.created_at), d.replaced_by.as_deref().unwrap_or("")))
+            .collect();
+        if !replaced.is_empty() {
+            out.push_str(&format!("\n## {}\n\n{}\n", tr("Décisions remplacées", "Replaced decisions"), replaced.join("\n")));
+        }
+        let reports = self.inner.db.project_reports_for_export(id)?;
+        if !reports.is_empty() {
+            out.push_str(&format!("\n## {}\n", tr("Comptes rendus", "Summaries")));
+            for (title, at, md) in reports {
+                let title = title.unwrap_or_else(|| tr("Réunion sans titre", "Untitled meeting"));
+                out.push_str(&format!("\n### {title} — {}\n\n{}\n", day(&at), demote(strip_title(&md), 2)));
+            }
+        }
+        Ok(out)
+    }
+
     /// Creates a project from a template. As for team settings, an import never widens what the
     /// user chose: automatic correlation becomes « on demand », a retention longer than the
     /// settings' is shortened to theirs, and unknown formats, languages and agents (or invalid
@@ -547,6 +629,33 @@ impl Core {
             });
         }
     }
+}
+
+/// Markdown headings pushed `by` levels down (at most `######`), so a document fits under the
+/// export's own headings.
+fn demote(md: &str, by: usize) -> String {
+    let mut fence = false;
+    md.trim()
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("```") {
+                fence = !fence;
+            }
+            let level = l.chars().take_while(|c| *c == '#').count();
+            if !fence && level > 0 && l[level..].starts_with(' ') {
+                format!("{}{}", "#".repeat((level + by).min(6)), &l[level..])
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A summary without its own first-level title (the export gives one with the date).
+fn strip_title(md: &str) -> &str {
+    let t = md.trim_start();
+    if t.starts_with("# ") { t.split_once('\n').map_or("", |(_, rest)| rest) } else { t }
 }
 
 #[cfg(test)]
@@ -1370,5 +1479,49 @@ mod tests {
             prompt.contains("« Orion »") && prompt.contains("Refonte de l'export.") && prompt.contains("Export en recette"),
             "{prompt}"
         );
+    }
+
+    #[test]
+    fn project_exported_as_markdown() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        core.update_project(p, "Orion", "Refonte de l'export.", None, None).unwrap();
+        meeting(&core, "w1", "Comité Orion", "done");
+        core.set_meeting_project("w1", Some(p)).unwrap();
+        db.save_report("w1", "# Comité Orion — 24/11\n\n## En bref\nExport en recette.\n\n```\n# pas un titre\n```\n", None, None, false)
+            .unwrap();
+        db.replace_decisions_actions(
+            "w1",
+            &["Livrer le 12 mars".into(), "Garder Postgres".into()],
+            &[(Some("Léa".into()), "Publier la note".into(), Some("2026-12-04".into())), (None, "Relire le contrat".into(), None)],
+        )
+        .unwrap();
+        let acts = db.actions("w1").unwrap();
+        db.set_action_check(acts[0].id, Some(("not_started", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42"))))
+            .unwrap();
+        db.set_action_status(acts[1].id, "done").unwrap();
+        let dec = db.decisions("w1").unwrap();
+        meeting(&core, "w2", "Comité Orion", "done");
+        db.set_replaced_decisions("w2", &[(dec[1].id, "Passer à SQLite".into())]).unwrap();
+        db.save_project_status(p, "## Où en est le projet\n- Export en recette", None).unwrap();
+
+        let md = core.export_project_markdown(p).unwrap();
+        assert!(md.starts_with("# Orion\n"), "{md}");
+        for part in [
+            "## Contexte de base\n\nRefonte de l'export.",
+            "### Où en est le projet",
+            "## Actions en attente\n\n- **Léa** — Publier la note — 2026-12-04 (2026-11-24)\n  - Vérification de l'agent : pas commencée — [Note publiée sur le wiki](https://wiki.example.test/notes/42)",
+            "## Actions faites\n\n- Relire le contrat (2026-11-24)",
+            "## Décisions\n\n- Livrer le 12 mars",
+            "## Décisions remplacées\n\n- ~~Garder Postgres~~",
+            "→ Passer à SQLite",
+            "## Comptes rendus\n\n### Comité Orion — 2026-11-24\n\n#### En bref\nExport en recette.",
+            "```\n# pas un titre\n```",
+        ] {
+            assert!(md.contains(part), "missing {part:?} in:\n{md}");
+        }
+        assert!(!md.contains("# Comité Orion — 24/11"), "the summary's own title is replaced");
+        assert_eq!(core.export_project_markdown(9999).unwrap_err().to_string(), "projet introuvable");
     }
 }

@@ -60,7 +60,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   settings for its meetings: readable folders and connectors, correlation, a shorter transcript
   retention, or make them all confidential. It can also use another agent, model or reasoning
   level per use (searches, summary, notes). A project can be exported as a TOML template and
-  imported on another computer or by a teammate (no repositories, connectors or documents).
+  imported on another computer or by a teammate (no repositories, connectors or documents), and
+  a whole project can be exported as one Markdown document (context, status, actions,
+  decisions and every summary).
   The agent can check a project's pending actions, read-only, in its repositories and
   connectors: for each one it suggests a status with its evidence (a merged change, a closed
   ticket…), and you confirm or dismiss it. Sténo never closes an action by itself.

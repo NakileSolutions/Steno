@@ -331,6 +331,7 @@ pub fn run() {
             commands::set_project_settings,
             commands::export_project,
             commands::import_project,
+            commands::export_project_markdown,
             commands::check_project_actions,
             commands::dismiss_action_check,
             commands::refresh_project_status,

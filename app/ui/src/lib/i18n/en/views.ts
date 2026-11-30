@@ -558,6 +558,7 @@ const en: Record<string, string> = {
   'Question sur ce projet': 'Question about this project',
   'Réponse sur le projet': 'Answer about the project',
   'Réponse de l’IA, d’après les réunions du projet': 'AI answer, from the project’s meetings',
+  'Exporter en Markdown': 'Export as Markdown',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
 };

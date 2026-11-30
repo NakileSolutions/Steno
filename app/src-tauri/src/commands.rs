@@ -525,6 +525,12 @@ pub(crate) fn export_project(st: State<'_, AppState>, id: i64) -> R<String> {
     st.core.export_project(id).map_err(er)
 }
 
+/// Read-only.
+#[tauri::command]
+pub(crate) fn export_project_markdown(st: State<'_, AppState>, id: i64) -> R<String> {
+    st.core.export_project_markdown(id).map_err(er)
+}
+
 #[tauri::command]
 pub(crate) fn import_project(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<ProjectDetail> {
     main_window_only(&window)?;

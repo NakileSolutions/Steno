@@ -57,6 +57,8 @@
   let attachId = $state('');
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
+  // Edited and not saved yet: a reload (event from another save) must not put the old text back.
+  let contextDirty = false;
   let uploading = $state(0);
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -86,7 +88,7 @@
       globalRetention = s.privacy?.transcript_retention_days ?? null;
       defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
-      if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
+      if (!project || (!contextDirty && document.activeElement?.id !== `pctx-${id}`)) contextText = p.context;
       if (mine !== loadSeq) return;
       if (saves === saveSeq && !draft) project = p;
       meetings = ms;
@@ -181,6 +183,7 @@
     guide = {};
     guideOpen = false;
     contextText = (before ? `${before}\n\n` : '') + lines.join('\n');
+    contextDirty = true;
     await save({ context: contextText });
   }
 
@@ -190,10 +193,18 @@
     const context = patch.context ?? contextText;
     const template = patch.template === undefined ? project.template : patch.template;
     const language = patch.language === undefined ? (project.language ?? null) : patch.language;
-    if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) return;
+    if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) {
+      // Nothing to save: the text is the saved one again, reloads may refresh it.
+      contextDirty = false;
+      return;
+    }
     try {
       project = await api.updateProject(id, name, context, template, language);
-      contextText = project.context;
+      // Text typed while the save was on its way stays (it is saved on the next blur).
+      if (contextText.trim() === context.trim()) {
+        contextText = project.context;
+        contextDirty = false;
+      }
       await loadProjects();
     } catch (e) {
       toastError(e);
@@ -337,9 +348,21 @@
     }
   }
 
+  async function exportMarkdown() {
+    if (!project) return;
+    try {
+      const md = await api.exportProjectMarkdown(id);
+      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.md`;
+      downloadText(file, md, 'text/markdown');
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   const menuItems: MenuItem[] = $derived([
     { label: t('Renommer'), icon: 'pencil', action: rename },
     { label: project?.archived ? t('Désarchiver') : t('Archiver'), icon: 'download', action: toggleArchived },
+    { label: t('Exporter en Markdown'), icon: 'download', action: exportMarkdown },
     { label: t('Exporter comme modèle'), icon: 'share', action: exportTemplate },
     { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
     { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
@@ -791,6 +814,7 @@
             class="input"
             rows="6"
             bind:value={contextText}
+            oninput={() => (contextDirty = true)}
             onblur={() => save()}
             placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
           ></textarea>
