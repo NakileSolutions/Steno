@@ -1040,7 +1040,14 @@ test.describe('réglages d’un projet', () => {
 
     await detail.getByRole('checkbox', { name: 'Projet confidentiel' }).check();
     await page.getByRole('dialog').getByRole('button', { name: 'Rendre confidentiel' }).click();
-    await expect(detail.getByRole('checkbox', { name: 'Projet confidentiel' })).toBeChecked();
+    // Saved by the core (the text follows the saved project, not the box just ticked).
+    await expect(detail.getByText(/Les réunions du projet sont confidentielles/)).toBeVisible();
+    // Every change was kept, in order.
+    await expect(detail.getByLabel('Modèle : Recherches et corrélation')).toHaveValue('gpt-5.5');
+    await expect(detail.getByLabel('Réflexion : Recherches et corrélation')).toHaveValue('high');
+    await expect(detail.getByLabel('Conservation des transcriptions')).toHaveValue('30');
+    await expect(detail.getByLabel('Corrélation', { exact: true })).toHaveValue('off');
+    await expect(detail.getByRole('checkbox', { name: 'ms-pricing' })).not.toBeChecked();
     await open(page, '/meetings/daily-orion');
     await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
   });
