@@ -57,6 +57,8 @@
   let attachId = $state('');
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
+  // Edited and not saved yet: a reload (event from another save) must not put the old text back.
+  let contextDirty = false;
   let uploading = $state(0);
   let fileInput: HTMLInputElement | undefined = $state();
 
@@ -86,7 +88,7 @@
       globalRetention = s.privacy?.transcript_retention_days ?? null;
       defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
-      if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
+      if (!project || (!contextDirty && document.activeElement?.id !== `pctx-${id}`)) contextText = p.context;
       if (mine !== loadSeq) return;
       if (saves === saveSeq && !draft) project = p;
       meetings = ms;
@@ -181,6 +183,7 @@
     guide = {};
     guideOpen = false;
     contextText = (before ? `${before}\n\n` : '') + lines.join('\n');
+    contextDirty = true;
     await save({ context: contextText });
   }
 
@@ -193,7 +196,11 @@
     if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) return;
     try {
       project = await api.updateProject(id, name, context, template, language);
-      contextText = project.context;
+      // Text typed while the save was on its way stays (it is saved on the next blur).
+      if (contextText.trim() === context.trim()) {
+        contextText = project.context;
+        contextDirty = false;
+      }
       await loadProjects();
     } catch (e) {
       toastError(e);
@@ -803,6 +810,7 @@
             class="input"
             rows="6"
             bind:value={contextText}
+            oninput={() => (contextDirty = true)}
             onblur={() => save()}
             placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
           ></textarea>
