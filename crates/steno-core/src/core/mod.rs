@@ -29,6 +29,7 @@ use crate::settings::Settings;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast};
@@ -57,6 +58,9 @@ pub(crate) struct Inner {
     pub(super) settings_rev: Mutex<Option<String>>,
     pub hook_exe: Option<PathBuf>,
     pub jobs_notify: Notify,
+    /// True while this process owns the heartbeat (`Db::beat_heartbeat`): only the owner
+    /// claims jobs, so a second core next to the app leaves the queue to it.
+    pub(crate) owns_heartbeat: AtomicBool,
     /// Cancellation tokens of the requests being answered.
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
     /// Agent runs in flight (see `run_scope`).
@@ -107,6 +111,26 @@ impl Inner {
         }
         self.apply_settings(Settings::load(&self.db)?);
         Ok(true)
+    }
+
+    /// Jobs left `running` by a process that stopped go back to `pending` (abandoned after 3
+    /// attempts). Only the heartbeat owner may call it: another process's jobs are running.
+    pub(crate) fn recover_jobs(&self) {
+        let abandoned = crate::i18n_messages::localize(self.lang(), crate::jobs::ABANDONED);
+        if let Err(e) = self.db.recover_jobs(&abandoned) {
+            tracing::error!("interrupted jobs not recovered: {e:#}");
+        }
+    }
+
+    /// Records the result of a heartbeat beat; taking the heartbeat over wakes the job runner.
+    pub(crate) fn set_heartbeat_owner(&self, owner: bool) {
+        let was = self.owns_heartbeat.swap(owner, Ordering::SeqCst);
+        if owner && !was {
+            tracing::info!("this process now owns the heartbeat and runs the job queue");
+            self.jobs_notify.notify_one();
+        } else if !owner && was {
+            tracing::warn!("another Sténo process took the heartbeat over; this one stops claiming jobs");
+        }
     }
 
     pub(crate) fn adapter(&self) -> Result<Arc<dyn AgentAdapter>> {
@@ -306,6 +330,7 @@ impl Core {
                 settings_rev: Mutex::new(settings_rev),
                 hook_exe: opts.hook_exe,
                 jobs_notify: Notify::new(),
+                owns_heartbeat: AtomicBool::new(false),
                 cancels: Mutex::new(HashMap::new()),
                 runs: Mutex::default(),
                 report_now: Mutex::new(Default::default()),
@@ -337,10 +362,6 @@ impl Core {
         if self.inner.shutdown.is_cancelled() {
             return;
         }
-        let abandoned = crate::i18n_messages::localize(self.inner.lang(), crate::jobs::ABANDONED);
-        if let Err(e) = self.inner.db.recover_jobs(&abandoned) {
-            tracing::error!("interrupted jobs not recovered: {e:#}");
-        }
         // Read before our own heartbeat overwrites it: another running process (the app while
         // `steno serve` starts) owns the meeting still marked live.
         let other_alive = match self.inner.db.other_process_running() {
@@ -350,7 +371,24 @@ impl Core {
                 true
             }
         };
-        crate::jobs::spawn_runner(self.inner.clone());
+        // The job queue belongs to the heartbeat owner: its `running` jobs are running there, and
+        // `control` jobs need its live session and cancellation tokens. A core started next to
+        // it neither recovers nor claims jobs until it takes the heartbeat over.
+        let owner = !other_alive
+            && match self.inner.db.beat_heartbeat(std::process::id()) {
+                Ok(owner) => owner,
+                Err(e) => {
+                    tracing::error!("heartbeat not written, jobs wait for the next beat: {e:#}");
+                    false
+                }
+            };
+        self.inner.owns_heartbeat.store(owner, Ordering::SeqCst);
+        if owner {
+            self.inner.recover_jobs();
+        } else {
+            tracing::info!("another Sténo process owns the heartbeat and runs the job queue; this one waits until it stops");
+        }
+        crate::jobs::spawn_runner(self.inner.clone(), owner);
         crate::maintenance::spawn(self.inner.clone());
         crate::updates::spawn(self.inner.clone());
         let handle = crate::live::spawn(self.inner.clone(), !other_alive);

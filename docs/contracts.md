@@ -69,6 +69,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   marks it stopped on shutdown if it owns it. A core starting while another process's
   heartbeat is fresh leaves the meeting marked `live` alone (it belongs to that process);
   otherwise it closes it (crash recovery).
+  Only the heartbeat owner runs the job queue: a core starting while another process's
+  heartbeat is fresh (`steno serve` or `steno daemon` next to the app) neither puts the
+  `running` jobs back to `pending` nor claims jobs; the jobs it queues (UI requests,
+  reports…) are run by the owner. Once it takes the heartbeat over, it recovers the
+  `running` jobs left by the previous owner, then claims jobs; a core that loses the
+  heartbeat stops claiming new jobs.
 - `jobs.type = 'control'`: « arrête l'écoute » or « annule » asked from a process that does
   not own the heartbeat (`steno ask`) while another one does. The request stays `queued`
   and the owner runs it (live session, agents' cancellation tokens). Not an AI job: it

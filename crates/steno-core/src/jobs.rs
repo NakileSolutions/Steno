@@ -27,21 +27,31 @@ const PANIC_ERROR: &str = "tâche interrompue par une erreur interne";
 /// Error of a request whose job was interrupted too many times.
 pub(crate) const ABANDONED: &str = "abandonnée après 3 essais";
 
-/// Lance la boucle de traitement en tâche de fond.
-pub(crate) fn spawn_runner(inner: Arc<Inner>) {
+/// Lance la boucle de traitement en tâche de fond. It claims jobs only while this process owns
+/// the heartbeat (`Inner::owns_heartbeat`); `recovered` tells whether the interrupted jobs were
+/// already put back in the queue, else that is done once this process takes the heartbeat over.
+pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
     let tasks = inner.tasks.clone();
     tasks.spawn(async move {
         let running_ai = Arc::new(AtomicUsize::new(0));
         let running_diarize = Arc::new(AtomicUsize::new(0));
         let running_other = Arc::new(AtomicUsize::new(0));
+        let mut recovered = recovered;
         // Checked before every pass: `select!` may pick a wake-up over a shutdown that is also
         // ready, and no job may start once the shutdown is signalled.
         while !inner.shutdown.is_cancelled() {
-            let max = inner.settings().agent.max_parallel.max(1) as usize;
-            // Tâches IA dans la limite de parallélisme.
-            spawn_bounded(&inner, AI_KINDS, &running_ai, max);
-            spawn_bounded(&inner, DIARIZE_KINDS, &running_diarize, MAX_PARALLEL_DIARIZE);
-            spawn_bounded(&inner, OTHER_KINDS, &running_other, MAX_PARALLEL_OTHER);
+            if inner.owns_heartbeat.load(Ordering::SeqCst) {
+                // Once only: after that, the jobs still `running` are this process's own.
+                if !recovered {
+                    inner.recover_jobs();
+                    recovered = true;
+                }
+                let max = inner.settings().agent.max_parallel.max(1) as usize;
+                // Tâches IA dans la limite de parallélisme.
+                spawn_bounded(&inner, AI_KINDS, &running_ai, max);
+                spawn_bounded(&inner, DIARIZE_KINDS, &running_diarize, MAX_PARALLEL_DIARIZE);
+                spawn_bounded(&inner, OTHER_KINDS, &running_other, MAX_PARALLEL_OTHER);
+            }
             tokio::select! {
                 _ = inner.jobs_notify.notified() => {}
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -946,7 +956,8 @@ mod tests {
         let job = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
         core.shutdown();
         core.inner.jobs_notify.notify_one();
-        spawn_runner(core.inner.clone());
+        core.inner.owns_heartbeat.store(true, Ordering::SeqCst);
+        spawn_runner(core.inner.clone(), true);
         tracked_tasks_ended(&core).await;
         assert_eq!(status(&core, job), "pending");
     }

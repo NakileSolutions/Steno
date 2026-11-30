@@ -12,7 +12,11 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
     inner.tasks.spawn(async move {
         let pid = std::process::id();
         loop {
-            let _ = i.db.beat_heartbeat(pid);
+            match i.db.beat_heartbeat(pid) {
+                Ok(owner) => i.set_heartbeat_owner(owner),
+                // The ownership stays as it was; the next beat retries.
+                Err(e) => tracing::warn!("heartbeat: {e:#}"),
+            }
             if let Err(e) = i.reload_settings_if_changed() {
                 tracing::warn!("settings reload: {e:#}");
             }
