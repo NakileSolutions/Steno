@@ -244,6 +244,11 @@ impl Session {
             st.aside = false;
         });
         self.inner.emit(CoreEvent::MeetingsChanged);
+        if let Some(pid) = m.project_id
+            && let Err(e) = crate::action_check::remind_overdue(&self.inner, pid)
+        {
+            tracing::debug!("rappel des actions en retard impossible : {e:#}");
+        }
         Ok(m)
     }
 

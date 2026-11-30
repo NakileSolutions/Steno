@@ -231,6 +231,12 @@ impl Core {
         self.meeting_context_changed(meeting_id)?;
         self.sync_live_project(&[meeting_id.to_string()], project_id);
         self.inner.emit(CoreEvent::MeetingsChanged);
+        // Attached while listening: the same reminder as when listening starts in the project.
+        if let Some(pid) = project_id
+            && m.status == "live"
+        {
+            crate::action_check::remind_overdue(&self.inner, pid)?;
+        }
         Ok(())
     }
 
@@ -1280,5 +1286,55 @@ mod tests {
         // Preparing w2 itself: the meeting before it.
         assert_eq!(core.project_brief(p, Some("w2")).unwrap().last_meeting.map(|m| m.id), Some("w1".into()));
         assert_eq!(core.project_brief(p, Some("inconnue")).unwrap_err().to_string(), "réunion introuvable");
+    }
+
+    #[test]
+    fn overdue_actions_reminded_when_listening_starts() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        meeting(&core, "w1", "Comité Orion", "done");
+        meeting(&core, "secret", "Comité RH", "done");
+        meeting(&core, "now", "Comité Orion", "live");
+        core.set_meeting_project("w1", Some(p)).unwrap();
+        core.set_meeting_project("secret", Some(p)).unwrap();
+        db.replace_decisions_actions(
+            "w1",
+            &[],
+            &[
+                (Some("Léa".into()), "Publier la note".into(), Some("2000-01-10".into())),
+                (None, "Relire le contrat".into(), Some("vendredi".into())),
+                (None, "Préparer la démo".into(), Some("2999-01-01".into())),
+            ],
+        )
+        .unwrap();
+        db.replace_decisions_actions("secret", &[], &[(None, "Revoir les salaires".into(), Some("2000-01-01".into()))]).unwrap();
+        db.set_confidential("secret", true).unwrap();
+        let late = crate::action_check::overdue_actions(&core.inner, p, "2026-11-30").unwrap();
+        assert_eq!(
+            late.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(),
+            ["Publier la note"],
+            "free text, future and confidential left out"
+        );
+
+        // Attaching the live meeting to the project reminds the overdue actions.
+        let mut rx = core.subscribe();
+        core.set_meeting_project("now", Some(p)).unwrap();
+        let mut notes = vec![];
+        while let Ok(e) = rx.try_recv() {
+            if let CoreEvent::Notify { title, body, route } = e {
+                notes.push((title, body, route));
+            }
+        }
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].0, "⏰ Orion : 1 action(s) en retard");
+        assert_eq!(notes[0].1, "Léa — Publier la note");
+        assert_eq!(notes[0].2.as_deref(), Some(format!("/projects/{p}?tab=actions").as_str()));
+
+        // A meeting that is over, or nothing overdue: no reminder.
+        let mut rx = core.subscribe();
+        core.set_meeting_project("w1", None).unwrap();
+        core.set_meeting_project("w1", Some(p)).unwrap();
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).all(|e| !matches!(e, CoreEvent::Notify { .. })));
     }
 }

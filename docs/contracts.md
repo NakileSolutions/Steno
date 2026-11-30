@@ -77,6 +77,10 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   finished meeting. One runs at a time (both load large models in the audio sidecar and
   read the whole recording); the others stay `pending` until it ends. Not an AI job: it
   never waits behind `agent.max_parallel`.
+- **Overdue actions reminder**: when listening starts in a meeting of a project (or a meeting
+  being listened to is attached to one), a notification lists its overdue open actions (due date
+  `YYYY-MM-DD` before today, not from confidential meetings; free-text due dates never count),
+  linking to `/projects/<id>?tab=actions`. Only a reminder: nothing starts or changes.
 - `jobs.type = 'check_actions'` (payload `{"project_id": n}`, no `meeting_id`): read-only check
   of a project's open actions by the agent (search use, the project's agent if it sets one),
   with the project's correlation sources and budget. Up to 30 open actions, most recent first,
