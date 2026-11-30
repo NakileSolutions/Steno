@@ -26,8 +26,12 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     await detail.getByLabel('Contexte de base').fill('Bascule prévue le 12 mars.');
     await detail.getByLabel('Format du compte rendu').selectOption('client');
     await expect(detail.getByText('Format : Point client')).toBeVisible();
+    await detail.getByLabel('Langue des réunions').selectOption('en');
+    await expect(detail.getByText('Langue : Anglais')).toBeVisible();
     const p = await invoke('get_project', { id: projectId });
-    expect([p.name, p.context, p.template]).toEqual(['Migration Atlas', 'Bascule prévue le 12 mars.', 'client']);
+    expect([p.name, p.context, p.template, p.language]).toEqual(['Migration Atlas', 'Bascule prévue le 12 mars.', 'client', 'en']);
+    const bad = await page.request.post('/api/invoke/update_project', { data: { id: projectId, name: 'X', language: 'xx' } });
+    expect(bad.ok()).toBe(false);
 
     // Rattachement depuis la page de la réunion : son format devient celui du projet.
     await go(page, `/meetings/${planned.id}`);

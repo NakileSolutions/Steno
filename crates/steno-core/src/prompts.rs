@@ -323,7 +323,7 @@ pub(crate) fn report(meeting: &Meeting, date: &str, transcript: &str, notes: &[N
             instructions.trim()
         ));
     }
-    guidance.push_str(crate::i18n::report_language(&ctx.lang));
+    guidance.push_str(&crate::i18n::report_language(&ctx.lang));
     let people = if ctx.participants.is_empty() {
         String::new()
     } else {

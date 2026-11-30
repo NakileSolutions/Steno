@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SPOKEN_LANGUAGES } from '../../lib/languages';
   import type { Settings } from '../../lib/types';
   import TagInput from '../../lib/components/TagInput.svelte';
   import CallApps from './CallApps.svelte';
@@ -13,16 +14,7 @@
     { id: 'aside', label: tk('Aparté (maintenir)') },
     { id: 'quick_note', label: tk('Note rapide') },
   ] as const;
-  const FINAL_LANGUAGES = [
-    ['off', tk('Désactivée (garder le direct)')],
-    ['fr', tk('Français')],
-    ['en', tk('Anglais')],
-    ['es', tk('Espagnol')],
-    ['de', tk('Allemand')],
-    ['it', tk('Italien')],
-    ['pt', tk('Portugais')],
-    ['nl', tk('Néerlandais')],
-  ] as const;
+  const FINAL_LANGUAGES = [['off', tk('Désactivée (garder le direct)')], ...SPOKEN_LANGUAGES] as const;
 </script>
 
 <InputDevice bind:settings={settings} />

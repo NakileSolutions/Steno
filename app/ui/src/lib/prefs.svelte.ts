@@ -44,8 +44,9 @@ export function loadPrefs(): void {
 }
 
 /** Consent message to copy into the call's chat, in the interface language unless edited. */
-export function consentToCopy(): string {
-  return consentMessage(prefs.consentMessage);
+/** `lang`: language of the meeting's project, for a never-edited message. */
+export function consentToCopy(lang?: string | null): string {
+  return consentMessage(prefs.consentMessage, lang);
 }
 
 /** « Pour arrêter : bouton, ⌃⌥S, ou dites « Sténo, arrête l’écoute » ». */

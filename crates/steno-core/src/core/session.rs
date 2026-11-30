@@ -26,8 +26,12 @@ impl Core {
 
     /// `in_person` : réunion en présentiel, sans app de visio (micro du Mac seul).
     pub async fn start_meeting_with(&self, title: Option<String>, in_person: bool) -> Result<Meeting> {
+        self.start_live(title, in_person, None).await
+    }
+
+    pub(super) async fn start_live(&self, title: Option<String>, in_person: bool, project_id: Option<i64>) -> Result<Meeting> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        if !self.inner.send_live(LiveCmd::Start { title, in_person, reply: tx }) {
+        if !self.inner.send_live(LiveCmd::Start { title, in_person, project_id, reply: tx }) {
             bail!("la session en direct n'est pas démarrée");
         }
         rx.await.context("session en direct arrêtée")?

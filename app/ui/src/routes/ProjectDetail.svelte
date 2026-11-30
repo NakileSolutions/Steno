@@ -16,6 +16,7 @@
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
+  import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
 
   let { id }: { id: number } = $props();
 
@@ -102,14 +103,15 @@
     context: '',
   } as Record<string, string>);
 
-  async function save(patch: { name?: string; context?: string; template?: string | null } = {}) {
+  async function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}) {
     if (!project) return;
     const name = patch.name ?? project.name;
     const context = patch.context ?? contextText;
     const template = patch.template === undefined ? project.template : patch.template;
-    if (name === project.name && context.trim() === project.context && template === project.template) return;
+    const language = patch.language === undefined ? (project.language ?? null) : patch.language;
+    if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) return;
     try {
-      project = await api.updateProject(id, name, context, template);
+      project = await api.updateProject(id, name, context, template, language);
       contextText = project.context;
       await loadProjects();
     } catch (e) {
@@ -283,6 +285,7 @@
         <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
         {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
         <span class="mi"><Icon name="note" size={13} />{t('Format : {name}', { name: templateName(project.template) })}</span>
+        {#if languageLabel(project.language)}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: t(languageLabel(project.language)!) })}</span>{/if}
         {#if project.archived}<span class="badge">{t('Archivé')}</span>{/if}
       </div>
       <div class="tabs" role="tablist" aria-label={t('Sections du projet')} tabindex="-1" onkeydown={tabKey}>
@@ -441,6 +444,13 @@
             {/if}
           </select>
           <p class="faint small">{t('Utilisé pour les réunions du projet qui n’ont pas de format choisi.')}</p>
+
+          <label class="lbl" for="plang-{id}">{t('Langue des réunions')}</label>
+          <select id="plang-{id}" class="input tpl" value={project.language ?? ''} onchange={(e) => save({ language: e.currentTarget.value || null })}>
+            <option value="">{t('Celle des réglages')}</option>
+            {#each SPOKEN_LANGUAGES as [code, label] (code)}<option value={code}>{t(label)}</option>{/each}
+          </select>
+          <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
         </div>
       {/if}
     </div>{/key}

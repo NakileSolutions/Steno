@@ -100,6 +100,7 @@ Migrations after `001_init.sql` (the schema above):
 | `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written). |
 | `005_planning.sql` | `meeting_context.event_id TEXT`: link to the calendar event; `meeting_participants(id, meeting_id, name, email, source DEFAULT 'manual')`: invited participants, index `meeting_participants(meeting_id, id)`. Planned meetings use `meetings.status = 'planned'`, with `started_at` set to the scheduled time. |
 | `006_projects.sql` | `projects(id, name, context DEFAULT '', template, archived DEFAULT 0, created_at, updated_at)`: meetings grouped by hand, with a base context (free text) and a report format; `project_files(id, project_id, name, kind, size, text, truncated, added_at)`: documents of the base context (`ON DELETE CASCADE` on `projects`), index `project_files(project_id, id)`; `meetings.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a meeting belongs to at most one project, deleting a project detaches its meetings; index `meetings(project_id, started_at)`. |
+| `007_project_language.sql` | `projects.language TEXT`: spoken language of the project's meetings (ISO 639-1, one of the retranscription languages), `NULL` = the settings'. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -193,8 +194,9 @@ command and every message against both sides.
   défaut du système, en suivant ses changements). `set_input` change de micro pendant la
   capture sans l'interrompre (au plus un court trou, horloge `t0/t1` conservée).
 - `start.language`: ISO code of the spoken language, hinted to the live recognizer. The core
-  sends the end-of-meeting retranscription language (`audio.final_transcription`) when one is
-  set, otherwise the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
+  sends the language of the meeting's project when it sets one, else the end-of-meeting
+  retranscription language (`audio.final_transcription`) when one is set, otherwise the
+  interface language. The macOS sidecar passes it to Parakeet (FluidAudio
   script filter; `fr` also blocks English function words, so an English meeting must not get
   it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
@@ -505,7 +507,8 @@ type WakeDetect = { detected: boolean; intent: string | null; query: string | nu
 type DoctorItem = { name: string; status: "ok" | "warn" | "error"; message: string; fix: string | null };
 type Project = { id: number; name: string; context: string /* base context, free text */;
   template: string | null /* report format, null = the settings' default */; archived: boolean;
-  created_at: string; updated_at: string | null };
+  created_at: string; updated_at: string | null;
+  language: string | null /* spoken language of its meetings (ISO 639-1), null = the settings' */ };
 type ProjectSummary = Project & { meeting_count: number /* planned ones excluded */; open_actions: number;
   last_meeting_at: string | null; next_meeting_at: string | null /* next planned meeting */ };
 type ProjectFile = { id: number; project_id: number; name: string; kind: string; size: number; chars: number;
@@ -607,7 +610,7 @@ type Settings = /* section 4 */;
 | `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first) |
 | `get_project` | `id: number` | `ProjectDetail` |
 | `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
-| `update_project` | `id: number, name, context?: string, template?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept) and report format of the project's meetings (`null` = the settings' default). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
+| `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
 | `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
 | `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live) |
 | `add_project_file` | `id: number, name, data` (base64, 20 MB max) | `ProjectFile`: document of the base context, text extracted as for `add_context_file`. With each report of the project's meetings, the meeting's own documents come first within the 150,000 characters of documents; the project's get what is left, up to `doc_limit` (100,000) |

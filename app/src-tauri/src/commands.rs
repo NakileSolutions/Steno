@@ -445,9 +445,10 @@ pub(crate) fn update_project(
     name: String,
     context: Option<String>,
     template: Option<String>,
+    language: Option<String>,
 ) -> R<ProjectDetail> {
     main_window_only(&window)?;
-    st.core.update_project(id, &name, context.as_deref().unwrap_or_default(), template.as_deref()).map_err(er)
+    st.core.update_project(id, &name, context.as_deref().unwrap_or_default(), template.as_deref(), language.as_deref()).map_err(er)
 }
 
 #[tauri::command]

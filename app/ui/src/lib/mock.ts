@@ -866,7 +866,9 @@ export function createMockBackend(): Backend {
       const p = findProject(a.id);
       const t = (a.template as string | null) || null;
       if (t && !templatesList().some((x) => x.id === t)) throw `Format de compte rendu inconnu : ${t}`;
-      Object.assign(p, { name: projectName(a.name), context: String(a.context ?? '').trim(), template: t, updated_at: iso(new Date()) });
+      const lang = (a.language as string | null) || null;
+      if (lang && !['fr', 'en', 'es', 'de', 'it', 'pt', 'nl'].includes(lang)) throw `Langue inconnue : ${lang}`;
+      Object.assign(p, { name: projectName(a.name), context: String(a.context ?? '').trim(), template: t, language: lang, updated_at: iso(new Date()) });
       emit('steno://meetings', null);
       return clone(p);
     },

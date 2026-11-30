@@ -47,16 +47,30 @@ impl Core {
         self.project_detail(id)
     }
 
-    /// Name, base context (free text) and report format (`None` = the settings' default).
-    pub fn update_project(&self, id: i64, name: &str, context: &str, template: Option<&str>) -> Result<ProjectDetail> {
+    /// Name, base context (free text), report format (`None` = the settings' default) and spoken
+    /// language of the meetings (`None` = the settings').
+    pub fn update_project(
+        &self,
+        id: i64,
+        name: &str,
+        context: &str,
+        template: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<ProjectDetail> {
         self.project(id)?;
         let name = clean_name(name)?;
         let template = template.map(str::trim).filter(|t| !t.is_empty());
         if let Some(t) = template {
             crate::report::template(&self.settings(), t).with_context(|| format!("modèle de compte rendu inconnu : {t}"))?;
         }
+        let language = language.map(str::trim).filter(|l| !l.is_empty());
+        if let Some(l) = language
+            && !crate::settings::FINAL_LANGUAGES.contains(&l)
+        {
+            bail!("langue inconnue : {l}");
+        }
         let (context, _) = crate::context::cap(context.trim(), crate::context::MAX_FILE_CHARS);
-        self.inner.db.update_project(id, &name, &context, template)?;
+        self.inner.db.update_project(id, &name, &context, template, language)?;
         self.project_touched(id)?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(id)
@@ -206,20 +220,14 @@ impl Core {
     }
 
     /// Starts listening, in a project if given (`None`: the planned meeting's project, if any).
+    /// The project is set before the capture starts, so its language reaches the recognizer.
     pub async fn start_meeting_in(&self, title: Option<String>, in_person: bool, project_id: Option<i64>) -> Result<Meeting> {
         if let Some(pid) = project_id
             && self.project(pid)?.archived
         {
             bail!("ce projet est archivé");
         }
-        let mut m = self.start_meeting_with(title, in_person).await?;
-        if let Some(pid) = project_id
-            && m.project_id != Some(pid)
-        {
-            self.set_meeting_project(&m.id, Some(pid))?;
-            m.project_id = Some(pid);
-        }
-        Ok(m)
+        self.start_live(title, in_person, project_id).await
     }
 
     /// The project's base context or format changed: reports of its meetings that still wait
@@ -286,8 +294,8 @@ mod tests {
         assert!(core.create_project("   ").is_err(), "empty name refused");
         let p = core.create_project("  Refonte   Nova ").unwrap();
         assert_eq!(p.project.name, "Refonte Nova");
-        assert!(core.update_project(p.project.id, "Nova", "", Some("inconnu")).is_err(), "unknown format refused");
-        let p = core.update_project(p.project.id, "Nova", "  Objectif : TVA belge  ", Some("daily")).unwrap();
+        assert!(core.update_project(p.project.id, "Nova", "", Some("inconnu"), None).is_err(), "unknown format refused");
+        let p = core.update_project(p.project.id, "Nova", "  Objectif : TVA belge  ", Some("daily"), None).unwrap();
         assert_eq!((p.project.context.as_str(), p.project.template.as_deref()), ("Objectif : TVA belge", Some("daily")));
 
         meeting(&core, "m1", "Point Nova", "done");
@@ -332,7 +340,7 @@ mod tests {
         assert_eq!(core.meeting_context("m1").unwrap().inherited_source.as_deref(), Some("title"));
 
         let p = core.create_project("Nova").unwrap().project.id;
-        core.update_project(p, "Nova", "Livraison prévue en mars.", Some("client")).unwrap();
+        core.update_project(p, "Nova", "Livraison prévue en mars.", Some("client"), None).unwrap();
         let doc = base64::engine::general_purpose::STANDARD.encode("Taux de TVA belge : 21 %.");
         let f = core.add_project_file(p, "cadrage.md", &doc).unwrap();
         assert_eq!(core.project_detail(p).unwrap().doc_chars, f.chars);
@@ -406,6 +414,25 @@ mod tests {
         core.dismiss_project_suggestion(&s[0].key).unwrap();
         core.dismiss_project_suggestion(&s[0].key).unwrap();
         assert!(core.suggest_projects().unwrap().is_empty());
+    }
+
+    /// The project's language wins over the settings' for the summary; an unknown code is refused.
+    #[test]
+    fn project_language_reaches_the_report() {
+        let core = core();
+        meeting(&core, "m1", "Client call", "done");
+        let m = core.db().get_meeting("m1").unwrap().unwrap();
+        assert_eq!(crate::report::meeting_language(&core.inner, &m), None);
+        let p = core.create_project("Acme").unwrap().project.id;
+        assert!(core.update_project(p, "Acme", "", None, Some("xx")).is_err(), "unknown language refused");
+        core.update_project(p, "Acme", "", None, Some("en")).unwrap();
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        let m = core.db().get_meeting("m1").unwrap().unwrap();
+        assert_eq!(crate::report::meeting_language(&core.inner, &m).as_deref(), Some("en"));
+        assert_eq!(crate::report::report_context(&core.inner, &m).unwrap().lang, "en");
+        // Back to the settings' language.
+        core.update_project(p, "Acme", "", None, None).unwrap();
+        assert_eq!(crate::report::meeting_language(&core.inner, &m), None);
     }
 
     #[test]

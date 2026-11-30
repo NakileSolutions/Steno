@@ -405,6 +405,13 @@ pub(crate) fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Opt
     Ok(inner.db.template_for_title(title, &meeting.id)?.filter(|id| template(&s, id).is_some()))
 }
 
+/// Spoken language of a meeting set by its project (ISO 639-1), `None` without a project
+/// or when the project follows the settings.
+pub(crate) fn meeting_language(inner: &Inner, meeting: &Meeting) -> Option<String> {
+    let pid = meeting.project_id?;
+    inner.db.get_project(pid).ok().flatten()?.language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str()))
+}
+
 /// Contexte, documents et modèle de la réunion, pour la demande de compte rendu.
 pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::prompts::ReportContext> {
     let c = inner.db.meeting_context(&meeting.id)?;
@@ -426,7 +433,8 @@ pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::
         docs: inner.db.context_texts(&meeting.id)?,
         project,
         template,
-        lang: s.lang().to_string(),
+        // The project's language wins over the interface language for the summary.
+        lang: meeting_language(inner, meeting).unwrap_or_else(|| s.lang().to_string()),
         participants: inner.db.participants(&meeting.id)?.into_iter().map(|p| p.name).collect(),
     })
 }

@@ -251,6 +251,15 @@ describe('English interface defaults', () => {
     expect(consentMessage(` ${DEFAULT_CONSENT_MESSAGE}\n`)).toBe(DEFAULT_CONSENT_MESSAGE);
   });
 
+  it('a never-edited consent message follows the project language (French or English)', () => {
+    setLang('fr');
+    expect(consentMessage(DEFAULT_CONSENT_MESSAGE, 'en')).toBe(DEFAULT_CONSENT_MESSAGE_EN);
+    expect(consentMessage('', 'de')).toBe(DEFAULT_CONSENT_MESSAGE);
+    expect(consentMessage('Je transcris cette réunion.', 'en')).toBe('Je transcris cette réunion.');
+    setLang('en');
+    expect(consentMessage(DEFAULT_CONSENT_MESSAGE_EN, 'fr')).toBe(DEFAULT_CONSENT_MESSAGE);
+  });
+
   it('withLocalizedConsent only replaces a default message', () => {
     setLang('en');
     const s = { privacy: { consent_message: DEFAULT_CONSENT_MESSAGE } } as unknown as Settings;

@@ -467,5 +467,9 @@ const en: Record<string, string> = {
   'Suggérés d’après vos réunions': 'Suggested from your meetings',
   'projet existant': 'existing project',
   'Ne plus proposer « {name} »': 'Stop suggesting “{name}”',
+  'Langue : {name}': 'Language: {name}',
+  'Langue des réunions': 'Meeting language',
+  'Celle des réglages': 'Same as the settings',
+  'Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.': 'Live transcription, end-of-meeting retranscription and summary. Also applies to regenerated summaries.',
 };
 export default en;

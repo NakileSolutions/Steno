@@ -444,6 +444,8 @@ export type Project = {
   archived: boolean;
   created_at: string;
   updated_at: string | null;
+  /** Langue parlée des réunions (code ISO), `null` = celle des réglages. */
+  language?: string | null;
 };
 export type ProjectSummary = Project & {
   meeting_count: number;

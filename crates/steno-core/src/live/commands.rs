@@ -5,13 +5,13 @@ use super::*;
 impl Session {
     pub(super) async fn on_cmd(&mut self, c: LiveCmd) {
         match c {
-            LiveCmd::Start { title, in_person, reply } => {
+            LiveCmd::Start { title, in_person, project_id, reply } => {
                 let r = match &self.meeting {
                     Some(m) => Ok(m.clone()),
                     None if in_person => {
                         let given = title.filter(|t| !t.trim().is_empty());
                         let src = if given.is_some() { "user" } else { "inferred" };
-                        self.create_meeting(given, src, Some(crate::model::ROOM.to_string()))
+                        self.create_meeting(given, src, Some(crate::model::ROOM.to_string()), project_id)
                     }
                     None => {
                         let given = title.filter(|t| !t.trim().is_empty());
@@ -21,7 +21,7 @@ impl Session {
                             (None, Some((_, title))) => (title.clone(), "call_window"),
                             (None, None) => (None, "inferred"),
                         };
-                        self.create_meeting(t, src, call.map(|(app, _)| app))
+                        self.create_meeting(t, src, call.map(|(app, _)| app), project_id)
                     }
                 };
                 let _ = reply.send(r);

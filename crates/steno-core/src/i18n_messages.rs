@@ -52,6 +52,7 @@ static TABLE: &[(&str, &str)] = &[
     ("projet introuvable", "project not found"),
     ("le nom du projet est vide", "the project name is empty"),
     ("ce projet est archivé", "this project is archived"),
+    ("langue inconnue : {}", "unknown language: {}"),
     ("une réunion du projet est en cours", "a meeting of the project is in progress"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),

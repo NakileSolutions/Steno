@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 3: language per project (live transcription, retranscription, summary, consent message) | ✅ | `core::projects::tests::project_language_reaches_the_report`, acceptance `project_language_sent_to_the_sidecar`, Playwright `projets` |
 | Projects, step 2: projects suggested from recurring titles in the history, reviewed then attached in bulk | ✅ | `core::projects::tests::suggestions_from_the_history`, `text::tests::series_name_*`, Playwright `projets suggérés` |
 
 ## 5. Tests

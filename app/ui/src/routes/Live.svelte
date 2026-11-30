@@ -242,7 +242,8 @@
   let consentDismissed = $state<string | null>(null);
   const showConsent = $derived(!!meeting && prefs.consentReminder && consentDismissed !== meeting.id && s.state !== 'processing');
   async function copyConsent() {
-    if (await copyText(consentToCopy())) {
+    const lang = projects.list.find((p) => p.id === meeting?.project_id)?.language;
+    if (await copyText(consentToCopy(lang))) {
       toast(t('Message copié : collez-le dans le chat de l’appel.'));
       consentDismissed = meeting?.id ?? null;
     }
