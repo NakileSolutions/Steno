@@ -1,6 +1,6 @@
 //! `steno mcp` : serveur MCP local, stdio, **lecture seule** (PLAN §9).
 //! JSON-RPC 2.0, one message per line. Asides (private transcript and requests made in an
-//! aside) and confidential meetings are never returned.
+//! aside), confidential meetings and confidential projects are never returned.
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -12,9 +12,11 @@ const PROTOCOL: &str = "2025-06-18";
 
 fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
+    #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
+    let PROJECT = json!({"type": ["integer", "string"], "description": "projet : identifiant ou nom (voir list_projects)"});
     json!([
         {"name": "search_meetings", "description": "Recherche plein texte dans les transcriptions et comptes rendus des réunions. Renvoie les réunions et des extraits.",
-         "inputSchema": s(json!({"query": {"type": "string"}, "from": {"type": "string", "description": "date ISO (incluse)"}, "to": {"type": "string", "description": "date ISO (incluse)"}}), &["query"]),
+         "inputSchema": s(json!({"query": {"type": "string"}, "from": {"type": "string", "description": "date ISO (incluse)"}, "to": {"type": "string", "description": "date ISO (incluse)"}, "project": PROJECT}), &["query"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_meeting", "description": "Détails d'une réunion : titre, dates, intervenants, notes, demandes, décisions, actions.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
@@ -24,12 +26,16 @@ fn tools() -> Value {
         {"name": "get_report", "description": "Compte rendu (markdown) d'une réunion.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
         {"name": "list_decisions", "description": "Décisions prises en réunion, les plus récentes d'abord.",
-         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}}), &[]), "annotations": {"readOnlyHint": true}},
+         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}, "project": PROJECT}), &[]), "annotations": {"readOnlyHint": true}},
         {"name": "list_actions", "description": "Actions décidées en réunion (qui / quoi / échéance).",
-         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}}), &[]),
+         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}, "project": PROJECT}), &[]),
          "annotations": {"readOnlyHint": true}},
         {"name": "list_report_templates", "description": "Formats de compte rendu de l'utilisateur (prédéfinis puis perso) : nom, description et consignes de rédaction, pour réécrire un compte rendu dans le format voulu.",
-         "inputSchema": s(json!({}), &[]), "annotations": {"readOnlyHint": true}}
+         "inputSchema": s(json!({}), &[]), "annotations": {"readOnlyHint": true}},
+        {"name": "list_projects", "description": "Projets de l'utilisateur (réunions regroupées à la main) : nom, contexte de base, nombre de réunions et d'actions en attente, dernière et prochaine réunion.",
+         "inputSchema": s(json!({"include_archived": {"type": "boolean"}}), &[]), "annotations": {"readOnlyHint": true}},
+        {"name": "get_project", "description": "Un projet : contexte de base, état rédigé par l'agent, actions en attente (avec leur vérification par l'agent et sa preuve) et décisions encore valables.",
+         "inputSchema": s(json!({"project": PROJECT}), &["project"]), "annotations": {"readOnlyHint": true}}
     ])
 }
 
@@ -47,8 +53,56 @@ fn public_meeting(db: &Db, a: &Value) -> Result<String> {
     }
 }
 
+/// Project named by `project` (id or name, case-insensitive), if given. A confidential or
+/// unknown project gives the same error, so a confidential project's existence is never revealed.
+fn project_arg(db: &Db, a: &Value) -> Result<Option<i64>> {
+    let Some(v) = a.get("project").filter(|v| !v.is_null()) else { return Ok(None) };
+    let found = match v {
+        Value::Number(n) => n.as_i64().and_then(|id| db.get_project(id).ok().flatten()),
+        Value::String(s) if s.trim().parse::<i64>().is_ok() => s.trim().parse().ok().and_then(|id| db.get_project(id).ok().flatten()),
+        Value::String(s) => {
+            let want = s.trim().to_lowercase();
+            db.list_projects(true)?.into_iter().map(|p| p.project).find(|p| p.name.to_lowercase() == want)
+        }
+        _ => None,
+    };
+    match found {
+        Some(p) if !p.confidential => Ok(Some(p.id)),
+        _ => anyhow::bail!("projet introuvable"),
+    }
+}
+
 pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
+    let project = project_arg(db, a)?;
     Ok(match name {
+        "list_projects" => {
+            let all = a.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false);
+            json!(
+                db.list_projects(all)?
+                    .into_iter()
+                    .filter(|p| !p.project.confidential)
+                    .map(|p| json!({
+                        "id": p.project.id, "name": p.project.name, "context": p.project.context, "archived": p.project.archived,
+                        "meeting_count": p.meeting_count, "open_actions": p.open_actions,
+                        "last_meeting_at": p.last_meeting_at, "next_meeting_at": p.next_meeting_at
+                    }))
+                    .collect::<Vec<_>>()
+            )
+        }
+        "get_project" => {
+            let id = project.ok_or_else(|| anyhow::anyhow!("projet manquant"))?;
+            let p = db.get_project(id)?.ok_or_else(|| anyhow::anyhow!("projet introuvable"))?;
+            let hidden = db.confidential_meeting_ids()?;
+            let mut actions = db.list_actions(&ActionFilter { status: Some("open".into()), project_id: Some(id), ..Default::default() })?;
+            actions.retain(|x| !hidden.contains(&x.meeting_id));
+            let mut decisions = db.list_decisions(None, Some(id))?;
+            decisions.retain(|d| !hidden.contains(&d.meeting_id) && d.replaced_in.is_none());
+            json!({
+                "id": p.id, "name": p.name, "context": p.context, "archived": p.archived,
+                "status": db.project_status(id)?.map(|s| json!({"markdown": s.markdown, "updated_at": s.updated_at})),
+                "open_actions": actions, "decisions": decisions
+            })
+        }
         "search_meetings" => {
             let q = arg(a, "query").unwrap_or("");
             // Confidential meetings are removed before the 20-result limit: they never hide
@@ -58,9 +112,10 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
                 from: arg(a, "from").map(String::from),
                 to: arg(a, "to").map(String::from),
                 limit: Some(500),
+                project_id: project,
                 ..Default::default()
             })?;
-            let hits = db.search_public(q, 30)?;
+            let hits = db.search_public_in(q, 30, project)?;
             json!({
                 "meetings": meetings.iter().filter(|m| !m.meeting.confidential).take(20).map(|m| json!({
                     "id": m.meeting.id, "title": m.meeting.title, "started_at": m.meeting.started_at, "snippet": m.snippet
@@ -108,7 +163,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            let mut v = db.list_decisions(arg(a, "since"), None)?;
+            let mut v = db.list_decisions(arg(a, "since"), project)?;
             v.retain(|d| !hidden.contains(&d.meeting_id));
             serde_json::to_value(v)?
         }
@@ -117,6 +172,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
             let mut v = db.list_actions(&ActionFilter {
                 status: arg(a, "status").map(String::from),
                 owner: arg(a, "owner").map(String::from),
+                project_id: project,
                 ..Default::default()
             })?;
             v.retain(|x| !hidden.contains(&x.meeting_id));
@@ -201,7 +257,7 @@ mod tests {
         assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
         assert!(handle(&db, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
         let r =
             handle(&db, &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_report_templates","arguments":{}}}))
                 .unwrap();
@@ -315,5 +371,45 @@ mod tests {
         let m = call("get_meeting", json!({"id": "pub"})).unwrap().to_string();
         assert!(m.contains("verrou de créneau"), "{m}");
         assert!(!m.contains("entretien annuel"), "requests made in an aside never come out: {m}");
+    }
+
+    #[test]
+    fn projects_and_project_filter() {
+        let db = Db::open_in_memory().unwrap();
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let orion = core.create_project("Orion").unwrap().project.id;
+        let rh = core.create_project("RH").unwrap().project.id;
+        core.update_project(orion, "Orion", "Refonte de l'export.", None, None).unwrap();
+        for (id, title, project) in [("o", "Daily ORION", orion), ("x", "Point libre", 0), ("r", "Point RH", rh)] {
+            db.insert_meeting(&meeting(id, title)).unwrap();
+            if project > 0 {
+                core.set_meeting_project(id, Some(project)).unwrap();
+            }
+            db.save_report(id, &format!("# {title}\n\nBrindille"), None, None, false).unwrap();
+            db.replace_decisions_actions(id, &[format!("décision {title}")], &[(None, format!("action {title}"), None)]).unwrap();
+        }
+        core.set_project_settings(rh, &steno_core::model::ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        let call = |name: &str, args: Value| call_tool(&db, name, &args);
+
+        let list = call("list_projects", json!({})).unwrap().to_string();
+        assert!(list.contains("Orion") && list.contains("Refonte de l'export.") && !list.contains("RH"), "{list}");
+        // By id or name; a confidential project reads exactly like a missing one.
+        let p = call("get_project", json!({"project": "orion"})).unwrap();
+        assert_eq!(p["id"], orion);
+        assert!(
+            p["open_actions"].to_string().contains("action Daily ORION") && p["decisions"].to_string().contains("décision Daily ORION")
+        );
+        assert_eq!(call("get_project", json!({"project": orion})).unwrap()["name"], "Orion");
+        for missing in [json!(rh), json!("RH"), json!(9999), json!("inconnu")] {
+            assert_eq!(call("get_project", json!({"project": missing})).unwrap_err().to_string(), "projet introuvable");
+        }
+
+        let found = call("search_meetings", json!({"query": "Brindille", "project": orion})).unwrap().to_string();
+        assert!(found.contains("Daily ORION") && !found.contains("Point libre"), "{found}");
+        assert!(call("search_meetings", json!({"query": "Brindille", "project": "RH"})).is_err());
+        let d = call("list_decisions", json!({"project": "Orion"})).unwrap().to_string();
+        assert!(d.contains("décision Daily ORION") && !d.contains("Point libre"), "{d}");
+        let a = call("list_actions", json!({"project": orion})).unwrap().to_string();
+        assert!(a.contains("action Daily ORION") && !a.contains("action Point libre"), "{a}");
     }
 }

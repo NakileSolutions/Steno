@@ -49,8 +49,13 @@ impl Db {
 
     /// Full-text search without confidential meetings (MCP server, third-party tools).
     pub fn search_public(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
+        self.search_public_in(query, limit, None)
+    }
+
+    /// [`Db::search_public`] limited to one project's meetings (`None`: all of them).
+    pub fn search_public_in(&self, query: &str, limit: i64, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, false, None)
+        self.search_fts(&q, limit, false, project_id)
     }
 
     /// "At least one word" search for natural-language questions. The excerpts go to the AI
