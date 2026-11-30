@@ -29,8 +29,8 @@ impl Inner {
         if meeting.map(|m| m.confidential).unwrap_or(false) {
             bail!("réunion confidentielle : aucun appel IA");
         }
-        let s = self.settings();
-        let adapter = self.adapter_for_tier(tier)?;
+        let s = self.settings_for(meeting);
+        let adapter = self.adapter_in(&s, tier)?;
         let caps = adapter.capabilities();
         if let ToolAccess::ReadOnly { connectors } = &mut tools
             && !caps.tool_deny_list

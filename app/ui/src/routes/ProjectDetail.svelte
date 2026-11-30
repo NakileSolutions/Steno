@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Action, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Action, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -44,6 +44,13 @@
   let repos = $state<Repo[]>([]);
   let connectors = $state<Connector[]>([]);
   let globalRetention = $state<number | null>(null);
+  let agentsList = $state<AgentInfo[]>([]);
+  let defaultAgent = $state('');
+  const USES = [
+    { id: 'search', label: tk('Recherches et corrélation') },
+    { id: 'summary', label: tk('Compte rendu') },
+    { id: 'quick', label: tk('Notes et récapitulatifs') },
+  ] as const;
   let attachId = $state('');
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
@@ -68,6 +75,7 @@
       repos = rp.filter((r) => r.use_live || r.use_correlation);
       connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
       globalRetention = s.privacy?.transcript_retention_days ?? null;
+      defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
       project = p;
@@ -129,8 +137,29 @@
     }
   }
 
+  // Installed agents, read once the Settings tab is opened (detection runs the CLIs).
+  $effect(() => {
+    if (tab === 'settings' && !agentsList.length) api.detectAgents().then((l) => (agentsList = l.filter((a) => a.installed))).catch(() => {});
+  });
+  const emptyTier = (): AgentTier => ({ agent: '', model: '', effort: '' });
+  const projectTiers = (): AgentTiers => ({
+    search: { ...emptyTier(), ...project?.agent?.search },
+    summary: { ...emptyTier(), ...project?.agent?.summary },
+    quick: { ...emptyTier(), ...project?.agent?.quick },
+  });
+  function effortsOf(tier: AgentTier): string[] {
+    return agentsList.find((a) => a.id === (tier.agent || defaultAgent))?.efforts ?? [];
+  }
+  function setTier(use: keyof AgentTiers, patch: Partial<AgentTier>) {
+    const tiers = projectTiers();
+    // Another agent: its model and effort start blank (those of the previous one do not apply).
+    tiers[use] = patch.agent !== undefined ? { agent: patch.agent, model: '', effort: '' } : { ...tiers[use], ...patch };
+    saveSettings({ agent: tiers });
+  }
+
   function currentSettings(): ProjectSettings {
     return {
+      agent: project?.agent ?? null,
       repoIds: project?.repo_ids ?? null,
       connectors: project?.connectors ?? null,
       correlation: project?.correlation ?? null,
@@ -463,6 +492,26 @@
             </div>
           {/if}
 
+          <span class="lbl">{t('Agent IA')}</span>
+          <p class="faint small">{t('Par usage, pour les réunions du projet. Vide : comme les réglages. Un connecteur reste désactivé si l’agent choisi ne sait pas bloquer ses outils d’écriture.')}</p>
+          <div class="tiers">
+            {#each USES as u (u.id)}
+              {@const tier = projectTiers()[u.id]}
+              <span class="small">{t(u.label)}</span>
+              <select class="input" value={tier.agent} onchange={(e) => setTier(u.id, { agent: e.currentTarget.value })} aria-label={t('Agent : {use}', { use: t(u.label) })}>
+                <option value="">{t('Comme les réglages')}</option>
+                {#each agentsList as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                {#if tier.agent && !agentsList.some((a) => a.id === tier.agent)}<option value={tier.agent}>{tier.agent}</option>{/if}
+              </select>
+              <input class="input" value={tier.model} placeholder={t('Modèle (comme les réglages)')} onchange={(e) => setTier(u.id, { model: e.currentTarget.value.trim() })} aria-label={t('Modèle : {use}', { use: t(u.label) })} />
+              <select class="input" value={tier.effort} onchange={(e) => setTier(u.id, { effort: e.currentTarget.value })} aria-label={t('Réflexion : {use}', { use: t(u.label) })} disabled={!effortsOf(tier).length && !tier.effort}>
+                <option value="">{t('Réflexion (comme les réglages)')}</option>
+                {#each effortsOf(tier) as ef (ef)}<option value={ef}>{ef}</option>{/each}
+                {#if tier.effort && !effortsOf(tier).includes(tier.effort)}<option value={tier.effort}>{tier.effort}</option>{/if}
+              </select>
+            {/each}
+          </div>
+
           <label class="lbl" for="pcorr-{id}">{t('Corrélation')}</label>
           <select id="pcorr-{id}" class="input tpl" value={project.correlation ?? ''} onchange={(e) => saveSettings({ correlation: (e.currentTarget.value || null) as ProjectSettings['correlation'] })}>
             <option value="">{t('Comme la réunion (réglages au démarrage)')}</option>
@@ -603,6 +652,8 @@
   .warnline { display: flex; align-items: center; gap: 6px; color: var(--warn); }
   .tpl { max-width: 360px; }
   .picks { display: flex; flex-direction: column; gap: 4px; padding-left: 22px; }
+  .tiers { display: grid; grid-template-columns: max-content 1fr 1fr 1fr; gap: 6px 8px; align-items: center; }
+  .tiers .input { height: 30px; font-size: 12.5px; min-width: 0; }
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }

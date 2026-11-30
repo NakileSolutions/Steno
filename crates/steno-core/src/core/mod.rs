@@ -104,11 +104,37 @@ impl Inner {
         agents::adapter_for(&s.agent.provider, &s.agent.custom_command).with_context(|| format!("agent inconnu : {}", s.agent.provider))
     }
 
-    /// Agent choisi pour un usage (Réglages → Agent IA → Modèles et réflexion).
-    pub(crate) fn adapter_for_tier(&self, tier: Tier) -> Result<Arc<dyn AgentAdapter>> {
-        let s = self.settings();
+    /// Agent choisi pour un usage dans ces réglages (Réglages → Agent IA → Modèles et
+    /// réflexion, éventuellement remplacés par le projet de la réunion : [`Inner::settings_for`]).
+    pub(crate) fn adapter_in(&self, s: &Settings, tier: Tier) -> Result<Arc<dyn AgentAdapter>> {
         let id = s.agent.agent_for(tier);
         agents::adapter_for(&id, &s.agent.custom_command).with_context(|| format!("agent inconnu : {id}"))
+    }
+
+    /// Settings for a meeting's agent runs: the global ones, with the agent, model and effort
+    /// its project sets per use. A use whose agent changes takes the project's model and effort
+    /// (those of another agent do not apply); a blank field keeps the settings' value.
+    pub(crate) fn settings_for(&self, meeting: Option<&Meeting>) -> Settings {
+        let mut s = self.settings();
+        let Some(over) = meeting.and_then(|m| m.project_id).and_then(|p| self.db.get_project(p).ok().flatten()).and_then(|p| p.agent)
+        else {
+            return s;
+        };
+        for (mine, theirs) in
+            [(&mut s.agent.tiers.search, over.search), (&mut s.agent.tiers.summary, over.summary), (&mut s.agent.tiers.quick, over.quick)]
+        {
+            if !theirs.agent.trim().is_empty() {
+                *mine = theirs;
+            } else {
+                if !theirs.model.trim().is_empty() {
+                    mine.model = theirs.model;
+                }
+                if !theirs.effort.trim().is_empty() {
+                    mine.effort = theirs.effort;
+                }
+            }
+        }
+        s
     }
 
     /// Sources cochées pour le direct (`live = true`) ou la corrélation (connecteurs de l'agent
@@ -124,7 +150,7 @@ impl Inner {
             Some(pid) => self.db.get_project(pid)?,
             None => None,
         };
-        let mut src = self.global_sources(live)?;
+        let mut src = self.global_sources(live, &self.settings_for(meeting))?;
         if let Some(p) = project {
             if let Some(ids) = &p.repo_ids {
                 let keep: Vec<String> = self.db.list_repos()?.into_iter().filter(|r| ids.contains(&r.id)).map(|r| r.path).collect();
@@ -138,9 +164,10 @@ impl Inner {
         Ok(src)
     }
 
-    fn global_sources(&self, live: bool) -> Result<Sources> {
-        let s = self.settings();
-        let provider = self.adapter_for_tier(Tier::Search)?.id().to_string();
+    /// Sources checked in Settings; connectors of the search agent of `s` (a project can choose
+    /// another agent: its own connectors then apply).
+    fn global_sources(&self, live: bool, s: &Settings) -> Result<Sources> {
+        let provider = self.adapter_in(s, Tier::Search)?.id().to_string();
         let repos = self
             .db
             .list_repos()?

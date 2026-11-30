@@ -341,6 +341,10 @@ pub struct Project {
     /// Transcript retention (days) of the project's meetings, never longer than the settings'.
     #[serde(default)]
     pub retention_days: Option<i64>,
+    /// Agent, model and reasoning effort per use for the project's meetings; empty fields =
+    /// the settings'.
+    #[serde(default)]
+    pub agent: Option<crate::settings::TierChoices>,
 }
 
 /// Settings of a project that narrow the global ones (`set_project_settings`).
@@ -353,6 +357,8 @@ pub struct ProjectSettings {
     #[serde(default)]
     pub confidential: bool,
     pub retention_days: Option<i64>,
+    #[serde(default)]
+    pub agent: Option<crate::settings::TierChoices>,
 }
 
 /// A project in the list, with its counters.

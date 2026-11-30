@@ -510,7 +510,7 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
         parsed.actions = fb.actions;
     }
     let md = ensure_title(&md, &meeting, &date);
-    let provider = inner.settings().agent.agent_for(Tier::Summary);
+    let provider = inner.settings_for(Some(&meeting)).agent.agent_for(Tier::Summary);
     let version = inner.db.save_report(meeting_id, &md, Some(&provider), res.model.as_deref(), false)?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.

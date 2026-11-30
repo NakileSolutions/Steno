@@ -8,7 +8,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
 
 const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at, p.language, \
-     p.repo_ids, p.connectors, p.correlation, p.confidential, p.retention_days";
+     p.repo_ids, p.connectors, p.correlation, p.confidential, p.retention_days, p.agent";
 
 fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -25,6 +25,7 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         correlation: r.get(10)?,
         confidential: b(r.get(11)?),
         retention_days: r.get(12)?,
+        agent: r.get::<_, Option<String>>(13)?.and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -56,10 +57,10 @@ impl Db {
             let rows = st.query_map([include_archived], |r| {
                 Ok(ProjectSummary {
                     project: project_row(r)?,
-                    meeting_count: r.get(13)?,
-                    open_actions: r.get(14)?,
-                    last_meeting_at: r.get(15)?,
-                    next_meeting_at: r.get(16)?,
+                    meeting_count: r.get(14)?,
+                    open_actions: r.get(15)?,
+                    last_meeting_at: r.get(16)?,
+                    next_meeting_at: r.get(17)?,
                 })
             })?;
             rows.collect()
@@ -80,10 +81,12 @@ impl Db {
     pub(crate) fn set_project_settings(&self, id: i64, s: &crate::model::ProjectSettings) -> Result<()> {
         let repos = s.repo_ids.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
         let connectors = s.connectors.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
+        let agent = s.agent.as_ref().map(|a| serde_json::to_string(a).unwrap_or_else(|_| "{}".into()));
         self.with(|c| {
             c.execute(
-                "UPDATE projects SET repo_ids=?2, connectors=?3, correlation=?4, confidential=?5, retention_days=?6, updated_at=?7 WHERE id=?1",
-                params![id, repos, connectors, s.correlation, s.confidential as i64, s.retention_days, now_iso()],
+                "UPDATE projects SET repo_ids=?2, connectors=?3, correlation=?4, confidential=?5, retention_days=?6, agent=?7, \
+                 updated_at=?8 WHERE id=?1",
+                params![id, repos, connectors, s.correlation, s.confidential as i64, s.retention_days, agent, now_iso()],
             )
         })?;
         Ok(())

@@ -1026,7 +1026,15 @@ test.describe('réglages d’un projet', () => {
     await detail.getByRole('radio', { name: 'Seulement ceux-ci :' }).nth(1).check();
     await expect(detail.getByRole('checkbox', { name: 'atlassian' })).toBeVisible();
     await expect(detail.getByRole('checkbox', { name: 'slack' })).toHaveCount(0);
-    await detail.getByLabel('Corrélation').selectOption('off');
+    // Agent per use: Codex for searches, with its own model and reasoning.
+    await detail.getByLabel('Agent : Recherches et corrélation').selectOption('codex');
+    await detail.getByLabel('Modèle : Recherches et corrélation').fill('gpt-5.5');
+    await detail.getByLabel('Modèle : Recherches et corrélation').press('Tab');
+    await detail.getByLabel('Réflexion : Recherches et corrélation').selectOption('high');
+    await expect(detail.getByLabel('Agent : Recherches et corrélation')).toHaveValue('codex');
+    await expect(detail.getByLabel('Modèle : Recherches et corrélation')).toHaveValue('gpt-5.5');
+    await expect(detail.getByLabel('Agent : Compte rendu')).toHaveValue('');
+    await detail.getByLabel('Corrélation', { exact: true }).selectOption('off');
     await detail.getByLabel('Conservation des transcriptions').selectOption('30');
     await expect(detail.getByLabel('Conservation des transcriptions')).toHaveValue('30');
 

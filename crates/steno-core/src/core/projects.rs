@@ -99,6 +99,23 @@ impl Core {
             names.retain(|n| known.contains(n));
             names.dedup();
         }
+        if let Some(agent) = &mut s.agent {
+            let custom = self.settings().agent.custom_command;
+            for c in [&mut agent.search, &mut agent.summary, &mut agent.quick] {
+                c.agent = c.agent.trim().to_string();
+                c.model = c.model.trim().to_string();
+                c.effort = c.effort.trim().to_string();
+                if !c.agent.is_empty() && crate::agents::adapter_for(&c.agent, &custom).is_none() {
+                    bail!("agent inconnu : {}", c.agent);
+                }
+                if !c.effort.is_empty() && !crate::settings::valid_effort(&c.effort) {
+                    bail!("niveau de réflexion invalide : {}", c.effort);
+                }
+            }
+            if *agent == crate::settings::TierChoices::default() {
+                s.agent = None;
+            }
+        }
         if let Some(days) = s.retention_days {
             if days <= 0 {
                 bail!("durée de conservation invalide");
@@ -359,6 +376,7 @@ impl Core {
 mod tests {
     use super::*;
     use crate::Db;
+    use crate::model::Tier;
     use base64::Engine;
 
     fn core() -> Core {
@@ -746,6 +764,59 @@ mod tests {
             })
             .unwrap();
         assert_eq!(core.db().purge_project_transcripts_before(p, "2026-11-25T00:00:00+01:00").unwrap(), 1, "meeting of 24/11 purged");
+    }
+
+    /// The project's agent per use replaces the settings' for its meetings only; its search
+    /// agent's connectors apply; unknown agents and invalid efforts are refused.
+    #[test]
+    fn project_agent_per_use() {
+        use crate::settings::{TierChoice, TierChoices};
+        let core = core();
+        let mut s = core.settings();
+        s.agent.provider = "claude-code".into();
+        s.agent.tiers.summary = TierChoice { agent: String::new(), model: "opus".into(), effort: "high".into() };
+        core.save_settings(s).unwrap();
+        meeting(&core, "m1", "Point Acme", "done");
+        meeting(&core, "m2", "Point interne", "done");
+        let p = core.create_project("Acme").unwrap().project.id;
+        core.set_meeting_project("m1", Some(p)).unwrap();
+
+        let bad = |agent: TierChoices| core.set_project_settings(p, &ProjectSettings { agent: Some(agent), ..Default::default() });
+        assert!(bad(TierChoices { search: TierChoice { agent: "inconnu".into(), ..Default::default() }, ..Default::default() }).is_err());
+        assert!(bad(TierChoices { quick: TierChoice { effort: "très fort".into(), ..Default::default() }, ..Default::default() }).is_err());
+        // All blank: no project agent stored.
+        assert_eq!(bad(TierChoices::default()).unwrap().project.agent, None);
+
+        let agent = TierChoices {
+            search: TierChoice { agent: "codex".into(), model: "gpt-5.5".into(), effort: String::new() },
+            summary: TierChoice { agent: String::new(), model: String::new(), effort: "medium".into() },
+            quick: TierChoice::default(),
+        };
+        core.set_project_settings(p, &ProjectSettings { agent: Some(agent), ..Default::default() }).unwrap();
+        let m1 = core.db().get_meeting("m1").unwrap().unwrap();
+        let s = core.inner.settings_for(Some(&m1));
+        assert_eq!(s.agent.agent_for(Tier::Search), "codex");
+        assert_eq!(s.agent.model_for(Tier::Search).as_deref(), Some("gpt-5.5"));
+        assert_eq!(s.agent.effort_for(Tier::Search), None, "another agent: the settings' effort does not apply");
+        assert_eq!(s.agent.agent_for(Tier::Summary), "claude-code");
+        assert_eq!(
+            (s.agent.model_for(Tier::Summary).as_deref(), s.agent.effort_for(Tier::Summary).as_deref()),
+            (Some("opus"), Some("medium"))
+        );
+        assert_eq!(s.agent.agent_for(Tier::Quick), "claude-code");
+        let m2 = core.db().get_meeting("m2").unwrap().unwrap();
+        assert_eq!(core.inner.settings_for(Some(&m2)).agent.agent_for(Tier::Search), "claude-code", "other meetings keep the settings'");
+
+        // The connectors of the project's search agent apply.
+        core.db().sync_connectors("claude-code", &[("jira".into(), "ok".into())], true).unwrap();
+        core.db().sync_connectors("codex", &[("datadog".into(), "ok".into())], true).unwrap();
+        for provider in ["claude-code", "codex"] {
+            for c in core.db().list_connectors(Some(provider)).unwrap() {
+                core.db().update_connector(c.id, true, true).unwrap();
+            }
+        }
+        assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["datadog"]);
+        assert_eq!(core.inner.sources_for(true, Some(&m2)).unwrap().connectors, ["jira"]);
     }
 
     #[test]
