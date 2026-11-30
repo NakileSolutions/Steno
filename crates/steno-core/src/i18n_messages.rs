@@ -53,6 +53,13 @@ static TABLE: &[(&str, &str)] = &[
     ("le nom du projet est vide", "the project name is empty"),
     ("ce projet est archivé", "this project is archived"),
     ("langue inconnue : {}", "unknown language: {}"),
+    ("mode de corrélation inconnu : {}", "unknown correlation mode: {}"),
+    ("durée de conservation invalide", "invalid retention period"),
+    (
+        "la conservation d'un projet ne peut pas dépasser celle des réglages ({} jours)",
+        "a project cannot keep transcripts longer than the settings ({} days)",
+    ),
+    ("le projet de cette réunion est confidentiel", "this meeting's project is confidential"),
     ("une réunion du projet est en cours", "a meeting of the project is in progress"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
@@ -211,7 +218,6 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune réponse", "no answer"),
     // ------------------------------------------------------------ settings/
     ("le mot d'appel ne peut pas être vide", "the wake word cannot be empty"),
-    ("mode de corrélation inconnu : {}", "unknown correlation mode: {}"),
     ("motif des clés Jira invalide", "invalid Jira key pattern"),
     ("TOML invalide", "invalid TOML"),
     ("réglages importés invalides", "invalid imported settings"),

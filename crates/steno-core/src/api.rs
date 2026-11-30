@@ -106,6 +106,7 @@ pub const COMMANDS: &[&str] = &[
     "set_meetings_project",
     "dismiss_project_suggestion",
     "suggest_project",
+    "set_project_settings",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -314,6 +315,10 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "set_meetings_project" => {
             let ids: Vec<String> = a.get("meetingIds")?;
             ok(core.set_meetings_project(&ids, a.opt("projectId")?).map_err(e)?)
+        }
+        "set_project_settings" => {
+            let s: crate::model::ProjectSettings = a.opt("settings")?.unwrap_or_default();
+            ok(core.set_project_settings(a.get("id")?, &s).map_err(e)?)
         }
         "suggest_project" => {
             let (title, meeting_id): (Option<String>, Option<String>) = (a.opt("title")?, a.opt("meetingId")?);

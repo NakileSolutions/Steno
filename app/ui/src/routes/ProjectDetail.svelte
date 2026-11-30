@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Action, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ReportTemplate, Settings } from '../lib/types';
+  import type { Action, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -28,6 +28,7 @@
     { id: 'actions', label: tk('Actions') },
     { id: 'decisions', label: tk('Décisions') },
     { id: 'context', label: tk('Contexte') },
+    { id: 'settings', label: tk('Réglages') },
   ] as const;
   const tab = $derived(TABS.some((x) => x.id === router.route.query.tab) ? router.route.query.tab : 'meetings');
 
@@ -40,6 +41,9 @@
   let templates = $state<ReportTemplate[]>([]);
   let defaultTemplate = $state('standard');
   let unassigned = $state<MeetingSummary[]>([]);
+  let repos = $state<Repo[]>([]);
+  let connectors = $state<Connector[]>([]);
+  let globalRetention = $state<number | null>(null);
   let attachId = $state('');
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
@@ -48,7 +52,7 @@
 
   async function load() {
     try {
-      const [p, ms, rs, acts, decs, tl, s, free] = await Promise.all([
+      const [p, ms, rs, acts, decs, tl, s, free, rp, cn] = await Promise.all([
         api.getProject(id),
         api.listMeetings({ projectId: id, limit: 500 }),
         api.listProjectReports(id),
@@ -57,7 +61,13 @@
         api.listReportTemplates(),
         api.getSettings() as Promise<Settings>,
         api.listMeetings({ noProject: true, limit: 100 }),
+        api.listRepos().catch(() => [] as Repo[]),
+        api.listConnectors().catch(() => [] as Connector[]),
       ]);
+      // Only what is checked in Settings can be kept by a project.
+      repos = rp.filter((r) => r.use_live || r.use_correlation);
+      connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
+      globalRetention = s.privacy?.transcript_retention_days ?? null;
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
       project = p;
@@ -117,6 +127,39 @@
     } catch (e) {
       toastError(e);
     }
+  }
+
+  function currentSettings(): ProjectSettings {
+    return {
+      repoIds: project?.repo_ids ?? null,
+      connectors: project?.connectors ?? null,
+      correlation: project?.correlation ?? null,
+      confidential: !!project?.confidential,
+      retentionDays: project?.retention_days ?? null,
+    };
+  }
+
+  async function saveSettings(patch: Partial<ProjectSettings>) {
+    if (!project) return;
+    if (patch.confidential && !project.confidential) {
+      const ok = await confirmDialog({
+        title: t('Rendre le projet confidentiel ?'),
+        message: t('Ses réunions deviennent confidentielles : aucun appel à l’IA (ni compte rendu, ni corrélation, ni demande), et elles restent confidentielles si vous changez d’avis.'),
+        confirm: t('Rendre confidentiel'),
+      });
+      if (!ok) return;
+    }
+    try {
+      project = await api.setProjectSettings(id, { ...currentSettings(), ...patch });
+      await loadProjects();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  function toggleIn<T>(list: T[] | null | undefined, all: T[], item: T, on: boolean): T[] {
+    const cur = list ?? all;
+    return on ? [...new Set([...cur, item])] : cur.filter((x) => x !== item);
   }
 
   async function rename() {
@@ -390,6 +433,53 @@
         {:else}
           <div class="empty"><Icon name="actions" size={24} stroke={1.5} /><p>{t('Aucune décision pour l’instant.')}</p></div>
         {/if}
+      {:else if tab === 'settings'}
+        <div class="ctx">
+          <p class="faint small">{t('Ces réglages restreignent ceux de Sténo pour les réunions du projet : ils n’ajoutent jamais un dépôt, un connecteur ni une durée de conservation.')}</p>
+
+          <span class="lbl">{t('Dossiers lisibles')}</span>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={() => saveSettings({ repoIds: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={() => saveSettings({ repoIds: repos.map((r) => r.id) })} /> {t('Seulement ceux-ci :')}</label>
+          {#if project.repo_ids != null}
+            <div class="picks">
+              {#each repos as r (r.id)}
+                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(project?.repo_ids, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
+              {:else}
+                <p class="faint small">{t('Aucun dépôt coché dans les réglages.')}</p>
+              {/each}
+            </div>
+          {/if}
+
+          <span class="lbl">{t('Connecteurs')}</span>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={() => saveSettings({ connectors: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={() => saveSettings({ connectors: connectors.map((c) => c.name) })} /> {t('Seulement ceux-ci :')}</label>
+          {#if project.connectors != null}
+            <div class="picks">
+              {#each connectors as c (c.id)}
+                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(project?.connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
+              {:else}
+                <p class="faint small">{t('Aucun connecteur coché dans les réglages.')}</p>
+              {/each}
+            </div>
+          {/if}
+
+          <label class="lbl" for="pcorr-{id}">{t('Corrélation')}</label>
+          <select id="pcorr-{id}" class="input tpl" value={project.correlation ?? ''} onchange={(e) => saveSettings({ correlation: (e.currentTarget.value || null) as ProjectSettings['correlation'] })}>
+            <option value="">{t('Comme la réunion (réglages au démarrage)')}</option>
+            <option value="off">{t('Désactivée')}</option>
+            <option value="on_demand">{t('À la demande')}</option>
+            <option value="auto">{t('Automatique')}</option>
+          </select>
+
+          <label class="lbl" for="pret-{id}">{t('Conservation des transcriptions')}</label>
+          <select id="pret-{id}" class="input tpl" value={project.retention_days ? String(project.retention_days) : ''} onchange={(e) => saveSettings({ retentionDays: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
+            <option value="">{globalRetention ? t('Comme les réglages ({n} jours)', { n: globalRetention }) : t('Comme les réglages (sans limite)')}</option>
+            {#each [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention) as d (d)}<option value={String(d)}>{t('{n} jours', { n: d })}</option>{/each}
+          </select>
+
+          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
+          <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.') : t('Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
+        </div>
       {:else}
         <div class="ctx">
           <label class="lbl" for="pctx-{id}">{t('Contexte de base')}</label>
@@ -512,6 +602,7 @@
   .files li .grow { color: var(--text); }
   .warnline { display: flex; align-items: center; gap: 6px; color: var(--warn); }
   .tpl { max-width: 360px; }
+  .picks { display: flex; flex-direction: column; gap: 4px; padding-left: 22px; }
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }

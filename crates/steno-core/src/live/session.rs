@@ -175,6 +175,11 @@ impl Session {
             if project_id.is_some() {
                 self.inner.db.set_meeting_project(&p.id, project_id)?;
             }
+            // A planned meeting of a confidential project (or moved into one) is confidential.
+            let pid = project_id.or(p.project_id);
+            if pid.and_then(|p| self.inner.db.get_project(p).ok().flatten()).is_some_and(|p| p.confidential) {
+                self.inner.db.set_confidential(&p.id, true)?;
+            }
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
             return self.begin_meeting(m, call_title);
@@ -198,7 +203,9 @@ impl Session {
             ended_at: None,
             status: "live".into(),
             // Réunion exclue (Réglages → Confidentialité) : écoute possible, mais aucune IA.
-            confidential: std::mem::take(&mut self.next_confidential) || self.title_excluded(title.as_deref()),
+            confidential: std::mem::take(&mut self.next_confidential)
+                || self.title_excluded(title.as_deref())
+                || project_id.and_then(|p| self.inner.db.get_project(p).ok().flatten()).is_some_and(|p| p.confidential),
             agent_provider: None,
             agent_session_id: None,
             correlation: Some(s.correlation.mode.clone()),

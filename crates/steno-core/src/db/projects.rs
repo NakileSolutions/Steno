@@ -7,7 +7,8 @@ use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
 
-const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at, p.language";
+const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at, p.language, \
+     p.repo_ids, p.connectors, p.correlation, p.confidential, p.retention_days";
 
 fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -19,6 +20,11 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
         language: r.get(7)?,
+        repo_ids: r.get::<_, Option<String>>(8)?.and_then(|j| serde_json::from_str(&j).ok()),
+        connectors: r.get::<_, Option<String>>(9)?.and_then(|j| serde_json::from_str(&j).ok()),
+        correlation: r.get(10)?,
+        confidential: b(r.get(11)?),
+        retention_days: r.get(12)?,
     })
 }
 
@@ -50,10 +56,10 @@ impl Db {
             let rows = st.query_map([include_archived], |r| {
                 Ok(ProjectSummary {
                     project: project_row(r)?,
-                    meeting_count: r.get(8)?,
-                    open_actions: r.get(9)?,
-                    last_meeting_at: r.get(10)?,
-                    next_meeting_at: r.get(11)?,
+                    meeting_count: r.get(13)?,
+                    open_actions: r.get(14)?,
+                    last_meeting_at: r.get(15)?,
+                    next_meeting_at: r.get(16)?,
                 })
             })?;
             rows.collect()
@@ -68,6 +74,38 @@ impl Db {
             )
         })?;
         Ok(())
+    }
+
+    /// Per-project settings (see [`crate::model::ProjectSettings`]).
+    pub(crate) fn set_project_settings(&self, id: i64, s: &crate::model::ProjectSettings) -> Result<()> {
+        let repos = s.repo_ids.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
+        let connectors = s.connectors.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
+        self.with(|c| {
+            c.execute(
+                "UPDATE projects SET repo_ids=?2, connectors=?3, correlation=?4, confidential=?5, retention_days=?6, updated_at=?7 WHERE id=?1",
+                params![id, repos, connectors, s.correlation, s.confidential as i64, s.retention_days, now_iso()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Ids of the confidential projects' meetings that are not confidential yet.
+    pub(crate) fn unconfidential_meetings_of(&self, id: i64) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id FROM meetings WHERE project_id=?1 AND confidential=0")?;
+            let rows = st.query_map([id], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// Deletes the transcripts of a project's meetings started before `before`.
+    pub(crate) fn purge_project_transcripts_before(&self, id: i64, before: &str) -> Result<usize> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE project_id=?1 AND started_at < ?2)",
+                params![id, before],
+            )
+        })
     }
 
     pub(crate) fn set_project_archived(&self, id: i64, on: bool) -> Result<()> {

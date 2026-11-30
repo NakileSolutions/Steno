@@ -56,7 +56,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   is attached. A project can set its meetings' language (an English-speaking client, for
   example): transcription, re-transcription and summary. Each summary of a project starts with
   "Since last time": what happened to the actions and questions the previous meetings left open
-  (an action restated in the meeting is not duplicated).
+  (an action restated in the meeting is not duplicated). A project can also narrow Sténo's
+  settings for its meetings: readable folders and connectors, correlation, a shorter transcript
+  retention, or make them all confidential.
 - **Output formats**: standard, daily, client meeting, workshop, decision meeting, summary
   email, Slack/Teams message, and your own formats saved on your computer, written by hand or
   derived from a summary you like. A recurring meeting reuses the format chosen last time.

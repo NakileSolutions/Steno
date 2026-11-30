@@ -53,6 +53,17 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect(await invoke('suggest_project', { title: 'Autre sujet' })).toBeNull();
     expect(await invoke('suggest_project', { meetingId: planned.id })).toBeNull();
 
+    // Réglages du projet : ne gardent que ce qui existe ; la confidentialité gagne la réunion.
+    const set = await invoke('set_project_settings', {
+      id: projectId,
+      settings: { repoIds: [999], connectors: ['inconnu'], correlation: 'off', confidential: true, retentionDays: 7 },
+    });
+    expect([set.repo_ids, set.connectors, set.correlation, set.confidential, set.retention_days]).toEqual([[], [], 'off', true, 7]);
+    expect((await invoke('get_meeting', { id: planned.id })).meeting.confidential).toBe(true);
+    const unconf = await page.request.post('/api/invoke/set_confidential', { data: { id: planned.id, on: false } });
+    expect(unconf.ok()).toBe(false);
+    await invoke('set_project_settings', { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null } });
+
     // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
     await invoke('set_project_archived', { id: projectId, on: true });
     expect((await invoke('list_projects')).some((x: { id: number }) => x.id === projectId)).toBe(false);

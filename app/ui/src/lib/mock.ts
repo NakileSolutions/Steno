@@ -711,7 +711,9 @@ export function createMockBackend(): Backend {
       return null;
     },
     set_confidential: (a) => {
-      find(a.id as string).meeting.confidential = !!a.on;
+      const m = find(a.id as string).meeting;
+      if (!a.on && m.project_id && findProject(m.project_id).confidential) throw 'Le projet de cette réunion est confidentiel.';
+      m.confidential = !!a.on;
       emit('steno://meetings', null);
       return null;
     },
@@ -872,6 +874,22 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return clone(p);
     },
+    set_project_settings: (a) => {
+      const p = findProject(a.id);
+      const s = (a.settings ?? {}) as { repoIds?: number[] | null; connectors?: string[] | null; correlation?: string | null; confidential?: boolean; retentionDays?: number | null };
+      if (s.correlation && !['off', 'on_demand', 'auto'].includes(s.correlation)) throw `Mode de corrélation inconnu : ${s.correlation}`;
+      const global = settings.privacy.transcript_retention_days;
+      if (s.retentionDays != null && (s.retentionDays <= 0 || (global && s.retentionDays > global)))
+        throw `La conservation d’un projet ne peut pas dépasser celle des réglages (${global} jours).`;
+      Object.assign(p, {
+        repo_ids: s.repoIds ? s.repoIds.filter((id) => repos.some((r) => r.id === id)) : null,
+        connectors: s.connectors ? s.connectors.filter((n) => connectors.some((c) => c.name === n)) : null,
+        correlation: s.correlation ?? null, confidential: !!s.confidential, retention_days: s.retentionDays ?? null,
+      });
+      if (p.confidential) for (const m of meetings) if (m.meeting.project_id === p.id) m.meeting.confidential = true;
+      emit('steno://meetings', null);
+      return clone(p);
+    },
     set_project_archived: (a) => {
       findProject(a.id).archived = !!a.on;
       emit('steno://meetings', null);
@@ -970,6 +988,7 @@ export function createMockBackend(): Backend {
       const pid = a.projectId == null ? null : findProject(a.projectId).id;
       if (pid && pid !== m.meeting.project_id && findProject(pid).archived) throw 'Ce projet est archivé.';
       m.meeting.project_id = pid;
+      if (pid && findProject(pid).confidential) m.meeting.confidential = true;
       contextTouched(m.meeting.id);
       emit('steno://meetings', null);
       emitLive();

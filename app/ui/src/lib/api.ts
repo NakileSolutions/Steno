@@ -10,7 +10,7 @@ import type {
   LiveState, Meeting, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
-  ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary,
+  ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -284,6 +284,8 @@ export const api = {
   createProject: (name: string) => call<ProjectDetail>('create_project', { name }),
   updateProject: (id: number, name: string, context: string, template: string | null, language: string | null = null) =>
     call<ProjectDetail>('update_project', { id, name, context, template, language }),
+  /** Dépôts, connecteurs, corrélation, confidentialité et conservation du projet. */
+  setProjectSettings: (id: number, settings: ProjectSettings) => call<ProjectDetail>('set_project_settings', { id, settings }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

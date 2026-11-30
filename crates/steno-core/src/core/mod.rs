@@ -114,6 +114,31 @@ impl Inner {
     /// Sources cochées pour le direct (`live = true`) ou la corrélation (connecteurs de l'agent
     /// des recherches).
     pub(crate) fn sources(&self, live: bool) -> Result<Sources> {
+        self.sources_for(live, None)
+    }
+
+    /// Sources of a meeting's run: those checked in Settings, narrowed to the ones its project
+    /// keeps (a project never adds a repository or a connector).
+    pub(crate) fn sources_for(&self, live: bool, meeting: Option<&Meeting>) -> Result<Sources> {
+        let project = match meeting.and_then(|m| m.project_id) {
+            Some(pid) => self.db.get_project(pid)?,
+            None => None,
+        };
+        let mut src = self.global_sources(live)?;
+        if let Some(p) = project {
+            if let Some(ids) = &p.repo_ids {
+                let keep: Vec<String> = self.db.list_repos()?.into_iter().filter(|r| ids.contains(&r.id)).map(|r| r.path).collect();
+                src.repos.retain(|(_, path)| keep.contains(path));
+                src.projects = src.repos.iter().flat_map(|(_, p)| crate::prompts::find_projects(std::path::Path::new(p))).collect();
+            }
+            if let Some(names) = &p.connectors {
+                src.connectors.retain(|c| names.contains(c));
+            }
+        }
+        Ok(src)
+    }
+
+    fn global_sources(&self, live: bool) -> Result<Sources> {
         let s = self.settings();
         let provider = self.adapter_for_tier(Tier::Search)?.id().to_string();
         let repos = self

@@ -446,6 +446,24 @@ export type Project = {
   updated_at: string | null;
   /** Langue parlée des réunions (code ISO), `null` = celle des réglages. */
   language?: string | null;
+  /** Dépôts lisibles (identifiants) parmi ceux cochés dans les réglages ; `null` = tous. */
+  repo_ids?: number[] | null;
+  /** Connecteurs (noms) parmi ceux cochés dans les réglages ; `null` = tous. */
+  connectors?: string[] | null;
+  /** Corrélation des réunions du projet ; `null` = celle de la réunion. */
+  correlation?: 'off' | 'on_demand' | 'auto' | null;
+  /** Projet confidentiel : ses réunions le sont aussi. */
+  confidential?: boolean;
+  /** Conservation des transcriptions (jours), jamais plus longue que celle des réglages. */
+  retention_days?: number | null;
+};
+/** Réglages qui restreignent les réglages globaux pour un projet. */
+export type ProjectSettings = {
+  repoIds: number[] | null;
+  connectors: string[] | null;
+  correlation: 'off' | 'on_demand' | 'auto' | null;
+  confidential: boolean;
+  retentionDays: number | null;
 };
 export type ProjectSummary = Project & {
   meeting_count: number;

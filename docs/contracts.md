@@ -101,6 +101,7 @@ Migrations after `001_init.sql` (the schema above):
 | `005_planning.sql` | `meeting_context.event_id TEXT`: link to the calendar event; `meeting_participants(id, meeting_id, name, email, source DEFAULT 'manual')`: invited participants, index `meeting_participants(meeting_id, id)`. Planned meetings use `meetings.status = 'planned'`, with `started_at` set to the scheduled time. |
 | `006_projects.sql` | `projects(id, name, context DEFAULT '', template, archived DEFAULT 0, created_at, updated_at)`: meetings grouped by hand, with a base context (free text) and a report format; `project_files(id, project_id, name, kind, size, text, truncated, added_at)`: documents of the base context (`ON DELETE CASCADE` on `projects`), index `project_files(project_id, id)`; `meetings.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a meeting belongs to at most one project, deleting a project detaches its meetings; index `meetings(project_id, started_at)`. |
 | `007_project_language.sql` | `projects.language TEXT`: spoken language of the project's meetings (ISO 639-1, one of the retranscription languages), `NULL` = the settings'. |
+| `008_project_settings.sql` | `projects.repo_ids TEXT`, `projects.connectors TEXT` (JSON arrays, `NULL` = all those checked in Settings), `projects.correlation TEXT`, `projects.confidential INTEGER DEFAULT 0`, `projects.retention_days INTEGER`: settings that narrow the global ones for the project's meetings. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -509,7 +510,10 @@ type DoctorItem = { name: string; status: "ok" | "warn" | "error"; message: stri
 type Project = { id: number; name: string; context: string /* base context, free text */;
   template: string | null /* report format, null = the settings' default */; archived: boolean;
   created_at: string; updated_at: string | null;
-  language: string | null /* spoken language of its meetings (ISO 639-1), null = the settings' */ };
+  language: string | null /* spoken language of its meetings (ISO 639-1), null = the settings' */;
+  repo_ids: number[] | null; connectors: string[] | null /* among those checked in Settings, null = all */;
+  correlation: "off" | "on_demand" | "auto" | null /* null = the meeting's */; confidential: boolean;
+  retention_days: number | null /* transcript retention, never longer than the settings' */ };
 type ProjectSummary = Project & { meeting_count: number /* planned ones excluded */; open_actions: number;
   last_meeting_at: string | null; next_meeting_at: string | null /* next planned meeting */ };
 type ProjectFile = { id: number; project_id: number; name: string; kind: string; size: number; chars: number;
@@ -612,6 +616,7 @@ type Settings = /* section 4 */;
 | `get_project` | `id: number` | `ProjectDetail` |
 | `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
 | `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
+| `set_project_settings` | `id: number, settings: { repoIds: number[] \| null, connectors: string[] \| null, correlation: "off" \| "on_demand" \| "auto" \| null, confidential: boolean, retentionDays: number \| null }` | `ProjectDetail`. Settings that **narrow** the global ones for the project's meetings, never widen them: the readable repositories and connectors of their agent runs (live requests, correlation) are those checked in Settings **and** kept by the project (unknown ids and names are dropped; `null` = all of them); the correlation mode replaces the meeting's (Settings → Correlation « off » still wins); a confidential project makes all its meetings confidential, a meeting joining it too, and a meeting of a confidential project cannot be made non-confidential (unticking the project leaves its meetings confidential); transcript retention in days, refused when longer than `privacy.transcript_retention_days` |
 | `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
 | `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live) |
 | `add_project_file` | `id: number, name, data` (base64, 20 MB max) | `ProjectFile`: document of the base context, text extracted as for `add_context_file`. With each report of the project's meetings, the meeting's own documents come first within the 150,000 characters of documents; the project's get what is left, up to `doc_limit` (100,000) |
