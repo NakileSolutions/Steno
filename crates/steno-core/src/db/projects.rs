@@ -2,13 +2,95 @@
 
 use super::Db;
 use super::rows::b;
-use crate::model::{BriefMeeting, Project, ProjectFile, ProjectReport, ProjectSeries, ProjectStatus, ProjectSummary};
+use crate::model::{BriefMeeting, Project, ProjectFile, ProjectReport, ProjectSeries, ProjectSettings, ProjectStatus, ProjectSummary};
 use crate::now_iso;
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use rusqlite::{OptionalExtension, Row, params};
 
 const PROJECT_COLS: &str = "p.id, p.name, p.context, p.template, p.archived, p.created_at, p.updated_at, p.language, \
      p.repo_ids, p.connectors, p.correlation, p.confidential, p.retention_days, p.agent";
+
+/// JSON column: a value that cannot be read is an error, never the absent value (which means
+/// "everything the settings allow" for repositories and connectors).
+fn json_col<T: serde::de::DeserializeOwned>(r: &Row<'_>, idx: usize) -> rusqlite::Result<Option<T>> {
+    let Some(json) = r.get::<_, Option<String>>(idx)? else { return Ok(None) };
+    let project = r.get(0)?;
+    serde_json::from_str(&json).map(Some).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(idx, rusqlite::types::Type::Text, Box::new(UnreadableSettings { project, cause }))
+    })
+}
+
+/// Stored settings of a project that cannot be decoded.
+#[derive(Debug)]
+struct UnreadableSettings {
+    project: i64,
+    cause: serde_json::Error,
+}
+
+impl std::fmt::Display for UnreadableSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "project {}: {}", self.project, self.cause)
+    }
+}
+
+impl std::error::Error for UnreadableSettings {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+/// Says which project cannot be read.
+fn name_unreadable(e: anyhow::Error) -> anyhow::Error {
+    let project = match e.downcast_ref::<rusqlite::Error>() {
+        Some(rusqlite::Error::FromSqlConversionFailure(_, _, cause)) => cause.downcast_ref::<UnreadableSettings>().map(|u| u.project),
+        _ => None,
+    };
+    match project {
+        Some(id) => e.context(format!("réglages du projet {id} illisibles")),
+        None => e,
+    }
+}
+
+/// JSON columns of a project's settings.
+pub(super) struct SettingsJson {
+    pub repo_ids: Option<String>,
+    pub connectors: Option<String>,
+    pub agent: Option<String>,
+}
+
+impl SettingsJson {
+    pub(super) fn new(s: &ProjectSettings) -> serde_json::Result<SettingsJson> {
+        Ok(SettingsJson {
+            repo_ids: s.repo_ids.as_ref().map(serde_json::to_string).transpose()?,
+            connectors: s.connectors.as_ref().map(serde_json::to_string).transpose()?,
+            agent: s.agent.as_ref().map(serde_json::to_string).transpose()?,
+        })
+    }
+}
+
+/// A project created with everything it needs (imported template).
+#[derive(Debug)]
+pub(crate) struct NewProject<'a> {
+    pub name: &'a str,
+    pub context: &'a str,
+    pub template: Option<&'a str>,
+    pub language: Option<&'a str>,
+    pub settings: &'a ProjectSettings,
+}
+
+/// What a project status is about to be written from: the project's source revision, and the
+/// summaries as `<count>:<sum of versions>`. Between two revisions, a summary written, rewritten
+/// or joining the project only makes the second one grow, so a different value means a summary
+/// the status has not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusInputs {
+    pub source_rev: i64,
+    pub reports: String,
+}
+
+/// `<count>:<sum of versions>` of the summaries of the project `p.id`'s readable meetings.
+const REPORT_INPUTS: &str = "(SELECT COUNT(*) || ':' || COALESCE(SUM(COALESCE(r.version, 1)), 0) \
+     FROM reports r JOIN meetings m ON m.id = r.meeting_id WHERE m.project_id = p.id AND m.confidential = 0)";
 
 fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -20,12 +102,12 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
         language: r.get(7)?,
-        repo_ids: r.get::<_, Option<String>>(8)?.and_then(|j| serde_json::from_str(&j).ok()),
-        connectors: r.get::<_, Option<String>>(9)?.and_then(|j| serde_json::from_str(&j).ok()),
+        repo_ids: json_col(r, 8)?,
+        connectors: json_col(r, 9)?,
         correlation: r.get(10)?,
         confidential: b(r.get(11)?),
         retention_days: r.get(12)?,
-        agent: r.get::<_, Option<String>>(13)?.and_then(|j| serde_json::from_str(&j).ok()),
+        agent: json_col(r, 13)?,
     })
 }
 
@@ -37,24 +119,70 @@ impl Db {
         })
     }
 
+    /// Creates a project with its context, format, language and settings, all at once.
+    pub(crate) fn insert_project_with(&self, p: &NewProject<'_>) -> Result<i64> {
+        let json = SettingsJson::new(p.settings)?;
+        let s = p.settings;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO projects (name, context, template, language, repo_ids, connectors, correlation, confidential, \
+                 retention_days, agent, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                params![
+                    p.name,
+                    p.context,
+                    p.template,
+                    p.language,
+                    json.repo_ids,
+                    json.connectors,
+                    s.correlation,
+                    s.confidential,
+                    s.retention_days,
+                    json.agent,
+                    now_iso()
+                ],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
     pub fn get_project(&self, id: i64) -> Result<Option<Project>> {
         self.with(|c| c.query_row(&format!("SELECT {PROJECT_COLS} FROM projects p WHERE p.id=?1"), [id], project_row).optional())
+            .map_err(name_unreadable)
+    }
+
+    /// The project exists and is not confidential. Reads nothing else: settings that cannot be decoded
+    /// make no difference.
+    pub fn is_public_project(&self, id: i64) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM projects WHERE id=?1 AND confidential=0)", [id], |r| r.get(0)))
     }
 
     /// Projects with their counters, most recently used first (archived ones only on request).
     pub fn list_projects(&self, include_archived: bool) -> Result<Vec<ProjectSummary>> {
+        self.list_projects_where(include_archived, true)
+    }
+
+    /// [`Db::list_projects`] for third-party tools: no confidential project, and counters, dates
+    /// and order that do not depend on confidential meetings.
+    pub fn list_public_projects(&self, include_archived: bool) -> Result<Vec<ProjectSummary>> {
+        self.list_projects_where(include_archived, false)
+    }
+
+    fn list_projects_where(&self, include_archived: bool, include_confidential: bool) -> Result<Vec<ProjectSummary>> {
         self.with(|c| {
             let mut st = c.prepare(&format!(
                 "SELECT {PROJECT_COLS}, \
-                   (SELECT COUNT(*) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned'), \
+                   (SELECT COUNT(*) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0)), \
                    (SELECT COUNT(*) FROM actions a JOIN meetings m ON m.id=a.meeting_id \
-                     WHERE m.project_id=p.id AND a.status='open'), \
-                   (SELECT MAX(m.started_at) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned'), \
-                   (SELECT MIN(m.started_at) FROM meetings m WHERE m.project_id=p.id AND m.status = 'planned') \
-                 FROM projects p WHERE (?1 OR p.archived = 0) \
-                 ORDER BY p.archived, COALESCE((SELECT MAX(m.started_at) FROM meetings m WHERE m.project_id=p.id), p.created_at) DESC, p.id DESC"
+                     WHERE m.project_id=p.id AND a.status='open' AND (?2 OR m.confidential=0)), \
+                   (SELECT MAX(m.started_at) FROM meetings m \
+                     WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0)), \
+                   (SELECT MIN(m.started_at) FROM meetings m \
+                     WHERE m.project_id=p.id AND m.status = 'planned' AND (?2 OR m.confidential=0)) \
+                 FROM projects p WHERE (?1 OR p.archived = 0) AND (?2 OR p.confidential = 0) \
+                 ORDER BY p.archived, COALESCE((SELECT MAX(m.started_at) FROM meetings m \
+                   WHERE m.project_id=p.id AND (?2 OR m.confidential=0)), p.created_at) DESC, p.id DESC"
             ))?;
-            let rows = st.query_map([include_archived], |r| {
+            let rows = st.query_map([include_archived, include_confidential], |r| {
                 Ok(ProjectSummary {
                     project: project_row(r)?,
                     meeting_count: r.get(14)?,
@@ -65,38 +193,33 @@ impl Db {
             })?;
             rows.collect()
         })
+        .map_err(name_unreadable)
     }
 
-    pub(crate) fn update_project(&self, id: i64, name: &str, context: &str, template: Option<&str>, language: Option<&str>) -> Result<()> {
+    /// `context`: `None` keeps the current one.
+    pub(crate) fn update_project(
+        &self,
+        id: i64,
+        name: &str,
+        context: Option<&str>,
+        template: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE projects SET name=?2, context=?3, template=?4, language=?5, updated_at=?6 WHERE id=?1",
+                "UPDATE projects SET name=?2, context=COALESCE(?3, context), template=?4, language=?5, updated_at=?6 WHERE id=?1",
                 params![id, name, context, template, language, now_iso()],
             )
         })?;
         Ok(())
     }
 
-    /// Per-project settings (see [`crate::model::ProjectSettings`]).
-    pub(crate) fn set_project_settings(&self, id: i64, s: &crate::model::ProjectSettings) -> Result<()> {
-        let repos = s.repo_ids.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
-        let connectors = s.connectors.as_ref().map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".into()));
-        let agent = s.agent.as_ref().map(|a| serde_json::to_string(a).unwrap_or_else(|_| "{}".into()));
+    /// Transcript retention (days) of the projects that set one. Nothing else is read: settings that
+    /// cannot be decoded never hold back the deletions.
+    pub(crate) fn project_retentions(&self) -> Result<Vec<(i64, i64)>> {
         self.with(|c| {
-            c.execute(
-                "UPDATE projects SET repo_ids=?2, connectors=?3, correlation=?4, confidential=?5, retention_days=?6, agent=?7, \
-                 updated_at=?8 WHERE id=?1",
-                params![id, repos, connectors, s.correlation, s.confidential as i64, s.retention_days, agent, now_iso()],
-            )
-        })?;
-        Ok(())
-    }
-
-    /// Ids of the confidential projects' meetings that are not confidential yet.
-    pub(crate) fn unconfidential_meetings_of(&self, id: i64) -> Result<Vec<String>> {
-        self.with(|c| {
-            let mut st = c.prepare("SELECT id FROM meetings WHERE project_id=?1 AND confidential=0")?;
-            let rows = st.query_map([id], |r| r.get(0))?;
+            let mut st = c.prepare("SELECT id, retention_days FROM projects WHERE retention_days > 0 ORDER BY id")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect()
         })
     }
@@ -113,12 +236,6 @@ impl Db {
 
     pub(crate) fn set_project_archived(&self, id: i64, on: bool) -> Result<()> {
         self.with(|c| c.execute("UPDATE projects SET archived=?2, updated_at=?3 WHERE id=?1", params![id, on as i64, now_iso()]))?;
-        Ok(())
-    }
-
-    /// Deletes a project and its documents; its meetings are detached (`ON DELETE SET NULL`).
-    pub(crate) fn delete_project(&self, id: i64) -> Result<()> {
-        self.with(|c| c.execute("DELETE FROM projects WHERE id=?1", [id]))?;
         Ok(())
     }
 
@@ -162,13 +279,13 @@ impl Db {
         })
     }
 
-    /// Open actions of the project's meetings held before `meeting_id`, newest meeting first
-    /// (30 at most): (id, owner, text, due, meeting start).
+    /// Open actions of the project's non-confidential meetings held before `meeting_id`, newest
+    /// meeting first (30 at most): (id, owner, text, due, meeting start).
     pub(crate) fn open_actions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<crate::prompts::CarriedAction>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.owner, a.text, a.due, m.started_at FROM actions a JOIN meetings m ON m.id = a.meeting_id \
-                 WHERE m.project_id = ?1 AND a.status = 'open' AND m.id <> ?2 \
+                 WHERE m.project_id = ?1 AND a.status = 'open' AND m.id <> ?2 AND m.confidential = 0 \
                    AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
                  ORDER BY m.started_at DESC, a.id LIMIT 30",
             )?;
@@ -243,17 +360,6 @@ impl Db {
         })
     }
 
-    /// Merge: the documents of the base context, the history questions and the calendar series of
-    /// `from` go to `into`.
-    pub(crate) fn move_project_data(&self, from: i64, into: i64) -> Result<()> {
-        self.tx(|t| {
-            t.execute("UPDATE project_files SET project_id=?2 WHERE project_id=?1", params![from, into])?;
-            t.execute("UPDATE requests SET project_id=?2 WHERE project_id=?1", params![from, into])?;
-            t.execute("UPDATE project_series SET project_id=?2 WHERE project_id=?1", params![from, into])?;
-            Ok(())
-        })
-    }
-
     // ---------- Calendar series ----------
 
     /// Project a calendar series is linked to.
@@ -301,15 +407,19 @@ impl Db {
 
     // ---------- Status ----------
 
-    /// The project's status, `stale` when a summary of one of its non-confidential meetings was
-    /// written after it.
+    /// The project's status (`None` while there is nothing to show), `stale` when a summary of one
+    /// of its non-confidential meetings was written after what the status was written from.
     pub fn project_status(&self, id: i64) -> Result<Option<ProjectStatus>> {
         self.with(|c| {
             c.query_row(
-                "SELECT s.markdown, s.updated_at, s.context_proposal, \
-                   EXISTS (SELECT 1 FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                           WHERE m.project_id = s.project_id AND m.confidential = 0 AND r.generated_at > s.updated_at) \
-                 FROM project_status s WHERE s.project_id = ?1",
+                &format!(
+                    "SELECT s.markdown, s.updated_at, s.context_proposal, \
+                       COALESCE(s.inputs <> {REPORT_INPUTS}, 0) \
+                       OR EXISTS (SELECT 1 FROM reports r JOIN meetings m ON m.id = r.meeting_id \
+                                  WHERE m.project_id = s.project_id AND m.confidential = 0 AND r.generated_at > s.updated_at) \
+                     FROM project_status s JOIN projects p ON p.id = s.project_id \
+                     WHERE s.project_id = ?1 AND trim(s.markdown) <> ''"
+                ),
                 [id],
                 |r| {
                     Ok(ProjectStatus {
@@ -324,17 +434,81 @@ impl Db {
         })
     }
 
-    /// Saves the status written by the agent and its base context proposal (replacing an older one).
-    pub(crate) fn save_project_status(&self, id: i64, markdown: &str, proposal: Option<&str>) -> Result<()> {
+    /// The user asked for this project's status: it is kept up to date, even while there is
+    /// nothing to show (a source was withdrawn and no summary was written since).
+    pub(crate) fn follows_project_status(&self, id: i64) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM project_status WHERE project_id=?1)", [id], |r| r.get(0)))
+    }
+
+    /// A summary was written since the one the status was last written from.
+    pub(crate) fn status_missed_a_report(&self, id: i64) -> Result<bool> {
         self.with(|c| {
+            c.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM project_status s JOIN projects p ON p.id = s.project_id \
+                     WHERE s.project_id=?1 AND s.inputs <> {REPORT_INPUTS})"
+                ),
+                [id],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    /// Revision of what the project's meetings may contribute (see `projects.source_rev`).
+    pub(crate) fn project_source_rev(&self, id: i64) -> Result<Option<i64>> {
+        self.with(|c| c.query_row("SELECT source_rev FROM projects WHERE id=?1", [id], |r| r.get(0)).optional())
+    }
+
+    /// To be read **before** what the status is written from: a change in between then makes the
+    /// status stale, or refused.
+    pub(crate) fn status_inputs(&self, id: i64) -> Result<Option<StatusInputs>> {
+        self.with(|c| {
+            c.query_row(&format!("SELECT p.source_rev, {REPORT_INPUTS} FROM projects p WHERE p.id=?1"), [id], |r| {
+                Ok(StatusInputs { source_rev: r.get(0)?, reports: r.get(1)? })
+            })
+            .optional()
+        })
+    }
+
+    /// Saves the status written by the agent from `inputs` and its base context proposal (replacing
+    /// an older one). `false`, and nothing saved, when a source was withdrawn since, or the project
+    /// is confidential or gone.
+    pub(crate) fn save_project_status_from(&self, id: i64, inputs: &StatusInputs, markdown: &str, proposal: Option<&str>) -> Result<bool> {
+        let n = self.with(|c| {
             c.execute(
-                "INSERT INTO project_status (project_id, markdown, updated_at, context_proposal) VALUES (?1,?2,?3,?4) \
+                "INSERT INTO project_status (project_id, markdown, updated_at, context_proposal, inputs) \
+                 SELECT id, ?2, ?3, ?4, ?5 FROM projects WHERE id=?1 AND confidential = 0 AND source_rev=?6 \
                  ON CONFLICT(project_id) DO UPDATE SET markdown=excluded.markdown, updated_at=excluded.updated_at, \
-                 context_proposal=excluded.context_proposal",
-                params![id, markdown, now_iso(), proposal],
+                 context_proposal=excluded.context_proposal, inputs=excluded.inputs",
+                params![id, markdown, now_iso(), proposal, inputs.reports, inputs.source_rev],
             )
         })?;
+        Ok(n > 0)
+    }
+
+    /// [`Db::save_project_status_from`] everything there is now.
+    #[cfg(test)]
+    pub(crate) fn save_project_status(&self, id: i64, markdown: &str, proposal: Option<&str>) -> Result<()> {
+        let inputs = self.status_inputs(id)?.unwrap();
+        assert!(self.save_project_status_from(id, &inputs, markdown, proposal)?);
         Ok(())
+    }
+
+    /// Replaces the base context with the proposal, which is then cleared, in one step. Refused
+    /// without a proposal, or when it is no longer the `expected` one.
+    pub(crate) fn accept_context_proposal(&self, id: i64, expected: Option<&str>) -> Result<()> {
+        self.try_tx(|t| {
+            let proposal: Option<String> =
+                t.query_row("SELECT context_proposal FROM project_status WHERE project_id=?1", [id], |r| r.get(0)).optional()?.flatten();
+            let proposal = proposal.context("aucune proposition de contexte")?;
+            if expected.is_some_and(|e| e != proposal) {
+                bail!("la proposition de contexte a changé : relisez-la avant de l'accepter");
+            }
+            let (context, _) = crate::context::cap(proposal.trim(), crate::context::MAX_CONTEXT_CHARS);
+            t.execute("UPDATE projects SET context=?2, updated_at=?3 WHERE id=?1", params![id, context, now_iso()])?;
+            t.execute("UPDATE project_status SET context_proposal=NULL WHERE project_id=?1", [id])?;
+            Ok(())
+        })
     }
 
     pub(crate) fn clear_context_proposal(&self, id: i64) -> Result<()> {

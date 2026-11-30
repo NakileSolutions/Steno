@@ -148,7 +148,7 @@ fn abandoned_request_jobs_fail_their_requests() {
     let j2 = db.enqueue_job("request", None, &serde_json::json!({ "request_id": "r2" })).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=3 WHERE id=?1", [j1])).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=1 WHERE id=?1", [j2])).unwrap();
-    db.recover_jobs().unwrap();
+    db.recover_jobs("given up").unwrap();
     assert_eq!(db.get_job(j1).unwrap().unwrap().status, "error");
     assert_eq!(db.get_request("r1").unwrap().unwrap().status, "error");
     assert_eq!(db.get_job(j2).unwrap().unwrap().status, "pending");
@@ -223,10 +223,10 @@ fn file_de_taches() {
     let j = db.claim_job(&["report"]).unwrap().unwrap();
     assert_eq!(j.id, id);
     assert!(db.claim_job(&["report"]).unwrap().is_none());
-    assert_eq!(db.recover_jobs().unwrap(), 1);
+    assert_eq!(db.recover_jobs("given up").unwrap(), 1);
     let j = db.claim_job(&["report", "request"]).unwrap().unwrap();
     assert_eq!(j.attempts, 1);
-    db.finish_job(j.id, "done", None).unwrap();
+    assert!(db.finish_job(&j, "done", None).unwrap());
     assert!(db.pending_jobs().unwrap().is_empty());
 }
 
@@ -265,7 +265,7 @@ fn suppression_en_cascade() {
     db.insert_meeting(&meeting("m1", "Daily")).unwrap();
     db.insert_segment(&seg("m1", "me", "bonjour", false)).unwrap();
     db.add_note("m1", "note", "user").unwrap();
-    db.delete_meeting("m1").unwrap();
+    let _withdrawn = db.delete_meeting("m1").unwrap();
     assert!(db.search("bonjour", 5).unwrap().is_empty());
     assert!(db.notes("m1").unwrap().is_empty());
 }
@@ -342,7 +342,7 @@ fn projects_filter_and_detach_meetings() {
     assert_eq!(db.list_projects(true).unwrap().len(), 2);
 
     db.add_project_file(nova, "cadrage.md", "texte", 12, "Objectif : TVA belge", false).unwrap();
-    db.delete_project(nova).unwrap();
+    let _withdrawn = db.delete_project(nova, false).unwrap();
     assert_eq!(db.get_meeting("a").unwrap().unwrap().project_id, None, "meeting detached, not deleted");
     assert!(db.project_texts(nova).unwrap().is_empty(), "documents go with the project");
 
@@ -369,7 +369,7 @@ fn projects_migration_keeps_existing_meetings() {
     let m = db.get_meeting("old").unwrap().unwrap();
     assert_eq!((m.title.as_deref(), m.project_id), (Some("Daily"), None));
     let p = db.insert_project("Nova").unwrap();
-    db.set_meeting_project("old", Some(p)).unwrap();
+    assert!(db.attach_meeting("old", Some(p)).unwrap().changed);
     assert_eq!(db.get_meeting("old").unwrap().unwrap().project_id, Some(p));
 }
 
@@ -402,4 +402,306 @@ fn action_checks_migration_and_round_trip() {
     assert!(!c.checked_at.is_empty());
     db.set_action_check(a.id, None).unwrap();
     assert!(db.actions("m").unwrap().remove(0).check.is_none());
+}
+
+/// Upgrading repairs a public meeting left in a confidential project, and forgets whatever may have
+/// been derived from a meeting withdrawn since: nothing recorded where it came from.
+#[test]
+fn source_revision_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 014: before `015_project_source_rev.sql`.
+    Migrations::new(MIGRATIONS[..14].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    // `rh` fed the status of Nova, then moved to RH: nothing in Nova says so any more.
+    conn.execute_batch(
+        "INSERT INTO projects (id, name, created_at, confidential) VALUES (1,'RH','2026-11-01',1), (2,'Nova','2026-11-01',0);
+         INSERT INTO meetings (id, started_at, status, confidential, project_id, agent_provider, agent_session_id) VALUES
+           ('rh','2026-11-02T09:30:00+01:00','done',0,1,'fake','s1'), ('a','2026-11-02T09:30:00+01:00','done',0,2,'fake','s2'),
+           ('left','2026-11-02T09:30:00+01:00','done',0,NULL,'fake','s3');
+         INSERT INTO reports (meeting_id, markdown, generated_at) VALUES ('a', 'x', '2026-11-02T10:00:00+01:00');
+         INSERT INTO project_status (project_id, markdown, updated_at, context_proposal) VALUES
+           (1,'x','2026-11-03T00:00:00+01:00','p'), (2,'x','2026-11-03T00:00:00+01:00','p');
+         INSERT INTO requests (id, meeting_id, created_at, origin, intent, query, tier, status, summary) VALUES
+           ('q1','a','2026-11-02T09:31:00+01:00','voice','search','q','search','done','réponse'),
+           ('q2','left','2026-11-02T09:31:00+01:00','voice','search','q','search','done','réponse'),
+           ('n1','a','2026-11-02T09:32:00+01:00','voice','note','q','quick','done','Noté');
+         INSERT INTO actions (meeting_id, text, status, check_status, check_evidence, checked_at) VALUES
+           ('left','Publier','open','done','preuve','2026-11-03T00:00:00+01:00');
+         INSERT INTO jobs (type, status, created_at) VALUES ('export', 'pending', '2026-11-02T09:32:00+01:00');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    assert!(db.get_meeting("rh").unwrap().unwrap().confidential);
+    assert!(!db.get_meeting("a").unwrap().unwrap().confidential && !db.get_meeting("left").unwrap().unwrap().confidential);
+    for project in [1, 2] {
+        assert!(db.project_status(project).unwrap().is_none(), "project {project}");
+        assert!(db.follows_project_status(project).unwrap(), "still kept up to date");
+        assert_eq!(db.project_source_rev(project).unwrap(), Some(0));
+    }
+    let session = |id: &str| db.get_meeting(id).unwrap().unwrap().agent_session_id;
+    // `left` may have been in a project, deleted since: its session, checks and answers count too.
+    assert_eq!((session("rh"), session("a"), session("left")), (None, None, None));
+    assert!(db.actions("left").unwrap()[0].check.is_none());
+    // Answers given in a project's meeting stay, but are not sent again; notes are the user's.
+    let replayed = |m: &str| db.replayable_requests(m).unwrap().into_iter().map(|r| (r.id, r.summary.is_some())).collect::<Vec<_>>();
+    assert_eq!(replayed("a"), [("q1".to_string(), false), ("n1".to_string(), true)]);
+    assert_eq!(replayed("left"), [("q2".to_string(), false)]);
+    assert!(db.get_request("q1").unwrap().unwrap().summary.is_some());
+    assert!(db.claim_job(&["export"]).unwrap().is_some_and(|j| j.claim.is_some()));
+}
+
+/// Someone who never had a project loses no session and no answer.
+#[test]
+fn source_revision_migration_without_projects() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    Migrations::new(MIGRATIONS[..14].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO meetings (id, started_at, status, agent_provider, agent_session_id) VALUES ('m','2026-11-02T09:30:00+01:00','done','fake','s');
+         INSERT INTO requests (id, meeting_id, created_at, origin, intent, query, tier, status, summary) VALUES
+           ('q','m','2026-11-02T09:31:00+01:00','voice','search','q','search','done','réponse');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    assert!(db.get_meeting("m").unwrap().unwrap().agent_session_id.is_some());
+    assert!(db.replayable_requests("m").unwrap()[0].summary.is_some());
+}
+
+/// Database reads that decide anything must not take a failure for an absence: looks, on the result
+/// of a `db.<method>(…)` call and before any `?`, for `.ok()` and the like, and for `let Ok(…) =` and
+/// `matches!(…, Ok(…))` and `match` arms that catch any error, which drop it the same way. Returns the
+/// number of calls seen, and (method, form) of those found. A result kept in a variable, or returned
+/// by a function, is not followed.
+fn swallowed_reads(src: &str) -> (usize, Vec<(String, String)>) {
+    use crate::i18n_messages::tests::{skip_non_code, strip_cfg_test};
+    const DROPPING: &[&str] = &[
+        "ok",
+        "is_ok",
+        "is_ok_and",
+        "is_err",
+        "err",
+        "unwrap_or",
+        "unwrap_or_default",
+        "unwrap_or_else",
+        "map_or",
+        "map_or_else",
+        "into_iter",
+        "iter",
+    ];
+    let src = strip_cfg_test(src);
+    let b = src.as_bytes();
+    let skip_space = |mut i: usize| {
+        while i < b.len() {
+            match skip_non_code(&src, i) {
+                Some(end) if b[i] == b'/' => i = end,
+                _ if b[i].is_ascii_whitespace() => i += 1,
+                _ => break,
+            }
+        }
+        i
+    };
+    // End of the parenthesis opened at `i`.
+    let close = |mut i: usize| {
+        let mut depth = 0usize;
+        while i < b.len() {
+            if let Some(end) = skip_non_code(&src, i) {
+                i = end;
+                continue;
+            }
+            match b[i] {
+                b'(' => depth += 1,
+                b')' if depth == 1 => return i + 1,
+                b')' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        i
+    };
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let word = |i: usize| b[i..].iter().take_while(|c| is_word(**c)).count();
+    let mut out = vec![];
+    let mut calls = 0;
+    let mut at = 0;
+    // Start of the statement or block being read.
+    let mut statement = 0;
+    while at < b.len() {
+        if let Some(end) = skip_non_code(&src, at) {
+            at = end;
+            continue;
+        }
+        if matches!(b[at], b';' | b'{' | b'}') {
+            statement = at + 1;
+        }
+        let starts_word = is_word(b[at]) && (at == 0 || !is_word(b[at - 1]));
+        if !starts_word || &src[at..at + word(at)] != "db" {
+            at += 1;
+            continue;
+        }
+        // `db.method(` or `db().method(`.
+        let mut i = skip_space(at + 2);
+        at += 2;
+        if src[i..].starts_with("()") {
+            i = skip_space(i + 2);
+        }
+        if b.get(i) != Some(&b'.') {
+            continue;
+        }
+        let name_at = skip_space(i + 1);
+        let method = src[name_at..name_at + word(name_at)].to_string();
+        let open = skip_space(name_at + method.len());
+        if method.is_empty() || b.get(open) != Some(&b'(') {
+            continue;
+        }
+        calls += 1;
+        // The method chain, up to `?`, which propagates the error.
+        let mut i = skip_space(close(open));
+        let mut form = None;
+        while b.get(i) == Some(&b'.') {
+            let name_at = skip_space(i + 1);
+            let name = &src[name_at..name_at + word(name_at)];
+            if DROPPING.contains(&name) {
+                form = Some(format!(".{name}(…)"));
+                break;
+            }
+            let args = skip_space(name_at + name.len());
+            if b.get(args) != Some(&b'(') {
+                break;
+            }
+            i = skip_space(close(args));
+        }
+        let before: String = src[statement..at].split_whitespace().collect::<Vec<_>>().join(" ");
+        if form.is_none() && b.get(i) != Some(&b'?') {
+            if before.rsplit("&&").next().is_some_and(|last| last.contains("let Ok(")) {
+                form = Some("let Ok(…)".into());
+            } else if before.contains("matches!(") && b.get(i) == Some(&b',') && src[skip_space(i + 1)..].starts_with("Ok(") {
+                form = Some("matches!(…, Ok(…))".into());
+            } else if b.get(i) == Some(&b'{') && before.rsplit([' ', '(']).any(|w| w == "match") {
+                // The arms of `match db.x() { … }`.
+                let (mut depth, mut j, mut arm) = (0usize, i, i + 1);
+                while j < b.len() {
+                    if let Some(end) = skip_non_code(&src, j) {
+                        j = end;
+                        continue;
+                    }
+                    match b[j] {
+                        b'{' | b'(' | b'[' => depth += 1,
+                        b'}' | b')' | b']' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    if depth == 1 && src[j..].starts_with("=>") {
+                        let start = skip_space(arm);
+                        let start = if b.get(start) == Some(&b',') { skip_space(start + 1) } else { start };
+                        let pattern = src[start..j].trim();
+                        // Without its guard, one alternative at a time.
+                        let catches_any =
+                            |p: &str| p == "_" || p.strip_prefix("Err(").is_some_and(|e| e.starts_with('_') || e.starts_with(".."));
+                        if pattern.split(" if ").next().unwrap_or_default().split('|').any(|p| catches_any(p.trim())) {
+                            form = Some(format!("match {{ {pattern} => … }}"));
+                        }
+                        j += 2;
+                        continue;
+                    }
+                    // An arm ends with its comma, or with its block.
+                    if depth == 1 && matches!(b[j], b',' | b'}') {
+                        arm = j + 1;
+                    }
+                    j += 1;
+                }
+            }
+        }
+        if let Some(form) = form {
+            out.push((method, form));
+        }
+    }
+    (calls, out)
+}
+
+#[test]
+fn swallowed_reads_are_found() {
+    let found = |body: &str| {
+        swallowed_reads(&format!("fn f(db: &Db) {{ {body} }}")).1.into_iter().map(|(m, f)| format!("{m}{f}")).collect::<Vec<_>>()
+    };
+    for (body, expected) in [
+        ("db.get_project(id).ok().flatten()", "get_project.ok(…)"),
+        ("pid.and_then(|p| inner.db.get_project(p).ok().flatten())", "get_project.ok(…)"),
+        ("self.db\n    .get_meeting(&f(g(id)))\n    // why\n    .ok()", "get_meeting.ok(…)"),
+        ("db.get_meeting(id).context(\"x (y\").unwrap_or_default()", "get_meeting.unwrap_or_default(…)"),
+        ("core.db().confidential_meeting_ids().unwrap_or_default()", "confidential_meeting_ids.unwrap_or_default(…)"),
+        ("inner.db.project_source_rev(p).ok()", "project_source_rev.ok(…)"),
+        ("db.get_project(p).map_or(false, |p| p.is_some())", "get_project.map_or(…)"),
+        ("db.get_project(p).is_ok_and(|p| p.is_some())", "get_project.is_ok_and(…)"),
+        ("if let Ok(Some(p)) = self.inner.db.get_project(id) { x() }", "get_projectlet Ok(…)"),
+        ("if a && let Ok(p) = db.get_project(id) && b { x() }", "get_projectlet Ok(…)"),
+        ("let Ok(all) = self.db.list_repos() else { return vec![] };", "list_reposlet Ok(…)"),
+        ("let idle = matches!(db.live_meeting(), Ok(None));", "live_meetingmatches!(…, Ok(…))"),
+        ("let f = match db.get_meeting(&id) { Ok(Some(m)) if m.x() => Some(1), _ => None };", "get_meetingmatch { _ => … }"),
+        ("match self.db.get_meeting(&id) { Ok(m) => { a(m, _b); } Err(_) => {} }", "get_meetingmatch { Err(_) => … }"),
+        ("match db.get_meeting(&id) { Ok(Some(m)) => a(m), Ok(None) | Err(_) => b() }", "get_meetingmatch { Ok(None) | Err(_) => … }"),
+        ("match db.get_meeting(&id) { Ok(m) => a(m), // unreadable\n Err(_e) => b() }", "get_meetingmatch { Err(_e) => … }"),
+        ("match db.get_meeting(&id) { Ok(m) => a(m), Err(..) => b() }", "get_meetingmatch { Err(..) => … }"),
+        ("db.get_meeting(id).err()", "get_meeting.err(…)"),
+    ] {
+        assert_eq!(found(body), [expected], "{body}");
+    }
+    for body in [
+        "db.get_meeting(id)?.map(|m| m.confidential).unwrap_or(true)",
+        "db.get_project(id)?.context(\"x\")?; other().ok();",
+        "if let Ok(x) = other() { let p = db.get_project(1)?; }",
+        "if let Ok(x) = other() && let Some(p) = db.get_project(1)? { }",
+        "if matches!(status, Ok(_)) { db.get_project(1)?; }",
+        "// db.get_project(id).ok()\n let s = \"db.get_project(1).ok()\"; mydb.get_project(id).ok();",
+        "match db.get_project(1) { Ok(p) => match p { Some(_) => 1, _ => 2 }, Err(e) => return Err(e) }",
+        "match db.get_project(1)? { Some(p) => p, _ => return Ok(()) }",
+    ] {
+        assert!(found(body).is_empty(), "{body}: {:?}", found(body));
+    }
+    assert!(swallowed_reads("#[cfg(test)]\nmod tests { fn t() { db.get_project(1).ok(); } }").1.is_empty());
+}
+
+/// Reads shown to the user and nothing else, one call each: a failure shows a default value.
+const DISPLAY_ONLY: &[(&str, &str, &str)] = &[
+    ("core/session.rs", "count_active_requests", "counter of the live state"),
+    ("core/session.rs", "get_meeting", "live state: the copy in memory is shown instead"),
+    ("core/system.rs", "get_runtime", "permissions shown in the settings"),
+    ("doctor.rs", "get_runtime", "permissions shown by the diagnosis"),
+    ("doctor.rs", "list_connectors", "connectors counted by the diagnosis"),
+    ("permissions.rs", "get_runtime", "shortcuts shown by the diagnosis"),
+    ("updates/mod.rs", "get_runtime", "the new version may be announced twice"),
+    ("src-tauri/src/lib.rs", "count_active_requests", "counter of the menu bar"),
+    ("src-tauri/src/tray.rs", "get_request", "page a menu bar entry opens"),
+];
+
+#[test]
+fn no_swallowed_database_read() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![];
+    for dir in ["src", "../steno-cli/src", "../../app/src-tauri/src"] {
+        crate::i18n_messages::tests::rs_files(&root.join(dir), &mut files);
+    }
+    let mut calls = 0;
+    let mut swallowed = vec![];
+    let mut allowed = vec![0; DISPLAY_ONLY.len()];
+    for f in &files {
+        let src = std::fs::read_to_string(f).unwrap();
+        let (seen, found) = swallowed_reads(&src);
+        calls += seen;
+        for (method, form) in found {
+            match DISPLAY_ONLY.iter().position(|(file, m, _)| f.ends_with(file) && *m == method) {
+                Some(i) => allowed[i] += 1,
+                None => swallowed.push(format!("{}: {method} {form}", f.display())),
+            }
+        }
+    }
+    assert!(calls >= 300, "only {calls} calls found: is the scan broken?");
+    assert!(swallowed.is_empty(), "a failed read is taken for an absent row:\n{}", swallowed.join("\n"));
+    let counts: Vec<_> = DISPLAY_ONLY.iter().zip(&allowed).filter(|(_, n)| **n != 1).collect();
+    assert!(counts.is_empty(), "no longer needed, or used for another call: {counts:?}");
 }

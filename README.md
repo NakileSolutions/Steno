@@ -60,9 +60,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   settings for its meetings: readable folders and connectors, correlation, a shorter transcript
   retention, or make them all confidential. It can also use another agent, model or reasoning
   level per use (searches, summary, notes). A project can be exported as a TOML template and
-  imported on another computer or by a teammate (no repositories, connectors or documents), and
-  a whole project can be exported as one Markdown document (context, status, actions,
-  decisions and every summary). Two projects can be merged into one, and Search can be limited to
+  imported on another computer or by a teammate (no repositories, connectors or documents; the
+  import never changes which agent is used), and a whole project can be exported as one Markdown document
+  (context, status, actions, decisions and every summary). Two projects can be merged into one (a confidential one only into
+  another confidential one), and Search can be limited to
   one project (the question to the AI too). While listening in a project's meeting, "*Hey Sténo,
   where are we on the slot lock action?*" answers from the project's open actions (with the
   agent's checks), standing decisions and status.
@@ -70,7 +71,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   connectors: for each one it suggests a status with its evidence (a merged change, a closed
   ticket…), and you confirm or dismiss it. Sténo never closes an action by itself.
   On request, the agent also writes a project status (where it stands, points of attention,
-  next steps), kept up to date after each new summary, and may suggest an update of the base
+  next steps), kept up to date after each new summary and forgotten when one of its meetings is
+  made confidential, deleted or moved (until the next summary). That meeting's open actions and
+  decisions are no longer sent either; what the saved summaries of other meetings already say stays
+  in them unless you regenerate them, and a due date it gave to another meeting's action stays too. The agent may also suggest an update of the base
   context, which only applies if you accept it. When a meeting takes a decision that replaces an
   earlier one of the project, the summary says so and the old decision shows as replaced (you
   can say it still stands). A recurring calendar meeting's series can be linked to a project:

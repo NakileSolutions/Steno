@@ -97,8 +97,11 @@ impl Session {
             LiveCmd::Diarize { meeting_id, reply } => {
                 let dir = crate::paths::cache_dir().join(&meeting_id);
                 let file = match self.inner.db.get_meeting(&meeting_id) {
-                    Ok(Some(m)) if m.in_person() => Some("me.wav".to_string()),
-                    _ => None,
+                    Ok(m) => m.filter(Meeting::in_person).map(|_| "me.wav".to_string()),
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                        return;
+                    }
                 };
                 if self.send(SidecarCommand::Diarize { meeting_id: meeting_id.clone(), audio_dir: dir.display().to_string(), file }) {
                     self.diarize_waiters.insert(meeting_id, reply);

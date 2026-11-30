@@ -89,13 +89,12 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
         }
     }
     // Projects with a shorter transcript retention (never longer than the settings').
-    for p in inner.db.list_projects(true)? {
-        let Some(days) = p.project.retention_days.filter(|d| *d > 0) else { continue };
+    for (project, days) in inner.db.project_retentions()? {
         let age = jiff::SignedDuration::try_from_hours(days.saturating_mul(24));
         if let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) {
-            let n = inner.db.purge_project_transcripts_before(p.project.id, &steno_protocol::iso8601(&cutoff))?;
+            let n = inner.db.purge_project_transcripts_before(project, &steno_protocol::iso8601(&cutoff))?;
             if n > 0 {
-                tracing::info!("rétention du projet {} : {n} phrases de transcription supprimées", p.project.id);
+                tracing::info!("retention of project {project}: {n} transcript sentences deleted");
             }
         }
     }
@@ -109,8 +108,9 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
             if Some(&name) == live.as_ref() {
                 continue;
             }
-            let pending = inner.db.has_job("report", &name, &["pending", "running"]).unwrap_or(false)
-                || inner.db.has_job("diarize", &name, &["pending", "running"]).unwrap_or(false);
+            // Unreadable: the recording may still be needed.
+            let pending = inner.db.has_job("report", &name, &["pending", "running"])?
+                || inner.db.has_job("diarize", &name, &["pending", "running"])?;
             if pending {
                 continue;
             }

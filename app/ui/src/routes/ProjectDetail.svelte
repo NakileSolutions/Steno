@@ -451,8 +451,10 @@
     }
   }
   async function applyProposal() {
+    const shown = project?.status?.context_proposal;
+    if (!shown) return;
     try {
-      project = await api.applyContextProposal(id);
+      project = await api.applyContextProposal(id, shown);
       contextText = project.context;
       toast(t('Contexte de base mis à jour.'));
     } catch (e) {

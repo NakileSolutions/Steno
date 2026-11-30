@@ -4792,6 +4792,7 @@ dependencies = [
  "futures-util",
  "jiff 1.0.3",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "steno-core",

@@ -312,8 +312,8 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "update_project" => {
             let template: Option<String> = a.opt("template")?;
             let language: Option<String> = a.opt("language")?;
-            let context = a.opt::<String>("context")?.unwrap_or_default();
-            ok(core.update_project(a.get("id")?, &a.s("name")?, &context, template.as_deref(), language.as_deref()).map_err(e)?)
+            let context: Option<String> = a.opt("context")?;
+            ok(core.update_project(a.get("id")?, &a.s("name")?, context.as_deref(), template.as_deref(), language.as_deref()).map_err(e)?)
         }
         "set_project_archived" => ok(core.set_project_archived(a.get("id")?, a.get("on")?).map_err(e)?),
         "delete_project" => ok(core.delete_project(a.get("id")?, a.opt("deleteMeetings")?.unwrap_or(false)).map_err(e)?),
@@ -330,7 +330,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             ok(core.set_meetings_project(&ids, a.opt("projectId")?).map_err(e)?)
         }
         "set_project_settings" => {
-            let s: crate::model::ProjectSettings = a.opt("settings")?.unwrap_or_default();
+            let s: crate::model::ProjectSettings = a.get("settings")?;
             ok(core.set_project_settings(a.get("id")?, &s).map_err(e)?)
         }
         "export_project" => ok(core.export_project(a.get("id")?).map_err(e)?),
@@ -338,7 +338,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "check_project_actions" => ok(core.check_project_actions(a.get("id")?).map_err(e)?),
         "dismiss_action_check" => ok(core.dismiss_action_check(a.get("id")?).map_err(e)?),
         "refresh_project_status" => ok(core.refresh_project_status(a.get("id")?).map_err(e)?),
-        "apply_context_proposal" => ok(core.apply_context_proposal(a.get("id")?).map_err(e)?),
+        "apply_context_proposal" => ok(core.apply_context_proposal(a.get("id")?, a.opt::<String>("proposal")?.as_deref()).map_err(e)?),
         "dismiss_context_proposal" => ok(core.dismiss_context_proposal(a.get("id")?).map_err(e)?),
         "restore_decision" => ok(core.restore_decision(a.get("id")?).map_err(e)?),
         "merge_projects" => ok(core.merge_projects(a.get("from")?, a.get("into")?).map_err(e)?),

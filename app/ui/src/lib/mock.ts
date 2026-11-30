@@ -118,6 +118,34 @@ export function createMockBackend(): Backend {
     if (!p) throw 'Projet introuvable.';
     return p;
   };
+  /** Like the core: every field of the contract, and no other one. */
+  const strictSettings = (s: unknown) => {
+    const exact = (v: unknown, keys: string[], optional: string[] = []) => {
+      if (!v || typeof v !== 'object') throw 'argument « settings » invalide';
+      const got = Object.keys(v);
+      if (keys.some((k) => !got.includes(k)) || got.some((k) => !keys.includes(k) && !optional.includes(k))) throw 'argument « settings » invalide';
+    };
+    exact(s, ['repoIds', 'connectors', 'correlation', 'confidential', 'retentionDays'], ['agent']);
+    if (typeof (s as { confidential: unknown }).confidential !== 'boolean') throw 'argument « settings » invalide';
+    const agent = (s as { agent?: Record<string, Record<string, string>> | null }).agent;
+    if (agent) {
+      exact(agent, ['search', 'summary', 'quick']);
+      for (const c of Object.values(agent)) {
+        exact(c, ['agent', 'model', 'effort']);
+        if (c.model.trim() && !/^[A-Za-z0-9][A-Za-z0-9._:/@[\]+-]{0,127}$/.test(c.model.trim())) throw `Modèle invalide : ${c.model}`;
+      }
+    }
+  };
+  /** Like the core: what was derived from a project's meetings goes when one of them does. */
+  const forgetStatus = (id: number | null | undefined) => {
+    const p = projects.find((x) => x.id === id);
+    if (p) p.status = null;
+  };
+  /** A meeting that was readable and may have contributed is withdrawn from its project. */
+  const withdrawn = (s: ReturnType<typeof find>) => {
+    const empty = ![s.segments, s.reports, s.actions, s.decisions, s.notes, s.requests.filter((r) => r.status === 'done')].some((l) => l.length);
+    if (!s.meeting.confidential && !empty) forgetStatus(s.meeting.project_id);
+  };
   const projectName = (name: unknown) => {
     const n = String(name ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 120);
     if (!n) throw 'Le nom du projet est vide.';
@@ -732,12 +760,13 @@ export function createMockBackend(): Backend {
     set_confidential: (a) => {
       const m = find(a.id as string).meeting;
       if (!a.on && m.project_id && findProject(m.project_id).confidential) throw 'Le projet de cette réunion est confidentiel.';
+      if (a.on) withdrawn(find(a.id as string));
       m.confidential = !!a.on;
       emit('steno://meetings', null);
       return null;
     },
     delete_meeting: (a) => {
-      find(a.id as string);
+      withdrawn(find(a.id as string));
       meetings = meetings.filter((m) => m.meeting.id !== a.id);
       emit('steno://meetings', null);
       emitLive();
@@ -920,13 +949,14 @@ export function createMockBackend(): Backend {
       if (t && !templatesList().some((x) => x.id === t)) throw `Format de compte rendu inconnu : ${t}`;
       const lang = (a.language as string | null) || null;
       if (lang && !['fr', 'en', 'es', 'de', 'it', 'pt', 'nl'].includes(lang)) throw `Langue inconnue : ${lang}`;
-      Object.assign(p, { name: projectName(a.name), context: String(a.context ?? '').trim(), template: t, language: lang, updated_at: iso(new Date()) });
+      Object.assign(p, { name: projectName(a.name), context: a.context == null ? p.context : String(a.context).trim(), template: t, language: lang, updated_at: iso(new Date()) });
       emit('steno://meetings', null);
       return clone(p);
     },
     set_project_settings: (a) => {
       const p = findProject(a.id);
-      const s = (a.settings ?? {}) as {
+      strictSettings(a.settings);
+      const s = a.settings as {
         repoIds?: number[] | null; connectors?: string[] | null; correlation?: string | null; confidential?: boolean; retentionDays?: number | null;
         agent?: { search: { agent: string; model: string; effort: string }; summary: { agent: string; model: string; effort: string }; quick: { agent: string; model: string; effort: string } } | null;
       };
@@ -944,7 +974,10 @@ export function createMockBackend(): Backend {
         correlation: s.correlation ?? null, confidential: !!s.confidential, retention_days: s.retentionDays ?? null,
         agent: s.agent && !(blank(s.agent.search) && blank(s.agent.summary) && blank(s.agent.quick)) ? clone(s.agent) : null,
       });
-      if (p.confidential) for (const m of meetings) if (m.meeting.project_id === p.id) m.meeting.confidential = true;
+      if (p.confidential) {
+        for (const m of meetings) if (m.meeting.project_id === p.id) m.meeting.confidential = true;
+        forgetStatus(p.id);
+      }
       emit('steno://meetings', null);
       return clone(p);
     },
@@ -963,15 +996,21 @@ export function createMockBackend(): Backend {
       const dst = findProject(a.into);
       if (src.id === dst.id) throw 'Un projet ne peut pas être fusionné avec lui-même.';
       if (dst.archived) throw 'Ce projet est archivé.';
+      if (src.confidential && !dst.confidential) throw 'Un projet confidentiel ne peut pas être fusionné dans un projet qui ne l’est pas.';
+      const a1 = dst.context.trim();
+      const b1 = src.context.trim();
+      const merged = b1 && a1 !== b1 ? (a1 ? `${a1}\n\n${b1}` : b1) : dst.context;
+      if ([...merged].length > 60_000) throw 'Le contexte fusionné dépasserait 60000 caractères.';
+      const docChars = (x: ProjectDetail) => x.files.reduce((n, f) => n + f.chars, 0);
+      if (src.files.length && docChars(src) + docChars(dst) > 100_000) throw 'Les documents fusionnés dépasseraient 100000 caractères.';
       for (const m of meetings) {
         if (m.meeting.project_id === src.id) {
           m.meeting.project_id = dst.id;
           if (dst.confidential) m.meeting.confidential = true;
         }
       }
-      const a1 = dst.context.trim();
-      const b1 = src.context.trim();
-      if (b1 && a1 !== b1) dst.context = a1 ? `${a1}\n\n${b1}` : b1;
+      dst.context = merged;
+      forgetStatus(dst.id);
       dst.files.push(...src.files.map((f) => ({ ...f, project_id: dst.id })));
       projects = projects.filter((x) => x.id !== src.id);
       emit('steno://meetings', null);
@@ -1035,6 +1074,7 @@ export function createMockBackend(): Backend {
     apply_context_proposal: (a) => {
       const p = findProject(a.id);
       if (!p.status?.context_proposal) throw 'Aucune proposition de contexte.';
+      if (a.proposal != null && a.proposal !== p.status.context_proposal) throw 'La proposition de contexte a changé : relisez-la avant de l’accepter.';
       p.context = p.status.context_proposal;
       p.status.context_proposal = null;
       emit('steno://meetings', null);
@@ -1174,6 +1214,7 @@ export function createMockBackend(): Backend {
       const m = find(String(a.meetingId));
       const pid = a.projectId == null ? null : findProject(a.projectId).id;
       if (pid && pid !== m.meeting.project_id && findProject(pid).archived) throw 'Ce projet est archivé.';
+      if (pid !== m.meeting.project_id) withdrawn(m);
       m.meeting.project_id = pid;
       if (pid && findProject(pid).confidential) m.meeting.confidential = true;
       contextTouched(m.meeting.id);

@@ -1,6 +1,6 @@
 //! Agent runs: tier choice, sources, sessions and the read-only policy.
 
-use super::{Core, Inner};
+use super::{Core, Inner, RunScope, SourcesChanged};
 use crate::agents::{self, AgentError, AgentEvent, RunRequest, RunResult, SessionMode, ToolAccess};
 use crate::model::*;
 use crate::policy::ReadOnlyPolicy;
@@ -25,11 +25,13 @@ impl Inner {
     }
 
     pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
-        let AgentCall { meeting, project, tier, mut tools, session, prompt, budget, repos } = call;
-        if meeting.map(|m| m.confidential).unwrap_or(false) {
+        let scope = call.scope();
+        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, .. } = call;
+        if meeting.is_some_and(|m| m.confidential) {
             bail!("réunion confidentielle : aucun appel IA");
         }
-        let s = self.settings_for_project(meeting.and_then(|m| m.project_id).or(project));
+        self.db.check_run(&scope)?;
+        let s = self.settings_for_project(scope.project)?;
         let adapter = self.adapter_in(&s, tier)?;
         let caps = adapter.capabilities();
         if let ToolAccess::ReadOnly { connectors } = &mut tools
@@ -55,7 +57,7 @@ impl Inner {
                     let lock = self.meeting_lock(&m.id);
                     _guard = lock.lock_owned().await;
                     // Relire : une exécution précédente a pu enregistrer la session.
-                    let fresh = self.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
+                    let fresh = self.db.get_meeting(&m.id)?.context("réunion introuvable")?;
                     match (&fresh.agent_session_id, &fresh.agent_provider) {
                         (Some(id), Some(p)) if p == adapter.id() => SessionMode::Resume(id.clone()),
                         _ => SessionMode::New(uuid::Uuid::new_v4().to_string()),
@@ -67,7 +69,7 @@ impl Inner {
             session
         };
         let repos = repos.unwrap_or_default();
-        let exclude_globs = self.exclude_globs_for(&repos);
+        let exclude_globs = self.exclude_globs_for(&repos)?;
         let timeout = s.agent.timeout_for(tier);
         let req = RunRequest {
             run_dir,
@@ -85,22 +87,11 @@ impl Inner {
             hook_exe: self.hook_exe.clone(),
             skills: s.agent.use_skills,
         };
-        // Token registered before reading confidentiality again: a concurrent switch to
-        // confidential either cancels it or is seen by the second read.
+        // Registered before the last check: a change in between either cancels the run or is seen
+        // by the check.
         let cancel = cancel.child_token();
-        let cancel_key = meeting.map(|m| format!("meeting:{}:{}", m.id, uuid::Uuid::new_v4().simple()));
-        if let Some(k) = &cancel_key {
-            self.cancels.lock().unwrap_or_else(|e| e.into_inner()).insert(k.clone(), cancel.clone());
-        }
-        // Meeting switched to confidential in the meantime: nothing is sent.
-        if let Some(m) = meeting
-            && self.db.get_meeting(&m.id)?.map(|f| f.confidential).unwrap_or(false)
-        {
-            if let Some(k) = &cancel_key {
-                self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
-            }
-            bail!("réunion confidentielle : aucun appel IA");
-        }
+        let run = self.register_run(scope.clone(), cancel.clone());
+        self.db.check_run(&scope)?;
         let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
@@ -110,14 +101,18 @@ impl Inner {
             }
         });
         let mut res = adapter.run(req, tx, cancel).await;
-        if let Some(k) = &cancel_key {
-            self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
+        // Read again before the answer is used: what it was written from must still be readable.
+        if run.withdrawn() {
+            return Err(SourcesChanged::default().into());
+        }
+        if res.is_ok() {
+            self.db.check_answer(&scope)?;
         }
         // Session perdue (purgée par le CLI) : on recommence une fois avec une nouvelle session.
         if let (Err(e), SessionMode::Resume(_), Some(m)) = (&res, &session, meeting)
             && matches!(AgentError::find(e), Some(AgentError::SessionNotFound { .. }))
         {
-            self.db.set_agent_session(&m.id, adapter.id(), None)?;
+            self.db.clear_agent_session(&m.id, adapter.id())?;
             bail!("la session de l'agent a expiré ; relancez la demande");
         }
         if let (Ok(r), Some(m)) = (&mut res, meeting)
@@ -127,7 +122,11 @@ impl Inner {
                 SessionMode::None => None,
             })
         {
-            self.db.set_agent_session(&m.id, adapter.id(), Some(&sid))?;
+            #[cfg(test)]
+            {
+                super::pause::reached("session");
+            }
+            self.db.set_agent_session(&m.id, &scope, adapter.id(), &sid)?;
         }
         res
     }
@@ -199,6 +198,10 @@ pub(crate) struct AgentCall<'a> {
     pub meeting: Option<&'a Meeting>,
     /// Project of a run without a meeting (a check of the project's actions): its agent applies.
     pub project: Option<i64>,
+    /// See [`RunScope::project_rev`].
+    pub project_rev: Option<i64>,
+    /// See [`RunScope::sources`].
+    pub sources: Vec<String>,
     pub tier: Tier,
     pub tools: ToolAccess,
     pub session: SessionMode,
@@ -210,9 +213,30 @@ pub(crate) struct AgentCall<'a> {
 }
 
 impl<'a> AgentCall<'a> {
+    /// What the run reads, to check again when its answer is saved.
+    pub(crate) fn scope(&self) -> RunScope {
+        RunScope {
+            meeting: self.meeting.map(|m| m.id.clone()),
+            project: self.meeting.map_or(self.project, |m| m.project_id),
+            project_rev: self.project_rev,
+            sources: self.sources.clone(),
+        }
+    }
+
     /// A run without tools, session, tool budget or repositories.
     pub(crate) fn new(meeting: Option<&'a Meeting>, tier: Tier, prompt: String) -> Self {
-        AgentCall { meeting, project: None, tier, tools: ToolAccess::None, session: SessionMode::None, prompt, budget: 0, repos: None }
+        AgentCall {
+            meeting,
+            project: None,
+            project_rev: None,
+            sources: vec![],
+            tier,
+            tools: ToolAccess::None,
+            session: SessionMode::None,
+            prompt,
+            budget: 0,
+            repos: None,
+        }
     }
 }
 

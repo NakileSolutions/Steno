@@ -24,6 +24,8 @@ use spreadsheet::spreadsheet_text;
 pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
 /// Texte gardé par document (caractères).
 pub(crate) const MAX_FILE_CHARS: usize = 60_000;
+/// Free text kept as a base context (characters).
+pub(crate) const MAX_CONTEXT_CHARS: usize = MAX_FILE_CHARS;
 /// Texte de tous les documents d'une réunion envoyé à l'agent (caractères).
 pub(crate) const MAX_TOTAL_CHARS: usize = 150_000;
 /// Text of a project's documents sent with each of its meetings (characters), within

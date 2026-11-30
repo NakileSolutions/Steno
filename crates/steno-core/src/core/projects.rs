@@ -6,7 +6,7 @@ use super::meetings::decode_document;
 use crate::events::CoreEvent;
 use crate::model::{
     Meeting, Project, ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
-    SuggestedMeeting,
+    SuggestedMeeting, Tier,
 };
 use anyhow::{Context, Result, bail};
 
@@ -33,6 +33,10 @@ const MIN_SERIES: usize = 2;
 const MAX_SUGGESTIONS: usize = 20;
 /// Runtime key: normalized titles whose suggestion the user dismissed (JSON array).
 const DISMISSED_KEY: &str = "project_suggestions_dismissed";
+
+fn valid_connector_name(n: &str) -> bool {
+    !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && !n.chars().any(char::is_control)
+}
 
 fn clean_name(name: &str) -> Result<String> {
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_NAME_CHARS).collect();
@@ -67,13 +71,13 @@ impl Core {
         self.project_detail(id)
     }
 
-    /// Name, base context (free text), report format (`None` = the settings' default) and spoken
-    /// language of the meetings (`None` = the settings').
-    pub fn update_project(
+    /// Name, base context (free text; `None` keeps the current one), report format (`None` = the
+    /// settings' default) and spoken language of the meetings (`None` = the settings').
+    pub fn update_project<'a>(
         &self,
         id: i64,
         name: &str,
-        context: &str,
+        context: impl Into<Option<&'a str>>,
         template: Option<&str>,
         language: Option<&str>,
     ) -> Result<ProjectDetail> {
@@ -89,8 +93,8 @@ impl Core {
         {
             bail!("langue inconnue : {l}");
         }
-        let (context, _) = crate::context::cap(context.trim(), crate::context::MAX_FILE_CHARS);
-        self.inner.db.update_project(id, &name, &context, template, language)?;
+        let context = context.into().map(|c| crate::context::cap(c.trim(), crate::context::MAX_CONTEXT_CHARS).0);
+        self.inner.db.update_project(id, &name, context.as_deref(), template, language)?;
         self.project_touched(id)?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(id)
@@ -100,22 +104,21 @@ impl Core {
     /// checked in Settings, correlation mode, confidentiality, a shorter transcript retention.
     /// A confidential project makes all its meetings confidential (no AI call).
     pub fn set_project_settings(&self, id: i64, settings: &ProjectSettings) -> Result<ProjectDetail> {
-        self.project(id)?;
+        let s = self.checked_project_settings(settings)?;
+        let withdrawn = self.inner.db.set_project_settings(id, &s)?;
+        self.inner.settle(&withdrawn);
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        self.project_detail(id)
+    }
+
+    /// Project settings ready to be saved: unknown repositories and connectors dropped, blank
+    /// agent choices removed, anything else that is not valid refused.
+    fn checked_project_settings(&self, settings: &ProjectSettings) -> Result<ProjectSettings> {
         let mut s = settings.clone();
         if let Some(mode) = s.correlation.as_deref()
             && !["off", "on_demand", "auto"].contains(&mode)
         {
             bail!("mode de corrélation inconnu : {mode}");
-        }
-        if let Some(ids) = &mut s.repo_ids {
-            let known: Vec<i64> = self.inner.db.list_repos()?.into_iter().map(|r| r.id).collect();
-            ids.retain(|i| known.contains(i));
-            ids.dedup();
-        }
-        if let Some(names) = &mut s.connectors {
-            let known: Vec<String> = self.list_connectors()?.into_iter().map(|c| c.name).collect();
-            names.retain(|n| known.contains(n));
-            names.dedup();
         }
         if let Some(agent) = &mut s.agent {
             let custom = self.settings().agent.custom_command;
@@ -126,6 +129,9 @@ impl Core {
                 if !c.agent.is_empty() && crate::agents::adapter_for(&c.agent, &custom).is_none() {
                     bail!("agent inconnu : {}", c.agent);
                 }
+                if !c.model.is_empty() && !crate::settings::valid_model_id(&c.model) {
+                    bail!("modèle invalide : {}", crate::prompts::sanitize_inline(&c.model, 60));
+                }
                 if !c.effort.is_empty() && !crate::settings::valid_effort(&c.effort) {
                     bail!("niveau de réflexion invalide : {}", c.effort);
                 }
@@ -133,6 +139,25 @@ impl Core {
             if *agent == crate::settings::TierChoices::default() {
                 s.agent = None;
             }
+        }
+        if let Some(ids) = &mut s.repo_ids {
+            let known: Vec<i64> = self.inner.db.list_repos()?.into_iter().map(|r| r.id).collect();
+            ids.retain(|i| known.contains(i));
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        if let Some(names) = &mut s.connectors {
+            // Those of the search agent these settings lead to, as when the project's runs start.
+            let provider = self.inner.settings_with_agent(s.agent.clone()).agent.agent_for(Tier::Search);
+            let known: Vec<String> = self.inner.db.list_connectors(Some(&provider))?.into_iter().map(|c| c.name).collect();
+            for n in names.iter_mut() {
+                *n = n.trim().to_string();
+            }
+            // An agent whose connectors were never listed: the choice is kept for the agent it was
+            // made for. It opens nothing: a run only gets those of its agent that are in both.
+            names.retain(|n| if known.is_empty() { valid_connector_name(n) } else { known.contains(n) });
+            names.sort_unstable();
+            names.dedup();
         }
         if let Some(days) = s.retention_days {
             if days <= 0 {
@@ -144,14 +169,7 @@ impl Core {
                 bail!("la conservation d'un projet ne peut pas dépasser celle des réglages ({global} jours)");
             }
         }
-        self.inner.db.set_project_settings(id, &s)?;
-        if s.confidential {
-            for m in self.inner.db.unconfidential_meetings_of(id)? {
-                self.set_confidential(&m, true)?;
-            }
-        }
-        self.inner.emit(CoreEvent::MeetingsChanged);
-        self.project_detail(id)
+        Ok(s)
     }
 
     /// An archived project leaves the pickers and the default lists; its data stays.
@@ -162,20 +180,14 @@ impl Core {
         Ok(())
     }
 
-    /// Deletes a project. Its meetings are detached, or deleted with `delete_meetings`.
+    /// Deletes a project. Its meetings are detached, or deleted with `delete_meetings`. Its queued
+    /// and running work is cancelled.
     pub fn delete_project(&self, id: i64, delete_meetings: bool) -> Result<()> {
-        self.project(id)?;
-        let ids = self.inner.db.project_meeting_ids(id)?;
+        let (ids, withdrawn) = self.inner.db.delete_project(id, delete_meetings)?;
+        self.inner.settle(&withdrawn);
         if delete_meetings {
-            if ids.iter().any(|m| self.inner.db.get_meeting(m).ok().flatten().is_some_and(|m| m.status == "live")) {
-                bail!("une réunion du projet est en cours");
-            }
-            for m in &ids {
-                self.delete_meeting(m)?;
-            }
-        }
-        self.inner.db.delete_project(id)?;
-        if !delete_meetings {
+            Self::remove_meeting_folders(&ids);
+        } else {
             // The detached meetings lose the project's context: a report still waiting for
             // the context delay is pushed back, as after any context change.
             for m in &ids {
@@ -212,31 +224,20 @@ impl Core {
     /// Attaches a meeting to a project, or detaches it (`None`). Allowed while listening and
     /// after the meeting: a report not written yet uses the new project's context and format.
     pub fn set_meeting_project(&self, meeting_id: &str, project_id: Option<i64>) -> Result<()> {
-        let m = self.inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
-        if let Some(pid) = project_id {
-            let p = self.project(pid)?;
-            if p.archived && m.project_id != Some(pid) {
-                bail!("ce projet est archivé");
-            }
-        }
-        if m.project_id == project_id {
+        let attached = self.inner.db.attach_meeting(meeting_id, project_id)?;
+        self.inner.settle(&attached.withdrawn);
+        if !attached.changed {
             return Ok(());
-        }
-        self.inner.db.set_meeting_project(meeting_id, project_id)?;
-        if let Some(pid) = project_id
-            && self.project(pid)?.confidential
-            && !m.confidential
-        {
-            self.set_confidential(meeting_id, true)?;
         }
         self.meeting_context_changed(meeting_id)?;
         self.sync_live_project(&[meeting_id.to_string()], project_id);
         self.inner.emit(CoreEvent::MeetingsChanged);
         // Attached while listening: the same reminder as when listening starts in the project.
         if let Some(pid) = project_id
-            && m.status == "live"
+            && self.inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.status == "live")
+            && let Err(e) = crate::action_check::remind_overdue(&self.inner, pid)
         {
-            crate::action_check::remind_overdue(&self.inner, pid)?;
+            tracing::warn!("overdue actions of project {pid} not reminded: {e:#}");
         }
         Ok(())
     }
@@ -255,11 +256,9 @@ impl Core {
         if src.repos.is_empty() && src.connectors.is_empty() {
             bail!("aucune source lisible pour ce projet");
         }
-        if self.inner.db.has_project_job(crate::action_check::KIND, id)? {
+        if !crate::action_check::enqueue(&self.inner, id)? {
             bail!("une vérification des actions est déjà en cours");
         }
-        self.inner.db.enqueue_job(crate::action_check::KIND, None, &serde_json::json!({ "project_id": id }))?;
-        self.inner.jobs_notify.notify_one();
         Ok(())
     }
 
@@ -279,12 +278,12 @@ impl Core {
         Ok(())
     }
 
-    /// Replaces the base context with the agent's proposal (the user accepted it).
-    pub fn apply_context_proposal(&self, id: i64) -> Result<ProjectDetail> {
-        let p = self.project(id)?;
-        let proposal = self.inner.db.project_status(id)?.and_then(|s| s.context_proposal).context("aucune proposition de contexte")?;
-        self.update_project(id, &p.name, &proposal, p.template.as_deref(), p.language.as_deref())?;
-        self.inner.db.clear_context_proposal(id)?;
+    /// Replaces the base context with the agent's proposal (the user accepted it). Refused when the
+    /// proposal is no longer the `expected` one, which the user read.
+    pub fn apply_context_proposal(&self, id: i64, expected: Option<&str>) -> Result<ProjectDetail> {
+        self.project(id)?;
+        self.inner.db.accept_context_proposal(id, expected)?;
+        self.project_touched(id)?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(id)
     }
@@ -330,7 +329,7 @@ impl Core {
 
     /// Dismisses the agent's check of an action (the action itself is unchanged).
     pub fn dismiss_action_check(&self, action_id: i64) -> Result<()> {
-        if !self.inner.db.set_action_check(action_id, None)? {
+        if !self.inner.db.clear_action_check(action_id)? {
             bail!("action introuvable");
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
@@ -342,6 +341,19 @@ impl Core {
     /// meetings and dates stay on this computer.
     pub fn export_project(&self, id: i64) -> Result<String> {
         let p = self.project(id)?;
+        // A model or an effort only means something for its agent, which the template then names.
+        let effective = self.inner.settings_with_agent(p.agent.clone()).agent;
+        let named = |mut c: crate::settings::TierChoice, tier: Tier| {
+            if !c.model.trim().is_empty() || !c.effort.trim().is_empty() {
+                c.agent = effective.agent_for(tier);
+            }
+            c
+        };
+        let agent = p.agent.map(|a| crate::settings::TierChoices {
+            search: named(a.search, Tier::Search),
+            summary: named(a.summary, Tier::Summary),
+            quick: named(a.quick, Tier::Quick),
+        });
         let t = ProjectTemplate {
             name: p.name,
             context: p.context,
@@ -350,10 +362,15 @@ impl Core {
             correlation: p.correlation,
             confidential: p.confidential,
             retention_days: p.retention_days,
-            agent: p.agent,
+            agent,
         };
         Ok(format!(
-            "# Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)\n# Exporté le {}\n\n{}",
+            "# {}\n# {} {}\n\n{}",
+            self.inner.tr(
+                "Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)",
+                "Sténo project template (no repositories, connectors, documents or meetings)"
+            ),
+            self.inner.tr("Exporté le", "Exported on"),
             jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
             toml::to_string_pretty(&t)?
         ))
@@ -442,12 +459,16 @@ impl Core {
     }
 
     /// Creates a project from a template. As for team settings, an import never widens what the
-    /// user chose: automatic correlation becomes « on demand », a retention longer than the
-    /// settings' is shortened to theirs, and unknown formats, languages and agents (or invalid
-    /// efforts) are dropped instead of failing.
+    /// user chose: the agents stay the user's (a model and effort are only kept for a use whose
+    /// agent the template names and is the user's), automatic correlation becomes
+    /// « on demand », a retention only applies within the settings' own (none without one: nothing
+    /// is deleted that the user keeps), and unknown formats and languages, or invalid models and
+    /// efforts, are dropped instead of failing.
     pub fn import_project(&self, input: &str) -> Result<ProjectDetail> {
         let t: ProjectTemplate = toml::from_str(input).context("TOML invalide")?;
         let s = self.settings();
+        let name = clean_name(&t.name)?;
+        let (context, _) = crate::context::cap(t.context.trim(), crate::context::MAX_CONTEXT_CHARS);
         let template = t.template.filter(|id| crate::report::template(&s, id).is_some());
         let language = t.language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str()));
         let correlation = match t.correlation.as_deref() {
@@ -456,25 +477,29 @@ impl Core {
             _ => None,
         };
         let global = s.privacy.transcript_retention_days.filter(|d| *d > 0).map(i64::from);
-        let retention_days = t.retention_days.filter(|d| *d > 0).map(|d| global.map_or(d, |g| d.min(g)));
-        let agent = t.agent.map(|mut a| {
-            for c in [&mut a.search, &mut a.summary, &mut a.quick] {
-                if !c.agent.trim().is_empty() && crate::agents::adapter_for(c.agent.trim(), &s.agent.custom_command).is_none() {
-                    *c = crate::settings::TierChoice::default();
-                }
-                if !c.effort.is_empty() && !crate::settings::valid_effort(c.effort.trim()) {
-                    c.effort.clear();
-                }
-            }
-            a
+        let retention_days = t.retention_days.filter(|d| *d > 0).and_then(|d| global.map(|g| d.min(g)));
+        let agent = t.agent.map(|a| crate::settings::TierChoices {
+            search: imported_choice(a.search, &s.agent.agent_for(Tier::Search)),
+            summary: imported_choice(a.summary, &s.agent.agent_for(Tier::Summary)),
+            quick: imported_choice(a.quick, &s.agent.agent_for(Tier::Quick)),
         });
-        let detail = self.create_project(&t.name)?;
-        let id = detail.project.id;
-        self.update_project(id, &t.name, &t.context, template.as_deref(), language.as_deref())?;
-        self.set_project_settings(
-            id,
-            &ProjectSettings { repo_ids: None, connectors: None, correlation, confidential: t.confidential, retention_days, agent },
-        )
+        let settings = self.checked_project_settings(&ProjectSettings {
+            repo_ids: None,
+            connectors: None,
+            correlation,
+            confidential: t.confidential,
+            retention_days,
+            agent,
+        })?;
+        let id = self.inner.db.insert_project_with(&crate::db::NewProject {
+            name: &name,
+            context: &context,
+            template: template.as_deref(),
+            language: language.as_deref(),
+            settings: &settings,
+        })?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        self.project_detail(id)
     }
 
     /// Projects to create (or join) from the history: finished meetings without a project
@@ -575,7 +600,10 @@ impl Core {
     }
 
     fn dismissed_suggestions(&self) -> Result<Vec<String>> {
-        Ok(self.inner.db.get_runtime(DISMISSED_KEY)?.and_then(|(v, _)| serde_json::from_str(&v).ok()).unwrap_or_default())
+        match self.inner.db.get_runtime(DISMISSED_KEY)? {
+            Some((v, _)) => serde_json::from_str(&v).context("suggestions de projets écartées illisibles"),
+            None => Ok(vec![]),
+        }
     }
 
     /// Attaches several meetings to a project (or detaches them with `None`), after the user
@@ -594,25 +622,16 @@ impl Core {
 
     /// Merges `from` into `into`: its meetings move with their actions and decisions (and become
     /// confidential if `into` is), its documents and history questions follow, its base context is
-    /// added after `into`'s, then `from` is deleted. `into` keeps its own name and settings.
+    /// added after `into`'s, then `from` is deleted. `into` keeps its own name and settings. Refused
+    /// from a confidential project into one that is not, or when the base context or the documents
+    /// would be too long; nothing changes then.
     pub fn merge_projects(&self, from: i64, into: i64) -> Result<ProjectDetail> {
         if from == into {
             bail!("un projet ne peut pas être fusionné avec lui-même");
         }
-        let src = self.project(from)?;
-        let dst = self.project(into)?;
-        if dst.archived {
-            bail!("ce projet est archivé");
-        }
-        let ids = self.inner.db.project_meeting_ids(from)?;
-        self.set_meetings_project(&ids, Some(into))?;
-        let (a, b) = (dst.context.trim(), src.context.trim());
-        if !b.is_empty() && a != b {
-            let context = if a.is_empty() { b.to_string() } else { format!("{a}\n\n{b}") };
-            self.update_project(into, &dst.name, &context, dst.template.as_deref(), dst.language.as_deref())?;
-        }
-        self.inner.db.move_project_data(from, into)?;
-        self.delete_project(from, false)?;
+        let (ids, withdrawn) = self.inner.db.merge_projects(from, into)?;
+        self.inner.settle(&withdrawn);
+        self.sync_live_project(&ids, Some(into));
         self.project_touched(into)?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         self.project_detail(into)
@@ -696,36 +715,27 @@ impl Core {
 /// to, if it has no project yet (and the project is not archived). A confidential project makes it
 /// confidential: its pending requests and jobs are cancelled, as when the user ticks the box.
 pub(crate) fn join_series_project(inner: &super::Inner, meeting_id: &str) -> Result<Option<i64>> {
-    let Some(m) = inner.db.get_meeting(meeting_id)? else { return Ok(None) };
-    if m.project_id.is_some() {
-        return Ok(None);
-    }
-    let Some((series, _)) = inner.db.meeting_series(meeting_id)? else { return Ok(None) };
-    let Some(p) = inner.db.series_project(&series)?.and_then(|pid| inner.db.get_project(pid).ok().flatten()) else { return Ok(None) };
-    if p.archived {
-        return Ok(None);
-    }
-    inner.db.set_meeting_project(meeting_id, Some(p.id))?;
-    let confidential = p.confidential && !m.confidential;
-    if confidential {
-        inner.db.set_confidential(meeting_id, true)?;
-        for r in inner.db.requests(meeting_id)? {
-            if r.status == "queued" || r.status == "running" {
-                let _ = super::cancel_request(inner, &r.id);
-            }
-        }
-        inner.db.cancel_meeting_jobs(meeting_id, &["report", "correlate", "export", "request"])?;
-    }
+    let Some((project_id, withdrawn)) = inner.db.join_series(meeting_id)? else { return Ok(None) };
+    inner.settle(&withdrawn);
     // The meeting being listened to: the live state follows.
-    inner.set_live_state(|s| {
-        if let Some(lm) = s.meeting.as_mut().filter(|lm| lm.id == meeting_id) {
-            lm.project_id = Some(p.id);
-            lm.confidential |= confidential;
-        }
-    });
-    tracing::info!("réunion {meeting_id} : rattachée au projet {} par sa série du calendrier", p.id);
+    inner.set_live_state_of(meeting_id, |m| m.project_id = Some(project_id));
+    tracing::info!("meeting {meeting_id} joined project {project_id} through its calendar series");
     inner.emit(CoreEvent::MeetingsChanged);
-    Ok(Some(p.id))
+    Ok(Some(project_id))
+}
+
+/// Model and effort an imported template gives for one use. The agent stays the user's (`mine`), and
+/// what was chosen for another one means nothing for it.
+fn imported_choice(c: crate::settings::TierChoice, mine: &str) -> crate::settings::TierChoice {
+    if c.agent.trim() != mine {
+        return crate::settings::TierChoice::default();
+    }
+    let valid = |v: String, ok: fn(&str) -> bool| Some(v.trim().to_string()).filter(|v| ok(v)).unwrap_or_default();
+    crate::settings::TierChoice {
+        agent: String::new(),
+        model: valid(c.model, crate::settings::valid_model_id),
+        effort: valid(c.effort, crate::settings::valid_effort),
+    }
 }
 
 /// Markdown headings pushed `by` levels down (at most `######`), so a document fits under the
@@ -759,11 +769,19 @@ fn strip_title(md: &str) -> &str {
 mod tests {
     use super::*;
     use crate::Db;
-    use crate::model::Tier;
     use base64::Engine;
 
     fn core() -> Core {
         Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap()
+    }
+
+    /// A core whose texts are in this language, whatever the computer's.
+    fn core_in(lang: &str) -> Core {
+        let core = core();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        core.save_settings(s).unwrap();
+        core
     }
 
     fn meeting(core: &Core, id: &str, title: &str, status: &str) {
@@ -919,17 +937,17 @@ mod tests {
         let core = core();
         meeting(&core, "m1", "Client call", "done");
         let m = core.db().get_meeting("m1").unwrap().unwrap();
-        assert_eq!(crate::report::meeting_language(&core.inner, &m), None);
+        assert_eq!(crate::report::meeting_language(&core.inner, &m).unwrap(), None);
         let p = core.create_project("Acme").unwrap().project.id;
         assert!(core.update_project(p, "Acme", "", None, Some("xx")).is_err(), "unknown language refused");
         core.update_project(p, "Acme", "", None, Some("en")).unwrap();
         core.set_meeting_project("m1", Some(p)).unwrap();
         let m = core.db().get_meeting("m1").unwrap().unwrap();
-        assert_eq!(crate::report::meeting_language(&core.inner, &m).as_deref(), Some("en"));
+        assert_eq!(crate::report::meeting_language(&core.inner, &m).unwrap().as_deref(), Some("en"));
         assert_eq!(crate::report::report_context(&core.inner, &m).unwrap().lang, "en");
         // Back to the settings' language.
         core.update_project(p, "Acme", "", None, None).unwrap();
-        assert_eq!(crate::report::meeting_language(&core.inner, &m), None);
+        assert_eq!(crate::report::meeting_language(&core.inner, &m).unwrap(), None);
     }
 
     /// The same title as a meeting of a project suggests that project; without a title, the
@@ -1038,8 +1056,33 @@ mod tests {
         assert_eq!(c.actions.iter().map(|a| a.2.as_str()).collect::<Vec<_>>(), ["Corriger APP-1234"]);
         assert_eq!(c.questions.trim(), "- Pourquoi des 409 ?", "latest earlier report only");
 
+        // Nothing of a meeting that became confidential, or always was.
+        db.insert_meeting(&Meeting { id: "rh".into(), confidential: true, started_at: "2026-11-24T09:30:00+01:00".into(), ..m.clone() })
+            .unwrap();
+        db.add_action("rh", Some("Inès"), "Revoir les salaires", Some("lundi")).unwrap();
+        db.add_action("w2", None, "Action publique", None).unwrap();
+        let carried = |id: &str| {
+            let ctx = crate::report::report_context(&core.inner, &db.get_meeting(id).unwrap().unwrap()).unwrap();
+            ctx.carried.unwrap().actions.into_iter().map(|a| a.2).collect::<Vec<_>>()
+        };
+        assert_eq!(carried("w3"), ["Action publique", "Corriger APP-1234"]);
+        core.set_confidential("w2", true).unwrap();
+        assert_eq!(carried("w3"), ["Corriger APP-1234"]);
+
         // A restated action keeps its row; a due date given again replaces the old one.
-        db.refresh_action_due(c.actions[0].0, "lundi").unwrap();
+        let restated = (c.actions[0].0, c.actions[0].2.clone(), "lundi".to_string());
+        let summary = crate::db::NewSummary {
+            meeting_id: "w3",
+            scope: &crate::core::RunScope::default(),
+            markdown: "# Comité",
+            provider: None,
+            model: None,
+            decisions: &[],
+            actions: &[],
+            continued: std::slice::from_ref(&restated),
+            replaced: &[],
+        };
+        db.save_summary(&summary).unwrap();
         assert_eq!(db.actions("w1").unwrap()[0].due.as_deref(), Some("lundi"));
 
         // Without a project: nothing carried.
@@ -1080,12 +1123,12 @@ mod tests {
         assert_eq!(paths(&all).len(), 2);
 
         let settings = ProjectSettings {
-            repo_ids: Some(vec![back.id, secret.id, 999]),
-            connectors: Some(vec!["jira".into(), "inconnu".into()]),
+            repo_ids: Some(vec![back.id, secret.id, 999, back.id]),
+            connectors: Some(vec!["jira".into(), "inconnu".into(), "jira".into()]),
             ..Default::default()
         };
         let d = core.set_project_settings(p, &settings).unwrap();
-        assert_eq!(d.project.repo_ids, Some(vec![back.id, secret.id]), "unknown ids dropped");
+        assert_eq!(d.project.repo_ids, Some(vec![back.id, secret.id]), "unknown ids and duplicates dropped");
         assert_eq!(d.project.connectors, Some(vec!["jira".to_string()]));
         for live in [true, false] {
             let s = core.inner.sources_for(live, Some(&m())).unwrap();
@@ -1177,7 +1220,7 @@ mod tests {
         };
         core.set_project_settings(p, &ProjectSettings { agent: Some(agent), ..Default::default() }).unwrap();
         let m1 = core.db().get_meeting("m1").unwrap().unwrap();
-        let s = core.inner.settings_for(Some(&m1));
+        let s = core.inner.settings_for(Some(&m1)).unwrap();
         assert_eq!(s.agent.agent_for(Tier::Search), "codex");
         assert_eq!(s.agent.model_for(Tier::Search).as_deref(), Some("gpt-5.5"));
         assert_eq!(s.agent.effort_for(Tier::Search), None, "another agent: the settings' effort does not apply");
@@ -1188,7 +1231,11 @@ mod tests {
         );
         assert_eq!(s.agent.agent_for(Tier::Quick), "claude-code");
         let m2 = core.db().get_meeting("m2").unwrap().unwrap();
-        assert_eq!(core.inner.settings_for(Some(&m2)).agent.agent_for(Tier::Search), "claude-code", "other meetings keep the settings'");
+        assert_eq!(
+            core.inner.settings_for(Some(&m2)).unwrap().agent.agent_for(Tier::Search),
+            "claude-code",
+            "other meetings keep the settings'"
+        );
 
         // The connectors of the project's search agent apply.
         core.db().sync_connectors("claude-code", &[("jira".into(), "ok".into())], true).unwrap();
@@ -1200,6 +1247,41 @@ mod tests {
         }
         assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["datadog"]);
         assert_eq!(core.inner.sources_for(true, Some(&m2)).unwrap().connectors, ["jira"]);
+
+        // Narrowed connectors are those of the project's search agent, not of the default one, and
+        // the agent saved with them counts.
+        let search = |agent: &str| TierChoices { search: TierChoice { agent: agent.into(), ..Default::default() }, ..Default::default() };
+        let narrowed = |agent: Option<TierChoices>| {
+            let connectors = Some(vec!["jira".into(), "datadog".into(), "jira".into()]);
+            core.set_project_settings(p, &ProjectSettings { connectors, agent, ..Default::default() }).unwrap().project.connectors.unwrap()
+        };
+        assert_eq!(narrowed(Some(search("codex"))), ["datadog"]);
+        assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["datadog"]);
+        assert_eq!(narrowed(None), ["jira"]);
+        assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["jira"]);
+        // An agent whose connectors were never listed keeps the choice, which opens nothing: it is
+        // still there when the former agent comes back.
+        let unsynced = core
+            .set_project_settings(
+                p,
+                &ProjectSettings {
+                    connectors: Some(vec![" jira ".into(), String::new(), "a\nb".into()]),
+                    agent: Some(search("gemini")),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(unsynced.project.connectors.as_deref(), Some(&["jira".to_string()][..]));
+        assert!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors.is_empty());
+        core.db().sync_connectors("gemini", &[("confluence".into(), "ok".into())], true).unwrap();
+        for c in core.db().list_connectors(Some("gemini")).unwrap() {
+            core.db().update_connector(c.id, true, true).unwrap();
+        }
+        assert!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors.is_empty(), "not one the project did not keep");
+        let back = ProjectSettings { connectors: unsynced.project.connectors, agent: None, ..Default::default() };
+        assert_eq!(core.set_project_settings(p, &back).unwrap().project.connectors.as_deref(), Some(&["jira".to_string()][..]));
+        assert_eq!(core.inner.sources_for(true, Some(&m1)).unwrap().connectors, ["jira"]);
+        assert!(bad(TierChoices { quick: TierChoice { model: "--yolo".into(), ..Default::default() }, ..Default::default() }).is_err());
     }
 
     /// A template carries what a project means, never repositories, connectors or documents;
@@ -1207,7 +1289,7 @@ mod tests {
     #[test]
     fn project_template_round_trip() {
         use crate::settings::{TierChoice, TierChoices};
-        let core = core();
+        let core = core_in("fr");
         let p = core.create_project("Acme").unwrap().project.id;
         core.update_project(p, "Acme", "Client Acme : livraison en mars.", Some("client"), Some("en")).unwrap();
         let agent = TierChoices {
@@ -1229,6 +1311,7 @@ mod tests {
         let toml = core.export_project(p).unwrap();
         assert!(toml.contains("Client Acme") && toml.contains("language = \"en\"") && toml.contains("codex"));
         assert!(!toml.contains("repo_ids") && !toml.contains("connectors"), "{toml}");
+        assert!(toml.starts_with("# Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)\n# Exporté le "), "{toml}");
 
         // Settings with a shorter retention: the import is shortened, « auto » is not kept.
         let mut s = core.settings();
@@ -1240,15 +1323,56 @@ mod tests {
         assert_eq!((d.project.template.as_deref(), d.project.language.as_deref()), (Some("client"), Some("en")));
         assert_eq!(d.project.correlation.as_deref(), Some("on_demand"), "automatic correlation is never turned on by an import");
         assert_eq!(d.project.retention_days, Some(30));
-        assert_eq!(d.project.agent.unwrap().summary.agent, "codex");
+        assert_eq!(d.project.agent, None, "neither the agent of a template, nor what was chosen for it");
         assert_eq!((d.project.repo_ids, d.project.connectors), (None, None));
+
+        // Nothing is deleted that the user keeps: without a limit in the settings, none is imported.
+        let mut s = core.settings();
+        s.privacy.transcript_retention_days = None;
+        core.save_settings(s).unwrap();
+        assert_eq!(core.import_project(&toml).unwrap().project.retention_days, None);
 
         // Unknown values are dropped, not fatal.
         let odd = "name = \"Bizarre\"\ntemplate = \"inconnu\"\nlanguage = \"xx\"\ncorrelation = \"souvent\"\n[agent.search]\nagent = \"inconnu\"\nmodel = \"m\"\neffort = \"x\"\n";
         let d = core.import_project(odd).unwrap();
         assert_eq!((d.project.template, d.project.language, d.project.correlation, d.project.agent), (None, None, None, None));
+        let before = core.list_projects(true).unwrap().len();
         assert!(core.import_project("pas du toml = = =").is_err());
         assert!(core.import_project("context = \"sans nom\"").is_err(), "a project needs a name");
+        assert_eq!(core.list_projects(true).unwrap().len(), before, "a refused import leaves nothing behind");
+    }
+
+    /// The agent is the user's for each use: a template only gives the model and effort of a use whose
+    /// agent it names and is already the user's, and only valid ones.
+    #[test]
+    fn imported_template_never_chooses_the_agent() {
+        use crate::settings::{TierChoice, TierChoices};
+        let core = core();
+        let mut s = core.settings();
+        s.agent.provider = "claude-code".into();
+        s.agent.tiers.search.agent = "codex".into();
+        core.save_settings(s).unwrap();
+        let import = |agent: &str| core.import_project(&format!("name = \"Acme\"\n{agent}")).unwrap().project.agent;
+
+        for (use_, agent) in [("summary", "gemini"), ("search", "claude-code"), ("quick", "custom")] {
+            assert_eq!(import(&format!("[agent.{use_}]\nmodel = \"m-1\"\neffort = \"high\"\n")), None, "{use_}: whose model is it?");
+            assert_eq!(import(&format!("[agent.{use_}]\nagent = \"{agent}\"\nmodel = \"m-1\"\neffort = \"high\"\n")), None, "{use_}");
+        }
+        let kept = import(
+            "[agent.search]\nagent = \" codex \"\nmodel = \"gpt-5.5\"\neffort = \"high\"\n\
+             [agent.summary]\nagent = \"claude-code\"\nmodel = \"opus\"\neffort = \"--yolo\"\n\
+             [agent.quick]\nagent = \"claude-code\"\nmodel = \"--include-directories=/etc\"\neffort = \"low\"\n",
+        );
+        let choice = |model: &str, effort: &str| TierChoice { agent: String::new(), model: model.into(), effort: effort.into() };
+        assert_eq!(kept, Some(TierChoices { search: choice("gpt-5.5", "high"), summary: choice("opus", ""), quick: choice("", "low") }));
+
+        // What the user's own agents were given survives an export and its import.
+        let p = core.create_project("Brindille").unwrap().project.id;
+        let mine = TierChoices { search: choice("gpt-5.5", ""), summary: choice("", "low"), quick: TierChoice::default() };
+        core.set_project_settings(p, &ProjectSettings { agent: Some(mine.clone()), ..Default::default() }).unwrap();
+        let toml = core.export_project(p).unwrap();
+        assert!(toml.contains("agent = \"codex\"") && toml.contains("agent = \"claude-code\""), "{toml}");
+        assert_eq!(core.import_project(&toml).unwrap().project.agent, Some(mine));
     }
 
     #[test]
@@ -1365,10 +1489,10 @@ mod tests {
         assert_eq!(jobs(), 1);
 
         // Proposal: applied only on request, then gone; dismissing leaves the context.
-        let d = core.apply_context_proposal(p).unwrap();
+        let d = core.apply_context_proposal(p, None).unwrap();
         assert_eq!(d.project.context, "Refonte de l'export, livraison le 12 mars.");
         assert_eq!(d.status.unwrap().context_proposal, None);
-        assert_eq!(core.apply_context_proposal(p).unwrap_err().to_string(), "aucune proposition de contexte");
+        assert_eq!(core.apply_context_proposal(p, None).unwrap_err().to_string(), "aucune proposition de contexte");
         db.save_project_status(p, "x", Some("Autre contexte")).unwrap();
         core.dismiss_context_proposal(p).unwrap();
         assert_eq!(core.project_detail(p).unwrap().project.context, "Refonte de l'export, livraison le 12 mars.");
@@ -1496,7 +1620,12 @@ mod tests {
 
     #[test]
     fn overdue_actions_reminded_when_listening_starts() {
-        let core = core();
+        overdue_reminder("fr", "⏰ Orion : 1 action(s) en retard");
+        overdue_reminder("en", "⏰ Orion: 1 overdue action(s)");
+    }
+
+    fn overdue_reminder(lang: &str, title: &str) {
+        let core = core_in(lang);
         let db = core.db();
         let p = core.create_project("Orion").unwrap().project.id;
         meeting(&core, "w1", "Comité Orion", "done");
@@ -1533,7 +1662,7 @@ mod tests {
             }
         }
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert_eq!(notes[0].0, "⏰ Orion : 1 action(s) en retard");
+        assert_eq!(notes[0].0, title);
         assert_eq!(notes[0].1, "Léa — Publier la note");
         assert_eq!(notes[0].2.as_deref(), Some(format!("/projects/{p}?tab=actions").as_str()));
 
@@ -1583,7 +1712,7 @@ mod tests {
 
     #[test]
     fn project_exported_as_markdown() {
-        let core = core();
+        let core = core_in("fr");
         let db = core.db();
         let p = core.create_project("Orion").unwrap().project.id;
         core.update_project(p, "Orion", "Refonte de l'export.", None, None).unwrap();
@@ -1622,6 +1751,24 @@ mod tests {
             assert!(md.contains(part), "missing {part:?} in:\n{md}");
         }
         assert!(!md.contains("# Comité Orion — 24/11"), "the summary's own title is replaced");
+
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let md = core.export_project_markdown(p).unwrap();
+        for part in [
+            "_Exported from Sténo on ",
+            "## Base context\n\nRefonte de l'export.",
+            "## Project status (",
+            "## Pending actions\n\n- **Léa** — Publier la note — 2026-12-04 (2026-11-24)\n  - Agent check: not started — [",
+            "## Done actions\n\n- Relire le contrat (2026-11-24)",
+            "## Decisions\n\n- Livrer le 12 mars",
+            "## Replaced decisions\n\n- ~~Garder Postgres~~",
+            "## Summaries\n\n### Comité Orion — 2026-11-24\n\n#### En bref\nExport en recette.",
+        ] {
+            assert!(md.contains(part), "missing {part:?} in:\n{md}");
+        }
+        assert!(core.export_project(p).unwrap().starts_with("# Sténo project template (no repositories"));
         assert_eq!(core.export_project_markdown(9999).unwrap_err().to_string(), "projet introuvable");
     }
 
@@ -1747,8 +1894,16 @@ mod tests {
         db.link_series("daily-1", rh, "Daily ORION").unwrap();
         assert_eq!(join_series_project(&core.inner, &d3).unwrap(), Some(rh));
         assert!(db.get_meeting(&d3).unwrap().unwrap().confidential);
-        // Merging carries the series along.
+        // Planned from the calendar: what is returned says so.
+        core.inner.calendar_cache.lock().unwrap().push(ev(5, Some("daily-1")));
+        let m = core.plan_meeting("", "2026-12-05T09:30:00+01:00", Some("daily-1-5")).unwrap();
+        assert_eq!((m.project_id, m.confidential), (Some(rh), true));
+        // Merging carries the series along, never out of a confidential project.
+        let public = core.create_project("Orion ter").unwrap().project.id;
+        assert!(core.merge_projects(rh, public).is_err());
+        assert_eq!(db.series_project("daily-1").unwrap(), Some(rh));
         let other = core.create_project("Orion bis").unwrap().project.id;
+        core.set_project_settings(other, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
         core.merge_projects(rh, other).unwrap();
         assert_eq!(db.series_project("daily-1").unwrap(), Some(other));
     }

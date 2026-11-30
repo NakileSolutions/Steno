@@ -1,0 +1,137 @@
+#![cfg(test)]
+//! Agent driven by a test: each run hands over what was sent to it and waits for the answer.
+
+use super::*;
+use crate::core::Core;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use tokio::sync::oneshot;
+
+static INSTALLED: LazyLock<Mutex<HashMap<String, Arc<FakeAdapter>>>> = LazyLock::new(Mutex::default);
+
+pub(super) fn installed(id: &str) -> Option<Arc<dyn AgentAdapter>> {
+    let adapter = INSTALLED.lock().unwrap().get(id)?.clone();
+    Some(adapter)
+}
+
+/// A run waiting for its answer.
+pub(crate) struct FakeRun {
+    pub req: RunRequest,
+    reply: oneshot::Sender<String>,
+}
+
+impl FakeRun {
+    /// Answers the run, unless it was already cancelled.
+    pub(crate) fn answer(self, text: &str) {
+        let _cancelled = self.reply.send(text.into());
+    }
+}
+
+/// The test's side of the agent.
+pub(crate) struct FakeAgent {
+    /// Agent id, as in the settings.
+    pub id: String,
+    adapter: Arc<FakeAdapter>,
+    runs: mpsc::UnboundedReceiver<FakeRun>,
+}
+
+type Prepare = Box<dyn FnOnce() + Send>;
+
+struct FakeAdapter {
+    runs: mpsc::UnboundedSender<FakeRun>,
+    /// Answers even after it was cancelled.
+    deaf: bool,
+    resume: bool,
+    prepare: Mutex<Option<Prepare>>,
+}
+
+/// How a fake agent behaves.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Behaviour {
+    pub deaf: bool,
+    pub resume: bool,
+}
+
+impl FakeAgent {
+    /// Makes a fake agent the default one of `core`.
+    pub(crate) fn install(core: &Core) -> FakeAgent {
+        FakeAgent::install_with(core, Behaviour { deaf: false, resume: true })
+    }
+
+    /// Same, but it answers even after it was cancelled.
+    pub(crate) fn install_deaf(core: &Core) -> FakeAgent {
+        FakeAgent::install_with(core, Behaviour { deaf: true, resume: true })
+    }
+
+    pub(crate) fn install_with(core: &Core, behaviour: Behaviour) -> FakeAgent {
+        let agent = FakeAgent::new(behaviour);
+        let mut s = core.settings();
+        s.agent.provider = agent.id.clone();
+        core.save_settings(s).unwrap();
+        agent
+    }
+
+    /// Another agent, chosen by nothing yet.
+    pub(crate) fn new(Behaviour { deaf, resume }: Behaviour) -> FakeAgent {
+        let (tx, runs) = mpsc::unbounded_channel();
+        let id = format!("fake-{}", uuid::Uuid::new_v4());
+        let adapter = Arc::new(FakeAdapter { runs: tx, deaf, resume, prepare: Mutex::default() });
+        INSTALLED.lock().unwrap().insert(id.clone(), adapter.clone());
+        FakeAgent { id, adapter, runs }
+    }
+
+    /// Acts while the next run is being prepared, before it reaches the agent.
+    pub(crate) fn while_preparing(&self, action: impl FnOnce() + Send + 'static) {
+        *self.adapter.prepare.lock().unwrap() = Some(Box::new(action));
+    }
+
+    /// The next run, once it reached the agent.
+    pub(crate) async fn run(&mut self) -> FakeRun {
+        tokio::time::timeout(Duration::from_secs(10), self.runs.recv()).await.expect("no run reached the agent").unwrap()
+    }
+
+    /// Runs that reached the agent and were not looked at.
+    pub(crate) fn pending(&mut self) -> usize {
+        std::iter::from_fn(|| self.runs.try_recv().ok()).count()
+    }
+}
+
+#[async_trait]
+impl AgentAdapter for FakeAdapter {
+    fn id(&self) -> &'static str {
+        "fake"
+    }
+    fn display_name(&self) -> &'static str {
+        "Fake"
+    }
+    fn support(&self) -> Support {
+        Support::Supported
+    }
+    async fn detect(&self) -> Detection {
+        Detection { installed: true, ..Default::default() }
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { resume_session: self.resume, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
+    }
+    async fn list_mcp(&self) -> Result<Vec<McpServer>> {
+        Ok(vec![])
+    }
+    async fn sync_instructions(&self, _: &Path, _: &Instructions) -> Result<()> {
+        let action = self.prepare.lock().unwrap().take();
+        if let Some(action) = action {
+            action();
+        }
+        Ok(())
+    }
+    async fn apply_policy(&self, _: &ReadOnlyPolicy, _: &Path) -> Result<()> {
+        Ok(())
+    }
+    async fn run(&self, req: RunRequest, _: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
+        let (reply, answer) = oneshot::channel();
+        self.runs.send(FakeRun { req, reply }).unwrap();
+        tokio::select! {
+            () = cancel.cancelled(), if !self.deaf => Err(AgentError::Cancelled.into()),
+            answer = answer => Ok(RunResult { answer: answer?, ..Default::default() }),
+        }
+    }
+}

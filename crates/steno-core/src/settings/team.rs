@@ -11,7 +11,13 @@ impl Settings {
         s.agent.custom_command = String::new();
         let body = toml::to_string_pretty(&s)?;
         Ok(format!(
-            "# Réglages de départ Sténo (sans chemins ni données personnelles)\n# Exporté le {}\n\n{}",
+            "# {}\n# {} {}\n\n{}",
+            crate::i18n::tr(
+                self.lang(),
+                "Réglages de départ Sténo (sans chemins ni données personnelles)",
+                "Sténo starter settings (no paths or personal data)"
+            ),
+            crate::i18n::tr(self.lang(), "Exporté le", "Exported on"),
             jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
             body
         ))

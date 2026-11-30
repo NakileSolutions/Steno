@@ -100,7 +100,7 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
     }
     // The project's language wins over the settings' (retranscription stays off when disabled).
     let language = match inner.db.get_meeting(meeting_id)? {
-        Some(m) => crate::report::meeting_language(inner, &m).unwrap_or(language),
+        Some(m) => crate::report::meeting_language(inner, &m)?.unwrap_or(language),
         None => language,
     };
     let dir = crate::paths::cache_dir().join(meeting_id);

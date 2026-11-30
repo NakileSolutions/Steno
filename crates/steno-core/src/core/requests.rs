@@ -160,23 +160,27 @@ pub(crate) fn create_request_in(
                 if is_action {
                     inner.db.add_action(&m.id, None, &text, None)?;
                 }
-                let label = if is_action { "✅ Action notée" } else { "📝 Noté" };
-                finish(&mut r, "done", format!("{label} : {}", crate::text::truncate(&text, 120)), text.clone());
+                let label =
+                    if is_action { inner.tr("✅ Action notée :", "✅ Action noted:") } else { inner.tr("📝 Noté :", "📝 Noted:") };
+                finish(&mut r, "done", format!("{label} {}", crate::text::truncate(&text, 120)), text.clone());
             }
         }
         _ => {
             if meeting.as_ref().map(|m| m.confidential).unwrap_or(false) {
                 r.status = "refused".into();
-                r.error = Some("réunion confidentielle : aucun appel IA".into());
-                r.summary = Some("Réunion confidentielle : aucune recherche.".into());
+                r.error = Some(crate::i18n_messages::localize(inner.lang(), "réunion confidentielle : aucun appel IA"));
+                r.summary = Some(inner.tr("Réunion confidentielle : aucune recherche.", "Confidential meeting: no search."));
             } else if is_publish_request(query) {
                 finish(
                     &mut r,
                     "refused",
-                    "Je ne publie rien à l'extérieur.".into(),
-                    "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). \
-                     Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même."
-                        .into(),
+                    inner.tr("Je ne publie rien à l'extérieur.", "I never publish anything outside."),
+                    inner.tr(
+                        "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). \
+                         Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même.",
+                        "I never publish anything outside (Slack, Jira, Confluence, GitLab, Datadog…). \
+                         Ask instead for “a draft of …”: you will publish it yourself.",
+                    ),
                 );
                 r.status = "refused".into();
             }
@@ -199,7 +203,13 @@ pub(crate) fn create_request_in(
         // Not an AI job: never waits behind `agent.max_parallel` (the search it cancels).
         inner.db.enqueue_job("control", r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
     } else if r.status == "queued" {
-        inner.db.enqueue_job("request", r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
+        // The project also in the job: without it, a question whose project was deleted would look
+        // like a question about every meeting.
+        let payload = match r.project_id {
+            Some(p) => serde_json::json!({ "request_id": r.id, "project_id": p }),
+            None => serde_json::json!({ "request_id": r.id }),
+        };
+        inner.db.enqueue_job("request", r.meeting_id.as_deref(), &payload)?;
         inner.jobs_notify.notify_one();
         inner.emit(CoreEvent::Notify {
             title: inner.tr("🔎 Je cherche…", "🔎 Searching…"),
@@ -221,23 +231,35 @@ pub(crate) fn run_control(inner: &Inner, intent: Intent, meeting_id: Option<&str
             Some(last) => {
                 cancel_request(inner, &last.id)?;
                 // Aside or confidential meeting: the request's text does not come out.
-                let private = last.origin == "hotkey"
-                    || last.meeting_id.as_deref().and_then(|id| inner.db.get_meeting(id).ok().flatten()).is_some_and(|m| m.confidential);
-                let summary = if private {
-                    "Demande annulée.".to_string()
-                } else {
-                    format!("Demande annulée : {}", crate::text::truncate(&last.query, 80))
+                let confidential = match last.meeting_id.as_deref() {
+                    Some(id) => inner.db.get_meeting(id)?.is_none_or(|m| m.confidential),
+                    None => false,
                 };
-                (summary, "Demande annulée.".into())
+                let cancelled = inner.tr("Demande annulée.", "Request cancelled.");
+                let summary = if last.origin == "hotkey" || confidential {
+                    cancelled.clone()
+                } else {
+                    format!("{} {}", inner.tr("Demande annulée :", "Request cancelled:"), crate::text::truncate(&last.query, 80))
+                };
+                (summary, cancelled)
             }
-            None => ("Aucune demande en cours.".into(), "Aucune demande en cours.".into()),
+            None => {
+                let none = inner.tr("Aucune demande en cours.", "No request in progress.");
+                (none.clone(), none)
+            }
         },
         Intent::Stop => match inner.db.live_meeting()? {
             Some(_) => {
                 inner.send_live(LiveCmd::StopRequested);
-                ("⏹ Écoute arrêtée.".into(), "Écoute arrêtée. Le compte rendu est en préparation.".into())
+                (
+                    inner.tr("⏹ Écoute arrêtée.", "⏹ Listening stopped."),
+                    inner.tr("Écoute arrêtée. Le compte rendu est en préparation.", "Listening stopped. The summary is being prepared."),
+                )
             }
-            None => ("Aucune écoute en cours.".into(), "Aucune écoute en cours.".into()),
+            None => {
+                let none = inner.tr("Aucune écoute en cours.", "Not listening.");
+                (none.clone(), none)
+            }
         },
         _ => return Ok(None),
     }))
@@ -247,13 +269,11 @@ pub(crate) fn cancel_request(inner: &Inner, id: &str) -> Result<()> {
     if let Some(tok) = inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(id) {
         tok.cancel();
     }
-    if let Some(r) = inner.db.get_request(id)?
-        && (r.status == "queued" || r.status == "running")
+    let note = inner.tr("Demande annulée.", "Request cancelled.");
+    if inner.db.finish_request(id, "cancelled", Some(&note), None, &[], None)?
+        && let Some(r) = inner.db.get_request(id)?
     {
-        inner.db.finish_request(id, "cancelled", Some("Demande annulée."), None, &[], None)?;
-        if let Some(r) = inner.db.get_request(id)? {
-            inner.emit(CoreEvent::Request(r));
-        }
+        inner.emit(CoreEvent::Request(r));
     }
     Ok(())
 }

@@ -59,9 +59,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   corrélation, conservation plus courte des transcriptions, ou toutes confidentielles. Il peut
   aussi utiliser un autre agent, modèle ou niveau de réflexion par usage (recherches, compte
   rendu, notes). Un projet s'exporte en modèle TOML et s'importe sur un autre ordinateur ou chez
-  un collègue (sans dépôts, connecteurs ni documents), et tout un projet s'exporte en un seul
+  un collègue (sans dépôts, connecteurs ni documents ; l'import ne change jamais l'agent utilisé), et tout un projet s'exporte en un seul
   document Markdown (contexte, état, actions, décisions et tous les comptes rendus). Deux projets
-  peuvent être fusionnés en un seul, et la Recherche peut se limiter à un projet (la question à
+  peuvent être fusionnés en un seul (un projet confidentiel, seulement dans un autre projet
+  confidentiel), et la Recherche peut se limiter à un projet (la question à
   l'IA aussi). Pendant l'écoute d'une réunion de projet, « *Sténo, où en est l'action sur le verrou
   de créneau ?* » répond à partir des actions en attente du projet (avec leur vérification), de
   ses décisions valables et de son état.
@@ -69,7 +70,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   et connecteurs : pour chacune, il propose un état avec sa preuve (changement fusionné, ticket
   fermé…), que vous confirmez ou écartez. Sténo ne ferme jamais une action tout seul.
   À la demande, l'agent rédige aussi un état du projet (où il en est, points d'attention,
-  prochaines étapes), tenu à jour après chaque nouveau compte rendu, et peut proposer une mise
+  prochaines étapes), tenu à jour après chaque nouveau compte rendu et oublié quand une de ses
+  réunions devient confidentielle, est supprimée ou change de projet (jusqu'au compte rendu
+  suivant). Les actions en attente et les décisions de cette réunion ne sont plus envoyées non
+  plus ; ce que disent déjà les comptes rendus enregistrés d'autres réunions y reste, sauf si vous
+  les régénérez, et une échéance qu'elle a donnée à l'action d'une autre réunion reste aussi. L'agent peut aussi proposer une mise
   à jour du contexte de base, appliquée seulement si vous l'acceptez. Quand une réunion prend une
   décision qui en remplace une plus ancienne du projet, le compte rendu le signale et l'ancienne
   décision apparaît comme remplacée (vous pouvez indiquer qu'elle tient toujours). La série d'une

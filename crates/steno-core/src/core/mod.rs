@@ -2,8 +2,11 @@
 
 mod agent_run;
 mod meetings;
+#[cfg(test)]
+mod privacy_tests;
 mod projects;
 mod requests;
+mod run_scope;
 mod session;
 mod system;
 #[cfg(test)]
@@ -11,7 +14,10 @@ mod tests;
 
 pub(crate) use agent_run::AgentCall;
 pub(crate) use projects::join_series_project;
-pub(crate) use requests::{cancel_request, create_request, run_control};
+pub(crate) use requests::{create_request, run_control};
+#[cfg(test)]
+pub(crate) use run_scope::pause;
+pub(crate) use run_scope::{RunOrigin, RunScope, SourcesChanged};
 
 use crate::agents::{self, AgentAdapter};
 use crate::db::Db;
@@ -51,7 +57,10 @@ pub(crate) struct Inner {
     pub(super) settings_rev: Mutex<Option<String>>,
     pub hook_exe: Option<PathBuf>,
     pub jobs_notify: Notify,
+    /// Cancellation tokens of the requests being answered.
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
+    /// Agent runs in flight (see `run_scope`).
+    pub(super) runs: Mutex<run_scope::ActiveRuns>,
     /// Réunions dont le compte rendu doit partir sans attendre (« Rédiger maintenant » cliqué
     /// avant que la tâche de rédaction n'existe).
     pub report_now: Mutex<std::collections::HashSet<String>>,
@@ -115,17 +124,28 @@ impl Inner {
     /// Settings for a meeting's agent runs: the global ones, with the agent, model and effort
     /// its project sets per use. A use whose agent changes takes the project's model and effort
     /// (those of another agent do not apply); a blank field keeps the settings' value.
-    pub(crate) fn settings_for(&self, meeting: Option<&Meeting>) -> Settings {
+    pub(crate) fn settings_for(&self, meeting: Option<&Meeting>) -> Result<Settings> {
         self.settings_for_project(meeting.and_then(|m| m.project_id))
     }
 
     /// Settings for a project's agent runs (see [`Inner::settings_for`]); the global ones
     /// without a project.
-    pub(crate) fn settings_for_project(&self, project_id: Option<i64>) -> Settings {
-        let mut s = self.settings();
-        let Some(over) = project_id.and_then(|p| self.db.get_project(p).ok().flatten()).and_then(|p| p.agent) else {
-            return s;
+    ///
+    /// # Errors
+    ///
+    /// Fails when the project cannot be read: its choice of agent is never guessed.
+    pub(crate) fn settings_for_project(&self, project_id: Option<i64>) -> Result<Settings> {
+        let agent = match project_id {
+            Some(p) => self.db.get_project(p)?.context("projet introuvable")?.agent,
+            None => None,
         };
+        Ok(self.settings_with_agent(agent))
+    }
+
+    /// The global settings with a project's agent, model and effort per use.
+    pub(super) fn settings_with_agent(&self, agent: Option<crate::settings::TierChoices>) -> Settings {
+        let mut s = self.settings();
+        let Some(over) = agent else { return s };
         for (mine, theirs) in
             [(&mut s.agent.tiers.search, over.search), (&mut s.agent.tiers.summary, over.summary), (&mut s.agent.tiers.quick, over.quick)]
         {
@@ -159,10 +179,10 @@ impl Inner {
     /// without a project.
     pub(crate) fn sources_for_project(&self, live: bool, project_id: Option<i64>) -> Result<Sources> {
         let project = match project_id {
-            Some(pid) => self.db.get_project(pid)?,
+            Some(pid) => Some(self.db.get_project(pid)?.context("projet introuvable")?),
             None => None,
         };
-        let mut src = self.global_sources(live, &self.settings_for_project(project_id))?;
+        let mut src = self.global_sources(live, &self.settings_with_agent(project.as_ref().and_then(|p| p.agent.clone())))?;
         if let Some(p) = project {
             if let Some(ids) = &p.repo_ids {
                 let keep: Vec<String> = self.db.list_repos()?.into_iter().filter(|r| ids.contains(&r.id)).map(|r| r.path).collect();
@@ -202,8 +222,8 @@ impl Inner {
 
     /// Excluded patterns (`Repo.exclude_globs`, one per line or comma-separated) of a run's
     /// readable repositories.
-    fn exclude_globs_for(&self, repos: &[PathBuf]) -> Vec<String> {
-        let Ok(all) = self.db.list_repos() else { return vec![] };
+    fn exclude_globs_for(&self, repos: &[PathBuf]) -> Result<Vec<String>> {
+        let all = self.db.list_repos()?;
         let mut out: Vec<String> = vec![];
         for r in all.iter().filter(|r| repos.iter().any(|p| p == std::path::Path::new(&r.path))) {
             for g in r.exclude_globs.split(['\n', ',']).map(str::trim).filter(|g| !g.is_empty()) {
@@ -212,7 +232,7 @@ impl Inner {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     fn meeting_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -231,6 +251,18 @@ impl Inner {
             s.clone()
         };
         self.emit(CoreEvent::Live(self.localized_live(st)));
+    }
+
+    /// Updates the meeting being listened to in the live state, when it is this one.
+    pub(crate) fn set_live_state_of(&self, meeting_id: &str, f: impl FnOnce(&mut Meeting)) {
+        let listened = self.live_state.lock().unwrap_or_else(|e| e.into_inner()).meeting.as_ref().is_some_and(|m| m.id == meeting_id);
+        if listened {
+            self.set_live_state(|s| {
+                if let Some(m) = s.meeting.as_mut().filter(|m| m.id == meeting_id) {
+                    f(m);
+                }
+            });
+        }
     }
 
     /// État du direct publié : dernière erreur dans la langue des réglages.
@@ -275,6 +307,7 @@ impl Core {
                 hook_exe: opts.hook_exe,
                 jobs_notify: Notify::new(),
                 cancels: Mutex::new(HashMap::new()),
+                runs: Mutex::default(),
                 report_now: Mutex::new(Default::default()),
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
@@ -304,10 +337,19 @@ impl Core {
         if self.inner.shutdown.is_cancelled() {
             return;
         }
-        let _ = self.inner.db.recover_jobs();
+        let abandoned = crate::i18n_messages::localize(self.inner.lang(), crate::jobs::ABANDONED);
+        if let Err(e) = self.inner.db.recover_jobs(&abandoned) {
+            tracing::error!("interrupted jobs not recovered: {e:#}");
+        }
         // Read before our own heartbeat overwrites it: another running process (the app while
         // `steno serve` starts) owns the meeting still marked live.
-        let other_alive = self.inner.db.other_process_running().unwrap_or(false);
+        let other_alive = match self.inner.db.other_process_running() {
+            Ok(alive) => alive,
+            Err(e) => {
+                tracing::error!("cannot tell whether another process listens, its meeting is left alone: {e:#}");
+                true
+            }
+        };
         crate::jobs::spawn_runner(self.inner.clone());
         crate::maintenance::spawn(self.inner.clone());
         crate::updates::spawn(self.inner.clone());
@@ -362,6 +404,7 @@ impl Core {
 
     pub fn delete_all_data(&self) -> Result<()> {
         self.inner.db.delete_all()?;
+        self.inner.stop_all_runs();
         let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
         let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
         let _ = crate::paths::ensure_dirs();
