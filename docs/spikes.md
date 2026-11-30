@@ -1,25 +1,27 @@
 # Phase 0 — spikes
 
 > **Status**: the code was written in a **Linux** environment (no Mac, no Teams, no agent
-> subscription). Everything that does not depend on macOS was verified here (see "Done" further
-> down). Spikes S1 to S5 **still have to be run on a Mac**: they are blocking before any real
-> use. The detailed sidecar procedures are in `audio/StenoAudio/README.md`.
+> subscription). Everything that does not depend on macOS was verified there (see "Done" further
+> down); spikes S1 to S5 had to be run on a Mac. The detailed sidecar procedures are in
+> `audio/StenoAudio/README.md`.
 
-> **Update (November 2026)**: the Swift sidecar now builds on a Mac and its unit tests pass
-> (`swift test`). The S1–S5 statuses below are from the original Linux-only environment;
-> the maintainer updates them as real-call checks are done.
+> **Update (30 November 2026)**: the Swift sidecar builds on a Mac, its unit tests pass
+> (`swift test`), and the maintainer ran the spikes on a Mac: S1 passes with Teams and Slack, S3
+> with Claude Code, S4 passes; S2 is mostly fine, except latency and French/English mixing; S5
+> has not been measured yet. The sections below keep the procedures, to run them again after a
+> change to capture, transcription or the agent adapters.
 
 ## Summary
 
-| Spike | Status | What was done here | What remains to do on the Mac |
+| Spike | Status | What was done in the Linux environment | What remains to do on the Mac |
 |---|---|---|---|
-| S1 Capture | ⏳ to do | Swift sidecar written (process tap on the whole Teams tree, AVAudioEngine + voice processing, `--spike-record`); now builds on a Mac, `swift test` green | Compile, record `me.wav` + `them.wav` during a real call, **launched from Steno.app** |
-| S2 ASR | ⏳ to do | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Measure French quality and latency (< 1 s per sentence); compare WhisperKit if needed |
-| S3 Agents | 🟡 partly | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | `steno doctor --live` with the real Claude Code then Codex: MCP visible in `-p`, writes denied |
-| S4 Workstation | ⏳ to do | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Grant microphone, system audio, accessibility on the work Mac; if MDM blocks it: **stop and report** |
+| S1 Capture | ✅ passed on a Mac (Teams, Slack) | Swift sidecar written (process tap on the whole Teams tree, AVAudioEngine + voice processing, `--spike-record`); builds on a Mac, `swift test` green | Zoom (S1-bis) and devices (S1-ter): checklists in `audio/StenoAudio/README.md` |
+| S2 ASR | 🟡 mostly fine on a Mac | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Latency and French/English mixing are not right yet: measure both (latency against the < 1 s per sentence target); compare WhisperKit if needed |
+| S3 Agents | ✅ Claude Code · ⏳ Codex | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | Codex: `codex exec --json`, `codex exec resume`, `-c mcp_servers={}`; then record the verified versions in `docs/adapters.md` |
+| S4 Workstation | ✅ passed on a Mac | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Nothing |
 | S5 Footprint | ⏳ to do | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure Steno.app idle RAM (target < 120 MB) |
 
-## S1 — Capture (blocking)
+## S1 — Capture
 
 Goal: two audible tracks (`me.wav`, `them.wav`) during a real Teams call, **with the sidecar
 launched by the app** (the « Enregistrement audio du système » ("System Audio Recording")

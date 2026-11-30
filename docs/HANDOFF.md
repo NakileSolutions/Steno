@@ -153,7 +153,13 @@ On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once
 
 ## 6. Remaining work (by priority)
 
-### P0 — Phase 0 on a Mac (blocking, details in `docs/spikes.md`)
+### P0 — Phase 0 on a Mac (details in `docs/spikes.md`)
+
+Status on 30 November 2026, from the maintainer's runs on a Mac: S1 passes with Teams and Slack
+(Zoom still to do), S3 with Claude Code (Codex still to do), S4 passes, S2 is mostly fine
+(latency and French/English mixing are not right yet), **S5 is still to measure**. The list
+below keeps what each spike covers.
+
 1. ~~**Compile the sidecar**~~: done, `swift build -c release && swift test` pass on a Mac
    (FluidAudio is pinned to 0.18.x in `Package.swift`). Points still marked `À VÉRIFIER`
    (to verify) in `audio/StenoAudio/README.md` need a real call to confirm.
