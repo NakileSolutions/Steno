@@ -13,6 +13,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { loadProjects, pickable, projects, suggestedProject } from '../lib/projects.svelte';
 
   const s = $derived(live.s);
   const m = $derived(s.meeting);
@@ -23,6 +24,18 @@
   let recent = $state<Request[]>([]);
   let query = $state('');
   let busy = $state(false);
+  // Projet de la réunion à démarrer : présélectionné d'après le titre de l'appel.
+  let project = $state('');
+  let projectTouched = false;
+  const callTitle = $derived(s.call.active ? (s.call.title ?? '') : '');
+  $effect(() => {
+    const title = callTitle;
+    if (projectTouched || active) return;
+    suggestedProject(title).then((id) => {
+      if (!projectTouched) project = id ? String(id) : '';
+    });
+  });
+  const startProject = () => (project ? Number(project) : null);
 
   async function loadRecent() {
     try {
@@ -31,6 +44,7 @@
   }
   onMount(() => {
     loadRecent();
+    loadProjects();
     let confidential = live.s.meeting?.confidential ?? false;
     const offs = [
       onEvent('steno://request', (r) => {
@@ -55,7 +69,11 @@
     busy = true;
     try {
       if (active) await api.stopMeeting();
-      else await api.startMeeting();
+      else {
+        await api.startMeeting(undefined, false, startProject());
+        project = '';
+        projectTouched = false;
+      }
     } catch (e) {
       toastError(e);
     } finally {
@@ -66,7 +84,9 @@
   async function startRoom() {
     busy = true;
     try {
-      await api.startMeeting(undefined, true);
+      await api.startMeeting(undefined, true, startProject());
+      project = '';
+      projectTouched = false;
     } catch (e) {
       toastError(e);
     } finally {
@@ -171,6 +191,15 @@
           <p class="faint small">{t('L’écoute ne démarre que sur votre demande.')}</p>
         </div>
       {/if}
+      {#if pickable(projects.list).length}
+        <label class="projpick small">
+          <Icon name="project" size={13} />
+          <select class="input" bind:value={project} onchange={() => (projectTouched = true)} aria-label={t('Projet de la réunion')}>
+            <option value="">{t('Sans projet')}</option>
+            {#each pickable(projects.list) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+          </select>
+        </label>
+      {/if}
       <button class="btn primary go" onclick={toggle} disabled={busy || s.state === 'processing'}>
         <Icon name="play" size={14} stroke={2} />{t('Démarrer l’écoute')}
       </button>
@@ -217,6 +246,8 @@
 </div>
 
 <style>
+  .projpick { display: flex; align-items: center; gap: 8px; color: var(--text-3); margin-bottom: 8px; }
+  .projpick .input { flex: 1; height: 28px; font-size: 12.5px; }
   /* Aspect « popover » macOS. Dans Tauri sur macOS, la fenêtre fournit la matière « popover » et les
      coins de 12 px : la racine est transparente et les surfaces légèrement translucides.
      Ailleurs (navigateur, maquette), le panneau est encadré d'un conteneur arrondi façon popover,

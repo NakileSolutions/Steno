@@ -949,6 +949,18 @@ export function createMockBackend(): Backend {
       }
       return n;
     },
+    suggest_project: (a) => {
+      const m = a.meetingId ? find(String(a.meetingId)).meeting : null;
+      if (m?.project_id) return null;
+      const title = (a.title as string | undefined) ?? (m && m.title_source !== 'inferred' ? m.title : null);
+      const key = title ? titleKey(title) : '';
+      if (!key) return null;
+      const hit = meetings
+        .filter((x) => x.meeting.id !== m?.id && x.meeting.project_id && !findProject(x.meeting.project_id).archived && x.meeting.title)
+        .sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at))
+        .find((x) => titleKey(x.meeting.title!) === key);
+      return hit?.meeting.project_id ?? null;
+    },
     dismiss_project_suggestion: (a) => {
       dismissedSuggestions.add(titleKey(String(a.key)));
       return null;

@@ -50,7 +50,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Projects**: group meetings by hand (a weekly committee, a client follow-up…) and find their
   meetings, summaries, pending actions and decisions in one place. Each project has a base
   context (text and reference documents) and a summary format used for each of its meetings;
-  pick the project when you start listening or later, and filter meetings and actions by project.
+  pick the project when you start listening (Sténo preselects the likely one; menu bar panel and
+  ⌘K too) or later, and filter meetings and actions by project.
   Recurring meetings already in your history are suggested as projects, to review before anything
   is attached. A project can set its meetings' language (an English-speaking client, for
   example): transcription, re-transcription and summary.

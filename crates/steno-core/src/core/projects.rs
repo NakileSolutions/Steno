@@ -190,6 +190,53 @@ impl Core {
         Ok(out)
     }
 
+    /// Likely project of a meeting about to start (`title`: the call's or the one typed) or just
+    /// started (`meeting_id`, without a project yet). Nothing is attached: the user confirms.
+    /// 1. the latest meeting with the same title (dates and numbers left out) in a project,
+    ///    planned ones included;
+    /// 2. for a started meeting, the habit: at least two meetings of one project on the same
+    ///    weekday, within 30 minutes of the same time, from the same call app.
+    pub fn suggest_project(&self, title: Option<&str>, meeting_id: Option<&str>) -> Result<Option<i64>> {
+        let meeting = match meeting_id {
+            Some(id) => Some(self.inner.db.get_meeting(id)?.context("réunion introuvable")?),
+            None => None,
+        };
+        if meeting.as_ref().is_some_and(|m| m.project_id.is_some()) {
+            return Ok(None);
+        }
+        let title = title
+            .map(str::to_string)
+            .or_else(|| meeting.as_ref().filter(|m| m.title_source.as_deref() != Some("inferred")).and_then(|m| m.title.clone()));
+        let recent: Vec<_> =
+            self.inner.db.recent_project_meetings()?.into_iter().filter(|r| Some(&r.0) != meeting.as_ref().map(|m| &m.id)).collect();
+        if let Some(key) = title.as_deref().map(crate::text::title_key).filter(|k| !k.is_empty())
+            && let Some(r) = recent.iter().find(|r| r.1.as_deref().map(crate::text::title_key).as_deref() == Some(key.as_str()))
+        {
+            return Ok(Some(r.4));
+        }
+        let Some(m) = meeting.filter(|m| m.call_app.as_deref().is_some_and(|a| a != crate::model::ROOM)) else {
+            return Ok(None);
+        };
+        let Some(at) = steno_protocol::parse_rfc3339(&m.started_at) else {
+            return Ok(None);
+        };
+        let minutes = |z: &jiff::ZonedDateTime| i32::from(z.hour()) * 60 + i32::from(z.minute());
+        let mut counts: Vec<(i64, usize)> = vec![];
+        for (_, _, app, started, pid, planned) in &recent {
+            if *planned {
+                continue;
+            }
+            let Some(z) = steno_protocol::parse_rfc3339(started) else { continue };
+            if app.as_deref() == m.call_app.as_deref() && z.weekday() == at.weekday() && (minutes(&z) - minutes(&at)).abs() <= 30 {
+                match counts.iter_mut().find(|(p, _)| p == pid) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((*pid, 1)),
+                }
+            }
+        }
+        Ok(counts.into_iter().filter(|(_, n)| *n >= 2).max_by_key(|(_, n)| *n).map(|(p, _)| p))
+    }
+
     /// The suggestion for these titles is not offered again.
     pub fn dismiss_project_suggestion(&self, key: &str) -> Result<()> {
         let key = crate::text::title_key(key);
@@ -433,6 +480,57 @@ mod tests {
         // Back to the settings' language.
         core.update_project(p, "Acme", "", None, None).unwrap();
         assert_eq!(crate::report::meeting_language(&core.inner, &m), None);
+    }
+
+    /// The same title as a meeting of a project suggests that project; without a title, the
+    /// habit (same weekday, time and call app) does; nothing is attached.
+    #[test]
+    fn project_suggested_at_start() {
+        let core = core();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let add = |id: &str, title: &str, source: &str, started: &str, app: Option<&str>, project: Option<i64>| {
+            core.db()
+                .insert_meeting(&Meeting {
+                    id: id.into(),
+                    title: Some(title.into()),
+                    title_source: Some(source.into()),
+                    started_at: started.into(),
+                    ended_at: None,
+                    status: "done".into(),
+                    confidential: false,
+                    agent_provider: None,
+                    agent_session_id: None,
+                    correlation: None,
+                    call_app: app.map(Into::into),
+                    project_id: project,
+                })
+                .unwrap();
+        };
+        // Two Monday 9:30 Teams meetings of the project.
+        add("a", "Daily Orion 16/11", "call_window", "2026-11-16T09:30:00+01:00", Some("teams"), Some(p));
+        add("b", "Synchro", "user", "2026-11-23T09:35:00+01:00", Some("teams"), Some(p));
+        assert_eq!(core.suggest_project(Some("Daily Orion 30/11 | Microsoft Teams"), None).unwrap(), Some(p));
+        assert_eq!(core.suggest_project(Some("Point client"), None).unwrap(), None);
+        // A planned meeting of the project counts for the title, not for the habit.
+        let q = core.create_project("Brindille").unwrap().project.id;
+        add("plan", "Point client Brindille", "user", "2026-12-07T09:30:00+01:00", Some("teams"), Some(q));
+        core.db().set_meeting_status("plan", "planned").unwrap();
+        assert_eq!(core.suggest_project(Some("Point client Brindille 07/12"), None).unwrap(), Some(q));
+
+        // Started without a usable title: the habit decides.
+        add("now", "Réunion du 30/11 à 09:40", "inferred", "2026-11-30T09:40:00+01:00", Some("teams"), None);
+        assert_eq!(core.suggest_project(None, Some("now")).unwrap(), Some(p));
+        assert_eq!(core.db().get_meeting("now").unwrap().unwrap().project_id, None, "nothing attached");
+        add("evening", "Réunion du 30/11 à 18:00", "inferred", "2026-11-30T18:00:00+01:00", Some("teams"), None);
+        assert_eq!(core.suggest_project(None, Some("evening")).unwrap(), None, "another time");
+        add("zoom", "Réunion du 30/11 à 09:30", "inferred", "2026-11-30T09:30:00+01:00", Some("zoom"), None);
+        assert_eq!(core.suggest_project(None, Some("zoom")).unwrap(), None, "another call app");
+
+        // Already in a project, or the project archived: nothing.
+        core.set_meeting_project("now", Some(p)).unwrap();
+        assert_eq!(core.suggest_project(None, Some("now")).unwrap(), None);
+        core.set_project_archived(p, true).unwrap();
+        assert_eq!(core.suggest_project(Some("Daily Orion"), None).unwrap(), None);
     }
 
     #[test]

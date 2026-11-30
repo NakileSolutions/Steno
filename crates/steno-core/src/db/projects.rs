@@ -105,6 +105,22 @@ impl Db {
         })
     }
 
+    /// Recent meetings in a non-archived project, planned ones included:
+    /// (id, title, call_app, started_at, project_id, planned), newest first. Used to suggest the
+    /// project of a new meeting.
+    #[expect(clippy::type_complexity, reason = "one row of a private query, read once by the caller")]
+    pub(crate) fn recent_project_meetings(&self) -> Result<Vec<(String, Option<String>, Option<String>, String, i64, bool)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.id, m.title, m.call_app, m.started_at, m.project_id, m.status = 'planned' FROM meetings m \
+                 JOIN projects p ON p.id = m.project_id WHERE p.archived = 0 \
+                 ORDER BY m.started_at DESC LIMIT 500",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+            rows.collect()
+        })
+    }
+
     /// Current report of each of a project's meetings, newest meeting first.
     pub fn project_reports(&self, id: i64) -> Result<Vec<ProjectReport>> {
         self.with(|c| {

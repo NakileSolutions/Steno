@@ -157,5 +157,11 @@ const en: Record<string, string> = {
   'Ajouter {n} réunions': 'Add {n} meetings',
   'Créer avec {n} réunion': 'Create with {n} meeting',
   'Créer avec {n} réunions': 'Create with {n} meetings',
+
+  // Palette : projets
+  'Ouvrir le projet « {name} »': 'Open the “{name}” project',
+  'projet': 'project',
+  'Démarrer l’écoute dans « {name} »': 'Start listening in “{name}”',
+  'projet écoute enregistrer réunion': 'project listen record meeting',
 };
 export default en;

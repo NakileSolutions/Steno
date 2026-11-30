@@ -105,6 +105,7 @@ pub const COMMANDS: &[&str] = &[
     "suggest_projects",
     "set_meetings_project",
     "dismiss_project_suggestion",
+    "suggest_project",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -313,6 +314,10 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "set_meetings_project" => {
             let ids: Vec<String> = a.get("meetingIds")?;
             ok(core.set_meetings_project(&ids, a.opt("projectId")?).map_err(e)?)
+        }
+        "suggest_project" => {
+            let (title, meeting_id): (Option<String>, Option<String>) = (a.opt("title")?, a.opt("meetingId")?);
+            ok(core.suggest_project(title.as_deref(), meeting_id.as_deref()).map_err(e)?)
         }
         "dismiss_project_suggestion" => ok(core.dismiss_project_suggestion(&a.s("key")?).map_err(e)?),
         "get_settings" => ok(core.settings()),
