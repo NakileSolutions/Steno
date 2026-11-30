@@ -876,7 +876,14 @@ export function createMockBackend(): Backend {
     },
     set_project_settings: (a) => {
       const p = findProject(a.id);
-      const s = (a.settings ?? {}) as { repoIds?: number[] | null; connectors?: string[] | null; correlation?: string | null; confidential?: boolean; retentionDays?: number | null };
+      const s = (a.settings ?? {}) as {
+        repoIds?: number[] | null; connectors?: string[] | null; correlation?: string | null; confidential?: boolean; retentionDays?: number | null;
+        agent?: { search: { agent: string; model: string; effort: string }; summary: { agent: string; model: string; effort: string }; quick: { agent: string; model: string; effort: string } } | null;
+      };
+      if (s.agent) for (const c of [s.agent.search, s.agent.summary, s.agent.quick]) {
+        if (c.agent && !agents.some((x) => x.id === c.agent)) throw `Agent inconnu : ${c.agent}`;
+      }
+      const blank = (c?: { agent: string; model: string; effort: string }) => !c || (!c.agent && !c.model && !c.effort);
       if (s.correlation && !['off', 'on_demand', 'auto'].includes(s.correlation)) throw `Mode de corrélation inconnu : ${s.correlation}`;
       const global = settings.privacy.transcript_retention_days;
       if (s.retentionDays != null && (s.retentionDays <= 0 || (global && s.retentionDays > global)))
@@ -885,6 +892,7 @@ export function createMockBackend(): Backend {
         repo_ids: s.repoIds ? s.repoIds.filter((id) => repos.some((r) => r.id === id)) : null,
         connectors: s.connectors ? s.connectors.filter((n) => connectors.some((c) => c.name === n)) : null,
         correlation: s.correlation ?? null, confidential: !!s.confidential, retention_days: s.retentionDays ?? null,
+        agent: s.agent && !(blank(s.agent.search) && blank(s.agent.summary) && blank(s.agent.quick)) ? clone(s.agent) : null,
       });
       if (p.confidential) for (const m of meetings) if (m.meeting.project_id === p.id) m.meeting.confidential = true;
       emit('steno://meetings', null);

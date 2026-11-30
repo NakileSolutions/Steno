@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Action, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Action, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -44,13 +44,26 @@
   let repos = $state<Repo[]>([]);
   let connectors = $state<Connector[]>([]);
   let globalRetention = $state<number | null>(null);
+  let agentsList = $state<AgentInfo[]>([]);
+  let defaultAgent = $state('');
+  const USES = [
+    { id: 'search', label: tk('Recherches et corrélation') },
+    { id: 'summary', label: tk('Compte rendu') },
+    { id: 'quick', label: tk('Notes et récapitulatifs') },
+  ] as const;
   let attachId = $state('');
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
   let uploading = $state(0);
   let fileInput: HTMLInputElement | undefined = $state();
 
+  // A reload that started before a save, or was overtaken by a later reload, must not put back
+  // an older project.
+  let loadSeq = 0;
+  let saveSeq = 0;
   async function load() {
+    const mine = ++loadSeq;
+    const saves = saveSeq;
     try {
       const [p, ms, rs, acts, decs, tl, s, free, rp, cn] = await Promise.all([
         api.getProject(id),
@@ -68,9 +81,11 @@
       repos = rp.filter((r) => r.use_live || r.use_correlation);
       connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
       globalRetention = s.privacy?.transcript_retention_days ?? null;
+      defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || document.activeElement?.id !== `pctx-${id}`) contextText = p.context;
-      project = p;
+      if (mine !== loadSeq) return;
+      if (saves === saveSeq && !draft) project = p;
       meetings = ms;
       reports = rs;
       actions = acts;
@@ -129,8 +144,30 @@
     }
   }
 
+  // Installed agents, read once the Settings tab is opened (detection runs the CLIs).
+  $effect(() => {
+    if (tab === 'settings' && !agentsList.length) api.detectAgents().then((l) => (agentsList = l.filter((a) => a.installed))).catch(() => {});
+  });
+  const emptyTier = (): AgentTier => ({ agent: '', model: '', effort: '' });
+  const tiersOf = (a: AgentTiers | null | undefined): AgentTiers => ({
+    search: { ...emptyTier(), ...a?.search },
+    summary: { ...emptyTier(), ...a?.summary },
+    quick: { ...emptyTier(), ...a?.quick },
+  });
+  const projectTiers = (): AgentTiers => tiersOf(project?.agent);
+  function effortsOf(tier: AgentTier): string[] {
+    return agentsList.find((a) => a.id === (tier.agent || defaultAgent))?.efforts ?? [];
+  }
+  function setTier(use: keyof AgentTiers, patch: Partial<AgentTier>) {
+    const tiers = tiersOf(latest().agent);
+    // Another agent: its model and effort start blank (those of the previous one do not apply).
+    tiers[use] = patch.agent !== undefined ? { agent: patch.agent, model: '', effort: '' } : { ...tiers[use], ...patch };
+    saveSettings({ agent: tiers });
+  }
+
   function currentSettings(): ProjectSettings {
     return {
+      agent: project?.agent ?? null,
       repoIds: project?.repo_ids ?? null,
       connectors: project?.connectors ?? null,
       correlation: project?.correlation ?? null,
@@ -139,9 +176,16 @@
     };
   }
 
+  // Changes are sent one at a time, in order, each built on the previous one: two saves in
+  // flight could otherwise come back in another order and the older would undo the newer.
+  let draft: ProjectSettings | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  /** Settings as the user last set them (what is being saved), else as saved. */
+  const latest = (): ProjectSettings => draft ?? currentSettings();
+
   async function saveSettings(patch: Partial<ProjectSettings>) {
     if (!project) return;
-    if (patch.confidential && !project.confidential) {
+    if (patch.confidential && !latest().confidential) {
       const ok = await confirmDialog({
         title: t('Rendre le projet confidentiel ?'),
         message: t('Ses réunions deviennent confidentielles : aucun appel à l’IA (ni compte rendu, ni corrélation, ni demande), et elles restent confidentielles si vous changez d’avis.'),
@@ -149,12 +193,23 @@
       });
       if (!ok) return;
     }
-    try {
-      project = await api.setProjectSettings(id, { ...currentSettings(), ...patch });
-      await loadProjects();
-    } catch (e) {
-      toastError(e);
-    }
+    // A plain copy: the saved project is reactive state, which neither IPC nor the fake backend
+    // should receive as is.
+    const next: ProjectSettings = $state.snapshot({ ...latest(), ...patch });
+    draft = next;
+    saveSeq++;
+    const run = queue.then(async () => {
+      try {
+        project = await api.setProjectSettings(id, next);
+      } catch (e) {
+        toastError(e);
+      } finally {
+        if (draft === next) draft = null;
+      }
+    });
+    queue = run;
+    await run;
+    if (!draft) await loadProjects();
   }
 
   function toggleIn<T>(list: T[] | null | undefined, all: T[], item: T, on: boolean): T[] {
@@ -443,7 +498,7 @@
           {#if project.repo_ids != null}
             <div class="picks">
               {#each repos as r (r.id)}
-                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(project?.repo_ids, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
+                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
               {:else}
                 <p class="faint small">{t('Aucun dépôt coché dans les réglages.')}</p>
               {/each}
@@ -456,12 +511,32 @@
           {#if project.connectors != null}
             <div class="picks">
               {#each connectors as c (c.id)}
-                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(project?.connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
+                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
               {:else}
                 <p class="faint small">{t('Aucun connecteur coché dans les réglages.')}</p>
               {/each}
             </div>
           {/if}
+
+          <span class="lbl">{t('Agent IA')}</span>
+          <p class="faint small">{t('Par usage, pour les réunions du projet. Vide : comme les réglages. Un connecteur reste désactivé si l’agent choisi ne sait pas bloquer ses outils d’écriture.')}</p>
+          <div class="tiers">
+            {#each USES as u (u.id)}
+              {@const tier = projectTiers()[u.id]}
+              <span class="small">{t(u.label)}</span>
+              <select class="input" value={tier.agent} onchange={(e) => setTier(u.id, { agent: e.currentTarget.value })} aria-label={t('Agent : {use}', { use: t(u.label) })}>
+                <option value="">{t('Comme les réglages')}</option>
+                {#each agentsList as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                {#if tier.agent && !agentsList.some((a) => a.id === tier.agent)}<option value={tier.agent}>{tier.agent}</option>{/if}
+              </select>
+              <input class="input" value={tier.model} placeholder={t('Modèle (comme les réglages)')} onchange={(e) => setTier(u.id, { model: e.currentTarget.value.trim() })} aria-label={t('Modèle : {use}', { use: t(u.label) })} />
+              <select class="input" value={tier.effort} onchange={(e) => setTier(u.id, { effort: e.currentTarget.value })} aria-label={t('Réflexion : {use}', { use: t(u.label) })} disabled={!effortsOf(tier).length && !tier.effort}>
+                <option value="">{t('Réflexion (comme les réglages)')}</option>
+                {#each effortsOf(tier) as ef (ef)}<option value={ef}>{ef}</option>{/each}
+                {#if tier.effort && !effortsOf(tier).includes(tier.effort)}<option value={tier.effort}>{tier.effort}</option>{/if}
+              </select>
+            {/each}
+          </div>
 
           <label class="lbl" for="pcorr-{id}">{t('Corrélation')}</label>
           <select id="pcorr-{id}" class="input tpl" value={project.correlation ?? ''} onchange={(e) => saveSettings({ correlation: (e.currentTarget.value || null) as ProjectSettings['correlation'] })}>
@@ -603,6 +678,8 @@
   .warnline { display: flex; align-items: center; gap: 6px; color: var(--warn); }
   .tpl { max-width: 360px; }
   .picks { display: flex; flex-direction: column; gap: 4px; padding-left: 22px; }
+  .tiers { display: grid; grid-template-columns: max-content 1fr 1fr 1fr; gap: 6px 8px; align-items: center; }
+  .tiers .input { height: 30px; font-size: 12.5px; min-width: 0; }
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }

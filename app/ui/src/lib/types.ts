@@ -456,6 +456,8 @@ export type Project = {
   confidential?: boolean;
   /** Conservation des transcriptions (jours), jamais plus longue que celle des réglages. */
   retention_days?: number | null;
+  /** Agent, modèle et réflexion par usage pour les réunions du projet ; champs vides = réglages. */
+  agent?: AgentTiers | null;
 };
 /** Réglages qui restreignent les réglages globaux pour un projet. */
 export type ProjectSettings = {
@@ -464,6 +466,7 @@ export type ProjectSettings = {
   correlation: 'off' | 'on_demand' | 'auto' | null;
   confidential: boolean;
   retentionDays: number | null;
+  agent?: AgentTiers | null;
 };
 export type ProjectSummary = Project & {
   meeting_count: number;

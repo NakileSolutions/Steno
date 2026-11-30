@@ -1026,13 +1026,28 @@ test.describe('réglages d’un projet', () => {
     await detail.getByRole('radio', { name: 'Seulement ceux-ci :' }).nth(1).check();
     await expect(detail.getByRole('checkbox', { name: 'atlassian' })).toBeVisible();
     await expect(detail.getByRole('checkbox', { name: 'slack' })).toHaveCount(0);
-    await detail.getByLabel('Corrélation').selectOption('off');
+    // Agent per use: Codex for searches, with its own model and reasoning.
+    await detail.getByLabel('Agent : Recherches et corrélation').selectOption('codex');
+    await detail.getByLabel('Modèle : Recherches et corrélation').fill('gpt-5.5');
+    await detail.getByLabel('Modèle : Recherches et corrélation').press('Tab');
+    await detail.getByLabel('Réflexion : Recherches et corrélation').selectOption('high');
+    await expect(detail.getByLabel('Agent : Recherches et corrélation')).toHaveValue('codex');
+    await expect(detail.getByLabel('Modèle : Recherches et corrélation')).toHaveValue('gpt-5.5');
+    await expect(detail.getByLabel('Agent : Compte rendu')).toHaveValue('');
+    await detail.getByLabel('Corrélation', { exact: true }).selectOption('off');
     await detail.getByLabel('Conservation des transcriptions').selectOption('30');
     await expect(detail.getByLabel('Conservation des transcriptions')).toHaveValue('30');
 
     await detail.getByRole('checkbox', { name: 'Projet confidentiel' }).check();
     await page.getByRole('dialog').getByRole('button', { name: 'Rendre confidentiel' }).click();
-    await expect(detail.getByRole('checkbox', { name: 'Projet confidentiel' })).toBeChecked();
+    // Saved by the core (the text follows the saved project, not the box just ticked).
+    await expect(detail.getByText(/Les réunions du projet sont confidentielles/)).toBeVisible();
+    // Every change was kept, in order.
+    await expect(detail.getByLabel('Modèle : Recherches et corrélation')).toHaveValue('gpt-5.5');
+    await expect(detail.getByLabel('Réflexion : Recherches et corrélation')).toHaveValue('high');
+    await expect(detail.getByLabel('Conservation des transcriptions')).toHaveValue('30');
+    await expect(detail.getByLabel('Corrélation', { exact: true })).toHaveValue('off');
+    await expect(detail.getByRole('checkbox', { name: 'ms-pricing' })).not.toBeChecked();
     await open(page, '/meetings/daily-orion');
     await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
   });

@@ -494,5 +494,12 @@ const en: Record<string, string> = {
   'Projet confidentiel': 'Confidential project',
   'Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.': 'The project’s meetings are confidential: no AI call. If you untick this, the existing ones stay confidential.',
   'Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.': 'No AI call for the project’s meetings, and they are left out of history questions and steno mcp.',
+  'Par usage, pour les réunions du projet. Vide : comme les réglages. Un connecteur reste désactivé si l’agent choisi ne sait pas bloquer ses outils d’écriture.': 'Per use, for the project’s meetings. Blank: same as the settings. A connector stays off if the chosen agent cannot block its write tools.',
+  'Agent : {use}': 'Agent: {use}',
+  'Comme les réglages': 'Same as the settings',
+  'Modèle (comme les réglages)': 'Model (same as the settings)',
+  'Modèle : {use}': 'Model: {use}',
+  'Réflexion : {use}': 'Reasoning: {use}',
+  'Réflexion (comme les réglages)': 'Reasoning (same as the settings)',
 };
 export default en;

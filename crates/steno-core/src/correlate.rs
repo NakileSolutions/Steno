@@ -72,8 +72,13 @@ pub(crate) async fn run(inner: &Inner, meeting_id: &str) -> Result<()> {
     });
     let heading = inner.tr(SECTION, "Links to code and tools");
     let new_md = format!("{base_md}\n\n## {heading}\n\n{section_body}\n");
-    let version =
-        inner.db.save_report(meeting_id, &new_md, Some(&inner.settings().agent.agent_for(Tier::Search)), res.model.as_deref(), true)?;
+    let version = inner.db.save_report(
+        meeting_id,
+        &new_md,
+        Some(&inner.settings_for(Some(&meeting)).agent.agent_for(Tier::Search)),
+        res.model.as_deref(),
+        true,
+    )?;
     inner.db.replace_refs(meeting_id, &refs)?;
     inner.emit(CoreEvent::Report { meeting_id: meeting_id.into(), version });
     inner.emit(CoreEvent::MeetingsChanged);

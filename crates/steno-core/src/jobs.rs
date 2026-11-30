@@ -286,7 +286,7 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
     let s = inner.settings();
     let intent = Intent::parse(&req.intent).unwrap_or(Intent::Search);
     let aside = req.origin == "hotkey";
-    let adapter_caps = inner.adapter_for_tier(intent.tier())?.capabilities();
+    let adapter_caps = inner.adapter_in(&inner.settings_for(meeting.as_ref()), intent.tier())?.capabilities();
     let now = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();
     let result = match intent {
         Intent::Recap => {

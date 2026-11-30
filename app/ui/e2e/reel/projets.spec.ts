@@ -62,6 +62,17 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect((await invoke('get_meeting', { id: planned.id })).meeting.confidential).toBe(true);
     const unconf = await page.request.post('/api/invoke/set_confidential', { data: { id: planned.id, on: false } });
     expect(unconf.ok()).toBe(false);
+    const blank = { agent: '', model: '', effort: '' };
+    const withAgent = await invoke('set_project_settings', {
+      id: projectId,
+      settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null,
+        agent: { search: { agent: 'codex', model: 'gpt-5.5', effort: 'high' }, summary: blank, quick: blank } },
+    });
+    expect(withAgent.agent.search).toEqual({ agent: 'codex', model: 'gpt-5.5', effort: 'high' });
+    const badAgent = await page.request.post('/api/invoke/set_project_settings', {
+      data: { id: projectId, settings: { agent: { search: { agent: 'inconnu', model: '', effort: '' }, summary: blank, quick: blank } } },
+    });
+    expect(badAgent.ok()).toBe(false);
     await invoke('set_project_settings', { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null } });
 
     // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
