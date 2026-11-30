@@ -5,7 +5,8 @@ name: Release
 #   - Steno-X.Y.Z-macos-arm64.tar.gz: Steno.app (with the Swift sidecar) and the `steno` CLI,
 #     ad hoc signed here; the installer re-signs it on the user's Mac with the local
 #     "Steno Local Signing" identity (scripts/local-signing.sh), so macOS keeps its permissions;
-#   - steno_X.Y.Z_amd64.deb: the Debian / Ubuntu package.
+#   - steno_X.Y.Z_amd64.deb: the Debian / Ubuntu package, built on the oldest supported system
+#     (Ubuntu 22.04): it runs on systems with the same glibc or a newer one, not an older one.
 # Each file gets a GitHub artifact attestation (build provenance), attached as
 # <file>.sigstore.json.
 # This workflow holds no signing key and never publishes. Once the draft is complete, the
@@ -130,7 +131,9 @@ jobs:
     name: Debian / Ubuntu package (amd64)
     needs: release
     if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'pull_request') }}
-    runs-on: ubuntu-24.04
+    # The oldest system the README supports: the binaries need the glibc they were linked
+    # against, or a newer one (tauri.conf.json declares it in the package's libc6 dependency).
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
       id-token: write
@@ -145,6 +148,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
+      - name: Meson 0.63 or later (the bundled WebRTC needs it; Ubuntu 22.04 ships 0.61)
+        run: |
+          python3 -m pip install --user meson==1.6.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the .deb (app, sidecar, CLI)
         run: make deps && make deb
       - name: Package installs and sidecar responds
@@ -159,6 +166,31 @@ jobs:
           sudo apt-get install -y "./$FILE"
           steno-audio --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
+      - name: Package declares the glibc it needs and installs on every supported system
+        env:
+          FILE: ${{ steps.pkg.outputs.file }}
+        run: |
+          # Tauri does not compute library dependencies: the libc6 minimum is declared in
+          # tauri.conf.json. No binary may need a newer glibc than that.
+          MIN=$(dpkg-deb -f "$FILE" Depends | sed -n 's/.*libc6 (>= \([0-9.]*\)).*/\1/p')
+          test -n "$MIN" || { echo "::error::the package does not declare its libc6 (>= X.Y) dependency"; exit 1; }
+          dpkg-deb -x "$FILE" "$RUNNER_TEMP/deb"
+          for B in "$RUNNER_TEMP"/deb/usr/bin/*; do
+            NEED=$(objdump -T "$B" | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -uV | tail -1)
+            echo "$(basename "$B") needs glibc $NEED; the package declares libc6 (>= $MIN)"
+            printf '%s\n%s\n' "$NEED" "$MIN" | sort -C -V \
+              || { echo "::error::$(basename "$B") needs glibc $NEED: build on an older system, or raise libc6 in tauri.conf.json and MIN_GLIBC in scripts/install.sh"; exit 1; }
+          done
+          # Bare images of the oldest and newest supported systems: the declared dependencies
+          # are enough for the package to install and run.
+          for IMAGE in ubuntu:22.04 debian:12 ubuntu:24.04 debian:13; do
+            echo "::group::$IMAGE"
+            docker run --rm -v "$PWD/dist:/dist:ro" -e DEB="/dist/$(basename "$FILE")" "$IMAGE" sh -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$DEB" >/dev/null
+              steno-audio --version && steno --help >/dev/null'
+            echo "::endgroup::"
+          done
       - name: Attest build provenance
         if: github.event_name == 'push'
         id: attest

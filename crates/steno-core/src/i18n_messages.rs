@@ -146,6 +146,10 @@ static TABLE: &[(&str, &str)] = &[
         "Installation failed: the downloaded version did not pass the origin check, nothing was installed. Try again later; if it keeps happening, report it on GitHub (log: {})",
     ),
     (
+        "Installation en échec : cette version précompilée demande un système plus récent (glibc), rien n'a été installé. Mettez à jour le système, ou installez Sténo depuis les sources (README) (journal : {})",
+        "Installation failed: this prebuilt version needs a newer system (glibc), nothing was installed. Update the system, or install Sténo from source (README) (log: {})",
+    ),
+    (
         "Installation en échec : l'autorisation administrateur a été refusée ou annulée. Réessayez et validez la demande de mot de passe (journal : {})",
         "Installation failed: the administrator authorization was denied or cancelled. Try again and confirm the password prompt (log: {})",
     ),

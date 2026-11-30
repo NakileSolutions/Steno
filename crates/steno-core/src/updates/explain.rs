@@ -57,6 +57,11 @@ pub(super) const FAILURE_CAUSES: &[(&[&str], &str)] = &[
         "Installation en échec : la version téléchargée n'a pas passé la vérification de son origine, rien n'a été installé. Réessayez plus tard ; si cela persiste, signalez-le sur GitHub (journal : {})",
     ),
     (
+        // install.sh's glibc check, or apt refusing the package's libc6 dependency.
+        &["the prebuilt package needs a newer system", "Depends: libc6 (>="],
+        "Installation en échec : cette version précompilée demande un système plus récent (glibc), rien n'a été installé. Mettez à jour le système, ou installez Sténo depuis les sources (README) (journal : {})",
+    ),
+    (
         &["Not authorized", "Request dismissed", "Error executing command as another user"],
         "Installation en échec : l'autorisation administrateur a été refusée ou annulée. Réessayez et validez la demande de mot de passe (journal : {})",
     ),
