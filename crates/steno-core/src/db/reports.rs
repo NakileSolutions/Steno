@@ -188,8 +188,10 @@ impl Db {
 
     pub fn actions(&self, meeting_id: &str) -> Result<Vec<Action>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id, meeting_id, owner, text, due, status, check_status, check_evidence, check_url, checked_at \
-                 FROM actions WHERE meeting_id=?1 ORDER BY id")?;
+            let mut st = c.prepare(
+                "SELECT id, meeting_id, owner, text, due, status, check_status, check_evidence, check_url, checked_at \
+                 FROM actions WHERE meeting_id=?1 ORDER BY id",
+            )?;
             let rows = st.query_map([meeting_id], action_row)?;
             rows.collect()
         })

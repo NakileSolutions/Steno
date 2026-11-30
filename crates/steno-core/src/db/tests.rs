@@ -381,16 +381,23 @@ fn action_checks_migration_and_round_trip() {
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     // Migrations 001 to 009: before `010_action_checks.sql`.
     Migrations::new(MIGRATIONS[..9].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
-    conn.execute("INSERT INTO meetings (id, title, started_at, status, confidential) VALUES ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0)", [])
+    conn.execute(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0)",
+        [],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO actions (meeting_id, owner, text, status) VALUES ('m', 'Léa', 'Publier la note de version', 'open')", [])
         .unwrap();
-    conn.execute("INSERT INTO actions (meeting_id, owner, text, status) VALUES ('m', 'Léa', 'Publier la note de version', 'open')", []).unwrap();
     migrations().to_latest(&mut conn).unwrap();
     let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
     let a = db.actions("m").unwrap().remove(0);
     assert!(a.check.is_none());
     db.set_action_check(a.id, Some(("done", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42")))).unwrap();
     let c = db.actions("m").unwrap().remove(0).check.unwrap();
-    assert_eq!((c.status.as_str(), c.evidence.as_str(), c.url.as_deref()), ("done", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42")));
+    assert_eq!(
+        (c.status.as_str(), c.evidence.as_str(), c.url.as_deref()),
+        ("done", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42"))
+    );
     assert!(!c.checked_at.is_empty());
     db.set_action_check(a.id, None).unwrap();
     assert!(db.actions("m").unwrap().remove(0).check.is_none());

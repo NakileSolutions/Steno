@@ -151,7 +151,12 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                Check { id: 3, status: "done".into(), evidence: "Ticket NOVA-12 fermé".into(), url: Some("https://tickets.example.test/NOVA-12".into()) },
+                Check {
+                    id: 3,
+                    status: "done".into(),
+                    evidence: "Ticket NOVA-12 fermé".into(),
+                    url: Some("https://tickets.example.test/NOVA-12".into())
+                },
                 Check { id: 4, status: "unknown".into(), evidence: String::new(), url: None },
             ]
         );
