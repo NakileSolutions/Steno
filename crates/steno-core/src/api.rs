@@ -117,6 +117,7 @@ pub const COMMANDS: &[&str] = &[
     "restore_decision",
     "project_brief",
     "export_project_markdown",
+    "merge_projects",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -338,6 +339,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "apply_context_proposal" => ok(core.apply_context_proposal(a.get("id")?).map_err(e)?),
         "dismiss_context_proposal" => ok(core.dismiss_context_proposal(a.get("id")?).map_err(e)?),
         "restore_decision" => ok(core.restore_decision(a.get("id")?).map_err(e)?),
+        "merge_projects" => ok(core.merge_projects(a.get("from")?, a.get("into")?).map_err(e)?),
         "export_project_markdown" => ok(core.export_project_markdown(a.get("id")?).map_err(e)?),
         "project_brief" => ok(core.project_brief(a.get("id")?, a.opt::<String>("meetingId")?.as_deref()).map_err(e)?),
         "suggest_project" => {

@@ -291,6 +291,8 @@ export const api = {
   exportProject: (id: number) => call<string>('export_project', { id }),
   /** Tout le projet en un document Markdown : contexte, état, actions, décisions, comptes rendus. */
   exportProjectMarkdown: (id: number) => call<string>('export_project_markdown', { id }),
+  /** Fusionne `from` dans `into` : réunions, actions, décisions et documents suivent ; `from` est supprimé. */
+  mergeProjects: (from: number, into: number) => call<ProjectDetail>('merge_projects', { from, into }),
   /** Crée un projet à partir d'un modèle TOML. */
   importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
   /** Fait vérifier les actions en attente du projet par l'agent (lecture seule, en tâche de fond). */

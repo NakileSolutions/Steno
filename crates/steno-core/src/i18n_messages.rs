@@ -71,6 +71,7 @@ static TABLE: &[(&str, &str)] = &[
     ("décision introuvable", "decision not found"),
     ("pas de réponse après 30 s", "no answer after 30 s"),
     ("code de sortie {}", "exit code {}"),
+    ("un projet ne peut pas être fusionné avec lui-même", "a project cannot be merged with itself"),
     ("aucune action en attente à vérifier", "no pending action to check"),
     ("aucune source lisible pour ce projet", "no readable source for this project"),
     ("une vérification des actions est déjà en cours", "an action check is already in progress"),

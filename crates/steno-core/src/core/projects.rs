@@ -591,6 +591,32 @@ impl Core {
         Ok(changed)
     }
 
+    /// Merges `from` into `into`: its meetings move with their actions and decisions (and become
+    /// confidential if `into` is), its documents and history questions follow, its base context is
+    /// added after `into`'s, then `from` is deleted. `into` keeps its own name and settings.
+    pub fn merge_projects(&self, from: i64, into: i64) -> Result<ProjectDetail> {
+        if from == into {
+            bail!("un projet ne peut pas être fusionné avec lui-même");
+        }
+        let src = self.project(from)?;
+        let dst = self.project(into)?;
+        if dst.archived {
+            bail!("ce projet est archivé");
+        }
+        let ids = self.inner.db.project_meeting_ids(from)?;
+        self.set_meetings_project(&ids, Some(into))?;
+        let (a, b) = (dst.context.trim(), src.context.trim());
+        if !b.is_empty() && a != b {
+            let context = if a.is_empty() { b.to_string() } else { format!("{a}\n\n{b}") };
+            self.update_project(into, &dst.name, &context, dst.template.as_deref(), dst.language.as_deref())?;
+        }
+        self.inner.db.move_project_data(from, into)?;
+        self.delete_project(from, false)?;
+        self.project_touched(into)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        self.project_detail(into)
+    }
+
     /// Starts listening, in a project if given (`None`: the planned meeting's project, if any).
     /// The project is set before the capture starts, so its language reaches the recognizer.
     pub async fn start_meeting_in(&self, title: Option<String>, in_person: bool, project_id: Option<i64>) -> Result<Meeting> {
@@ -1523,5 +1549,42 @@ mod tests {
         }
         assert!(!md.contains("# Comité Orion — 24/11"), "the summary's own title is replaced");
         assert_eq!(core.export_project_markdown(9999).unwrap_err().to_string(), "projet introuvable");
+    }
+
+    #[test]
+    fn merge_two_projects() {
+        let core = core();
+        let db = core.db();
+        let into = core.create_project("Orion").unwrap().project.id;
+        let from = core.create_project("Orion bis").unwrap().project.id;
+        core.update_project(into, "Orion", "Refonte de l'export.", Some("daily"), None).unwrap();
+        core.update_project(from, "Orion bis", "Livraison le 12 mars.", None, None).unwrap();
+        meeting(&core, "a", "Comité Orion", "done");
+        meeting(&core, "b", "Point Orion", "done");
+        core.set_meeting_project("a", Some(into)).unwrap();
+        core.set_meeting_project("b", Some(from)).unwrap();
+        db.replace_decisions_actions("b", &["Livrer le 12 mars".into()], &[(None, "Publier la note".into(), None)]).unwrap();
+        db.save_project_status(from, "x", None).unwrap();
+        let r = core.ask_history_in("export ?", "text", Some(from)).unwrap();
+
+        assert_eq!(core.merge_projects(into, into).unwrap_err().to_string(), "un projet ne peut pas être fusionné avec lui-même");
+        let d = core.merge_projects(from, into).unwrap();
+        assert_eq!((d.project.name.as_str(), d.project.template.as_deref()), ("Orion", Some("daily")), "the target keeps its own settings");
+        assert_eq!(d.project.context, "Refonte de l'export.\n\nLivraison le 12 mars.");
+        assert_eq!(db.get_meeting("b").unwrap().unwrap().project_id, Some(into));
+        assert_eq!(db.list_actions(&crate::model::ActionFilter { project_id: Some(into), ..Default::default() }).unwrap().len(), 1);
+        assert_eq!(db.list_decisions(None, Some(into)).unwrap().len(), 1);
+        assert_eq!(db.get_request(&r.id).unwrap().unwrap().project_id, Some(into));
+        assert!(db.get_project(from).unwrap().is_none());
+
+        // Into a confidential project: the moved meetings become confidential.
+        let secret = core.create_project("RH").unwrap().project.id;
+        core.set_project_settings(secret, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        core.merge_projects(into, secret).unwrap();
+        assert!(db.get_meeting("a").unwrap().unwrap().confidential && db.get_meeting("b").unwrap().unwrap().confidential);
+        // Into an archived project: refused.
+        let old = core.create_project("Ancien").unwrap().project.id;
+        core.set_project_archived(old, true).unwrap();
+        assert_eq!(core.merge_projects(secret, old).unwrap_err().to_string(), "ce projet est archivé");
     }
 }

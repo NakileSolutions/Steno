@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (107 in November 2026). Two tests check this:
+  exactly the same commands (108 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 17: merge two projects (meetings, actions, decisions, documents, questions and base context follow; the target keeps its settings) | ✅ | `core::projects::tests::merge_two_projects`, Playwright `fusionner un projet dans un autre` (mock), `projets` (real) |
 | Projects, step 16 (wave 4): whole project exported as one Markdown document (context, status, actions with checks, decisions, every summary) | ✅ | `core::projects::tests::project_exported_as_markdown`, Playwright `exporter tout un projet en Markdown` (mock), `projets` (real) |
 | Projects, step 15 (wave 4): questions to the AI about one project's meetings (search scoped to the project, its context and status added, its agent) | ✅ | `core::projects::tests::questions_about_one_project`, Playwright `question à l’IA sur les réunions d’un projet` (mock), `projets` (real) |
 | Projects, step 14 (wave 4): overdue actions reminded by a notification when listening starts in a project's meeting (or one being listened to is attached to a project) | ✅ | `core::projects::tests::overdue_actions_reminded_when_listening_starts` |

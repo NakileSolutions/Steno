@@ -1154,6 +1154,20 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByLabel('Fait : Vérifier le quota de l\'API des stations avec l\'équipe plateforme')).toBeVisible();
   });
 
+  test('fusionner un projet dans un autre', async ({ page }) => {
+    await open(page, '/projects/2');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('button', { name: 'Actions du projet' }).click();
+    await page.getByRole('menuitem', { name: 'Fusionner dans un autre projet…' }).click();
+    await detail.getByLabel('Projet dans lequel fusionner').selectOption({ label: 'ORION' });
+    await detail.getByRole('button', { name: 'Fusionner', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Fusionner', exact: true }).click();
+    await expect(page).toHaveURL(/#\/projects\/1/);
+    await expect(detail.getByRole('heading', { name: 'ORION', exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: /Revue d'architecture — export Brindille/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Liste des projets' }).getByRole('link', { name: /Brindille/ })).toHaveCount(0);
+  });
+
   test('exporter tout un projet en Markdown', async ({ page }) => {
     await open(page, '/projects/1');
     const detail = page.getByRole('region', { name: 'Détail du projet' });

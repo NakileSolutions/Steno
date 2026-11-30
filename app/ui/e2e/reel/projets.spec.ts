@@ -101,7 +101,12 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect(toml).not.toContain('repo_ids');
     const copy = await invoke('import_project', { toml: toml.replace('name = "Migration Atlas"', 'name = "Atlas bis"') });
     expect([copy.name, copy.template, copy.language]).toEqual(['Atlas bis', 'client', 'en']);
-    await invoke('delete_project', { id: copy.id });
+    // Fusion : la copie rejoint le projet, qui garde son nom ; elle disparaît.
+    const merged = await invoke('merge_projects', { from: copy.id, into: projectId });
+    expect(merged.name).toBe('Migration Atlas');
+    expect((await invoke('list_projects', { includeArchived: true })).some((x: { id: number }) => x.id === copy.id)).toBe(false);
+    const self = await page.request.post('/api/invoke/merge_projects', { data: { from: projectId, into: projectId } });
+    expect(self.ok()).toBe(false);
     const badToml = await page.request.post('/api/invoke/import_project', { data: { toml: 'pas = = du toml' } });
     expect(badToml.ok()).toBe(false);
     // Décision remplacée : rien à rétablir pour une décision inconnue.
