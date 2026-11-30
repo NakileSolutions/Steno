@@ -57,7 +57,8 @@ impl Core {
         let files = self.inner.db.project_files(id)?;
         let doc_chars = files.iter().map(|f| f.chars).sum();
         let status = self.inner.db.project_status(id)?;
-        Ok(ProjectDetail { project, files, doc_chars, doc_limit: crate::context::MAX_PROJECT_CHARS as i64, status })
+        let series = self.inner.db.project_series(id)?;
+        Ok(ProjectDetail { project, files, doc_chars, doc_limit: crate::context::MAX_PROJECT_CHARS as i64, status, series })
     }
 
     pub fn create_project(&self, name: &str) -> Result<ProjectDetail> {
@@ -617,6 +618,40 @@ impl Core {
         self.project_detail(into)
     }
 
+    /// Links the calendar series of a meeting's recurring event to the meeting's project (`link`),
+    /// or unlinks it. Linking also brings the series' meetings that have no project yet into it;
+    /// later occurrences join it when they are planned or when listening starts. Returns how many
+    /// meetings joined.
+    pub fn link_calendar_series(&self, meeting_id: &str, link: bool) -> Result<usize> {
+        let m = self.inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+        let (series, title) =
+            self.inner.db.meeting_series(meeting_id)?.context("cette réunion ne vient pas d'un événement récurrent du calendrier")?;
+        if !link {
+            self.inner.db.unlink_series(&series)?;
+            self.inner.emit(CoreEvent::MeetingsChanged);
+            return Ok(0);
+        }
+        let pid = m.project_id.context("choisissez d'abord le projet de la réunion")?;
+        if self.project(pid)?.archived {
+            bail!("ce projet est archivé");
+        }
+        self.inner.db.link_series(&series, pid, &title)?;
+        let ids = self.inner.db.series_meetings_without_project(&series)?;
+        let n = self.set_meetings_project(&ids, Some(pid))?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(n)
+    }
+
+    /// Unlinks a calendar series from its project (from the project's settings). Its meetings
+    /// stay in the project; later occurrences no longer join it.
+    pub fn unlink_calendar_series(&self, series: &str) -> Result<()> {
+        if !self.inner.db.unlink_series(series)? {
+            bail!("série introuvable");
+        }
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
     /// Starts listening, in a project if given (`None`: the planned meeting's project, if any).
     /// The project is set before the capture starts, so its language reaches the recognizer.
     pub async fn start_meeting_in(&self, title: Option<String>, in_person: bool, project_id: Option<i64>) -> Result<Meeting> {
@@ -655,6 +690,42 @@ impl Core {
             });
         }
     }
+}
+
+/// A meeting linked to an occurrence of a calendar series joins the project the series is linked
+/// to, if it has no project yet (and the project is not archived). A confidential project makes it
+/// confidential: its pending requests and jobs are cancelled, as when the user ticks the box.
+pub(crate) fn join_series_project(inner: &super::Inner, meeting_id: &str) -> Result<Option<i64>> {
+    let Some(m) = inner.db.get_meeting(meeting_id)? else { return Ok(None) };
+    if m.project_id.is_some() {
+        return Ok(None);
+    }
+    let Some((series, _)) = inner.db.meeting_series(meeting_id)? else { return Ok(None) };
+    let Some(p) = inner.db.series_project(&series)?.and_then(|pid| inner.db.get_project(pid).ok().flatten()) else { return Ok(None) };
+    if p.archived {
+        return Ok(None);
+    }
+    inner.db.set_meeting_project(meeting_id, Some(p.id))?;
+    let confidential = p.confidential && !m.confidential;
+    if confidential {
+        inner.db.set_confidential(meeting_id, true)?;
+        for r in inner.db.requests(meeting_id)? {
+            if r.status == "queued" || r.status == "running" {
+                let _ = super::cancel_request(inner, &r.id);
+            }
+        }
+        inner.db.cancel_meeting_jobs(meeting_id, &["report", "correlate", "export", "request"])?;
+    }
+    // The meeting being listened to: the live state follows.
+    inner.set_live_state(|s| {
+        if let Some(lm) = s.meeting.as_mut().filter(|lm| lm.id == meeting_id) {
+            lm.project_id = Some(p.id);
+            lm.confidential |= confidential;
+        }
+    });
+    tracing::info!("réunion {meeting_id} : rattachée au projet {} par sa série du calendrier", p.id);
+    inner.emit(CoreEvent::MeetingsChanged);
+    Ok(Some(p.id))
 }
 
 /// Markdown headings pushed `by` levels down (at most `######`), so a document fits under the
@@ -1619,5 +1690,66 @@ mod tests {
         assert_eq!(live("free"), None, "a meeting without a project");
         core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
         assert_eq!(live("now"), None, "a confidential project");
+    }
+
+    #[test]
+    fn calendar_series_join_their_project() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let ev = |day: u8, series: Option<&str>| steno_protocol::CalendarEvent {
+            id: format!("daily-1-{day}"),
+            title: "Daily ORION".into(),
+            start: format!("2026-12-{day:02}T09:30:00+01:00"),
+            end: format!("2026-12-{day:02}T09:45:00+01:00"),
+            series: series.map(String::from),
+            ..Default::default()
+        };
+        *core.inner.calendar_cache.lock().unwrap() =
+            vec![ev(1, Some("daily-1")), ev(2, Some("daily-1")), ev(3, Some("daily-1")), ev(4, None)];
+        let plan =
+            |day: u8| core.plan_meeting("", &format!("2026-12-{day:02}T09:30:00+01:00"), Some(&format!("daily-1-{day}"))).unwrap().id;
+        let d1 = plan(1);
+        let d2 = plan(2);
+        let one_off = plan(4);
+        let err = |r: Result<usize>| r.unwrap_err().to_string();
+        assert_eq!(err(core.link_calendar_series(&one_off, true)), "cette réunion ne vient pas d'un événement récurrent du calendrier");
+        assert_eq!(err(core.link_calendar_series(&d1, true)), "choisissez d'abord le projet de la réunion");
+
+        // The user puts one occurrence in the project and links its series: the others follow.
+        core.set_meeting_project(&d1, Some(p)).unwrap();
+        assert_eq!(core.link_calendar_series(&d1, true).unwrap(), 1);
+        assert_eq!(db.get_meeting(&d2).unwrap().unwrap().project_id, Some(p));
+        let ctx = core.meeting_context(&d2).unwrap();
+        assert_eq!(
+            (ctx.series.as_deref(), ctx.series_title.as_deref(), ctx.series_project_id),
+            (Some("daily-1"), Some("Daily ORION"), Some(p))
+        );
+        assert_eq!(
+            core.project_detail(p).unwrap().series,
+            [crate::model::ProjectSeries { series: "daily-1".into(), title: "Daily ORION".into() }]
+        );
+        // A later occurrence joins as soon as it is planned.
+        let d3 = plan(3);
+        assert_eq!(db.get_meeting(&d3).unwrap().unwrap().project_id, Some(p));
+
+        // Unlinked: meetings stay, new occurrences no longer join.
+        core.unlink_calendar_series("daily-1").unwrap();
+        assert!(core.project_detail(p).unwrap().series.is_empty());
+        assert_eq!(db.get_meeting(&d3).unwrap().unwrap().project_id, Some(p));
+        assert_eq!(core.unlink_calendar_series("daily-1").unwrap_err().to_string(), "série introuvable");
+        core.set_meeting_project(&d3, None).unwrap();
+        assert_eq!(join_series_project(&core.inner, &d3).unwrap(), None);
+
+        // Linked to a confidential project: an occurrence that joins becomes confidential.
+        let rh = core.create_project("RH").unwrap().project.id;
+        core.set_project_settings(rh, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        db.link_series("daily-1", rh, "Daily ORION").unwrap();
+        assert_eq!(join_series_project(&core.inner, &d3).unwrap(), Some(rh));
+        assert!(db.get_meeting(&d3).unwrap().unwrap().confidential);
+        // Merging carries the series along.
+        let other = core.create_project("Orion bis").unwrap().project.id;
+        core.merge_projects(rh, other).unwrap();
+        assert_eq!(db.series_project("daily-1").unwrap(), Some(other));
     }
 }

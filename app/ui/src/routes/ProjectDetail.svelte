@@ -371,6 +371,15 @@
     }
   }
 
+  async function unlinkSeries(s: string) {
+    try {
+      await api.unlinkCalendarSeries(s);
+      await load();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function exportMarkdown() {
     if (!project) return;
     try {
@@ -815,6 +824,21 @@
             <option value="">{globalRetention ? t('Comme les réglages ({n} jours)', { n: globalRetention }) : t('Comme les réglages (sans limite)')}</option>
             {#each [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention) as d (d)}<option value={String(d)}>{t('{n} jours', { n: d })}</option>{/each}
           </select>
+
+          <span class="lbl">{t('Séries du calendrier')}</span>
+          {#if project.series?.length}
+            <ul class="files">
+              {#each project.series as s (s.series)}
+                <li>
+                  <Icon name="refresh" size={14} />
+                  <span class="grow ellipsis">{s.title || s.series}</span>
+                  <button class="btn ghost sm icon" onclick={() => unlinkSeries(s.series)} title={t('Détacher cette série')} aria-label={t('Détacher la série « {title} » du projet', { title: s.title || s.series })}><Icon name="x" size={13} /></button>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="faint small">{t('Aucune. Depuis une réunion issue d’un événement récurrent du calendrier, « Rattacher toute la série » y fait entrer toutes ses occurrences.')}</p>
+          {/if}
 
           <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
           <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.') : t('Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>

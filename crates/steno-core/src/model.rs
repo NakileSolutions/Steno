@@ -427,6 +427,17 @@ pub struct ProjectDetail {
     /// the user first asks for it.
     #[serde(default)]
     pub status: Option<ProjectStatus>,
+    /// Calendar series whose occurrences join the project.
+    #[serde(default)]
+    pub series: Vec<ProjectSeries>,
+}
+
+/// A calendar series linked to a project: every occurrence of the recurring event joins it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectSeries {
+    pub series: String,
+    /// Title of the event when it was linked.
+    pub title: String,
 }
 
 /// What to know before a project's next meeting, put together without AI: what the last

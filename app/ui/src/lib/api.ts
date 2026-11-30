@@ -308,6 +308,9 @@ export const api = {
   /** Une décision marquée comme remplacée redevient valable. */
   restoreDecision: (id: number) => call<null>('restore_decision', { id }),
   /** Brief avant une réunion du projet (`meetingId` : la réunion prévue en préparation). Sans IA. */
+  /** Rattache (`link`) la série du calendrier d'une réunion à son projet, ou l'en détache. Renvoie le nombre de réunions qui l'ont rejoint. */
+  linkCalendarSeries: (meetingId: string, link: boolean) => call<number>('link_calendar_series', { meetingId, link }),
+  unlinkCalendarSeries: (series: string) => call<null>('unlink_calendar_series', { series }),
   projectBrief: (id: number, meetingId?: string) => call<ProjectBrief>('project_brief', meetingId ? { id, meetingId } : { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),

@@ -10,6 +10,7 @@ mod system;
 mod tests;
 
 pub(crate) use agent_run::AgentCall;
+pub(crate) use projects::join_series_project;
 pub(crate) use requests::{cancel_request, create_request, run_control};
 
 use crate::agents::{self, AgentAdapter};

@@ -28,9 +28,11 @@ struct CalendarEvent: Codable, Equatable {
     var notes: String?
     var calendar: String?
     var attendees: [CalendarAttendee]
+    /// Id of the recurring series (the same for every occurrence); `nil` for a one-off event.
+    var series: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, title, start, end, location, url, notes, calendar, attendees
+        case id, title, start, end, location, url, notes, calendar, attendees, series
         case allDay = "all_day"
     }
 }
@@ -87,6 +89,12 @@ enum CalendarReader {
         return recurring ? "\(base)-\(Int(occurrence.timeIntervalSince1970))" : base
     }
 
+    /// Id of the series of a recurring event: the identifier its occurrences share, the same one
+    /// `eventId` starts with. `nil` for a one-off event or one without any identifier.
+    static func seriesId(external: String?, local: String?, recurring: Bool) -> String? {
+        recurring ? (external ?? local) : nil
+    }
+
     /// Événements entre `from` et `to` (hors journées entières), triés par début.
     static func events(from: Date, to: Date) -> [CalendarEvent] {
         guard status() == .granted else { return [] }
@@ -119,7 +127,9 @@ enum CalendarReader {
                     url: ev.url?.absoluteString,
                     notes: ev.notes.map { String($0.prefix(4000)) },
                     calendar: ev.calendar?.title,
-                    attendees: people
+                    attendees: people,
+                    series: seriesId(external: ev.calendarItemExternalIdentifier, local: ev.eventIdentifier,
+                                     recurring: ev.hasRecurrenceRules || ev.isDetached)
                 )
             }
     }

@@ -30,6 +30,10 @@ final class CalendarTests: XCTestCase {
                        "local-1-1795852800")
         // One-off events keep their identifier (meetings already linked to them stay linked).
         XCTAssertEqual(CalendarReader.eventId(external: "once", local: "local-2", recurring: false, occurrence: monday), "once")
+        // Every occurrence of a series shares its series id; a one-off event has none.
+        XCTAssertEqual(CalendarReader.seriesId(external: "daily", local: "local-1", recurring: true), "daily")
+        XCTAssertEqual(CalendarReader.seriesId(external: nil, local: "local-1", recurring: true), "local-1")
+        XCTAssertNil(CalendarReader.seriesId(external: "once", local: "local-2", recurring: false))
     }
 
     func testCancelledAndAllDayEventsAreNotListed() {
@@ -50,6 +54,11 @@ final class CalendarTests: XCTestCase {
         let first = try XCTUnwrap((json["events"] as? [[String: Any]])?.first)
         XCTAssertEqual(first["all_day"] as? Bool, false)
         XCTAssertEqual((first["attendees"] as? [[String: Any]])?.first?["email"] as? String, "marie@exemple.fr")
+        XCTAssertNil(first["series"], "a one-off event has no series")
+        var daily = ev
+        daily.series = "daily"
+        let dj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(OutgoingMessage.calendar(events: [daily]))) as? [String: Any])
+        XCTAssertEqual((dj["events"] as? [[String: Any]])?.first?["series"] as? String, "daily")
         let perm = try JSONSerialization.jsonObject(with: JSONEncoder().encode(OutgoingMessage.permissions(
             PermissionsSnapshot(microphone: .granted, systemAudio: .unknown, accessibility: .denied, calendar: .granted)))) as? [String: Any]
         XCTAssertEqual(perm?["calendar"] as? String, "granted")

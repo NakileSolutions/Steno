@@ -391,6 +391,10 @@ export type MeetingContext = {
   inherited_template?: string | null;
   /** Origine de `inherited_template`. */
   inherited_source?: 'project' | 'title' | null;
+  /** Série du calendrier de l'événement récurrent d'où vient la réunion, son titre, et le projet auquel elle est rattachée. */
+  series?: string | null;
+  series_title?: string | null;
+  series_project_id?: number | null;
 };
 
 export type MeetingFilter = {
@@ -504,6 +508,8 @@ export type ProjectDetail = Project & {
   doc_limit: number;
   /** État du projet rédigé par l'agent ; absent tant qu'on ne l'a pas demandé. */
   status?: ProjectStatus | null;
+  /** Séries du calendrier dont les occurrences rejoignent le projet. */
+  series?: { series: string; title: string }[];
 };
 /** Brief avant une réunion du projet, sans IA. */
 export type ProjectBrief = {

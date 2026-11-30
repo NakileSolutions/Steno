@@ -242,6 +242,9 @@ impl Db {
                 report_at: None,
                 inherited_template: None,
                 inherited_source: None,
+                series: None,
+                series_title: None,
+                series_project_id: None,
             })
         })
     }
@@ -295,14 +298,35 @@ impl Db {
         })
     }
 
-    pub(crate) fn set_meeting_event(&self, meeting_id: &str, event_id: Option<&str>) -> Result<()> {
+    /// Links a meeting to a calendar event, with the event's series (recurring events) and title.
+    pub(crate) fn set_meeting_event(
+        &self,
+        meeting_id: &str,
+        event_id: Option<&str>,
+        series: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO meeting_context (meeting_id, text, event_id, updated_at) VALUES (?1,'',?2,NULL) \
-                 ON CONFLICT(meeting_id) DO UPDATE SET event_id=excluded.event_id",
-                params![meeting_id, event_id],
+                "INSERT INTO meeting_context (meeting_id, text, event_id, event_series, event_title, updated_at) \
+                 VALUES (?1,'',?2,?3,?4,NULL) \
+                 ON CONFLICT(meeting_id) DO UPDATE SET event_id=excluded.event_id, event_series=excluded.event_series, \
+                 event_title=excluded.event_title",
+                params![meeting_id, event_id, series, title],
             )?;
             Ok(())
+        })
+    }
+
+    /// Calendar series of the event a meeting is linked to, and that event's title.
+    pub(crate) fn meeting_series(&self, meeting_id: &str) -> Result<Option<(String, String)>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT event_series, COALESCE(event_title, '') FROM meeting_context WHERE meeting_id=?1 AND event_series IS NOT NULL",
+                [meeting_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
         })
     }
 

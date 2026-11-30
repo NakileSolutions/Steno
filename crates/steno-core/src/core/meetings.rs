@@ -115,6 +115,11 @@ impl Core {
             c.inherited_template = Some(t);
             c.inherited_source = Some(source.to_string());
         }
+        if let Some((series, title)) = self.inner.db.meeting_series(id)? {
+            c.series_project_id = self.inner.db.series_project(&series)?;
+            c.series = Some(series);
+            c.series_title = Some(title);
+        }
         Ok(c)
     }
 

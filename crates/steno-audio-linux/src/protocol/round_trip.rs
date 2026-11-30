@@ -206,6 +206,7 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
             organizer: true,
             me: false,
         }],
+        series: Some("evt-series".into()),
     };
     let items = vec![RetranscribedItem { id: 42, text: "Bonjour à tous.".into() }];
     let mut v = vec![

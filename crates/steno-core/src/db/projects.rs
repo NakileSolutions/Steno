@@ -2,7 +2,7 @@
 
 use super::Db;
 use super::rows::b;
-use crate::model::{BriefMeeting, Project, ProjectFile, ProjectReport, ProjectStatus, ProjectSummary};
+use crate::model::{BriefMeeting, Project, ProjectFile, ProjectReport, ProjectSeries, ProjectStatus, ProjectSummary};
 use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
@@ -243,12 +243,59 @@ impl Db {
         })
     }
 
-    /// Merge: the documents of the base context and the history questions of `from` go to `into`.
+    /// Merge: the documents of the base context, the history questions and the calendar series of
+    /// `from` go to `into`.
     pub(crate) fn move_project_data(&self, from: i64, into: i64) -> Result<()> {
         self.tx(|t| {
             t.execute("UPDATE project_files SET project_id=?2 WHERE project_id=?1", params![from, into])?;
             t.execute("UPDATE requests SET project_id=?2 WHERE project_id=?1", params![from, into])?;
+            t.execute("UPDATE project_series SET project_id=?2 WHERE project_id=?1", params![from, into])?;
             Ok(())
+        })
+    }
+
+    // ---------- Calendar series ----------
+
+    /// Project a calendar series is linked to.
+    pub(crate) fn series_project(&self, series: &str) -> Result<Option<i64>> {
+        self.with(|c| c.query_row("SELECT project_id FROM project_series WHERE series=?1", [series], |r| r.get(0)).optional())
+    }
+
+    /// Links a calendar series to a project (moving it from another project if needed).
+    pub(crate) fn link_series(&self, series: &str, project_id: i64, title: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO project_series (series, project_id, title, added_at) VALUES (?1,?2,?3,?4) \
+                 ON CONFLICT(series) DO UPDATE SET project_id=excluded.project_id, title=excluded.title",
+                params![series, project_id, title, now_iso()],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// `false` when the series was not linked.
+    pub(crate) fn unlink_series(&self, series: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("DELETE FROM project_series WHERE series=?1", [series]))? > 0)
+    }
+
+    /// Calendar series linked to a project, oldest link first.
+    pub(crate) fn project_series(&self, project_id: i64) -> Result<Vec<ProjectSeries>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT series, title FROM project_series WHERE project_id=?1 ORDER BY added_at, series")?;
+            let rows = st.query_map([project_id], |r| Ok(ProjectSeries { series: r.get(0)?, title: r.get(1)? }))?;
+            rows.collect()
+        })
+    }
+
+    /// Meetings of a calendar series that have no project yet.
+    pub(crate) fn series_meetings_without_project(&self, series: &str) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.id FROM meetings m JOIN meeting_context x ON x.meeting_id = m.id \
+                 WHERE x.event_series=?1 AND m.project_id IS NULL ORDER BY m.started_at",
+            )?;
+            let rows = st.query_map([series], |r| r.get(0))?;
+            rows.collect()
         })
     }
 

@@ -127,6 +127,7 @@ Migrations after `001_init.sql` (the schema above):
 | `011_project_status.sql` | `project_status(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, markdown, updated_at, context_proposal)`: the project status written by the agent and the base context update it suggests (`NULL` = none), applied only when the user accepts it. |
 | `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. |
 | `013_request_project.sql` | `requests.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a history question about one project's meetings (`ask_history` with `projectId`); `NULL` = all meetings. |
+| `014_calendar_series.sql` | `meeting_context.event_series TEXT`, `meeting_context.event_title TEXT`: series and title of the calendar event a meeting is linked to; `project_series(series PRIMARY KEY, project_id REFERENCES projects ON DELETE CASCADE, title, added_at)`: calendar series whose occurrences join a project, index `project_series(project_id)`. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -157,10 +158,13 @@ command and every message against both sides.
 {"type":"wake_test","text":"steno cherche quelque chose"}
 {"type":"diarization","meeting_id":"…","turns":[{"t0":12.0,"t1":18.5,"speaker":"S1"}]}
 {"type":"retranscription","meeting_id":"…","items":[{"id":42,"text":"Ce deuxième sujet…"}]}
-{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
+{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
 {"type":"error","code":"tap_failed","message":"…","recoverable":true}
 ```
 
+- `calendar` : `series` (optional) is the id of the recurring series an occurrence belongs to, the
+  same for all its occurrences (macOS: the event's identifier; Linux: its `UID`); absent for a
+  one-off event, and from older sidecars.
 - `state` : `listening | paused | stopped`.
 - `permissions` : chaque valeur vaut `granted | denied | unknown` ; émis après `ready`
   et en réponse à `{"cmd":"permissions"}`.
@@ -552,7 +556,8 @@ type ProjectFile = { id: number; project_id: number; name: string; kind: string;
   truncated: boolean; added_at: string };
 type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
   doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */;
-  status?: ProjectStatus | null /* absent until the user first asks for it */ };
+  status?: ProjectStatus | null /* absent until the user first asks for it */;
+  series?: { series: string; title: string }[] /* calendar series whose occurrences join it */ };
 type ProjectBrief = { last_meeting: { id: string; title: string | null; started_at: string } | null;
   decisions: Decision[] /* standing ones */; questions: string /* markdown */; actions: Action[] };
 type ProjectStatus = { markdown: string; updated_at: string;
@@ -590,7 +595,7 @@ type Settings = /* section 4 */;
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`)) |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to) |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
 | `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
@@ -673,6 +678,8 @@ type Settings = /* section 4 */;
 | `apply_context_proposal` | `id: number` | `ProjectDetail`: the base context replaced by the agent's proposal, which is then cleared |
 | `dismiss_context_proposal` | `id: number` | `null`: clears the proposal; the base context is unchanged |
 | `restore_decision` | `id: number` | `null`: a decision marked as replaced stands again |
+| `link_calendar_series` | `meetingId: string, link: boolean` | `number`: links the calendar series of the meeting's recurring event to the meeting's project (refused without a series or a project, or into an archived project), and brings the series' meetings without a project into it (count returned); `link: false` unlinks it. Later occurrences join the project when they are planned from the calendar or linked to a meeting when listening starts; one that joins a confidential project becomes confidential |
+| `unlink_calendar_series` | `series: string` | `null`: the series no longer brings meetings into its project (those already in it stay) |
 | `project_brief` | `id: number, meetingId?: string` | `ProjectBrief`: before a meeting of the project (`meetingId`: the planned meeting being prepared; none: the next one), no AI call. The last meeting that took place before it (not planned, not live, not confidential), its standing decisions and its summary's open questions, and the project's open actions (not from confidential meetings, up to 30) with their checks |
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |

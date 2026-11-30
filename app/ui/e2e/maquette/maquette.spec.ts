@@ -1104,6 +1104,20 @@ test.describe('modèles de projet', () => {
     await expect(brief).toContainText('Le délai d’attente de 2 s'.replace('’', "'"));
   });
 
+  test('rattacher la série du calendrier d’une réunion à son projet', async ({ page }) => {
+    await open(page, '/meetings/daily-orion');
+    const head = page.getByRole('region', { name: 'Détail de la réunion' });
+    await head.getByRole('button', { name: 'Rattacher toute la série' }).click();
+    await expect(page.getByText('Série rattachée : les prochaines réunions rejoindront le projet.')).toBeVisible();
+    await expect(head.getByText('Série rattachée', { exact: true })).toBeVisible();
+    await open(page, '/projects/1?tab=settings');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('button', { name: 'Détacher la série « Daily ORION » du projet' }).click();
+    await expect(detail.getByText(/^Aucune\. Depuis une réunion issue/)).toBeVisible();
+    await open(page, '/meetings/daily-orion');
+    await expect(head.getByRole('button', { name: 'Rattacher toute la série' })).toBeVisible();
+  });
+
   test('préparer le contexte de base d’un nouveau projet avec quelques questions', async ({ page }) => {
     await open(page, '/projects');
     await page.getByRole('button', { name: 'Nouveau projet' }).first().click();

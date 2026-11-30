@@ -245,6 +245,7 @@ pub(crate) fn to_events(mut occ: Vec<(Option<String>, ical::Occurrence)>, me: &[
             url: o.url.clone(),
             notes: o.description.clone(),
             calendar: cal,
+            series: (o.recurring && !o.uid.is_empty()).then(|| o.uid.clone()),
             attendees: o
                 .attendees
                 .iter()
@@ -309,6 +310,7 @@ mod tests {
                 status: "accepted".into(),
                 organizer: false,
             }],
+            recurring: uid == "b",
         };
         let v = vec![
             (Some("B".into()), occ("b", "2026-11-27T11:00:00+01:00", false)),
@@ -321,5 +323,7 @@ mod tests {
         assert_eq!(e[0].title, "a");
         assert_eq!(e[0].calendar.as_deref(), Some("A"));
         assert!(e[0].attendees[0].me);
+        // The series of a recurring event is its UID; a one-off event has none.
+        assert_eq!((e[0].series.as_deref(), e[1].series.as_deref()), (None, Some("b")));
     }
 }

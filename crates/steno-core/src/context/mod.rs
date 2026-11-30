@@ -96,6 +96,14 @@ pub struct MeetingContext {
     /// (the last meeting with the same title).
     #[serde(default)]
     pub inherited_source: Option<String>,
+    /// Calendar series of the recurring event the meeting comes from, its title, and the project
+    /// that series is linked to.
+    #[serde(default)]
+    pub series: Option<String>,
+    #[serde(default)]
+    pub series_title: Option<String>,
+    #[serde(default)]
+    pub series_project_id: Option<i64>,
 }
 
 fn extension(name: &str) -> String {
