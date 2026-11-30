@@ -282,6 +282,11 @@ identité de signature, donc ses autorisations aussi. Sous Linux, le script d'in
 l'ancienne version de `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, l'entrée du menu),
 pour que le menu n'affiche pas Sténo en double.
 
+**Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
+version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
+message, puis se ferme. Le détail est dans `steno.log`, dans
+`~/Library/Application Support/Steno/logs/` sur Mac et `~/.local/share/Steno/logs/` sous Linux.
+
 ## Utilisation
 
 | Où | Quoi |

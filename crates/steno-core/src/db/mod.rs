@@ -88,6 +88,13 @@ impl Db {
         let migs = migrations();
         if existed {
             let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if current > MIGRATIONS.len() as i64 {
+                anyhow::bail!(
+                    "the database {} was written by a newer version of Sténo (schema version {current}, this version knows up to {}): install the latest version",
+                    path.display(),
+                    MIGRATIONS.len()
+                );
+            }
             if current > 0 && (current as usize) < MIGRATIONS.len() {
                 // Sauvegarde juste avant une migration.
                 let backup = crate::paths::backups_dir().join(format!(
