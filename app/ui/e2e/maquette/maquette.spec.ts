@@ -1054,6 +1054,25 @@ test.describe('réglages d’un projet', () => {
 });
 
 test.describe('modèles de projet', () => {
+  test('faire vérifier les actions par l’agent, puis confirmer ou écarter', async ({ page }) => {
+    await open(page, '/projects/1?tab=actions');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    await detail.getByRole('button', { name: 'Vérifier avec l’agent' }).click();
+    const checks = detail.getByRole('group', { name: 'Vérification de l’agent' });
+    await expect(checks).toHaveCount(2);
+    const done = checks.filter({ hasText: 'Semble faite' });
+    await expect(done).toContainText('src/export.rs:12');
+    // Sténo ne ferme rien seul : l'action reste à faire tant qu'on ne confirme pas.
+    await expect(detail.getByLabel('Fait : Ajouter la reprise sur erreur dans ms-booking')).not.toBeChecked();
+    await done.getByRole('button', { name: 'Marquer faite' }).click();
+    await expect(detail.getByLabel('Fait : Ajouter la reprise sur erreur dans ms-booking')).toHaveCount(0);
+    const other = checks.filter({ hasText: 'En cours' });
+    await expect(other.getByRole('button', { name: 'Marquer faite' })).toHaveCount(0);
+    await other.getByRole('button', { name: /Écarter la vérification/ }).click();
+    await expect(checks).toHaveCount(0);
+    await expect(detail.getByLabel('Fait : Vérifier le quota de l\'API des stations avec l\'équipe plateforme')).toBeVisible();
+  });
+
   test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
     await open(page, '/projects/2');
     const detail = page.getByRole('region', { name: 'Détail du projet' });

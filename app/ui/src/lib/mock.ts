@@ -917,6 +917,29 @@ export function createMockBackend(): Backend {
       const tpl = get('template');
       return handlers.update_project({ id: p.id, name, context: get('context') ?? '', template: tpl && templatesList().some((x) => x.id === tpl) ? tpl : null, language: get('language') ?? null });
     },
+    check_project_actions: (a) => {
+      const p = findProject(a.id);
+      if (p.confidential) throw 'Vérification des actions impossible : projet confidentiel, aucun appel IA.';
+      if (settings.correlation.mode === 'off' || p.correlation === 'off') throw 'Vérification des actions impossible : la corrélation est désactivée.';
+      const open = meetings.filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential).flatMap((m) => m.actions).filter((x) => x.status === 'open');
+      if (!open.length) throw 'Aucune action en attente à vérifier.';
+      setTimeout(() => {
+        open.forEach((x, k) => {
+          x.check = k === 0
+            ? { status: 'done', evidence: 'Fusionné dans `src/export.rs:12` (commit a1b2c3d).', url: 'https://code.example.test/nova/commit/a1b2c3d', checked_at: new Date().toISOString() }
+            : { status: k === 1 ? 'in_progress' : 'unknown', evidence: k === 1 ? 'Branche `export-csv` ouverte, pas encore fusionnée.' : 'Rien de vérifiable dans les sources.', url: null, checked_at: new Date().toISOString() };
+        });
+        emit('steno://meetings', null);
+      }, 600);
+      return null;
+    },
+    dismiss_action_check: (a) => {
+      const x = meetings.flatMap((m) => m.actions).find((y) => y.id === a.id);
+      if (!x) throw 'Action introuvable.';
+      delete x.check;
+      emit('steno://meetings', null);
+      return null;
+    },
     set_project_archived: (a) => {
       findProject(a.id).archived = !!a.on;
       emit('steno://meetings', null);

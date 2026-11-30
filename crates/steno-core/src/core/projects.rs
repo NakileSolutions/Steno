@@ -232,6 +232,37 @@ impl Core {
         Ok(())
     }
 
+    /// Queues a read-only check of the project's open actions by the agent (search use): each
+    /// action gets a proposed status and its evidence, which the user confirms or dismisses.
+    pub fn check_project_actions(&self, id: i64) -> Result<()> {
+        let p = self.inner.db.get_project(id)?.context("projet introuvable")?;
+        if let Some(r) = crate::action_check::blocked_reason(&self.inner, &p) {
+            bail!("Vérification des actions impossible : {r}");
+        }
+        if crate::action_check::open_actions(&self.inner, id)?.is_empty() {
+            bail!("aucune action en attente à vérifier");
+        }
+        let src = self.inner.sources_for_project(false, Some(id))?;
+        if src.repos.is_empty() && src.connectors.is_empty() {
+            bail!("aucune source lisible pour ce projet");
+        }
+        if self.inner.db.has_project_job(crate::action_check::KIND, id)? {
+            bail!("une vérification des actions est déjà en cours");
+        }
+        self.inner.db.enqueue_job(crate::action_check::KIND, None, &serde_json::json!({ "project_id": id }))?;
+        self.inner.jobs_notify.notify_one();
+        Ok(())
+    }
+
+    /// Dismisses the agent's check of an action (the action itself is unchanged).
+    pub fn dismiss_action_check(&self, action_id: i64) -> Result<()> {
+        if !self.inner.db.set_action_check(action_id, None)? {
+            bail!("action introuvable");
+        }
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
     /// Project template as TOML: name, base context text, format, language, correlation,
     /// confidentiality, retention and agent per use. Repositories, connectors, documents,
     /// meetings and dates stay on this computer.
@@ -954,5 +985,48 @@ mod tests {
         let reports = core.project_reports(p).unwrap();
         assert_eq!(reports.len(), 1);
         assert!(reports[0].markdown.contains("TVA validée"));
+    }
+
+    #[test]
+    fn action_check_rules() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Nova").unwrap().project.id;
+        meeting(&core, "m1", "Point Nova", "done");
+        meeting(&core, "m2", "Point Nova RH", "done");
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        core.set_meeting_project("m2", Some(p)).unwrap();
+        let err = |r: Result<()>| r.unwrap_err().to_string();
+        assert_eq!(err(core.check_project_actions(p)), "aucune action en attente à vérifier");
+
+        let a1 = db.add_action("m1", Some("Léa"), "Publier l'export CSV", Some("vendredi")).unwrap();
+        let a2 = db.add_action("m2", None, "Revoir les salaires", None).unwrap();
+        db.set_confidential("m2", true).unwrap();
+        let sent: Vec<i64> = crate::action_check::open_actions(&core.inner, p).unwrap().iter().map(|a| a.id).collect();
+        assert_eq!(sent, [a1], "an action of a confidential meeting is never sent");
+        assert_eq!(err(core.check_project_actions(p)), "aucune source lisible pour ce projet");
+
+        let dir = tempfile::tempdir().unwrap();
+        db.add_repo(&dir.path().display().to_string(), "nova").unwrap();
+        core.check_project_actions(p).unwrap();
+        assert_eq!(err(core.check_project_actions(p)), "une vérification des actions est déjà en cours");
+        let src = core.inner.sources_for_project(false, Some(p)).unwrap();
+        let prompt = crate::prompts::check_actions("Nova", &crate::action_check::open_actions(&core.inner, p).unwrap(), &src);
+        assert!(prompt.contains(&format!("- id {a1} : Publier l'export CSV (responsable : Léa) (échéance : vendredi)")), "{prompt}");
+        assert!(!prompt.contains("salaires"));
+        assert!(prompt.contains(&crate::instructions::marker("verification-actions")));
+
+        let off = ProjectSettings { correlation: Some("off".into()), ..Default::default() };
+        core.set_project_settings(p, &off).unwrap();
+        assert_eq!(err(core.check_project_actions(p)), "Vérification des actions impossible : la corrélation est désactivée");
+        let conf = ProjectSettings { confidential: true, ..Default::default() };
+        core.set_project_settings(p, &conf).unwrap();
+        assert_eq!(err(core.check_project_actions(p)), "Vérification des actions impossible : projet confidentiel : aucun appel IA");
+
+        db.set_action_check(a1, Some(("done", "Fusionné", None))).unwrap();
+        core.dismiss_action_check(a1).unwrap();
+        assert!(db.actions("m1").unwrap()[0].check.is_none());
+        assert_eq!(err(core.dismiss_action_check(9999)), "action introuvable");
+        let _ = a2;
     }
 }

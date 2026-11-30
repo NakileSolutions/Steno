@@ -105,6 +105,15 @@ export type Action = {
   status: 'open' | 'done';
   meeting_title?: string | null;
   meeting_started_at?: string;
+  /** Dernière vérification par l'agent : une proposition que l'utilisateur confirme. */
+  check?: ActionCheck;
+};
+
+export type ActionCheck = {
+  status: 'done' | 'in_progress' | 'not_started' | 'unknown';
+  evidence: string;
+  url: string | null;
+  checked_at: string;
 };
 
 export type Draft = { id: number; kind: string; target: string | null; body: string; created_at: string };

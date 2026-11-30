@@ -531,6 +531,18 @@ pub(crate) fn import_project(window: tauri::WebviewWindow, st: State<'_, AppStat
     st.core.import_project(&toml).map_err(er)
 }
 
+#[tauri::command]
+pub(crate) fn check_project_actions(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.check_project_actions(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn dismiss_action_check(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.dismiss_action_check(id).map_err(er)
+}
+
 /// Read-only: also called by the menu bar panel before it starts listening.
 #[tauri::command]
 pub(crate) fn suggest_project(st: State<'_, AppState>, title: Option<String>, meeting_id: Option<String>) -> R<Option<i64>> {

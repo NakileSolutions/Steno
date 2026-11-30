@@ -2,6 +2,8 @@
 // simulateur audio qui rejoue fixtures/daily-45min.jsonl (×40) une fois l'écoute démarrée.
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { go, main, nav, openMeeting, passOnboarding } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -81,6 +83,32 @@ test('réunion complète : écoute manuelle, demandes, compte rendu, corrélatio
   await expect(detail.getByRole('heading', { name: 'Liens avec le code et les outils' }).first()).toBeVisible({ timeout: 90_000 });
   await expect(detail.getByLabel('Version du compte rendu')).toContainText('Version 2 · corrélée');
   await expect(detail.getByText('Corrélée').first()).toBeVisible();
+
+  // Actions du projet vérifiées par l'agent (lecture seule) : une proposition par action, que
+  // l'on confirme ou écarte ; aucune action n'est fermée sans nous.
+  const invoke = async (cmd: string, data: Record<string, unknown> = {}) => {
+    const r = await page.request.post(`/api/invoke/${cmd}`, { data });
+    expect(r.ok(), `${cmd} : ${await r.text()}`).toBe(true);
+    return r.json();
+  };
+  const repo = await invoke('add_repo', { path: fs.mkdtempSync(path.join(os.tmpdir(), 'steno-e2e-repo-')) });
+  const project = await invoke('create_project', { name: 'ORION' });
+  const meetingId = (await invoke('list_meetings', {})).find((m: { title: string | null }) => m.title === 'Daily ORION').id;
+  await invoke('set_meeting_project', { meetingId, projectId: project.id });
+  await go(page, `/projects/${project.id}?tab=actions`);
+  const pd = page.getByRole('region', { name: 'Détail du projet' });
+  await pd.getByRole('button', { name: 'Vérifier avec l’agent' }).click();
+  const checks = pd.getByRole('group', { name: 'Vérification de l’agent' });
+  await expect(checks).toHaveCount(2, { timeout: 60_000 });
+  const looksDone = checks.filter({ hasText: 'Semble faite' });
+  await expect(looksDone).toContainText('src/export.rs:12');
+  await expect(pd.getByLabel(/^Fait : .*APP-1234/)).not.toBeChecked();
+  await looksDone.getByRole('button', { name: /Écarter la vérification/ }).click();
+  await expect(checks).toHaveCount(1);
+  await expect(checks).toContainText('Rien trouvé');
+  await invoke('delete_project', { id: project.id });
+  await invoke('remove_repo', { id: repo.id });
+  await openMeeting(page, /Daily ORION/);
 
   // Transcription et demandes de la réunion.
   await detail.getByRole('tab', { name: /Demandes/ }).click();

@@ -115,9 +115,14 @@ impl Inner {
     /// its project sets per use. A use whose agent changes takes the project's model and effort
     /// (those of another agent do not apply); a blank field keeps the settings' value.
     pub(crate) fn settings_for(&self, meeting: Option<&Meeting>) -> Settings {
+        self.settings_for_project(meeting.and_then(|m| m.project_id))
+    }
+
+    /// Settings for a project's agent runs (see [`Inner::settings_for`]); the global ones
+    /// without a project.
+    pub(crate) fn settings_for_project(&self, project_id: Option<i64>) -> Settings {
         let mut s = self.settings();
-        let Some(over) = meeting.and_then(|m| m.project_id).and_then(|p| self.db.get_project(p).ok().flatten()).and_then(|p| p.agent)
-        else {
+        let Some(over) = project_id.and_then(|p| self.db.get_project(p).ok().flatten()).and_then(|p| p.agent) else {
             return s;
         };
         for (mine, theirs) in
@@ -146,11 +151,17 @@ impl Inner {
     /// Sources of a meeting's run: those checked in Settings, narrowed to the ones its project
     /// keeps (a project never adds a repository or a connector).
     pub(crate) fn sources_for(&self, live: bool, meeting: Option<&Meeting>) -> Result<Sources> {
-        let project = match meeting.and_then(|m| m.project_id) {
+        self.sources_for_project(live, meeting.and_then(|m| m.project_id))
+    }
+
+    /// Sources of a project's runs (see [`Inner::sources_for`]); those checked in Settings
+    /// without a project.
+    pub(crate) fn sources_for_project(&self, live: bool, project_id: Option<i64>) -> Result<Sources> {
+        let project = match project_id {
             Some(pid) => self.db.get_project(pid)?,
             None => None,
         };
-        let mut src = self.global_sources(live, &self.settings_for(meeting))?;
+        let mut src = self.global_sources(live, &self.settings_for_project(project_id))?;
         if let Some(p) = project {
             if let Some(ids) = &p.repo_ids {
                 let keep: Vec<String> = self.db.list_repos()?.into_iter().filter(|r| ids.contains(&r.id)).map(|r| r.path).collect();

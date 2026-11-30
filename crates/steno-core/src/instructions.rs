@@ -12,6 +12,7 @@ const PLAYBOOKS: &[(&str, &str)] = &[
     ("note", include_str!("../../../agent/playbooks/note.md")),
     ("compte-rendu", include_str!("../../../agent/playbooks/compte-rendu.md")),
     ("correlation", include_str!("../../../agent/playbooks/correlation.md")),
+    ("verification-actions", include_str!("../../../agent/playbooks/verification-actions.md")),
 ];
 
 fn read_override(rel: &str, builtin: &str) -> String {

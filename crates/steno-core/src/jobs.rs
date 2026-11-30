@@ -1,5 +1,5 @@
-//! File de tâches persistante (PLAN §5.2) : `request`, `report`, `correlate`, `diarize`,
-//! `export`, `control` (stop / cancel typed in another process).
+//! File de tâches persistante (PLAN §5.2) : `request`, `report`, `correlate`, `check_actions`,
+//! `diarize`, `export`, `control` (stop / cancel typed in another process).
 //! Les tâches IA sont limitées à `agent.max_parallel` en parallèle.
 
 use crate::agents::{AgentError, SessionMode, ToolAccess};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-const AI_KINDS: &[&str] = &["request", "report", "correlate"];
+const AI_KINDS: &[&str] = &["request", "report", "correlate", crate::action_check::KIND];
 /// A `diarize` job retranscribes the meeting with the final model, then diarizes it: both
 /// load large models in the audio sidecar and read the whole recording. Two meetings
 /// ending close together must not stack them in memory, so these jobs run one at a time.
@@ -176,11 +176,13 @@ fn fail_panicked_job(inner: &Inner, id: i64, kind: &str, meeting_id: Option<&str
     Ok(())
 }
 
-/// Tells the user that a summary or a correlation failed; other jobs fail silently.
+/// Tells the user that a summary, a correlation or an action check failed; other jobs fail
+/// silently.
 fn notify_failure(inner: &Inner, kind: &str, meeting_id: Option<&str>, msg: &str) {
     let title = match kind {
         "report" => inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed"),
         "correlate" => inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed"),
+        crate::action_check::KIND => inner.tr("⚠️ Vérification des actions en échec", "⚠️ Action check failed"),
         _ => return,
     };
     inner.emit(CoreEvent::Notify {
@@ -219,6 +221,10 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
             let mid = job.meeting_id.clone().unwrap_or_default();
             crate::correlate::run(inner, &mid).await
         }
+        crate::action_check::KIND => match job.payload.get("project_id").and_then(|v| v.as_i64()) {
+            Some(pid) => crate::action_check::run(inner, pid).await,
+            None => Err(anyhow::anyhow!("projet introuvable")),
+        },
         "diarize" => run_diarize(inner, &job).await,
         "export" => run_export(inner, &job),
         other => Err(anyhow::anyhow!("type de tâche inconnu : {other}")),

@@ -214,6 +214,19 @@ pub struct Action {
     pub meeting_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meeting_started_at: Option<String>,
+    /// Last agent check of the action, a suggestion the user confirms (`check_project_actions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<ActionCheck>,
+}
+
+/// What the agent found about an open action in the project's readable sources.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActionCheck {
+    /// `done`, `in_progress`, `not_started` or `unknown`.
+    pub status: String,
+    pub evidence: String,
+    pub url: Option<String>,
+    pub checked_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

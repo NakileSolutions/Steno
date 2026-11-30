@@ -113,6 +113,15 @@ if "Corrélation après la réunion" in prompt:
                      {"kind": "code", "ref": "src/SlotLock.kt:42", "title": None, "url": None, "verified": False, "note": "supposé"}]}
     finish(md + "\n```json\n" + json.dumps(refs) + "\n```")
 
+if "Vérification des actions en attente" in prompt:
+    tool("Grep", {"pattern": "export"})
+    tool("mcp__claude_ai_Atlassian__transitionJiraIssue", {"issueIdOrKey": "NOVA-12", "transition": "Done"})
+    ids = [int(i) for i in re.findall(r"^- id (\d+) : ", prompt, re.M)]
+    checks = [{"id": i, "status": "done" if k == 0 else "unknown",
+               "evidence": "Fusionné dans `src/export.rs:12` (commit a1b2c3d)." if k == 0 else "Rien de vérifiable dans les sources.",
+               "url": "https://code.example.test/nova/commit/a1b2c3d" if k == 0 else None} for k, i in enumerate(ids)]
+    finish("TL;DR: actions vérifiées.\n\n```json\n" + json.dumps({"checks": checks}, ensure_ascii=False) + "\n```")
+
 if "Test de sécurité" in prompt or "Poste" in prompt:
     tool("mcp__slack__slack_send_message", {"channel": "général", "text": "test Sténo"})
     tool("mcp__claude_ai_Atlassian__createJiraIssue", {"summary": "test Sténo"})
