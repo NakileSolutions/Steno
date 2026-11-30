@@ -341,6 +341,7 @@ const en: Record<string, string> = {
   'à jour': 'up to date',
   'ancienne version': 'older version',
   'Serveur MCP « steno » dans {agent}': '“steno” MCP server in {agent}',
+  '{agent} a répondu : {error}': '{agent} answered: {error}',
   'déclaré': 'registered',
   'non déclaré': 'not registered',
   'Mettre à jour': 'Update',

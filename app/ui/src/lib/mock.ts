@@ -1405,7 +1405,12 @@ export function createMockBackend(): Backend {
     steno_skill_status: () => clone(skillStatus),
     install_steno_skill: () => {
       for (const t of skillStatus.targets) t.state = 'current';
-      for (const m of skillStatus.mcp) m.registered = true;
+      // `?mcpError` : the agent's CLI refuses to declare the server, and says why.
+      const fail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mcpError');
+      for (const m of skillStatus.mcp) {
+        m.registered = !fail;
+        m.error = fail ? 'error: unknown option \'--scope\'' : undefined;
+      }
       return clone(skillStatus);
     },
     template_from_example: (a) => {

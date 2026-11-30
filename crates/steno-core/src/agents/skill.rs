@@ -28,6 +28,9 @@ pub struct SkillTarget {
 pub struct McpTarget {
     pub agent: String,
     pub registered: bool,
+    /// Why the last attempt to declare it failed (what the agent's CLI answered), if it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
@@ -82,8 +85,24 @@ fn mcp_clis(cli: &Path) -> Vec<(&'static str, &'static str, Vec<String>)> {
 }
 
 async fn run_ok(bin: &Path, args: &[&str]) -> bool {
+    run(bin, args).await.is_ok()
+}
+
+/// Runs an agent CLI: `Err` with what it said (last line of its error output, else of its
+/// output), or why it could not run.
+async fn run(bin: &Path, args: &[&str]) -> Result<(), String> {
     let out = tokio::time::timeout(Duration::from_secs(30), crate::paths::async_command(bin).args(args).kill_on_drop(true).output()).await;
-    matches!(out, Ok(Ok(o)) if o.status.success())
+    match out {
+        Err(_) => Err("pas de réponse après 30 s".into()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Ok(Ok(o)) if o.status.success() => Ok(()),
+        Ok(Ok(o)) => {
+            let last = |b: &[u8]| String::from_utf8_lossy(b).lines().map(str::trim).rfind(|l| !l.is_empty()).map(str::to_string);
+            let msg =
+                last(&o.stderr).or_else(|| last(&o.stdout)).unwrap_or_else(|| format!("code de sortie {}", o.status.code().unwrap_or(-1)));
+            Err(crate::text::truncate(&msg, 300))
+        }
+    }
 }
 
 /// État du skill et du serveur MCP.
@@ -97,7 +116,7 @@ pub async fn status() -> SkillStatus {
     let mut mcp = vec![];
     for (agent, bin, _) in mcp_clis(cli.as_deref().unwrap_or(Path::new("steno"))) {
         if let Ok(path) = crate::paths::resolve_program(bin) {
-            mcp.push(McpTarget { agent: agent.into(), registered: run_ok(&path, &["mcp", "get", NAME]).await });
+            mcp.push(McpTarget { agent: agent.into(), registered: run_ok(&path, &["mcp", "get", NAME]).await, error: None });
         }
     }
     SkillStatus { targets, mcp, cli: cli.map(|c| c.display().to_string()) }
@@ -120,16 +139,23 @@ pub async fn install() -> Result<SkillStatus> {
         std::fs::create_dir_all(dir)?;
         std::fs::write(dir.join("SKILL.md"), SKILL_MD)?;
     }
+    let mut errors: Vec<(&str, String)> = vec![];
     for (agent, path, args) in clis {
         if run_ok(&path, &["mcp", "get", NAME]).await {
             continue;
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        if !run_ok(&path, &args).await {
-            tracing::warn!("{agent} : déclaration du serveur MCP {NAME} impossible");
+        if let Err(e) = run(&path, &args).await {
+            tracing::warn!("{agent} : déclaration du serveur MCP {NAME} impossible : {e}");
+            errors.push((agent, e));
         }
     }
-    Ok(status().await)
+    let mut st = status().await;
+    // Shown next to the agent: the user sees why, instead of a bare « not declared ».
+    for m in st.mcp.iter_mut().filter(|m| !m.registered) {
+        m.error = errors.iter().find(|(a, _)| *a == m.agent).map(|(_, e)| e.clone());
+    }
+    Ok(st)
 }
 
 #[cfg(test)]
@@ -147,6 +173,26 @@ mod tests {
         {
             assert!(SKILL_MD.contains(tool), "{tool}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cli_error_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let fails = script("fails", "echo 'starting…'; echo 'error: unknown command \"mcp\"' >&2; echo >&2; exit 2");
+        assert_eq!(run(&fails, &["mcp", "add"]).await, Err("error: unknown command \"mcp\"".into()));
+        let quiet = script("quiet", "exit 3");
+        assert_eq!(run(&quiet, &[]).await, Err("code de sortie 3".into()));
+        let ok = script("ok", "echo ok");
+        assert_eq!(run(&ok, &[]).await, Ok(()));
+        assert!(run(&d.path().join("absent"), &[]).await.is_err());
     }
 
     #[test]

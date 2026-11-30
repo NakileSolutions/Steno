@@ -888,6 +888,14 @@ test.describe('Linux : panneau de la barre d’état', () => {
   });
 });
 
+test('Sténo dans votre agent : la raison d’un échec de déclaration du serveur MCP est affichée', async ({ page }) => {
+  await page.goto('/?mcpError#/settings?section=agent');
+  await page.getByRole('button', { name: 'Installer', exact: true }).click();
+  await expect(page.getByText('Claude Code a répondu : error: unknown option \'--scope\'')).toBeVisible();
+  await expect(page.getByText('non déclaré')).toBeVisible();
+  await expect(page.getByText('à jour').first()).toBeVisible();
+});
+
 test.describe('projets', () => {
   test('page du projet, création, contexte de base et filtres', async ({ page }) => {
     await open(page, '/projects');
