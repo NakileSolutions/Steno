@@ -48,6 +48,10 @@ Only the latest version of the main branch receives security fixes.
 - **Switching to confidential mid-meeting**: the meeting's pending jobs (summary, correlation,
   export, requests) are cancelled, running agent runs are stopped, and automatic export never
   writes a confidential meeting.
+- **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
+  including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
+  that was being written when it switched removes the file it just wrote. Nothing else in the
+  folder is removed. Making it non-confidential again exports it again.
 - The **audio models** are downloaded from Hugging Face on first use; no data is sent during
   this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version

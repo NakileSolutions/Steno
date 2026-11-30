@@ -309,6 +309,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 - **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
   l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
+- **Export automatique** (Réglages → Confidentialité, désactivé par défaut) : un fichier Markdown
+  par réunion résumée, `<dossier>/<id de la réunion>.md`. Une réunion rendue confidentielle
+  (directement ou par son projet) ou supprimée perd ce fichier ; les autres fichiers du dossier ne
+  sont jamais touchés.
 - **Les apartés** (raccourci maintenu) sont exclus du compte rendu, de l'export, de la
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le

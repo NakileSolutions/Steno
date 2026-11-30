@@ -303,6 +303,9 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
+- **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized
+  meeting, `<folder>/<meeting id>.md`. A meeting made confidential (directly or through its
+  project) or deleted loses that file; other files in the folder are never touched.
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it
