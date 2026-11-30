@@ -970,6 +970,22 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return null;
     },
+    project_brief: (a) => {
+      const p = findProject(a.id);
+      const before = a.meetingId ? find(a.meetingId as string).meeting.started_at : new Date().toISOString();
+      const ms = meetings.filter((s) => s.meeting.project_id === p.id && !s.meeting.confidential);
+      const last = ms
+        .filter((s) => !['planned', 'live'].includes(s.meeting.status) && s.meeting.id !== a.meetingId && s.meeting.started_at < before)
+        .sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at))[0];
+      const md = last?.reports.at(-1)?.markdown ?? '';
+      const q = /## (?:Questions ouvertes|Open questions)\n([\s\S]*?)(?:\n## |$)/.exec(md)?.[1]?.trim() ?? '';
+      return clone({
+        last_meeting: last ? { id: last.meeting.id, title: last.meeting.title, started_at: last.meeting.started_at } : null,
+        decisions: last ? last.decisions.filter((d) => !d.replaced_in) : [],
+        questions: q,
+        actions: ms.flatMap((s) => s.actions.map(actionWithMeeting)).filter((x) => x.status === 'open'),
+      });
+    },
     restore_decision: (a) => {
       const d = meetings.flatMap((m) => m.decisions).find((x) => x.id === a.id);
       if (!d) throw 'Décision introuvable.';

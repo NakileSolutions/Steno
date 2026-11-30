@@ -1072,6 +1072,19 @@ test.describe('modèles de projet', () => {
     await expect(detail.getByRole('button', { name: 'Mettre à jour' })).toBeVisible();
   });
 
+  test('brief avant la prochaine réunion du projet', async ({ page }) => {
+    await open(page, '/projects/1?tab=status');
+    const brief = page.getByRole('region', { name: 'Brief avant la réunion' });
+    await expect(brief.getByRole('link', { name: 'Daily ORION' })).toBeVisible();
+    // Échéances de démonstration à venir : rien en retard.
+    await expect(brief.getByRole('heading', { name: /Actions ouvertes/ })).not.toContainText('en retard');
+    await expect(brief.getByRole('listitem').filter({ hasText: 'Ajouter la reprise sur erreur dans ms-booking' })).toContainText('Moi');
+    await expect(brief.getByRole('listitem').filter({ hasText: 'Vérifier le quota' })).toBeVisible();
+    await expect(brief).toContainText('pagination par 500');
+    await expect(brief).not.toContainText('pagination par 1 000');
+    await expect(brief).toContainText('Le délai d’attente de 2 s'.replace('’', "'"));
+  });
+
   test('préparer le contexte de base d’un nouveau projet avec quelques questions', async ({ page }) => {
     await open(page, '/projects');
     await page.getByRole('button', { name: 'Nouveau projet' }).first().click();

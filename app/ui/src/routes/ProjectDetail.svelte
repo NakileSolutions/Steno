@@ -15,6 +15,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
+  import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
 
@@ -555,6 +556,10 @@
             <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
         {/if}
       {:else if tab === 'status'}
+        <article class="rcard">
+          <h2 class="bhead"><Icon name="calendar" size={14} />{t('Avant la prochaine réunion')}</h2>
+          <ProjectBrief projectId={id} />
+        </article>
         {#if project.status}
           <div class="row filters">
             <span class="small faint grow">{t('Mis à jour {when}', { when: relDay(project.status.updated_at).toLowerCase() })}{#if project.status.stale} · <span class="pill-stale">{t('Nouveau compte rendu depuis')}</span>{/if}</span>
@@ -896,6 +901,7 @@
   li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
   .repl { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
   .repl a { color: var(--text-2); }
+  .bhead { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 6px; }
   .guide { margin-bottom: 16px; padding: 12px 14px; border-radius: var(--radius-lg); border: 1px dashed var(--line-strong); display: flex; flex-direction: column; gap: 8px; }
   .gq { display: flex; flex-direction: column; gap: 4px; }
   .proposal { margin-bottom: 14px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }

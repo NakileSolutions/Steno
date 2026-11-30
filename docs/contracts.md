@@ -547,6 +547,8 @@ type ProjectFile = { id: number; project_id: number; name: string; kind: string;
 type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
   doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */;
   status?: ProjectStatus | null /* absent until the user first asks for it */ };
+type ProjectBrief = { last_meeting: { id: string; title: string | null; started_at: string } | null;
+  decisions: Decision[] /* standing ones */; questions: string /* markdown */; actions: Action[] };
 type ProjectStatus = { markdown: string; updated_at: string;
   context_proposal: string | null /* base context suggested by the agent, applied only if accepted */;
   stale: boolean /* a summary of the project was written after it */ };
@@ -663,6 +665,7 @@ type Settings = /* section 4 */;
 | `apply_context_proposal` | `id: number` | `ProjectDetail`: the base context replaced by the agent's proposal, which is then cleared |
 | `dismiss_context_proposal` | `id: number` | `null`: clears the proposal; the base context is unchanged |
 | `restore_decision` | `id: number` | `null`: a decision marked as replaced stands again |
+| `project_brief` | `id: number, meetingId?: string` | `ProjectBrief`: before a meeting of the project (`meetingId`: the planned meeting being prepared; none: the next one), no AI call. The last meeting that took place before it (not planned, not live, not confidential), its standing decisions and its summary's open questions, and the project's open actions (not from confidential meetings, up to 30) with their checks |
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |

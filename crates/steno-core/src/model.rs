@@ -426,6 +426,27 @@ pub struct ProjectDetail {
     pub status: Option<ProjectStatus>,
 }
 
+/// What to know before a project's next meeting, put together without AI: what the last
+/// meeting decided and left open, and the open actions with their checks.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ProjectBrief {
+    /// Last meeting of the project before the one being prepared (or before now).
+    pub last_meeting: Option<BriefMeeting>,
+    /// Its decisions that still stand.
+    pub decisions: Vec<Decision>,
+    /// "Open questions" section of its summary (markdown, empty if none).
+    pub questions: String,
+    /// Open actions of the project (not from confidential meetings), with their checks.
+    pub actions: Vec<Action>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BriefMeeting {
+    pub id: String,
+    pub title: Option<String>,
+    pub started_at: String,
+}
+
 /// Status of a project written by the agent, with the base context update it suggests.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectStatus {

@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (105 in November 2026). Two tests check this:
+  exactly the same commands (106 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -108,6 +108,7 @@ AppIndicator icon, clicking on notifications.
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
 | Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
+| Projects, step 13 (wave 4): brief before a meeting (open actions with checks, overdue first; last meeting's standing decisions and open questions), on the project page and in a planned meeting's preparation, without AI | ✅ | `core::projects::tests::brief_before_a_meeting`, Playwright `brief avant la prochaine réunion` (mock), `projets` (real) |
 | Projects, step 12 (wave 3): guided preparation of the base context (a few questions whose answers are added to it), shown for a project without context and on demand | ✅ | Playwright `préparer le contexte de base` (mock), `projets` (real) |
 | Projects, step 11 (wave 3): decisions replaced or contradicted by a later meeting of the project, marked from the summary, undoable | ✅ | `core::projects::tests::replaced_decisions`, `report::tests::replaced_decisions_only_from_the_listed_ones`, `prompts::tests::report_with_carried_items`, Playwright `décision remplacée` (mock) |
 | Projects, step 10 (wave 3): project status written by the agent, kept up to date after each new summary, with a base context update the user accepts or dismisses | ✅ | `core::projects::tests::project_status_rules`, `project_status::tests`, Playwright `état du projet` (mock), scenario (real, fake agent) |

@@ -502,6 +502,17 @@ export type ProjectDetail = Project & {
   /** État du projet rédigé par l'agent ; absent tant qu'on ne l'a pas demandé. */
   status?: ProjectStatus | null;
 };
+/** Brief avant une réunion du projet, sans IA. */
+export type ProjectBrief = {
+  /** Dernière réunion du projet avant celle qu'on prépare (ou avant maintenant). */
+  last_meeting: { id: string; title: string | null; started_at: string } | null;
+  /** Ses décisions encore valables. */
+  decisions: Decision[];
+  /** Section « Questions ouvertes » de son compte rendu (markdown). */
+  questions: string;
+  /** Actions ouvertes du projet, avec leur vérification. */
+  actions: Action[];
+};
 export type ProjectStatus = {
   markdown: string;
   updated_at: string;

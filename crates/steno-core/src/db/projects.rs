@@ -2,7 +2,7 @@
 
 use super::Db;
 use super::rows::b;
-use crate::model::{Project, ProjectFile, ProjectReport, ProjectStatus, ProjectSummary};
+use crate::model::{BriefMeeting, Project, ProjectFile, ProjectReport, ProjectStatus, ProjectSummary};
 use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
@@ -211,6 +211,22 @@ impl Db {
                 })
             })?;
             rows.collect()
+        })
+    }
+
+    /// Last meeting of the project that took place before `before` (not planned, not live, not
+    /// confidential), other than `exclude`.
+    pub(crate) fn last_project_meeting(&self, project_id: i64, before: &str, exclude: Option<&str>) -> Result<Option<BriefMeeting>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT id, title, started_at FROM meetings \
+                 WHERE project_id = ?1 AND status NOT IN ('planned', 'live') AND confidential = 0 \
+                   AND started_at < ?2 AND (?3 IS NULL OR id <> ?3) \
+                 ORDER BY started_at DESC LIMIT 1",
+                params![project_id, before, exclude],
+                |r| Ok(BriefMeeting { id: r.get(0)?, title: r.get(1)?, started_at: r.get(2)? }),
+            )
+            .optional()
         })
     }
 

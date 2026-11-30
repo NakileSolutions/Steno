@@ -45,6 +45,11 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     const ctx = await invoke('get_meeting_context', { id: planned.id });
     expect([ctx.inherited_template, ctx.inherited_source]).toEqual(['client', 'project']);
 
+    // Brief : rien à préparer encore (aucune réunion passée, aucune action) ; affiché dans la préparation.
+    const brief = await invoke('project_brief', { id: projectId, meetingId: planned.id });
+    expect([brief.last_meeting, brief.decisions, brief.questions, brief.actions]).toEqual([null, [], '', []]);
+    await expect(page.getByRole('region', { name: 'Brief avant la réunion' })).toContainText('Rien à préparer');
+
     // Filtres : réunions du projet, sans projet.
     expect((await invoke('list_meetings', { filter: { projectId } })).map((m: { id: string }) => m.id)).toEqual([planned.id]);
     const without = await invoke('list_meetings', { filter: { noProject: true } });
