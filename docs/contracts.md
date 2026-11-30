@@ -326,6 +326,8 @@ pub struct RunRequest {
     pub tier: Tier,                  // Quick | Search | Summary
     pub model: Option<String>,       // résolu depuis les réglages (vide = défaut du CLI)
     pub effort: Option<String>,      // reasoning level ("low", "high"…), None = CLI default
+                                     // both reach the command line only when valid (§4): an adapter
+                                     // leaves out any other value instead of passing it to its CLI
     pub session: SessionMode,        // None | New(String) | Resume(String)
     pub repos: Vec<PathBuf>,         // dépôts lisibles pour cette exécution
     pub exclude_globs: Vec<String>,  // patterns excluded from the repositories (Repo.exclude_globs): direct reads refused
@@ -458,7 +460,23 @@ leurs valeurs par défaut. Structure (valeurs par défaut) :
   words are trimmed and compared case-insensitively, so a file with only
   `[audio] vocabulary = [...]` shares a team's jargon), `correlation.mode` never becomes
   `auto`, retention can only get shorter, and an app with `browser: true` is never enabled by
-  an import. `agent.tiers.*.effort` must match `[a-z0-9_-]{1,20}`.
+  an import. An import never widens the tool-call budgets either (`agent.live_tool_budget`,
+  `correlation.budget`: only a smaller one applies, and `0`, which means no limit, counts as
+  the largest), keeps `agent.use_skills` as the user set it, and leaves out a `model` that is
+  not a valid identifier (the user's own stays). Imported `audio.call_apps`: an app the user
+  already has (same `id`) keeps its name, bundles and `browser` flag, and can only be disabled;
+  a new app always comes disabled, its `browser` flag is decided from the bundles (one that
+  names a known browser, or is a prefix of one such as `com.google`, makes a browser app
+  whatever the file says), and bundle prefixes that match every app (`com.`, `org`, fewer than
+  three characters) are dropped.
+- Values that reach an agent's command line or instructions are validated on save
+  (`save_settings`, `import_settings`): `agent.tiers.*.effort` must match `[a-z0-9][a-z0-9_-]{0,19}`;
+  `agent.tiers.*.model` must be 1 to 128 ASCII characters among letters, digits and
+  `. _ : / @ [ ] + -`, starting with a letter or a digit (never `-`, which a CLI would read as
+  an option), otherwise the save is refused (an invalid old-format `agent.models.*` value is
+  cleared instead); `profile.jira_key_pattern` is kept on a single line (control characters
+  become spaces), at most 200 characters, and must be a valid regular expression. `test_agent`
+  applies the same model and effort rules to its arguments.
 
 ---
 

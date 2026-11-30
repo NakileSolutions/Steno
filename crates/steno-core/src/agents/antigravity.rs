@@ -39,13 +39,13 @@ pub(crate) struct Antigravity;
 
 pub(crate) fn build_args(req: &RunRequest, prompt: &str) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), prompt.into(), "--output-format".into(), "json".into()];
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("--model".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
-    if let Some(e) = &req.effort {
+    if let Some(e) = req.effort_arg() {
         a.push("--effort".into());
-        a.push(e.clone());
+        a.push(e.into());
     }
     if let SessionMode::Resume(id) = &req.session {
         a.push("--conversation".into());
@@ -130,7 +130,7 @@ impl AgentAdapter for Antigravity {
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
         let (answer, conv) = outcome(&out)?;
-        Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model.clone() })
+        Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model_arg().map(String::from) })
     }
 }
 

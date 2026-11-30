@@ -76,24 +76,56 @@ pub(crate) fn mcp_server_id(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
-/// Le fichier est-il dans le dossier d'un skill (un parent contient `SKILL.md`) ou d'un
-/// plugin d'agent (un parent contient `.claude-plugin/plugin.json`) ? Le dossier personnel
-/// et la racine ne comptent jamais comme dossier de skill.
-pub(crate) fn in_skill_dir(path: &Path) -> bool {
-    let home = dirs::home_dir().map(|h| h.canonicalize().unwrap_or(h));
-    let mut dir = if path.is_dir() { Some(path) } else { path.parent() };
-    let mut depth = 0;
-    while let Some(d) = dir {
-        if depth > 8 || d.parent().is_none() || Some(d) == home.as_deref() {
-            return false;
+/// Folders where agent CLIs keep the user's skills and plugins: under the home folder, and
+/// under the folders their own variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) move them to.
+pub(crate) fn user_skill_roots() -> Vec<PathBuf> {
+    skill_roots(dirs::home_dir(), |name| std::env::var_os(name).map(PathBuf::from))
+}
+
+pub(super) fn skill_roots(home: Option<PathBuf>, env: impl Fn(&str) -> Option<PathBuf>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = home
+        .iter()
+        .flat_map(|h| [".claude/skills", ".claude/plugins", ".agents/skills", ".codex/skills", ".gemini"].map(|r| h.join(r)))
+        .collect();
+    for (variable, folders) in [("CLAUDE_CONFIG_DIR", &["skills", "plugins"][..]), ("CODEX_HOME", &["skills"][..])] {
+        if let Some(dir) = env(variable).filter(|d| d.is_absolute()) {
+            roots.extend(folders.iter().map(|f| dir.join(f)));
         }
-        if d.join("SKILL.md").is_file() || d.join(".claude-plugin").join("plugin.json").is_file() {
-            return true;
-        }
-        dir = d.parent();
-        depth += 1;
     }
-    false
+    roots
+}
+
+/// Most entries of a skill root looked at when searching for linked skills.
+const MAX_ROOT_ENTRIES: usize = 512;
+
+fn holds_skill_marker(dir: &Path) -> bool {
+    dir.join("SKILL.md").is_file() || dir.join(".claude-plugin").join("plugin.json").is_file()
+}
+
+/// Folder of the skill or agent plugin that holds `path` (already resolved, symbolic links
+/// included), when it is installed under one of `roots`: the nearest parent, strictly inside
+/// the root, with a `SKILL.md` or a `.claude-plugin/plugin.json`. A marker in the root itself
+/// does not count: it would open the whole root. A skill linked from a root (`skills/x` →
+/// a folder kept elsewhere) counts when the linked folder itself holds the marker. A folder
+/// outside these roots is never a skill, whatever it contains.
+pub(crate) fn skill_dir(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let start = if path.is_dir() { path } else { path.parent()? };
+    roots.iter().filter_map(|r| r.canonicalize().ok()).find_map(|root| {
+        let inside = start.ancestors().take_while(|d| *d != root && d.starts_with(&root)).find(|d| holds_skill_marker(d));
+        inside.map(Path::to_path_buf).or_else(|| linked_skill_dir(start, &root))
+    })
+}
+
+/// Skill folder linked from `root` (a symbolic link among its direct entries) that holds `dir`.
+fn linked_skill_dir(dir: &Path, root: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    entries
+        .flatten()
+        .take(MAX_ROOT_ENTRIES)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink()))
+        .filter_map(|e| e.path().canonicalize().ok())
+        // A link to a parent of the root (the home folder) is not a skill.
+        .find(|target| !root.starts_with(target) && dir.starts_with(target) && holds_skill_marker(target))
 }
 
 /// Repository exclusion pattern (case-insensitive) applied to a path relative to the repository.

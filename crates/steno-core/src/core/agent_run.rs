@@ -236,6 +236,15 @@ impl Core {
     }
 
     pub async fn test_agent_with(&self, provider: &str, model: Option<String>, effort: Option<String>) -> Result<(bool, String, u128)> {
+        // Both values go to the agent's command line: refused before anything is started.
+        let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+        if let Some(m) = model.as_deref().filter(|m| !crate::settings::valid_model_id(m)) {
+            bail!("modèle invalide : {}", crate::prompts::sanitize_inline(m, 60));
+        }
+        let effort = effort.map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty());
+        if let Some(e) = effort.as_deref().filter(|e| !crate::settings::valid_effort(e)) {
+            bail!("niveau de réflexion invalide : {}", crate::prompts::sanitize_inline(e, 60));
+        }
         let s = self.settings();
         let adapter = agents::adapter_for(provider, &s.agent.custom_command).context("agent inconnu")?;
         let run_dir = crate::paths::runs_dir().join("_test");
@@ -248,8 +257,8 @@ impl Core {
                 RunRequest {
                     run_dir,
                     prompt: crate::prompts::agent_test(),
-                    model: model.filter(|m| !m.trim().is_empty()),
-                    effort: effort.map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()),
+                    model,
+                    effort,
                     session: SessionMode::None,
                     repos: vec![],
                     exclude_globs: vec![],

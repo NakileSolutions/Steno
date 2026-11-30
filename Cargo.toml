@@ -38,6 +38,11 @@ unreachable_pub = "warn"
 unused_qualifications = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 
+[workspace.lints.rustdoc]
+bare_urls = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
@@ -52,5 +57,6 @@ multiple_unsafe_ops_per_block = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
+# Symbol names stay in the binary, so a panic logged by the app names its frames.
+strip = "debuginfo"
 opt-level = "s"

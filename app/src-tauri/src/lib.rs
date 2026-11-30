@@ -50,6 +50,35 @@ fn init_logs() {
     }
 }
 
+/// Longest panic message written to the log, in bytes.
+const PANIC_MESSAGE_MAX: usize = 2000;
+
+/// Message of a panic as given to `panic!` or `expect`: on one line, of bounded length.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    let text = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+    let text = text.unwrap_or("(no message)");
+    text[..text.floor_char_boundary(PANIC_MESSAGE_MAX)].escape_debug().to_string()
+}
+
+/// Logs every panic (thread, location, message, call stack) before the previous hook runs. An
+/// app started from Finder or a desktop entry has no terminal: `steno.log` is the only trace
+/// left. Nothing else of the program's state is written.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info.location().map_or_else(|| "unknown location".to_string(), ToString::to_string);
+        let thread = std::thread::current();
+        tracing::error!(
+            thread = thread.name().unwrap_or("unnamed"),
+            %location,
+            "panic: {}\n{}",
+            panic_message(info.payload()),
+            std::backtrace::Backtrace::force_capture()
+        );
+        previous(info);
+    }));
+}
+
 /// Feedback sound played by the app when the sidecar did not play it. Nothing when set to "none".
 fn play_feedback(core: &Core) {
     if !feedback_enabled(&core.settings().voice.feedback) {
@@ -180,6 +209,7 @@ const AUTOSTART_ARG: &str = "--autostart";
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_logs();
+    install_panic_hook();
     let built = tauri::Builder::default()
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
@@ -432,6 +462,20 @@ pub fn apply_theme(app: &tauri::AppHandle, theme: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panic_message_is_one_bounded_line() {
+        let message = |payload: Box<dyn std::any::Any + Send>| super::panic_message(payload.as_ref());
+        assert_eq!(message(Box::new("index out of bounds")), "index out of bounds");
+        assert_eq!(
+            message(Box::new(String::from("boom\n2026-11-30 INFO forged line\x1b[2J"))),
+            "boom\\n2026-11-30 INFO forged line\\u{1b}[2J"
+        );
+        assert_eq!(message(Box::new(42_u8)), "(no message)");
+        // Cut at a character boundary: a byte-index cut inside `é` would panic in the hook.
+        let long = format!("x{}", "é".repeat(super::PANIC_MESSAGE_MAX));
+        assert_eq!(message(Box::new(long)).chars().count(), 1 + (super::PANIC_MESSAGE_MAX - 1) / 2);
+    }
+
     /// L'app expose exactement les commandes du contrat (même liste que `steno serve`).
     #[test]
     fn commandes_tauri_conformes_au_contrat() {

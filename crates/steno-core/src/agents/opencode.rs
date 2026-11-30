@@ -84,9 +84,9 @@ pub(crate) fn config(policy: &ReadOnlyPolicy) -> Value {
 pub(crate) fn build_args(req: &RunRequest) -> Vec<String> {
     let agent = if req.tools == ToolAccess::None { AGENT_NO_TOOLS } else { AGENT_READ };
     let mut a: Vec<String> = vec!["run".into(), "--format".into(), "json".into(), "--agent".into(), agent.into()];
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("-m".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
     if let SessionMode::Resume(id) = &req.session {
         a.push("--session".into());
@@ -189,7 +189,7 @@ impl AgentAdapter for OpenCode {
             return Err(out.failure("OpenCode").into());
         }
         let (answer, session, tools) = parse_output(out.complete_stdout("OpenCode")?);
-        Ok(RunResult { answer, session_id: session, tools_used: tools, model: req.model.clone() })
+        Ok(RunResult { answer, session_id: session, tools_used: tools, model: req.model_arg().map(String::from) })
     }
 }
 

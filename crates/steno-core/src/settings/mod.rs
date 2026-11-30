@@ -8,10 +8,10 @@ mod team;
 mod tests;
 mod voice;
 
-pub(crate) use agent::valid_effort;
 pub use agent::{AgentSettings, TierChoice, TierChoices, TierModels, TierTimeouts};
+pub(crate) use agent::{valid_effort, valid_model_id};
 pub use audio::{AudioSettings, CallApp};
-pub(crate) use audio::{FINAL_LANGUAGES, complete_linux_bundles, short_app_name};
+pub(crate) use audio::{FINAL_LANGUAGES, complete_linux_bundles, is_browser_bundle, short_app_name, too_broad_bundle};
 pub(crate) use locale::system_lang;
 pub use voice::{Shortcuts, VoiceSettings};
 
@@ -166,6 +166,14 @@ impl Default for ProfileSettings {
     }
 }
 
+/// Identifier of a call app as saved: lowercase, without spaces.
+fn normalized_app_id(id: &str) -> String {
+    id.trim().to_lowercase().replace(' ', "-")
+}
+
+/// Longest Jira key pattern kept: it is pasted into the agent's instructions.
+pub(crate) const JIRA_KEY_PATTERN_MAX: usize = 200;
+
 const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy", "profile", "report", "updates"];
 
 impl Settings {
@@ -265,11 +273,28 @@ impl Settings {
         if !["off", "on_demand", "auto"].contains(&self.correlation.mode.as_str()) {
             anyhow::bail!("mode de corrélation inconnu : {}", self.correlation.mode);
         }
+        // The Jira key pattern is repeated in the agent's instructions too: a single line.
+        self.profile.jira_key_pattern = crate::prompts::sanitize_inline(&self.profile.jira_key_pattern, usize::MAX);
+        if self.profile.jira_key_pattern.chars().count() > JIRA_KEY_PATTERN_MAX {
+            anyhow::bail!("motif des clés Jira trop long ({JIRA_KEY_PATTERN_MAX} caractères au plus)");
+        }
         regex::Regex::new(&self.profile.jira_key_pattern).context("motif des clés Jira invalide")?;
         for c in [&mut self.agent.tiers.search, &mut self.agent.tiers.summary, &mut self.agent.tiers.quick] {
+            c.model = c.model.trim().to_string();
+            if !c.model.is_empty() && !valid_model_id(&c.model) {
+                anyhow::bail!("modèle invalide : {}", crate::prompts::sanitize_inline(&c.model, 60));
+            }
             c.effort = c.effort.trim().to_lowercase();
             if !c.effort.is_empty() && !valid_effort(&c.effort) {
                 anyhow::bail!("niveau de réflexion invalide : {}", c.effort);
+            }
+        }
+        // Old format, no longer shown in Settings: the user could not correct a refused value.
+        for m in [&mut self.agent.models.search, &mut self.agent.models.summary, &mut self.agent.models.quick] {
+            *m = m.trim().to_string();
+            if !m.is_empty() && !valid_model_id(m) {
+                tracing::warn!("old-format model dropped (not a valid identifier): {m:?}");
+                m.clear();
             }
         }
         self.agent.max_parallel = self.agent.max_parallel.clamp(1, 8);
@@ -280,7 +305,7 @@ impl Settings {
         // Apps de visio : identifiants en minuscules, uniques, avec au moins un bundle.
         let mut seen = std::collections::HashSet::new();
         for app in self.audio.call_apps.iter_mut() {
-            app.id = app.id.trim().to_lowercase().replace(' ', "-");
+            app.id = normalized_app_id(&app.id);
             app.name = app.name.trim().to_string();
             app.bundles = app.bundles.iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
         }

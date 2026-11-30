@@ -74,13 +74,13 @@ pub(crate) fn build_args(req: &RunRequest, settings_path: &Path, policy: &ReadOn
         "--settings".into(),
         settings_path.display().to_string(),
     ];
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("--model".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
-    if let Some(e) = &req.effort {
+    if let Some(e) = req.effort_arg() {
         a.push("--effort".into());
-        a.push(e.clone());
+        a.push(e.into());
     }
     match &req.session {
         SessionMode::None => a.push("--no-session-persistence".into()),

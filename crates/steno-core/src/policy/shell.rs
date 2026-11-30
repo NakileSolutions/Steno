@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Longest command checked: far above what a search needs.
+const MAX_COMMAND_BYTES: usize = 32 * 1024;
+
 /// Characters refused anywhere in a command, even inside quotes.
 const SHELL_META: &[&str] = &[";", "&", ">", "<", "`", "\n", "\r"];
 
@@ -84,21 +87,30 @@ fn file_option_value<'a>(t: &'a str, letters: &str) -> Option<&'a str> {
     t.get(i..).filter(|v| !v.is_empty())
 }
 
+/// One word of a command, as written once quotes and backslashes are removed.
+struct Word {
+    text: String,
+    /// The word holds `*`, `?` or `[` outside quotes: the shell replaces it by the names it
+    /// matches on disk before the program runs.
+    wildcard: bool,
+}
+
 /// Splits a command into pipeline steps (`|` outside quotes), then into words as the program
 /// will receive them (quotes and backslashes removed). Refuses what the shell would expand or
 /// run: `$` outside single quotes, `(` `)` outside quotes, `~user`, braces, patterns that can
-/// match `..` (`.*`).
-fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
+/// match `..` (`.*`). Other patterns are flagged, to be checked against the disk.
+fn shell_words(cmd: &str) -> Result<Vec<Vec<Word>>, String> {
     #[derive(PartialEq)]
     enum Q {
         No,
         Single,
         Double,
     }
-    let mut parts: Vec<Vec<String>> = vec![];
-    let mut step: Vec<String> = vec![];
+    let mut parts: Vec<Vec<Word>> = vec![];
+    let mut step: Vec<Word> = vec![];
     let mut w = String::new();
     let mut started = false;
+    let mut wildcard = false;
     let mut q = Q::No;
     let mut chars = cmd.chars().peekable();
     let dollar = || Err("variable ou expansion du shell interdite (« $ »)".to_string());
@@ -122,7 +134,7 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
             Q::No => match c {
                 ' ' | '\t' | '|' => {
                     if started {
-                        step.push(std::mem::take(&mut w));
+                        step.push(Word { text: std::mem::take(&mut w), wildcard: std::mem::take(&mut wildcard) });
                         started = false;
                     }
                     if c == '|' {
@@ -151,6 +163,11 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
                 '*' | '?' | '[' if w.rsplit('/').next().is_some_and(|comp| comp.starts_with('.')) => {
                     return Err(format!("motif pouvant désigner un dossier parent : {w}{c}…"));
                 }
+                '*' | '?' | '[' => {
+                    w.push(c);
+                    started = true;
+                    wildcard = true;
+                }
                 _ => {
                     w.push(c);
                     started = true;
@@ -162,7 +179,7 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<String>>, String> {
         return Err("guillemet non fermé".into());
     }
     if started {
-        step.push(w);
+        step.push(Word { text: w, wildcard });
     }
     parts.push(step);
     Ok(parts)
@@ -242,20 +259,29 @@ impl ReadOnlyPolicy {
         if cmd.is_empty() {
             return Err("commande vide".into());
         }
+        // Every word costs disk lookups, and the hook has to answer before the agent stops
+        // waiting for it.
+        if cmd.len() > MAX_COMMAND_BYTES {
+            return Err(format!("commande trop longue ({MAX_COMMAND_BYTES} octets au plus)"));
+        }
         for m in SHELL_META {
             if cmd.contains(m) {
                 return Err(format!("caractère interdit « {} » dans la commande", m.escape_debug()));
             }
         }
         self.check_path(".", cwd).map_err(|e| format!("dossier courant refusé ({e})"))?;
-        for (i, words) in shell_words(cmd)?.iter().enumerate() {
-            let toks: Vec<&str> = words.iter().map(String::as_str).collect();
-            self.check_step(i, &toks, cwd)?;
+        let steps = shell_words(cmd)?;
+        let mut wildcards = vec![];
+        for (i, words) in steps.iter().enumerate() {
+            self.check_step(i, words, cwd, &mut wildcards)?;
         }
-        Ok(())
+        // Last, once everything that is cheap to refuse has been: these words are looked up on disk.
+        self.check_wildcards(&wildcards, cwd)
     }
 
-    fn check_step(&self, i: usize, toks: &[&str], cwd: &Path) -> Result<(), String> {
+    /// Checks one step of a pipeline, and collects in `wildcards` the words the shell expands.
+    fn check_step<'a>(&self, i: usize, words: &'a [Word], cwd: &Path, wildcards: &mut Vec<&'a str>) -> Result<(), String> {
+        let toks: Vec<&'a str> = words.iter().map(|w| w.text.as_str()).collect();
         let Some(&name) = toks.first() else { return Err("tube vide".into()) };
         let prefix_len = |a: &str| {
             let a: Vec<&str> = a.split_whitespace().collect();
@@ -274,7 +300,7 @@ impl ReadOnlyPolicy {
         let args = &toks[skip..];
         let mut operands = 0;
         let mut only_operands = false;
-        for &t in args {
+        for (word, &t) in words[skip..].iter().zip(args) {
             if t == "--" && !only_operands {
                 only_operands = true;
                 continue;
@@ -284,6 +310,10 @@ impl ReadOnlyPolicy {
             // expression that follows still runs (`find -- . -delete`).
             if option && self.denied_option(t, letters, extra) {
                 return Err(format!("option interdite : {t}"));
+            }
+            // Option or operand, the shell expands the word: what the command receives is on disk.
+            if word.wildcard {
+                wildcards.push(t);
             }
             if option && !only_operands {
                 if let Some(v) = file_option_value(t, file_letters(name, sub)) {

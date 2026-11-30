@@ -81,10 +81,24 @@ pub struct TierChoices {
     pub quick: TierChoice,
 }
 
-/// Acceptable reasoning level: 1 to 20 characters among `a-z`, `0-9`, `_`, `-`. The value is
-/// passed to the agent CLIs, sometimes inside TOML (`codex -c`): nothing else goes through.
+/// Acceptable reasoning level: 1 to 20 characters among `a-z`, `0-9`, `_`, `-`, starting with
+/// a letter or a digit. The value is passed to the agent CLIs as an argument (a leading `-`
+/// would be read as an option), sometimes inside TOML (`codex -c`): nothing else goes through.
 pub(crate) fn valid_effort(e: &str) -> bool {
-    (1..=20).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    (1..=20).contains(&e.len())
+        && e.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Acceptable model identifier: 1 to 128 ASCII characters among letters, digits and
+/// `. _ : / @ [ ] + -`, starting with a letter or a digit. The value is passed to the agent
+/// CLIs as an argument: a leading `-` would be read as an option (`--include-directories=…`),
+/// and whitespace or control characters never belong to a model name. An empty value (the
+/// CLI's default model) is not an identifier: callers handle it before asking.
+pub(crate) fn valid_model_id(m: &str) -> bool {
+    (1..=128).contains(&m.len())
+        && m.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && m.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/@[]+-".contains(&b))
 }
 
 fn non_empty(s: &str) -> Option<String> {

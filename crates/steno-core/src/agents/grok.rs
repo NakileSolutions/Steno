@@ -57,13 +57,13 @@ pub(crate) fn build_args(req: &RunRequest, prompt: &str, rules: &str) -> Vec<Str
         a.push("--rules".into());
         a.push(rules.into());
     }
-    if let Some(m) = &req.model {
+    if let Some(m) = req.model_arg() {
         a.push("-m".into());
-        a.push(m.clone());
+        a.push(m.into());
     }
-    if let Some(e) = &req.effort {
+    if let Some(e) = req.effort_arg() {
         a.push("--effort".into());
-        a.push(e.clone());
+        a.push(e.into());
     }
     match &req.session {
         SessionMode::New(id) | SessionMode::Resume(id) if !id.is_empty() => {
@@ -166,7 +166,7 @@ impl AgentAdapter for Grok {
             SessionMode::New(id) | SessionMode::Resume(id) if !id.is_empty() => Some(id.clone()),
             _ => None,
         });
-        Ok(RunResult { answer, session_id, tools_used: vec![], model: req.model.clone() })
+        Ok(RunResult { answer, session_id, tools_used: vec![], model: req.model_arg().map(String::from) })
     }
 }
 

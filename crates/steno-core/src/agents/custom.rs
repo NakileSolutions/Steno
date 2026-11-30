@@ -89,7 +89,7 @@ impl AgentAdapter for Custom {
         let full = format!("{instructions}\n\n---\n\n{}", req.prompt);
         let pf = req.run_dir.join(".steno").join(format!("prompt-{}.md", req.run_id));
         crate::paths::write_private(&pf, full.as_bytes())?;
-        let line = render_full(&self.template, &pf, &req.run_dir, req.model.as_deref(), req.effort.as_deref());
+        let line = render_full(&self.template, &pf, &req.run_dir, req.model_arg(), req.effort_arg());
         let stdin = (!self.template.contains("{prompt_file}")).then(|| full.clone());
         let cmd = command(&line, &req);
         let out = run_streaming(cmd, stdin, req.timeout, cancel, |_| {}).await;
@@ -102,7 +102,7 @@ impl AgentAdapter for Custom {
             return Err(out.failure("La commande personnalisée").into());
         }
         let answer = out.complete_stdout("La commande personnalisée")?.trim().to_string();
-        Ok(RunResult { answer, model: req.model.clone(), ..Default::default() })
+        Ok(RunResult { answer, model: req.model_arg().map(String::from), ..Default::default() })
     }
 }
 

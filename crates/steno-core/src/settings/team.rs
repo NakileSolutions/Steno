@@ -24,18 +24,30 @@ impl Settings {
     /// excluded meetings (imported exclusions are added, none is removed), the transcription
     /// vocabulary (same rule, so a team can share its jargon), words that exclude a
     /// meeting from correlation (same rule), automatic correlation (never turned on by an
-    /// import), retention (only shorter) and browser capture (never turned on by an import).
+    /// import), retention (only shorter), the tool-call budgets (only smaller), the use of the
+    /// user's skills, and the call apps: an app the user already has keeps its bundles and can
+    /// only be disabled, a new one comes disabled, and browser capture is never turned on by an
+    /// import, whatever the file says of its apps (a browser is recognized from its bundles).
+    /// A model that is not a valid identifier is left out.
     pub(crate) fn merge_team_toml(&self, input: &str) -> Result<Settings> {
         let incoming: toml::Value = toml::from_str(input).context("TOML invalide")?;
         let mut cur = serde_json::to_value(self)?;
         let inc = serde_json::to_value(incoming)?;
         merge_json(&mut cur, &inc);
+        let imports_call_apps = inc.pointer("/audio/call_apps").is_some();
         let mut out: Settings = serde_json::from_value(cur).context("réglages importés invalides")?;
         out.profile.name = self.profile.name.clone();
         out.privacy.auto_export_dir = self.privacy.auto_export_dir.clone();
         out.agent.custom_command = self.agent.custom_command.clone();
         out.agent.allow_api_key = self.agent.allow_api_key;
+        out.agent.use_skills = self.agent.use_skills;
         out.updates.auto_install = self.updates.auto_install;
+        if tool_call_limit(out.agent.live_tool_budget) > tool_call_limit(self.agent.live_tool_budget) {
+            out.agent.live_tool_budget = self.agent.live_tool_budget;
+        }
+        if tool_call_limit(out.correlation.budget) > tool_call_limit(self.correlation.budget) {
+            out.correlation.budget = self.correlation.budget;
+        }
         // Model and reasoning level of another agent mean nothing for the user's agent
         // (« opus » passed to Codex): keep the user's own for this usage.
         for tier in [Tier::Quick, Tier::Search, Tier::Summary] {
@@ -55,6 +67,15 @@ impl Settings {
                 *dst_legacy = mine_legacy.clone();
             }
             dst.agent = mine.agent.clone();
+            // A model goes to the agent's command line: an imported one that is not a valid
+            // identifier is left out, and the user's own stays.
+            for (model, own) in [(&mut dst.model, &mine.model), (dst_legacy, mine_legacy)] {
+                let imported = model.trim();
+                if !imported.is_empty() && !valid_model_id(imported) {
+                    tracing::warn!("imported model left out (not a valid identifier): {imported:?}");
+                    *model = if valid_model_id(own.trim()) { own.clone() } else { String::new() };
+                }
+            }
         }
         out.agent.provider = self.agent.provider.clone();
         out.privacy.consent_reminder = self.privacy.consent_reminder;
@@ -64,8 +85,21 @@ impl Settings {
         if limit(out.privacy.transcript_retention_days) > limit(self.privacy.transcript_retention_days) {
             out.privacy.transcript_retention_days = self.privacy.transcript_retention_days;
         }
-        for app in out.audio.call_apps.iter_mut().filter(|a| a.browser) {
-            app.enabled &= self.audio.call_apps.iter().any(|a| a.id == app.id && a.browser && a.enabled);
+        if imports_call_apps {
+            for app in out.audio.call_apps.iter_mut() {
+                let id = normalized_app_id(&app.id);
+                match self.audio.call_apps.iter().find(|a| a.id == id) {
+                    // An app the user already has stays as it is (an import that kept its name
+                    // but changed its bundles would capture other apps): it can only be disabled.
+                    Some(mine) => *app = CallApp { enabled: mine.enabled && app.enabled, ..mine.clone() },
+                    None => {
+                        app.bundles.retain(|b| !too_broad_bundle(b));
+                        // The file's word is not enough: a bundle that captures a browser makes a browser app.
+                        app.browser |= app.bundles.iter().any(|b| is_browser_bundle(b));
+                        app.enabled = false;
+                    }
+                }
+            }
         }
         let mut excluded = self.privacy.excluded_titles.clone();
         for t in &out.privacy.excluded_titles {
@@ -96,6 +130,11 @@ impl Settings {
         out.audio.vocabulary = vocabulary;
         out.validated()
     }
+}
+
+/// Number of tool calls a budget allows: `0` stands for no limit (see `policy/hook.rs`).
+fn tool_call_limit(budget: u32) -> u32 {
+    if budget == 0 { u32::MAX } else { budget }
 }
 
 fn merge_json(dst: &mut serde_json::Value, src: &serde_json::Value) {
