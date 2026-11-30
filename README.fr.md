@@ -63,6 +63,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   L'agent peut vérifier les actions en attente d'un projet, en lecture seule, dans ses dépôts
   et connecteurs : pour chacune, il propose un état avec sa preuve (changement fusionné, ticket
   fermé…), que vous confirmez ou écartez. Sténo ne ferme jamais une action tout seul.
+  À la demande, l'agent rédige aussi un état du projet (où il en est, points d'attention,
+  prochaines étapes), tenu à jour après chaque nouveau compte rendu, et peut proposer une mise
+  à jour du contexte de base, appliquée seulement si vous l'acceptez.
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi

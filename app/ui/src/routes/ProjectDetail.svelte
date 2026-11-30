@@ -24,6 +24,7 @@
   const KIND_LABEL: Record<string, string> = { pdf: 'PDF', tableur: tk('Tableur'), csv: 'CSV', document: tk('Document'), texte: tk('Texte') };
   const TABS = [
     { id: 'meetings', label: tk('Réunions') },
+    { id: 'status', label: tk('État') },
     { id: 'reports', label: tk('Comptes rendus') },
     { id: 'actions', label: tk('Actions') },
     { id: 'decisions', label: tk('Décisions') },
@@ -320,6 +321,42 @@
     }
   }
 
+  // Project status written by the agent, rewritten after each new summary once asked for.
+  let refreshingSince = $state<number | null>(null);
+  const refreshing = $derived(
+    refreshingSince !== null && !(project?.status && Date.parse(project.status.updated_at) >= refreshingSince - 2000),
+  );
+  async function refreshStatus() {
+    try {
+      await api.refreshProjectStatus(id);
+      const since = Date.now();
+      refreshingSince = since;
+      // The job may fail (a notification says why): the button comes back after a while.
+      setTimeout(() => {
+        if (refreshingSince === since) refreshingSince = null;
+      }, 180_000);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function applyProposal() {
+    try {
+      project = await api.applyContextProposal(id);
+      contextText = project.context;
+      toast(t('Contexte de base mis à jour.'));
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  async function dismissProposal() {
+    try {
+      await api.dismissContextProposal(id);
+      if (project?.status) project.status.context_proposal = null;
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   // Check of the open actions by the agent (read-only): a suggestion per action, which the
   // user confirms (« Marquer faite ») or dismisses. Sténo never closes an action by itself.
   const CHECK_LABEL: Record<ActionCheck['status'], string> = {
@@ -483,6 +520,33 @@
           <div class="empty"><Icon name="meetings" size={24} stroke={1.5} /><p>{t('Aucune réunion dans ce projet.')}</p>
             <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
         {/if}
+      {:else if tab === 'status'}
+        {#if project.status}
+          <div class="row filters">
+            <span class="small faint grow">{t('Mis à jour {when}', { when: relDay(project.status.updated_at).toLowerCase() })}{#if project.status.stale} · <span class="pill-stale">{t('Nouveau compte rendu depuis')}</span>{/if}</span>
+            {#if !project.confidential}
+              <button class="btn sm" onclick={refreshStatus} disabled={refreshing}><Icon name="refresh" size={13} />{refreshing ? t('Mise à jour…') : t('Mettre à jour')}</button>
+            {/if}
+          </div>
+          {@render proposal()}
+          <article class="rcard" aria-label={t('État du projet')}>
+            <Markdown source={project.status.markdown} compact />
+          </article>
+          <p class="small faint">{t('Rédigé par l’agent à partir des comptes rendus, actions et décisions du projet ; mis à jour après chaque nouveau compte rendu.')}</p>
+        {:else}
+          <div class="empty">
+            <Icon name="note" size={24} stroke={1.5} />
+            <p>{t('Pas encore d’état du projet.')}</p>
+            <p class="small faint">{t('L’agent résume où en est le projet à partir de ses comptes rendus, actions et décisions, puis le tient à jour après chaque nouveau compte rendu. Il peut aussi proposer de compléter le contexte de base.')}</p>
+            {#if project.confidential}
+              <p class="small faint">{t('Projet confidentiel : aucun appel à l’IA.')}</p>
+            {:else if reports.length}
+              <button class="btn sm primary" onclick={refreshStatus} disabled={refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
+            {:else}
+              <p class="small faint">{t('Il faut au moins un compte rendu dans le projet.')}</p>
+            {/if}
+          </div>
+        {/if}
       {:else if tab === 'reports'}
         {#each reports as r (r.meeting_id)}
           <article class="rcard">
@@ -621,6 +685,7 @@
           <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.') : t('Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
+        {@render proposal()}
         <div class="ctx">
           <label class="lbl" for="pctx-{id}">{t('Contexte de base')}</label>
           <p class="faint small">{t('Repris pour chaque réunion du projet. Le contexte d’une réunion l’emporte en cas de contradiction.')}</p>
@@ -686,6 +751,19 @@
     </div>{/key}
   </div>
 {/if}
+
+{#snippet proposal()}
+  {#if project?.status?.context_proposal}
+    <section class="proposal" aria-label={t('Mise à jour du contexte de base proposée')}>
+      <p class="ptitle"><Icon name="agent" size={13} />{t('L’agent propose de mettre à jour le contexte de base')}</p>
+      <p class="ptext">{project.status.context_proposal}</p>
+      <div class="row pacts">
+        <button class="btn sm primary" onclick={applyProposal}>{t('Remplacer le contexte')}</button>
+        <button class="btn sm ghost" onclick={dismissProposal}>{t('Écarter')}</button>
+      </div>
+    </section>
+  {/if}
+{/snippet}
 
 <style>
   .detail { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -754,4 +832,9 @@
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }
+  .proposal { margin-bottom: 14px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
+  .ptitle { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--accent-text); font-size: 13px; }
+  .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }
+  .pacts { gap: 6px; }
+  .pill-stale { color: var(--accent-text); font-weight: 600; }
 </style>

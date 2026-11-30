@@ -490,6 +490,16 @@ export type ProjectDetail = Project & {
   doc_chars: number;
   /** Caractères de documents envoyés avec chaque compte rendu ; au-delà, les derniers sont laissés de côté. */
   doc_limit: number;
+  /** État du projet rédigé par l'agent ; absent tant qu'on ne l'a pas demandé. */
+  status?: ProjectStatus | null;
+};
+export type ProjectStatus = {
+  markdown: string;
+  updated_at: string;
+  /** Nouveau contexte de base proposé par l'agent, appliqué seulement si on l'accepte. */
+  context_proposal: string | null;
+  /** Un compte rendu du projet a été rédigé depuis. */
+  stale: boolean;
 };
 /** Réunions sans projet au même titre (dates et numéros mis à part) : projet à créer ou à rejoindre. */
 export type ProjectSuggestion = {

@@ -106,6 +106,16 @@ test('réunion complète : écoute manuelle, demandes, compte rendu, corrélatio
   await looksDone.getByRole('button', { name: /Écarter la vérification/ }).click();
   await expect(checks).toHaveCount(1);
   await expect(checks).toContainText('Rien trouvé');
+  // État du projet : rédigé à la demande ; la proposition de contexte attend notre accord.
+  await pd.getByRole('tab', { name: 'État' }).click();
+  await pd.getByRole('button', { name: 'Rédiger l’état du projet' }).click();
+  await expect(pd.getByRole('article', { name: 'État du projet' })).toContainText('verrou de créneau', { timeout: 60_000 });
+  const proposal = pd.getByRole('region', { name: 'Mise à jour du contexte de base proposée' });
+  await expect(proposal).toContainText('Mise en production prévue mardi.');
+  expect((await invoke('get_project', { id: project.id })).context).toBe('');
+  await proposal.getByRole('button', { name: 'Remplacer le contexte' }).click();
+  await expect(proposal).toHaveCount(0);
+  expect((await invoke('get_project', { id: project.id })).context).toContain('Mise en production prévue mardi.');
   await invoke('delete_project', { id: project.id });
   await invoke('remove_repo', { id: repo.id });
   await openMeeting(page, /Daily ORION/);

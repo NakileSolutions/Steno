@@ -538,6 +538,24 @@ pub(crate) fn check_project_actions(window: tauri::WebviewWindow, st: State<'_, 
 }
 
 #[tauri::command]
+pub(crate) fn refresh_project_status(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.refresh_project_status(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn apply_context_proposal(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<ProjectDetail> {
+    main_window_only(&window)?;
+    st.core.apply_context_proposal(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn dismiss_context_proposal(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.dismiss_context_proposal(id).map_err(er)
+}
+
+#[tauri::command]
 pub(crate) fn dismiss_action_check(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.dismiss_action_check(id).map_err(er)

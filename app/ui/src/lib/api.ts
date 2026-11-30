@@ -294,6 +294,11 @@ export const api = {
   checkProjectActions: (id: number) => call<null>('check_project_actions', { id }),
   /** Écarte la vérification proposée pour une action (l'action ne change pas). */
   dismissActionCheck: (id: number) => call<null>('dismiss_action_check', { id }),
+  /** Fait réécrire l'état du projet par l'agent (en tâche de fond). */
+  refreshProjectStatus: (id: number) => call<null>('refresh_project_status', { id }),
+  /** Remplace le contexte de base par la proposition de l'agent. */
+  applyContextProposal: (id: number) => call<ProjectDetail>('apply_context_proposal', { id }),
+  dismissContextProposal: (id: number) => call<null>('dismiss_context_proposal', { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

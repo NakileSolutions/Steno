@@ -117,7 +117,7 @@ export function createMockBackend(): Backend {
     const ms = meetings.filter((m) => m.meeting.project_id === p.id);
     const past = ms.filter((m) => m.meeting.status !== 'planned').map((m) => m.meeting.started_at).sort();
     const next = ms.filter((m) => m.meeting.status === 'planned').map((m) => m.meeting.started_at).sort();
-    const { files: _f, doc_chars: _c, doc_limit: _l, ...base } = p;
+    const { files: _f, doc_chars: _c, doc_limit: _l, status: _s, ...base } = p;
     return {
       ...clone(base), meeting_count: past.length, open_actions: ms.flatMap((m) => m.actions).filter((a) => a.status === 'open').length,
       last_meeting_at: past.at(-1) ?? null, next_meeting_at: next[0] ?? null,
@@ -931,6 +931,36 @@ export function createMockBackend(): Backend {
         });
         emit('steno://meetings', null);
       }, 600);
+      return null;
+    },
+    refresh_project_status: (a) => {
+      const p = findProject(a.id);
+      if (p.confidential) throw 'État du projet impossible : projet confidentiel, aucun appel IA.';
+      const ms = meetings.filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential && m.reports.length);
+      if (!ms.length) throw 'Aucun compte rendu dans ce projet.';
+      setTimeout(() => {
+        p.status = {
+          markdown: `## Où en est le projet\n- ${ms.length} réunion(s) suivie(s) ; dernière : ${ms[0].meeting.title ?? 'sans titre'}.\n\n## Points d’attention\n- Rien à signaler.\n\n## Prochaines étapes\n- Mise en production prévue mardi.\n`,
+          updated_at: new Date().toISOString(),
+          context_proposal: p.context.includes('mardi') ? null : `${p.context.trim()} Mise en production prévue mardi.`.trim(),
+          stale: false,
+        };
+        emit('steno://meetings', null);
+      }, 600);
+      return null;
+    },
+    apply_context_proposal: (a) => {
+      const p = findProject(a.id);
+      if (!p.status?.context_proposal) throw 'Aucune proposition de contexte.';
+      p.context = p.status.context_proposal;
+      p.status.context_proposal = null;
+      emit('steno://meetings', null);
+      return clone(p);
+    },
+    dismiss_context_proposal: (a) => {
+      const p = findProject(a.id);
+      if (p.status) p.status.context_proposal = null;
+      emit('steno://meetings', null);
       return null;
     },
     dismiss_action_check: (a) => {

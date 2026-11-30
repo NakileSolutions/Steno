@@ -55,7 +55,8 @@ impl Core {
         let project = self.project(id)?;
         let files = self.inner.db.project_files(id)?;
         let doc_chars = files.iter().map(|f| f.chars).sum();
-        Ok(ProjectDetail { project, files, doc_chars, doc_limit: crate::context::MAX_PROJECT_CHARS as i64 })
+        let status = self.inner.db.project_status(id)?;
+        Ok(ProjectDetail { project, files, doc_chars, doc_limit: crate::context::MAX_PROJECT_CHARS as i64, status })
     }
 
     pub fn create_project(&self, name: &str) -> Result<ProjectDetail> {
@@ -251,6 +252,40 @@ impl Core {
         }
         self.inner.db.enqueue_job(crate::action_check::KIND, None, &serde_json::json!({ "project_id": id }))?;
         self.inner.jobs_notify.notify_one();
+        Ok(())
+    }
+
+    /// Queues a rewrite of the project status by the agent (summary use, no tool). Once a project
+    /// has a status, it is also rewritten after each new summary of its meetings.
+    pub fn refresh_project_status(&self, id: i64) -> Result<()> {
+        let p = self.inner.db.get_project(id)?.context("projet introuvable")?;
+        if let Some(r) = crate::project_status::blocked_reason(&p) {
+            bail!("État du projet impossible : {r}");
+        }
+        if self.inner.db.project_reports(id)?.is_empty() {
+            bail!("aucun compte rendu dans ce projet");
+        }
+        if !crate::project_status::enqueue(&self.inner, id)? {
+            bail!("l'état du projet est déjà en cours de mise à jour");
+        }
+        Ok(())
+    }
+
+    /// Replaces the base context with the agent's proposal (the user accepted it).
+    pub fn apply_context_proposal(&self, id: i64) -> Result<ProjectDetail> {
+        let p = self.project(id)?;
+        let proposal = self.inner.db.project_status(id)?.and_then(|s| s.context_proposal).context("aucune proposition de contexte")?;
+        self.update_project(id, &p.name, &proposal, p.template.as_deref(), p.language.as_deref())?;
+        self.inner.db.clear_context_proposal(id)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        self.project_detail(id)
+    }
+
+    /// Dismisses the agent's base context proposal (the base context is unchanged).
+    pub fn dismiss_context_proposal(&self, id: i64) -> Result<()> {
+        self.project(id)?;
+        self.inner.db.clear_context_proposal(id)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
     }
 
@@ -1028,5 +1063,77 @@ mod tests {
         assert!(db.actions("m1").unwrap()[0].check.is_none());
         assert_eq!(err(core.dismiss_action_check(9999)), "action introuvable");
         let _ = a2;
+    }
+
+    #[test]
+    fn project_status_rules() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Nova").unwrap().project.id;
+        meeting(&core, "m1", "Point Nova", "done");
+        meeting(&core, "m2", "Point Nova RH", "done");
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        core.set_meeting_project("m2", Some(p)).unwrap();
+        let err = |r: Result<()>| r.unwrap_err().to_string();
+        let jobs = || db.pending_jobs().unwrap().into_iter().filter(|j| j.kind == crate::project_status::KIND).count();
+        assert_eq!(err(core.refresh_project_status(p)), "aucun compte rendu dans ce projet");
+
+        db.save_report("m1", "# Point Nova\n\n## En bref\nExport CSV livré en recette.\n", Some("claude-code"), None, false).unwrap();
+        db.replace_decisions_actions("m1", &["Livrer l'export le 12 mars".into()], &[(Some("Léa".into()), "Publier la note".into(), None)])
+            .unwrap();
+        db.save_report("m2", "# Point Nova RH\n\nSalaires revus.\n", Some("claude-code"), None, false).unwrap();
+        db.replace_decisions_actions("m2", &["Geler les salaires".into()], &[(None, "Revoir les salaires".into(), None)]).unwrap();
+        db.set_confidential("m2", true).unwrap();
+
+        // No status yet: a new summary does not write one; asking does, once.
+        crate::project_status::after_report(&core.inner, p).unwrap();
+        assert_eq!(jobs(), 0);
+        core.refresh_project_status(p).unwrap();
+        assert_eq!(err(core.refresh_project_status(p)), "l'état du projet est déjà en cours de mise à jour");
+        assert_eq!(jobs(), 1);
+
+        // Prompt: the confidential meeting's summary, decisions and actions are never sent.
+        let reports: Vec<_> = db.project_reports(p).unwrap().into_iter().map(|r| (r.title, r.started_at, r.markdown)).collect();
+        let actions = crate::action_check::open_actions(&core.inner, p).unwrap();
+        let decisions = vec![("Livrer l'export le 12 mars".to_string(), "2026-11-24T10:00:00+01:00".to_string())];
+        let prompt = crate::prompts::project_status(&crate::prompts::StatusMaterial {
+            project: "Nova",
+            context: "Refonte de l'export.",
+            previous: None,
+            reports: &reports,
+            actions: &actions,
+            decisions: &decisions,
+        });
+        assert!(prompt.contains("Export CSV livré en recette") && prompt.contains("Publier la note"), "{prompt}");
+        assert!(!prompt.contains("Salaires") && !prompt.contains("salaires"));
+        assert!(prompt.contains(&crate::instructions::marker("etat-projet")));
+
+        // A saved status is rewritten after each new summary, and shows when it is out of date.
+        db.save_project_status(p, "## Où en est le projet\n- Export en recette", Some("Refonte de l'export, livraison le 12 mars."))
+            .unwrap();
+        let st = core.project_detail(p).unwrap().status.unwrap();
+        assert!(!st.stale);
+        assert_eq!(st.context_proposal.as_deref(), Some("Refonte de l'export, livraison le 12 mars."));
+        db.with(|c| c.execute("UPDATE project_status SET updated_at='2026-01-01T00:00:00+01:00'", [])).unwrap();
+        assert!(core.project_detail(p).unwrap().status.unwrap().stale);
+        db.with(|c| c.execute("DELETE FROM jobs", [])).unwrap();
+        crate::project_status::after_report(&core.inner, p).unwrap();
+        assert_eq!(jobs(), 1);
+
+        // Proposal: applied only on request, then gone; dismissing leaves the context.
+        let d = core.apply_context_proposal(p).unwrap();
+        assert_eq!(d.project.context, "Refonte de l'export, livraison le 12 mars.");
+        assert_eq!(d.status.unwrap().context_proposal, None);
+        assert_eq!(core.apply_context_proposal(p).unwrap_err().to_string(), "aucune proposition de contexte");
+        db.save_project_status(p, "x", Some("Autre contexte")).unwrap();
+        core.dismiss_context_proposal(p).unwrap();
+        assert_eq!(core.project_detail(p).unwrap().project.context, "Refonte de l'export, livraison le 12 mars.");
+
+        // Confidential project: never.
+        core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert_eq!(err(core.refresh_project_status(p)), "État du projet impossible : projet confidentiel : aucun appel IA");
+        db.with(|c| c.execute("DELETE FROM jobs", [])).unwrap();
+        crate::project_status::after_report(&core.inner, p).unwrap();
+        assert_eq!(jobs(), 0);
     }
 }

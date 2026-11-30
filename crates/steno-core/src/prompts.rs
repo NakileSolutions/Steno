@@ -480,6 +480,58 @@ pub(crate) fn check_actions(project: &str, actions: &[crate::model::Action], sou
     )
 }
 
+/// What the project status is written from: everything comes from summaries of transcripts
+/// or from the user, and is sent as data.
+pub(crate) struct StatusMaterial<'a> {
+    pub project: &'a str,
+    pub context: &'a str,
+    pub previous: Option<&'a str>,
+    /// (title, start, summary markdown), most recent first.
+    pub reports: &'a [(Option<String>, String, String)],
+    pub actions: &'a [crate::model::Action],
+    /// (decision, date).
+    pub decisions: &'a [(String, String)],
+}
+
+/// Status of a project, rewritten from its recent summaries, open actions and decisions.
+pub(crate) fn project_status(m: &StatusMaterial<'_>) -> String {
+    let day = |s: &str| s.get(..10).unwrap_or(s).to_string();
+    let mut reports = String::new();
+    for (title, at, md) in m.reports {
+        reports.push_str(&format!(
+            "### {} — {}\n{}\n\n",
+            sanitize_inline(title.as_deref().unwrap_or("Réunion sans titre"), 200),
+            day(at),
+            fenced(&crate::text::truncate(md, 4000))
+        ));
+    }
+    let mut actions = String::new();
+    for a in m.actions {
+        actions.push_str(&format!(
+            "- {} — {}{} [{}]\n",
+            a.owner.as_deref().unwrap_or("?"),
+            a.text,
+            a.due.as_deref().map(|d| format!(" — échéance {d}")).unwrap_or_default(),
+            a.meeting_started_at.as_deref().map(day).unwrap_or_default()
+        ));
+    }
+    let decisions: String = m.decisions.iter().map(|(d, at)| format!("- {d} [{}]\n", day(at))).collect();
+    let block = |s: &str| if s.trim().is_empty() { "(aucun)\n".to_string() } else { format!("{}\n", fenced(s.trim_end())) };
+    format!(
+        "# État du projet à rédiger\n\nProjet : {}.\n\n\
+         Applique la procédure « état du projet ». Termine par le bloc ```json```.\n\n\
+         ## Procédure\n{}\n\n## Contexte de base actuel\n{}\n## État précédent\n{}\n\
+         ## Comptes rendus récents (du plus récent au plus ancien)\n{}\n## Actions en attente\n{}\n## Décisions récentes\n{}",
+        sanitize_inline(m.project, 200),
+        crate::instructions::marker("etat-projet"),
+        block(m.context),
+        block(m.previous.unwrap_or("")),
+        if reports.is_empty() { "(aucun)\n".into() } else { reports },
+        block(&actions),
+        block(&decisions),
+    )
+}
+
 /// Question sur l'historique : extraits trouvés par la recherche plein texte.
 pub(crate) fn history(question: &str, hits: &[SearchHit], reports: &[(String, String)]) -> String {
     let mut ex = String::new();
