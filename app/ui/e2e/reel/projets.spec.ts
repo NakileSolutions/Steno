@@ -48,6 +48,11 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     await go(page, `/projects/${projectId}`);
     await expect(main(page).getByRole('link', { name: /Comité Atlas/ })).toBeVisible();
 
+    // Suggestion au démarrage : même titre (dates mises à part) qu'une réunion du projet.
+    expect(await invoke('suggest_project', { title: 'Comité Atlas 05/04 | Microsoft Teams' })).toBe(projectId);
+    expect(await invoke('suggest_project', { title: 'Autre sujet' })).toBeNull();
+    expect(await invoke('suggest_project', { meetingId: planned.id })).toBeNull();
+
     // Archivage : hors de la liste par défaut, et plus aucune nouvelle réunion.
     await invoke('set_project_archived', { id: projectId, on: true });
     expect((await invoke('list_projects')).some((x: { id: number }) => x.id === projectId)).toBe(false);

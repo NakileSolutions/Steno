@@ -14,6 +14,7 @@
   import { toastError } from '../ui.svelte';
   import { buildGroups, filterItems, flatten, mergeById, moveIndex, type PaletteItem } from '../palette';
   import type { MeetingSummary } from '../types';
+  import { pickable, projects } from '../projects.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
 
@@ -179,6 +180,38 @@
     return mergeById(byTitle, found.map(meetingItem)).slice(0, 8);
   });
 
+  // Projets : ouvrir, ou démarrer l'écoute dedans. Seulement en tapant, pour ne pas allonger la liste.
+  const projectItems = $derived.by((): Item[] => {
+    if (!query.trim()) return [];
+    return pickable(projects.list).flatMap((p): Item[] => [
+      {
+        id: `p:${p.id}`,
+        title: t('Ouvrir le projet « {name} »', { name: p.name }),
+        keywords: t('projet'),
+        icon: 'project',
+        run: () => go(`/projects/${p.id}`),
+      },
+      ...(listening
+        ? []
+        : [
+            {
+              id: `p-start:${p.id}`,
+              title: t('Démarrer l’écoute dans « {name} »', { name: p.name }),
+              keywords: t('projet écoute enregistrer réunion'),
+              icon: 'play',
+              run: async () => {
+                try {
+                  await api.startMeeting(undefined, false, p.id);
+                  go('/live');
+                } catch (e) {
+                  toastError(e);
+                }
+              },
+            },
+          ]),
+    ]);
+  });
+
   /** Replis proposés pour toute requête : la poser à Sténo, ou la chercher partout. */
   const fallback = $derived.by((): Item[] => {
     const q = query.trim();
@@ -201,7 +234,7 @@
     ];
   });
 
-  const groups = $derived(buildGroups({ query, recent: recentItems, meetings: meetingItems, actions, fallback }));
+  const groups = $derived(buildGroups({ query, recent: recentItems, meetings: meetingItems, actions: [...actions, ...projectItems], fallback }));
   const flat = $derived(flatten(groups));
   const activeItem = $derived(flat[Math.min(active, flat.length - 1)]);
   const optId = (it: Item) => `cmdk-${it.id.replace(/[^\w-]/g, '_')}`;

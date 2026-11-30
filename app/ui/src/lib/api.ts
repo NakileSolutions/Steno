@@ -296,6 +296,9 @@ export const api = {
   suggestProjects: () => call<ProjectSuggestion[]>('suggest_projects'),
   /** Rattache plusieurs réunions à un projet ; renvoie le nombre de réunions changées. */
   setMeetingsProject: (meetingIds: string[], projectId: number | null) => call<number>('set_meetings_project', { meetingIds, projectId }),
+  /** Projet probable d'une réunion qui va démarrer (`title`) ou qui vient de démarrer (`meetingId`). */
+  suggestProject: (title?: string | null, meetingId?: string | null) =>
+    call<number | null>('suggest_project', { ...(title ? { title } : {}), ...(meetingId ? { meetingId } : {}) }),
   dismissProjectSuggestion: (key: string) => call<null>('dismiss_project_suggestion', { key }),
 
   // Réglages

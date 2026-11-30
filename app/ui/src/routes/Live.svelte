@@ -19,7 +19,8 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
-  import { loadProjects, pickable, projects } from '../lib/projects.svelte';
+  import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
+  import { debounce } from '../lib/format';
 
   const s = $derived(live.s);
   const meeting = $derived(s.meeting);
@@ -55,6 +56,40 @@
   let newTitle = $state('');
   /** Projet choisi avant de démarrer (facultatif). */
   let newProject = $state('');
+  /** Le projet a été choisi à la main : la suggestion ne le remplace plus. */
+  let projectTouched = $state(false);
+  let projectSuggested = $state(false);
+  // Avant de démarrer : projet présélectionné d'après le titre saisi ou celui de l'appel.
+  const suggestSoon = debounce(async (title: string) => {
+    if (projectTouched) return;
+    const id = await suggestedProject(title);
+    if (projectTouched) return;
+    newProject = id ? String(id) : '';
+    projectSuggested = !!id;
+  }, 250);
+  const startTitle = $derived(meeting ? null : newTitle.trim() || (s.call.active ? (s.call.title ?? '') : ''));
+  $effect(() => {
+    if (startTitle !== null) suggestSoon(startTitle);
+  });
+
+  // Pendant l'écoute, sans projet : projet probable proposé (titre, ou habitude jour / heure / app).
+  let meetingSuggestion = $state<{ meetingId: string; projectId: number } | null>(null);
+  let suggestionDismissed = $state<string | null>(null);
+  // Only the meeting and its project matter: the live state changes several times a second.
+  const suggestKey = $derived(meeting && !meeting.project_id && s.state !== 'processing' ? meeting.id : null);
+  $effect(() => {
+    const id = suggestKey;
+    if (!id) {
+      meetingSuggestion = null;
+      return;
+    }
+    api.suggestProject(undefined, id).then((p) => (meetingSuggestion = p ? { meetingId: id, projectId: p } : null)).catch(() => {});
+  });
+  const offeredProject = $derived(
+    meetingSuggestion && meeting && meetingSuggestion.meetingId === meeting.id && !meeting.project_id && suggestionDismissed !== meeting.id
+      ? projectName(projects.list, meetingSuggestion.projectId)
+      : null,
+  );
   let busy = $state(false);
 
   /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
@@ -176,6 +211,8 @@
       await api.startMeeting(newTitle.trim() || undefined, inPerson, newProject ? Number(newProject) : null);
       newTitle = '';
       newProject = '';
+      projectTouched = false;
+      projectSuggested = false;
     } catch (e) {
       toastError(e);
     } finally {
@@ -308,6 +345,14 @@
           <button class="btn danger stopbtn" onclick={askStop} disabled={busy}><span class="sq" aria-hidden="true"></span>{t('Arrêter l’écoute')}</button>
         {/if}
       </div>
+      {#if offeredProject && meetingSuggestion}
+        <div class="consent projoffer" role="status">
+          <Icon name="project" size={15} />
+          <p class="grow">{t('Cette réunion fait-elle partie du projet « {name} » ?', { name: offeredProject })}</p>
+          <button class="btn sm primary" onclick={() => meetingSuggestion && changeProject(String(meetingSuggestion.projectId))}>{t('Ajouter au projet')}</button>
+          <button class="btn sm ghost icon" onclick={() => (suggestionDismissed = meeting?.id ?? null)} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
+        </div>
+      {/if}
       {#if showConsent}
         <div class="consent" role="status">
           <Icon name="info" size={15} />
@@ -458,10 +503,11 @@
       {#if s.state !== 'processing' && pickable(projects.list).length}
         <label class="projpick small">
           <Icon name="project" size={13} />
-          <select class="input" bind:value={newProject} aria-label={t('Projet de la réunion')}>
+          <select class="input" bind:value={newProject} onchange={() => { projectTouched = true; projectSuggested = false; }} aria-label={t('Projet de la réunion')}>
             <option value="">{t('Sans projet (facultatif)')}</option>
             {#each pickable(projects.list) as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
           </select>
+          {#if projectSuggested && newProject}<span class="faint tiny">{t('suggéré')}</span>{/if}
         </label>
       {/if}
       {#if s.state !== 'processing'}

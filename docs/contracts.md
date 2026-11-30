@@ -443,7 +443,8 @@ install an update, write a file or request a permission only answer the main win
 (`main_window_only` in `app/src-tauri/src/commands.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
-meeting only), `cancel_request`, `recent_requests` and `open_main`.
+meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
+`projectId` (picked in the panel, preselected with `suggest_project`).
 
 ### Types (TypeScript)
 
@@ -619,6 +620,7 @@ type Settings = /* section 4 */;
 | `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree |
 | `suggest_projects` | — | `ProjectSuggestion[]` `{key, name, project_id, meetings: [{id, title, started_at}]}`: finished meetings without a project whose titles were given (user, calendar, call window; not inferred) and match once dates and numbers are left out (normalized title `key`), 2 meetings at least, largest series first (20 at most). `name`: the most frequent spelling of the title without dates nor call app suffix; `project_id`: a non-archived project with the same name, which the meetings would join. Nothing is attached: the user reviews the meetings first. Dismissed series are left out |
 | `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
+| `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |
 

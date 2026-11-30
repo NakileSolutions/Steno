@@ -509,6 +509,12 @@ pub(crate) fn set_meetings_project(
     st.core.set_meetings_project(&meeting_ids, project_id).map_err(er)
 }
 
+/// Read-only: also called by the menu bar panel before it starts listening.
+#[tauri::command]
+pub(crate) fn suggest_project(st: State<'_, AppState>, title: Option<String>, meeting_id: Option<String>) -> R<Option<i64>> {
+    st.core.suggest_project(title.as_deref(), meeting_id.as_deref()).map_err(er)
+}
+
 #[tauri::command]
 pub(crate) fn dismiss_project_suggestion(window: tauri::WebviewWindow, st: State<'_, AppState>, key: String) -> R<()> {
     main_window_only(&window)?;

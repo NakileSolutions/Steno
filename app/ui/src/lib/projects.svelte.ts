@@ -28,6 +28,16 @@ export function pickable(list: ProjectSummary[], current?: number | null): Proje
   return list.filter((p) => !p.archived || p.id === current).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Projet suggéré pour une réunion qui va démarrer (titre de l'appel ou saisi), ou `null`. */
+export async function suggestedProject(title?: string | null): Promise<number | null> {
+  if (!title?.trim()) return null;
+  try {
+    return await api.suggestProject(title.trim());
+  } catch {
+    return null;
+  }
+}
+
 export function projectName(list: ProjectSummary[], id?: number | null): string | null {
   return id ? (list.find((p) => p.id === id)?.name ?? null) : null;
 }

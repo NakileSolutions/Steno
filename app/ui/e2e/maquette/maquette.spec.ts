@@ -970,3 +970,44 @@ test.describe('projets suggérés', () => {
     await expect(sugg).toHaveCount(0);
   });
 });
+
+test.describe('projet au démarrage', () => {
+  test('présélectionné d’après le titre, puis proposé pendant l’écoute', async ({ page }) => {
+    await open(page, '/live');
+    const live = main(page);
+    const picker = live.getByLabel('Projet de la réunion', { exact: true });
+    await live.getByLabel('Titre de la réunion').fill('Daily ORION');
+    await expect(picker).toHaveValue('1');
+    await expect(live.getByText('suggéré', { exact: true })).toBeVisible();
+    // Choix à la main : sans projet ; la suggestion revient pendant l'écoute.
+    await picker.selectOption('');
+    await live.getByRole('button', { name: 'Démarrer l’écoute' }).first().click();
+    await expect(live.getByText('Cette réunion fait-elle partie du projet « ORION » ?')).toBeVisible();
+    await live.getByRole('button', { name: 'Ajouter au projet' }).click();
+    await expect(live.getByLabel('Projet de la réunion', { exact: true })).toHaveValue('1');
+    await expect(live.getByText('Cette réunion fait-elle partie du projet')).toHaveCount(0);
+  });
+
+  test('⌘K : démarrer l’écoute dans un projet', async ({ page }) => {
+    await open(page);
+    await page.locator('body').press('ControlOrMeta+k');
+    const dlg = page.getByRole('dialog', { name: 'Palette de commandes' });
+    await dlg.getByRole('combobox', { name: 'Rechercher une réunion ou une commande' }).fill('Brindille');
+    await dlg.getByRole('option', { name: 'Démarrer l’écoute dans « Brindille »' }).click();
+    await expect(page).toHaveURL(/#\/live/);
+    await expect(main(page).getByLabel('Projet de la réunion', { exact: true })).toHaveValue('2');
+  });
+});
+
+test.describe('panneau de barre de menu : projet', () => {
+  test.use({ viewport: { width: 360, height: 520 } });
+
+  test('démarrer dans un projet choisi', async ({ page }) => {
+    await page.goto('/#/tray');
+    await page.getByLabel('Projet de la réunion').selectOption({ label: 'Brindille' });
+    await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    await expect(page.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await page.evaluate(() => (location.hash = '#/live'));
+    await expect(main(page).getByLabel('Projet de la réunion', { exact: true })).toHaveValue('2');
+  });
+});
