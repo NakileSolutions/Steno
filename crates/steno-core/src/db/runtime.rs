@@ -45,6 +45,12 @@ impl Db {
         self.with(|c| c.query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional())
     }
 
+    /// Deletes a runtime key, only if it still holds `value`.
+    pub(crate) fn clear_runtime_if(&self, key: &str, value: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM runtime WHERE key=?1 AND value=?2", params![key, value]))?;
+        Ok(())
+    }
+
     /// Vrai si l'app a signalé sa présence il y a moins de 15 s.
     pub fn app_is_running(&self) -> Result<bool> {
         Ok(self.get_runtime(HEARTBEAT)?.is_some_and(|(_, at)| heartbeat_fresh(&at)))

@@ -51,6 +51,7 @@ impl Core {
             bail!("identifiant de réunion invalide");
         };
         let withdrawn = self.inner.db.delete_meeting(id)?;
+        crate::maintenance::backups_outdated(&self.inner.db);
         self.inner.settle(&withdrawn);
         let _ = std::fs::remove_dir_all(run);
         let _ = std::fs::remove_dir_all(cache);

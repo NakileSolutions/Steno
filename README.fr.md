@@ -301,8 +301,13 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
   temporaires sont supprimés après le compte rendu (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
-  macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600), sauvegardes quotidiennes locales. Pas de serveur Sténo, pas de télémétrie,
+  macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
   pas de compte.
+- **Sauvegardes** (copies complètes de la base, droits 600) dans le dossier `backups/` à côté
+  d'elle : une par jour d'utilisation, gardée 7 jours au plus (moins avec une rétention des
+  transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
+  Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
+  remplace dans la minute par une copie neuve qui ne les contient plus.
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
   Il est traité selon les conditions de l'éditeur de cet agent.

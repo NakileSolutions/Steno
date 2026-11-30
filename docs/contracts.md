@@ -146,6 +146,14 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `runtime` key `settings_rev`: new random value on every settings save. A running core
   checks it every 5 s and reloads the settings (`steno://settings`) when another process
   (`steno settings import`) saved them.
+- Backups, in `backups/` next to the database (mode `0600`): `steno-YYYY-MM-DD.db` taken by the
+  maintenance task, at most 7, none older than 7 days or than `transcript_retention_days` if
+  shorter; `avant-migration-v{N}-{YYYYmmdd-HHMMSS}.db`, the last 2 (none older than the
+  retention either). `runtime` key `backups_outdated` (new random value): set when meetings
+  are deleted (`delete_meeting`, `delete_project` with its meetings) or a retention purge
+  deletes transcripts. Within a minute (or at the next start), the maintenance task takes
+  today's backup again, deletes every other backup of both kinds, then clears the key if it
+  still holds the value it read.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):

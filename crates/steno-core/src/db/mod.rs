@@ -97,6 +97,11 @@ impl Db {
                 ));
                 let _ = crate::paths::create_private_dir(&crate::paths::backups_dir());
                 conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()]).context("sauvegarde avant migration")?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
             }
         }
         migs.to_latest(&mut conn).context("migration de la base")?;

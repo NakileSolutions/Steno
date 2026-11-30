@@ -27,8 +27,18 @@ Only the latest version of the main branch receives security fixes.
   `~/.cache/Steno/<meeting>` on Linux) are deleted after the summary, unless you chose a
   retention period (0 days by default).
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
-  `~/.local/share/Steno/steno.db` on Linux, mode 600), daily local backup (last 7). No Sténo
-  server, no telemetry.
+  `~/.local/share/Steno/steno.db` on Linux, mode 600). No Sténo server, no telemetry.
+- **Backups**: full copies of the database (transcripts, summaries, notes, requests, settings),
+  mode 600, in `backups/` next to it (`~/Library/Application Support/Steno/backups` on macOS,
+  `~/.local/share/Steno/backups` on Linux):
+  - `steno-YYYY-MM-DD.db`, taken once per day Sténo runs: at most 7, none older than 7 days, or
+    than the transcript retention ("Delete transcripts after N days") when it is shorter;
+  - `avant-migration-v{N}-{timestamp}.db`, taken right before a database update: the last 2,
+    none older than the transcript retention.
+
+  Backups never outlive deleted data for long: after you delete a meeting (or a project with
+  its meetings), or once the retention deleted transcripts, Sténo takes today's backup again
+  and deletes every other one, within a minute (or at the next start if it was closed first).
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
   the database; the original file is not kept.
 
