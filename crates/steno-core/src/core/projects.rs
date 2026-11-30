@@ -394,7 +394,18 @@ impl Core {
             if a.status == "open"
                 && let Some(c) = &a.check
             {
-                l.push_str(&format!("\n  - {} : {} — {}", tr("Vérification", "Check"), c.status, c.evidence));
+                // Same labels as the app (`ProjectBrief.svelte`), and the evidence's link.
+                let label = match c.status.as_str() {
+                    "done" => tr("semble faite", "looks done"),
+                    "in_progress" => tr("en cours", "in progress"),
+                    "not_started" => tr("pas commencée", "not started"),
+                    _ => tr("rien trouvé", "nothing found"),
+                };
+                let evidence = match c.url.as_deref() {
+                    Some(url) => format!("[{}]({url})", if c.evidence.is_empty() { url } else { &c.evidence }),
+                    None => c.evidence.clone(),
+                };
+                l.push_str(&format!("\n  - {} {label} — {evidence}", tr("Vérification de l'agent :", "Agent check:")));
             }
             l
         };
@@ -1487,7 +1498,8 @@ mod tests {
         )
         .unwrap();
         let acts = db.actions("w1").unwrap();
-        db.set_action_check(acts[0].id, Some(("done", "Note publiée sur le wiki", None))).unwrap();
+        db.set_action_check(acts[0].id, Some(("not_started", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42"))))
+            .unwrap();
         db.set_action_status(acts[1].id, "done").unwrap();
         let dec = db.decisions("w1").unwrap();
         meeting(&core, "w2", "Comité Orion", "done");
@@ -1499,7 +1511,7 @@ mod tests {
         for part in [
             "## Contexte de base\n\nRefonte de l'export.",
             "### Où en est le projet",
-            "## Actions en attente\n\n- **Léa** — Publier la note — 2026-12-04 (2026-11-24)\n  - Vérification : done — Note publiée sur le wiki",
+            "## Actions en attente\n\n- **Léa** — Publier la note — 2026-12-04 (2026-11-24)\n  - Vérification de l'agent : pas commencée — [Note publiée sur le wiki](https://wiki.example.test/notes/42)",
             "## Actions faites\n\n- Relire le contrat (2026-11-24)",
             "## Décisions\n\n- Livrer le 12 mars",
             "## Décisions remplacées\n\n- ~~Garder Postgres~~",

@@ -193,7 +193,11 @@
     const context = patch.context ?? contextText;
     const template = patch.template === undefined ? project.template : patch.template;
     const language = patch.language === undefined ? (project.language ?? null) : patch.language;
-    if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) return;
+    if (name === project.name && context.trim() === project.context && template === project.template && language === (project.language ?? null)) {
+      // Nothing to save: the text is the saved one again, reloads may refresh it.
+      contextDirty = false;
+      return;
+    }
     try {
       project = await api.updateProject(id, name, context, template, language);
       // Text typed while the save was on its way stays (it is saved on the next blur).
