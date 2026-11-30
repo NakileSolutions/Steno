@@ -483,7 +483,16 @@ leurs valeurs par défaut. Structure (valeurs par défaut) :
 ## 5. API de l'app (Tauri 2)
 
 Le front appelle `invoke(nom, args)` ; les noms d'arguments sont en `camelCase` côté JS
-(conversion automatique de Tauri). Erreur : chaîne en français.
+(conversion automatique de Tauri).
+
+Errors: a command that fails rejects with a string in the interface language (`profile.language`;
+`auto` follows the system). The core writes its messages with `tr(fr, en)`
+(`crates/steno-core/src/i18n.rs`) or in French translated on the way out by
+`i18n_messages::localize` (`steno_core::api::dispatch`, and `e()` in
+`app/src-tauri/src/commands.rs`). The text is for people: never match on it, in the interface
+or in a test. Behind the string, `dispatch` returns a typed `ApiError`: `UnknownCommand` (not
+a §5 command), `InvalidArgument` (missing or invalid argument) or `Failed` (the command ran and
+failed); the HTTP backend (§7) answers a status from it.
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data,
@@ -740,7 +749,10 @@ type Settings = /* section 4 */;
 l'interface sur la même origine. Ouvrir `http://127.0.0.1:4180/?backend=http`.
 
 - `POST /api/invoke/<commande>` : corps = arguments JSON en camelCase (vide = aucun) ;
-  200 → JSON du résultat (`null` si rien) ; 400 → `{"error": "…"}` ; 404 si commande inconnue.
+  200 → JSON du résultat (`null` si rien). A failure answers `{"error": "…"}` with the message
+  in the interface language (§5), and a status chosen from the `ApiError` variant
+  (`crates/steno-cli/src/serve.rs`): `UnknownCommand` → 404, `InvalidArgument` and `Failed` →
+  400. A body that is not valid JSON is refused with 400 before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
