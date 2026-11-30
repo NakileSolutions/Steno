@@ -52,6 +52,47 @@ pub(crate) fn open_actions(inner: &Inner, project_id: i64) -> Result<Vec<Action>
     Ok(out)
 }
 
+/// Open actions of the project (not from confidential meetings) whose due date (`YYYY-MM-DD`)
+/// is before `today`; free-text due dates ("vendredi") are never overdue.
+pub(crate) fn overdue_actions(inner: &Inner, project_id: i64, today: &str) -> Result<Vec<Action>> {
+    let is_date = |d: &str| {
+        d.len() >= 10 && d.as_bytes()[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+    };
+    Ok(open_actions(inner, project_id)?.into_iter().filter(|a| a.due.as_deref().is_some_and(|d| is_date(d) && &d[..10] < today)).collect())
+}
+
+/// When listening starts in a meeting of the project: a notification listing its overdue
+/// actions, if any. Only a reminder: nothing starts or changes.
+pub(crate) fn remind_overdue(inner: &Inner, project_id: i64) -> Result<()> {
+    let today = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
+    let late = overdue_actions(inner, project_id, &today)?;
+    if late.is_empty() {
+        return Ok(());
+    }
+    let Some(project) = inner.db.get_project(project_id)? else { return Ok(()) };
+    let mut items: Vec<String> = late
+        .iter()
+        .take(3)
+        .map(|a| match a.owner.as_deref().filter(|o| !o.trim().is_empty()) {
+            Some(o) => format!("{o} — {}", a.text),
+            None => a.text.clone(),
+        })
+        .collect();
+    if late.len() > 3 {
+        items.push(if inner.lang() == "en" { format!("and {} more", late.len() - 3) } else { format!("et {} autre(s)", late.len() - 3) });
+    }
+    inner.emit(CoreEvent::Notify {
+        title: if inner.lang() == "en" {
+            format!("⏰ {}: {} overdue action(s)", project.name, late.len())
+        } else {
+            format!("⏰ {} : {} action(s) en retard", project.name, late.len())
+        },
+        body: crate::text::truncate(&items.join(" · "), 200),
+        route: Some(format!("/projects/{project_id}?tab=actions")),
+    });
+    Ok(())
+}
+
 /// One proposed check, validated against the actions that were sent.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Check {

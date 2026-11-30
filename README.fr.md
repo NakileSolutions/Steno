@@ -72,6 +72,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   échéances, vocabulaire, points d'attention). Avant une réunion, la page du projet et la
   préparation d'une réunion prévue affichent un brief : actions ouvertes (en retard d'abord, avec
   la vérification de l'agent), décisions de la dernière réunion et questions restées ouvertes.
+  Quand l'écoute démarre dans une réunion d'un projet, une notification rappelle ses actions en
+  retard.
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi
