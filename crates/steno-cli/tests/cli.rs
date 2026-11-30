@@ -72,7 +72,17 @@ fn serveur_mcp_lecture_seule() {
     let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["search_meetings", "get_meeting", "get_transcript", "get_report", "list_decisions", "list_actions", "list_report_templates"]
+        [
+            "search_meetings",
+            "get_meeting",
+            "get_transcript",
+            "get_report",
+            "list_decisions",
+            "list_actions",
+            "list_report_templates",
+            "list_projects",
+            "get_project"
+        ]
     );
     let r = call(
         serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_meetings","arguments":{"query":"Brindille"}}}),

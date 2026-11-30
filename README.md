@@ -86,9 +86,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
-  read-only MCP server (`steno mcp`) for your agents.
+  read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
+  actions with their checks, standing decisions) and filters every tool by project.
 - **Sténo in your agent**: a skill and the MCP server installed in one click in Claude Code,
-  Codex… ("*rewrite yesterday's summary as a client email*", "*what are my open actions?*").
+  Codex… ("*rewrite yesterday's summary as a client email*", "*what are my open actions?*",
+  "*where does project Orion stand?*", "*stick to project Orion*").
 - UI and summaries in **English or French** (follows the system automatically); light, dark or
   automatic theme.
 
