@@ -559,6 +559,13 @@ const en: Record<string, string> = {
   'Réponse sur le projet': 'Answer about the project',
   'Réponse de l’IA, d’après les réunions du projet': 'AI answer, from the project’s meetings',
   'Exporter en Markdown': 'Export as Markdown',
+  'Fusionner dans « {name} » ?': 'Merge into “{name}”?',
+  'Les réunions de « {from} », leurs actions et décisions, ses documents et son contexte de base passent dans « {into} », qui garde ses réglages. « {from} » est ensuite supprimé.': 'The meetings of “{from}”, their actions and decisions, its documents and its base context move to “{into}”, which keeps its settings. “{from}” is then deleted.',
+  'Fusionner': 'Merge',
+  'Projets fusionnés.': 'Projects merged.',
+  'Fusionner dans un autre projet…': 'Merge into another project…',
+  'Projet dans lequel fusionner': 'Project to merge into',
+  'Fusionner dans…': 'Merge into…',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
 };

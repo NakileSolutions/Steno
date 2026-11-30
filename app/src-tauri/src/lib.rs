@@ -332,6 +332,7 @@ pub fn run() {
             commands::export_project,
             commands::import_project,
             commands::export_project_markdown,
+            commands::merge_projects,
             commands::check_project_actions,
             commands::dismiss_action_check,
             commands::refresh_project_status,

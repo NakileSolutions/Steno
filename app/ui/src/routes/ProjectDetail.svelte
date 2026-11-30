@@ -9,7 +9,7 @@
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
-  import { loadProjects } from '../lib/projects.svelte';
+  import { loadProjects, projects } from '../lib/projects.svelte';
   import { confirmDialog, downloadText, promptDialog, toast, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
@@ -348,6 +348,29 @@
     }
   }
 
+  // Merge into another project: chosen in the header, then confirmed.
+  let mergeInto = $state<string | null>(null);
+  const mergeTargets = $derived(projects.list.filter((p) => p.id !== id && !p.archived));
+  async function merge() {
+    const target = mergeTargets.find((p) => String(p.id) === mergeInto);
+    if (!project || !target) return;
+    const ok = await confirmDialog({
+      title: t('Fusionner dans « {name} » ?', { name: target.name }),
+      message: t('Les réunions de « {from} », leurs actions et décisions, ses documents et son contexte de base passent dans « {into} », qui garde ses réglages. « {from} » est ensuite supprimé.', { from: project.name, into: target.name }),
+      confirm: t('Fusionner'),
+    });
+    if (!ok) return;
+    try {
+      await api.mergeProjects(id, target.id);
+      await loadProjects();
+      mergeInto = null;
+      toast(t('Projets fusionnés.'));
+      navigate(`/projects/${target.id}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function exportMarkdown() {
     if (!project) return;
     try {
@@ -363,6 +386,7 @@
     { label: t('Renommer'), icon: 'pencil', action: rename },
     { label: project?.archived ? t('Désarchiver') : t('Archiver'), icon: 'download', action: toggleArchived },
     { label: t('Exporter en Markdown'), icon: 'download', action: exportMarkdown },
+    ...(mergeTargets.length ? [{ label: t('Fusionner dans un autre projet…'), icon: 'swap', action: () => { mergeInto = ''; } }] : []),
     { label: t('Exporter comme modèle'), icon: 'share', action: exportTemplate },
     { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
     { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
@@ -542,6 +566,16 @@
           <Menu icon="dots" items={menuItems} title={t('Actions du projet')} />
         </div>
       </div>
+      {#if mergeInto !== null}
+        <div class="row mergebar">
+          <select class="input" bind:value={mergeInto} aria-label={t('Projet dans lequel fusionner')}>
+            <option value="" disabled>{t('Fusionner dans…')}</option>
+            {#each mergeTargets as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
+          </select>
+          <button class="btn sm primary" onclick={merge} disabled={!mergeInto}>{t('Fusionner')}</button>
+          <button class="btn sm ghost" onclick={() => (mergeInto = null)}>{t('Annuler')}</button>
+        </div>
+      {/if}
       <div class="row meta wrap">
         <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
         {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
@@ -957,6 +991,8 @@
   li.replaced .bullet { background: var(--surface-2); color: var(--text-3); }
   .repl { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-2); }
   .repl a { color: var(--text-2); }
+  .mergebar { gap: 8px; margin-top: 10px; }
+  .mergebar .input { width: auto; height: 30px; font-size: 12.5px; }
   .ask { gap: 8px; margin-bottom: 12px; }
   .answer { margin-bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
   .bhead { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 6px; }

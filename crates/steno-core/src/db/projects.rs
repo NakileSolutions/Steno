@@ -243,6 +243,15 @@ impl Db {
         })
     }
 
+    /// Merge: the documents of the base context and the history questions of `from` go to `into`.
+    pub(crate) fn move_project_data(&self, from: i64, into: i64) -> Result<()> {
+        self.tx(|t| {
+            t.execute("UPDATE project_files SET project_id=?2 WHERE project_id=?1", params![from, into])?;
+            t.execute("UPDATE requests SET project_id=?2 WHERE project_id=?1", params![from, into])?;
+            Ok(())
+        })
+    }
+
     // ---------- Status ----------
 
     /// The project's status, `stale` when a summary of one of its non-confidential meetings was

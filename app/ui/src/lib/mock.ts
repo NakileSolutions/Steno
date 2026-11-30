@@ -924,6 +924,25 @@ export function createMockBackend(): Backend {
         ...(p.correlation ? [`correlation = ${q(p.correlation)}`] : []), `confidential = ${!!p.confidential}`,
       ].join('\n') + '\n';
     },
+    merge_projects: (a) => {
+      const src = findProject(a.from);
+      const dst = findProject(a.into);
+      if (src.id === dst.id) throw 'Un projet ne peut pas être fusionné avec lui-même.';
+      if (dst.archived) throw 'Ce projet est archivé.';
+      for (const m of meetings) {
+        if (m.meeting.project_id === src.id) {
+          m.meeting.project_id = dst.id;
+          if (dst.confidential) m.meeting.confidential = true;
+        }
+      }
+      const a1 = dst.context.trim();
+      const b1 = src.context.trim();
+      if (b1 && a1 !== b1) dst.context = a1 ? `${a1}\n\n${b1}` : b1;
+      dst.files.push(...src.files.map((f) => ({ ...f, project_id: dst.id })));
+      projects = projects.filter((x) => x.id !== src.id);
+      emit('steno://meetings', null);
+      return clone(dst);
+    },
     export_project_markdown: (a) => {
       const p = findProject(a.id);
       const ms = meetings.filter((m) => m.meeting.project_id === p.id).sort((x, y) => x.meeting.started_at.localeCompare(y.meeting.started_at));
