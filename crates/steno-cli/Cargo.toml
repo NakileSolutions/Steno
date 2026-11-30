@@ -28,6 +28,7 @@ futures-util = "0.3"
 
 [dev-dependencies]
 jiff.workspace = true
+rusqlite.workspace = true
 tempfile = "3"
 base64 = "0.23"
 regex.workspace = true

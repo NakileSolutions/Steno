@@ -135,21 +135,19 @@ pub(crate) async fn calendar_events(inner: &Inner, from: Option<String>, to: Opt
 }
 
 /// État de la permission Calendriers (dernier relevé du sidecar).
-pub(crate) fn calendar_permission(inner: &Inner) -> String {
-    inner
+pub(crate) fn calendar_permission(inner: &Inner) -> Result<String> {
+    Ok(inner
         .db
-        .get_runtime("permissions")
-        .ok()
-        .flatten()
+        .get_runtime("permissions")?
         .and_then(|(v, _)| serde_json::from_str::<serde_json::Value>(&v).ok())
         .and_then(|v| v.get("calendar").and_then(|c| c.as_str()).map(String::from))
-        .unwrap_or_else(|| "unknown".into())
+        .unwrap_or_else(|| "unknown".into()))
 }
 
 /// Réunions prévues et événements des `days` prochains jours.
 pub(crate) async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
     let planned = inner.db.planned_meetings()?;
-    let perm = calendar_permission(inner);
+    let perm = calendar_permission(inner)?;
     let mut events = vec![];
     let mut state = perm.clone();
     // Linux : pas de calendrier du système tant que le sidecar n'en signale pas un (`granted`).
@@ -226,13 +224,14 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
     // An occurrence of a calendar series linked to a project joins it.
     crate::core::join_series_project(inner, &id)?;
     inner.emit(crate::events::CoreEvent::MeetingsChanged);
-    Ok(m)
+    // Read again: its project may have made it confidential.
+    inner.db.get_meeting(&id)?.context("réunion introuvable")
 }
 
 /// Rattache à une réunion qui vient de démarrer les invités de l'événement en cours, si elle
 /// n'a pas encore de participants.
 pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: Option<&str>) -> Result<()> {
-    if calendar_permission(inner) != "granted" || !inner.db.participants(meeting_id)?.is_empty() {
+    if calendar_permission(inner)? != "granted" || !inner.db.participants(meeting_id)?.is_empty() {
         return Ok(());
     }
     let now = jiff::ZonedDateTime::now();

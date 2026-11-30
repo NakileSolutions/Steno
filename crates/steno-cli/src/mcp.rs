@@ -4,9 +4,10 @@
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use steno_core::db::Db;
-use steno_core::model::{ActionFilter, MeetingFilter};
+use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
 
@@ -58,18 +59,33 @@ fn public_meeting(db: &Db, a: &Value) -> Result<String> {
 fn project_arg(db: &Db, a: &Value) -> Result<Option<i64>> {
     let Some(v) = a.get("project").filter(|v| !v.is_null()) else { return Ok(None) };
     let found = match v {
-        Value::Number(n) => n.as_i64().and_then(|id| db.get_project(id).ok().flatten()),
-        Value::String(s) if s.trim().parse::<i64>().is_ok() => s.trim().parse().ok().and_then(|id| db.get_project(id).ok().flatten()),
-        Value::String(s) => {
-            let want = s.trim().to_lowercase();
-            db.list_projects(true)?.into_iter().map(|p| p.project).find(|p| p.name.to_lowercase() == want)
-        }
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => match s.trim().parse::<i64>() {
+            Ok(id) => Some(id),
+            Err(_) => {
+                let want = s.trim().to_lowercase();
+                db.list_public_projects(true)?.into_iter().map(|p| p.project).find(|p| p.name.to_lowercase() == want).map(|p| p.id)
+            }
+        },
         _ => None,
     };
     match found {
-        Some(p) if !p.confidential => Ok(Some(p.id)),
+        Some(id) if db.is_public_project(id)? => Ok(Some(id)),
         _ => anyhow::bail!("projet introuvable"),
     }
+}
+
+/// Decisions as if the `hidden` meetings did not exist: none of theirs, and one that a hidden
+/// meeting replaced still stands.
+fn public_decisions(mut list: Vec<Decision>, hidden: &HashSet<String>) -> Vec<Decision> {
+    list.retain(|d| !hidden.contains(&d.meeting_id));
+    for d in &mut list {
+        if d.replaced_in.as_ref().is_some_and(|m| hidden.contains(m)) {
+            d.replaced_in = None;
+            d.replaced_by = None;
+        }
+    }
+    list
 }
 
 pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
@@ -78,9 +94,8 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         "list_projects" => {
             let all = a.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false);
             json!(
-                db.list_projects(all)?
+                db.list_public_projects(all)?
                     .into_iter()
-                    .filter(|p| !p.project.confidential)
                     .map(|p| json!({
                         "id": p.project.id, "name": p.project.name, "context": p.project.context, "archived": p.project.archived,
                         "meeting_count": p.meeting_count, "open_actions": p.open_actions,
@@ -95,8 +110,8 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
             let hidden = db.confidential_meeting_ids()?;
             let mut actions = db.list_actions(&ActionFilter { status: Some("open".into()), project_id: Some(id), ..Default::default() })?;
             actions.retain(|x| !hidden.contains(&x.meeting_id));
-            let mut decisions = db.list_decisions(None, Some(id))?;
-            decisions.retain(|d| !hidden.contains(&d.meeting_id) && d.replaced_in.is_none());
+            let mut decisions = public_decisions(db.list_decisions(None, Some(id))?, &hidden);
+            decisions.retain(|d| d.replaced_in.is_none());
             json!({
                 "id": p.id, "name": p.name, "context": p.context, "archived": p.archived,
                 "status": db.project_status(id)?.map(|s| json!({"markdown": s.markdown, "updated_at": s.updated_at})),
@@ -126,7 +141,10 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         "get_meeting" => {
             let id = public_meeting(db, a)?;
             let mut detail = db.meeting_detail(&id)?.ok_or_else(|| anyhow::anyhow!("réunion introuvable"))?;
+            // Without the answers that may quote a meeting made confidential since.
+            detail.requests = db.replayable_requests(&id)?;
             detail.requests.retain(|r| r.origin != "hotkey");
+            detail.decisions = public_decisions(detail.decisions, &db.confidential_meeting_ids()?);
             let mut d = serde_json::to_value(detail)?;
             if let Some(m) = d.get_mut("meeting").and_then(|m| m.as_object_mut()) {
                 m.remove("agent_session_id");
@@ -163,9 +181,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            let mut v = db.list_decisions(arg(a, "since"), project)?;
-            v.retain(|d| !hidden.contains(&d.meeting_id));
-            serde_json::to_value(v)?
+            serde_json::to_value(public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden))?
         }
         "list_actions" => {
             let hidden = db.confidential_meeting_ids()?;
@@ -373,9 +389,81 @@ mod tests {
         assert!(!m.contains("entretien annuel"), "requests made in an aside never come out: {m}");
     }
 
+    /// A decision replaced in a meeting made confidential since reads as if that meeting did not
+    /// exist, and a project's counters and dates do not give it away.
+    #[test]
+    fn confidential_replacements_and_counters_left_out() {
+        let db = Db::open_in_memory().unwrap();
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let p = core.create_project("Orion").unwrap().project.id;
+        for (id, title, day) in [("a", "Daily ORION", 10), ("b", "Point RH", 20), ("c", "Revue ORION", 15)] {
+            let mut m = meeting(id, title);
+            m.started_at = format!("2026-11-{day}T10:30:00+01:00");
+            m.project_id = Some(p);
+            db.insert_meeting(&m).unwrap();
+        }
+        db.replace_decisions_actions("a", &["Livrer le 12 mars".into(), "Garder Postgres".into()], &[]).unwrap();
+        db.replace_decisions_actions("b", &["Livrer le 19 mars".into()], &[(None, "Prévenir Inès".into(), None)]).unwrap();
+        let ids: Vec<i64> = db.decisions("a").unwrap().iter().map(|d| d.id).collect();
+        db.set_replaced_decisions("b", &[(ids[0], "Livrer le 19 mars".into())]).unwrap();
+        db.set_replaced_decisions("c", &[(ids[1], "Passer à SQLite".into())]).unwrap();
+        let mut next = meeting("next", "Point RH");
+        (next.status, next.started_at, next.project_id) = ("planned".into(), "2026-12-01T10:30:00+01:00".into(), Some(p));
+        db.insert_meeting(&next).unwrap();
+        let call = |name: &str, args: Value| call_tool(&db, name, &args).unwrap();
+        let first = |v: &Value| v.as_array().unwrap().iter().find(|d| d["id"] == ids[0]).cloned();
+        assert_eq!(first(&call("list_decisions", json!({}))).unwrap()["replaced_in"], "b", "public so far");
+
+        core.set_confidential("b", true).unwrap();
+        core.set_confidential("next", true).unwrap();
+        for answer in [call("list_decisions", json!({"project": "Orion"})), call("get_meeting", json!({"id": "a"}))["decisions"].clone()] {
+            let d = first(&answer).unwrap();
+            assert_eq!((&d["replaced_in"], &d["replaced_by"]), (&Value::Null, &Value::Null), "{answer}");
+            assert!(!answer.to_string().contains("19 mars"), "{answer}");
+            assert!(answer.to_string().contains("Passer à SQLite"), "a public replacement still shows: {answer}");
+        }
+        // An answer that may quote it: kept for the user, not given.
+        for (id, rev) in [("avant", 0), ("depuis", 1)] {
+            db.insert_request(&steno_core::model::Request {
+                id: id.into(),
+                meeting_id: Some("a".into()),
+                created_at: steno_core::now_iso(),
+                origin: "voice".into(),
+                intent: "search".into(),
+                query: format!("question {id}"),
+                context_seconds: None,
+                tier: "search".into(),
+                status: "done".into(),
+                started_at: None,
+                finished_at: None,
+                error: None,
+                summary: Some(format!("réponse {id}")),
+                answer_md: Some(format!("réponse {id}")),
+                tools_used: vec![],
+                project_id: None,
+            })
+            .unwrap();
+            db.set_request_context(id, p, rev).unwrap();
+        }
+        let requests = call("get_meeting", json!({"id": "a"}))["requests"].to_string();
+        assert!(requests.contains("question avant") && !requests.contains("réponse avant"), "{requests}");
+        assert!(requests.contains("réponse depuis"), "{requests}");
+        let project = call("get_project", json!({"project": p}));
+        assert!(first(&project["decisions"]).is_some() && !project.to_string().contains("19 mars"), "{project}");
+        let list = call("list_projects", json!({}));
+        assert_eq!((&list[0]["meeting_count"], &list[0]["open_actions"]), (&json!(2), &json!(0)), "{list}");
+        assert_eq!(
+            (&list[0]["last_meeting_at"], &list[0]["next_meeting_at"]),
+            (&json!("2026-11-15T10:30:00+01:00"), &Value::Null),
+            "{list}"
+        );
+    }
+
     #[test]
     fn projects_and_project_filter() {
-        let db = Db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("steno.db");
+        let db = Db::open(&path).unwrap();
         let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
         let orion = core.create_project("Orion").unwrap().project.id;
         let rh = core.create_project("RH").unwrap().project.id;
@@ -403,6 +491,20 @@ mod tests {
         for missing in [json!(rh), json!("RH"), json!(9999), json!("inconnu")] {
             assert_eq!(call("get_project", json!({"project": missing})).unwrap_err().to_string(), "projet introuvable");
         }
+        // Even when its stored settings cannot be decoded; a public one says so.
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute("UPDATE projects SET repo_ids='{', connectors='{', agent='{' WHERE id=?1", [rh]).unwrap();
+        for missing in [json!(rh), json!(rh.to_string()), json!("RH"), json!(9999)] {
+            for tool in ["get_project", "list_actions", "list_decisions", "search_meetings"] {
+                let err = call(tool, json!({"project": missing, "query": "Brindille"})).unwrap_err().to_string();
+                assert_eq!(err, "projet introuvable", "{tool} {missing}");
+            }
+        }
+        assert!(call("list_projects", json!({})).is_ok());
+        raw.execute("UPDATE projects SET repo_ids='{' WHERE id=?1", [orion]).unwrap();
+        let err = call("get_project", json!({"project": orion})).unwrap_err().to_string();
+        assert!(err.contains("illisibles"), "{err}");
+        raw.execute("UPDATE projects SET repo_ids=NULL WHERE id=?1", [orion]).unwrap();
 
         let found = call("search_meetings", json!({"query": "Brindille", "project": orion})).unwrap().to_string();
         assert!(found.contains("Daily ORION") && !found.contains("Point libre"), "{found}");

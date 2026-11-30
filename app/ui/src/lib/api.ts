@@ -302,8 +302,8 @@ export const api = {
   dismissActionCheck: (id: number) => call<null>('dismiss_action_check', { id }),
   /** Fait réécrire l'état du projet par l'agent (en tâche de fond). */
   refreshProjectStatus: (id: number) => call<null>('refresh_project_status', { id }),
-  /** Remplace le contexte de base par la proposition de l'agent. */
-  applyContextProposal: (id: number) => call<ProjectDetail>('apply_context_proposal', { id }),
+  /** Replaces the base context with the agent's proposal, refused if it is no longer `proposal` (the one shown). */
+  applyContextProposal: (id: number, proposal: string) => call<ProjectDetail>('apply_context_proposal', { id, proposal }),
   dismissContextProposal: (id: number) => call<null>('dismiss_context_proposal', { id }),
   /** Une décision marquée comme remplacée redevient valable. */
   restoreDecision: (id: number) => call<null>('restore_decision', { id }),

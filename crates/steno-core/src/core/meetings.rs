@@ -1,6 +1,6 @@
 //! Meetings: confidentiality, edits, context documents, reports and exports.
 
-use super::{Core, cancel_request};
+use super::Core;
 use crate::agents;
 use crate::events::CoreEvent;
 use crate::model::*;
@@ -10,53 +10,20 @@ impl Core {
     // ------------------------------------------------------------------ réunions
 
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
+        let withdrawn = self.inner.db.change_confidentiality(id, on)?;
+        self.inner.settle(&withdrawn);
+        // Going back (misclick): the summary cancelled by the switch to confidential is restarted.
         if !on
-            && let Some(pid) = self.inner.db.get_meeting(id)?.and_then(|m| m.project_id)
-            && self.inner.db.get_project(pid)?.is_some_and(|p| p.confidential)
-        {
-            bail!("le projet de cette réunion est confidentiel");
-        }
-        self.inner.db.set_confidential(id, on)?;
-        if on {
-            // Annule les demandes en attente de cette réunion.
-            for r in self.inner.db.requests(id)? {
-                if r.status == "queued" || r.status == "running" {
-                    let _ = cancel_request(&self.inner, &r.id);
-                }
-            }
-            // Summary, correlation, export: jobs cancelled, agent runs stopped.
-            self.inner.db.cancel_meeting_jobs(id, &["report", "correlate", "export", "request"])?;
-            let prefix = format!("meeting:{id}:");
-            for (k, tok) in self.inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-                if k.starts_with(&prefix) {
-                    tok.cancel();
-                }
-            }
-            // Summary being prepared is dropped: the meeting does not stay "in progress".
-            if self.inner.db.get_meeting(id)?.is_some_and(|m| m.status == "processing") {
-                self.inner.db.set_meeting_status(id, "done")?;
-            }
-        } else if self.inner.db.has_job("report", id, &["cancelled"])?
+            && self.inner.db.has_job("report", id, &["cancelled"])?
             && self.inner.db.get_report(id)?.is_none()
             && !self.inner.db.has_job("report", id, &["pending", "running"])?
         {
-            // Going back (misclick): the summary cancelled by the switch to confidential is
-            // restarted.
             self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
-        let mut st = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(m) = &mut st.meeting
-            && m.id == id
-        {
-            m.confidential = on;
-            drop(st);
-            self.inner.set_live_state(|s| {
-                if let Some(m) = &mut s.meeting {
-                    m.confidential = on;
-                }
-            });
+        if !on {
+            self.inner.set_live_state_of(id, |m| m.confidential = false);
         }
         Ok(())
     }
@@ -83,11 +50,23 @@ impl Core {
         else {
             bail!("identifiant de réunion invalide");
         };
-        self.inner.db.delete_meeting(id)?;
+        let withdrawn = self.inner.db.delete_meeting(id)?;
+        self.inner.settle(&withdrawn);
         let _ = std::fs::remove_dir_all(run);
         let _ = std::fs::remove_dir_all(cache);
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
+    }
+
+    /// Removes the folders of meetings deleted from the database.
+    pub(super) fn remove_meeting_folders(ids: &[String]) {
+        for id in ids {
+            for root in [crate::paths::runs_dir(), crate::paths::cache_dir()] {
+                if let Some(dir) = crate::paths::meeting_subdir(&root, id) {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+        }
     }
 
     pub fn regenerate_report(&self, id: &str) -> Result<()> {
@@ -200,9 +179,7 @@ impl Core {
         if self.inner.db.has_job("correlate", id, &["pending", "running"])? {
             bail!("une corrélation est déjà en cours");
         }
-        self.inner.db.enqueue_job("correlate", Some(id), &serde_json::json!({}))?;
-        self.inner.jobs_notify.notify_one();
-        Ok(())
+        crate::correlate::enqueue(&self.inner, &m)
     }
 
     /// Export au format demandé (`markdown`, `txt`, `srt`, `vtt`).

@@ -318,7 +318,13 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
             if s.check
                 && let Ok(st) = check(&inner).await
             {
-                let idle = inner.db.live_meeting().ok().flatten().is_none();
+                let idle = match inner.db.live_meeting() {
+                    Ok(live) => live.is_none(),
+                    Err(e) => {
+                        tracing::warn!("no automatic update, cannot tell whether a meeting is in progress: {e:#}");
+                        false
+                    }
+                };
                 if s.auto_install
                     && st.available
                     && st.can_install

@@ -3,6 +3,7 @@
 use super::Db;
 use super::rows::{MEETING_COLS, b, meeting_row, utc_now};
 use super::search::fts_query;
+use crate::core::RunScope;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
@@ -11,10 +12,14 @@ use rusqlite::{OptionalExtension, params};
 impl Db {
     // ---------------------------------------------------------------- réunions
 
+    /// Inserts a meeting, confidential if it says so or if its project is.
     pub fn insert_meeting(&self, m: &Meeting) -> Result<()> {
         self.with(|c| {
             c.execute(
-                &format!("INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)"),
+                &format!(
+                    "INSERT INTO meetings ({MEETING_COLS}) VALUES (?1,?2,?3,?4,?5,?6,\
+                     MAX(?7, COALESCE((SELECT confidential FROM projects WHERE id=?12), 0)),?8,?9,?10,?11,?12)"
+                ),
                 params![
                     m.id,
                     m.title,
@@ -165,27 +170,23 @@ impl Db {
         Ok(())
     }
 
-    /// Attaches a meeting to a project, or detaches it (`None`).
-    pub(crate) fn set_meeting_project(&self, id: &str, project_id: Option<i64>) -> Result<()> {
-        self.with(|c| c.execute("UPDATE meetings SET project_id=?2 WHERE id=?1", params![id, project_id]))?;
-        Ok(())
+    /// Agent session of the meeting, to resume by its next runs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when what the run of `scope` read was withdrawn since: a session that may hold it is
+    /// not resumed.
+    pub(crate) fn set_agent_session(&self, id: &str, scope: &RunScope, provider: &str, session: &str) -> Result<()> {
+        self.try_tx(|t| {
+            super::privacy::require_readable(t, scope)?;
+            t.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=?3 WHERE id=?1", params![id, provider, session])?;
+            Ok(())
+        })
     }
 
-    pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
-        self.with(|c| c.execute("UPDATE meetings SET confidential=?2 WHERE id=?1", params![id, on as i64]))?;
-        Ok(())
-    }
-
-    pub(crate) fn set_agent_session(&self, id: &str, provider: &str, session: Option<&str>) -> Result<()> {
-        self.with(|c| c.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=?3 WHERE id=?1", params![id, provider, session]))?;
-        Ok(())
-    }
-
-    pub(crate) fn delete_meeting(&self, id: &str) -> Result<()> {
-        self.tx(|t| {
-            t.execute("DELETE FROM jobs WHERE meeting_id=?1", [id])?;
-            t.execute("DELETE FROM meetings WHERE id=?1", [id])
-        })?;
+    /// The agent lost the meeting's session.
+    pub(crate) fn clear_agent_session(&self, id: &str, provider: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=NULL WHERE id=?1", params![id, provider]))?;
         Ok(())
     }
 
@@ -285,17 +286,6 @@ impl Db {
                 .map(|t| t.timestamp().duration_since(now.timestamp()).as_secs().saturating_abs())
                 .unwrap_or(i64::MAX)
         }))
-    }
-
-    /// Une réunion prévue démarre : statut `live`, heure réelle de début, app de l'appel.
-    pub(crate) fn activate_planned(&self, id: &str, started_at: &str, call_app: Option<&str>) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE meetings SET status='live', started_at=?2, call_app=COALESCE(?3, call_app) WHERE id=?1 AND status='planned'",
-                params![id, started_at, call_app],
-            )?;
-            Ok(())
-        })
     }
 
     /// Links a meeting to a calendar event, with the event's series (recurring events) and title.

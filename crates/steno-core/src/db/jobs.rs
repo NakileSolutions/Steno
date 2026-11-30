@@ -1,11 +1,28 @@
 //! Job queue.
 
 use super::Db;
-use super::rows::{job_row, utc_now};
+use super::rows::{JOB_COLS, job_row, utc_now};
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
+
+/// Ends a claimed job. A meeting waiting for a summary that will not come ends in error with it, or
+/// done when it was switched to confidential in the meantime.
+fn end_claim(t: &Transaction<'_>, job: &Job, status: &str, error: Option<&str>) -> rusqlite::Result<bool> {
+    let n = t.execute(
+        "UPDATE jobs SET status=?3, finished_at=?4, error=?5 WHERE id=?1 AND claim=?2 AND status='running'",
+        params![job.id, job.claim, status, now_iso(), error],
+    )?;
+    if n > 0 && status == "error" && job.kind == "report" {
+        t.execute(
+            "UPDATE meetings SET status=CASE WHEN confidential <> 0 THEN 'done' ELSE 'error' END \
+             WHERE id=?1 AND status IN ('ended','processing')",
+            [&job.meeting_id],
+        )?;
+    }
+    Ok(n > 0)
+}
 
 impl Db {
     // ---------------------------------------------------------------- tâches
@@ -68,10 +85,10 @@ impl Db {
         }
         let placeholders = kinds.iter().enumerate().map(|(i, _)| format!("?{}", i + 1)).collect::<Vec<_>>().join(",");
         self.tx(|t| {
-            let job = t
+            let mut job = t
                 .query_row(
                     &format!(
-                        "SELECT id, type, meeting_id, payload, status, attempts, created_at, error FROM jobs \
+                        "SELECT {JOB_COLS} FROM jobs \
                          WHERE status='pending' AND type IN ({placeholders}) \
                          AND (not_before IS NULL OR not_before <= ?{n}) ORDER BY id LIMIT 1",
                         n = kinds.len() + 1
@@ -80,36 +97,60 @@ impl Db {
                     job_row,
                 )
                 .optional()?;
-            if let Some(j) = &job {
-                t.execute("UPDATE jobs SET status='running', started_at=?2, attempts=attempts+1 WHERE id=?1", params![j.id, now_iso()])?;
+            if let Some(j) = &mut job {
+                let claim = uuid::Uuid::new_v4().to_string();
+                t.execute(
+                    "UPDATE jobs SET status='running', started_at=?2, attempts=attempts+1, claim=?3 WHERE id=?1",
+                    params![j.id, now_iso(), claim],
+                )?;
+                j.claim = Some(claim);
             }
             Ok(job)
         })
     }
 
-    pub(crate) fn finish_job(&self, id: i64, status: &str, error: Option<&str>) -> Result<()> {
-        self.with(|c| c.execute("UPDATE jobs SET status=?2, finished_at=?3, error=?4 WHERE id=?1", params![id, status, now_iso(), error]))?;
-        Ok(())
+    /// Records how a claimed job ended. `false` when this run of it is over: cancelled, deleted, or
+    /// its row or id now belongs to another run. What ended it stands.
+    pub(crate) fn finish_job(&self, job: &Job, status: &str, error: Option<&str>) -> Result<bool> {
+        self.tx(|t| end_claim(t, job, status, error))
+    }
+
+    /// Ends a claimed job as cancelled and queues it again with `payload`, in one step, unless the
+    /// same work is already queued or running. `false`, and nothing queued, when this run of it is over (see
+    /// [`Db::finish_job`]).
+    pub(crate) fn restart_job(&self, job: &Job, payload: &serde_json::Value, error: &str) -> Result<bool> {
+        self.tx(|t| {
+            if !end_claim(t, job, "cancelled", Some(error))? {
+                return Ok(false);
+            }
+            t.execute(
+                "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) \
+                 SELECT type, meeting_id, ?3, 'pending', 0, ?2 FROM jobs j WHERE id=?1 \
+                 AND NOT EXISTS (SELECT 1 FROM jobs o WHERE o.type=j.type AND o.status IN ('pending','running') \
+                                 AND o.meeting_id IS j.meeting_id \
+                                 AND json_extract(o.payload, '$.project_id') IS json_extract(j.payload, '$.project_id'))",
+                params![job.id, now_iso(), payload.to_string()],
+            )?;
+            Ok(true)
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn get_job(&self, id: i64) -> Result<Option<Job>> {
-        self.with(|c| {
-            c.query_row("SELECT id, type, meeting_id, payload, status, attempts, created_at, error FROM jobs WHERE id=?1", [id], job_row)
-                .optional()
-        })
+        self.with(|c| c.query_row(&format!("SELECT {JOB_COLS} FROM jobs WHERE id=?1"), [id], job_row).optional())
     }
 
-    /// Au redémarrage : les tâches interrompues repartent (3 essais au maximum).
-    pub(crate) fn recover_jobs(&self) -> Result<usize> {
+    /// Au redémarrage : les tâches interrompues repartent (3 essais au maximum). `abandoned`: error
+    /// of a request given up, shown to the user.
+    pub(crate) fn recover_jobs(&self, abandoned: &str) -> Result<usize> {
         self.with(|c| {
             c.execute("UPDATE jobs SET status='error', error='abandonnée après 3 essais' WHERE status='running' AND attempts>=3", [])?;
             // Their requests would otherwise stay queued or running forever.
             c.execute(
-                "UPDATE requests SET status='error', finished_at=?1, error='abandonnée après 3 essais' \
+                "UPDATE requests SET status='error', finished_at=?1, error=?2 \
                  WHERE status IN ('queued','running') AND id IN \
                  (SELECT json_extract(payload, '$.request_id') FROM jobs WHERE type='request' AND status='error')",
-                [now_iso()],
+                [now_iso(), abandoned.to_string()],
             )?;
             c.execute("UPDATE jobs SET status='pending' WHERE status='running'", [])
         })
@@ -117,27 +158,24 @@ impl Db {
 
     pub fn pending_jobs(&self) -> Result<Vec<Job>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, type, meeting_id, payload, status, attempts, created_at, error FROM jobs \
-                 WHERE status IN ('pending','running') ORDER BY id",
-            )?;
+            let mut st = c.prepare(&format!("SELECT {JOB_COLS} FROM jobs WHERE status IN ('pending','running') ORDER BY id"))?;
             let rows = st.query_map([], job_row)?;
             rows.collect()
         })
     }
 
-    /// A pending or running job of this kind for a project (payload `project_id`).
-    pub(crate) fn has_project_job(&self, kind: &str, project_id: i64) -> Result<bool> {
-        self.with(|c| {
-            c.query_row(
-                "SELECT 1 FROM jobs WHERE type=?1 AND status IN ('pending','running') \
-                 AND json_extract(payload, '$.project_id')=?2 LIMIT 1",
-                params![kind, project_id],
-                |_| Ok(()),
+    /// Queues a job of this kind for a project (payload `project_id`) unless one is already
+    /// pending or running (`false` then).
+    pub(crate) fn enqueue_project_job(&self, kind: &str, project_id: i64) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute(
+                "INSERT INTO jobs (type, payload, status, attempts, created_at) SELECT ?1, json_object('project_id', ?2), 'pending', 0, ?3 \
+                 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE type=?1 AND status IN ('pending','running') \
+                                   AND json_extract(payload, '$.project_id')=?2)",
+                params![kind, project_id, now_iso()],
             )
-            .optional()
-            .map(|o| o.is_some())
-        })
+        })?;
+        Ok(n > 0)
     }
 
     pub fn has_job(&self, kind: &str, meeting_id: &str, statuses: &[&str]) -> Result<bool> {
@@ -151,19 +189,5 @@ impl Db {
             .optional()
             .map(|o| o.is_some())
         })
-    }
-
-    /// Cancels the pending or running jobs of a meeting (given types).
-    pub(crate) fn cancel_meeting_jobs(&self, meeting_id: &str, kinds: &[&str]) -> Result<usize> {
-        let mut n = 0;
-        for k in kinds {
-            n += self.with(|c| {
-                c.execute(
-                    "UPDATE jobs SET status='cancelled' WHERE meeting_id=?1 AND type=?2 AND status IN ('pending','running')",
-                    params![meeting_id, k],
-                )
-            })?;
-        }
-        Ok(n)
     }
 }

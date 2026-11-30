@@ -1,8 +1,9 @@
 //! Compte rendu de fin de réunion : génération et analyse de la sortie de l'agent (PLAN §7.1).
 
-use crate::core::{AgentCall, Inner};
+use crate::core::{AgentCall, Inner, RunOrigin, SourcesChanged};
+use crate::db::NewSummary;
 use crate::events::CoreEvent;
-use crate::model::{Meeting, Tier};
+use crate::model::{ActionFilter, Meeting, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -452,9 +453,10 @@ pub(crate) fn inherited_template(inner: &Inner, meeting: &Meeting) -> Result<Opt
 
 /// Spoken language of a meeting set by its project (ISO 639-1), `None` without a project
 /// or when the project follows the settings.
-pub(crate) fn meeting_language(inner: &Inner, meeting: &Meeting) -> Option<String> {
-    let pid = meeting.project_id?;
-    inner.db.get_project(pid).ok().flatten()?.language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str()))
+pub(crate) fn meeting_language(inner: &Inner, meeting: &Meeting) -> Result<Option<String>> {
+    let Some(pid) = meeting.project_id else { return Ok(None) };
+    let language = inner.db.get_project(pid)?.and_then(|p| p.language);
+    Ok(language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str())))
 }
 
 /// Contexte, documents et modèle de la réunion, pour la demande de compte rendu.
@@ -492,12 +494,37 @@ pub(crate) fn report_context(inner: &Inner, meeting: &Meeting) -> Result<crate::
         carried,
         template,
         // The project's language wins over the interface language for the summary.
-        lang: meeting_language(inner, meeting).unwrap_or_else(|| s.lang().to_string()),
+        lang: meeting_language(inner, meeting)?.unwrap_or_else(|| s.lang().to_string()),
         participants: inner.db.participants(&meeting.id)?.into_iter().map(|p| p.name).collect(),
     })
 }
 
-pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
+/// Ids of the actions and decisions sent with the request that are still the same: the summary of
+/// an earlier meeting written again meanwhile may have given their ids to others.
+fn unchanged_items(inner: &Inner, meeting: &Meeting, sent: Option<&crate::prompts::Carried>) -> Result<(Vec<i64>, Vec<i64>)> {
+    let (Some(pid), Some(sent)) = (meeting.project_id, sent) else { return Ok((vec![], vec![])) };
+    let actions = inner.db.list_actions(&ActionFilter { project_id: Some(pid), ..Default::default() })?;
+    let decisions = inner.db.list_decisions(None, Some(pid))?;
+    Ok((
+        sent.actions.iter().filter(|a| actions.iter().any(|n| n.id == a.0 && n.text == a.2)).map(|a| a.0).collect(),
+        sent.decisions.iter().filter(|d| decisions.iter().any(|n| n.id == d.0 && n.text == d.1)).map(|d| d.0).collect(),
+    ))
+}
+
+/// What a summary of the meeting is written with now: its agent and model (no tool).
+pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
+    let agent = inner.settings_for(Some(meeting))?.agent;
+    Ok(RunOrigin {
+        project: meeting.project_id,
+        agent: agent.agent_for(Tier::Summary),
+        model: agent.model_for(Tier::Summary),
+        repos: vec![],
+        connectors: vec![],
+    })
+}
+
+/// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
+pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if meeting.confidential {
         inner.db.set_meeting_status(meeting_id, "done")?;
@@ -505,14 +532,31 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
     }
     inner.db.set_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
+    match write(inner, &meeting, limit).await {
+        // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`.
+        Err(e) if SourcesChanged::find(&e).is_none() => {
+            // Writing stopped by a switch to confidential: meeting done, without error.
+            let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
+            inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
+            inner.emit(CoreEvent::MeetingsChanged);
+            Err(e)
+        }
+        res => res,
+    }
+}
+
+async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> Result<()> {
+    let meeting_id = meeting.id.as_str();
+    // Read before what the project's other meetings contributed: a change since drops the answer.
+    let project_rev = meeting.project_id.map(|p| inner.db.project_source_rev(p)).transpose()?.flatten();
     let segments = inner.db.segments(meeting_id, false, false)?;
     let speakers = inner.db.speakers(meeting_id)?;
     let names = crate::prompts::speaker_names(&speakers);
     let transcript = crate::prompts::format_transcript(&segments, &names);
     let notes = inner.db.notes(meeting_id)?;
     // Requests made in an aside stay private: never in the summary.
-    let requests: Vec<_> = inner.db.requests(meeting_id)?.into_iter().filter(|r| r.origin != "hotkey").collect();
-    let date = meeting_date(&meeting);
+    let requests: Vec<_> = inner.db.replayable_requests(meeting_id)?.into_iter().filter(|r| r.origin != "hotkey").collect();
+    let date = meeting_date(meeting);
     if transcript.trim().is_empty() && notes.is_empty() {
         let md = format!(
             "# {} — {}\n\n## En bref\nAucune parole transcrite pendant cette réunion.\n",
@@ -525,21 +569,15 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
         inner.emit(CoreEvent::MeetingsChanged);
         return Ok(());
     }
-    let ctx = report_context(inner, &meeting)?;
-    let carried_ids: Vec<i64> = ctx.carried.as_ref().map(|c| c.actions.iter().map(|a| a.0).collect()).unwrap_or_default();
-    let standing_ids: Vec<i64> = ctx.carried.as_ref().map(|c| c.decisions.iter().map(|d| d.0).collect()).unwrap_or_default();
-    let prompt = crate::prompts::report(&meeting, &date, &transcript, &notes, &requests, &ctx);
-    let res = inner.run_agent(AgentCall::new(Some(&meeting), Tier::Summary, prompt)).await;
-    let res = match res {
-        Ok(r) => r,
-        Err(e) => {
-            // Writing stopped by a switch to confidential: meeting done, without error.
-            let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
-            inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
-            inner.emit(CoreEvent::MeetingsChanged);
-            return Err(e);
-        }
-    };
+    let ctx = report_context(inner, meeting)?;
+    let origin = origin(inner, meeting)?;
+    if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
+        return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
+    }
+    let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
+    let call = AgentCall { project_rev, ..AgentCall::new(Some(meeting), Tier::Summary, prompt) };
+    let scope = call.scope();
+    let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = split_json(&res.answer);
     let mut parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
     if parsed.decisions.is_empty() && parsed.actions.is_empty() {
@@ -547,25 +585,39 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str) -> Result<()> {
         parsed.decisions = fb.decisions;
         parsed.actions = fb.actions;
     }
-    let md = ensure_title(&md, &meeting, &date);
-    let provider = inner.settings_for(Some(&meeting)).agent.agent_for(Tier::Summary);
-    let version = inner.db.save_report(meeting_id, &md, Some(&provider), res.model.as_deref(), false)?;
+    let md = ensure_title(&md, meeting, &date);
+    let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
     let (continued, new) = split_continued(&parsed.actions, &carried_ids);
-    for a in continued {
-        if let (Some(id), Some(due)) = (a.continues, a.due.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != "—")) {
-            inner.db.refresh_action_due(id, due)?;
-        }
+    let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.0 == id)).map(|a| a.2.clone());
+    let continued: Vec<(i64, String, String)> = continued
+        .iter()
+        .filter_map(|a| {
+            let due = a.due.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != "—")?;
+            Some((a.continues?, sent_text(a.continues?)?, due.to_string()))
+        })
+        .collect();
+    #[cfg(test)]
+    {
+        crate::core::pause::reached("summary");
     }
-    inner.db.replace_decisions_actions(
-        meeting_id,
-        &parsed.decisions,
-        &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
-    )?;
-    // Decisions of earlier meetings that this one replaced (a new version first restores those
-    // the previous version had marked).
-    inner.db.set_replaced_decisions(meeting_id, &replaced_decisions(&parsed.replaces, &standing_ids))?;
+    let version = inner
+        .db
+        .save_summary(&NewSummary {
+            meeting_id,
+            scope: &scope,
+            markdown: &md,
+            provider: Some(&origin.agent),
+            model: res.model.as_deref(),
+            decisions: &parsed.decisions,
+            actions: &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
+            continued: &continued,
+            // Decisions of earlier meetings that this one replaced (a new version first restores
+            // those the previous version had marked).
+            replaced: &replaced_decisions(&parsed.replaces, &standing_ids),
+        })
+        .map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     for (label, name) in &parsed.speakers {
         let label_used = speakers.iter().any(|s| &s.label == label);
         if label.starts_with("Eux") && label_used && !name.trim().is_empty() {

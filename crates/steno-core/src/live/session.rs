@@ -6,9 +6,10 @@ use super::*;
 impl Session {
     pub(super) async fn run(&mut self, mut cmds: mpsc::UnboundedReceiver<LiveCmd>) {
         // Une réunion restée « live » (plantage) est close au démarrage.
-        if let Some(m) = self.inner.db.live_meeting().ok().flatten().filter(|_| self.close_stale) {
-            let _ = self.inner.db.end_meeting(&m.id, &now_iso());
-            let _ = self.after_end(&m);
+        if self.close_stale
+            && let Err(e) = self.close_stale_meeting()
+        {
+            tracing::error!("meeting left live by a crash not closed: {e:#}");
         }
         self.start_sidecar().await;
         let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -31,6 +32,12 @@ impl Session {
         if let Some(sc) = self.sidecar.take() {
             sc.shutdown().await;
         }
+    }
+
+    fn close_stale_meeting(&self) -> Result<()> {
+        let Some(m) = self.inner.db.live_meeting()? else { return Ok(()) };
+        self.inner.db.end_meeting(&m.id, &now_iso())?;
+        self.after_end(&m)
     }
 
     pub(super) async fn start_sidecar(&mut self) {
@@ -117,7 +124,7 @@ impl Session {
             apps,
             input_device: s.audio.input_device.clone(),
             room,
-            language: crate::report::meeting_language(&self.inner, m).unwrap_or_else(|| s.live_language()),
+            language: crate::report::meeting_language(&self.inner, m)?.unwrap_or_else(|| s.live_language()),
         });
         Ok(())
     }
@@ -185,18 +192,13 @@ impl Session {
         // Réunion prévue à cette heure-ci : on la reprend (contexte, documents, participants).
         if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
             let started = steno_protocol::iso8601(&now);
-            self.inner.db.activate_planned(&p.id, &started, call_app.as_deref())?;
-            if project_id.is_some() {
-                self.inner.db.set_meeting_project(&p.id, project_id)?;
-            }
-            // A planned meeting of a confidential project (or moved into one) is confidential.
-            let pid = project_id.or(p.project_id);
-            if pid.and_then(|p| self.inner.db.get_project(p).ok().flatten()).is_some_and(|p| p.confidential) {
-                self.inner.db.set_confidential(&p.id, true)?;
-            }
+            // A planned meeting of a confidential project (or moved into one) is confidential, and so
+            // is the one the user asked to keep so before it started.
+            let withdrawn = self.inner.db.activate_planned(&p.id, &started, call_app.as_deref(), project_id, self.next_confidential)?;
+            self.inner.settle(&withdrawn);
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
             tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
-            return self.begin_meeting(m, call_title).await;
+            return self.begin_created(m, call_title).await;
         }
         let base = format!(
             "{}-{}",
@@ -217,9 +219,7 @@ impl Session {
             ended_at: None,
             status: "live".into(),
             // Réunion exclue (Réglages → Confidentialité) : écoute possible, mais aucune IA.
-            confidential: std::mem::take(&mut self.next_confidential)
-                || self.title_excluded(title.as_deref())
-                || project_id.and_then(|p| self.inner.db.get_project(p).ok().flatten()).is_some_and(|p| p.confidential),
+            confidential: self.next_confidential || self.title_excluded(title.as_deref()),
             agent_provider: None,
             agent_session_id: None,
             correlation: Some(s.correlation.mode.clone()),
@@ -227,7 +227,17 @@ impl Session {
             project_id,
         };
         self.inner.db.insert_meeting(&m)?;
-        self.begin_meeting(m, call_title).await
+        // Read again: a confidential project makes it confidential.
+        let m = self.inner.db.get_meeting(&m.id)?.context("réunion introuvable")?;
+        self.begin_created(m, call_title).await
+    }
+
+    /// Starts a meeting created as the user asked. "Confidential", ticked before listening, is only
+    /// used up by a meeting that did start: it still holds for the next try.
+    async fn begin_created(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
+        let m = self.begin_meeting(m, call_title).await?;
+        self.next_confidential = false;
+        Ok(m)
     }
 
     /// Démarre la capture pour une réunion (nouvelle ou prévue) et rattache les invités du
@@ -238,7 +248,7 @@ impl Session {
             let id = m.id.clone();
             self.inner.tasks.spawn(async move {
                 if let Err(e) = crate::planning::link_calendar(&inner, &id, call_title.as_deref()).await {
-                    tracing::debug!("calendrier non rattaché : {e:#}");
+                    tracing::warn!("calendar event not linked to meeting {id}: {e:#}");
                 }
             });
         }
@@ -271,7 +281,7 @@ impl Session {
         if let Some(pid) = m.project_id
             && let Err(e) = crate::action_check::remind_overdue(&self.inner, pid)
         {
-            tracing::debug!("rappel des actions en retard impossible : {e:#}");
+            tracing::warn!("overdue actions of project {pid} not reminded: {e:#}");
         }
         Ok(m)
     }

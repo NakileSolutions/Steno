@@ -6,7 +6,7 @@
 use crate::agents::ToolAccess;
 use crate::core::{AgentCall, Inner};
 use crate::events::CoreEvent;
-use crate::model::{Action, ActionFilter, Project, Tier};
+use crate::model::{Action, Project, Tier};
 use anyhow::{Context, Result, bail};
 
 /// Job kind, payload `{"project_id": <id>}`.
@@ -22,43 +22,37 @@ pub(crate) fn blocked_reason(inner: &Inner, project: &Project) -> Option<String>
         return Some("projet confidentiel : aucun appel IA".into());
     }
     if inner.settings().correlation.mode == "off" || project.correlation.as_deref() == Some("off") {
-        return Some("la corrélation est désactivée".into());
+        return Some(crate::correlate::DISABLED.into());
     }
     None
+}
+
+/// Queues a check unless one is already pending or running (`false` then).
+pub(crate) fn enqueue(inner: &Inner, project_id: i64) -> Result<bool> {
+    let queued = inner.db.enqueue_project_job(KIND, project_id)?;
+    if queued {
+        inner.jobs_notify.notify_one();
+    }
+    Ok(queued)
 }
 
 /// Open actions that may be sent to the agent: those of the project's non-confidential
 /// meetings, most recent first.
 pub(crate) fn open_actions(inner: &Inner, project_id: i64) -> Result<Vec<Action>> {
-    let all = inner.db.list_actions(&ActionFilter { status: Some("open".into()), project_id: Some(project_id), ..Default::default() })?;
-    let mut out = Vec::new();
-    let mut confidential: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-    for a in all {
-        let hidden = match confidential.get(&a.meeting_id) {
-            Some(c) => *c,
-            None => {
-                let c = inner.db.get_meeting(&a.meeting_id)?.map(|m| m.confidential).unwrap_or(true);
-                confidential.insert(a.meeting_id.clone(), c);
-                c
-            }
-        };
-        if !hidden {
-            out.push(a);
-        }
-        if out.len() == MAX_ACTIONS {
-            break;
-        }
-    }
-    Ok(out)
+    let mut actions = inner.db.readable_open_actions(project_id)?;
+    actions.truncate(MAX_ACTIONS);
+    Ok(actions)
 }
 
-/// Open actions of the project (not from confidential meetings) whose due date (`YYYY-MM-DD`)
-/// is before `today`; free-text due dates ("vendredi") are never overdue.
+/// Every open action of the project (not from confidential meetings) whose due date
+/// (`YYYY-MM-DD`) is before `today`; free-text due dates ("vendredi") are never overdue.
 pub(crate) fn overdue_actions(inner: &Inner, project_id: i64, today: &str) -> Result<Vec<Action>> {
     let is_date = |d: &str| {
         d.len() >= 10 && d.as_bytes()[..10].iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
     };
-    Ok(open_actions(inner, project_id)?.into_iter().filter(|a| a.due.as_deref().is_some_and(|d| is_date(d) && &d[..10] < today)).collect())
+    let mut actions = inner.db.readable_open_actions(project_id)?;
+    actions.retain(|a| a.due.as_deref().is_some_and(|d| is_date(d) && &d[..10] < today));
+    Ok(actions)
 }
 
 /// When listening starts in a meeting of the project: a notification listing its overdue
@@ -103,10 +97,11 @@ pub(crate) struct Check {
 }
 
 /// Reads the agent's `{"checks": [...]}`: only the ids that were sent, a known status
-/// (`unknown` otherwise), a short evidence and an http(s) link.
-pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Vec<Check> {
+/// (`unknown` otherwise), a short evidence and an http(s) link. `None` without such an array:
+/// nothing was checked.
+pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Option<Vec<Check>> {
     let (_, json) = crate::report::split_json(answer);
-    let Some(items) = json.as_ref().and_then(|j| j.get("checks")).and_then(|c| c.as_array()) else { return vec![] };
+    let items = json.as_ref()?.get("checks")?.as_array()?;
     let mut out: Vec<Check> = Vec::new();
     for it in items {
         let Some(id) = it.get("id").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))) else {
@@ -125,7 +120,7 @@ pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Vec<Check> {
             .map(str::to_string);
         out.push(Check { id, status: status.to_string(), evidence, url });
     }
-    out
+    Some(out)
 }
 
 pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
@@ -145,24 +140,27 @@ pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
     let mut src = sources.clone();
     src.budget = budget;
     let prompt = crate::prompts::check_actions(&project.name, &actions, &src) + crate::i18n::answer_language(inner.lang());
+    let mut meetings: Vec<String> = actions.iter().map(|a| a.meeting_id.clone()).collect();
+    meetings.sort_unstable();
+    meetings.dedup();
     let call = AgentCall {
         project: Some(project_id),
+        sources: meetings,
         tools: ToolAccess::ReadOnly { connectors: sources.connectors.clone() },
         budget,
         repos: Some(sources.repo_paths()),
         ..AgentCall::new(None, Tier::Search, prompt)
     };
+    let scope = call.scope();
     let res = inner.run_agent(call).await?;
-    // The project may have become confidential while the agent was reading.
-    if inner.db.get_project(project_id)?.map(|p| p.confidential).unwrap_or(true) {
-        bail!("Vérification des actions impossible : projet confidentiel : aucun appel IA");
-    }
     let sent: Vec<i64> = actions.iter().map(|a| a.id).collect();
-    let checks = parse_checks(&res.answer, &sent);
-    for c in &checks {
-        inner.db.set_action_check(c.id, Some((&c.status, &c.evidence, c.url.as_deref())))?;
+    let checks = parse_checks(&res.answer, &sent).context("l'agent n'a pas renvoyé de vérification lisible")?;
+    let checks: Vec<_> = checks.iter().filter_map(|c| Some((actions.iter().find(|a| a.id == c.id)?, c))).collect();
+    #[cfg(test)]
+    {
+        crate::core::pause::reached("checks");
     }
-    let done = checks.iter().filter(|c| c.status == "done").count();
+    let done = inner.db.save_action_checks(project_id, &scope, &checks)?;
     inner.emit(CoreEvent::MeetingsChanged);
     inner.emit(CoreEvent::Notify {
         title: inner.tr("🔎 Actions vérifiées", "🔎 Actions checked"),
@@ -188,7 +186,7 @@ mod tests {
             {\"id\": 99, \"status\": \"done\", \"evidence\": \"inventée\"},\
             {\"id\": 3, \"status\": \"not_started\", \"evidence\": \"doublon\"}\
         ]}\n```";
-        let got = parse_checks(answer, &[3, 4]);
+        let got = parse_checks(answer, &[3, 4]).unwrap();
         assert_eq!(
             got,
             vec![
@@ -201,6 +199,9 @@ mod tests {
                 Check { id: 4, status: "unknown".into(), evidence: String::new(), url: None },
             ]
         );
-        assert!(parse_checks("pas de JSON", &[3]).is_empty());
+        // No readable answer is not an empty one.
+        assert_eq!(parse_checks("pas de JSON", &[3]), None);
+        assert_eq!(parse_checks("```json\n{\"checks\": \"aucune\"}\n```", &[3]), None);
+        assert_eq!(parse_checks("```json\n{\"checks\": []}\n```", &[3]), Some(vec![]));
     }
 }

@@ -76,6 +76,8 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     expect(await invoke('suggest_project', { meetingId: planned.id })).toBeNull();
 
     // Réglages du projet : ne gardent que ce qui existe ; la confidentialité gagne la réunion.
+    // Connecteurs de l'agent relevés : un nom qui n'en est pas est écarté.
+    await invoke('refresh_connectors');
     const set = await invoke('set_project_settings', {
       id: projectId,
       settings: { repoIds: [999], connectors: ['inconnu'], correlation: 'off', confidential: true, retentionDays: 7 },
@@ -92,9 +94,13 @@ test('projets : création, contexte de base, rattachement et filtres', async ({ 
     });
     expect(withAgent.agent.search).toEqual({ agent: 'codex', model: 'gpt-5.5', effort: 'high' });
     const badAgent = await page.request.post('/api/invoke/set_project_settings', {
-      data: { id: projectId, settings: { agent: { search: { agent: 'inconnu', model: '', effort: '' }, summary: blank, quick: blank } } },
+      data: { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null,
+        agent: { search: { agent: 'inconnu', model: '', effort: '' }, summary: blank, quick: blank } } },
     });
     expect(badAgent.ok()).toBe(false);
+    expect(await badAgent.text()).toContain('inconnu');
+    const partial = await page.request.post('/api/invoke/set_project_settings', { data: { id: projectId, settings: { confidential: false } } });
+    expect(partial.ok()).toBe(false);
     await invoke('set_project_settings', { id: projectId, settings: { repoIds: null, connectors: null, correlation: null, confidential: false, retentionDays: null } });
 
     // Export de tout le projet en Markdown.

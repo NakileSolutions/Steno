@@ -2,10 +2,114 @@
 
 use super::Db;
 use super::rows::{action_row, b, report_row};
+use crate::action_check::Check;
+use crate::core::RunScope;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+
+/// An action followed by its meeting's title and start.
+fn listed_action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
+    let mut a = action_row(r)?;
+    a.meeting_title = r.get(10)?;
+    a.meeting_started_at = r.get(11)?;
+    Ok(a)
+}
+
+/// A summary about to be saved (see [`Db::save_summary`]).
+#[derive(Debug)]
+pub(crate) struct NewSummary<'a> {
+    pub meeting_id: &'a str,
+    pub scope: &'a RunScope,
+    pub markdown: &'a str,
+    pub provider: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub decisions: &'a [String],
+    /// (owner, text, due) of the meeting's own actions.
+    pub actions: &'a [(Option<String>, String, Option<String>)],
+    /// Earlier actions restated with a due date: (id, text, due). The row keeps its place; the date
+    /// given again replaces the old one.
+    pub continued: &'a [(i64, String, String)],
+    /// Earlier decisions replaced: (id, text of the new decision).
+    pub replaced: &'a [(i64, String)],
+}
+
+fn save_report(
+    t: &Transaction<'_>,
+    meeting_id: &str,
+    markdown: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    correlated: bool,
+) -> rusqlite::Result<i64> {
+    let now = now_iso();
+    let version: i64 =
+        t.query_row("SELECT COALESCE(MAX(version),0)+1 FROM report_versions WHERE meeting_id=?1", [meeting_id], |r| r.get(0))?;
+    t.execute(
+        "INSERT INTO report_versions (meeting_id, version, markdown, generated_at, provider, model, correlated) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![meeting_id, version, markdown, now, provider, model, correlated as i64],
+    )?;
+    t.execute(
+        "INSERT INTO reports (meeting_id, markdown, generated_at, provider, model, correlated, version) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7) \
+         ON CONFLICT(meeting_id) DO UPDATE SET markdown=excluded.markdown, generated_at=excluded.generated_at, \
+         provider=excluded.provider, model=excluded.model, correlated=excluded.correlated, version=excluded.version",
+        params![meeting_id, markdown, now, provider, model, correlated as i64, version],
+    )?;
+    Ok(version)
+}
+
+fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[ReportRef]) -> rusqlite::Result<()> {
+    t.execute("DELETE FROM report_refs WHERE meeting_id=?1", [meeting_id])?;
+    for r in refs {
+        t.execute(
+            "INSERT INTO report_refs (meeting_id, kind, ref, title, url, verified, note) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![meeting_id, r.kind, r.reference, r.title, r.url, r.verified as i64, r.note],
+        )?;
+    }
+    Ok(())
+}
+
+fn replace_decisions_actions(
+    t: &Transaction<'_>,
+    meeting_id: &str,
+    decisions: &[String],
+    actions: &[(Option<String>, String, Option<String>)],
+) -> rusqlite::Result<()> {
+    let now = now_iso();
+    let done: Vec<String> = {
+        let mut st = t.prepare("SELECT text FROM actions WHERE meeting_id=?1 AND status='done'")?;
+        let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
+    t.execute("DELETE FROM actions WHERE meeting_id=?1", [meeting_id])?;
+    for d in decisions {
+        t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
+    }
+    for (owner, text, due) in actions {
+        let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
+        t.execute(
+            "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
+            params![meeting_id, owner, text, due, status],
+        )?;
+    }
+    Ok(())
+}
+
+fn set_replaced_decisions(t: &Transaction<'_>, meeting_id: &str, replaced: &[(i64, String)]) -> rusqlite::Result<()> {
+    let now = now_iso();
+    t.execute("UPDATE decisions SET replaced_in=NULL, replaced_by=NULL, replaced_at=NULL WHERE replaced_in=?1", [meeting_id])?;
+    for (id, by) in replaced {
+        t.execute(
+            "UPDATE decisions SET replaced_in=?2, replaced_by=?3, replaced_at=?4 WHERE id=?1 AND meeting_id<>?2",
+            params![id, meeting_id, by, now],
+        )?;
+    }
+    Ok(())
+}
 
 impl Db {
     // ---------------------------------------------------------------- comptes rendus
@@ -19,22 +123,39 @@ impl Db {
         model: Option<&str>,
         correlated: bool,
     ) -> Result<i64> {
-        let now = now_iso();
-        self.tx(|t| {
-            let version: i64 =
-                t.query_row("SELECT COALESCE(MAX(version),0)+1 FROM report_versions WHERE meeting_id=?1", [meeting_id], |r| r.get(0))?;
-            t.execute(
-                "INSERT INTO report_versions (meeting_id, version, markdown, generated_at, provider, model, correlated) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![meeting_id, version, markdown, now, provider, model, correlated as i64],
-            )?;
-            t.execute(
-                "INSERT INTO reports (meeting_id, markdown, generated_at, provider, model, correlated, version) \
-                 VALUES (?1,?2,?3,?4,?5,?6,?7) \
-                 ON CONFLICT(meeting_id) DO UPDATE SET markdown=excluded.markdown, generated_at=excluded.generated_at, \
-                 provider=excluded.provider, model=excluded.model, correlated=excluded.correlated, version=excluded.version",
-                params![meeting_id, markdown, now, provider, model, correlated as i64, version],
-            )?;
+        self.tx(|t| save_report(t, meeting_id, markdown, provider, model, correlated))
+    }
+
+    /// Saves a meeting's summary with everything it says (decisions, actions, earlier actions and
+    /// decisions it changes), in one step and only while everything it was written from may still
+    /// be read. Returns its version.
+    pub(crate) fn save_summary(&self, s: &NewSummary<'_>) -> Result<i64> {
+        self.try_tx(|t| {
+            super::privacy::require_readable(t, s.scope)?;
+            let version = save_report(t, s.meeting_id, s.markdown, s.provider, s.model, false)?;
+            for (id, text, due) in s.continued {
+                t.execute("UPDATE actions SET due=?3 WHERE id=?1 AND COALESCE(text, '')=?2 AND status='open'", params![id, text, due])?;
+            }
+            replace_decisions_actions(t, s.meeting_id, s.decisions, s.actions)?;
+            set_replaced_decisions(t, s.meeting_id, s.replaced)?;
+            Ok(version)
+        })
+    }
+
+    /// Saves a correlated version of a summary with its references, in one step and only while
+    /// everything it was written from may still be read. Returns its version.
+    pub(crate) fn save_correlation(
+        &self,
+        meeting_id: &str,
+        scope: &RunScope,
+        markdown: &str,
+        (provider, model): (&str, Option<&str>),
+        refs: &[ReportRef],
+    ) -> Result<i64> {
+        self.try_tx(|t| {
+            super::privacy::require_readable(t, scope)?;
+            let version = save_report(t, meeting_id, markdown, Some(provider), model, true)?;
+            replace_refs(t, meeting_id, refs)?;
             Ok(version)
         })
     }
@@ -77,19 +198,6 @@ impl Db {
         })
     }
 
-    pub(crate) fn replace_refs(&self, meeting_id: &str, refs: &[ReportRef]) -> Result<()> {
-        self.tx(|t| {
-            t.execute("DELETE FROM report_refs WHERE meeting_id=?1", [meeting_id])?;
-            for r in refs {
-                t.execute(
-                    "INSERT INTO report_refs (meeting_id, kind, ref, title, url, verified, note) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                    params![meeting_id, r.kind, r.reference, r.title, r.url, r.verified as i64, r.note],
-                )?;
-            }
-            Ok(())
-        })
-    }
-
     pub fn refs(&self, meeting_id: &str) -> Result<Vec<ReportRef>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT id, kind, ref, title, url, verified, note FROM report_refs WHERE meeting_id=?1 ORDER BY id")?;
@@ -118,27 +226,7 @@ impl Db {
         decisions: &[String],
         actions: &[(Option<String>, String, Option<String>)],
     ) -> Result<()> {
-        let now = now_iso();
-        self.tx(|t| {
-            let done: Vec<String> = {
-                let mut st = t.prepare("SELECT text FROM actions WHERE meeting_id=?1 AND status='done'")?;
-                let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
-            t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
-            t.execute("DELETE FROM actions WHERE meeting_id=?1", [meeting_id])?;
-            for d in decisions {
-                t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
-            }
-            for (owner, text, due) in actions {
-                let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
-                t.execute(
-                    "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
-                    params![meeting_id, owner, text, due, status],
-                )?;
-            }
-            Ok(())
-        })
+        self.tx(|t| replace_decisions_actions(t, meeting_id, decisions, actions))
     }
 
     pub(crate) fn add_action(&self, meeting_id: &str, owner: Option<&str>, text: &str, due: Option<&str>) -> Result<i64> {
@@ -192,14 +280,15 @@ impl Db {
         })
     }
 
-    /// Standing decisions of the project's earlier meetings (not replaced, not confidential),
-    /// most recent first: (id, text, meeting start).
+    /// Standing decisions of the project's earlier meetings (not confidential, not replaced, or
+    /// replaced by `meeting_id` itself, whose summary is being written again), most recent first:
+    /// (id, text, meeting start).
     pub(crate) fn standing_decisions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<(i64, String, String)>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT d.id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
-                 WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 AND d.replaced_in IS NULL \
-                   AND COALESCE(d.text, '') <> '' \
+                 WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 \
+                   AND (d.replaced_in IS NULL OR d.replaced_in = ?2) AND COALESCE(d.text, '') <> '' \
                    AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
                  ORDER BY m.started_at DESC, d.id LIMIT 30",
             )?;
@@ -210,18 +299,8 @@ impl Db {
 
     /// Marks the decisions a meeting replaced, after first restoring those it had marked (its
     /// summary is being written again). `replaced`: (decision id, text of the new decision).
-    pub(crate) fn set_replaced_decisions(&self, meeting_id: &str, replaced: &[(i64, String)]) -> Result<()> {
-        let now = now_iso();
-        self.tx(|t| {
-            t.execute("UPDATE decisions SET replaced_in=NULL, replaced_by=NULL, replaced_at=NULL WHERE replaced_in=?1", [meeting_id])?;
-            for (id, by) in replaced {
-                t.execute(
-                    "UPDATE decisions SET replaced_in=?2, replaced_by=?3, replaced_at=?4 WHERE id=?1 AND meeting_id<>?2",
-                    params![id, meeting_id, by, now],
-                )?;
-            }
-            Ok(())
-        })
+    pub fn set_replaced_decisions(&self, meeting_id: &str, replaced: &[(i64, String)]) -> Result<()> {
+        self.tx(|t| set_replaced_decisions(t, meeting_id, replaced))
     }
 
     /// The decision stands again (the user says it was not replaced). `false` if it does not exist.
@@ -241,6 +320,20 @@ impl Db {
         })
     }
 
+    /// Open actions of the project's non-confidential meetings, most recent meeting first.
+    pub(crate) fn readable_open_actions(&self, project_id: i64) -> Result<Vec<Action>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
+                 m.title, m.started_at \
+                 FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                 WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY m.started_at DESC, a.id",
+            )?;
+            let rows = st.query_map([project_id], listed_action_row)?;
+            rows.collect()
+        })
+    }
+
     pub fn list_actions(&self, f: &ActionFilter) -> Result<Vec<Action>> {
         self.with(|c| {
             let mut st = c.prepare(
@@ -254,37 +347,54 @@ impl Db {
                    AND (?5 IS NULL OR m.project_id = ?5) \
                  ORDER BY a.status='done', m.started_at DESC, a.id",
             )?;
-            let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], |r| {
-                let mut a = action_row(r)?;
-                a.meeting_title = r.get(10)?;
-                a.meeting_started_at = r.get(11)?;
-                Ok(a)
-            })?;
+            let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], listed_action_row)?;
             rows.collect()
         })
     }
 
-    /// An action restated in a later meeting keeps its row; a due date given again replaces
-    /// the old one.
-    pub(crate) fn refresh_action_due(&self, id: i64, due: &str) -> Result<()> {
-        self.with(|c| c.execute("UPDATE actions SET due=?2 WHERE id=?1 AND status='open'", params![id, due]))?;
-        Ok(())
+    /// Clears the agent's check of an action. `false` when the action does not exist.
+    pub(crate) fn clear_action_check(&self, id: i64) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute("UPDATE actions SET check_status=NULL, check_evidence=NULL, check_url=NULL, checked_at=NULL WHERE id=?1", [id])
+        })?;
+        Ok(n > 0)
     }
 
-    /// Stores the agent's check of an action (status, evidence, link), or clears it (`None`).
-    /// `false` when the action does not exist.
+    /// Sets or clears the check of an action, whatever the agent was asked.
+    #[cfg(test)]
     pub(crate) fn set_action_check(&self, id: i64, check: Option<(&str, &str, Option<&str>)>) -> Result<bool> {
-        let (status, evidence, url, at) = match check {
-            Some((s, e, u)) => (Some(s), Some(e), u, Some(now_iso())),
-            None => (None, None, None, None),
-        };
+        let Some((status, evidence, url)) = check else { return self.clear_action_check(id) };
         let n = self.with(|c| {
             c.execute(
                 "UPDATE actions SET check_status=?2, check_evidence=?3, check_url=?4, checked_at=?5 WHERE id=?1",
-                params![id, status, evidence, url, at],
+                params![id, status, evidence, url, now_iso()],
             )
         })?;
         Ok(n > 0)
+    }
+
+    /// Stores the agent's checks of a project's actions, in one step and only while everything the
+    /// run read may still be read. Each one only while its row still holds the same text, in the same
+    /// readable meeting of the project: a summary written again may give its id to another action.
+    /// Returns how many of them say the action is done.
+    pub(crate) fn save_action_checks(&self, project_id: i64, scope: &RunScope, checks: &[(&Action, &Check)]) -> Result<usize> {
+        self.try_tx(|t| {
+            super::privacy::require_readable(t, scope)?;
+            let mut done = 0;
+            for (sent, c) in checks {
+                let n = t.execute(
+                    "UPDATE actions SET check_status=?2, check_evidence=?3, check_url=?4, checked_at=?5 \
+                     WHERE id=?1 AND meeting_id=?6 AND COALESCE(text, '')=?7 \
+                       AND EXISTS (SELECT 1 FROM meetings m JOIN projects p ON p.id = m.project_id \
+                                   WHERE m.id=?6 AND m.confidential=0 AND p.id=?8 AND p.confidential=0)",
+                    params![sent.id, c.status, c.evidence, c.url, now_iso(), sent.meeting_id, sent.text, project_id],
+                )?;
+                if n > 0 && c.status == "done" {
+                    done += 1;
+                }
+            }
+            Ok(done)
+        })
     }
 
     pub fn set_action_status(&self, id: i64, status: &str) -> Result<()> {

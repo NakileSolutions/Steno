@@ -13,12 +13,28 @@ use std::time::Duration;
 /// Dossier des données : `~/Library/Application Support/Steno` sur macOS,
 /// `~/.local/share/Steno` sous Linux (`$XDG_DATA_HOME/Steno`).
 pub(crate) fn home() -> PathBuf {
-    if let Ok(h) = std::env::var("STENO_HOME")
+    // Unit tests keep to their own folders, whatever the environment (see `user_dir`).
+    if !cfg!(test)
+        && let Ok(h) = std::env::var("STENO_HOME")
         && !h.is_empty()
     {
         return PathBuf::from(h);
     }
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno")
+    user_dir("data", dirs::data_dir())
+}
+
+/// Sténo's folder in one of the user's own (`kind`: `data` or `cache`).
+#[cfg(not(test))]
+fn user_dir(_kind: &str, parent: Option<PathBuf>) -> PathBuf {
+    parent.unwrap_or_else(|| PathBuf::from(".")).join("Steno")
+}
+
+/// Unit tests never read, write or delete the user's own folders: each one has its own (it runs on
+/// one thread), under the system's temporary folder.
+#[cfg(test)]
+fn user_dir(kind: &str, _parent: Option<PathBuf>) -> PathBuf {
+    let test: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
+    std::env::temp_dir().join(format!("steno-unit-tests-{}", std::process::id())).join(test).join(kind)
 }
 
 pub fn db_path() -> PathBuf {
@@ -27,10 +43,10 @@ pub fn db_path() -> PathBuf {
 
 /// Tampons audio temporaires : `~/Library/Caches/Steno` sur macOS, `~/.cache/Steno` sous Linux.
 pub(crate) fn cache_dir() -> PathBuf {
-    if std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
+    if !cfg!(test) && std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
         return home().join("cache");
     }
-    dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("Steno")
+    user_dir("cache", dirs::cache_dir())
 }
 
 /// Dossiers d'exécution des agents (un par réunion, stable pour la reprise de session).
@@ -85,7 +101,8 @@ fn models_dir_from(models: Option<&str>, steno_home: Option<&str>, data: Option<
 /// tampons, et base `scribe.db` → `steno.db` (avec ses fichiers WAL). Sans effet si les
 /// nouveaux emplacements existent déjà ou si `STENO_HOME` est fixé.
 pub fn migrate_legacy() -> std::io::Result<()> {
-    if std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
+    // Unit tests never move the user's own folders (see `user_dir`).
+    if cfg!(test) || std::env::var("STENO_HOME").map(|h| !h.is_empty()).unwrap_or(false) {
         return Ok(());
     }
     for (base, new) in [(dirs::data_dir(), home()), (dirs::cache_dir(), cache_dir())] {

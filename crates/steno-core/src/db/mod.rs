@@ -3,6 +3,7 @@
 mod jobs;
 mod maintenance;
 mod meetings;
+mod privacy;
 mod projects;
 mod reports;
 mod requests;
@@ -14,6 +15,9 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use privacy::Withdrawn;
+pub(crate) use projects::NewProject;
+pub(crate) use reports::NewSummary;
 pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
@@ -39,6 +43,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/012_replaced_decisions.sql"),
     include_str!("migrations/013_request_project.sql"),
     include_str!("migrations/014_calendar_series.sql"),
+    include_str!("migrations/015_project_source_rev.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -137,6 +142,11 @@ impl Db {
     /// that reads then writes fails with `SQLITE_BUSY_SNAPSHOT` without honouring
     /// `busy_timeout` when the other process wrote in between.
     pub(crate) fn tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<R>) -> Result<R> {
+        self.try_tx(|t| Ok(f(t)?))
+    }
+
+    /// [`Db::tx`] for a change that may be refused: any error rolls everything back.
+    pub(crate) fn try_tx<R>(&self, f: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<R>) -> Result<R> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let r = f(&tx)?;

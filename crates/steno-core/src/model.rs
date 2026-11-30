@@ -304,6 +304,9 @@ pub struct Job {
     pub attempts: i64,
     pub created_at: String,
     pub error: Option<String>,
+    /// Claim this run of the job was started under (`Db::claim_job`).
+    #[serde(skip)]
+    pub claim: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -369,18 +372,54 @@ pub struct Project {
     pub agent: Option<crate::settings::TierChoices>,
 }
 
-/// Settings of a project that narrow the global ones (`set_project_settings`).
+/// Settings of a project that narrow the global ones (`set_project_settings`). Read from a request,
+/// every field but `agent` must be there (`null` when it sets nothing) and no other one may be: a
+/// field left out or misspelt would mean "everything the settings allow".
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectSettings {
+    #[serde(deserialize_with = "present")]
     pub repo_ids: Option<Vec<i64>>,
+    #[serde(deserialize_with = "present")]
     pub connectors: Option<Vec<String>>,
+    #[serde(deserialize_with = "present")]
     pub correlation: Option<String>,
-    #[serde(default)]
     pub confidential: bool,
+    #[serde(deserialize_with = "present")]
     pub retention_days: Option<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict_agent")]
     pub agent: Option<crate::settings::TierChoices>,
+}
+
+/// A field that may be `null` but not left out.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    Option::deserialize(d)
+}
+
+/// The agent choices of a request, without unknown or missing fields: the settings' own type reads
+/// older and newer files, and lets both through.
+fn strict_agent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::settings::TierChoices>, D::Error> {
+    use crate::settings::{TierChoice, TierChoices};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Choice {
+        agent: String,
+        model: String,
+        effort: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Choices {
+        search: Choice,
+        summary: Choice,
+        quick: Choice,
+    }
+    let choice = |c: Choice| TierChoice { agent: c.agent, model: c.model, effort: c.effort };
+    Ok(Option::<Choices>::deserialize(d)?.map(|c| TierChoices {
+        search: choice(c.search),
+        summary: choice(c.summary),
+        quick: choice(c.quick),
+    }))
 }
 
 /// A project in the list, with its counters.

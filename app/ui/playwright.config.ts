@@ -38,6 +38,8 @@ function stenoServer(key: keyof typeof PORTS, fixture: string, speed: number) {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     STENO_HOME: freshHome(key),
+    // Same language as the browser (`locale: 'fr-FR'`), whatever the computer's.
+    LANGUAGE: 'fr',
     PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH ?? ''}`,
     STENO_SIDECAR: `${STENO} replay ${fixture} --speed ${speed}`,
   };

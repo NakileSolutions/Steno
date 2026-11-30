@@ -1,6 +1,6 @@
 use super::agent::TierChoice;
 use super::audio::{default_call_apps, is_browser_bundle, linux_call_apps, macos_call_apps, too_broad_bundle};
-use super::locale::{lang_from_code, lang_from_env};
+use super::locale::{lang_from_code, lang_from_env, macos_lang};
 use super::voice::default_verbs;
 use super::*;
 
@@ -236,6 +236,24 @@ fn langue_systeme() {
     assert_eq!(lang_from_env(env(&[("LANG", "de_DE.UTF-8")])), "en");
     assert_eq!(lang_from_env(env(&[("LC_ALL", "fr_CA.UTF-8"), ("LANG", "en_US.UTF-8")])), "fr");
     assert_eq!(lang_from_env(env(&[])), "fr");
+}
+
+/// macOS: a `LANGUAGE` set on purpose wins over the preferences, which win over `LANG`.
+#[test]
+fn macos_language_order() {
+    let env =
+        |vars: &'static [(&'static str, &'static str)]| move |k: &str| vars.iter().find(|(name, _)| *name == k).map(|(_, v)| v.to_string());
+    let english = || "(\n    \"en-US\",\n    \"fr-FR\"\n)\n".to_string();
+    let french = || "(\n    \"fr-FR\"\n)\n".to_string();
+    assert_eq!(macos_lang(env(&[("LANGUAGE", "fr"), ("LANG", "en_US.UTF-8")]), english), "fr");
+    assert_eq!(macos_lang(env(&[("LANGUAGE", "en_GB:fr")]), french), "en");
+    for unset in [&[("LANG", "en_US.UTF-8")][..], &[("LANGUAGE", " "), ("LANG", "en_US.UTF-8")]] {
+        assert_eq!(macos_lang(env(unset), french), "fr");
+    }
+    assert_eq!(macos_lang(env(&[("LANG", "fr_FR.UTF-8")]), english), "en", "LANG is set by the terminal");
+    assert_eq!(macos_lang(env(&[("LANG", "de_DE.UTF-8")]), String::new), "en");
+    assert_eq!(macos_lang(env(&[]), String::new), "fr");
+    assert_eq!(macos_lang(env(&[("LANGUAGE", "fr")]), || panic!("the preferences are not read")), "fr");
 }
 
 #[test]

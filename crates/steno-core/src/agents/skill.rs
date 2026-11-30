@@ -146,7 +146,7 @@ pub async fn install() -> Result<SkillStatus> {
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let Err(e) = run(&path, &args).await {
-            tracing::warn!("{agent} : déclaration du serveur MCP {NAME} impossible : {e}");
+            tracing::warn!("{agent}: cannot declare the MCP server {NAME}: {e:?}");
             errors.push((agent, e));
         }
     }

@@ -8,23 +8,22 @@ pub(crate) fn lang_from_code(code: &str) -> &'static str {
     if base == "fr" || base.len() < 2 || base == "posix" { "fr" } else { "en" }
 }
 
-/// Langue du système, `fr` ou `en` : préférences de l'utilisateur sur macOS, variables de
-/// langue (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) ailleurs.
+/// System language, `fr` or `en`: on macOS the `LANGUAGE` variable (never set by Finder or
+/// Terminal: only on purpose), then the user's preferences, then `LANG`; elsewhere the language
+/// variables (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`).
 pub(crate) fn system_lang() -> &'static str {
     static L: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     L.get_or_init(|| {
         #[cfg(target_os = "macos")]
         {
-            let from_env = std::env::var("LANG").unwrap_or_default();
-            let mac = crate::paths::command("/usr/bin/defaults")
-                .args(["read", "-g", "AppleLanguages"])
-                .output()
-                .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-                .unwrap_or_default();
-            let first = mac.split(['"', ',', '(', ')', '\n', ' ']).find(|w| w.len() >= 2).unwrap_or(&from_env).to_lowercase();
-            let pick = if first.is_empty() { from_env.to_lowercase() } else { first };
-            lang_from_code(&pick)
+            let preferences = || {
+                crate::paths::command("/usr/bin/defaults")
+                    .args(["read", "-g", "AppleLanguages"])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                    .unwrap_or_default()
+            };
+            macos_lang(|k| std::env::var(k).ok(), preferences)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -33,14 +32,31 @@ pub(crate) fn system_lang() -> &'static str {
     })
 }
 
+/// First language of a `LANGUAGE` list (`fr:en`).
+fn first_language(list: &str) -> Option<&str> {
+    list.split(':').map(str::trim).find(|x| !x.is_empty())
+}
+
+/// Language on macOS; `preferences` gives the output of `defaults read -g AppleLanguages`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only macOS has system language preferences"))]
+pub(crate) fn macos_lang(get: impl Fn(&str) -> Option<String>, preferences: impl FnOnce() -> String) -> &'static str {
+    let chosen = get("LANGUAGE").unwrap_or_default();
+    if let Some(first) = first_language(&chosen) {
+        return lang_from_code(first);
+    }
+    match preferences().split(['"', ',', '(', ')', '\n', ' ']).find(|w| w.len() >= 2) {
+        Some(first) => lang_from_code(first),
+        None => lang_from_code(&get("LANG").unwrap_or_default()),
+    }
+}
+
 /// Langue d'après les variables de langue POSIX, dans l'ordre de priorité de gettext :
 /// `LANGUAGE` (liste « fr:en », première entrée), `LC_ALL`, `LC_MESSAGES`, `LANG`.
 #[cfg_attr(target_os = "macos", allow(dead_code, reason = "macOS reads the language from the system preferences"))]
 pub(crate) fn lang_from_env(get: impl Fn(&str) -> Option<String>) -> &'static str {
     for key in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
         let v = get(key).unwrap_or_default();
-        let first = v.split(':').map(str::trim).find(|x| !x.is_empty()).unwrap_or("");
-        if !first.is_empty() {
+        if let Some(first) = first_language(&v) {
             return lang_from_code(first);
         }
     }

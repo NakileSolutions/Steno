@@ -448,7 +448,7 @@ pub(crate) fn update_project(
     language: Option<String>,
 ) -> R<ProjectDetail> {
     main_window_only(&window)?;
-    st.core.update_project(id, &name, context.as_deref().unwrap_or_default(), template.as_deref(), language.as_deref()).map_err(er)
+    st.core.update_project(id, &name, context.as_deref(), template.as_deref(), language.as_deref()).map_err(er)
 }
 
 #[tauri::command]
@@ -556,9 +556,14 @@ pub(crate) fn refresh_project_status(window: tauri::WebviewWindow, st: State<'_,
 }
 
 #[tauri::command]
-pub(crate) fn apply_context_proposal(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<ProjectDetail> {
+pub(crate) fn apply_context_proposal(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: i64,
+    proposal: Option<String>,
+) -> R<ProjectDetail> {
     main_window_only(&window)?;
-    st.core.apply_context_proposal(id).map_err(er)
+    st.core.apply_context_proposal(id, proposal.as_deref()).map_err(er)
 }
 
 #[tauri::command]

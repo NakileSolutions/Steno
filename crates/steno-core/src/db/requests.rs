@@ -2,6 +2,7 @@
 
 use super::Db;
 use super::rows::{REQUEST_COLS, request_row};
+use crate::core::RunScope;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
@@ -53,6 +54,8 @@ impl Db {
         .map(|n| n > 0)
     }
 
+    /// Records how a request ended. `false` when it was no longer queued or running (cancelled in
+    /// the meantime): nothing changes then.
     pub(crate) fn finish_request(
         &self,
         id: &str,
@@ -61,10 +64,11 @@ impl Db {
         answer_md: Option<&str>,
         tools_used: &[String],
         error: Option<&str>,
-    ) -> Result<()> {
-        self.with(|c| {
+    ) -> Result<bool> {
+        let n = self.with(|c| {
             c.execute(
-                "UPDATE requests SET status=?2, finished_at=?3, summary=?4, answer_md=?5, tools_used=?6, error=?7 WHERE id=?1",
+                "UPDATE requests SET status=?2, finished_at=?3, summary=?4, answer_md=?5, tools_used=?6, error=?7 \
+                 WHERE id=?1 AND status IN ('queued','running')",
                 params![
                     id,
                     status,
@@ -76,7 +80,65 @@ impl Db {
                 ],
             )
         })?;
+        Ok(n > 0)
+    }
+
+    /// Message of a request cancelled by a change of privacy or membership.
+    pub(crate) fn set_cancelled_summary(&self, id: &str, summary: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE requests SET summary=?2 WHERE id=?1 AND status='cancelled'", params![id, summary]))?;
         Ok(())
+    }
+
+    /// [`Db::finish_request`] with the agent's answer, only while everything it was written from may
+    /// still be read.
+    pub(crate) fn finish_answered(
+        &self,
+        id: &str,
+        scope: &RunScope,
+        summary: &str,
+        answer_md: &str,
+        tools_used: &[String],
+    ) -> Result<bool> {
+        let tools = serde_json::to_string(tools_used)?;
+        self.try_tx(|t| {
+            super::privacy::require_readable(t, scope)?;
+            let n = t.execute(
+                "UPDATE requests SET status='done', finished_at=?2, summary=?3, answer_md=?4, tools_used=?5, error=NULL \
+                 WHERE id=?1 AND status IN ('queued','running')",
+                params![id, now_iso(), summary, answer_md, tools],
+            )?;
+            Ok(n > 0)
+        })
+    }
+
+    /// The answer about to be written may quote what the project's meetings contributed at that
+    /// source revision (see [`Db::replayable_requests`]).
+    #[doc(hidden)]
+    pub fn set_request_context(&self, id: &str, project_id: i64, source_rev: i64) -> Result<()> {
+        self.with(|c| {
+            c.execute("UPDATE requests SET context_project=?2, context_rev=?3 WHERE id=?1", params![id, project_id, source_rev])
+        })?;
+        Ok(())
+    }
+
+    /// Requests of a meeting as they may be sent to an agent again: without the answers that may
+    /// quote what its project withdrew since.
+    pub fn replayable_requests(&self, meeting_id: &str) -> Result<Vec<Request>> {
+        let stale: Vec<String> = self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT r.id FROM requests r JOIN meetings m ON m.id = r.meeting_id \
+                 WHERE r.meeting_id=?1 AND r.context_project IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p \
+                   WHERE p.id = r.context_project AND p.id = m.project_id AND p.source_rev = r.context_rev)",
+            )?;
+            let rows = st.query_map([meeting_id], |r| r.get(0))?;
+            rows.collect()
+        })?;
+        let mut list = self.requests(meeting_id)?;
+        for r in list.iter_mut().filter(|r| stale.contains(&r.id)) {
+            r.summary = None;
+            r.answer_md = None;
+        }
+        Ok(list)
     }
 
     pub fn requests(&self, meeting_id: &str) -> Result<Vec<Request>> {

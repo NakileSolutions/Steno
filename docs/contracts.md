@@ -88,7 +88,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   correlation is off (settings or project), when there is no open action or no readable source,
   or while another check of the project is pending. The answer's `{"checks": [{id, status,
   evidence, url}]}` is kept only for the ids sent, with a known status (`unknown` otherwise) and
-  an http(s) link; nothing else changes (an action is only closed by the user). An AI job.
+  an http(s) link, and only while the action is still the same (text, meeting) and may still be
+  read; nothing else changes (an action is only closed by the user). Without a readable `checks`
+  array the job fails. An AI job.
 - `jobs.type = 'project_status'` (payload `{"project_id": n}`, no `meeting_id`): the agent (summary
   use, the project's agent if it sets one, no tool) rewrites the project status from its last 6
   summaries (without the correlation section), up to 30 open actions, 20 decisions and the
@@ -96,10 +98,45 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   project without a summary. Queued by `refresh_project_status`, then after each new summary of
   a project that already has a status (not archived, not confidential). The answer's
   `{"context_proposal": "…" | null}` is kept only when it differs from the base context (8,000
-  characters at most). An AI job.
+  characters at most). The status is `stale` once a summary exists that it was not written from; one
+  that ended while the status was being written queues another update. An AI job.
+- **Withdrawn meetings and projects**: a meeting made confidential, deleted or moved out of its
+  project, and a project made confidential, deleted or merged, change in one transaction with what
+  depends on them. The status and base context proposal of the project the meeting leaves are
+  forgotten (the status is written again after the next summary, as long as the user asked for one),
+  and so are the agent sessions and the action checks of its meetings (`projects.source_rev` is
+  raised, once per change). A meeting in which nothing was said, written or answered takes nothing
+  away. Answers that may quote what was withdrawn stay, but are not sent to an agent again
+  (`requests.context_project` / `context_rev`). Runs in flight that read what was withdrawn are
+  stopped and their answer is dropped, even when it comes anyway (checked again in the transaction
+  that saves it). A request ends `cancelled`. A `check_actions` or `project_status` job starts again
+  from what it may still read, or not at all. In the same project, a `report` or a `correlate`
+  starts again with what the settings say now. In another project (or none), a `report` only starts
+  again with the same agent and model, and a `correlate` only where the correlation is automatic, with
+  the same agent and model and no more repositories or connectors; otherwise the job ends in error with
+  the usual notification (and the meeting in `error` for a summary): nothing is sent that the user did
+  not ask for. A `correlate` whose meeting is now where the correlation is off ends `cancelled`, without
+  a notification. The same holds
+  for a `correlate` job, or a job queued again, whose meeting changes project while it waits (payload
+  `origin`: project, agent, model, repositories and connectors it was queued with). Joining a first project
+  that is not confidential withdraws nothing: what was already sent is answered; a request still being
+  prepared is prepared again for the project; a `correlate` that waits runs if its agent and model are
+  the same and it reads nothing more. Pending jobs and requests of a confidential or deleted
+  meeting or project are cancelled, questions about a deleted project included (they never become
+  questions about every meeting). What is already written in the saved summaries of **other**
+  meetings is theirs: an action or a decision of the withdrawn meeting that they restate stays there,
+  and is read with them, until they are written again; a due date that it gave to an action of another
+  meeting stays with that action.
+- **Policy reads fail closed**: a project, or its `repo_ids`, `connectors` or `agent`, that cannot be
+  read is an error, never "no restriction"; an agent run is refused when its meeting or its project
+  is confidential or missing.
 - `jobs.status`: a `request` job abandoned after 3 attempts also moves its request to
   `error`. A request is only set `running` from `queued` or `running` (never after a
-  cancellation).
+  cancellation), and an end never replaces a cancellation, for a request or a job; a job's end is
+  only recorded by the run that claimed it (`jobs.claim`). `requests.error` is written in the
+  settings' language. Every failure
+  after a request is `running` ends it. The payload of a question about a project also holds its
+  `project_id`.
 - `jobs.status`: a job whose task panics moves to `error` (« tâche interrompue par une erreur
   interne »), and so does its request when it is still `queued` or `running`; the job's
   concurrency slot is freed. As on an ordinary failure, a panicking `report` moves its meeting
@@ -128,6 +165,7 @@ Migrations after `001_init.sql` (the schema above):
 | `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. |
 | `013_request_project.sql` | `requests.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a history question about one project's meetings (`ask_history` with `projectId`); `NULL` = all meetings. |
 | `014_calendar_series.sql` | `meeting_context.event_series TEXT`, `meeting_context.event_title TEXT`: series and title of the calendar event a meeting is linked to; `project_series(series PRIMARY KEY, project_id REFERENCES projects ON DELETE CASCADE, title, added_at)`: calendar series whose occurrences join a project, index `project_series(project_id)`. |
+| `015_project_source_rev.sql` | `projects.source_rev INTEGER DEFAULT 0`: raised each time one of its meetings may no longer be read (made confidential, deleted, moved out), so that a run started before saves nothing; `project_status.inputs TEXT`: the summaries the status was written from (`<count>:<sum of versions>`, `NULL` = written before this column). `requests.context_project INTEGER`, `requests.context_rev INTEGER`: project whose meetings an answer may quote, and its revision then. `jobs.claim TEXT`: the run a job was claimed by. Indexes `actions(meeting_id)` and `jobs(meeting_id)`. Also makes confidential the meetings of confidential projects, and forgets what nothing tells the origin of, when there ever was a project: statuses and proposals, action checks, agent sessions, and the replay of earlier answers. |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -589,7 +627,7 @@ type ProjectBrief = { last_meeting: { id: string; title: string | null; started_
   decisions: Decision[] /* standing ones */; questions: string /* markdown */; actions: Action[] };
 type ProjectStatus = { markdown: string; updated_at: string;
   context_proposal: string | null /* base context suggested by the agent, applied only if accepted */;
-  stale: boolean /* a summary of the project was written after it */ };
+  stale: boolean /* a summary of the project is not in it */ };
 type ProjectSuggestion = { key: string; name: string; project_id: number | null;
   meetings: { id: string; title: string | null; started_at: string }[] /* newest first */ };
 type ProjectReport = { meeting_id: string; title: string | null; started_at: string; version: number;
@@ -685,24 +723,24 @@ type Settings = /* section 4 */;
 | `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first) |
 | `get_project` | `id: number` | `ProjectDetail` |
 | `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
-| `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
-| `set_project_settings` | `id: number, settings: { repoIds: number[] \| null, connectors: string[] \| null, correlation: "off" \| "on_demand" \| "auto" \| null, confidential: boolean, retentionDays: number \| null, agent?: { search, summary, quick: { agent, model, effort } } \| null }` | `ProjectDetail`. `agent`: agent, model and reasoning effort per use for the project's meetings (all their runs: live requests, summary, correlation, recaps); a use whose agent is set takes the project's model and effort, a blank field keeps the settings'; unknown agents and invalid efforts are refused, all blank = no project agent. The connectors of the project's search agent apply, still only those whose write tools it can block. Settings that **narrow** the global ones for the project's meetings, never widen them: the readable repositories and connectors of their agent runs (live requests, correlation) are those checked in Settings **and** kept by the project (unknown ids and names are dropped; `null` = all of them); the correlation mode replaces the meeting's (Settings → Correlation « off » still wins); a confidential project makes all its meetings confidential, a meeting joining it too, and a meeting of a confidential project cannot be made non-confidential (unticking the project leaves its meetings confidential); transcript retention in days, refused when longer than `privacy.transcript_retention_days` |
+| `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept; left out: unchanged), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
+| `set_project_settings` | `id: number, settings: { repoIds: number[] \| null, connectors: string[] \| null, correlation: "off" \| "on_demand" \| "auto" \| null, confidential: boolean, retentionDays: number \| null, agent?: { search, summary, quick: { agent, model, effort } } \| null }` | `ProjectDetail`. `agent`: agent, model and reasoning effort per use for the project's meetings (all their runs: live requests, summary, correlation, recaps); a use whose agent is set takes the project's model and effort, a blank field keeps the settings'; unknown agents, invalid models and invalid efforts are refused, all blank = no project agent. Every field but `agent` is required (`null` when it sets nothing), and an unknown field is refused, in `agent` too. The connectors of the project's search agent apply, still only those whose write tools it can block. Settings that **narrow** the global ones for the project's meetings, never widen them: the readable repositories and connectors of their agent runs (live requests, correlation) are those checked in Settings **and** kept by the project (unknown ids and names are dropped, the names being those of the search agent these settings lead to, kept as they are while its connectors were never listed; `null` = all of them); the correlation mode replaces the meeting's (Settings → Correlation « off » still wins); a confidential project makes all its meetings confidential (at once, with its pending work cancelled), a meeting created in it or joining it too, and a meeting of a confidential project cannot be made non-confidential (unticking the project leaves its meetings confidential); transcript retention in days, refused when longer than `privacy.transcript_retention_days` |
 | `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
-| `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live) |
+| `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live); its jobs and questions, queued or running, are cancelled |
 | `add_project_file` | `id: number, name, data` (base64, 20 MB max) | `ProjectFile`: document of the base context, text extracted as for `add_context_file`. With each report of the project's meetings, the meeting's own documents come first within the 150,000 characters of documents; the project's get what is left, up to `doc_limit` (100,000) |
 | `delete_project_file` | `fileId` | `null` |
 | `list_project_reports` | `id: number` | `ProjectReport[]`: current report of each of the project's meetings (confidential ones excluded), newest meeting first |
-| `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree, and what earlier meetings of the project left open: their open actions (30 at most, with their id) and the open questions of the latest earlier report. The summary then gets « ## Depuis la dernière fois » (« Since last time » in English), and an action of the meeting that restates one of those open actions carries `"continues": <id>` in the final JSON block: it is not created again, the earlier action stays open and takes the new due date if one is given |
+| `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree, and what earlier, non-confidential meetings of the project left open: their open actions (30 at most, with their id) and the open questions of the latest earlier report. The summary then gets « ## Depuis la dernière fois » (« Since last time » in English), and an action of the meeting that restates one of those open actions carries `"continues": <id>` in the final JSON block: it is not created again, the earlier action stays open and takes the new due date if one is given |
 | `suggest_projects` | — | `ProjectSuggestion[]` `{key, name, project_id, meetings: [{id, title, started_at}]}`: finished meetings without a project whose titles were given (user, calendar, call window; not inferred) and match once dates and numbers are left out (normalized title `key`), 2 meetings at least, largest series first (20 at most). `name`: the most frequent spelling of the title without dates nor call app suffix; `project_id`: a non-archived project with the same name, which the meetings would join. Nothing is attached: the user reviews the meetings first. Dismissed series are left out |
 | `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
-| `export_project` | `id: number` | `string`: project template as TOML (`name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`). Repositories, connectors, documents, meetings and dates are never in it |
-| `merge_projects` | `from: number, into: number` | `ProjectDetail` (`into`): the meetings of `from` move to `into` with their actions and decisions (confidential if `into` is), its documents and history questions follow, its base context is added after `into`'s, then `from` is deleted. `into` keeps its name and settings. Refused into itself or into an archived project |
+| `export_project` | `id: number` | `string`: project template as TOML (`name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`; the agent is named when the project sets one, or next to a model or an effort). Repositories, connectors, documents, meetings and dates are never in it |
+| `merge_projects` | `from: number, into: number` | `ProjectDetail` (`into`): the meetings of `from` move to `into` with their actions and decisions (confidential if `into` is), its documents and history questions follow, its base context is added after `into`'s, then `from` is deleted. `into` keeps its name and settings. Refused into itself, into an archived project, from a confidential project into one that is not, or when the base context would exceed 60,000 characters or the documents 100,000 (`doc_limit`). One transaction: a refused or failed merge changes nothing. The status of `into` is forgotten |
 | `export_project_markdown` | `id: number` | `string`: the whole project as one Markdown document, for the user (a local export, confidential meetings included, nothing sent anywhere): base context, status, pending actions with their checks, done actions, standing then replaced decisions, and every summary oldest first (headings moved down under `### <title> — <date>`) |
-| `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`, a retention longer than the settings' is shortened to theirs, unknown formats, languages and agents (and invalid efforts) are dropped; invalid TOML or a missing name is refused |
+| `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`; the `agent` of a use is never imported, and its `model` and `effort` are only kept when the template names the agent and it is the user's own for that use; a retention longer than the settings' is shortened to theirs, and left out when the settings keep everything; unknown formats and languages, invalid models and efforts are dropped; invalid TOML or a missing name is refused, and nothing is created |
 | `check_project_actions` | `id: number` | `null`: queues a `check_actions` job (see `jobs.type`); refused with the reason when it cannot run |
 | `dismiss_action_check` | `id: number` (action) | `null`: clears the agent's check of the action; the action is unchanged |
 | `refresh_project_status` | `id: number` | `null`: queues a `project_status` job; refused with the reason when it cannot run or one is pending |
-| `apply_context_proposal` | `id: number` | `ProjectDetail`: the base context replaced by the agent's proposal, which is then cleared |
+| `apply_context_proposal` | `id: number, proposal?: string` | `ProjectDetail`: the base context replaced by the agent's proposal, which is then cleared; refused when it is no longer `proposal` (the one the user read) |
 | `dismiss_context_proposal` | `id: number` | `null`: clears the proposal; the base context is unchanged |
 | `restore_decision` | `id: number` | `null`: a decision marked as replaced stands again |
 | `link_calendar_series` | `meetingId: string, link: boolean` | `number`: links the calendar series of the meeting's recurring event to the meeting's project (refused without a series or a project, or into an archived project), and brings the series' meetings without a project into it (count returned); `link: false` unlinks it. Later occurrences join the project when they are planned from the calendar or linked to a meeting when listening starts; one that joins a confidential project becomes confidential |

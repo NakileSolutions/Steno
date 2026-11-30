@@ -52,6 +52,24 @@ static TABLE: &[(&str, &str)] = &[
     ("projet introuvable", "project not found"),
     ("le nom du projet est vide", "the project name is empty"),
     ("ce projet est archivé", "this project is archived"),
+    ("projet illisible", "unreadable project"),
+    ("tâche illisible", "unreadable job"),
+    ("réglages du projet {} illisibles", "unreadable settings of project {}"),
+    ("la corrélation est désactivée", "correlation is disabled"),
+    ("le titre contient un mot d'exclusion", "the title contains an exclusion word"),
+    ("les réunions utilisées ont changé entre-temps", "the meetings used have changed in the meantime"),
+    ("l'agent n'a pas renvoyé de vérification lisible", "the agent returned no readable check"),
+    (
+        "la proposition de contexte a changé : relisez-la avant de l'accepter",
+        "the context proposal has changed: read it again before accepting it",
+    ),
+    (
+        "un projet confidentiel ne peut pas être fusionné dans un projet qui ne l'est pas",
+        "a confidential project cannot be merged into one that is not",
+    ),
+    ("le contexte fusionné dépasserait {} caractères", "the merged context would exceed {} characters"),
+    ("les documents fusionnés dépasseraient {} caractères", "the merged documents would exceed {} characters"),
+    ("suggestions de projets écartées illisibles", "unreadable dismissed project suggestions"),
     ("langue inconnue : {}", "unknown language: {}"),
     ("mode de corrélation inconnu : {}", "unknown correlation mode: {}"),
     ("durée de conservation invalide", "invalid retention period"),
@@ -248,6 +266,7 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
+    ("abandonnée après 3 essais", "given up after 3 attempts"),
     // ------------------------------------------------------------ context/
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",
@@ -558,7 +577,7 @@ pub fn localize(lang: &str, msg: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -669,6 +688,57 @@ mod tests {
         );
     }
 
+    /// Reasons that are not error literals: why a correlation or an action check is refused, and why
+    /// a run was dropped.
+    #[test]
+    fn blocked_reasons_are_translated() {
+        use crate::model::{Meeting, ProjectSettings};
+        let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let project = core.create_project("Nova").unwrap().project.id;
+        let m = Meeting {
+            id: "m".into(),
+            title: Some("Entretien annuel".into()),
+            title_source: None,
+            started_at: "2026-11-26T10:30:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: Some(project),
+        };
+        let mut seen = vec![];
+        let mut check = |m: &Meeting, en: &str| {
+            let fr = crate::correlate::blocked_reason(&core.inner, m).unwrap();
+            assert_eq!(localize("en", &fr), en);
+            assert_eq!(localize("en", &format!("Corrélation impossible : {fr}")), format!("Cannot correlate: {en}"));
+            seen.push(fr);
+        };
+        check(&Meeting { confidential: true, ..m.clone() }, "confidential meeting: no AI calls");
+        check(&Meeting { correlation: Some("off".into()), ..m.clone() }, "correlation is disabled");
+        check(&Meeting { project_id: Some(9999), ..m.clone() }, "unreadable project");
+        let mut s = core.settings();
+        s.correlation.mode = "on_demand".into();
+        s.correlation.exclude_words = vec!["entretien".into()];
+        core.save_settings(s).unwrap();
+        check(&m, "the title contains an exclusion word");
+        core.set_project_settings(project, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        check(&m, "confidential project: no AI calls");
+        assert_eq!(seen.len(), 5);
+
+        let p = core.project_detail(project).unwrap().project;
+        let reason = crate::action_check::blocked_reason(&core.inner, &p).unwrap();
+        assert_eq!(
+            localize("en", &format!("Vérification des actions impossible : {reason}")),
+            "Cannot check the actions: confidential project: no AI calls"
+        );
+        let off = crate::model::Project { confidential: false, correlation: Some("off".into()), ..p };
+        assert_translated(&crate::action_check::blocked_reason(&core.inner, &off).unwrap());
+        assert_translated(&crate::core::SourcesChanged::default().to_string());
+    }
+
     #[tokio::test]
     async fn api_errors_are_translated() {
         let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
@@ -734,7 +804,7 @@ fn prod() { anyhow::bail!("erreur après {x}"); }
     }
 
     /// Index just past the string literal, char literal or comment that starts at `i`, if any.
-    fn skip_non_code(src: &str, i: usize) -> Option<usize> {
+    pub(crate) fn skip_non_code(src: &str, i: usize) -> Option<usize> {
         let b = src.as_bytes();
         let find = |from: usize, pat: &[u8]| {
             b.get(from..).and_then(|rest| rest.windows(pat.len()).position(|w| w == pat)).map_or(b.len(), |p| from + p + pat.len())
@@ -853,7 +923,7 @@ fn prod() { anyhow::bail!("erreur après {x}"); }
 
     /// `src` without the items marked `#[cfg(test)]` (a `mod tests;` declaration, an inline test
     /// module, a test helper): the production code after them is kept.
-    fn strip_cfg_test(src: &str) -> String {
+    pub(crate) fn strip_cfg_test(src: &str) -> String {
         const ATTR: &[u8] = b"#[cfg(test)]";
         const ITEM_KEYWORDS: &[&str] = &[
             "mod",
@@ -944,7 +1014,7 @@ fn prod() { anyhow::bail!("erreur après {x}"); }
         re.replace_all(&lit, "{}").replace('\u{1}', "{").replace('\u{2}', "}")
     }
 
-    fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    pub(crate) fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {

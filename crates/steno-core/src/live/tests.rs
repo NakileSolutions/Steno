@@ -266,10 +266,47 @@ async fn failed_recording_preparation_releases_the_meeting() {
     assert!(!session.accepting_segments);
     assert!(session.meeting.is_none());
     assert_eq!(core.db().get_meeting(&m.id).unwrap().unwrap().status, "error");
-    session.sidecar.take().unwrap().shutdown().await;
+    // "Confidential" ticked before listening still holds for the next try, planned or not.
+    session.next_confidential = true;
+    let mut again = test_meeting(&format!("unwritable-{}", uuid::Uuid::new_v4()));
+    again.status = "planned".into();
+    core.db().insert_meeting(&again).unwrap();
+    let again_path = crate::paths::cache_dir().join(&again.id);
+    std::fs::write(&again_path, b"not a directory").unwrap();
+    assert!(session.create_meeting(None, "user", None, None).await.is_err());
+    assert!(core.db().get_meeting(&again.id).unwrap().unwrap().confidential);
+    assert!(session.next_confidential, "not used up by a meeting that did not start");
+    let retry = session.create_meeting(Some("Synthetic retry".into()), "user", None, None).await.unwrap();
+    assert!(retry.confidential && core.db().get_meeting(&retry.id).unwrap().unwrap().confidential);
+    assert!(!session.next_confidential, "used up");
+    session.end_meeting_with_timeout(Duration::from_millis(10)).await.unwrap();
+    std::fs::remove_file(again_path).unwrap();
+    if let Some(sidecar) = session.sidecar.take() {
+        sidecar.shutdown().await;
+    }
     core.inner.tasks.close();
     tokio::time::timeout(Duration::from_secs(3), core.inner.tasks.wait()).await.unwrap();
     std::fs::remove_file(path).unwrap();
+}
+
+/// A planned meeting started in another project: the runs that read it in the former one stop.
+#[tokio::test]
+async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let (from, to) = (core.create_project("Nova").unwrap().project.id, core.create_project("Orion").unwrap().project.id);
+    let mut m = test_meeting("planned");
+    (m.status, m.project_id) = ("planned".into(), Some(from));
+    core.db().insert_meeting(&m).unwrap();
+    core.add_note("planned", "Synthetic note").unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let scope = crate::core::RunScope { project: Some(from), sources: vec!["planned".into()], ..Default::default() };
+    let run = core.inner.register_run(scope, cancel.clone());
+    let mut session = Session::new(core.inner.clone(), false);
+    session.next_confidential = true;
+    let started = session.create_meeting(None, "user", None, Some(to)).await.unwrap();
+    assert_eq!((started.id.as_str(), started.project_id, started.confidential), ("planned", Some(to), true));
+    assert!(cancel.is_cancelled() && run.withdrawn());
+    assert!(!session.next_confidential);
 }
 
 fn assign_speakers(segments: &[Segment], turns: &[Turn]) -> Vec<(i64, String)> {

@@ -6,6 +6,8 @@ mod claude_code;
 mod codex;
 mod custom;
 mod error;
+#[cfg(test)]
+pub(crate) mod fake;
 mod gemini;
 mod grok;
 mod opencode;
@@ -200,6 +202,10 @@ pub(crate) trait AgentAdapter: Send + Sync {
 
 /// Construit l'adaptateur choisi. `custom_command` sert à l'adaptateur `custom`.
 pub(crate) fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn AgentAdapter>> {
+    #[cfg(test)]
+    if let Some(fake) = fake::installed(id) {
+        return Some(fake);
+    }
     Some(match id {
         "claude-code" => Arc::new(ClaudeCode),
         "codex" => Arc::new(Codex),

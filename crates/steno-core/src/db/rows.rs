@@ -145,6 +145,8 @@ pub(super) fn connector_row(r: &Row<'_>) -> rusqlite::Result<Connector> {
     })
 }
 
+pub(super) const JOB_COLS: &str = "id, type, meeting_id, payload, status, attempts, created_at, error, claim";
+
 pub(super) fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
     let payload: Option<String> = r.get(3)?;
     Ok(Job {
@@ -156,5 +158,6 @@ pub(super) fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
         attempts: r.get(5)?,
         created_at: r.get(6)?,
         error: r.get(7)?,
+        claim: r.get(8)?,
     })
 }
