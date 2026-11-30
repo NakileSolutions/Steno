@@ -552,6 +552,8 @@ const en: Record<string, string> = {
   'Quelques questions pour bien démarrer : l’IA s’en sert pour chaque compte rendu du projet. Répondez à celles qui comptent, laissez les autres vides.': 'A few questions to get started: the AI uses the answers for each summary of the project. Answer those that matter, leave the others blank.',
   'Ajouter au contexte': 'Add to the context',
   'Compléter avec les questions': 'Complete with the questions',
+  'Brief du projet': 'Project brief',
+  'Avant la prochaine réunion': 'Before the next meeting',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
 };

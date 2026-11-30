@@ -69,7 +69,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   décision qui en remplace une plus ancienne du projet, le compte rendu le signale et l'ancienne
   décision apparaît comme remplacée (vous pouvez indiquer qu'elle tient toujours). Le contexte de
   base d'un nouveau projet se prépare avec quelques questions (objectif, interlocuteurs,
-  échéances, vocabulaire, points d'attention).
+  échéances, vocabulaire, points d'attention). Avant une réunion, la page du projet et la
+  préparation d'une réunion prévue affichent un brief : actions ouvertes (en retard d'abord, avec
+  la vérification de l'agent), décisions de la dernière réunion et questions restées ouvertes.
 - **Formats de sortie** : standard, daily, point client, atelier, arbitrage, mail de synthèse,
   message Slack/Teams, et vos propres formats enregistrés sur l'ordinateur, écrits à la main
   ou déduits d'un compte rendu que vous aimez. Une réunion récurrente reprend le format choisi

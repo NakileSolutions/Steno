@@ -555,6 +555,12 @@ pub(crate) fn dismiss_context_proposal(window: tauri::WebviewWindow, st: State<'
     st.core.dismiss_context_proposal(id).map_err(er)
 }
 
+/// Read-only.
+#[tauri::command]
+pub(crate) fn project_brief(st: State<'_, AppState>, id: i64, meeting_id: Option<String>) -> R<ProjectBrief> {
+    st.core.project_brief(id, meeting_id.as_deref()).map_err(er)
+}
+
 #[tauri::command]
 pub(crate) fn restore_decision(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;

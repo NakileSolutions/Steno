@@ -10,7 +10,7 @@ import type {
   LiveState, Meeting, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
-  ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
+  ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -301,6 +301,8 @@ export const api = {
   dismissContextProposal: (id: number) => call<null>('dismiss_context_proposal', { id }),
   /** Une décision marquée comme remplacée redevient valable. */
   restoreDecision: (id: number) => call<null>('restore_decision', { id }),
+  /** Brief avant une réunion du projet (`meetingId` : la réunion prévue en préparation). Sans IA. */
+  projectBrief: (id: number, meetingId?: string) => call<ProjectBrief>('project_brief', meetingId ? { id, meetingId } : { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
   addProjectFile: async (id: number, file: File) =>

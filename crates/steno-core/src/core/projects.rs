@@ -5,7 +5,8 @@ use super::Core;
 use super::meetings::decode_document;
 use crate::events::CoreEvent;
 use crate::model::{
-    Meeting, Project, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary, SuggestedMeeting,
+    Meeting, Project, ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
+    SuggestedMeeting,
 };
 use anyhow::{Context, Result, bail};
 
@@ -287,6 +288,28 @@ impl Core {
         self.inner.db.clear_context_proposal(id)?;
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
+    }
+
+    /// Brief before a meeting of the project (`meeting_id`: the planned meeting being prepared;
+    /// none: the next one). No AI call; nothing from a confidential meeting.
+    pub fn project_brief(&self, id: i64, meeting_id: Option<&str>) -> Result<ProjectBrief> {
+        self.project(id)?;
+        let before = match meeting_id {
+            Some(mid) => self.inner.db.get_meeting(mid)?.context("réunion introuvable")?.started_at,
+            None => crate::now_iso(),
+        };
+        let mut brief = ProjectBrief { actions: crate::action_check::open_actions(&self.inner, id)?, ..Default::default() };
+        if let Some(last) = self.inner.db.last_project_meeting(id, &before, meeting_id)? {
+            brief.decisions = self.inner.db.decisions(&last.id)?.into_iter().filter(|d| d.replaced_in.is_none()).collect();
+            brief.questions = self
+                .inner
+                .db
+                .get_report(&last.id)?
+                .and_then(|r| crate::report::section(&r.markdown, "Questions ouvertes"))
+                .unwrap_or_default();
+            brief.last_meeting = Some(last);
+        }
+        Ok(brief)
     }
 
     /// A decision marked as replaced stands again (the user says it was not replaced).
@@ -1202,5 +1225,60 @@ mod tests {
         core.delete_meeting("w3").unwrap();
         let d = db.decisions("w1").unwrap();
         assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (None, None));
+    }
+
+    #[test]
+    fn brief_before_a_meeting() {
+        let core = core();
+        let db = core.db();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let at = |id: &str, day: u8, status: &str| {
+            db.insert_meeting(&Meeting {
+                id: id.into(),
+                title: Some(format!("Comité Orion {day}")),
+                title_source: Some("user".into()),
+                started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+                ended_at: None,
+                status: status.into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: Some(p),
+            })
+            .unwrap();
+        };
+        // Nothing yet.
+        let b = core.project_brief(p, None).unwrap();
+        assert!(b.last_meeting.is_none() && b.actions.is_empty() && b.decisions.is_empty() && b.questions.is_empty());
+
+        at("w1", 16, "done");
+        at("w2", 23, "done");
+        at("secret", 25, "done");
+        at("next", 30, "planned");
+        db.save_report("w2", "# Comité\n\n## Questions ouvertes\n- Qui valide la bascule ?\n\n## Mes notes\n- x\n", None, None, false)
+            .unwrap();
+        db.replace_decisions_actions(
+            "w1",
+            &["Livrer le 12 mars".into()],
+            &[(Some("Léa".into()), "Publier la note".into(), Some("2026-11-20".into()))],
+        )
+        .unwrap();
+        db.replace_decisions_actions("w2", &["Garder Postgres".into(), "Livrer le 19 mars".into()], &[]).unwrap();
+        db.replace_decisions_actions("secret", &["Geler les salaires".into()], &[(None, "Revoir les salaires".into(), None)]).unwrap();
+        db.set_confidential("secret", true).unwrap();
+        let replaced = db.decisions("w2").unwrap()[0].id;
+        db.set_replaced_decisions("secret", &[(replaced, "Passer à SQLite".into())]).unwrap();
+
+        // Preparing the planned meeting: the last one before it that took place, not confidential.
+        let b = core.project_brief(p, Some("next")).unwrap();
+        assert_eq!(b.last_meeting.as_ref().map(|m| m.id.as_str()), Some("w2"));
+        assert_eq!(b.decisions.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["Livrer le 19 mars"], "replaced decision left out");
+        assert_eq!(b.questions, "- Qui valide la bascule ?");
+        assert_eq!(b.actions.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Publier la note"], "confidential meeting left out");
+        // Preparing w2 itself: the meeting before it.
+        assert_eq!(core.project_brief(p, Some("w2")).unwrap().last_meeting.map(|m| m.id), Some("w1".into()));
+        assert_eq!(core.project_brief(p, Some("inconnue")).unwrap_err().to_string(), "réunion introuvable");
     }
 }

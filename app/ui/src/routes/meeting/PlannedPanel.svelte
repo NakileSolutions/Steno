@@ -10,6 +10,7 @@
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
   import PrepAssistant from '../../lib/components/PrepAssistant.svelte';
+  import ProjectBrief from '../../lib/components/ProjectBrief.svelte';
 
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
@@ -41,6 +42,13 @@
       <button class="btn ghost sm" onclick={() => start(true)} disabled={busy}><Icon name="user" size={13} />{t('En présentiel')}</button>
     </div>
   </section>
+
+  {#if m.project_id}
+    <section>
+      <h2 class="bh"><Icon name="project" size={15} />{t('Brief du projet')}</h2>
+      <ProjectBrief projectId={m.project_id} meetingId={m.id} />
+    </section>
+  {/if}
 
   <section>
     <h2 class="bh"><Icon name="ask" size={15} />{t('Préparation')}</h2>
