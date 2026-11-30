@@ -56,7 +56,7 @@ struct VocabularyCorrector {
                 let window = Array(words[i..<(i + n)])
                 guard Self.joinable(window, tokens: tokens, in: text) else { continue }
                 guard let (entry, distance) = windowMatch(window, tokens: tokens, in: text) else { continue }
-                if innerWindowIsCloser(window, entry: entry, distance: distance, tokens: tokens, in: text) { continue }
+                if innerWindowIsAsClose(window, entry: entry, distance: distance, tokens: tokens, in: text) { continue }
 
                 let start = tokens[window.first!].range.lowerBound
                 let end = tokens[window.last!].range.upperBound
@@ -82,16 +82,17 @@ struct VocabularyCorrector {
     }
 
     /// An approximate match on a window can absorb a short neighbouring word (« Atlas a » is
-    /// one edit away from « Atlas »). Such a window is rejected when a smaller window inside it
-    /// matches the same entry more closely: the extra word is not part of the term.
-    private func innerWindowIsCloser(_ window: [Int], entry: Entry, distance: Int,
-                                     tokens: [Token], in text: String) -> Bool {
+    /// one edit away from « Atlas », « atlas nuag s » one edit away from « Atlas Nuage »).
+    /// Such a window is rejected when a smaller window inside it matches the same entry at least
+    /// as closely: the extra word is not part of the term.
+    private func innerWindowIsAsClose(_ window: [Int], entry: Entry, distance: Int,
+                                      tokens: [Token], in text: String) -> Bool {
         guard distance > 0 else { return false }
         for length in 1..<window.count {
             for start in 0...(window.count - length) {
                 let inner = Array(window[start..<(start + length)])
                 if let match = windowMatch(inner, tokens: tokens, in: text),
-                   match.entry.key == entry.key, match.distance < distance {
+                   match.entry.key == entry.key, match.distance <= distance {
                     return true
                 }
             }
@@ -192,6 +193,9 @@ struct VocabularyCorrector {
             let sep = text[tokens[a + 1].range]
             guard sep.allSatisfy({ $0.isWhitespace || $0 == "-" }) else { return false }
         }
+        // The last word is not elided onto the next one (« s'applique »).
+        let after = window[window.count - 1] + 1
+        if after < tokens.count, let c = text[tokens[after].range].first, c == "'" || c == "’" { return false }
         return true
     }
 }

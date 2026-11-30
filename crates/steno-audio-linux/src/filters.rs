@@ -162,7 +162,7 @@ impl VocabularyCorrector {
                     continue;
                 }
                 let Some((entry, distance)) = self.window_match(window, &tokens, text) else { continue };
-                if self.inner_window_is_closer(window, entry, distance, &tokens, text) {
+                if self.inner_window_is_as_close(window, entry, distance, &tokens, text) {
                     continue;
                 }
                 let start = tokens[window[0]].start;
@@ -189,16 +189,17 @@ impl VocabularyCorrector {
     }
 
     /// An approximate match on a window can absorb a short neighbouring word (« Atlas a » is
-    /// one edit away from « Atlas »). Such a window is rejected when a smaller window inside it
-    /// matches the same entry more closely: the extra word is not part of the term.
-    fn inner_window_is_closer(&self, window: &[usize], entry: &Entry, distance: usize, tokens: &[Token], text: &str) -> bool {
+    /// one edit away from « Atlas », « atlas nuag s » one edit away from « Atlas Nuage »).
+    /// Such a window is rejected when a smaller window inside it matches the same entry at least
+    /// as closely: the extra word is not part of the term.
+    fn inner_window_is_as_close(&self, window: &[usize], entry: &Entry, distance: usize, tokens: &[Token], text: &str) -> bool {
         if distance == 0 {
             return false;
         }
         (1..window.len()).any(|len| {
             window
                 .windows(len)
-                .any(|inner| self.window_match(inner, tokens, text).is_some_and(|(e, d)| std::ptr::eq(e, entry) && d < distance))
+                .any(|inner| self.window_match(inner, tokens, text).is_some_and(|(e, d)| std::ptr::eq(e, entry) && d <= distance))
         })
     }
 
@@ -278,6 +279,8 @@ pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
 ///   `le PDF a été envoyé`, `une a p i` is left as is); alone, only after a label word and
 ///   before a pause or `et`/`ou` (`l'option a.` → `l'option A.`, `le plan a été validé` is
 ///   unchanged), or paired with another letter (`a ou b` → `A ou B`);
+/// - after an elided article, a run may start with `a` or `y` (`l'a g` → `l'AG`, `l'A.P.I.` →
+///   `l'API`), as long as it has another letter (`il l'a vu`, `il l'y a mis` are unchanged);
 /// - a letter glued to something else is left alone: elisions (`l'API`, `j'ai`), hyphenated
 ///   words (`e-mail`, `a-t-il`), symbols (`n°`, `C++`, `Q&A`), file names (`main.c`);
 /// - a letter right after a number is a unit (`12 h 30`, `3 m`, `5 p.m.`);
@@ -463,6 +466,10 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, u
     let sep_after = |k: usize| token_text(&tokens[k + 1], text);
     let explicit = run.len() > 1 && run[..run.len() - 1].iter().all(|k| matches!(sep_after(*k), "." | "-"));
     let dotted = explicit && run[..run.len() - 1].iter().all(|k| sep_after(*k) == ".");
+    // « l'a g », « l'A.P.I. »: an acronym after an elided article.
+    let elided = run[0] >= 2
+        && matches!(token_text(&tokens[run[0] - 1], text), "'" | "’")
+        && matches!(token_text(&tokens[run[0] - 2], text), "l" | "L" | "d" | "D");
     let span: &[usize] = if explicit {
         let joined: String = run.iter().map(|k| token_text(&tokens[*k], text).to_ascii_lowercase()).collect();
         if DOTTED_EXCEPTIONS.contains(&joined.as_str()) {
@@ -470,10 +477,15 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, u
         }
         run
     } else {
-        // Spoken run: `a` and `y` at either end are words (« il y a b », « p d f a été »).
-        let lead = run.iter().take_while(|k| is_word_letter(&tokens[**k], text)).count();
+        // Spoken run: `a` and `y` at either end are words (« il y a b », « p d f a été »),
+        // except at the start right after an elided article, where they need another letter
+        // (« l'a g » → « l'AG », but « il l'a vu », « il l'y a mis »).
+        let lead = if elided { 0 } else { run.iter().take_while(|k| is_word_letter(&tokens[**k], text)).count() };
         let trail = run[lead..].iter().rev().take_while(|k| is_word_letter(&tokens[**k], text)).count();
         let core = &run[lead..run.len() - trail];
+        if elided && core.iter().all(|k| is_word_letter(&tokens[*k], text)) {
+            return None;
+        }
         match (core.first(), core.last()) {
             (Some(&first), Some(&last)) => {
                 let blank_edges =
@@ -492,7 +504,8 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, u
     let (first, last) = (*span.first()?, *span.last()?);
     let start = tokens[first].start;
     let mut end = tokens[last].end;
-    if text[..start].chars().next_back().is_some_and(|c| !c.is_whitespace() && !OPENING.contains(c)) {
+    let elided = elided && first == run[0];
+    if !elided && text[..start].chars().next_back().is_some_and(|c| !c.is_whitespace() && !OPENING.contains(c)) {
         return None;
     }
     // A unit after a number: « 12 h 30 », « 3 m ».
@@ -576,7 +589,9 @@ fn joinable(window: &[usize], tokens: &[Token], text: &str) -> bool {
             return false;
         }
     }
-    true
+    // The last word is not elided onto the next one (« s'applique »).
+    let after = window[window.len() - 1] + 1;
+    !tokens.get(after).is_some_and(|t| text[t.start..t.end].starts_with(['\'', '’']))
 }
 
 #[cfg(test)]
@@ -621,6 +636,15 @@ mod tests {
     }
 
     #[test]
+    fn keeps_an_elided_word_next_to_a_term() {
+        let c = v(&["Atlas Nuage"]);
+        assert_eq!(c.correct("atlas nuag s'allume"), "Atlas Nuage s'allume");
+        assert_eq!(c.correct("atlas nuag l’allume"), "Atlas Nuage l’allume");
+        assert_eq!(c.correct("Atlas Nuage s'allume"), "Atlas Nuage s'allume");
+        assert_eq!(c.correct("atlas nuag s"), "Atlas Nuage s");
+    }
+
+    #[test]
     fn longer_entry_containing_another_still_matches() {
         let c = v(&["Atlas", "Atlas Cloud", "ms-booking", "booking"]);
         assert_eq!(c.correct("atlas clou est en panne"), "Atlas Cloud est en panne");
@@ -641,7 +665,10 @@ mod tests {
             ("la c i est verte", "la CI est verte"),
             ("le p d f a été envoyé", "le PDF a été envoyé"),
             ("le x y z tourne", "le XYZ tourne"),
-            ("l'A.P.I. répond", "l'A.P.I. répond"),
+            ("l'A.P.I. répond", "l'API répond"),
+            ("l'a g a lieu demain", "l'AG a lieu demain"),
+            ("l’a p i répond", "l’API répond"),
+            ("la date d'a g", "la date d'AG"),
             ("une A.P.I. répond", "une API répond"),
             ("we use the s q l database", "we use the SQL database"),
         ] {
@@ -674,6 +701,8 @@ mod tests {
             "il y a deux tickets",
             "Y a pas de souci",
             "il a fini hier",
+            "il l'a vu hier, on l'a, enfin",
+            "il l'y a mis",
             "le plan a été validé",
             "l'équipe a décidé",
             "une a p i publique",

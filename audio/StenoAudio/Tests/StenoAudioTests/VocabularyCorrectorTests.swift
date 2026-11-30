@@ -34,6 +34,14 @@ final class VocabularyCorrectorTests: XCTestCase {
         XCTAssertEqual(c.correct("le lampadère et Atlas"), "le Lampadaire et Atlas")
     }
 
+    func testKeepsAnElidedWordNextToATerm() {
+        let c = VocabularyCorrector(vocabulary: ["Atlas Nuage"])
+        XCTAssertEqual(c.correct("atlas nuag s'allume"), "Atlas Nuage s'allume")
+        XCTAssertEqual(c.correct("atlas nuag l’allume"), "Atlas Nuage l’allume")
+        XCTAssertEqual(c.correct("Atlas Nuage s'allume"), "Atlas Nuage s'allume")
+        XCTAssertEqual(c.correct("atlas nuag s"), "Atlas Nuage s")
+    }
+
     func testLongerEntryContainingAnotherStillMatches() {
         let c = VocabularyCorrector(vocabulary: ["Atlas", "Atlas Cloud", "ms-booking", "booking"])
         XCTAssertEqual(c.correct("atlas clou est en panne"), "Atlas Cloud est en panne")
