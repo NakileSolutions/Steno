@@ -1272,7 +1272,9 @@ export function createMockBackend(): Backend {
     list_connectors: () => clone(connectors),
     refresh_connectors: async () => {
       await sleep(900);
-      connectors = connectors.map((c) => ({ ...c, detected_at: iso(new Date()) }));
+      // Detected again after "Delete everything", none of them chosen.
+      const found = connectors.length ? connectors : seedConnectors().map((c) => ({ ...c, use_live: false, use_correlation: false }));
+      connectors = found.map((c) => ({ ...c, detected_at: iso(new Date()) }));
       return clone(connectors);
     },
     update_connector: (a) => {
@@ -1531,6 +1533,7 @@ export function createMockBackend(): Backend {
       projects = [];
       historyRequests = [];
       repos = [];
+      connectors = [];
       live.state = 'idle';
       live.meeting = null;
       emitLive();

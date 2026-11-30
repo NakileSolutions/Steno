@@ -303,6 +303,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600), sauvegardes quotidiennes locales. Pas de serveur Sténo, pas de télémétrie,
   pas de compte.
+- **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
+  et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
+  texte supprimé n'y reste. Les réglages sont conservés ; ce que la CLI de votre agent garde dans
+  son propre historique n'est pas touché (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
   Il est traité selon les conditions de l'éditeur de cet agent.

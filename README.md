@@ -297,6 +297,10 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600), daily local backups. No Sténo
   server, no telemetry, no account.
+- **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
+  connectors, backups and logs, and rewrites the database so no deleted text is left in it.
+  Settings are kept; what your agent CLI keeps in its own history is not touched (exact scope in
+  [`SECURITY.md`](SECURITY.md)).
 - **Only text is sent, and only to the AI agent you chose**: when you ask, at the end of the
   meeting for the summary, and for correlation if you enable it. It is processed under that
   agent vendor's terms.

@@ -407,9 +407,14 @@ impl Core {
         self.inner.stop_all_runs();
         let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
         let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
+        // Dismissed project suggestions are meeting titles.
+        let suggestions = self.inner.db.delete_runtime(projects::DISMISSED_KEY);
+        let files = erase_backups_and_logs();
         let _ = crate::paths::ensure_dirs();
+        // Deleted rows stay in the free pages of the database file until they are rewritten.
+        let vacuum = self.inner.db.vacuum();
         self.inner.emit(CoreEvent::MeetingsChanged);
-        Ok(())
+        suggestions.and(files).and(vacuum)
     }
 
     /// Exécute toutes les tâches en attente (CLI quand l'app ne tourne pas).
@@ -435,6 +440,40 @@ impl Core {
             }
         });
     }
+}
+
+/// "Delete everything": removes the backups (full copies of the database) and empties the log
+/// files (they name meetings). A log file is truncated rather than removed: the app keeps
+/// `steno.log` open in append mode and would go on writing to a removed file nobody can read.
+fn erase_backups_and_logs() -> Result<()> {
+    let backups = crate::paths::backups_dir();
+    match std::fs::remove_dir_all(&backups) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("impossible d'effacer les sauvegardes ({})", backups.display()));
+        }
+        _ => {}
+    }
+    let logs = crate::paths::logs_dir();
+    let empty = |logs: &std::path::Path| -> std::io::Result<()> {
+        let entries = match std::fs::read_dir(logs) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                std::fs::remove_dir_all(entry.path())?;
+            } else if kind.is_file() {
+                std::fs::OpenOptions::new().write(true).open(entry.path())?.set_len(0)?;
+            } else {
+                // A link is removed, never followed.
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    };
+    empty(&logs).with_context(|| format!("impossible de vider les journaux ({})", logs.display()))
 }
 
 /// Longest UI error message written to the log, in characters.

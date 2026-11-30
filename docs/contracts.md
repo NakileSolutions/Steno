@@ -711,7 +711,7 @@ type Settings = /* section 4 */;
 | `wake_detect` | `text` | `WakeDetect` |
 | `wake_test_record` | `seconds?: number` (1–30, default 5) | `{ text: string }` |
 | `doctor` | — | `DoctorItem[]` |
-| `delete_all_data` | — | `null` |
+| `delete_all_data` | — | `null` (deletes the meetings, projects, repositories, connectors, `backups/`, `runs/`, temporary audio, empties `logs/`, then `VACUUM` + `wal_checkpoint(TRUNCATE)`; settings kept; error if another process keeps the WAL from being emptied) |
 | `log_ui_error` | `message` | `null` (consigné dans logs/steno.log) |
 | `get_permissions` | — | `{ microphone, system_audio, accessibility, calendar: "granted" \| "denied" \| "unknown", available: boolean, platform, sound_server, session, global_shortcuts, app_command }` (redemande l'état au sidecar ; `available` = sidecar lancé ; champs système, facultatifs : `platform` `macos \| linux`, `sound_server` (« pipewire … », « pulseaudio 16.1 »…), `session` `x11 \| wayland`, `global_shortcuts` (raccourcis globaux enregistrés), `app_command` (commande de l'app pour les raccourcis du bureau, clé runtime `app_shortcuts`)) |
 | `request_permission` | `kind: "microphone" \| "system_audio" \| "accessibility" \| "calendar"` | `null` (invite macOS affichée par le sidecar ; sans effet si déjà répondu) |
