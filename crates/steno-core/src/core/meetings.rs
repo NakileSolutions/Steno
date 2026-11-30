@@ -165,7 +165,14 @@ impl Core {
     }
 
     pub async fn install_steno_skill(&self) -> Result<agents::skill::SkillStatus> {
-        agents::skill::install().await
+        let mut st = agents::skill::install().await?;
+        let lang = self.inner.lang();
+        for m in &mut st.mcp {
+            if let Some(e) = &m.error {
+                m.error = Some(crate::i18n_messages::localize(lang, e));
+            }
+        }
+        Ok(st)
     }
 
     /// Propose un format de compte rendu à partir d'un exemple collé (non enregistré).

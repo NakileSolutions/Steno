@@ -178,7 +178,10 @@
             <li><span class="muted">{x.agents}</span> · <code>{x.path}</code> · {x.state === 'current' ? t('à jour') : x.state === 'outdated' ? t('ancienne version') : t('non installé')}</li>
           {/each}
           {#each skill.mcp as m (m.agent)}
-            <li><span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : t('non déclaré')}</li>
+            <li>
+              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : t('non déclaré')}
+              {#if m.error}<p class="warnline small" role="status">{t('{agent} a répondu : {error}', { agent: m.agent, error: m.error })}</p>{/if}
+            </li>
           {/each}
         </ul>
         <div class="row acts">

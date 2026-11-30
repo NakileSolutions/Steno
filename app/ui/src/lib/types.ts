@@ -361,7 +361,8 @@ export type ReportTemplate = { id: string; name: string; description: string; in
 /** Skill « Sténo » et serveur MCP dans les agents de l'utilisateur. */
 export type SkillStatus = {
   targets: { agents: string; path: string; state: 'missing' | 'current' | 'outdated' }[];
-  mcp: { agent: string; registered: boolean }[];
+  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué. */
+  mcp: { agent: string; registered: boolean; error?: string }[];
   cli: string | null;
 };
 /** Format proposé par l'agent à partir d'un exemple. */
