@@ -194,7 +194,8 @@ final class CallMonitor {
             switch t.activity.update(inputActive: entry.inputActive) {
             case .started:
                 t.title = CallWindowTitle.read(app: app, pids: entry.appPIDs)
-                Log.info("appel \(app.name) détecté (titre : \(t.title ?? "inconnu"))")
+                Log.info("call \(app.name) detected (title: \(t.title == nil ? "unknown" : "found"))")
+                if let title = t.title { Log.debug("call \(app.name): window title « \(title) »") }
                 onCallChange?(app, true, t.title)
             case .ended:
                 t.title = nil

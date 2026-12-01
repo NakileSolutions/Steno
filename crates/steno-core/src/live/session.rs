@@ -197,7 +197,8 @@ impl Session {
             let withdrawn = self.inner.db.activate_planned(&p.id, &started, call_app.as_deref(), project_id, self.next_confidential)?;
             self.inner.settle(&withdrawn);
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
-            tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
+            // The id, not the title: steno.log ends up in bug reports.
+            tracing::info!("planned meeting {} resumed", m.id);
             return self.begin_created(m, call_title).await;
         }
         let base = format!(
