@@ -135,6 +135,16 @@ fn install_script_checks_the_glibc_the_package_depends_on() {
     assert!(INSTALL_SCRIPT.contains("older \"$GLIBC.0\" \"$MIN_GLIBC.0\""), "install.sh no longer checks the glibc");
 }
 
+#[test]
+fn install_script_checks_the_macos_the_app_needs() {
+    // install.sh refuses, before downloading, a macOS older than the app's minimum: the app and
+    // its audio sidecar cannot start there.
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    let min = conf["bundle"]["macOS"]["minimumSystemVersion"].as_str().unwrap();
+    assert_eq!(install_script_value("MIN_MACOS"), min, "update MIN_MACOS in scripts/install.sh");
+    assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
+}
+
 /// Local signing script (`make install` and `install.sh` run it on macOS).
 const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
 

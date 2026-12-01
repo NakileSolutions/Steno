@@ -195,6 +195,7 @@ qui manque et comment l'installer.
 1. **Prérequis** (version précompilée) :
    ```bash
    uname -sm                  # attendu : « Darwin arm64 » ou « Linux x86_64 »
+   sw_vers -productVersion    # macOS seulement : 14.2 ou plus récent
    command -v curl ssh-keygen # les deux doivent être trouvés
    ```
    `ssh-keygen` absent (Debian / Ubuntu) : `sudo apt install openssh-client`.

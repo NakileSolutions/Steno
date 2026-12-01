@@ -187,6 +187,7 @@ how to install it.
 1. **Prerequisites** (prebuilt release):
    ```bash
    uname -sm                  # expected: "Darwin arm64" or "Linux x86_64"
+   sw_vers -productVersion    # macOS only: 14.2 or later
    command -v curl ssh-keygen # both must be found
    ```
    Missing `ssh-keygen` (Debian / Ubuntu): `sudo apt install openssh-client`.
