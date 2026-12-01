@@ -301,8 +301,12 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   deleted once the meeting is processed: after the summary, written or failed, or as soon as a
   confidential meeting ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
-  macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600), daily local backups. No Sténo
-  server, no telemetry, no account.
+  macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
+  no account.
+- **Backups** (full copies of the database, mode 600) sit in the `backups/` folder next to it:
+  one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
+  last two taken before a database update. When you delete a meeting, or the retention deletes
+  transcripts, Sténo replaces them within a minute with a fresh copy that no longer holds them.
 - **Only text is sent, and only to the AI agent you chose**: when you ask, at the end of the
   meeting for the summary, and for correlation if you enable it. It is processed under that
   agent vendor's terms.
