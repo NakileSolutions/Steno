@@ -196,9 +196,12 @@ else
 fi
 
 AUDIO="$APP_DIR/Steno.app/Contents/MacOS/steno-audio"
+AUDIO_OK=1
 if ! "$AUDIO" --version >/dev/null; then
-  # Its own message (above, on stderr) says why; a model download would fail the same way.
-  say "The audio component (steno-audio) could not start on this Mac: the speech models were not downloaded. Check with: steno doctor"
+  # When steno-audio refuses to run (exit 2, e.g. macOS too old), its message above says why.
+  # If the system stops it instead (signature, loader), there may be no message: steno doctor checks it.
+  # A model download would fail the same way, so skip it.
+  AUDIO_OK=0
 else
   say "Downloading the speech models (first install only, a few minutes)…"
   "$AUDIO" --prefetch-models \
@@ -206,5 +209,12 @@ else
 fi
 
 say ""
-say "✅ Sténo $VERSION is installed. CLI: $BIN_DIR/steno (add this directory to your PATH if needed)."
-say "   Launch Sténo from $APP_DIR, then check with: steno doctor"
+if [ "$AUDIO_OK" = 1 ]; then
+  say "✅ Sténo $VERSION is installed. CLI: $BIN_DIR/steno (add this directory to your PATH if needed)."
+  say "   Launch Sténo from $APP_DIR, then check with: steno doctor"
+else
+  # Exit 0 on purpose: the app is already replaced, and the in-app updater reports any
+  # non-zero exit as a failed install (updates/install.rs, run_prebuilt).
+  say "⚠️  Sténo $VERSION is installed, but its audio component (steno-audio) could not start: recording will not work and the speech models were not downloaded."
+  say "   Check with: steno doctor"
+fi
