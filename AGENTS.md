@@ -36,6 +36,7 @@ see *Language* below.
 | `app/ui` | Svelte 5 + TS | UI; fake backend (`mock.ts`) and HTTP backend |
 | `audio/StenoAudio` | Swift | macOS sidecar: Core Audio capture, VAD, ASR, diarization |
 | `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx |
+| `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
 | `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`) |
 
@@ -168,6 +169,12 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   it to `app/src-tauri/binaries/steno-audio-<triple>`, so the installed name stays `steno-audio`.
   Do not rename it to `steno-audio`: `tauri-build` copies `bundle.externalBin` (the placeholder
   during `cargo test --workspace`) to `target/<profile>/steno-audio` and would overwrite it.
+  Same for the local AI helper: Cargo binary `steno-llm-runner`, copied by `make llm` to
+  `binaries/steno-llm-<triple>`, installed as `steno-llm`; `target/<profile>/steno-llm` is the
+  placeholder, so the core looks for `steno-llm-runner` first.
+- `crates/steno-llm` builds llama.cpp with CMake (several minutes the first time). Without the
+  `GGML_AVX2=ON …` variables that `make llm` sets on x86-64, ggml is built for plain SSE2 and is
+  many times slower: fine for tests, not for measuring a model.
 
 ## Skills
 

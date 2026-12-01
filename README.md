@@ -39,6 +39,16 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   read-only.
 - **Summary**: decisions, actions (who / what / when), open questions, technical points, your
   notes. Asides never appear in it.
+- **Local AI for the summaries** (optional, **experimental**: summary quality is not measured
+  yet, and the default model may change): a model that runs on your computer writes the
+  summaries, offline and without a subscription. Settings → AI agent → Local AI lists
+  a catalogue of models (fast, balanced, best quality) with their download size, the memory
+  they need, their languages and license, and which ones this computer can run with an
+  estimated time per meeting; download the one you want (nothing is downloaded at install
+  time), delete it any time. It only writes summaries: as the default agent, questions,
+  correlation, action checks, project status and meeting preparation are greyed out (choose an
+  AI agent for "Searches" and "Notes" to keep them). It runs after the meeting, at a lower
+  priority than transcription.
 - **Context and documents**: free text and attached documents (PDF, Excel, CSV, Word,
   Markdown…; not encrypted PDFs) to steer the summary; an "⚠️ Important changes" section flags
   whatever contradicts the context. A delay after the meeting leaves time to add them.
@@ -116,6 +126,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 **Everywhere**
 - At least one agent CLI installed and signed in: `claude`, `codex`, `gemini`, `opencode`…
 - About 2 GB of disk space for the audio models.
+- Optional local AI for the summaries: 2 to 8 GB more for the model you download, and 8 to
+  18 GB of memory depending on the model. An Apple Silicon Mac writes a summary in a few
+  minutes; on Linux it runs on the processor (one with AVX2, 2013 or later) and takes longer
+  (`steno doctor` gives an estimate).
 
 **macOS**: macOS 14.2 or later. The prebuilt release is for Apple Silicon; an Intel Mac builds
 from source (untested).
@@ -134,7 +148,8 @@ No GitHub account needed.
 - Linux: the build packages, installed by `make deps` (`build-essential`, `meson`, `clang`,
   `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Ubuntu 22.04's `meson` is too old (0.63 or later
   is needed): also run `pipx install meson`;
-- both: stable Rust 1.91 or newer (`rustup`) and Node 22 (to build the interface).
+- both: stable Rust 1.91 or newer (`rustup`), Node 22 (to build the interface) and CMake (it
+  builds llama.cpp for the local AI; `brew install cmake` on macOS, in `make deps` on Linux).
 
 ## Installation
 
@@ -329,7 +344,9 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   (see `SECURITY.md`).
 - **Only text is sent, and only to the AI agent you chose**: when you ask, at the end of the
   meeting for the summary, and for correlation if you enable it. It is processed under that
-  agent vendor's terms.
+  agent vendor's terms. With the **local AI**, the summary is written on your computer: nothing
+  is sent at all. Its model is downloaded from Hugging Face only when you ask for it (checksum
+  verified); it has no tool, no network access and runs in a separate process.
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
@@ -365,6 +382,8 @@ crates/steno-core/  Rust: SQLite (WAL + FTS5), job queue, wake word, echo filter
 crates/steno-protocol/
                      Rust: wire types of the sidecar protocol, shared by the core and the
                      Linux sidecar
+crates/steno-llm/   local AI helper (`steno-llm`, llama.cpp): writes summaries offline,
+                     the JSON block constrained to its schema
 crates/steno-cli/   `steno` CLI: ask, doctor, init, export, mcp, serve, replay, simulate
 app/src-tauri/       Tauri 2 app (menu bar, notifications, global shortcuts)
 app/ui/              Svelte 5 + Vite UI

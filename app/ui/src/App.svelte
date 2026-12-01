@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { router, navigate } from './lib/router.svelte';
   import { initLive } from './lib/live.svelte';
+  import { initCapabilities } from './lib/capabilities.svelte';
   import { hideCurrent, onEvent } from './lib/api';
   import { MAIN_SECTIONS } from './lib/sections';
   import Dialogs from './lib/components/Dialogs.svelte';
@@ -14,6 +15,7 @@
 
   onMount(() => {
     initLive();
+    initCapabilities();
     const un = onEvent('steno://navigate', ({ route }) => navigate(route));
     return un;
   });

@@ -62,6 +62,14 @@ jobs:
         run: npm ci && npm run check && npm run test:unit && npm run build
       - name: Rust tests (unit, CLI functional, acceptance with the fake agent, command conformance)
         run: make sidecar-placeholder && cargo test --workspace --locked
+      - name: The local AI helper holds no network code
+        # steno-llm (llama.cpp) must never reach the network: no socket, resolver, TLS or curl
+        # function, no libssl or libcurl. `cargo test` only builds the crate's test harness: the
+        # binary is built here. The self-test first proves the check fails on curl and getent.
+        run: |
+          cargo build --locked -p steno-llm --bin steno-llm-runner
+          scripts/check-no-network.sh --self-test
+          scripts/check-no-network.sh target/debug/steno-llm-runner
       - name: Search performance (500 meetings)
         run: cargo test -p steno-core --release --locked --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)

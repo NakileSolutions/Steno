@@ -147,6 +147,10 @@ impl Core {
             bail!("réunion confidentielle : aucun appel IA");
         }
         let wait = self.inner.db.quota_wait(id)?.context("rien n'attend le quota de l'agent")?;
+        // The local AI only writes summaries, and only with its chosen model downloaded.
+        if !crate::quota::backup_takes(agent, &wait.kind) || (agent == crate::local_model::AGENT_ID && !self.inner.local_ready()) {
+            bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
+        }
         if !crate::quota::usable_agent(agent, &wait.agent).await {
             bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
         }
@@ -243,6 +247,7 @@ impl Core {
 
     /// Propose un format de compte rendu à partir d'un exemple collé (non enregistré).
     pub async fn template_from_example(&self, example: &str) -> Result<crate::report::TemplateDraft> {
+        self.inner.require_agent_features()?;
         crate::report::template_from_example(&self.inner, example).await
     }
 
@@ -251,6 +256,7 @@ impl Core {
     }
 
     pub fn correlate(&self, id: &str) -> Result<()> {
+        self.inner.require_agent_features()?;
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         if let Some(r) = crate::correlate::blocked_reason(&self.inner, &m) {
             bail!("Corrélation impossible : {r}");

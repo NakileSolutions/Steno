@@ -119,6 +119,8 @@ async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: axum::b
             let status = match err {
                 ApiError::UnknownCommand { .. } => StatusCode::NOT_FOUND,
                 ApiError::InvalidArgument(_) | ApiError::Failed(_) => StatusCode::BAD_REQUEST,
+                // An agent feature the settings leave unavailable (local model): a state, not a bad request.
+                ApiError::Unavailable(_) => StatusCode::CONFLICT,
             };
             (status, Json(json!({ "error": err.to_string() }))).into_response()
         }

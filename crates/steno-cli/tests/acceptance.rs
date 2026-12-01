@@ -59,6 +59,9 @@ fn run_in_child(test: &str) -> bool {
         .env("FAKE_AGY_LOG", home.join("fake-agy.log"))
         .env("FAKE_GROK_LOG", home.join("fake-grok.log"))
         .env("FAKE_CODEX_LOG", home.join("fake-codex.log"))
+        // The local AI helper: the fake one, never a `steno-llm` installed on the machine.
+        .env("STENO_LLM", root().join("fixtures/fake-bin/steno-llm"))
+        .env("FAKE_LLM_LOG", home.join("fake-llm.log"))
         // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
         .env("CODEX_HOME", home.join("codex-home"))
         .env_remove("ANTHROPIC_API_KEY")
@@ -323,6 +326,63 @@ async fn daily_complete_compte_rendu_et_correlation() {
     s.correlation.mode = "off".into();
     c.save_settings(s).unwrap();
     assert!(c.correlate(&id).is_err());
+    c.shutdown();
+}
+
+/// The local AI as the main engine (#507): the daily's summary is written by the local helper,
+/// with the summary's JSON schema and the meeting's material; the voice search said during the
+/// meeting is refused where it shows, and questions and correlation are refused by the core.
+#[tokio::test(flavor = "multi_thread")]
+async fn local_ai_writes_the_summary_and_nothing_else() {
+    if run_in_child("local_ai_writes_the_summary_and_nothing_else") {
+        return;
+    }
+    // A tiny made-up catalogue entry (the data folder's catalogue replaces the built-in one).
+    let agent_dir = env().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let catalogue = serde_json::json!({ "version": 1, "default": "essai", "models": [{
+        "id": "essai", "name": "Modèle d'essai", "size_class": "fast", "file": "essai.gguf",
+        "url": "https://example.test/essai.gguf", "sha256": "f84c5e79871e45fe275ee4afda10b07fc30fb4aa30206f1ceab85197d7e01ff4", "size": 5, "license": "MIT",
+        "author": "Sténo", "languages": ["fr", "en"], "params_b": 1.0, "min_ram_gb": 1, "n_ctx": 32768, "quality": null }]});
+    std::fs::write(agent_dir.join("local-models.json"), catalogue.to_string()).unwrap();
+    std::fs::create_dir_all(env().join("models/llm")).unwrap();
+    std::fs::write(env().join("models/llm/essai.gguf"), b"GGUF.").unwrap();
+    // A file put in place by hand is used only once its checksum was checked.
+    assert!(steno_core::local_model::verify_installed("essai").unwrap());
+    let c = core("local", Some(cat_sidecar()));
+    let mut s = c.settings();
+    s.agent.provider = "local".into();
+    s.correlation.mode = "auto".into();
+    c.save_settings(s).unwrap();
+    assert!(c.agent_capabilities().local_only);
+
+    let id = replay_fixture(&c).await;
+    wait_until("compte rendu local", 60, || c.db().get_meeting(&id).unwrap().unwrap().status == "done").await;
+    let report = c.db().get_report(&id).unwrap().unwrap();
+    assert!(!report.markdown.contains("```json"));
+    assert!(c.db().decisions(&id).unwrap().iter().any(|d| d.text.contains("verrou de créneau")));
+    assert!(c.db().actions(&id).unwrap().iter().any(|a| a.owner.as_deref() == Some("Marie") && a.text.contains("APP-1234")));
+    let job: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(env().join("fake-llm.log")).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(job["mode"], "markdown_json");
+    assert!(job["json_schema"]["properties"]["actions"].is_object());
+    assert!(job["user"].as_str().unwrap().contains("verrou"), "the transcript is in the request");
+    assert!(!job["user"].as_str().unwrap().contains("entretien annuel"), "asides never reach the model");
+    assert!(job["system"].as_str().unwrap().contains("Sténo"), "the instructions come as the system prompt");
+    // The request goes on stdin, never into a file left behind; ggml never starts a debugger.
+    assert_eq!((job["_job_on_stdin"].as_bool(), job["_no_backtrace"].as_str()), (Some(true), Some("1")));
+
+    // The voice search of the daily: refused, never queued; the voice note went in.
+    let reqs = c.db().requests(&id).unwrap();
+    let search = reqs.iter().find(|r| r.intent == "search").unwrap();
+    assert_eq!(search.status, "refused", "{search:?}");
+    assert!(reqs.iter().any(|r| r.intent == "note" && r.status == "done"));
+    // No correlation, even in automatic mode; questions and correlation refused by the core.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!c.db().has_job("correlate", &id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(steno_core::core::LocalOnly::find(&c.correlate(&id).unwrap_err()));
+    assert!(steno_core::core::LocalOnly::find(&c.ask("où en est APP-1234 ?", None, "text").unwrap_err()));
+    assert!(steno_core::core::LocalOnly::find(&c.ask_history("qu'a-t-on décidé ?", "text").unwrap_err()));
     c.shutdown();
 }
 

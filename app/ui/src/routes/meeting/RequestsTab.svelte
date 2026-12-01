@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../../lib/components/AgentGate.svelte';
   import { api } from '../../lib/api';
   import type { MeetingDetail } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
@@ -33,8 +34,12 @@
   {#if !m.confidential}
     <form class="ask row" onsubmit={ask}>
       <Icon name="ask" size={16} />
-      <input class="grow" bind:value={query} placeholder={t('Poser une question sur cette réunion…')} aria-label={t('Demander à Sténo à propos de cette réunion')} />
-      <button class="btn sm primary" disabled={!query.trim() || sending}>{t('Demander')}</button>
+      <AgentGate block align="start">
+        {#snippet children(off)}
+          <input class="grow" bind:value={query} disabled={off} placeholder={t('Poser une question sur cette réunion…')} aria-label={t('Demander à Sténo à propos de cette réunion')} />
+          <button class="btn sm primary" disabled={off || !query.trim() || sending}>{t('Demander')}</button>
+        {/snippet}
+      </AgentGate>
     </form>
   {/if}
 

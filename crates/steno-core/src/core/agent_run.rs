@@ -26,13 +26,24 @@ impl Inner {
 
     pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
         let scope = call.scope();
-        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, .. } = call;
+        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, json_schema, agent, .. } = call;
         if meeting.is_some_and(|m| m.confidential) {
             bail!("réunion confidentielle : aucun appel IA");
         }
         self.db.check_run(&scope)?;
         let s = self.settings_for_project(scope.project)?;
         let adapter = self.adapter_in(&s, tier)?;
+        // The local model only writes summaries (the settings never give it another use), and with
+        // it as the main engine nothing else runs, whatever a project's own agents (a job queued
+        // before the switch included).
+        if tier != Tier::Summary && (adapter.id() == crate::local_model::AGENT_ID || self.settings().agent.local_only()) {
+            return Err(super::LocalOnly.into());
+        }
+        // The settings changed since the request was prepared for another agent: dropped like a
+        // withdrawal (the job starts again with what it may use now).
+        if agent.as_deref().is_some_and(|a| a != s.agent.agent_for(tier)) {
+            return Err(SourcesChanged::default().into());
+        }
         let caps = adapter.capabilities();
         if let ToolAccess::ReadOnly { connectors } = &mut tools
             && !caps.tool_deny_list
@@ -86,6 +97,7 @@ impl Inner {
             run_id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             hook_exe: self.hook_exe.clone(),
             skills: s.agent.use_skills,
+            json_schema,
         };
         // Registered before the last check: a change in between either cancels the run or is seen
         // by the check.
@@ -210,6 +222,10 @@ pub(crate) struct AgentCall<'a> {
     pub budget: u32,
     /// Repositories the agent may read.
     pub repos: Option<Vec<PathBuf>>,
+    /// See [`RunRequest::json_schema`].
+    pub json_schema: Option<serde_json::Value>,
+    /// Agent the prompt was prepared for: the run is dropped if the settings now choose another.
+    pub agent: Option<String>,
 }
 
 impl<'a> AgentCall<'a> {
@@ -236,6 +252,8 @@ impl<'a> AgentCall<'a> {
             prompt,
             budget: 0,
             repos: None,
+            json_schema: None,
+            agent: None,
         }
     }
 }
@@ -293,6 +311,7 @@ impl Core {
                     run_id: "test".into(),
                     hook_exe: self.inner.hook_exe.clone(),
                     skills: false,
+                    json_schema: None,
                 },
                 tx,
                 CancellationToken::new(),

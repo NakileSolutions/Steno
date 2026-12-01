@@ -7,11 +7,11 @@ import type {
   MeetingFilter, MeetingSummary, Note, Repo, Request, SearchHit, Segment, Settings,
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
-  ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary,
+  ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
-  seedHistoryRequests, seedMeetings, seedModels, seedRepos, type MeetingStore, MOCK_BUILTIN_TEMPLATES,
+  seedHistoryRequests, seedLocalModels, seedMeetings, seedModels, seedRepos, type MeetingStore, MOCK_BUILTIN_TEMPLATES,
 } from './mock-data';
 import { detectWake, fold } from './wake';
 import { effortLabel, normalizeAgentSettings } from './agents';
@@ -263,6 +263,35 @@ export function createMockBackend(): Backend {
   }
 
   const wakeDetect = (text: string): WakeDetect => detectWake(text, settings.voice);
+
+  // --- IA locale (comme le cœur : `AgentSettings::local_only`, `local_model.rs`) ---
+  const LOCAL_ONLY =
+    "indisponible avec l'IA locale : elle ne rédige que les comptes rendus. Choisissez un agent IA dans Réglages → Agent pour poser des questions, corréler avec le code ou vérifier les actions";
+  const tierAgent = (tier: 'quick' | 'search' | 'summary') => settings.agent.tiers[tier].agent.trim() || settings.agent.provider;
+  const localOnly = () => tierAgent('quick') === 'local' || tierAgent('search') === 'local';
+  const requireAgentFeatures = () => {
+    if (localOnly()) throw LOCAL_ONLY;
+  };
+  const localModels = seedLocalModels();
+  const installedModels = new Set<string>();
+  let localDownload: LocalDownload | null = null;
+  let downloadTimer: ReturnType<typeof setInterval> | null = null;
+  const localStatus = (): LocalModelStatus => ({
+    active: localModels.some((m) => m.id === settings.agent.local_model) ? settings.agent.local_model : localModels[1].id,
+    models: localModels.map((m) => ({ ...m, installed: installedModels.has(m.id) })),
+    helper: true,
+    machine: { ram_gb: 16, cores: 8, apple_silicon: true, cpu_supported: true },
+    download: localDownload ? clone(localDownload) : null,
+    catalog_overridden: false,
+  });
+  const syncLocalAgent = () => {
+    const local = agents.find((a) => a.id === 'local');
+    if (!local) return;
+    const any = localModels.find((m) => installedModels.has(m.id));
+    local.installed = !!any;
+    local.version = any?.name ?? null;
+    local.error = any ? null : 'modèle local non téléchargé : Réglages → Agent IA → Modèle local';
+  };
 
   function createRequest(query: string, meetingId: string | null, origin: Request['origin'], intent?: Request['intent']): Request {
     const q = query.trim();
@@ -721,8 +750,13 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return null;
     },
-    ask: (a) => createRequest(a.query as string, (a.meetingId as string) ?? null, 'text'),
+    ask: (a) => {
+      // Notes, « annule » et « arrête l'écoute » restent possibles : seules les questions vont à l'agent.
+      if (!/^(note|retiens|ajoute|annule|arrete)/.test(fold(String(a.query ?? '').trim()))) requireAgentFeatures();
+      return createRequest(a.query as string, (a.meetingId as string) ?? null, 'text');
+    },
     ask_history: (a) => {
+      requireAgentFeatures();
       if (a.projectId && findProject(a.projectId).confidential) throw 'Projet confidentiel : aucun appel IA.';
       const r = createRequest(a.query as string, null, 'text', 'history');
       if (a.projectId) {
@@ -843,6 +877,7 @@ export function createMockBackend(): Backend {
       return null;
     },
     correlate: (a) => {
+      requireAgentFeatures();
       const s = find(a.id as string);
       if (s.meeting.confidential) throw 'Réunion confidentielle : corrélation impossible.';
       if (s.meeting.correlation === 'off') throw 'Corrélation désactivée pour cette réunion.';
@@ -1069,6 +1104,7 @@ export function createMockBackend(): Backend {
       return handlers.update_project({ id: p.id, name, context: get('context') ?? '', template: tpl && templatesList().some((x) => x.id === tpl) ? tpl : null, language: get('language') ?? null });
     },
     check_project_actions: (a) => {
+      requireAgentFeatures();
       const p = findProject(a.id);
       if (p.confidential) throw 'Vérification des actions impossible : projet confidentiel, aucun appel IA.';
       if (settings.correlation.mode === 'off' || p.correlation === 'off') throw 'Vérification des actions impossible : la corrélation est désactivée.';
@@ -1085,6 +1121,7 @@ export function createMockBackend(): Backend {
       return null;
     },
     refresh_project_status: (a) => {
+      requireAgentFeatures();
       const p = findProject(a.id);
       if (p.confidential) throw 'État du projet impossible : projet confidentiel, aucun appel IA.';
       const ms = meetings.filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential && m.reports.length);
@@ -1435,6 +1472,41 @@ export function createMockBackend(): Backend {
     },
     complete_onboarding: () => null,
     get_update_status: () => clone(updateStatus),
+    agent_capabilities: () => ({ local_only: localOnly(), agent_features: !localOnly(), local_summary: tierAgent('summary') === 'local' }),
+    local_model_status: () => localStatus(),
+    download_local_model: (a) => {
+      const m = localModels.find((x) => x.id === a.id);
+      if (!m) throw `modèle local inconnu : ${String(a.id)}`;
+      if (installedModels.has(m.id)) return localStatus();
+      if (localDownload && (localDownload.state === 'downloading' || localDownload.state === 'verifying'))
+        throw 'un autre modèle local est en cours de téléchargement';
+      localDownload = { model: m.id, received: 0, total: m.size, state: 'downloading', error: null };
+      // Téléchargement simulé : dix étapes, puis vérification de la somme de contrôle.
+      downloadTimer = setInterval(() => {
+        if (!localDownload) return;
+        localDownload.received = Math.min(localDownload.total, localDownload.received + Math.ceil(localDownload.total / 10));
+        if (localDownload.received >= localDownload.total) {
+          if (downloadTimer) clearInterval(downloadTimer);
+          localDownload.state = 'done';
+          installedModels.add(localDownload.model);
+          syncLocalAgent();
+        }
+        emit('steno://local-model', clone(localDownload));
+      }, 150);
+      return localStatus();
+    },
+    delete_local_model: (a) => {
+      const m = localModels.find((x) => x.id === a.id);
+      if (!m) throw `modèle local inconnu : ${String(a.id)}`;
+      if (localDownload?.model === m.id && localDownload.state === 'downloading') {
+        if (downloadTimer) clearInterval(downloadTimer);
+        localDownload = { ...localDownload, received: 0, state: 'cancelled' };
+        emit('steno://local-model', clone(localDownload));
+      }
+      installedModels.delete(m.id);
+      syncLocalAgent();
+      return localStatus();
+    },
     upcoming: () => ({
       planned: planned(),
       events: permissions.calendar === 'granted' ? calendarEvents().map((e) => ({ ...e, meeting_id: eventLinks.get(e.id) ?? null })) : [],
@@ -1453,12 +1525,13 @@ export function createMockBackend(): Backend {
       participants.set(String(a.id), list);
       return clone(list);
     },
-    prepare_questions: () => [
+    prepare_questions: () => (requireAgentFeatures(), [
       'Quel est l’objectif principal de cette réunion ?',
       'Quelles décisions doivent être prises ?',
       'Y a-t-il des chiffres ou des dates à surveiller ?',
-    ],
+    ]),
     prepare_apply: (a) => {
+      requireAgentFeatures();
       const c = ctxOf(String(a.id));
       const lines = (a.answers as { question: string; answer: string }[]).filter((x) => x.answer.trim()).map((x) => `- ${x.answer.trim()}`);
       if (!lines.length) throw 'Aucune réponse.';
@@ -1557,6 +1630,7 @@ export function createMockBackend(): Backend {
       return clone(skillStatus);
     },
     template_from_example: (a) => {
+      requireAgentFeatures();
       if (String(a.example ?? '').trim().length < 40) throw 'Exemple trop court : collez un compte rendu complet.';
       return {
         name: 'Note de synthèse',

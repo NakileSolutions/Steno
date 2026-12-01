@@ -309,6 +309,8 @@ export type Settings = {
     use_skills: boolean;
     /** Agent de secours quand le quota de l'agent choisi est épuisé (identifiant ; vide = désactivé). */
     quota_backup?: string;
+    /** Modèle local (identifiant du catalogue) qui rédige les comptes rendus avec l'agent `local` ; vide = celui par défaut. */
+    local_model: string;
   };
   voice: {
     wake_word: string;
@@ -559,6 +561,65 @@ export type ProjectReport = {
   markdown: string;
 };
 
+// --- IA locale (comptes rendus) ---
+
+/** Ce que permettent les agents des réglages (`agent_capabilities`). */
+export type AgentCapabilities = {
+  /** L'IA locale est le moteur principal : elle ne rédige que les comptes rendus. */
+  local_only: boolean;
+  /** Questions, corrélation, vérification des actions, état du projet, formats, préparation. */
+  agent_features: boolean;
+  /** Les comptes rendus sont rédigés par l'IA locale. */
+  local_summary: boolean;
+};
+
+export type LocalModelQuality = { score: number; passed: boolean; minutes: number | null; measured_on: string };
+
+/** Entrée du catalogue (`agent/local-models.json`) et son état sur cette machine. */
+export type LocalModelEntry = {
+  id: string;
+  name: string;
+  /** Famille du modèle (Ministral 3, Qwen3…) : les réglages regroupent le catalogue par famille. */
+  family: string;
+  size_class: 'fast' | 'balanced' | 'best' | string;
+  file: string;
+  url: string;
+  sha256: string;
+  /** Octets. */
+  size: number;
+  license: string;
+  author: string;
+  languages: string[];
+  params_b: number;
+  min_ram_gb: number;
+  n_ctx: number;
+  quality: LocalModelQuality | null;
+  installed: boolean;
+  /** `ok`, `slow` (sur le processeur) ou `insufficient`. */
+  verdict: 'ok' | 'slow' | 'insufficient';
+  minutes_per_meeting: number | null;
+};
+
+export type LocalDownload = {
+  model: string;
+  received: number;
+  total: number;
+  state: 'downloading' | 'verifying' | 'done' | 'failed' | 'cancelled';
+  error: string | null;
+};
+
+export type LocalModelStatus = {
+  /** Modèle choisi dans les réglages. */
+  active: string;
+  models: LocalModelEntry[];
+  /** Le programme `steno-llm` (livré avec l'app) est présent. */
+  helper: boolean;
+  machine: { ram_gb: number | null; cores: number; apple_silicon: boolean; cpu_supported: boolean };
+  download: LocalDownload | null;
+  /** Le catalogue vient de `agent/local-models.json` du dossier des données, pas de Sténo. */
+  catalog_overridden: boolean;
+};
+
 // --- Événements ---
 
 export type EventMap = {
@@ -571,5 +632,6 @@ export type EventMap = {
   'steno://update': UpdateStatus;
   'steno://navigate': { route: string };
   'steno://settings': Settings;
+  'steno://local-model': LocalDownload;
 };
 export type EventName = keyof EventMap;

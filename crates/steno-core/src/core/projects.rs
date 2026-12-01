@@ -122,6 +122,9 @@ impl Core {
         }
         if let Some(agent) = &mut s.agent {
             let custom = self.settings().agent.custom_command;
+            if [&agent.search, &agent.quick].iter().any(|c| c.agent.trim() == crate::local_model::AGENT_ID) {
+                bail!("l'IA locale ne rédige que les comptes rendus : choisissez un autre agent pour les questions et les recherches");
+            }
             for c in [&mut agent.search, &mut agent.summary, &mut agent.quick] {
                 c.agent = c.agent.trim().to_string();
                 c.model = c.model.trim().to_string();
@@ -246,6 +249,7 @@ impl Core {
     /// Queues a read-only check of the project's open actions by the agent (search use): each
     /// action gets a proposed status and its evidence, which the user confirms or dismisses.
     pub fn check_project_actions(&self, id: i64) -> Result<()> {
+        self.inner.require_agent_features()?;
         let p = self.inner.db.get_project(id)?.context("projet introuvable")?;
         if let Some(r) = crate::action_check::blocked_reason(&self.inner, &p) {
             bail!("Vérification des actions impossible : {r}");
@@ -266,6 +270,7 @@ impl Core {
     /// Queues a rewrite of the project status by the agent (summary use, no tool). Once a project
     /// has a status, it is also rewritten after each new summary of its meetings.
     pub fn refresh_project_status(&self, id: i64) -> Result<()> {
+        self.inner.require_agent_features()?;
         let p = self.inner.db.get_project(id)?.context("projet introuvable")?;
         if let Some(r) = crate::project_status::blocked_reason(&p) {
             bail!("État du projet impossible : {r}");

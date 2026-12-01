@@ -70,6 +70,26 @@ Only the latest version of the main branch receives security fixes.
   working directory), never a symbolic link. It is best effort: other files of the CLI (indexes,
   debug logs), the other agents' history, a meeting made confidential or whose transcript the
   retention deleted are not cleaned; the CLI's own retention applies (see `docs/adapters.md`).
+- **Summaries written by the local AI** (optional, Settings → AI agent → Local AI): the model
+  runs in a separate helper process (`steno-llm`, llama.cpp) started by the core at a lower
+  priority. It gets the same text a cloud agent would get for the summary, has no tool, no
+  connector, no shell and no network access, and its answer goes back to the core only. Nothing
+  leaves the computer. It writes summaries only: the core refuses to run it for anything else
+  (questions, correlation, action checks, project status), whatever asks (app, menu bar panel,
+  CLI, HTTP backend).
+  - The helper holds no network code (CI checks its symbols and libraries), receives the request
+    on its standard input (no file keeps it), runs at a lower priority and is the first process
+    the kernel stops when memory runs out (Linux). Text written in a transcript, a title or a
+    document can never become a control token of the model's chat template (`[INST]`,
+    `[SYSTEM_PROMPT]`…): only the template's own text is read as such.
+  - A release build only runs the helper installed with Sténo (next to the app, or in its install
+    folder), never one found through an environment variable or the `PATH`.
+  - A model file is used only with the size, SHA-256 and modification time recorded when it was
+    downloaded and checked; Settings and `steno doctor` warn when the catalogue is replaced by
+    `agent/local-models.json` in the data folder.
+  - **Only the summaries are local when the summary is the only use set to the local AI**: with a
+    cloud agent for searches, automatic correlation and the project status still send those
+    summaries to that agent, as with any other summary.
 
 ### What leaves your computer, and to whom
 
@@ -93,6 +113,12 @@ Only the latest version of the main branch receives security fixes.
   folder is removed. Making it non-confidential again exports it again.
 - The **audio models** are downloaded from Hugging Face on first use; no data is sent during
   this download.
+- **Local AI models** are downloaded from Hugging Face only when you ask for one in Settings
+  (never at install time), with `curl` (your system's proxy and certificate settings apply);
+  their SHA-256 is checked against the catalogue (`agent/local-models.json`) before the file is
+  kept, and a file that does not match is deleted. `curl` runs with https only (redirects
+  included), without the user's `.curlrc`, and stops beyond the catalogue's size; the download is
+  refused when the disk lacks room. No data is sent during this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version
   from GitHub's public API (`api.github.com`), with no authentication and no personal data.
   This can be turned off in Settings → Updates. Installing fetches the version's tag into your

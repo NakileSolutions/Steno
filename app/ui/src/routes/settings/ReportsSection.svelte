@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../../lib/components/AgentGate.svelte';
   // Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso.
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
@@ -103,7 +104,13 @@
     {/if}
     <div class="row">
       <button class="btn sm" onclick={add}><Icon name="plus" size={14} />{t('Nouveau format')}</button>
-      {#if !fromExample}<button class="btn sm" onclick={() => (fromExample = true)}><Icon name="agent" size={14} />{t('À partir d’un exemple')}</button>{/if}
+      {#if !fromExample}
+        <AgentGate>
+          {#snippet children(off)}
+            <button class="btn sm" onclick={() => (fromExample = true)} disabled={off}><Icon name="agent" size={14} />{t('À partir d’un exemple')}</button>
+          {/snippet}
+        </AgentGate>
+      {/if}
     </div>
     <p class="faint small">{t('Une réunion sans format choisi reprend celui de la dernière réunion du même titre (ex. chaque « Daily équipe »), sinon le format par défaut.')}</p>
     <p class="faint small">{t('Prédéfinis : {list}.', { list: builtins.map((tp) => tp.name).join(', ') })}</p>

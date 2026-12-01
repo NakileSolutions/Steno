@@ -873,3 +873,39 @@ pub(crate) fn complete_onboarding(window: tauri::WebviewWindow, st: State<'_, Ap
 pub(crate) fn log_ui_error(message: String) {
     steno_core::core::log_ui_error(&message);
 }
+
+// ------------------------------------------------------------------ local model (summaries)
+
+/// Read-only: what the agents of the settings can do (the local model only writes summaries).
+#[tauri::command]
+pub(crate) fn agent_capabilities(st: State<'_, AppState>) -> steno_core::core::AgentCapabilities {
+    st.core.agent_capabilities()
+}
+
+/// Read-only (reads the model file and the machine's memory, off the main thread).
+#[tauri::command]
+pub(crate) async fn local_model_status(st: State<'_, AppState>) -> R<steno_core::local_model::LocalModelStatus> {
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.local_model_status()).await.map_err(e)
+}
+
+/// Async: the download runs on the app's runtime (progress: `steno://local-model`).
+#[tauri::command]
+pub(crate) async fn download_local_model(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+) -> R<steno_core::local_model::LocalModelStatus> {
+    main_window_only(&window)?;
+    st.core.download_local_model(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn delete_local_model(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+) -> R<steno_core::local_model::LocalModelStatus> {
+    main_window_only(&window)?;
+    st.core.delete_local_model(&id).map_err(er)
+}

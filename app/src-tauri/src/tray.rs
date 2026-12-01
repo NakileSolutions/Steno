@@ -57,14 +57,20 @@ struct StaticLabels {
     quit: String,
 }
 
-fn static_labels(lang: &str) -> StaticLabels {
+/// `local_only`: the local model is the main engine, so the panel can start and stop listening
+/// but not take questions (`AgentCapabilities`): the item says so.
+fn static_labels(lang: &str, local_only: bool) -> StaticLabels {
     StaticLabels {
         aside: l(lang, "Aparté (hors compte rendu)", "Aside (left out of the summary)"),
         confidential: l(lang, "Réunion confidentielle (aucune IA)", "Confidential meeting (no AI)"),
         room: l(lang, "Démarrer une réunion en présentiel", "Start an in-person meeting"),
         mute: l(lang, "Couper mon micro dans Sténo", "Mute my mic in Sténo"),
         answers: l(lang, "Dernières réponses", "Latest answers"),
-        quick: l(lang, "Demande rapide…", "Quick request…"),
+        quick: if local_only {
+            l(lang, "Panneau rapide (questions indisponibles avec l'IA locale)…", "Quick panel (no questions with the local AI)…")
+        } else {
+            l(lang, "Demande rapide…", "Quick request…")
+        },
         live: l(lang, "Voir la transcription en direct", "Show live transcript"),
         open: l(lang, "Ouvrir Sténo", "Open Sténo"),
         settings: l(lang, "Réglages…", "Settings…"),
@@ -75,7 +81,8 @@ fn static_labels(lang: &str) -> StaticLabels {
 /// Settings saved (language, shortcut): rewrites every menu label.
 pub(crate) fn relabel(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
-    let t = static_labels(core_lang(app));
+    let local_only = app.state::<crate::AppState>().core.agent_capabilities().local_only;
+    let t = static_labels(core_lang(app), local_only);
     let _ = items.aside.set_text(t.aside);
     let _ = items.confidential.set_text(t.confidential);
     let _ = items.room.set_text(t.room);
@@ -227,7 +234,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let lang = core.settings().lang();
     let st = core.live_state();
     let (status_txt, toggle_txt) = labels_in(&st, &shortcut, lang);
-    let t = static_labels(lang);
+    let t = static_labels(lang, core.agent_capabilities().local_only);
     let status = MenuItem::with_id(app, "status", status_txt, false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", toggle_txt, true, None::<&str>)?;
     let listening = st.meeting.is_some();
@@ -490,9 +497,17 @@ mod tests {
 
     #[test]
     fn fixed_labels_follow_settings_language() {
-        assert_eq!(static_labels("fr").quit, "Quitter Sténo");
-        assert_eq!(static_labels("en").quit, "Quit Sténo");
-        assert_eq!(static_labels("en").settings, "Settings…");
+        assert_eq!(static_labels("fr", false).quit, "Quitter Sténo");
+        assert_eq!(static_labels("en", false).quit, "Quit Sténo");
+        assert_eq!(static_labels("en", false).settings, "Settings…");
+    }
+
+    /// With the local model as the main engine, the quick panel item says it takes no question.
+    #[test]
+    fn quick_item_says_when_questions_are_unavailable() {
+        assert_eq!(static_labels("fr", false).quick, "Demande rapide…");
+        assert!(static_labels("fr", true).quick.contains("questions indisponibles avec l'IA locale"));
+        assert!(static_labels("en", true).quick.contains("no questions with the local AI"));
     }
 
     #[test]

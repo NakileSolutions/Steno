@@ -352,6 +352,16 @@ impl Settings {
             anyhow::bail!("motif des clés Jira trop long ({JIRA_KEY_PATTERN_MAX} caractères au plus)");
         }
         regex::Regex::new(&self.profile.jira_key_pattern).context("motif des clés Jira invalide")?;
+        // The local model only writes summaries: never chosen for questions and searches by name
+        // (as the default agent, it leaves them unavailable instead: `AgentSettings::local_only`).
+        if [&self.agent.tiers.search, &self.agent.tiers.quick].iter().any(|c| c.agent.trim() == crate::local_model::AGENT_ID) {
+            anyhow::bail!("l'IA locale ne rédige que les comptes rendus : choisissez un autre agent pour les questions et les recherches");
+        }
+        // A model the catalogue no longer offers: back to its default.
+        self.agent.local_model = self.agent.local_model.trim().to_string();
+        if !crate::local_model::catalog().1.iter().any(|m| m.id == self.agent.local_model) {
+            self.agent.local_model.clear();
+        }
         for c in [&mut self.agent.tiers.search, &mut self.agent.tiers.summary, &mut self.agent.tiers.quick] {
             c.model = c.model.trim().to_string();
             if !c.model.is_empty() && !valid_model_id(&c.model) {

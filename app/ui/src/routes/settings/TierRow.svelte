@@ -47,7 +47,11 @@
 
   const agentOptions = $derived.by((): AgentOption[] => {
     const opts: AgentOption[] = [{ value: '', label: defaultAgentLabel(provider, agents), logo: provider }];
-    for (const a of sortAgents(agents)) opts.push({ value: a.id, label: a.name, logo: a.id, tag: a.installed ? undefined : t('non installé') });
+    for (const a of sortAgents(agents)) {
+      // The local AI only writes summaries: never offered for questions and searches.
+      if (a.id === 'local' && row.id !== 'summary') continue;
+      opts.push({ value: a.id, label: a.id === 'local' ? t('IA locale (comptes rendus)') : a.name, logo: a.id, tag: a.installed ? undefined : t('non installé') });
+    }
     if (tier.agent && !agents.some((a) => a.id === tier.agent)) opts.push({ value: tier.agent, label: tier.agent, logo: tier.agent, tag: t('inconnu') });
     return opts;
   });
@@ -119,7 +123,9 @@
           aria-label={t('Rafraîchir les modèles')}
         ><Icon name="refresh" size={11} stroke={2} /></button>
       </span>
-      {#if listed}
+      {#if eff === 'local'}
+        <span class="sub small faint" id="{id}-model">{t('Choisi dans « IA locale » ci-dessous.')}</span>
+      {:else if listed}
         <select id="{id}-model" class="input" value={selectValue} onchange={(e) => onModelSelect(e.currentTarget.value)}>
           <option value="">{t('Par défaut du CLI')}</option>
           {#each models as m (m.id)}<option value={m.id}>{modelLabel(m)}</option>{/each}
@@ -149,7 +155,7 @@
       {/if}
       {#if note}
         <span class="sub tiny faint">{note}</span>
-      {:else if !listed && eff}
+      {:else if !listed && eff && eff !== 'local'}
         <span class="sub tiny faint">{t('Saisie libre : ce CLI ne liste pas ses modèles.')}</span>
       {/if}
       {#if list?.error}<span class="sub tiny faint lerr" title={list.error}><Icon name="warn" size={11} />{list.error}</span>{/if}

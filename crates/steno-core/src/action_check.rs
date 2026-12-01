@@ -124,6 +124,8 @@ pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Option<Vec<Check>> {
 }
 
 pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
+    // Queued before the local AI became the main engine: refused now.
+    inner.require_agent_features()?;
     let project = inner.db.get_project(project_id)?.context("projet introuvable")?;
     if let Some(r) = blocked_reason(inner, &project) {
         bail!("Vérification des actions impossible : {r}");

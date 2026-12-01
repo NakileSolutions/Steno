@@ -170,5 +170,6 @@ const en: Record<string, string> = {
   '{n} en retard': '{n} overdue',
   'Décidé la dernière fois': 'Decided last time',
   'Questions restées ouvertes': 'Questions left open',
+  "Indisponible avec l’IA locale : elle ne rédige que les comptes rendus. Choisissez un agent IA dans Réglages → Agent pour poser des questions, corréler avec le code ou vérifier les actions.": "Unavailable with the local AI: it only writes summaries. Choose an AI agent in Settings → Agent to ask questions, correlate with the code or check actions.",
 };
 export default en;

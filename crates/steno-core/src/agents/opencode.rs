@@ -213,6 +213,7 @@ mod tests {
             run_id: "x".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         }
     }
 

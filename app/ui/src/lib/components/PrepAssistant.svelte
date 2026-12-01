@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from './AgentGate.svelte';
   // Préparation guidée : l'agent pose quelques questions, puis rédige le contexte de la
   // réunion à partir des réponses.
   import { api } from '../api';
@@ -42,7 +43,11 @@
 
 <div class="prep">
   {#if step === 'idle'}
-    <button class="btn primary" onclick={start}><Icon name="ask" size={14} />{t('Préparer avec l’IA')}</button>
+    <AgentGate align="start">
+      {#snippet children(off)}
+        <button class="btn primary" onclick={start} disabled={off}><Icon name="ask" size={14} />{t('Préparer avec l’IA')}</button>
+      {/snippet}
+    </AgentGate>
     <p class="faint small">{t('Quelques questions pour cerner l’objectif, les décisions attendues et les points à surveiller.')}</p>
   {:else if step === 'asking'}
     <p class="muted row gap"><span class="spin" aria-hidden="true"></span>{t('L’IA prépare ses questions…')}</p>

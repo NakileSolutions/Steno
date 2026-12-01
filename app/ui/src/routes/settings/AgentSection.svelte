@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
-  import { TIER_ROWS, isFeaturedAgent, retargetTier, sortAgents } from '../../lib/agents';
+  import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents } from '../../lib/agents';
   import { modelLists } from '../../lib/models.svelte';
   import type { AgentInfo, Settings, SkillStatus, TestAgentResult } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
   import AgentLogo from '../../lib/components/AgentLogo.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import TierRow from './TierRow.svelte';
+  import LocalModelsSection from './LocalModelsSection.svelte';
   import { t, tk } from '../../lib/i18n.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
@@ -86,8 +87,12 @@
   const sorted = $derived(sortAgents(agents));
   const featured = $derived(sorted.filter((a) => isFeaturedAgent(a.id)));
   const others = $derived(sorted.filter((a) => !isFeaturedAgent(a.id)));
-  /** La commande personnalisée se choisit même sans commande configurée (elle se règle ci-dessous). */
-  const selectable = (a: AgentInfo) => a.installed || a.id === 'custom';
+  /** La commande personnalisée et l'IA locale se choisissent même pas encore prêtes (elles se règlent ci-dessous). */
+  const selectable = (a: AgentInfo) => a.installed || a.id === 'custom' || a.id === 'local';
+  /** Questions and searches would go to the local AI, which only writes summaries. */
+  const localOnly = $derived(
+    [settings.agent.tiers.search, settings.agent.tiers.quick].some((x) => (x.agent.trim() || settings.agent.provider) === 'local'),
+  );
 </script>
 
 {#snippet agentRow(a: AgentInfo)}
@@ -96,7 +101,7 @@
     <AgentLogo id={a.id} name={a.name} size={20} />
     <span class="grow">
       <span class="row nm">
-        <strong>{a.name}</strong>
+        <strong>{agentName(a.id, agents)}</strong>
         <span class="badge {SUPPORT[a.support]?.[1] ?? ''}">{SUPPORT[a.support] ? t(SUPPORT[a.support][0]) : a.support}</span>
         {#if a.installed}<span class="badge outline">{t('Installé')}</span>{:else}<span class="badge outline">{t('Non installé')}</span>{/if}
       </span>
@@ -132,6 +137,12 @@
   {/if}
 </div>
 
+{#if localOnly}
+  <p class="notice small" role="note" data-local-only>
+    <Icon name="info" size={13} />{t('Avec l’IA locale comme agent par défaut, Sténo ne rédige que les comptes rendus : questions, recherches, corrélation, vérification des actions, état des projets et préparation des réunions sont indisponibles. Choisissez un agent IA pour « Recherches et corrélation » et « Notes et récapitulatifs » ci-dessous pour les garder.')}
+  </p>
+{/if}
+
 {#if settings.agent.provider === 'custom'}
   <div class="field">
     <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{run_dir}'}</code>.</span></label>
@@ -149,6 +160,8 @@
   {/each}
 </div>
 
+<LocalModelsSection bind:settings />
+
 <div class="field">
   <div class="field-label">{t('Limites')}</div>
   <div class="field-body grid3">
@@ -164,9 +177,12 @@
     <select id="quota-backup" class="input" value={settings.agent.quota_backup ?? ''} onchange={(e) => (settings.agent.quota_backup = e.currentTarget.value)}>
       <option value="">{t('Aucun : attendre le retour du quota')}</option>
       {#each sorted.filter((a) => (a.installed && a.id !== 'custom') || a.id === settings.agent.quota_backup) as a (a.id)}
-        <option value={a.id}>{a.name}{a.installed ? '' : ` (${t('non installé')})`}</option>
+        <option value={a.id}>{agentName(a.id, agents)}{a.installed ? '' : ` (${t('non installé')})`}</option>
       {/each}
     </select>
+    {#if settings.agent.quota_backup === 'local'}
+      <p class="faint small" data-local-backup>{t('L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.')}</p>
+    {/if}
   </div>
 </div>
 
@@ -243,6 +259,8 @@
   .result.ok { color: var(--ok); }
   .help { display: flex; align-items: flex-start; gap: 7px; padding: 12px 16px 2px; color: var(--text-2); line-height: 1.5; }
   .help :global(.icon) { margin-top: 3px; color: var(--accent-text); flex: none; }
+  .notice { display: flex; gap: 7px; align-items: flex-start; margin: 10px 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text-2); line-height: 1.5; }
+  .notice :global(.icon) { margin-top: 3px; flex: none; color: var(--accent-text); }
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
   .grid3 label { display: flex; flex-direction: column; gap: 4px; }
   .skill-list { margin: 0 0 6px; padding-left: 18px; line-height: 1.6; }

@@ -19,6 +19,11 @@ BIN_DIR ?= $(HOME)/.local/bin
 LIB_DIR ?= $(HOME)/.local/lib/steno
 DATA_DIR ?= $(HOME)/.local/share
 SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)
+# Local AI helper (crates/steno-llm, llama.cpp): its Cargo binary is steno-llm-runner, installed
+# as steno-llm (see AGENTS.md, pitfalls). On x86-64 it is built for AVX2 CPUs (2013 and later);
+# `steno doctor` tells an older CPU apart. Apple Silicon: Metal, chosen by the crate.
+LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)
+LLM_FLAGS := $(if $(filter x86_64 amd64,$(ARCH)),GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON,)
 TAURI := app/ui/node_modules/.bin/tauri
 
 # Linux sidecar: the sherpa-onnx library (ONNX Runtime included) is downloaded beforehand with
@@ -29,11 +34,11 @@ SHERPA_ARCHIVE_DIR := $(CURDIR)/target/sherpa-onnx
 SHERPA_ARCHIVE := $(SHERPA_ARCHIVE_DIR)/sherpa-onnx-v$(SHERPA_VERSION)-linux-$(SHERPA_ARCH)-static-lib.tar.bz2
 
 # Debian / Ubuntu build packages (Tauri, PulseAudio, WebRTC echo cancellation).
-APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build \
+APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build cmake \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libpulse-dev
 PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0 libpulse
 
-.PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
+.PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
 all: app cli
 
@@ -61,9 +66,12 @@ ifeq ($(UNAME),Darwin)
 	  print "❌ macOS 14.2 or later is required (system audio capture)."; \
 	  print "   Update macOS: System Settings → General → Software Update."; exit 1 } }'
 	@[ "$(ARCH)" = "arm64" ] || echo "⚠️  Intel Mac: untested (transcription uses the Neural Engine)"
+	@command -v cmake >/dev/null || { \
+	  echo "❌ CMake is missing (it builds llama.cpp, for the optional local AI that writes summaries)."; \
+	  echo "   Install it: brew install cmake"; exit 1; }
 else
 	@missing=""; \
-	  for c in pkg-config cc c++ meson ninja patch; do command -v $$c >/dev/null || missing="$$missing $$c"; done; \
+	  for c in pkg-config cc c++ meson ninja patch cmake; do command -v $$c >/dev/null || missing="$$missing $$c"; done; \
 	  command -v curl >/dev/null || command -v wget >/dev/null || missing="$$missing curl"; \
 	  for l in $(PKG_CONFIG_LIBS); do pkg-config --exists $$l 2>/dev/null || missing="$$missing $$l"; done; \
 	  if [ -n "$$missing" ]; then \
@@ -123,11 +131,21 @@ sidecar-placeholder:
 	@if [ ! -f $(SIDECAR) ]; then \
 	  printf '#!/bin/sh\necho "{\\"type\\":\\"error\\",\\"code\\":\\"model_missing\\",\\"message\\":\\"audio sidecar not built (make sidecar)\\",\\"recoverable\\":false}"\nsleep 2\n' > $(SIDECAR); \
 	  chmod +x $(SIDECAR); fi
+	@if [ ! -f $(LLM) ]; then \
+	  printf '#!/bin/sh\necho "local AI helper not built (make llm)" >&2\nexit 1\n' > $(LLM); \
+	  chmod +x $(LLM); fi
+
+# Local AI helper, bundled with the app like the audio sidecar (no model: they are downloaded
+# on demand from Settings).
+llm:
+	$(LLM_FLAGS) cargo build --release -p steno-llm
+	mkdir -p app/src-tauri/binaries
+	cp target/release/steno-llm-runner $(LLM)
 
 cli:
 	cargo build --release -p steno-cli
 
-app: check-prereqs ui sidecar
+app: check-prereqs ui sidecar llm
 	cd app && ui/node_modules/.bin/tauri build $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
 
 models:
@@ -152,6 +170,7 @@ else
 	mkdir -p $(LIB_DIR) $(BIN_DIR) $(DATA_DIR)/applications
 	install -m 755 target/release/steno-app $(LIB_DIR)/steno-app
 	install -m 755 $(SIDECAR) $(LIB_DIR)/steno-audio
+	install -m 755 $(LLM) $(LIB_DIR)/steno-llm
 	ln -sf $(LIB_DIR)/steno-app $(BIN_DIR)/steno-app
 	for s in 32 128 256; do mkdir -p $(DATA_DIR)/icons/hicolor/$${s}x$${s}/apps; done
 	install -m 644 app/src-tauri/icons/32x32.png $(DATA_DIR)/icons/hicolor/32x32/apps/steno.png
@@ -171,9 +190,10 @@ else
 	@echo "   Launch Sténo from your applications (or $(BIN_DIR)/steno-app), then: steno doctor"
 endif
 
-# Linux: Debian / Ubuntu package (app, sidecar, CLI, desktop entry). The audio models are
-# downloaded on first launch (or with `steno-audio --prefetch-models`).
-deb: check-prereqs ui sidecar cli
+# Linux: Debian / Ubuntu package (app, sidecar, local AI helper, CLI, desktop entry). The audio
+# models are downloaded on first launch (or with `steno-audio --prefetch-models`); local AI
+# models only when the user asks for one in Settings.
+deb: check-prereqs ui sidecar llm cli
 	cd app && ui/node_modules/.bin/tauri build --bundles deb
 	@ls -1 target/release/bundle/deb/*.deb
 

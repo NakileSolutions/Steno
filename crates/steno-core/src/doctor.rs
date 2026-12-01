@@ -168,6 +168,100 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
     });
 }
 
+/// Local models for the summaries: which entries of the catalogue this machine can run (memory,
+/// processor) with the estimated time per meeting, and whether the chosen one is ready when the
+/// settings use it.
+fn local_model_items(core: &Core) -> Vec<DoctorItem> {
+    let inner = &core.inner;
+    let st = crate::local_model::status(inner);
+    let used = inner.agent_capabilities().local_summary;
+    let hw = &st.machine;
+    let ram = hw.ram_gb.map(|r| format!("{r} Go")).unwrap_or_else(|| inner.tr("mémoire inconnue", "unknown memory"));
+    let ram_en = hw.ram_gb.map(|r| format!("{r} GB")).unwrap_or_else(|| "unknown memory".into());
+    let machine = if hw.apple_silicon {
+        "Apple Silicon (GPU)".to_string()
+    } else {
+        inner.tr(&format!("processeur, {} cœurs", hw.cores), &format!("CPU, {} cores", hw.cores))
+    };
+    let name = inner.tr("IA locale (comptes rendus)", "Local AI (summaries)");
+    let runnable: Vec<String> = st
+        .models
+        .iter()
+        .filter(|e| e.verdict != "insufficient")
+        .map(|e| {
+            let mark = if e.installed { " ✓" } else { "" };
+            format!("{}{mark} ~{} min", e.model.name, e.minutes_per_meeting.unwrap_or(0))
+        })
+        .collect();
+    let mut v = vec![if runnable.is_empty() {
+        item(
+            &name,
+            if used { "error" } else { "warn" },
+            inner.tr(
+                &format!("aucun modèle du catalogue ne peut tourner ici ({ram}, {machine})"),
+                &format!("no model of the catalogue can run here ({ram_en}, {machine})"),
+            ),
+            None,
+        )
+    } else {
+        item(
+            &name,
+            "ok",
+            inner.tr(
+                &format!("{ram}, {machine} — par réunion de 45 min : {}", runnable.join(", ")),
+                &format!("{ram_en}, {machine} — per 45-minute meeting: {}", runnable.join(", ")),
+            ),
+            None,
+        )
+    }];
+    if st.catalog_overridden {
+        v.push(item(
+            &name,
+            "warn",
+            inner.tr(
+                "catalogue des modèles remplacé par agent/local-models.json du dossier des données",
+                "model catalogue replaced by agent/local-models.json in the data folder",
+            ),
+            None,
+        ));
+    }
+    if used {
+        if !st.helper {
+            v.push(item(
+                &name,
+                "error",
+                inner.tr("programme steno-llm introuvable", "steno-llm program not found"),
+                Some(&inner.tr("Réinstaller Sténo (`make install`).", "Reinstall Sténo (`make install`).")),
+            ));
+        }
+        match st.models.iter().find(|e| e.model.id == st.active) {
+            Some(e) if !e.installed => v.push(item(
+                &name,
+                "error",
+                inner.tr(
+                    &format!("{} non téléchargé ({:.1} Go)", e.model.name, e.model.size as f64 / 1e9),
+                    &format!("{} not downloaded ({:.1} GB)", e.model.name, e.model.size as f64 / 1e9),
+                ),
+                Some(&inner.tr("Réglages → Agent IA → IA locale → Télécharger.", "Settings → AI agent → Local AI → Download.")),
+            )),
+            Some(e) if e.verdict == "insufficient" => v.push(item(
+                &name,
+                "error",
+                inner.tr(
+                    &format!("{} demande {} Go de mémoire et un processeur récent", e.model.name, e.model.min_ram_gb),
+                    &format!("{} needs {} GB of memory and a recent CPU", e.model.name, e.model.min_ram_gb),
+                ),
+                Some(&inner.tr(
+                    "Choisir un modèle plus petit dans Réglages → Agent IA → IA locale.",
+                    "Pick a smaller model in Settings → AI agent → Local AI.",
+                )),
+            )),
+            _ => {}
+        }
+    }
+    v
+}
+
 /// Daily backups of a database file: failing since when and why (a full disk, a `backups/`
 /// folder that is not writable), as last seen by the maintenance task.
 pub(crate) fn backups_item(db: &crate::Db) -> Option<DoctorItem> {
@@ -377,6 +471,8 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
         }
     }
 
+    v.extend(local_model_items(core));
+
     // Politique lecture seule
     v.push(match policy_self_test() {
         Ok(()) => item("Politique lecture seule", "ok", "les outils d'écriture et commandes dangereuses sont refusés", None),
@@ -387,7 +483,8 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             Some(format!("Vérifier {}.", crate::paths::home().join("policy.toml").display()).as_str()),
         ),
     });
-    if live_policy_test {
+    // The local model has no tool: there is nothing to test, and it writes no answer.
+    if live_policy_test && !s.agent.local_only() {
         let connectors = inner.sources(true).map(|s| s.connectors).unwrap_or_default();
         let call = AgentCall {
             tools: ToolAccess::ReadOnly { connectors },

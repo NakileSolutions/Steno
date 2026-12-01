@@ -1229,6 +1229,74 @@ test.describe('modèles de projet', () => {
   });
 });
 
+test.describe('IA locale (comptes rendus seulement)', () => {
+  test('catalogue, téléchargement, puis questions grisées avec une explication', async ({ page }) => {
+    await open(page, '/settings?section=agent');
+    // Catalogue: size, memory and what this machine can run; nothing downloaded beforehand.
+    const local = page.locator('[data-section="local-models"]');
+    await expect(local.locator('[data-model]')).toHaveCount(4);
+    // Experimental: said next to the section title and in a one-line note.
+    await expect(page.locator('#local-ai [data-experimental]')).toHaveText('Expérimental');
+    await expect(local.locator('[data-experimental-note]')).toContainText('pas encore mesurée');
+    await expect(local.locator('[data-family]')).toHaveText(['Famille A', 'Famille B']);
+    const balanced = local.locator('[data-model="moyen-8b"]');
+    await expect(balanced).toContainText('5,2 Go à télécharger');
+    await expect(balanced).toContainText('Qualité mesurée : 80/100');
+    await expect(local.locator('[data-model="grand-14b"]')).toContainText('Trop gros pour cet ordinateur');
+    await balanced.getByRole('button', { name: 'Télécharger (5,2 Go)' }).click();
+    await expect(balanced.getByText('Téléchargé', { exact: true })).toBeVisible();
+    await expect(balanced.getByRole('button', { name: 'Supprimer Modèle équilibré 8B' })).toBeVisible();
+
+    // The local AI as the default agent: an explicit notice, and never offered for searches.
+    await page.getByText(/^Autres agents/).click();
+    await page.locator('label[data-agent="local"]').click();
+    await expect(page.locator('[data-local-only]')).toBeVisible();
+    const search = page.getByRole('group', { name: 'Recherches et corrélation' });
+    await search.getByRole('button', { name: /^Agent : / }).click();
+    await expect(page.getByRole('listbox', { name: 'Agent' }).getByRole('option', { name: 'IA locale (comptes rendus)', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+
+    // Correlation: greyed out, the reason on hover and on keyboard focus (read by screen readers).
+    await page.goto('/#/meetings/daily-orion');
+    const correlate = page.getByRole('button', { name: 'Corréler' });
+    await expect(correlate).toBeDisabled();
+    const gate = page.locator('[data-unavailable="local-ai"]').filter({ has: correlate });
+    const tip = gate.getByRole('tooltip');
+    await expect(tip).toBeHidden();
+    await gate.hover();
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText('Indisponible avec l’IA locale');
+    await expect(gate).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!);
+    await page.mouse.move(0, 0);
+    await gate.focus();
+    await expect(tip).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tip).toBeHidden();
+    // Regenerating the summary stays available: the local AI writes it.
+    await expect(page.getByRole('button', { name: 'Régénérer' })).toBeEnabled();
+
+    // The question box of the live screen.
+    await page.goto('/#/live');
+    await main(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    await expect(page.locator('#live-ask')).toBeDisabled();
+    await main(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
+  test('panneau de barre de menu : demande rapide grisée', async ({ page }) => {
+    await page.goto('/#/settings?section=agent');
+    await page.getByText(/^Autres agents/).click();
+    await page.locator('label[data-agent="local"]').click();
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 520 });
+    await page.goto('/#/tray');
+    await expect(page.getByLabel('Demande rapide')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Démarrer l’écoute' })).toBeEnabled();
+  });
+});
+
 test.describe('quota de l’agent épuisé', () => {
   type Mock = { __stenoMock: { quota(id: string, minutes?: number, agent?: string): void } };
 

@@ -107,13 +107,23 @@ pub(crate) async fn usable_agent(agent: &str, failing: &str) -> bool {
 
 /// The backup agent the job goes to now that `failing` (display name) is out of quota: the one set
 /// in Settings, when it is on, installed and another agent, the job was not already handed to
-/// another agent, and nothing confidential is involved.
+/// another agent, and nothing confidential is involved. The local AI only takes summaries.
 pub(crate) async fn backup_for(inner: &Inner, job: &Job, failing: &str) -> Option<String> {
     let backup = inner.settings().agent.quota_backup.trim().to_string();
-    if backup.is_empty() || !DEFERRED_KINDS.contains(&job.kind.as_str()) || job.payload.get("agent").is_some() || confidential(inner, job) {
+    if backup.is_empty() || !backup_takes(&backup, &job.kind) || job.payload.get("agent").is_some() || confidential(inner, job) {
+        return None;
+    }
+    // The local AI: the model chosen in the settings must be there, not just any model.
+    if backup == crate::local_model::AGENT_ID && !inner.local_ready() {
         return None;
     }
     usable_agent(&backup, failing).await.then_some(backup)
+}
+
+/// The backup agent takes jobs of this kind: the deferred ones, and only summaries for the local
+/// AI (the other jobs wait for the quota).
+pub(crate) fn backup_takes(backup: &str, kind: &str) -> bool {
+    DEFERRED_KINDS.contains(&kind) && (backup != crate::local_model::AGENT_ID || kind == "report")
 }
 
 /// Hands the job waiting for the quota to `agent`, which runs it now: the backup agent set in
@@ -288,6 +298,16 @@ fn notify(inner: &Inner, job: &Job, notice: Notice, body: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_local_ai_backs_up_summaries_only() {
+        assert!(backup_takes("local", "report"));
+        for kind in ["correlate", crate::action_check::KIND, crate::project_status::KIND, "request"] {
+            assert!(!backup_takes("local", kind), "{kind}");
+        }
+        assert!(backup_takes("codex", "correlate"));
+        assert!(!backup_takes("codex", "request"), "live requests never wait");
+    }
+
     use super::*;
 
     fn t(s: &str) -> Timestamp {

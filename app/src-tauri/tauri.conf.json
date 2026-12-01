@@ -76,7 +76,8 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/steno-audio"
+      "binaries/steno-audio",
+      "binaries/steno-llm"
     ],
     "resources": [],
     "macOS": {

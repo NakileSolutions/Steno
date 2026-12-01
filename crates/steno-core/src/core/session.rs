@@ -76,10 +76,12 @@ impl Core {
     }
 
     pub async fn prepare_questions(&self, id: &str) -> Result<Vec<String>> {
+        self.inner.require_agent_features()?;
         crate::planning::prepare_questions(&self.inner, id).await
     }
 
     pub async fn prepare_apply(&self, id: &str, answers: &[crate::planning::PrepAnswer]) -> Result<crate::context::MeetingContext> {
+        self.inner.require_agent_features()?;
         crate::planning::prepare_apply(&self.inner, id, answers).await?;
         self.meeting_context(id)
     }

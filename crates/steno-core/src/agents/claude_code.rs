@@ -395,6 +395,7 @@ mod tests {
             run_id: "r1".into(),
             hook_exe: Some(PathBuf::from("/usr/local/bin/steno")),
             skills: false,
+            json_schema: None,
         }
     }
 

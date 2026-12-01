@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../../lib/components/AgentGate.svelte';
   import { api, openExternal } from '../../lib/api';
   import type { MeetingDetail, Report } from '../../lib/types';
   import { time, shortDate } from '../../lib/format';
@@ -176,7 +177,12 @@
   $effect(() => {
     if (quota && !agents.length) api.detectAgents().then((a) => (agents = a)).catch(() => {});
   });
-  const alternatives = $derived(quota ? agents.filter((a) => a.installed && !a.error && a.id !== 'custom' && a.name !== quota?.agent) : []);
+  // The local AI only writes summaries: never offered for a correlation.
+  const alternatives = $derived(
+    quota
+      ? agents.filter((a) => a.installed && !a.error && a.id !== 'custom' && a.name !== quota?.agent && !(a.id === 'local' && quota?.kind !== 'report'))
+      : [],
+  );
   async function useAgent(a: AgentInfo) {
     try {
       await api.retryWithAgent(m.id, a.id);
@@ -239,9 +245,13 @@
       {/if}
       {#if version}<span class="old">{t('Ancienne version')}</span>{/if}
       <span class="grow"></span>
-      <button class="btn sm" onclick={correlate} disabled={!canCorrelate || !!pending} title={correlateHint}>
-        {#if pending?.op === 'correlate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="link2" size={14} />{/if}{pending?.op === 'correlate' ? t('Corrélation…') : t('Corréler')}
-      </button>
+      <AgentGate align="end">
+        {#snippet children(off)}
+          <button class="btn sm" onclick={correlate} disabled={off || !canCorrelate || !!pending} title={off ? undefined : correlateHint}>
+            {#if pending?.op === 'correlate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="link2" size={14} />{/if}{pending?.op === 'correlate' ? t('Corrélation…') : t('Corréler')}
+          </button>
+        {/snippet}
+      </AgentGate>
       <button class="btn sm" onclick={regenerate} disabled={m.confidential || !!pending} title={t('Relancer le compte rendu (nouvelle version)')}>
         {#if pending?.op === 'regenerate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={14} />{/if}{pending?.op === 'regenerate' ? t('Régénération…') : t('Régénérer')}
       </button>

@@ -10,6 +10,8 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("agent", "custom_command"),
     // Which vendor may receive the user's text when their agent is out of quota: theirs alone.
     ("agent", "quota_backup"),
+    // The local model downloaded on this computer.
+    ("agent", "local_model"),
     ("voice", "feedback_device"),
     ("audio", "input_device"),
     ("audio", "input_device_name"),

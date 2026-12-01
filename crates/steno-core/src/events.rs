@@ -80,6 +80,8 @@ pub enum CoreEvent {
     /// Settings saved: the other windows (menu bar panel) and the native menu follow the
     /// language, wake word and shortcuts.
     SettingsChanged(Box<crate::settings::Settings>),
+    /// Download of the local summary model: progress, check, end.
+    LocalModel(crate::local_model::Download),
 }
 
 impl CoreEvent {
@@ -99,6 +101,7 @@ impl CoreEvent {
             CoreEvent::MeetingsChanged => ("steno://meetings", serde_json::Value::Null),
             CoreEvent::Update(u) => ("steno://update", serde_json::to_value(u).ok()?),
             CoreEvent::SettingsChanged(s) => ("steno://settings", serde_json::to_value(s).ok()?),
+            CoreEvent::LocalModel(d) => ("steno://local-model", serde_json::to_value(d).ok()?),
             CoreEvent::Notify { .. } | CoreEvent::CommandDetected { .. } => return None,
         })
     }
