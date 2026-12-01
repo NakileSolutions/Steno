@@ -63,10 +63,12 @@ const TEAM_FIELDS: &[&str] = &[
     "correlation.exclude_words",
     "correlation.mode",
     "privacy.audio_retention_days",
+    "privacy.consent_message",
     "privacy.consent_reminder",
     "privacy.excluded_titles",
     "privacy.transcript_retention_days",
     "profile.jira_key_pattern",
+    "profile.language",
     "profile.team",
     "report.ask_context_on_stop",
     "report.context_delay_s",
@@ -98,11 +100,9 @@ fn with_personal_values() -> Settings {
     s.audio.input_device_name = Some("Casque de Robin".into());
     s.audio.shortcuts.toggle = "Ctrl+Shift+F9".into();
     s.privacy.auto_export_dir = Some("/home/robin/notes".into());
-    s.privacy.consent_message = "Robin Exemple transcrit cette réunion.".into();
     s.profile.name = "Robin Exemple".into();
     s.profile.role = "Lead dev, équipe Orion".into();
     s.profile.theme = "dark".into();
-    s.profile.language = "en".into();
     s
 }
 
@@ -128,6 +128,17 @@ fn team_toml_exports_only_shared_fields() {
     }
 }
 
+/// The team's consent message and interface language travel with the export.
+#[test]
+fn team_toml_shares_consent_message_and_language() {
+    let mut s = Settings::default();
+    s.privacy.consent_message = "Cette réunion est transcrite avec Sténo, sur l’ordinateur.".into();
+    s.profile.language = "en".into();
+    let t = s.to_team_toml().unwrap();
+    let m = Settings::default().merge_team_toml(&t).unwrap();
+    assert_eq!((m.privacy.consent_message.as_str(), m.profile.language.as_str()), (s.privacy.consent_message.as_str(), "en"));
+}
+
 #[test]
 fn team_toml_import_keeps_personal_fields() {
     // An export made before these fields were left out still has them.
@@ -147,7 +158,7 @@ aside = "Ctrl+Shift+F10"
 quick_note = "Ctrl+Shift+F11"
 [privacy]
 auto_export_dir = "/home/robin/notes"
-consent_message = "Robin Exemple transcrit cette réunion."
+consent_message = "Cette réunion est transcrite avec Sténo, sur l’ordinateur."
 [profile]
 name = "Robin Exemple"
 role = "Lead dev, équipe Orion"
@@ -175,8 +186,10 @@ language = "en"
         assert_eq!(m.voice.feedback_device, cur.voice.feedback_device);
         assert_eq!((&m.audio.input_device, &m.audio.input_device_name), (&cur.audio.input_device, &cur.audio.input_device_name));
         assert_eq!(m.audio.shortcuts, cur.audio.shortcuts);
-        assert_eq!((&m.privacy.auto_export_dir, &m.privacy.consent_message), (&cur.privacy.auto_export_dir, &cur.privacy.consent_message));
-        assert_eq!(m.profile, ProfileSettings { team: "Orion".into(), ..cur.profile.clone() });
+        assert_eq!(m.privacy.auto_export_dir, cur.privacy.auto_export_dir);
+        // Shared with the team: the consent message and the language come from the file.
+        assert_eq!(m.privacy.consent_message, "Cette réunion est transcrite avec Sténo, sur l’ordinateur.");
+        assert_eq!(m.profile, ProfileSettings { team: "Orion".into(), language: "en".into(), ..cur.profile.clone() });
     }
     // The personal fields of a full export do not reach the importer either.
     let m = Settings::default().merge_team_toml(&toml::to_string(&with_personal_values()).unwrap()).unwrap();
