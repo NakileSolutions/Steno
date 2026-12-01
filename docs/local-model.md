@@ -65,7 +65,17 @@ the summary in the right language (French here).
 
 ## Results
 
-RESULTS_TABLE
+Measured so far (this table is completed before this pull request leaves draft):
+
+| Model | Language | Score | Gates | Time for the 45-min daily | Pipeline |
+|---|---|---|---|---|---|
+| Ministral 3 3B (Q4_K_M) | French | 92.5 / 100 (sections 1, decisions 1, actions 1, owners 0.67, due dates 1, precision 0.75) | passed | about 26 min | earlier revision, before the owner rule of step 4 |
+| Qwen3 4B (Q4_K_M) | French, English | running | | | final |
+| Ministral 3 3B (Q4_K_M) | French, English | queued | | | final |
+
+The 8B and 14B entries are not measured on this machine (too slow on a shared 4-core CPU; their
+`quality` stays empty and Settings says so). The catalogue's default model is chosen from these
+measurements.
 
 Machine: shared Linux x86-64 VM, 4 cores (AVX2), 15 GB, no GPU, other jobs running (load
 average 4 to 7): the times are an upper bound. An Apple Silicon Mac (Metal) is expected to be
