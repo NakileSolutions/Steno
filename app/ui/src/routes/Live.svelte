@@ -124,24 +124,45 @@
     }
   }
 
+  // Chargement non réactif : une seule requête à la fois, et un échec est retenté avec un délai croissant.
+  let loadingFor: string | null = null;
+  let failures = 0;
+  let retryAt = 0;
   async function loadMeeting(id: string) {
-    loadedFor = id;
+    if (loadingFor !== null) return;
+    loadingFor = id;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
-      segments = segs;
+      // La réunion a changé pendant le chargement : ce résultat ne la concerne plus.
+      if (meeting?.id !== id) return;
+      // Phrases et demandes reçues pendant le chargement (de cette réunion) : l'instantané peut être antérieur, on les garde.
+      const current = new Map(segments.filter((x) => x.meeting_id === id).map((x) => [x.id, x]));
+      const known = new Set(segs.map((x) => x.id));
+      const merged = segs.map((x) => current.get(x.id) ?? x);
+      for (const seg of current.values()) if (!known.has(seg.id)) insertChrono(merged, seg);
+      segments = merged;
+      const knownReq = new Set(d.requests.map((r) => r.id));
+      requests = [...d.requests, ...requests.filter((r) => r.meeting_id === id && !knownReq.has(r.id))];
       speakers = d.speakers;
-      requests = d.requests;
+      loadedFor = id;
+      failures = 0;
       stick = true;
       await tick();
       scrollBottom(false);
     } catch (e) {
-      toastError(e);
+      // Délai 3 s, puis doublé à chaque échec (plafonné à 60 s) : une seule notification par série d'échecs.
+      retryAt = Date.now() + Math.min(3000 * 2 ** failures, 60000);
+      if (failures === 0) toastError(e);
+      failures++;
+    } finally {
+      loadingFor = null;
     }
   }
 
   $effect(() => {
     const id = meeting?.id ?? null;
-    if (id && id !== loadedFor) loadMeeting(id);
+    // Relancé à chaque mise à jour de l'écoute : un échec est retenté sur le tick suivant.
+    if (s && id && id !== loadedFor && Date.now() >= retryAt) loadMeeting(id);
   });
 
   onMount(() => {
