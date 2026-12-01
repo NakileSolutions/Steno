@@ -204,7 +204,9 @@ qui manque et comment l'installer.
    curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
    ```
    Le succès se termine par `✅ Sténo X.Y.Z is installed`. Si la vérification de la
-   signature échoue, rien n'est installé.
+   signature échoue, rien n'est installé. Sous macOS, une fin par `⚠️  Sténo X.Y.Z is installed, but its
+   audio component (steno-audio) could not start` signifie que l'enregistrement ne fonctionnera pas :
+   lancer `~/.local/bin/steno doctor`.
 3. **Vérification** :
    ```bash
    ~/.local/bin/steno --version   # macOS (Linux : steno --version)

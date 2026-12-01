@@ -196,6 +196,7 @@ how to install it.
    curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
    ```
    Success ends with `✅ Sténo X.Y.Z is installed`. A failed signature check installs nothing.
+   On macOS, an ending with `⚠️  Sténo X.Y.Z is installed, but its audio component (steno-audio) could not start` means recording will not work: run `~/.local/bin/steno doctor`.
 3. **Check**:
    ```bash
    ~/.local/bin/steno --version   # macOS (Linux: steno --version)
