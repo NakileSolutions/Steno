@@ -1090,11 +1090,12 @@ export function createMockBackend(): Backend {
     },
     project_brief: (a) => {
       const p = findProject(a.id);
-      const before = a.meetingId ? find(a.meetingId as string).meeting.started_at : new Date().toISOString();
+      // Instants, not strings: seeded dates carry the local offset, `Date.now()` is UTC.
+      const before = a.meetingId ? Date.parse(find(a.meetingId as string).meeting.started_at) : Date.now();
       const ms = meetings.filter((s) => s.meeting.project_id === p.id && !s.meeting.confidential);
       const last = ms
-        .filter((s) => !['planned', 'live'].includes(s.meeting.status) && s.meeting.id !== a.meetingId && s.meeting.started_at < before)
-        .sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at))[0];
+        .filter((s) => !['planned', 'live'].includes(s.meeting.status) && s.meeting.id !== a.meetingId && Date.parse(s.meeting.started_at) < before)
+        .sort((x, y) => Date.parse(y.meeting.started_at) - Date.parse(x.meeting.started_at))[0];
       const md = last?.reports.at(-1)?.markdown ?? '';
       const q = /## (?:Questions ouvertes|Open questions)\n([\s\S]*?)(?:\n## |$)/.exec(md)?.[1]?.trim() ?? '';
       return clone({
