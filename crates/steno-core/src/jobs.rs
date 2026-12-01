@@ -450,6 +450,17 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str
         }
         notify_failure(inner, job, &msg);
     }
+    // A withdrawn summary that does not start again, and that no other run replaces, never leaves
+    // its meeting « en préparation ».
+    if job.kind == "report"
+        && SourcesChanged::find(err).is_some()
+        && let Some(m) = job.meeting_id.as_deref().map(|id| inner.db.get_meeting(id)).transpose()?.flatten()
+        && m.status == "processing"
+        && !inner.db.has_job("report", &m.id, &["pending", "running"])?
+    {
+        inner.db.set_meeting_status(&m.id, if m.confidential { "done" } else { "error" })?;
+        inner.emit(CoreEvent::MeetingsChanged);
+    }
     Ok(())
 }
 
@@ -491,7 +502,12 @@ enum AfterWithdrawal {
 fn after_withdrawal(inner: &Inner, job: &Job, origin: Option<&RunOrigin>) -> Result<AfterWithdrawal> {
     use AfterWithdrawal::{Drop, Fail, Restart};
     if let Some(mid) = job.meeting_id.as_deref() {
-        let Some(m) = inner.db.get_meeting(mid)?.filter(|m| !m.confidential) else { return Ok(Drop) };
+        let Some(m) = inner.db.get_meeting(mid)? else { return Ok(Drop) };
+        if m.confidential {
+            // D-001: its summary is the local AI's whatever its project now says; it starts over
+            // from what it may still read. Nothing else runs for a confidential meeting.
+            return Ok(if job.kind == "report" && inner.confidential_local_summary() { Restart } else { Drop });
+        }
         let Some(origin) = origin else { return Ok(Drop) };
         return Ok(match job.kind.as_str() {
             "correlate" if crate::correlate::blocked_reason(inner, &m).is_some() => Drop,
@@ -1376,6 +1392,20 @@ mod tests {
         s.agent.provider = "claude-code".into();
         core.save_settings(s).unwrap();
         assert!(!writes_locally(&core.inner, &waiting).unwrap());
+    }
+
+    /// A confidential meeting's summary withdrawn while the local AI cannot write it (no model): the
+    /// job is dropped and its meeting is done, never left « en préparation ».
+    #[tokio::test]
+    async fn a_withdrawn_confidential_summary_never_stays_in_preparation() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "secret", "processing", true);
+        core.db().enqueue_job("report", Some("secret"), &serde_json::json!({})).unwrap();
+        let job = core.db().claim_job(&["report"]).unwrap().unwrap();
+        let err: anyhow::Error = SourcesChanged::default().into();
+        assert_eq!(after_withdrawal(&core.inner, &job, None).unwrap(), AfterWithdrawal::Drop);
+        end_failed(&core.inner, &job, &err, None).unwrap();
+        assert_eq!(meeting_status(&core, "secret"), "done");
     }
 
     /// Two local summaries due in the same pass: the first reserves the local AI, the second is

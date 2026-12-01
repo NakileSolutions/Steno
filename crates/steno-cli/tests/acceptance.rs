@@ -62,6 +62,7 @@ fn run_in_child(test: &str) -> bool {
         // The local AI helper: the fake one, never a `steno-llm` installed on the machine.
         .env("STENO_LLM", root().join("fixtures/fake-bin/steno-llm"))
         .env("FAKE_LLM_LOG", home.join("fake-llm.log"))
+        .env("FAKE_LLM_HOLD", home.join("fake-llm.hold"))
         // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
         .env("CODEX_HOME", home.join("codex-home"))
         .env_remove("ANTHROPIC_API_KEY")
@@ -390,6 +391,66 @@ async fn confidential_meeting_summary_is_local_only() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(c.db().get_report(&m2.id).unwrap().is_none());
     assert!(c.regenerate_report(&m2.id).is_err());
+    c.shutdown();
+}
+
+/// Runs of the fake local AI whose request holds `needle`.
+fn local_runs_with(needle: &str) -> usize {
+    std::fs::read_to_string(env().join("fake-llm.log")).unwrap_or_default().lines().filter(|l| l.contains(needle)).count()
+}
+
+/// D-001 in a confidential project, with cloud agents everywhere else (default agent, the project's
+/// own summary agent, the quota backup): the summary is the local AI's. A withdrawal while it is
+/// written starts it over instead of dropping it, and turning the setting off meanwhile leaves the
+/// meeting without a summary, never stuck « en préparation ».
+#[tokio::test(flavor = "multi_thread")]
+async fn confidential_project_summary_withdrawn_or_turned_off() {
+    if run_in_child("confidential_project_summary_withdrawn_or_turned_off") {
+        return;
+    }
+    install_test_model();
+    let c = core("confidential-project", None);
+    let mut s = c.settings();
+    s.agent.quota_backup = "codex".into();
+    c.save_settings(s).unwrap();
+    let p = c.create_project("Brindille").unwrap().project.id;
+    let codex = steno_core::settings::TierChoice { agent: "codex".into(), ..Default::default() };
+    let agents = steno_core::settings::TierChoices { summary: codex.clone(), search: codex.clone(), quick: codex };
+    let settings = steno_core::model::ProjectSettings { confidential: true, agent: Some(agents), ..Default::default() };
+    c.set_project_settings(p, &settings).unwrap();
+    let hold = env().join("fake-llm.hold");
+
+    // Withdrawn while the local AI writes it (the meeting leaves its project): started over.
+    std::fs::write(&hold, b"").unwrap();
+    let m = c.start_meeting(Some("Revue Brindille".into())).await.unwrap();
+    c.set_meeting_project(&m.id, Some(p)).unwrap();
+    assert!(c.db().get_meeting(&m.id).unwrap().unwrap().confidential, "made confidential by its project");
+    c.add_note(&m.id, "Avenant secret Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("rédaction locale commencée", 60, || local_runs_with("Avenant secret") >= 1).await;
+    c.set_meeting_project(&m.id, None).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
+    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().status, "done");
+    assert!(local_runs_with("Avenant secret") >= 2, "started over after the withdrawal");
+    assert!(last_prompt_with("Avenant secret").is_none(), "never sent to the default agent");
+    let codex_log = std::fs::read_to_string(env().join("fake-codex.log")).unwrap_or_default();
+    assert!(!codex_log.contains("Avenant secret"), "never sent to the project's agent nor to the backup");
+
+    // Turned off while the local AI writes it: no summary, and the meeting is done.
+    std::fs::write(&hold, b"").unwrap();
+    let m2 = c.start_meeting(Some("Revue Brindille 2".into())).await.unwrap();
+    c.set_meeting_project(&m2.id, Some(p)).unwrap();
+    c.add_note(&m2.id, "Clause de sortie Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("rédaction locale commencée", 60, || local_runs_with("Clause de sortie") >= 1).await;
+    let mut s = c.settings();
+    s.privacy.confidential_local_summary = false;
+    c.save_settings(s).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    wait_until("réunion terminée", 60, || c.db().get_meeting(&m2.id).unwrap().unwrap().status == "done").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(c.db().get_report(&m2.id).unwrap().is_none(), "turned off: nothing saved");
     c.shutdown();
 }
 

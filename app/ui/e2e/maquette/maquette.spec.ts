@@ -1304,7 +1304,8 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     await expect(balanced.getByText('Téléchargé', { exact: true })).toBeVisible();
     await page.goto('/#/meetings/daily-orion');
     await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
-    await expect(dialog).toContainText('son compte rendu sera rédigé par l’IA locale');
+    // Its summary was written by the cloud agent before: said so; a new version is the local AI's.
+    await expect(dialog).toContainText('déjà rédigé par votre agent IA, reste consultable');
     await dialog.getByRole('button', { name: 'Marquer confidentielle' }).click();
     await expect(page.getByRole('button', { name: 'Corréler' })).toBeDisabled();
     await page.getByRole('button', { name: 'Régénérer' }).click();

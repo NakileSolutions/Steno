@@ -353,7 +353,7 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT m.title, m.started_at, COALESCE(r.markdown, '') FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                 WHERE m.project_id = ?1 ORDER BY m.started_at",
+                 WHERE m.project_id = ?1 AND m.confidential = 0 ORDER BY m.started_at",
             )?;
             let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             rows.collect()

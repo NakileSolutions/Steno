@@ -392,7 +392,10 @@ impl Session {
             self.inner.jobs_notify.notify_one();
             let delay = self.inner.settings().report.context_delay_s;
             let en = self.inner.lang() == "en";
-            let body = match (delay > 0, en) {
+            let body = match (delay > 0 && !fresh.confidential, en) {
+                // A confidential meeting: no context to add, its summary is the local AI's.
+                _ if fresh.confidential && !en => "Compte rendu par l'IA locale en préparation…".into(),
+                _ if fresh.confidential => "Local AI summary in preparation…".into(),
                 (true, false) => {
                     format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
                 }

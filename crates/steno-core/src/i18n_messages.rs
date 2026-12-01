@@ -239,6 +239,7 @@ static TABLE: &[(&str, &str)] = &[
     ("le modèle local n'a accès à aucun outil", "the local model has no access to any tool"),
     ("réunion trop longue pour le modèle local", "meeting too long for the local model"),
     ("écoute en cours : compte rendu local repris après la réunion", "listening in progress: local summary resumed after the meeting"),
+    ("compte rendu local des réunions confidentielles désactivé", "local summary of confidential meetings turned off"),
     ("compte rendu local trop long à rédiger : plus de 6 h", "local summary took too long to write: over 6 h"),
     ("le modèle local n'a pas pu résumer une partie de la réunion", "the local model could not summarize part of the meeting"),
     ("modèle local inconnu : {}", "unknown local model: {}"),

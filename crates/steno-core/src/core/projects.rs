@@ -384,7 +384,9 @@ impl Core {
 
     /// The whole project as one Markdown document, for the user to keep or share by hand: base
     /// context, status, actions (open with their checks, then done), decisions (standing, then
-    /// replaced) and every summary, oldest first. A local export: nothing is sent anywhere.
+    /// replaced) and every summary, oldest first. A local export: nothing is sent anywhere. Made to
+    /// be shared: confidential meetings are left out (their summaries, actions and decisions), as
+    /// from the automatic export.
     pub fn export_project_markdown(&self, id: i64) -> Result<String> {
         let p = self.project(id)?;
         let tr = |fr: &str, en: &str| self.inner.tr(fr, en);
@@ -406,7 +408,9 @@ impl Core {
                 demote(&s.markdown, 1)
             ));
         }
-        let actions = self.inner.db.list_actions(&crate::model::ActionFilter { project_id: Some(id), ..Default::default() })?;
+        let hidden = self.inner.db.confidential_meeting_ids()?;
+        let mut actions = self.inner.db.list_actions(&crate::model::ActionFilter { project_id: Some(id), ..Default::default() })?;
+        actions.retain(|a| !hidden.contains(&a.meeting_id));
         let line = |a: &crate::model::Action| {
             let mut l = format!("- {}{}", a.owner.as_deref().map(|o| format!("**{o}** — ")).unwrap_or_default(), a.text);
             if let Some(d) = a.due.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -439,7 +443,16 @@ impl Core {
                 out.push_str(&format!("\n## {}\n\n{}\n", tr(fr, en), list.join("\n")));
             }
         }
-        let decisions = self.inner.db.list_decisions(None, Some(id))?;
+        // As if confidential meetings did not exist: none of their decisions, and one they replaced
+        // still stands.
+        let mut decisions = self.inner.db.list_decisions(None, Some(id))?;
+        decisions.retain(|d| !hidden.contains(&d.meeting_id));
+        for d in &mut decisions {
+            if d.replaced_in.as_ref().is_some_and(|m| hidden.contains(m)) {
+                d.replaced_in = None;
+                d.replaced_by = None;
+            }
+        }
         let standing: Vec<String> =
             decisions.iter().filter(|d| d.replaced_in.is_none()).map(|d| format!("- {} ({})", d.text, day(&d.created_at))).collect();
         if !standing.is_empty() {
@@ -1813,6 +1826,33 @@ mod tests {
         }
         assert!(core.export_project(p).unwrap().starts_with("# Sténo project template (no repositories"));
         assert_eq!(core.export_project_markdown(9999).unwrap_err().to_string(), "projet introuvable");
+
+        // A confidential meeting (with a local summary, D-001) is left out of the export: its
+        // summary, actions and decisions; a decision it replaced still stands.
+        meeting(&core, "w3", "Entretien Orion", "done");
+        core.set_meeting_project("w3", Some(p)).unwrap();
+        db.save_report(
+            "w3",
+            "# Entretien Orion
+
+## En bref
+Budget confidentiel Brindille.
+",
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        db.replace_decisions_actions("w3", &["Geler le budget Brindille".into()], &[(None, "Préparer l'avenant secret".into(), None)])
+            .unwrap();
+        let livrer = db.decisions("w1").unwrap()[0].id;
+        db.set_replaced_decisions("w3", &[(livrer, "Livrer en avril".into())]).unwrap();
+        core.set_confidential("w3", true).unwrap();
+        let md = core.export_project_markdown(p).unwrap();
+        for secret in ["Entretien Orion", "Budget confidentiel", "Geler le budget", "avenant secret", "Livrer en avril"] {
+            assert!(!md.contains(secret), "{secret:?} in:\n{md}");
+        }
+        assert!(md.contains("- Livrer le 12 mars"), "still standing: {md}");
     }
 
     #[test]

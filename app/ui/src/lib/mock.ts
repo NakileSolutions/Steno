@@ -824,6 +824,9 @@ export function createMockBackend(): Backend {
       if (!a.on && m.project_id && findProject(m.project_id).confidential) throw 'Le projet de cette réunion est confidentiel.';
       if (a.on) withdrawn(find(a.id as string));
       m.confidential = !!a.on;
+      // D-001: ended without a summary, the local AI writes it.
+      const store = find(a.id as string);
+      if (a.on && confidentialSummary() && !store.reports.length && (m.status === 'ended' || m.status === 'done')) scheduleReport(store, Date.now() + 1000);
       emit('steno://meetings', null);
       return null;
     },

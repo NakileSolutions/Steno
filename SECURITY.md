@@ -107,7 +107,8 @@ Only the latest version of the main branch receives security fixes.
   right before the run, on the adapter it resolved: a confidential summary that would reach any
   other adapter is refused. Correlation, questions, action checks, project status and the
   automatic export stay off, and its actions and decisions are never carried into the project's
-  other meetings.
+  other meetings. The project's Markdown export (Projects → Export) leaves confidential meetings
+  out, and a notification never shows a confidential meeting's title.
 - **Asides**: the private transcript and the requests made in an aside appear neither in the
   summary, nor in the export, nor in `steno mcp`, nor in the menu bar's recent requests; they
   do not resume the meeting's agent session, are never replayed to a public request, a note

@@ -61,8 +61,31 @@ impl ListeningStarted {
     }
 }
 
-/// Before each step: stops when a meeting is being listened to, or when the summary has taken too long.
-fn gate(inner: &Inner, started: Instant) -> Result<()> {
+/// The local summary of confidential meetings was turned off (or its model removed) while one was
+/// being written: it stops, and nothing is saved (D-001: off means no summary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConfidentialSummaryOff;
+
+impl std::fmt::Display for ConfidentialSummaryOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("compte rendu local des réunions confidentielles désactivé")
+    }
+}
+
+impl std::error::Error for ConfidentialSummaryOff {}
+
+impl ConfidentialSummaryOff {
+    pub(crate) fn find(err: &anyhow::Error) -> bool {
+        err.chain().any(|c| c.is::<ConfidentialSummaryOff>())
+    }
+}
+
+/// Before each step: stops when a meeting is being listened to, when the summary has taken too
+/// long, or, for a confidential meeting (`local_only`), when its local summary was turned off.
+fn gate(inner: &Inner, started: Instant, local_only: bool) -> Result<()> {
+    if local_only && !inner.confidential_local_summary() {
+        return Err(ConfidentialSummaryOff.into());
+    }
     if inner.db.live_meeting()?.is_some() {
         return Err(ListeningStarted.into());
     }
@@ -254,7 +277,7 @@ fn notes_text(parts: &[PartNotes]) -> String {
 }
 
 async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput, started: Instant) -> Result<RunResult> {
-    gate(inner, started)?;
+    gate(inner, started, m.local_only)?;
     let call = AgentCall {
         project_rev: m.project_rev,
         json_schema: Some(json),
@@ -310,7 +333,8 @@ pub(crate) async fn write(inner: &Inner, m: &Material<'_>) -> Result<RunResult> 
         Err(e)
             if crate::core::SourcesChanged::find(&e).is_some()
                 || crate::agents::AgentError::is_cancelled(&e)
-                || ListeningStarted::find(&e) =>
+                || ListeningStarted::find(&e)
+                || ConfidentialSummaryOff::find(&e) =>
         {
             return Err(e);
         }
@@ -702,9 +726,11 @@ mod tests {
     #[test]
     fn steps_stop_while_listening_or_past_the_time_limit() {
         let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        assert!(gate(&core.inner, Instant::now()).is_ok());
+        assert!(gate(&core.inner, Instant::now(), false).is_ok());
+        // A confidential meeting's step, with the local summary off (here: no model at all).
+        assert!(ConfidentialSummaryOff::find(&gate(&core.inner, Instant::now(), true).unwrap_err()));
         if let Some(long_ago) = Instant::now().checked_sub(MAX_TOTAL + Duration::from_secs(1)) {
-            let err = gate(&core.inner, long_ago).unwrap_err().to_string();
+            let err = gate(&core.inner, long_ago, false).unwrap_err().to_string();
             assert_eq!(err, "compte rendu local trop long à rédiger : plus de 6 h");
         }
         core.db()
@@ -723,7 +749,7 @@ mod tests {
                 project_id: None,
             })
             .unwrap();
-        assert!(ListeningStarted::find(&gate(&core.inner, Instant::now()).unwrap_err()));
+        assert!(ListeningStarted::find(&gate(&core.inner, Instant::now(), false).unwrap_err()));
     }
 
     #[test]

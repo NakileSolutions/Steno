@@ -575,6 +575,13 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&Run
     inner.db.set_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
     match write(inner, &meeting, limit).await {
+        // The local summary of confidential meetings turned off meanwhile: no summary, as asked.
+        Err(e) if crate::local_summary::ConfidentialSummaryOff::find(&e) => {
+            tracing::info!(meeting = meeting_id, "confidential summary dropped: its local summary was turned off");
+            inner.db.set_meeting_status(meeting_id, "done")?;
+            inner.emit(CoreEvent::MeetingsChanged);
+            Ok(())
+        }
         // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`. Out of
         // quota: it waits, still in preparation (`quota::defer`), or fails with its job.
         // Listening started between two steps of a local summary: put back in the queue, still in
@@ -680,6 +687,10 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     {
         crate::core::pause::reached("summary");
     }
+    // Turned off while it was written: nothing is saved (D-001).
+    if meeting.confidential && !inner.confidential_local_summary() {
+        return Err(crate::local_summary::ConfidentialSummaryOff.into());
+    }
     let version = inner
         .db
         .save_summary(&NewSummary {
@@ -717,7 +728,12 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     inner.emit(CoreEvent::MeetingsChanged);
     inner.emit(CoreEvent::Notify {
         title: inner.tr("📝 Compte rendu prêt", "📝 Summary ready"),
-        body: meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting")),
+        // A confidential meeting's title never shows in a notification.
+        body: if meeting.confidential {
+            inner.tr("Réunion confidentielle (IA locale)", "Confidential meeting (local AI)")
+        } else {
+            meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting"))
+        },
         route: Some(format!("/meetings/{meeting_id}?tab=report")),
     });
     Ok(())
