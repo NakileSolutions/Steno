@@ -89,6 +89,7 @@
     "linux": {
       "deb": {
         "depends": [
+          "libc6 (>= 2.35)",
           "libpulse0"
         ],
         "section": "utils",

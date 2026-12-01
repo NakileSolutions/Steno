@@ -70,6 +70,10 @@ else
 	    echo "❌ Missing:$$missing"; \
 	    echo "   Install the build packages: make deps"; \
 	    echo "   (sudo apt install $(APT_PACKAGES))"; exit 1; fi
+	@# The bundled WebRTC (echo cancellation) needs meson 0.63; Ubuntu 22.04 ships 0.61.
+	@v=$$(meson --version); printf '0.63\n%s\n' "$$v" | sort -C -V || { \
+	  echo "❌ meson $$v is too old (it builds the echo cancellation): version 0.63 or later is needed."; \
+	  echo "   Install a newer one: pipx install meson   (sudo apt install pipx), then open a new terminal."; exit 1; }
 	@{ [ -S "$$XDG_RUNTIME_DIR/pulse/native" ] || command -v pactl >/dev/null; } \
 	  || echo "⚠️  No sound server found: Sténo needs PipeWire (with pipewire-pulse) or PulseAudio."
 endif

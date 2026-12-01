@@ -114,7 +114,7 @@ from source (untested).
 **Linux** (Ubuntu 22.04+, Debian 12+): a desktop with PipeWire (and `pipewire-pulse`, present
 by default on recent Ubuntu and Debian) or PulseAudio. A recent 4-core processor is enough:
 transcription runs on the CPU (about ten times faster than real time). The prebuilt `.deb` is
-for amd64; arm64 builds from source.
+for amd64 and runs on every version listed (glibc 2.35 or later); arm64 builds from source.
 
 **Prebuilt release only**: `curl` and `ssh-keygen` (OpenSSH, to verify the download), both
 present on macOS, Debian and Ubuntu; if `ssh-keygen` is missing: `sudo apt install openssh-client`.
@@ -123,7 +123,8 @@ No GitHub account needed.
 **Building from source only**:
 - macOS: the Xcode developer tools (`xcode-select --install`, Swift 5.10+);
 - Linux: the build packages, installed by `make deps` (`build-essential`, `meson`, `clang`,
-  `libwebkit2gtk-4.1-dev`, `libpulse-dev`…);
+  `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Ubuntu 22.04's `meson` is too old (0.63 or later
+  is needed): also run `pipx install meson`;
 - both: stable Rust 1.91 or newer (`rustup`) and Node 22 (to build the interface).
 
 ## Installation

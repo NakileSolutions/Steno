@@ -116,7 +116,8 @@ Mac Intel compile depuis les sources (non testé).
 **Linux** (Ubuntu 22.04+, Debian 12+) : bureau avec PipeWire (et `pipewire-pulse`, présent par
 défaut sur Ubuntu et Debian récents) ou PulseAudio. Un processeur récent à 4 cœurs suffit : la
 transcription tourne sur le CPU (environ dix fois plus vite que le temps réel). Le `.deb`
-précompilé est pour amd64 ; arm64 compile depuis les sources.
+précompilé est pour amd64 et fonctionne sur toutes les versions citées (glibc 2.35 ou plus
+récente) ; arm64 compile depuis les sources.
 
 **Version précompilée seulement** : `curl` et `ssh-keygen` (OpenSSH, pour vérifier le
 téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manque :
@@ -125,7 +126,8 @@ téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manqu
 **Compilation depuis les sources seulement** :
 - macOS : les outils de développement Xcode (`xcode-select --install`, Swift 5.10+) ;
 - Linux : les paquets de compilation, installés par `make deps` (`build-essential`, `meson`,
-  `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…) ;
+  `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Le `meson` d'Ubuntu 22.04 est trop
+  ancien (0.63 ou plus récent est nécessaire) : lancez aussi `pipx install meson` ;
 - les deux : Rust stable 1.91 ou plus récent (`rustup`) et Node 22 (pour compiler l'interface).
 
 ## Installation

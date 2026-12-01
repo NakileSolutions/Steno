@@ -25,6 +25,9 @@ BIN_DIR=${BIN_DIR:-$HOME/.local/bin}
 RELEASE_SIGNERS='contact@getsteno.app namespaces="git,steno-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMAIevH2R7H67cal0qhf8Mq2mCukK9br0G6TkfNgHbws'
 # First version whose release carries SHA256SUMS.sig.
 FIRST_SIGNED=0.7.1
+# Oldest glibc the prebuilt .deb runs on: the libc6 dependency in app/src-tauri/tauri.conf.json
+# (a test keeps them identical), set by the system the Release workflow builds it on.
+MIN_GLIBC=2.35
 # Linux: how to get root for apt (the app passes `pkexec`, which asks graphically).
 SUDO=${STENO_SUDO:-sudo}
 
@@ -51,6 +54,13 @@ older() {
   [ "$a3" -lt "$b3" ]
 }
 
+# glibc_version: the system's glibc version (X.Y), empty when unknown (not a glibc system).
+glibc_version() {
+  v=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || v=
+  [ -n "$v" ] || v=$(ldd --version 2>/dev/null | awk 'NR == 1 {print $NF}') || v=
+  printf '%s\n' "$v" | grep -Eo '^[0-9]+\.[0-9]+' || true
+}
+
 # Version: argument, otherwise the latest published release.
 VERSION=${1:-}
 if [ -z "$VERSION" ]; then
@@ -70,6 +80,12 @@ case "$OS" in
   Linux)
     [ "$ARCH" = x86_64 ] || fail "prebuilt packages are for amd64 only; on this machine, build from source (README)."
     command -v apt-get >/dev/null || fail "the prebuilt package is a .deb (Debian / Ubuntu); on this system, build from source (README)."
+    # Checked before downloading; apt would refuse the package anyway (libc6 dependency).
+    GLIBC=$(glibc_version)
+    if [ -n "$GLIBC" ] && older "$GLIBC.0" "$MIN_GLIBC.0"; then
+      fail "the prebuilt package needs a newer system: glibc $MIN_GLIBC or later, this one has glibc $GLIBC.
+  Update the system, or build from source (README)."
+    fi
     FILE="steno_${VERSION}_amd64.deb" ;;
   *) fail "unsupported system: $OS" ;;
 esac

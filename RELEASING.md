@@ -40,8 +40,12 @@ public API, every 6 hours) and offer to install it:
        CLI and `local-signing.sh`. It is signed ad hoc only: the installer signs it again on
        the user's Mac with the local "Steno Local Signing" identity, so macOS keeps its
        permissions across versions;
-     - `steno_X.Y.Z_amd64.deb`: the Debian / Ubuntu package, installed and smoke-tested in
-       the job;
+     - `steno_X.Y.Z_amd64.deb`: the Debian / Ubuntu package, built on Ubuntu 22.04 (the
+       oldest supported system: binaries run on their build system's glibc or a newer one).
+       The job fails if a binary needs a newer glibc than the package's `libc6` dependency
+       (`tauri.conf.json`, kept equal to `MIN_GLIBC` in `scripts/install.sh` by a test), then
+       installs and smoke-tests the package on the runner and in bare Ubuntu 22.04 / 24.04
+       and Debian 12 / 13 containers;
    - checks that all four files are on the draft. It never publishes.
 4. **Sign and publish**, on your computer, from an up-to-date clone (needs `gh` signed in,
    `git` and `ssh-keygen`):

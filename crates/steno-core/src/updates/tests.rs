@@ -33,6 +33,17 @@ fn known_install_failures_are_explained() {
             .contains("rien n'a été installé")
     );
     assert!(ex("\n=== x ===\nError executing command as another user: Not authorized").unwrap().contains("autorisation"));
+    let too_old = "système plus récent";
+    assert!(
+        ex("\n=== x ===\nError: the prebuilt package needs a newer system: glibc 2.35 or later, this one has glibc 2.31.")
+            .unwrap()
+            .contains(too_old)
+    );
+    assert!(
+        ex("\n=== x ===\nThe following packages have unmet dependencies:\n steno : Depends: libc6 (>= 2.35) but 2.31-0ubuntu9 is to be installed\nE: Unable to correct problems, you have held broken packages.")
+            .unwrap()
+            .contains(too_old)
+    );
     assert!(ex("\n=== x ===\nsomething else broke").is_none());
     // The log path is shown, and every message has an English translation.
     let m = ex("\n=== x ===\nENOSPC").unwrap();
@@ -111,6 +122,17 @@ fn every_future_release_is_signed() {
     parts[2] += 1;
     let next_patch = format!("{}.{}.{}", parts[0], parts[1], parts[2]);
     assert!(!newer(&first, &next_patch), "FIRST_SIGNED {first} is after the next release ({next_patch})");
+}
+
+#[test]
+fn install_script_checks_the_glibc_the_package_depends_on() {
+    // install.sh refuses, before downloading, a system older than the package's libc6
+    // dependency (which the Release workflow checks against the binaries it builds).
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    let depends = conf["bundle"]["linux"]["deb"]["depends"].as_array().unwrap();
+    let libc6: Vec<&str> = depends.iter().filter_map(|d| d.as_str()?.strip_prefix("libc6 (>= ")?.strip_suffix(')')).collect();
+    assert_eq!(libc6, [install_script_value("MIN_GLIBC").as_str()], "update MIN_GLIBC in scripts/install.sh");
+    assert!(INSTALL_SCRIPT.contains("older \"$GLIBC.0\" \"$MIN_GLIBC.0\""), "install.sh no longer checks the glibc");
 }
 
 #[test]
