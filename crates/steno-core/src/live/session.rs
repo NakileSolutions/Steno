@@ -380,6 +380,10 @@ impl Session {
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
         if fresh.confidential {
             self.inner.db.set_meeting_status(&m.id, "done")?;
+            // Nothing else to process: with a 0-day retention, its recording goes now.
+            if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, &m.id) {
+                tracing::warn!("cannot tell whether the audio of meeting {} may be deleted: {e:#}", m.id);
+            }
         } else {
             let wav = crate::paths::cache_dir().join(&m.id).join(diarize_file(&fresh));
             let kind = if wav.exists() && self.sidecar.is_some() { "diarize" } else { "report" };
