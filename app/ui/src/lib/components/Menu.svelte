@@ -78,6 +78,8 @@
     cursor: pointer;
   }
   .pop button:hover, .pop button:focus-visible { background: var(--accent-soft); }
+  /* `all: unset` above also resets the outline; restore the keyboard focus ring (WCAG 2.4.7). */
+  .pop button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .hint { color: var(--text-3); font-size: var(--fs-micro); }
   .sep { height: 1px; margin: 4px 6px; background: var(--line); }
 </style>
