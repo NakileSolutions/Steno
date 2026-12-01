@@ -1,7 +1,7 @@
 //! Data retention and full deletion.
 
 use super::Db;
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 impl Db {
     // ---------------------------------------------------------------- maintenance
@@ -31,6 +31,8 @@ impl Db {
                 "actions",
                 "drafts",
                 "jobs",
+                "repos",
+                "connectors",
                 "meetings",
                 "project_files",
                 "projects",
@@ -41,5 +43,18 @@ impl Db {
             t.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')", [])?;
             Ok(ids)
         })
+    }
+
+    /// Rewrites the database without its free pages, then empties the write-ahead log: the text
+    /// of deleted rows is left neither in `steno.db` nor in `steno.db-wal`.
+    pub(crate) fn vacuum(&self) -> Result<()> {
+        let busy: i64 = self.with(|c| {
+            c.execute_batch("VACUUM")?;
+            c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+        })?;
+        if busy != 0 {
+            bail!("la base est ouverte par un autre programme : fermez-le puis relancez « Tout supprimer »");
+        }
+        Ok(())
     }
 }

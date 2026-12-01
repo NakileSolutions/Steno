@@ -22,7 +22,7 @@ fn check_outcome(out: &ProcOutput, parser: &StreamParser) -> Result<()> {
     }
     if !out.success() || parser.is_error {
         let err = match parser.result.clone().filter(|r| !r.is_empty()) {
-            Some(msg) => AgentError::reported(msg),
+            Some(msg) => AgentError::reported("Claude Code", msg),
             None => out.failure("Claude Code"),
         };
         return Err(err.into());
@@ -234,6 +234,62 @@ impl StreamParser {
     }
 }
 
+/// Claude Code's folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Unit tests use their own.
+fn config_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some(crate::paths::home().join("claude-config"));
+    }
+    match std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from) {
+        Some(d) if d.is_absolute() => Some(d),
+        _ => dirs::home_dir().map(|h| h.join(".claude")),
+    }
+}
+
+/// Name of the folder where Claude Code keeps the sessions started in `cwd`
+/// (`projects/<name>`): every UTF-16 unit other than an ASCII letter or digit becomes `-`.
+/// `None` for a path long enough for Claude Code to shorten it with a hash.
+fn project_folder_name(cwd: &str) -> Option<String> {
+    let name: String =
+        cwd.encode_utf16().map(|u| char::from_u32(u32::from(u)).filter(char::is_ascii_alphanumeric).unwrap_or('-')).collect();
+    (name.len() <= 200).then_some(name)
+}
+
+/// Removes the sessions Claude Code kept of these runs under `config/projects/<run folder>/`:
+/// `<session>.jsonl` and its `<session>/` folder (subagents, tool results), when the session is
+/// the one Sténo recorded, or when the file records the run folder as its working directory
+/// (sessions Sténo no longer knows the id of). Runs without a session pass
+/// `--no-session-persistence` and leave nothing.
+pub(crate) fn forget_sessions_in(config: &Path, runs: &[RunTrace]) -> usize {
+    let mut removed = 0;
+    for run in runs {
+        let forms = run.dir_forms();
+        let known = run.session_of("claude-code");
+        let mut folders: Vec<String> = forms.iter().filter_map(|f| project_folder_name(f)).collect();
+        folders.dedup();
+        for folder in folders {
+            let dir = config.join("projects").join(&folder);
+            if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+            for (name, path) in sessions::entries(&dir, true) {
+                let Some(id) = name.strip_suffix(".jsonl").filter(|id| sessions::valid_session_id(id)) else { continue };
+                let ours = known == Some(id)
+                    || sessions::first_json_lines(&path, 50)
+                        .iter()
+                        .find_map(|v| v.get("cwd").and_then(Value::as_str).map(String::from))
+                        .is_some_and(|cwd| forms.contains(&cwd));
+                if ours && sessions::remove_file(&path) {
+                    sessions::remove_dir(&dir.join(id));
+                    removed += 1;
+                }
+            }
+            // Only once empty: anything left is not known to be ours.
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+    removed
+}
+
 #[async_trait]
 impl AgentAdapter for ClaudeCode {
     fn id(&self) -> &'static str {
@@ -314,6 +370,9 @@ impl AgentAdapter for ClaudeCode {
         let answer = parser.result.clone().unwrap_or_else(|| parser.texts.join("\n"));
         Ok(RunResult { answer, session_id: parser.session_id.clone(), tools_used: parser.executed_tools(), model: parser.model.clone() })
     }
+    fn forget_sessions(&self, runs: &[RunTrace]) -> usize {
+        config_dir().map_or(0, |c| forget_sessions_in(&c, runs))
+    }
 }
 
 #[cfg(test)]
@@ -367,6 +426,68 @@ mod tests {
     }
 
     #[test]
+    fn project_folder_of_a_run() {
+        assert_eq!(
+            project_folder_name("/Users/ada/Library/Application Support/Steno/runs/m_1").unwrap(),
+            "-Users-ada-Library-Application-Support-Steno-runs-m-1"
+        );
+        assert_eq!(project_folder_name("/home/zoé/runs/🎙").unwrap(), "-home-zo--runs---", "one dash per UTF-16 unit");
+        assert_eq!(project_folder_name(&format!("/{}", "a".repeat(250))), None, "shortened with a hash by Claude Code");
+    }
+
+    /// Session lines as Claude Code writes them: the working directory is not on the first one.
+    fn session_lines(cwd: &Path, id: &str) -> String {
+        format!("{}\n{}\n", json!({ "type": "queue-operation", "sessionId": id }), json!({ "type": "user", "cwd": cwd, "sessionId": id }))
+    }
+
+    #[test]
+    fn deleted_meeting_sessions_leave_claude_code_history() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".claude");
+        let run = home.path().join("Steno/runs/m1");
+        let other_run = home.path().join("Steno/runs/m2");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::create_dir_all(&other_run).unwrap();
+        let folder = config.join("projects").join(project_folder_name(run.to_str().unwrap()).unwrap());
+        let other_folder = config.join("projects").join(project_folder_name(other_run.to_str().unwrap()).unwrap());
+        std::fs::create_dir_all(folder.join("s-known/subagents")).unwrap();
+        std::fs::create_dir_all(&other_folder).unwrap();
+        // The session Sténo recorded, with its folder, and an older one it no longer knows.
+        std::fs::write(folder.join("s-known.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("s-known/subagents/a.jsonl"), "{}\n").unwrap();
+        std::fs::write(folder.join("s-older.jsonl"), session_lines(&run, "s-older")).unwrap();
+        // Same folder name, another working directory: not ours.
+        std::fs::write(folder.join("s-elsewhere.jsonl"), session_lines(Path::new("/home/ada/runs-m1"), "s-elsewhere")).unwrap();
+        std::fs::write(folder.join("notes.txt"), session_lines(&run, "x")).unwrap();
+        // Another meeting's session, even with the same id.
+        std::fs::write(other_folder.join("s-known.jsonl"), session_lines(&other_run, "s-known")).unwrap();
+        // A link to a session kept elsewhere: neither removed nor followed.
+        let outside = home.path().join("kept.jsonl");
+        std::fs::write(&outside, session_lines(&run, "s-link")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, folder.join("s-link.jsonl")).unwrap();
+
+        let trace = RunTrace::new(run.clone(), Some("claude-code"), Some("s-known"));
+        assert_eq!(forget_sessions_in(&config, &[trace]), 2);
+        assert!(!folder.join("s-known.jsonl").exists());
+        assert!(!folder.join("s-known").exists(), "its subagents and tool results");
+        assert!(!folder.join("s-older.jsonl").exists(), "recorded in the run folder");
+        assert!(folder.join("s-elsewhere.jsonl").exists());
+        assert!(folder.join("notes.txt").exists());
+        assert!(other_folder.join("s-known.jsonl").exists());
+        assert!(outside.exists());
+        #[cfg(unix)]
+        assert!(std::fs::symlink_metadata(folder.join("s-link.jsonl")).is_ok());
+
+        // A session id recorded for another agent does not count: only the working directory does.
+        std::fs::write(folder.join("s-known.jsonl"), "{}\n").unwrap();
+        assert_eq!(forget_sessions_in(&config, &[RunTrace::new(run.clone(), Some("codex"), Some("s-known"))]), 0);
+        assert!(folder.join("s-known.jsonl").exists());
+        // No Claude Code folder at all: nothing to do.
+        assert_eq!(forget_sessions_in(&home.path().join("absent"), &[RunTrace::new(run, None, None)]), 0);
+    }
+
+    #[test]
     fn no_run_without_hook() {
         let mut r = req(ToolAccess::ReadOnly { connectors: vec![] });
         r.hook_exe = None;
@@ -401,5 +522,18 @@ mod tests {
         assert!(check_outcome(&truncated_only, &parser).is_ok(), "every event reached the parser");
         let timed_out = ProcOutput { timed_out: true, stdout_line_dropped: true, ..Default::default() };
         assert_eq!(check_outcome(&timed_out, &StreamParser::default()).unwrap_err().to_string(), "Claude Code : délai dépassé");
+    }
+
+    /// Made-up output: Claude Code ends a run at the plan's limit with an error result, sometimes
+    /// with exit code 0.
+    #[test]
+    fn usage_limit_is_an_exhausted_quota() {
+        let mut p = StreamParser::default();
+        p.line(r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 3:45pm","session_id":"s-1"}"#);
+        let err = check_outcome(&ProcOutput { code: Some(0), ..Default::default() }, &p).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: Some(_) })), "{err:?}");
+        let crashed = ProcOutput { code: Some(1), stderr_tail: "API Error: 429 rate_limit_error".into(), ..Default::default() };
+        let err = check_outcome(&crashed, &StreamParser::default()).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { resets_at: None, .. })), "{err:?}");
     }
 }

@@ -31,6 +31,7 @@ pub mod planning;
 pub mod policy;
 pub(crate) mod project_status;
 pub(crate) mod prompts;
+pub mod quota;
 pub mod report;
 pub mod settings;
 pub mod sidecar;

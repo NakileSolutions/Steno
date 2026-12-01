@@ -1292,3 +1292,35 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     await expect(page.getByRole('button', { name: 'Démarrer l’écoute' })).toBeEnabled();
   });
 });
+
+test.describe('quota de l’agent épuisé', () => {
+  type Mock = { __stenoMock: { quota(id: string, minutes?: number, agent?: string): void } };
+
+  test('le compte rendu attend le quota ; « Réessayer maintenant » le relance', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+    await expect(page.getByRole('heading', { name: /Rédaction du compte rendu dans/ })).toBeVisible();
+    const id = decodeURIComponent(new URL(page.url()).hash.split('/meetings/')[1].split('?')[0]);
+    await page.evaluate((id) => (window as unknown as Mock).__stenoMock.quota(id, 30), id);
+    await expect(page.getByRole('heading', { name: 'Compte rendu en attente de quota', exact: true })).toBeVisible();
+    await expect(main(page).getByText(/Quota de Claude Code épuisé : nouvel essai automatique (à|le) /)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Rédiger maintenant' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Réessayer maintenant' }).click();
+    await expect(page.locator('article.report')).toBeVisible({ timeout: 8000 });
+  });
+
+  test('une nouvelle version en attente du quota garde l’ancienne lisible', async ({ page }) => {
+    await open(page, '/meetings/daily-orion');
+    const detail = page.getByRole('region', { name: 'Détail de la réunion' });
+    await expect(detail.getByRole('region', { name: 'En bref' })).toContainText('APP-1251 bloqué');
+    await page.evaluate(() => (window as unknown as Mock).__stenoMock.quota('daily-orion', 90, 'Codex'));
+    const waiting = detail.getByRole('status').filter({ hasText: 'Quota de Codex épuisé' });
+    await expect(waiting).toContainText(/Nouvelle version en attente\. Quota de Codex épuisé : nouvel essai automatique (à|le) /);
+    await expect(detail.getByRole('region', { name: 'En bref' })).toContainText('APP-1251 bloqué');
+    await waiting.getByRole('button', { name: 'Réessayer maintenant' }).click();
+    await expect(waiting).toHaveCount(0);
+    await expect(detail.getByLabel('Version du compte rendu')).toBeVisible({ timeout: 8000 });
+  });
+});

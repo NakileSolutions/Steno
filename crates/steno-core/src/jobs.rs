@@ -323,6 +323,17 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error) -> Result<()> {
     let msg = format!("{err:#}");
     tracing::warn!("tâche {} ({}) en échec : {msg}", job.id, job.kind);
     let mut status = failed_status(err);
+    // Out of quota: the job waits for it to come back instead of failing.
+    if let Some((agent, resets_at)) = crate::quota::exhausted(err)
+        && crate::quota::DEFERRED_KINDS.contains(&job.kind.as_str())
+        && SourcesChanged::find(err).is_none()
+    {
+        match crate::quota::defer(inner, job, agent, resets_at, &msg) {
+            Ok(crate::quota::Deferral::Done) => return Ok(()),
+            Ok(crate::quota::Deferral::GiveUp) => tracing::warn!(job = job.id, "still out of quota after 8 days: the job fails"),
+            Err(e) => tracing::error!(job = job.id, "cannot queue the job again for the quota: {e:#}"),
+        }
+    }
     if let Some(changed) = SourcesChanged::find(err) {
         let next = after_withdrawal(inner, job, changed.origin.as_deref()).unwrap_or_else(|e| {
             tracing::error!(job = job.id, "cannot tell whether the job may start again: {e:#}");
@@ -511,7 +522,14 @@ async fn run_request(inner: &Inner, job: &Job) -> Result<()> {
 /// Ends a request that could not be answered.
 fn fail_request(inner: &Inner, rid: &str, e: anyhow::Error) -> Result<()> {
     let status = failed_status(&e);
-    let error = request_error(inner, &format!("{e:#}"));
+    // Out of quota: an answer once it comes back would be too late, so the request fails at once,
+    // with a clear message instead of the CLI's own text.
+    let error = match crate::quota::exhausted(&e) {
+        Some((agent, resets_at)) => {
+            crate::quota::request_notice(inner.lang(), agent, resets_at, jiff::Timestamp::now(), &jiff::tz::TimeZone::system())
+        }
+        None => request_error(inner, &format!("{e:#}")),
+    };
     // Stopped because a meeting was withdrawn: told as any other cancellation.
     let cancelled = (status == "cancelled").then(|| inner.tr("Demande annulée.", "Request cancelled."));
     let error = (status == "error").then_some(error);
@@ -728,7 +746,8 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
     let mid = job.meeting_id.clone().context("réunion manquante")?;
     crate::report::generate(inner, &mid, limit).await?;
     let meeting = inner.db.get_meeting(&mid)?.context("réunion introuvable")?;
-    // Confidential meeting: neither correlation nor automatic export.
+    // Confidential meeting: neither correlation nor automatic export. It can still switch after
+    // this read: the jobs below are queued only while it is not confidential.
     if meeting.confidential {
         return Ok(());
     }
@@ -744,7 +763,7 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
         crate::project_status::after_report(inner, pid)?;
     }
     if inner.settings().privacy.auto_export_dir.as_deref().map(|d| !d.trim().is_empty()).unwrap_or(false) {
-        inner.db.enqueue_job("export", Some(&mid), &serde_json::json!({}))?;
+        inner.db.enqueue_meeting_job("export", &mid, &serde_json::json!({}))?;
     }
     inner.jobs_notify.notify_one();
     Ok(())
@@ -1128,8 +1147,130 @@ mod tests {
             anyhow::Error::new(AgentError::exited("Codex", Some(1), "erreur : la réunion a été annulée par l'organisateur".into()));
         assert!(format!("{stderr_mentions_it:#}").contains("annulée"));
         assert_eq!(failed_status(&stderr_mentions_it), "error");
-        let reported = anyhow::Error::new(AgentError::reported("tâche annulée côté serveur".into()));
+        let reported = anyhow::Error::new(AgentError::reported("Codex", "tâche annulée côté serveur".into()));
         assert_eq!(failed_status(&reported), "error");
         assert_eq!(failed_status(&anyhow::anyhow!("annulée")), "error", "only the type counts");
+    }
+
+    /// Runs every queued job, in the background.
+    fn run_jobs(core: &Core) -> tokio::task::JoinHandle<usize> {
+        let core = core.clone();
+        tokio::spawn(async move { core.run_pending_jobs().await.unwrap() })
+    }
+
+    async fn ended(jobs: tokio::task::JoinHandle<usize>) -> usize {
+        tokio::time::timeout(Duration::from_secs(10), jobs).await.expect("the jobs never ended").unwrap()
+    }
+
+    /// Notifications sent since `events` subscribed: (title, body).
+    fn notifications(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Vec<(String, String)> {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|ev| match ev {
+                CoreEvent::Notify { title, body, .. } => Some((title, body)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn quota_tries(core: &Core, job: i64) -> Option<u64> {
+        core.db().get_job(job).unwrap().unwrap().payload.pointer("/quota/tries").and_then(|t| t.as_u64())
+    }
+
+    /// A summary whose agent is out of quota is not lost: it waits, still in preparation, for the
+    /// reset time (or an increasing backoff), "Try again now" starts it at once, and it is written
+    /// once the quota is back.
+    #[tokio::test]
+    async fn report_out_of_quota_waits_then_runs_again() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        insert_meeting(&core, "m1", "ended", false);
+        core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
+        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let mut events = core.subscribe();
+
+        let reset = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(2)).unwrap();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: Some(reset) });
+        assert_eq!(ended(jobs).await, 1);
+        let deferred = core.db().get_job(job).unwrap().unwrap();
+        assert_eq!((deferred.status.as_str(), deferred.attempts), ("pending", 0));
+        assert_eq!(quota_tries(&core, job), Some(1));
+        assert_eq!(meeting_status(&core, "m1"), "processing", "still in preparation, not in error");
+        let ctx = core.meeting_context("m1").unwrap();
+        let wait = ctx.quota.expect("waits for the quota");
+        assert_eq!((wait.kind.as_str(), wait.agent.as_str()), ("report", "Claude Code"));
+        let until = crate::db::utc_rfc3339(reset.checked_add(jiff::SignedDuration::from_mins(1)).unwrap());
+        assert_eq!(wait.until, until, "just after the reset time");
+        assert!(ctx.report_at.is_none(), "no countdown to add context");
+        let told = notifications(&mut events);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].0, core.inner.tr("⏳ Compte rendu en attente de quota", "⏳ Summary waiting for quota"));
+        assert!(told[0].1.contains("Claude Code") && !told[0].1.contains("épuisé (code"), "{}", told[0].1);
+
+        // Nothing runs before its time.
+        assert_eq!(core.run_pending_jobs().await.unwrap(), 0);
+        assert_eq!(agent.pending(), 0);
+
+        // Tried again now, still out of quota and no reset time: the backoff grows, and the user
+        // is not told twice.
+        core.report_now("m1").unwrap();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: None });
+        ended(jobs).await;
+        assert_eq!(quota_tries(&core, job), Some(2));
+        let next = core.meeting_context("m1").unwrap().quota.unwrap().until;
+        let wait = steno_protocol::parse_rfc3339(&next).unwrap().timestamp().duration_since(jiff::Timestamp::now()).as_mins();
+        assert!((28..=30).contains(&wait), "second try: 30 min ({wait})");
+        assert!(notifications(&mut events).is_empty());
+
+        // "Regenerate" starts the waiting summary rather than queueing a second one.
+        core.regenerate_report("m1").unwrap();
+        let jobs = run_jobs(&core);
+        agent.run().await.answer("# Point Nova\n\n## En bref\n- Planning validé\n");
+        assert_eq!(ended(jobs).await, 1);
+        assert_eq!(meeting_status(&core, "m1"), "done");
+        assert_eq!(status(&core, job), "done");
+        assert!(core.meeting_context("m1").unwrap().quota.is_none());
+        assert!(core.db().get_report("m1").unwrap().unwrap().markdown.contains("Planning validé"));
+    }
+
+    /// Correlations, project statuses and action checks wait for the quota too; a request fails
+    /// at once, with a clear message instead of the CLI's text.
+    #[tokio::test]
+    async fn request_out_of_quota_fails_at_once_with_a_clear_message() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        let r = core.ask_history_in("Où en est Nova ?", "text", None).unwrap();
+        let mut events = core.subscribe();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::exited("Codex", Some(1), "You've hit your usage limit. Try again later.".into()));
+        ended(jobs).await;
+        let r = core.db().get_request(&r.id).unwrap().unwrap();
+        assert_eq!(r.status, "error");
+        assert_eq!(r.error.as_deref(), Some("Codex quota exhausted. Try again later or pick another agent in Settings."));
+        let told = notifications(&mut events);
+        assert_eq!(told, [("⚠️ Request failed".to_string(), r.error.clone().unwrap())]);
+        assert!(crate::quota::DEFERRED_KINDS.contains(&"correlate"));
+        assert!(!crate::quota::DEFERRED_KINDS.contains(&"request"));
+    }
+
+    /// A job still out of quota after 8 days fails as any other: the quota is not what blocks it.
+    #[tokio::test]
+    async fn job_waiting_too_long_for_the_quota_fails() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        insert_meeting(&core, "m1", "processing", false);
+        core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
+        let since = crate::db::utc_in(-9 * 24 * 3600);
+        let payload = serde_json::json!({ "quota": { "agent": "Claude Code", "tries": 40, "since": since } });
+        let job = core.db().enqueue_job("report", Some("m1"), &payload).unwrap();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: None });
+        ended(jobs).await;
+        assert_eq!(status(&core, job), "error");
+        assert_eq!(meeting_status(&core, "m1"), "error");
     }
 }

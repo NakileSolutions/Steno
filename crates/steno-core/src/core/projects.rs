@@ -32,7 +32,7 @@ const MIN_SERIES: usize = 2;
 /// Suggestions returned at most.
 const MAX_SUGGESTIONS: usize = 20;
 /// Runtime key: normalized titles whose suggestion the user dismissed (JSON array).
-const DISMISSED_KEY: &str = "project_suggestions_dismissed";
+pub(super) const DISMISSED_KEY: &str = "project_suggestions_dismissed";
 
 fn valid_connector_name(n: &str) -> bool {
     !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && !n.chars().any(char::is_control)

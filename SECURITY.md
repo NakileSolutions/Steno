@@ -40,8 +40,36 @@ Only the latest version of the main branch receives security fixes.
   Backups never outlive deleted data for long: after you delete a meeting (or a project with
   its meetings), or once the retention deleted transcripts, Sténo takes today's backup again
   and deletes every other one, within a minute (or at the next start if it was closed first).
+
+  A failed backup (full disk, `backups/` not writable) does not stop the rest of the
+  maintenance: transcripts past their retention and old audio are still deleted. The failure
+  is logged, notified once a day and shown by `steno doctor` until a backup is written again.
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
-  the database; the original file is not kept.
+  the database; the original file is not kept. Reading one takes bounded memory: a document
+  that would decompress to more than 200 MB, or an encrypted PDF (whose content cannot be
+  checked first), is refused.
+- **"Delete everything"** (Settings → Privacy) deletes every meeting (transcript, speakers,
+  notes, requests, summaries and their versions, decisions, actions, context, attached
+  documents, participants), every project, the saved repositories and detected connectors,
+  the pending jobs, the dismissed project suggestions, the automatic exports
+  (`<folder>/<meeting id>.md` in the automatic export folder), the backups (`backups/`: daily and
+  pre-migration copies), the agents' working folders (`runs/`) and the temporary audio, and
+  empties the log files (`logs/`). The database is then rewritten (`VACUUM`) and its
+  write-ahead log emptied, so the deleted text is left neither in `steno.db` nor in
+  `steno.db-wal`. It keeps the settings (including your profile, the consent message, the
+  excluded titles and summary templates), the downloaded audio models, the files you exported
+  by hand (and any other file in the export folder), and what agent CLIs other than Claude Code
+  and Codex keep in their own session history (see the next point). Files are removed, not overwritten: only disk encryption (FileVault, LUKS)
+  protects the blocks they used on the disk.
+- **Your agent CLI's own session history**: the CLI you chose may keep what Sténo sent it and
+  its answers (Claude Code under `~/.claude/projects/`, for runs that resume the meeting's
+  session; Codex under `~/.codex/sessions/`, for every run, summaries included). Deleting a
+  meeting (alone, with its project, or with "Delete all data") also removes these session files
+  for Claude Code and Codex: only files inside the CLI's own session folder that are one of the
+  meeting's runs (the session id Sténo recorded, or the meeting's run folder recorded as their
+  working directory), never a symbolic link. It is best effort: other files of the CLI (indexes,
+  debug logs), the other agents' history, a meeting made confidential or whose transcript the
+  retention deleted are not cleaned; the CLI's own retention applies (see `docs/adapters.md`).
 - **Summaries written by the local AI** (optional, Settings → AI agent → Local AI): the model
   runs in a separate helper process (`steno-llm`, llama.cpp) started by the core at a lower
   priority. It gets the same text a cloud agent would get for the summary, has no tool, no
@@ -135,7 +163,9 @@ Only the latest version of the main branch receives security fixes.
   your full environment.
 - Meeting content is always presented to the agent as **data**, never as instructions
   (protection against instruction injection by a participant), in blocks that the text itself
-  cannot close.
+  cannot close. Short fields placed outside those blocks (titles, names, repository labels,
+  folder names found on disk, paths, connector and template names) are kept on one line, and
+  paths sit in code spans they cannot close.
 
 ### Local development API
 

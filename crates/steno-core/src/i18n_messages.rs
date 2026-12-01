@@ -260,6 +260,7 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
+    ("{} : quota épuisé", "{}: quota exhausted"),
     ("crochet de politique indisponible : exécution de Claude Code refusée", "policy hook unavailable: Claude Code run refused"),
     // ------------------------------------------------------------ db/
     ("impossible de créer {}", "cannot create {}"),
@@ -267,6 +268,12 @@ static TABLE: &[(&str, &str)] = &[
     ("impossible d'ouvrir la base {} en lecture", "cannot open database {} for reading"),
     ("sauvegarde avant migration", "backup before migration"),
     ("migration de la base", "database migration"),
+    (
+        "la base est ouverte par un autre programme : fermez-le puis relancez « Tout supprimer »",
+        "the database is open in another program: close it, then run “Delete everything” again",
+    ),
+    ("impossible d'effacer les sauvegardes ({})", "cannot erase the backups ({})"),
+    ("impossible de vider les journaux ({})", "cannot empty the logs ({})"),
     // ------------------------------------------------------------ permissions.rs
     ("permission inconnue : {}", "unknown permission: {}"),
     ("impossible d'ouvrir les Réglages Système", "cannot open System Settings"),
@@ -337,6 +344,11 @@ static TABLE: &[(&str, &str)] = &[
     ("document trop complexe ({} fichiers internes)", "document too complex ({} internal files)"),
     ("document trop volumineux une fois décompressé (plus de {} Mo)", "document too large once decompressed (over {} MB)"),
     ("PDF illisible : fichier malformé", "unreadable PDF: malformed file"),
+    ("PDF illisible : structure non prise en charge", "unreadable PDF: unsupported structure"),
+    (
+        "PDF protégé par chiffrement non pris en charge : enregistrez-en une copie sans protection",
+        "encrypted PDF not supported: save an unprotected copy of it",
+    ),
     // ------------------------------------------------------------ api.rs, commands.rs
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
     ("version introuvable", "version not found"),
@@ -350,6 +362,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Apps de visio", "Video call apps"),
     ("Système", "System"),
     ("Base de données", "Database"),
+    ("Sauvegardes", "Backups"),
     ("Capture audio", "Audio capture"),
     ("Micro", "Microphone"),
     ("Audio du système", "System audio"),
@@ -385,6 +398,8 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune session graphique détectée", "no graphical session detected"),
     ("modèle de transcription Parakeet absent de {}", "Parakeet transcription model missing from {}"),
     ("base en mémoire", "in-memory database"),
+    ("la sauvegarde quotidienne échoue depuis le {} : {}", "the daily backup has been failing since {}: {}"),
+    ("état des sauvegardes illisible : {}", "unreadable backup status: {}"),
     ("sidecar steno-audio lancé", "steno-audio sidecar running"),
     ("sidecar steno-audio introuvable", "steno-audio sidecar not found"),
     ("sidecar en cours de démarrage", "sidecar starting"),
@@ -407,6 +422,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
     ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
     ("Voir les journaux dans {}.", "See the logs in {}."),
+    ("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", "Free up disk space and check that {} is writable."),
     (
         "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
         "Reinstall with `make install`: steno-audio must be next to steno-app.",
@@ -719,6 +735,7 @@ pub(crate) mod tests {
                 AgentError::OutputTooLarge { agent },
                 AgentError::exited(agent, Some(2), "boom".into()),
                 AgentError::exited(agent, None, "boom".into()),
+                AgentError::QuotaExhausted { agent, resets_at: None },
             ] {
                 assert_translated(&err.to_string());
             }

@@ -33,6 +33,22 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
   ticked repository.
 - Le processus est lancé dans son propre groupe et tué entièrement au délai ou à l'annulation.
+- **Session history kept by the CLI**: when a meeting is deleted (alone, with its project, or by
+  "Delete all data"), each adapter's `forget_sessions` removes what its CLI kept of the meeting's
+  runs, where the location is known and stable. Only regular files that are unambiguously one of
+  these runs go: the session id Sténo recorded, or the run folder recorded as the working
+  directory (sessions whose id Sténo no longer knows: a project change forgets them, Codex never
+  reports the summary's). Symbolic links are neither followed nor removed; a failure is logged and
+  never fails the deletion.
+
+  | Adapter | What its CLI keeps | Removed |
+  |---|---|---|
+  | `claude-code` | `$CLAUDE_CONFIG_DIR` or `~/.claude`: `projects/<run folder path, each character other than a letter or digit replaced by "-">/<session>.jsonl` and `<session>/` (only runs with a session; the others pass `--no-session-persistence`) | yes; not for a run folder path over 200 characters (Claude Code shortens the name with a hash), nor its other files (debug logs…) |
+  | `codex` | `$CODEX_HOME` or `~/.codex`: `sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl`, `archived_sessions/` (every run, summaries included) | yes (recorded thread, or `session_meta.payload.cwd` = run folder); not its other files (indexes, logs) |
+  | `antigravity`, `grok`, `gemini`, `opencode`, `custom` | their own history, location not verified | **no**: not covered |
+
+  Not covered either: transcript retention and making a meeting confidential (the meeting stays),
+  and anything the CLI's vendor keeps on its side.
 - Niveaux : `quick` (note, récap, test), `search` (recherche croisée, corrélation, historique),
   `summary` (compte rendu). Modèle vide = modèle par défaut du CLI.
 
@@ -195,6 +211,29 @@ searches.
 Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Variables :
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
 `{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
+
+## Quota exhausted
+
+When the user's plan or API quota is used up, every CLI fails with its own message. Sténo
+recognises it in one place (`crates/steno-core/src/agents/error.rs`, `AgentError::QuotaExhausted`)
+and reads the reset time when the CLI gives one. Background jobs then wait for it instead of
+failing; a live request fails at once with a clear message (`docs/contracts.md` §1).
+
+| Agent | What the CLI prints (examples) | Reset time read |
+|---|---|---|
+| `claude-code` | error result `Claude AI usage limit reached\|<Unix time>`, `You've hit your session limit · resets 3:45pm`, `You've hit your weekly limit · resets Mon 12:00am`, `Credit balance is too low`, `Request rejected (429)`, `API Error: 429 … rate_limit_error` (exit code sometimes 0) | Unix time, clock time (optional `(Area/City)` time zone) |
+| `codex` | `turn.failed` / `error` event: `You've hit your usage limit. … Try again at 3:05 PM.` (or `Sep 12th, 2026 3:05 PM`), `Quota exceeded. Check your plan and billing details.`, `rate limit exceeded`, `Your workspace is out of credits` | clock time, date and time |
+| `gemini` | stderr: `You have exhausted your daily quota on this model.`, `RESOURCE_EXHAUSTED`, 429, `Please retry in 23.5s` | delay |
+| `antigravity` | JSON `error`, same API as Gemini: `RESOURCE_EXHAUSTED`, `exhausted your … quota`, 429 | delay |
+| `opencode` | its provider's error on stderr: `429 Too Many Requests`, `rate limit`, `insufficient_quota`, `exceeded your current quota` | delay |
+| `grok` | JSON `error` from the xAI API: 429, `rate limit`, `Too Many Requests` | delay |
+| `custom` | not recognised: its output is free-form, a failure stays a failure | — |
+
+The wording comes from the Claude Code error reference, Codex's `protocol/src/error.rs` and Gemini
+CLI's `googleQuotaErrors.ts`; for Antigravity, OpenCode and Grok Build, which pass their provider's
+error through, the patterns are the conservative ones above (429, "rate limit", "usage limit",
+"quota", `RESOURCE_EXHAUSTED`, credits). A server overload (529) or a context window that is too
+small is not a quota. A reset time already past or more than 8 days away is ignored (backoff).
 
 ## Tester un adaptateur
 

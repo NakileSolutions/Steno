@@ -65,17 +65,47 @@ impl Core {
         else {
             bail!("identifiant de réunion invalide");
         };
+        let session = self.inner.db.get_meeting(id)?.map(|m| (m.agent_provider, m.agent_session_id));
         let withdrawn = self.inner.db.delete_meeting(id)?;
         crate::maintenance::backups_outdated(&self.inner.db);
         self.inner.settle(&withdrawn);
+        let (provider, session_id) = session.unwrap_or_default();
+        agents::forget_sessions(&[agents::RunTrace::new(run.clone(), provider.as_deref(), session_id.as_deref())]);
         let _ = std::fs::remove_dir_all(run);
         let _ = std::fs::remove_dir_all(cache);
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
     }
 
-    /// Removes the folders of meetings deleted from the database.
+    /// "Delete everything": removes what the agent CLIs kept of every run folder (meetings, and
+    /// `_global` for questions about past meetings). `sessions`: those recorded, read before the
+    /// meetings were deleted.
+    pub(super) fn forget_every_agent_session(sessions: Vec<(String, String, String)>) {
+        let root = crate::paths::runs_dir();
+        let runs: Vec<_> = std::fs::read_dir(&root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| {
+                let id = e.file_name().into_string().ok()?;
+                let dir = crate::paths::meeting_subdir(&root, &id)?;
+                let s = sessions.iter().find(|(m, _, _)| *m == id);
+                Some(agents::RunTrace::new(dir, s.map(|(_, p, _)| p.as_str()), s.map(|(_, _, s)| s.as_str())))
+            })
+            .collect();
+        agents::forget_sessions(&runs);
+    }
+
+    /// Removes the folders of meetings deleted from the database, and what the agent CLIs kept
+    /// of their runs (their sessions were forgotten before: found by run folder).
     pub(super) fn remove_meeting_folders(ids: &[String]) {
+        let runs: Vec<_> = ids
+            .iter()
+            .filter_map(|id| crate::paths::meeting_subdir(&crate::paths::runs_dir(), id))
+            .map(|dir| agents::RunTrace::new(dir, None, None))
+            .collect();
+        agents::forget_sessions(&runs);
         for id in ids {
             for root in [crate::paths::runs_dir(), crate::paths::cache_dir()] {
                 if let Some(dir) = crate::paths::meeting_subdir(&root, id) {
@@ -93,7 +123,12 @@ impl Core {
         if m.status == "live" {
             bail!("la réunion est encore en cours");
         }
-        self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+        // A summary waiting for the agent's quota is tried again now rather than queued twice.
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "report") {
+            self.inner.db.set_job_start("report", id, None)?;
+        } else {
+            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+        }
         self.inner.jobs_notify.notify_one();
         Ok(())
     }
@@ -103,7 +138,9 @@ impl Core {
     pub fn meeting_context(&self, id: &str) -> Result<crate::context::MeetingContext> {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         let mut c = self.inner.db.meeting_context(id)?;
-        c.report_at = crate::report::report_at(&self.inner, &m)?;
+        c.quota = self.inner.db.quota_wait(id)?;
+        // Waiting for the quota is no delay left to add context.
+        c.report_at = if c.quota.as_ref().is_some_and(|q| q.kind == "report") { None } else { crate::report::report_at(&self.inner, &m)? };
         if c.template.is_none()
             && let Some((t, source)) = crate::report::inherited_template_source(&self.inner, &m)?
         {
@@ -148,9 +185,12 @@ impl Core {
     }
 
     /// « Rédiger maintenant » : le compte rendu part sans attendre la fin du délai de contexte.
+    /// "Try again now": a summary or a correlation waiting for the agent's quota starts at once.
     pub fn report_now(&self, id: &str) -> Result<()> {
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        if self.inner.db.set_job_start("report", id, None)? == 0 {
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "correlate") {
+            self.inner.db.set_job_start("correlate", id, None)?;
+        } else if self.inner.db.set_job_start("report", id, None)? == 0 {
             self.inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
         }
         self.inner.jobs_notify.notify_one();

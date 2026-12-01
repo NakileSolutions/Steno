@@ -184,6 +184,18 @@ impl Db {
         })
     }
 
+    /// Agent sessions recorded for meetings: meeting id, agent id, session id.
+    pub(crate) fn agent_sessions(&self) -> Result<Vec<(String, String, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, agent_provider, agent_session_id FROM meetings \
+                 WHERE agent_provider IS NOT NULL AND agent_session_id IS NOT NULL",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect()
+        })
+    }
+
     /// The agent lost the meeting's session.
     pub(crate) fn clear_agent_session(&self, id: &str, provider: &str) -> Result<()> {
         self.with(|c| c.execute("UPDATE meetings SET agent_provider=?2, agent_session_id=NULL WHERE id=?1", params![id, provider]))?;
@@ -246,6 +258,7 @@ impl Db {
                 series: None,
                 series_title: None,
                 series_project_id: None,
+                quota: None,
             })
         })
     }

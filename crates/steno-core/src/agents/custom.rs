@@ -99,7 +99,7 @@ impl AgentAdapter for Custom {
             return Err(AgentError::Cancelled.into());
         }
         if !out.success() {
-            return Err(out.failure("La commande personnalisée").into());
+            return Err(out.generic_failure("La commande personnalisée").into());
         }
         let answer = out.complete_stdout("La commande personnalisée")?.trim().to_string();
         Ok(RunResult { answer, model: req.model_arg().map(String::from), ..Default::default() })
@@ -170,5 +170,12 @@ mod tests {
         };
         let c = command("mon-ia", &req);
         assert_eq!(c.as_std().get_envs().filter(|(_, v)| v.is_none()).count(), 0, "no variable removed");
+    }
+
+    /// The custom command's output cannot be read: a failure mentioning a quota stays a failure.
+    #[test]
+    fn failure_stays_generic() {
+        let out = process::ProcOutput { code: Some(1), stderr_tail: "429 Too Many Requests".into(), ..Default::default() };
+        assert!(matches!(out.generic_failure("La commande personnalisée"), AgentError::Exited { code: Some(1), .. }));
     }
 }

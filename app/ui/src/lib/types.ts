@@ -397,6 +397,15 @@ export type MeetingContext = {
   series?: string | null;
   series_title?: string | null;
   series_project_id?: number | null;
+  /** Le compte rendu ou la corrélation attend le retour du quota de l'agent. */
+  quota?: QuotaWait | null;
+};
+
+/** Tâche en attente du quota de l'agent : laquelle, l'agent (nom affiché) et le prochain essai (UTC). */
+export type QuotaWait = {
+  kind: 'report' | 'correlate';
+  agent: string;
+  until: string;
 };
 
 export type MeetingFilter = {

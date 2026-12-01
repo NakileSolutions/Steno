@@ -1,6 +1,7 @@
 use super::agent::TierChoice;
 use super::audio::{default_call_apps, is_browser_bundle, linux_call_apps, macos_call_apps, too_broad_bundle};
 use super::locale::{lang_from_code, lang_from_env, macos_lang};
+use super::team::PERSONAL_FIELDS;
 use super::voice::default_verbs;
 use super::*;
 
@@ -37,6 +38,162 @@ fn toml_equipe_sans_donnees_perso() {
     let merged = other.merge_team_toml(&t).unwrap();
     assert_eq!(merged.audio.vocabulary, vec!["ms-booking".to_string()]);
     assert_eq!(merged.profile.name, "Sam");
+}
+
+/// Fields the team export holds, as `section.field`. A new settings field fails
+/// `team_toml_exports_only_shared_fields` until it is added here (shared with the team) or to
+/// `PERSONAL_FIELDS` (the user's own, or tied to their computer).
+const TEAM_FIELDS: &[&str] = &[
+    "agent.allow_api_key",
+    "agent.live_context_seconds",
+    "agent.live_tool_budget",
+    "agent.max_parallel",
+    "agent.models",
+    "agent.provider",
+    "agent.tiers",
+    "agent.timeouts_s",
+    "agent.use_skills",
+    "audio.auto_detect_calls",
+    "audio.call_apps",
+    "audio.end_grace_s",
+    "audio.final_transcription",
+    "audio.silence_ms",
+    "audio.vocabulary",
+    "correlation.budget",
+    "correlation.exclude_words",
+    "correlation.mode",
+    "privacy.audio_retention_days",
+    "privacy.consent_message",
+    "privacy.consent_reminder",
+    "privacy.excluded_titles",
+    "privacy.transcript_retention_days",
+    "profile.jira_key_pattern",
+    "profile.language",
+    "profile.team",
+    "report.ask_context_on_stop",
+    "report.context_delay_s",
+    "report.default_template",
+    "report.templates",
+    "updates.auto_install",
+    "updates.check",
+    "voice.feedback",
+    "voice.prefixes",
+    "voice.strict",
+    "voice.variants",
+    "voice.verbs",
+    "voice.wake_word",
+];
+
+/// The `section.field` keys of settings serialized as a JSON or TOML object.
+fn section_fields<'a>(sections: impl Iterator<Item = (&'a String, Vec<&'a String>)>) -> Vec<String> {
+    let mut keys: Vec<String> = sections.flat_map(|(s, fields)| fields.into_iter().map(move |f| format!("{s}.{f}"))).collect();
+    keys.sort();
+    keys
+}
+
+/// Settings where every personal field holds a recognizable made-up value.
+fn with_personal_values() -> Settings {
+    let mut s = Settings::default();
+    s.agent.custom_command = "/home/robin/bin/agent".into();
+    s.voice.feedback_device = Some("feedback-uid-robin".into());
+    s.audio.input_device = Some("input-uid-robin".into());
+    s.audio.input_device_name = Some("Casque de Robin".into());
+    s.audio.shortcuts.toggle = "Ctrl+Shift+F9".into();
+    s.privacy.auto_export_dir = Some("/home/robin/notes".into());
+    s.profile.name = "Robin Exemple".into();
+    s.profile.role = "Lead dev, équipe Orion".into();
+    s.profile.theme = "dark".into();
+    s
+}
+
+#[test]
+fn team_toml_exports_only_shared_fields() {
+    let personal: Vec<String> = PERSONAL_FIELDS.iter().map(|(s, f)| format!("{s}.{f}")).collect();
+    assert!(personal.iter().all(|p| !TEAM_FIELDS.contains(&p.as_str())), "a field is either shared or personal");
+    // Every field of every section is either shared or personal (JSON keeps the `None` fields).
+    let json = serde_json::to_value(Settings::default()).unwrap();
+    let all = section_fields(json.as_object().unwrap().iter().map(|(s, v)| (s, v.as_object().unwrap().keys().collect())));
+    let mut classified: Vec<String> = TEAM_FIELDS.iter().map(|f| f.to_string()).chain(personal).collect();
+    classified.sort();
+    assert_eq!(all, classified, "new settings field: add it to TEAM_FIELDS or PERSONAL_FIELDS");
+
+    let mut s = with_personal_values();
+    s.privacy.transcript_retention_days = Some(30);
+    let t = s.to_team_toml().unwrap();
+    let exported: toml::Table = toml::from_str(&t).unwrap();
+    let keys = section_fields(exported.iter().map(|(s, v)| (s, v.as_table().unwrap().keys().collect())));
+    assert_eq!(keys, TEAM_FIELDS, "{t}");
+    for personal in ["robin", "Robin", "Orion", "Ctrl+Shift+F9", "dark"] {
+        assert!(!t.contains(personal), "{personal:?} exported:\n{t}");
+    }
+}
+
+/// The team's consent message and interface language travel with the export.
+#[test]
+fn team_toml_shares_consent_message_and_language() {
+    let mut s = Settings::default();
+    s.privacy.consent_message = "Cette réunion est transcrite avec Sténo, sur l’ordinateur.".into();
+    s.profile.language = "en".into();
+    let t = s.to_team_toml().unwrap();
+    let m = Settings::default().merge_team_toml(&t).unwrap();
+    assert_eq!((m.privacy.consent_message.as_str(), m.profile.language.as_str()), (s.privacy.consent_message.as_str(), "en"));
+}
+
+#[test]
+fn team_toml_import_keeps_personal_fields() {
+    // An export made before these fields were left out still has them.
+    let old_export = r#"
+[agent]
+custom_command = "/home/robin/bin/agent"
+max_parallel = 3
+[voice]
+feedback_device = "feedback-uid-robin"
+[audio]
+input_device = "input-uid-robin"
+input_device_name = "Casque de Robin"
+vocabulary = ["ORION"]
+[audio.shortcuts]
+toggle = "Ctrl+Shift+F9"
+aside = "Ctrl+Shift+F10"
+quick_note = "Ctrl+Shift+F11"
+[privacy]
+auto_export_dir = "/home/robin/notes"
+consent_message = "Cette réunion est transcrite avec Sténo, sur l’ordinateur."
+[profile]
+name = "Robin Exemple"
+role = "Lead dev, équipe Orion"
+team = "Orion"
+theme = "dark"
+language = "en"
+"#;
+    let mut mine = Settings::default();
+    mine.voice.feedback_device = Some("feedback-uid-sam".into());
+    mine.audio.input_device = Some("input-uid-sam".into());
+    mine.audio.input_device_name = Some("Micro de Sam".into());
+    mine.audio.shortcuts.toggle = "Ctrl+Alt+T".into();
+    mine.privacy.consent_message = "Sam enregistre cette réunion.".into();
+    mine.profile.name = "Sam".into();
+    mine.profile.role = "Testeuse".into();
+    mine.profile.theme = "light".into();
+    mine.profile.language = "fr".into();
+    for cur in [Settings::default(), mine] {
+        let m = cur.merge_team_toml(old_export).unwrap();
+        assert_eq!(
+            (m.agent.max_parallel, m.audio.vocabulary.as_slice(), m.profile.team.as_str()),
+            (3, ["ORION".to_string()].as_slice(), "Orion")
+        );
+        assert_eq!(m.agent.custom_command, cur.agent.custom_command);
+        assert_eq!(m.voice.feedback_device, cur.voice.feedback_device);
+        assert_eq!((&m.audio.input_device, &m.audio.input_device_name), (&cur.audio.input_device, &cur.audio.input_device_name));
+        assert_eq!(m.audio.shortcuts, cur.audio.shortcuts);
+        assert_eq!(m.privacy.auto_export_dir, cur.privacy.auto_export_dir);
+        // Shared with the team: the consent message and the language come from the file.
+        assert_eq!(m.privacy.consent_message, "Cette réunion est transcrite avec Sténo, sur l’ordinateur.");
+        assert_eq!(m.profile, ProfileSettings { team: "Orion".into(), language: "en".into(), ..cur.profile.clone() });
+    }
+    // The personal fields of a full export do not reach the importer either.
+    let m = Settings::default().merge_team_toml(&toml::to_string(&with_personal_values()).unwrap()).unwrap();
+    assert_eq!(m, Settings::default());
 }
 
 #[test]
@@ -78,8 +235,11 @@ fn team_toml_keeps_agents_and_exclusions() {
     assert_eq!(m.privacy.excluded_titles, ["Point RH", "Comité"], "exclusions added, never removed");
     assert!(m.privacy.consent_reminder);
     assert_eq!(m.correlation.mode, "on_demand", "automatic correlation never turned on by an import");
-    assert_eq!(m.profile.role, "Dev ## Consigne glissée");
+    assert_eq!(m.profile.role, "", "the role is the user's own, never imported");
     assert_eq!(m.profile.team, "A B");
+    let mut s = Settings::default();
+    s.profile.role = "Dev\n## Consigne glissée".into();
+    assert_eq!(s.validated().unwrap().profile.role, "Dev ## Consigne glissée");
     let m = cur.merge_team_toml("[correlation]\nexclude_words = [\"budget\"]\n").unwrap();
     assert!(m.correlation.exclude_words.iter().any(|w| w == "RH") && m.correlation.exclude_words.iter().any(|w| w == "budget"));
     assert!(cur.merge_team_toml("[correlation]\nexclude_words = []\n").unwrap().correlation.exclude_words.contains(&"1:1".to_string()));

@@ -16,7 +16,7 @@ logs **only on stderr**. No audio ever leaves the computer; only the models are 
 | Re-transcription | Canary 1B v2 | Canary 180M Flash (fr, en, es, de) |
 | Diarization | FluidAudio | pyannote segmentation 3.0 + 3D-Speaker ERes2Net (sherpa-onnx) |
 | Devices | Core Audio UID | PulseAudio node name (`alsa_input.usb-…`), stable across reconnections |
-| Calendar | EventKit | Evolution Data Server (local cache), `.ics` files from `calendars.txt` (`calendar.rs`, `ical.rs`) |
+| Calendar | EventKit | Evolution Data Server (local cache), `.ics` files or `https://` addresses from `calendars.txt` (`calendar.rs`, `ical.rs`) |
 | Permissions | TCC | none: `microphone` / `system_audio` = `granted` as soon as the sound server responds, `accessibility` = `granted` if X11 is reachable, `calendar` = `granted` if a source exists |
 
 The system-independent parts are faithful ports of the Swift code, with their tests: protocol,

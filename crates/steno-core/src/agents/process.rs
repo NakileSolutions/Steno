@@ -63,6 +63,16 @@ impl ProcOutput {
     /// Why the run failed: cancelled, timed out, or the exit code and the end of stderr (stdout
     /// when stderr is empty).
     pub(crate) fn failure(&self, agent: &'static str) -> AgentError {
+        self.failure_as(agent, AgentError::exited)
+    }
+
+    /// [`ProcOutput::failure`] of a command whose output Sténo cannot read (the custom command):
+    /// never told apart as a lost session or an exhausted quota.
+    pub(crate) fn generic_failure(&self, agent: &'static str) -> AgentError {
+        self.failure_as(agent, |agent, code, output| AgentError::Exited { agent, code, output })
+    }
+
+    fn failure_as(&self, agent: &'static str, exited: fn(&'static str, Option<i32>, String) -> AgentError) -> AgentError {
         if self.cancelled {
             return AgentError::Cancelled;
         }
@@ -72,7 +82,7 @@ impl ProcOutput {
         let tail = self.stderr_tail.trim();
         let tail = if tail.is_empty() { self.stdout.trim() } else { tail };
         let tail: String = tail.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
-        AgentError::exited(agent, self.code, tail)
+        exited(agent, self.code, tail)
     }
 }
 

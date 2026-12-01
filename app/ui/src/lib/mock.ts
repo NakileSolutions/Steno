@@ -426,6 +426,29 @@ export function createMockBackend(): Backend {
     pendingReports.set(store.meeting.id, { at, timer });
   }
 
+  /** Comptes rendus en attente du quota de l'agent : nouvel essai automatique à `until`. */
+  const quotaWaits = new Map<string, { agent: string; until: number; timer: ReturnType<typeof setTimeout> }>();
+
+  function waitForQuota(store: MeetingStore, agent: string, minutes: number) {
+    const id = store.meeting.id;
+    const prev = pendingReports.get(id);
+    if (prev) clearTimeout(prev.timer);
+    pendingReports.delete(id);
+    clearTimeout(quotaWaits.get(id)?.timer);
+    const until = Date.now() + minutes * 60_000;
+    const timer = setTimeout(() => retryAfterQuota(store, until), minutes * 60_000);
+    quotaWaits.set(id, { agent, until, timer });
+    store.meeting.status = 'processing';
+    emit('steno://meetings', null);
+  }
+
+  /** Le quota est revenu (ou « Réessayer maintenant ») : la rédaction repart. */
+  function retryAfterQuota(store: MeetingStore, at: number) {
+    clearTimeout(quotaWaits.get(store.meeting.id)?.timer);
+    quotaWaits.delete(store.meeting.id);
+    scheduleReport(store, at);
+  }
+
   /** Une modification du contexte repousse une rédaction en attente d'au moins 30 s. */
   function contextTouched(id: string) {
     const p = pendingReports.get(id);
@@ -836,6 +859,10 @@ export function createMockBackend(): Backend {
     regenerate_report: (a) => {
       const s = find(a.id as string);
       if (s.meeting.confidential) throw 'Réunion confidentielle : aucun compte rendu n’est généré.';
+      if (quotaWaits.has(s.meeting.id)) {
+        retryAfterQuota(s, Date.now() + 800);
+        return null;
+      }
       const prevStatus = s.meeting.status;
       s.meeting.status = 'processing';
       emit('steno://meetings', null);
@@ -1312,7 +1339,9 @@ export function createMockBackend(): Backend {
     list_connectors: () => clone(connectors),
     refresh_connectors: async () => {
       await sleep(900);
-      connectors = connectors.map((c) => ({ ...c, detected_at: iso(new Date()) }));
+      // Detected again after "Delete everything", none of them chosen.
+      const found = connectors.length ? connectors : seedConnectors().map((c) => ({ ...c, use_live: false, use_correlation: false }));
+      connectors = found.map((c) => ({ ...c, detected_at: iso(new Date()) }));
       return clone(connectors);
     },
     update_connector: (a) => {
@@ -1535,6 +1564,7 @@ export function createMockBackend(): Backend {
     },
     get_meeting_context: (a) => {
       const p = pendingReports.get(String(a.id));
+      const q = quotaWaits.get(String(a.id));
       const c = clone(ctxOf(String(a.id)));
       const pid = projectOfMeeting(String(a.id));
       const fromProject = !c.template && pid ? projects.find((x) => x.id === pid)?.template ?? null : null;
@@ -1544,11 +1574,13 @@ export function createMockBackend(): Backend {
         series: meetingSeries.get(String(a.id))?.series ?? null,
         series_title: meetingSeries.get(String(a.id))?.title ?? null,
         series_project_id: seriesLinks.get(meetingSeries.get(String(a.id))?.series ?? '')?.project ?? null,
+        quota: q ? { kind: 'report', agent: q.agent, until: new Date(q.until).toISOString() } : null,
       };
     },
     report_now: (a) => {
       const store = find(String(a.id));
-      if (pendingReports.has(store.meeting.id)) scheduleReport(store, Date.now() + 800);
+      if (quotaWaits.has(store.meeting.id)) retryAfterQuota(store, Date.now() + 800);
+      else if (pendingReports.has(store.meeting.id)) scheduleReport(store, Date.now() + 800);
       emit('steno://meetings', null);
       return null;
     },
@@ -1610,6 +1642,7 @@ export function createMockBackend(): Backend {
       projects = [];
       historyRequests = [];
       repos = [];
+      connectors = [];
       live.state = 'idle';
       live.meeting = null;
       emitLive();
@@ -1668,6 +1701,10 @@ export function createMockBackend(): Backend {
     unplug(id: string, out = true): void {
       if (out) unplugged.add(id);
       else unplugged.delete(id);
+    },
+    /** Simule un quota d'agent épuisé : le compte rendu de la réunion attend `minutes` avant un nouvel essai. */
+    quota(id: string, minutes = 15, agent = 'Claude Code'): void {
+      waitForQuota(find(id), agent, minutes);
     },
     /** Raccourci : appel Teams (ou fin d'appel avec `false`). */
     teams(active: boolean, title: string | null = TEAMS_TITLE): boolean {

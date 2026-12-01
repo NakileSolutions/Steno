@@ -47,8 +47,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   un agent IA pour « Recherches » et « Notes » pour les garder). Elle tourne après la réunion,
   avec une priorité plus basse que la transcription.
 - **Contexte et documents** : texte libre et documents joints (PDF, Excel, CSV, Word,
-  Markdown…) pour orienter le compte rendu ; une section « ⚠️ Changements importants » signale
-  ce qui contredit le contexte. Un délai après la réunion laisse le temps de les ajouter.
+  Markdown… ; pas de PDF chiffré) pour orienter le compte rendu ; une section « ⚠️ Changements
+  importants » signale ce qui contredit le contexte. Un délai après la réunion laisse le temps
+  de les ajouter.
 - **Préparation des réunions** : réunions à venir (prévues dans Sténo ou lues dans le
   calendrier : Calendrier de macOS ; sous Linux, GNOME Agenda / Evolution, comptes en ligne
   Google ou Microsoft 365, ou fichiers et adresses `.ics`), participants invités pour nommer les intervenants, et préparation
@@ -103,6 +104,13 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   la dernière fois.
 - **Corrélation** (désactivée, à la demande ou automatique) : le compte rendu est croisé avec
   vos dépôts et connecteurs.
+- **Quota de l'IA épuisé** : quand la limite de votre abonnement est atteinte, le compte rendu (et
+  la corrélation, l'état du projet, la vérification des actions) n'est pas perdu : il attend,
+  toujours « en préparation », et repart seul à l'heure de réinitialisation donnée par l'agent
+  (sinon après 15 min, 30 min, 1 h, puis toutes les 2 h), avec une notification claire et
+  « Réessayer maintenant » sur la page de la réunion. Une question posée pendant une réunion échoue
+  tout de suite avec un message clair. La transcription reste sur votre ordinateur, et rien n'est
+  envoyé à un autre agent sans que vous le choisissiez dans les réglages.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
   `.txt`, sous-titres `.srt` / `.vtt`.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,
@@ -272,7 +280,9 @@ Particularités de Linux :
 - **Calendrier** : celui de GNOME Agenda / Evolution (comptes en ligne compris) est lu
   automatiquement. Autres calendriers : une adresse ou un fichier `.ics` par ligne dans
   `~/.local/share/Steno/calendars.txt` (par exemple l'« adresse secrète au format iCal » d'un
-  agenda Google, ou un calendrier Outlook publié).
+  agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
+  `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
+  elle est donc ignorée, avec un avertissement dans le journal.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 
@@ -332,6 +342,16 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
   Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
   remplace dans la minute par une copie neuve qui ne les contient plus.
+  Une sauvegarde qui échoue (disque plein…) n'empêche jamais la rétention ni la suppression des
+  anciens fichiers audio ; vous êtes prévenu par une notification (une fois par jour) et
+  `steno doctor` en donne la cause.
+- **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
+  et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
+  texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
+  pas l'historique des autres CLI d'agent (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
+- **Supprimer une réunion** supprime aussi les sessions que Claude Code et Codex en ont gardées
+  dans leur propre historique (`~/.claude/projects/`, `~/.codex/sessions/`) ; l'historique des
+  autres agents n'est pas nettoyé (voir `SECURITY.md`).
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
   Il est traité selon les conditions de l'éditeur de cet agent. Avec l'**IA locale**, le

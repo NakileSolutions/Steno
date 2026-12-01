@@ -87,8 +87,10 @@ fn origin_of(inner: &Inner, meeting: &Meeting, sources: &Sources) -> Result<RunO
 /// Queues a correlation of the meeting with what it may read now: it never reads more, even if the
 /// meeting changes project before its turn comes.
 pub(crate) fn enqueue(inner: &Inner, meeting: &Meeting) -> Result<()> {
-    inner.db.enqueue_job("correlate", Some(&meeting.id), &serde_json::json!({ "origin": origin(inner, meeting)? }))?;
-    inner.jobs_notify.notify_one();
+    // Not queued if the meeting became confidential since `meeting` was read.
+    if inner.db.enqueue_meeting_job("correlate", &meeting.id, &serde_json::json!({ "origin": origin(inner, meeting)? }))? {
+        inner.jobs_notify.notify_one();
+    }
     Ok(())
 }
 

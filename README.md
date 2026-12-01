@@ -49,8 +49,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   AI agent for "Searches" and "Notes" to keep them). It runs after the meeting, at a lower
   priority than transcription.
 - **Context and documents**: free text and attached documents (PDF, Excel, CSV, Word,
-  Markdown…) to steer the summary; an "⚠️ Important changes" section flags whatever
-  contradicts the context. A delay after the meeting leaves time to add them.
+  Markdown…; not encrypted PDFs) to steer the summary; an "⚠️ Important changes" section flags
+  whatever contradicts the context. A delay after the meeting leaves time to add them.
 - **Meeting preparation**: upcoming meetings (planned in Sténo or read from the calendar:
   macOS Calendar; on Linux, GNOME Calendar / Evolution, Google or Microsoft 365 online
   accounts, or `.ics` files and URLs), invited participants to name the speakers, and
@@ -100,6 +100,12 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
 - **Correlation** (off, on demand or automatic): the summary is cross-checked against your
   repositories and connectors.
+- **AI quota used up**: when your plan's limit is reached, the summary (and correlation, project
+  status, action check) is not lost: it waits, still "in preparation", and is tried again on its
+  own at the reset time the agent gives (else after 15 min, 30 min, 1 h, then every 2 h), with a
+  clear notification and "Try again now" on the meeting page. A question asked during a meeting
+  fails at once with a clear message. The transcript stays on your computer, and nothing is sent to
+  another agent unless you choose it in Settings.
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
@@ -265,7 +271,8 @@ Linux specifics:
 - **Calendar**: GNOME Calendar / Evolution (online accounts included) is read automatically.
   Other calendars: one `.ics` URL or file per line in `~/.local/share/Steno/calendars.txt`
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
-  calendar).
+  calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
+  would send the secret link unencrypted, so it is ignored, with a warning in the log.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 
@@ -318,10 +325,19 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
   no account.
+- **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
+  connectors, backups and logs, and rewrites the database so no deleted text is left in it.
+  Settings are kept; Claude Code and Codex sessions are cleaned, not the history of other agent
+  CLIs (exact scope in [`SECURITY.md`](SECURITY.md)).
 - **Backups** (full copies of the database, mode 600) sit in the `backups/` folder next to it:
   one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
   last two taken before a database update. When you delete a meeting, or the retention deletes
   transcripts, Sténo replaces them within a minute with a fresh copy that no longer holds them.
+  A backup that fails (full disk…) never stops the retention or the deletion of old audio; you
+  get a notification (once a day) and `steno doctor` shows the cause.
+- **Deleting a meeting** also removes the sessions Claude Code and Codex kept of it in their own
+  history (`~/.claude/projects/`, `~/.codex/sessions/`); the other agents' history is not cleaned
+  (see `SECURITY.md`).
 - **Only text is sent, and only to the AI agent you chose**: when you ask, at the end of the
   meeting for the summary, and for correlation if you enable it. It is processed under that
   agent vendor's terms. With the **local AI**, the summary is written on your computer: nothing

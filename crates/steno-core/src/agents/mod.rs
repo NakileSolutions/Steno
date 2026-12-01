@@ -13,6 +13,7 @@ mod grok;
 mod local;
 mod opencode;
 pub(crate) mod process;
+mod sessions;
 pub mod skill;
 
 use crate::policy::ReadOnlyPolicy;
@@ -34,6 +35,7 @@ pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
 pub(crate) use local::Local;
 pub(crate) use opencode::OpenCode;
+pub(crate) use sessions::RunTrace;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -203,6 +205,12 @@ pub(crate) trait AgentAdapter: Send + Sync {
     async fn sync_instructions(&self, run_dir: &Path, instructions: &Instructions) -> Result<()>;
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult>;
+    /// Removes what the CLI kept of these runs in its own session history, where its location is
+    /// known: only files that are unambiguously one of them (see `sessions`). Best effort, never
+    /// fails; returns how many sessions were removed. Default: nothing kept, or not covered.
+    fn forget_sessions(&self, _runs: &[RunTrace]) -> usize {
+        0
+    }
 }
 
 /// Construit l'adaptateur choisi. `custom_command` sert à l'adaptateur `custom`.
@@ -246,6 +254,22 @@ pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
         });
     }
     out
+}
+
+/// Removes what every agent CLI kept of these runs (deleted meetings), whichever agent ran them:
+/// the agent may have changed since. Call it while the run folders still exist.
+pub(crate) fn forget_sessions(runs: &[RunTrace]) {
+    if runs.is_empty() {
+        return;
+    }
+    for id in ALL_IDS {
+        if let Some(a) = adapter_for(id, "") {
+            let n = a.forget_sessions(runs);
+            if n > 0 {
+                tracing::info!("{}: {n} session(s) of deleted meetings removed from its history", a.display_name());
+            }
+        }
+    }
 }
 
 /// Prépare le dossier d'exécution : dossier, consignes, politique.

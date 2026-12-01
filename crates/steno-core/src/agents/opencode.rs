@@ -169,7 +169,7 @@ impl AgentAdapter for OpenCode {
         } else if !req.repos.is_empty() {
             prompt.push_str("\n\nDépôts lisibles :\n");
             for r in &req.repos {
-                prompt.push_str(&format!("- {}\n", r.display()));
+                prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
             }
         }
         let mut cmd = crate::paths::async_command(bin);
@@ -248,5 +248,17 @@ mod tests {
         assert_eq!(s.as_deref(), Some("ses_1"));
         assert_eq!(t, vec!["grep"]);
         assert_eq!(parse_output("brut").0, "brut");
+    }
+
+    /// Made-up output: OpenCode exits with its provider's rate-limit error.
+    #[test]
+    fn exhausted_quota_is_told_apart() {
+        use crate::agents::process::ProcOutput;
+        let out = ProcOutput {
+            code: Some(1),
+            stderr_tail: "AI_APICallError: 429 Too Many Requests: You exceeded your current quota (insufficient_quota)".into(),
+            ..Default::default()
+        };
+        assert_eq!(out.failure("OpenCode"), AgentError::QuotaExhausted { agent: "OpenCode", resets_at: None });
     }
 }

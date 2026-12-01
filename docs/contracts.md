@@ -143,6 +143,16 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   settings' language. Every failure
   after a request is `running` ends it. The payload of a question about a project also holds its
   `project_id`.
+- **Agent out of quota** (`AgentError::QuotaExhausted`, see §3): a `report`, `correlate`,
+  `check_actions` or `project_status` job does not fail. It goes back to `pending` with
+  `not_before` set just after the reset time the CLI gave (one minute later), or, without one, after
+  15 min, 30 min, 1 h, then every 2 h; its `attempts` start over, `error` keeps the cause, and its
+  payload holds `quota: {agent, tries, since}`. Its meeting stays `processing`; the user is told once
+  (« ⏳ Compte rendu en attente de quota »…, with the retry time), and `get_meeting_context`
+  returns `quota`. `report_now` and `regenerate_report` start a waiting summary at once (and
+  `report_now` a waiting correlation). A job still out of quota 8 days after the first deferral
+  fails as usual. A `request` fails at once, with a translated message (« Quota de Codex épuisé.
+  Réessayez plus tard ou choisissez un autre agent dans les réglages. ») instead of the CLI's text.
 - `jobs.status`: a job whose task panics moves to `error` (« tâche interrompue par une erreur
   interne »), and so does its request when it is still `queued` or `running`; the job's
   concurrency slot is freed. As on an ordinary failure, a panicking `report` moves its meeting
@@ -160,6 +170,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   deletes transcripts. Within a minute (or at the next start), the maintenance task takes
   today's backup again, deletes every other backup of both kinds, then clears the key if it
   still holds the value it read.
+- Maintenance pass (20 s after start, then every 6 h): transcript retention (settings, then
+  each project), backup refresh, backup pruning, today's backup, audio cleanup. Each step runs
+  even when another one failed; each failure is logged with its cause. `runtime` key
+  `backup_failure` (JSON `{since, error, notified}`): set when writing a backup fails (`since`:
+  first failure in a row, `notified`: day of the last notification, at most one a day);
+  deleted once a backup is written. `steno doctor` shows it as a "Sauvegardes" warning.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):
@@ -168,7 +184,7 @@ Migrations after `001_init.sql` (the schema above):
 |---|---|
 | `002_call_app.sql` | `meetings.call_app TEXT`: call app of the meeting (`teams`, `slack`, `zoom`…). |
 | `003_context.sql` | `meeting_context(meeting_id PK, text, template, updated_at)`: free-text context and report template of a meeting; `context_files(id, meeting_id, name, kind, size, text, truncated, added_at)`: attached documents (extracted text), index `context_files(meeting_id, id)`. |
-| `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written). |
+| `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written; next try of a job whose agent is out of quota). |
 | `005_planning.sql` | `meeting_context.event_id TEXT`: link to the calendar event; `meeting_participants(id, meeting_id, name, email, source DEFAULT 'manual')`: invited participants, index `meeting_participants(meeting_id, id)`. Planned meetings use `meetings.status = 'planned'`, with `started_at` set to the scheduled time. |
 | `006_projects.sql` | `projects(id, name, context DEFAULT '', template, archived DEFAULT 0, created_at, updated_at)`: meetings grouped by hand, with a base context (free text) and a report format; `project_files(id, project_id, name, kind, size, text, truncated, added_at)`: documents of the base context (`ON DELETE CASCADE` on `projects`), index `project_files(project_id, id)`; `meetings.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a meeting belongs to at most one project, deleting a project detaches its meetings; index `meetings(project_id, started_at)`. |
 | `007_project_language.sql` | `projects.language TEXT`: spoken language of the project's meetings (ISO 639-1, one of the retranscription languages), `NULL` = the settings'. |
@@ -313,7 +329,9 @@ Même protocole ; ce qui diffère :
   (`~/.cache/evolution/calendar/*/cache.db`, `~/.local/share/evolution/calendar/*/calendar.ics`)
   et fichiers ou adresses `.ics` listés dans `<dossier des données>/calendars.txt` ; récurrences,
   exceptions et annulations développées ; `me` d'après les comptes en ligne de GNOME ou
-  `STENO_EMAIL`.
+  `STENO_EMAIL`. Addresses are only fetched over HTTPS (`webcal://` is read as `https://`); a
+  plain `http://` entry is ignored, with a warning in the log that names only its host, and does
+  not count as a calendar source for `permissions`.
 - **`retranscribe`** : Canary 180M Flash, langues `fr`, `en`, `es`, `de` ; autre langue →
   `model_missing` récupérable (le direct est gardé).
 - Annulation d'écho WebRTC sur le micro (sauf `room`), référence = son capté de l'app ; active
@@ -365,7 +383,13 @@ pub trait AgentAdapter: Send + Sync {
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>,
                  cancel: CancellationToken) -> Result<RunResult>;
+    // Deleted meetings: removes what the CLI kept of these runs in its own session history
+    // (best effort, never fails, returns how many sessions were removed). Default: nothing.
+    fn forget_sessions(&self, runs: &[RunTrace]) -> usize { 0 }
 }
+
+pub struct RunTrace { pub run_dir: PathBuf,                      // runs/<meeting>, still on disk
+                      pub session: Option<(String, String)> }    // (agent id, session id) Sténo recorded
 
 pub struct Capabilities {
     pub resume_session: bool,   // reprise d'une session par identifiant
@@ -413,6 +437,21 @@ JSON schema, context size); the answer is its standard output. No tool, no conne
 session, no network. The final ```` ```json ```` block is generated under a grammar built from
 `RunRequest.json_schema`, so it always parses. Exit code 3: the request does not fit in the
 model's context window. The core refuses any run of it for another tier than `summary`.
+
+Failures callers tell apart (`agents/error.rs`, `AgentError`): `Cancelled`, `SessionNotFound`,
+`NotFound`, `TimedOut`, `OutputTooLarge`, `Exited { agent, code, output }`, `Reported { message }`
+and `QuotaExhausted { agent, resets_at: Option<Timestamp> }`. An adapter builds `Exited` and
+`Reported` with `AgentError::exited` / `AgentError::reported(agent, message)`, which recognise a lost
+session and a used-up quota (usage limit, rate limit, 429, `RESOURCE_EXHAUSTED`, credits) from the
+CLI's text, in that one place, and read the reset time when the CLI gives one (Unix time, clock time,
+or delay; none further than 8 days). The `custom` command's failures are never classified.
+
+`forget_sessions` is called for every adapter (the agent may have changed since the runs) when
+meetings are deleted: a meeting, a project with its meetings, "Delete all data" (every run folder,
+`_global` included). An adapter only removes, inside its CLI's own session folder, regular files
+that are unambiguously one of these runs: the session id Sténo recorded, or the run folder the
+CLI recorded as its working directory. It never follows nor removes a symbolic link. Covered:
+Claude Code and Codex (see `docs/adapters.md`).
 
 Règle de sécurité : si `capabilities().tool_deny_list == false`, les connecteurs de cet
 adaptateur sont enregistrés avec `write_blockable = 0` et ne peuvent pas être activés ; le
@@ -548,10 +587,19 @@ written as shown to them. Structure (valeurs par défaut) :
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
   `delete_all_data`) loses exactly that file, nothing else in the folder; an `export` job that was
-  running then removes the file it wrote. `set_confidential(id, false)` on a meeting that was
+  running then removes the file it wrote, and a summary that ends just after the switch queues
+  neither its export nor its correlation. `set_confidential(id, false)` on a meeting that was
   confidential and has a summary queues the export again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
+  The fields that belong to the user or to their computer are left out of the export and
+  ignored on import (an older export that still has them never overwrites the importer's own
+  values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
+  `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
+  `privacy.auto_export_dir`, `agent.custom_command` and `agent.local_model` (`PERSONAL_FIELDS` in
+  `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
+  `profile.language` and `privacy.consent_message` included: a team shares its interface language
+  and the wording of its consent message (write it without a personal name).
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another
@@ -740,12 +788,12 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `add_note` | `meetingId, text` | `Note` |
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
-| `regenerate_report` | `id` | `null` |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to) |
+| `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`) |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
-| `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
+| `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF — an encrypted one is refused: its size once decompressed cannot be checked —, xlsx/ods (read cell by cell) — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés. Bounded memory: a document that would decompress to more than 200 MB (zip archive, or all the streams of a PDF) is refused, and text beyond 16 MB before tidying is cut (`truncated`) |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
-| `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte |
+| `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
 | `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error` |
 | `check_update` | — | `UpdateStatus` après lecture de la dernière version publiée (API GitHub publique, sans authentification) |
 | `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
@@ -792,7 +840,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `wake_detect` | `text` | `WakeDetect` |
 | `wake_test_record` | `seconds?: number` (1–30, default 5) | `{ text: string }` |
 | `doctor` | — | `DoctorItem[]` |
-| `delete_all_data` | — | `null` |
+| `delete_all_data` | — | `null` (deletes the meetings, projects, repositories, connectors, `backups/`, `runs/`, temporary audio, empties `logs/`, then `VACUUM` + `wal_checkpoint(TRUNCATE)`; settings kept; error if another process keeps the WAL from being emptied) |
 | `log_ui_error` | `message` | `null` (consigné dans logs/steno.log) |
 | `get_permissions` | — | `{ microphone, system_audio, accessibility, calendar: "granted" \| "denied" \| "unknown", available: boolean, platform, sound_server, session, global_shortcuts, app_command }` (redemande l'état au sidecar ; `available` = sidecar lancé ; champs système, facultatifs : `platform` `macos \| linux`, `sound_server` (« pipewire … », « pulseaudio 16.1 »…), `session` `x11 \| wayland`, `global_shortcuts` (raccourcis globaux enregistrés), `app_command` (commande de l'app pour les raccourcis du bureau, clé runtime `app_shortcuts`)) |
 | `request_permission` | `kind: "microphone" \| "system_audio" \| "accessibility" \| "calendar"` | `null` (invite macOS affichée par le sidecar ; sans effet si déjà répondu) |

@@ -21,6 +21,8 @@ Local-first meeting assistant for macOS and Linux (Debian / Ubuntu). Read `READM
   protocol, `AgentAdapter` trait, settings, API commands, HTTP backend);
 - `docs/adapters.md`: the agent CLIs; `docs/HANDOFF.md`: status and detailed architecture;
   `PLAN.md`: the original requirements (the `PLAN §…` references in the code point there).
+- `docs/decisions.md`: decisions that changed those requirements or the rules below (read it
+  before relying on `PLAN.md`; add an entry when the maintainer takes such a decision).
 
 Many docs, comments and test names are still in French while they are being migrated;
 see *Language* below.
