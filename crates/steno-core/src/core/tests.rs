@@ -164,6 +164,39 @@ async fn settings_saved_by_another_process_are_reloaded() {
     assert!(!cli.inner.reload_settings_if_changed().unwrap(), "its own save");
 }
 
+/// `steno serve` or `steno daemon` started while the app runs: the app owns the heartbeat, so
+/// the new core neither puts the app's running job back in the queue nor claims new jobs, until
+/// it takes the heartbeat over.
+#[tokio::test]
+async fn a_second_core_leaves_the_job_queue_to_the_heartbeat_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
+    let db = core.db();
+    let running = db.enqueue_job("export", Some("m-elsewhere"), &serde_json::json!({})).unwrap();
+    assert_eq!(db.claim_job(&["export"]).unwrap().map(|j| j.id), Some(running), "claimed by the app");
+    let pending = db.enqueue_job("export", Some("m-later"), &serde_json::json!({})).unwrap();
+    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    core.start_background();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let job = |id| db.get_job(id).unwrap().unwrap();
+    assert_eq!((job(running).status.as_str(), job(running).attempts), ("running", 1), "left to the app");
+    assert_eq!((job(pending).status.as_str(), job(pending).attempts), ("pending", 0), "not claimed");
+    assert_eq!(db.get_runtime("app_heartbeat").unwrap().unwrap().0, "999999999", "the app keeps its heartbeat");
+
+    // The app stopped without finishing its job: its heartbeat goes stale and this core takes
+    // it over (what the heartbeat task does every 5 s), then recovers and runs both jobs.
+    db.with(|c| c.execute("UPDATE runtime SET updated_at='1970-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
+    assert!(db.beat_heartbeat(std::process::id()).unwrap());
+    core.inner.set_heartbeat_owner(true);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while job(running).status != "done" || job(pending).status != "done" {
+        assert!(tokio::time::Instant::now() < deadline, "jobs not run after the takeover");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((job(running).attempts, job(pending).attempts), (2, 1), "each run once by this core");
+    assert!(core.shutdown_and_wait(Duration::from_secs(10)).await);
+}
+
 #[test]
 fn refus_de_publication() {
     assert!(is_publish_request("Poste ça sur Slack"));

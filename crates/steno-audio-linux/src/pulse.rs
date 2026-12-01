@@ -157,10 +157,23 @@ impl Pulse {
 
     /// Ouvre un flux d'enregistrement ; renvoie son identifiant et le nom du périphérique réel.
     pub(crate) fn open(&self, source: RecordSource, data: DataSink) -> Result<(u64, String)> {
+        self.open_within(source, data, TIMEOUT)
+    }
+
+    fn open_within(&self, source: RecordSource, data: DataSink, timeout: Duration) -> Result<(u64, String)> {
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let (tx, rx) = bounded(1);
         self.tx.send(Req::Open { id, source, data, reply: tx }).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
-        let device = rx.recv_timeout(TIMEOUT).map_err(|_| anyhow!("serveur son injoignable"))??;
+        let device = match rx.recv_timeout(timeout) {
+            Ok(device) => device?,
+            Err(_) => {
+                // The thread may still serve the request later (e.g. after a slow reconnection).
+                // Requests are served in order, so this close reaches it after the open: the
+                // stream is never left running with nobody holding its id.
+                self.close(id);
+                return Err(anyhow!("serveur son injoignable"));
+            }
+        };
         Ok((id, device))
     }
 
@@ -322,29 +335,85 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool
                     return Ok(());
                 }
             };
-            match req {
-                Req::Devices(reply) => list_devices(&ctx, reply),
-                Req::Clients(reply) => list_clients(&ctx, reply),
-                Req::Open { id, source, data, reply } => match open_record(&ctx, id, &source, data, ended.clone()) {
-                    Ok((s, device)) => {
-                        streams.insert(id, Open { stream: s });
-                        let _ = reply.send(Ok(device));
-                    }
-                    Err(e) => drop(reply.send(Err(e))),
-                },
-                Req::Close(id) => {
-                    if let Some(o) = streams.remove(&id) {
-                        let mut s = o.stream.borrow_mut();
-                        s.set_read_callback(None);
-                        s.set_state_callback(None);
-                        let _ = s.disconnect();
-                    }
+            serve(&mut Live { ctx: &ctx, ended: &ended, players: &mut players }, &mut streams, req);
+        }
+    }
+}
+
+/// What serving a request needs from the sound server: [`Live`] drives PulseAudio, the tests
+/// use a fake that needs no sound server.
+trait Server {
+    /// An open recording stream.
+    type Stream;
+    fn devices(&mut self, reply: Sender<Result<DeviceSnapshot>>);
+    fn clients(&mut self, reply: Sender<Result<Vec<AudioClient>>>);
+    fn open(&mut self, id: u64, source: &RecordSource, data: DataSink) -> Result<(Self::Stream, String)>;
+    /// Stops a recording stream: its data sink is not called any more.
+    fn close(&mut self, stream: Self::Stream);
+    fn play(&mut self, device: Option<&str>, samples: Vec<f32>, rate: u32);
+}
+
+/// Serves one request; `streams` holds the open recording streams, by id.
+fn serve<S: Server>(server: &mut S, streams: &mut HashMap<u64, S::Stream>, req: Req) {
+    match req {
+        Req::Devices(reply) => server.devices(reply),
+        Req::Clients(reply) => server.clients(reply),
+        Req::Open { id, source, data, reply } => match server.open(id, &source, data) {
+            Ok((stream, device)) => {
+                if reply.send(Ok(device)).is_ok() {
+                    streams.insert(id, stream);
+                } else {
+                    // The caller stopped waiting (timeout) and never learned this id: nothing
+                    // would ever close the stream, so close it now.
+                    crate::log::warn(&format!("recording stream {id} opened after its caller gave up; closing it"));
+                    server.close(stream);
                 }
-                Req::Play { device, samples, rate } => match play(&ctx, device.as_deref(), samples, rate) {
-                    Ok(s) => players.push(s),
-                    Err(e) => crate::log::warn(&format!("signal sonore : {e:#}")),
-                },
             }
+            Err(e) => drop(reply.send(Err(e))),
+        },
+        Req::Close(id) => {
+            if let Some(stream) = streams.remove(&id) {
+                server.close(stream);
+            }
+        }
+        Req::Play { device, samples, rate } => server.play(device.as_deref(), samples, rate),
+    }
+}
+
+/// The PulseAudio connection of a [`session`].
+struct Live<'a> {
+    ctx: &'a Rc<RefCell<Context>>,
+    ended: &'a Rc<RefCell<Vec<u64>>>,
+    players: &'a mut Vec<Rc<RefCell<Stream>>>,
+}
+
+impl Server for Live<'_> {
+    type Stream = Open;
+
+    fn devices(&mut self, reply: Sender<Result<DeviceSnapshot>>) {
+        list_devices(self.ctx, reply);
+    }
+
+    fn clients(&mut self, reply: Sender<Result<Vec<AudioClient>>>) {
+        list_clients(self.ctx, reply);
+    }
+
+    fn open(&mut self, id: u64, source: &RecordSource, data: DataSink) -> Result<(Open, String)> {
+        let (stream, device) = open_record(self.ctx, id, source, data, self.ended.clone())?;
+        Ok((Open { stream }, device))
+    }
+
+    fn close(&mut self, stream: Open) {
+        let mut s = stream.stream.borrow_mut();
+        s.set_read_callback(None);
+        s.set_state_callback(None);
+        let _ = s.disconnect();
+    }
+
+    fn play(&mut self, device: Option<&str>, samples: Vec<f32>, rate: u32) {
+        match play(self.ctx, device, samples, rate) {
+            Ok(s) => self.players.push(s),
+            Err(e) => crate::log::warn(&format!("signal sonore : {e:#}")),
         }
     }
 }
@@ -653,4 +722,112 @@ fn play(ctx: &Rc<RefCell<Context>>, device: Option<&str>, samples: Vec<f32>, rat
     }
     stream.borrow_mut().connect_playback(device, None, StreamFlags::NOFLAGS, None, None).map_err(|e| anyhow!("lecture : {e}"))?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex, Weak};
+
+    /// A recording stream of [`FakeServer`]: like a real stream keeps its read callback, it
+    /// keeps the data sink until it is closed.
+    struct FakeStream {
+        id: u64,
+        _data: DataSink,
+    }
+
+    /// A sound server that opens every stream and records which ones were closed.
+    #[derive(Default)]
+    struct FakeServer {
+        opened: Vec<u64>,
+        closed: Vec<u64>,
+    }
+
+    impl Server for FakeServer {
+        type Stream = FakeStream;
+
+        fn devices(&mut self, reply: Sender<Result<DeviceSnapshot>>) {
+            let _ = reply.send(Ok(DeviceSnapshot::default()));
+        }
+
+        fn clients(&mut self, reply: Sender<Result<Vec<AudioClient>>>) {
+            let _ = reply.send(Ok(vec![]));
+        }
+
+        fn open(&mut self, id: u64, _source: &RecordSource, data: DataSink) -> Result<(FakeStream, String)> {
+            self.opened.push(id);
+            Ok((FakeStream { id, _data: data }, "fake-mic".into()))
+        }
+
+        fn close(&mut self, stream: FakeStream) {
+            self.closed.push(stream.id);
+        }
+
+        fn play(&mut self, _device: Option<&str>, _samples: Vec<f32>, _rate: u32) {}
+    }
+
+    /// A data sink filling a buffer, and a handle telling whether the sink is still alive
+    /// (held by an open stream).
+    fn sink() -> (DataSink, Weak<Mutex<Vec<f32>>>) {
+        let buf = Arc::new(Mutex::new(vec![]));
+        let alive = Arc::downgrade(&buf);
+        (Box::new(move |s: Vec<f32>| buf.lock().unwrap().extend(s)), alive)
+    }
+
+    #[test]
+    fn open_whose_caller_gave_up_is_closed_at_once() {
+        let mut server = FakeServer::default();
+        let mut streams = HashMap::new();
+        let (data, alive) = sink();
+        let (reply, rx) = bounded(1);
+        drop(rx); // the caller timed out before the request was served
+        serve(&mut server, &mut streams, Req::Open { id: 7, source: RecordSource::Source(None), data, reply });
+        assert_eq!(server.opened, vec![7]);
+        assert_eq!(server.closed, vec![7]);
+        assert!(streams.is_empty());
+        assert!(alive.upgrade().is_none(), "the data sink must be dropped with the stream");
+    }
+
+    #[test]
+    fn open_with_a_waiting_caller_is_kept_until_closed() {
+        let mut server = FakeServer::default();
+        let mut streams = HashMap::new();
+        let (data, alive) = sink();
+        let (reply, rx) = bounded(1);
+        serve(&mut server, &mut streams, Req::Open { id: 3, source: RecordSource::Monitor("fake-monitor".into()), data, reply });
+        assert_eq!(rx.try_recv().unwrap().unwrap(), "fake-mic");
+        assert!(streams.contains_key(&3));
+        assert!(server.closed.is_empty());
+        assert!(alive.upgrade().is_some());
+
+        serve(&mut server, &mut streams, Req::Close(3));
+        assert_eq!(server.closed, vec![3]);
+        assert!(streams.is_empty());
+        assert!(alive.upgrade().is_none());
+    }
+
+    #[test]
+    fn open_that_times_out_queues_a_close_for_its_id() {
+        let (tx, rx) = unbounded();
+        let pulse = Pulse { tx, next_id: Default::default() };
+        let (data, _alive) = sink();
+        assert!(pulse.open_within(RecordSource::Source(None), data, Duration::from_millis(10)).is_err());
+
+        // The thread serves both requests late, in order: the stream ends up closed even if the
+        // reply could still be delivered (caller dropping its receiver just after the timeout).
+        let mut server = FakeServer::default();
+        let mut streams = HashMap::new();
+        let mut seen = vec![];
+        while let Ok(req) = rx.try_recv() {
+            match &req {
+                Req::Open { id, .. } => seen.push(("open", *id)),
+                Req::Close(id) => seen.push(("close", *id)),
+                _ => {}
+            }
+            serve(&mut server, &mut streams, req);
+        }
+        assert_eq!(seen, vec![("open", 1), ("close", 1)]);
+        assert_eq!(server.closed, vec![1]);
+        assert!(streams.is_empty());
+    }
 }

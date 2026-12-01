@@ -1140,6 +1140,43 @@ mod tests {
         let _ = front;
     }
 
+    /// A removed repository leaves every project's allowlist, and the next one added is never
+    /// readable by a project restricted to the removed one (issue #189).
+    #[test]
+    fn removed_repository_leaves_project_allowlists() {
+        let core = core();
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(&p).unwrap();
+            p.display().to_string()
+        };
+        let db = core.db();
+        let front = db.add_repo(&mk("front"), "front").unwrap();
+        let back = db.add_repo(&mk("back"), "back").unwrap();
+        let p = core.create_project("Nova").unwrap().project.id;
+        let other = core.create_project("Vega").unwrap().project.id;
+        core.set_project_settings(p, &ProjectSettings { repo_ids: Some(vec![back.id]), ..Default::default() }).unwrap();
+        let both = Some(vec![front.id, back.id]);
+        core.set_project_settings(other, &ProjectSettings { repo_ids: both, ..Default::default() }).unwrap();
+        let labels =
+            |pid: i64| core.inner.sources_for_project(true, Some(pid)).unwrap().repos.into_iter().map(|(l, _)| l).collect::<Vec<_>>();
+        assert_eq!(labels(p), ["back"]);
+
+        db.remove_repo(back.id).unwrap();
+        let tools = db.add_repo(&mk("tools"), "tools").unwrap();
+        assert_ne!(tools.id, back.id, "a removed repository's id is never given again");
+        assert_eq!(db.get_project(p).unwrap().unwrap().repo_ids, Some(vec![]), "empty: no repository, not all of them");
+        assert_eq!(db.get_project(other).unwrap().unwrap().repo_ids, Some(vec![front.id]));
+        for live in [true, false] {
+            assert!(core.inner.sources_for_project(live, Some(p)).unwrap().repos.is_empty(), "live = {live}");
+        }
+        assert_eq!(labels(other), ["front"]);
+        // A project without an allowlist reads them all, the new one too.
+        let open = core.create_project("Orion").unwrap().project.id;
+        assert_eq!(labels(open).len(), 2);
+    }
+
     /// A confidential project makes its meetings confidential, and keeps them so.
     #[test]
     fn confidential_project() {

@@ -602,3 +602,79 @@ fn jira_key_pattern_kept_on_one_line() {
     let long = format!("[profile]\njira_key_pattern = \"{}\"\n", "A".repeat(201));
     assert!(Settings::default().merge_team_toml(&long).is_err(), "team TOML validated too");
 }
+
+#[test]
+fn one_unreadable_value_keeps_the_other_sections() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("privacy", r#"{"excluded_titles":["RH"]}"#).unwrap();
+    db.set_setting("audio", r#"{"silence_ms":"long"}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.privacy.excluded_titles, ["RH"]);
+    assert_eq!(s.audio.silence_ms, AudioSettings::default().silence_ms);
+}
+
+#[test]
+fn one_unreadable_field_keeps_the_rest_of_its_section() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting(
+        "privacy",
+        r#"{"transcript_retention_days":"forever","excluded_titles":["Point RH"],"consent_reminder":false,"auto_export_dir":"notes"}"#,
+    )
+    .unwrap();
+    db.set_setting("audio", r#"{"vocabulary":["Brindille"],"shortcuts":{"toggle":42,"aside":"Ctrl+Alt+A"},"future_field":[1]}"#).unwrap();
+    db.set_setting("voice", r#"{"wake_word":"Greffier","verbs":{"note":["note"],"search":7}}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.privacy.transcript_retention_days, None, "the unreadable field takes its default");
+    assert_eq!(s.privacy.excluded_titles, ["Point RH"]);
+    assert!(!s.privacy.consent_reminder);
+    assert_eq!(s.privacy.auto_export_dir.as_deref(), Some("notes"));
+    assert_eq!(s.audio.vocabulary, ["Brindille"]);
+    assert_eq!(s.audio.shortcuts.toggle, Shortcuts::default().toggle, "nested struct read field by field");
+    assert_eq!(s.audio.shortcuts.aside, "Ctrl+Alt+A");
+    assert_eq!(s.voice.wake_word, "Greffier");
+    assert_eq!(s.voice.verbs.get("note"), Some(&vec!["note".to_string()]), "map read entry by entry");
+    assert!(!s.voice.verbs.contains_key("search"));
+    let (_, unread) = Settings::read(&db).unwrap();
+    assert_eq!(unread.get("privacy"), Some(&vec!["transcript_retention_days".to_string()]));
+    assert_eq!(unread.get("audio"), Some(&vec!["shortcuts.toggle".to_string()]));
+    assert_eq!(unread.get("voice"), Some(&vec!["verbs.search".to_string()]));
+    assert_eq!(unread.len(), 3);
+}
+
+#[test]
+fn invalid_json_section_only_resets_itself() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("privacy", r#"{"excluded_titles":["RH"]}"#).unwrap();
+    db.set_setting("profile", "{not json").unwrap();
+    db.set_setting("report", "[1, 2]").unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.privacy.excluded_titles, ["RH"]);
+    assert_eq!(s.profile, ProfileSettings::default());
+    assert_eq!(s.report, ReportSettings::default());
+    let (_, unread) = Settings::read(&db).unwrap();
+    assert_eq!(unread.keys().copied().collect::<Vec<_>>(), ["profile", "report"]);
+}
+
+#[test]
+fn saving_another_section_keeps_an_unreadable_one_as_stored() {
+    let db = Db::open_in_memory().unwrap();
+    let bad_audio = r#"{"silence_ms":"long","vocabulary":["Brindille"]}"#;
+    db.set_setting("audio", bad_audio).unwrap();
+    db.set_setting("profile", "{not json").unwrap();
+    let mut s = Settings::load(&db).unwrap();
+    s.voice.wake_word = "Greffier".into();
+    s.validated().unwrap().save(&db).unwrap();
+    assert_eq!(db.get_setting("audio").unwrap().as_deref(), Some(bad_audio), "unchanged section left as stored");
+    assert_eq!(db.get_setting("profile").unwrap().as_deref(), Some("{not json"));
+    assert_eq!(Settings::load(&db).unwrap().voice.wake_word, "Greffier");
+
+    // Once the user changes the section, it is saved as shown to them.
+    let mut s = Settings::load(&db).unwrap();
+    s.audio.vocabulary.push("Orion".into());
+    s.validated().unwrap().save(&db).unwrap();
+    let (s, unread) = Settings::read(&db).unwrap();
+    assert!(!unread.contains_key("audio"));
+    assert_eq!(s.audio.vocabulary, ["Brindille", "Orion"]);
+    assert_eq!(s.audio.silence_ms, AudioSettings::default().silence_ms);
+    assert_eq!(db.get_setting("profile").unwrap().as_deref(), Some("{not json"), "still unchanged");
+}

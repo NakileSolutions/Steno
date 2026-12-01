@@ -240,7 +240,9 @@ fn asr_loop(
                     continue;
                 }
                 if let Some(why) = hallucination::rejection(&text, None, u.duration(), hallucination::rms_db(&u.samples)) {
-                    crate::log::info(&format!("canal {} : phrase écartée « {text} » ({why})", channel.as_str()));
+                    // The words stay out of steno.log: only the debug level prints them.
+                    crate::log::info(&rejected_line(channel.as_str(), &text, u.duration(), &why));
+                    crate::log::debug(&format!("channel {}: dropped text « {text} »", channel.as_str()));
                     continue;
                 }
                 crate::log::debug(&format!(
@@ -256,10 +258,23 @@ fn asr_loop(
     }
 }
 
+/// INFO line for a sentence the false-sentence filter dropped: channel, length, duration and
+/// reason, never the words (steno.log ends up in bug reports).
+fn rejected_line(channel: &str, text: &str, duration: f64, why: &str) -> String {
+    format!("channel {channel}: sentence dropped ({} chars, {duration:.1} s): {why}", text.chars().count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn rejected_line_has_no_transcript_text() {
+        let line = rejected_line("me", "OK, 42k then", 0.84, "phrase courte peu fiable");
+        assert_eq!(line, "channel me: sentence dropped (12 chars, 0.8 s): phrase courte peu fiable");
+        assert!(!line.contains("42k"));
+    }
 
     #[test]
     fn partial_frames_and_repeated_gaps_preserve_exact_wav_offsets() {
