@@ -309,6 +309,10 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
+- **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
+  is still transcribed, but made confidential, never sent to the AI. The title is checked when
+  the meeting starts and whenever it changes (call window, calendar event, rename); such a call
+  also gets no "call detected" notification.
 - **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized
   meeting, `<folder>/<meeting id>.md`. A meeting made confidential (directly or through its
   project) or deleted loses that file; other files in the folder are never touched.

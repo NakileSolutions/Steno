@@ -184,12 +184,17 @@ impl Session {
                 if let Some(t) = &title
                     && m.title_source.as_deref() != Some("user")
                 {
-                    let _ = self.inner.db.set_meeting_title_auto(&m.id, t, "call_window");
+                    let id = m.id.clone();
+                    let _ = self.inner.db.set_meeting_title_auto(&id, t, "call_window");
                     if let Some(mm) = &mut self.meeting {
                         mm.title = Some(t.clone());
                         mm.title_source = Some("call_window".into());
                     }
                     self.inner.emit(CoreEvent::MeetingsChanged);
+                    // An excluded meeting (Settings → Privacy) is confidential, whenever its title comes.
+                    if let Err(e) = self.inner.confidential_if_excluded(&id, t) {
+                        tracing::warn!("meeting {id}: excluded title, but not made confidential: {e:#}");
+                    }
                 }
             }
             None if active && !was_active && s.audio.auto_detect_calls && !self.title_excluded(title.as_deref()) => {
