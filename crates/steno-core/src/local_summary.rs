@@ -256,8 +256,9 @@ async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput, 
     let call = AgentCall {
         project_rev: m.project_rev,
         json_schema: Some(json),
-        // Every step goes to the local AI only, even if the settings change meanwhile.
-        agent: Some(crate::local_model::AGENT_ID.into()),
+        // Every step goes to the local AI only, even if the settings change meanwhile (in unit
+        // tests, a fake agent stands in for it).
+        agent: if cfg!(test) { None } else { Some(crate::local_model::AGENT_ID.into()) },
         ..AgentCall::new(Some(m.meeting), Tier::Summary, prompt)
     };
     inner.run_agent(call).await
@@ -332,7 +333,12 @@ async fn part_notes(inner: &Inner, m: &Material<'_>, i: usize, n: usize, part: &
     }
     tracing::warn!(part = i, "local summary: notes of a part unreadable, asked again in two halves");
     let mut out = vec![];
-    for half in parts(part, part.len() / 2 + 1) {
+    let lines: Vec<&str> = part.lines().collect();
+    if lines.len() < 2 {
+        anyhow::bail!("le modèle local n'a pas pu résumer une partie de la réunion");
+    }
+    let (first, second) = lines.split_at(lines.len() / 2);
+    for half in [first.join("\n"), second.join("\n")] {
         let r = run(inner, m, part_prompt(m, i, n, &half), json(), started).await?;
         match serde_json::from_str::<PartNotes>(r.answer.trim()) {
             Ok(notes) => out.push(notes),
@@ -492,10 +498,7 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
                 Some((true, owner_ok, due_ok)) => {
                     // The model's doubt only counts when the excerpts do not name the owner: a small
                     // model misreads « Marie, tu peux corriger… ? — Oui, je m'en occupe ».
-                    let named = a.owner.as_deref().is_some_and(|o| {
-                        let lines = evidence_for(&format!("{} {o}", a.text), evidence, EVIDENCE_LINES).join(" ");
-                        owner_known(o, &lines, &[])
-                    });
+                    let named = a.owner.as_deref().is_some_and(|o| owner_known(o, &action_lines(&a.text, evidence), &[]));
                     if owner_ok == Some(false) && a.owner.is_some() && !named && !a.owner.as_deref().is_some_and(|o| o == "Moi") {
                         a.owner = None;
                         changed = true;
@@ -507,8 +510,7 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
                     kept.push(a);
                 }
                 None => {
-                    let lines =
-                        evidence_for(&format!("{} {}", a.text, a.owner.as_deref().unwrap_or("")), evidence, EVIDENCE_LINES).join(" ");
+                    let lines = action_lines(&a.text, evidence);
                     if a.owner.as_deref().is_some_and(|o| !owner_known(o, &lines, &[])) {
                         a.owner = None;
                         changed = true;
@@ -554,6 +556,12 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
         obj.insert("actions".into(), serde_json::Value::Array(acts));
     }
     format!("{md}\n\n```json\n{block}\n```")
+}
+
+/// The transcript lines of an action, found from its text alone: a line that only names the owner
+/// (« Lucas est en congé ») is not evidence that they took it.
+fn action_lines(text: &str, evidence: &str) -> String {
+    evidence_for(text, evidence, EVIDENCE_LINES).join(" ")
 }
 
 /// `text` (a due date) appears in `lines`, accents and case ignored.
@@ -721,6 +729,108 @@ mod tests {
             })
             .unwrap();
         assert!(ListeningStarted::find(&gate(&core.inner, Instant::now()).unwrap_err()));
+    }
+
+    /// A line that only names the owner is not evidence: the action's own lines must name them.
+    #[test]
+    fn an_owner_named_elsewhere_is_not_kept() {
+        let answer = ANSWER.replace("Relire la MR", "Relire la note Kafka");
+        let transcript = "[00:30] Eux : quelqu'un doit relire la note Kafka.\n[00:40] Eux : Lucas est en congé demain.";
+        for check in [
+            Check::default(),
+            serde_json::from_value(serde_json::json!({
+                "decisions": [], "actions": [{ "id": "A2", "keep": true, "owner_ok": false, "due_ok": true }],
+            }))
+            .unwrap(),
+        ] {
+            let (_, json) = split_json(&verify(&answer, transcript, &["Moi".to_string(), "Lucas".to_string()], Some(&check)));
+            let r: ReportJson = serde_json::from_value(json.unwrap()).unwrap();
+            assert_eq!(r.actions[1].owner, None, "« Lucas est en congé » says nothing of the note");
+        }
+    }
+
+    fn test_meeting(core: &crate::core::Core) -> Meeting {
+        let m = Meeting {
+            id: "m1".into(),
+            title: Some("Point Nova".into()),
+            title_source: Some("user".into()),
+            started_at: crate::now_iso(),
+            ended_at: Some(crate::now_iso()),
+            status: "ended".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        core.db().insert_meeting(&m).unwrap();
+        m
+    }
+
+    /// Unreadable notes of a part are asked again as two halves; still unreadable, the summary
+    /// fails rather than leaving that part out.
+    #[tokio::test]
+    async fn unreadable_part_notes_are_asked_again_in_halves() {
+        use crate::agents::fake::FakeAgent;
+        const NOTES: &str = r#"{"points":[{"at":"00:01","text":"Point"}],"decisions":[],"actions":[],"questions":[]}"#;
+        let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = FakeAgent::install(&core);
+        let meeting = test_meeting(&core);
+        let notes_of = |meeting: Meeting| {
+            let inner = core.inner.clone();
+            tokio::spawn(async move {
+                let ctx = ReportContext::default();
+                let m = Material {
+                    meeting: &meeting,
+                    project_rev: None,
+                    date: "01/12/2026",
+                    transcript: "",
+                    notes: &[],
+                    requests: &[],
+                    ctx: &ctx,
+                };
+                let part = (0..40).map(|i| format!("[00:{i:02}] Eux : phrase {i}")).collect::<Vec<_>>().join("\n");
+                part_notes(&inner, &m, 1, 1, &part, Instant::now()).await.map(|n| n.len())
+            })
+        };
+        let task = notes_of(meeting.clone());
+        agent.run().await.answer(r#"{"points":[{"at":"00:01","te"#);
+        let half = agent.run().await;
+        assert!(half.req.prompt.contains("phrase 0") && !half.req.prompt.contains("phrase 39"), "the first half");
+        half.answer(NOTES);
+        agent.run().await.answer(NOTES);
+        assert_eq!(task.await.unwrap().unwrap(), 2, "the notes of both halves");
+        let task = notes_of(meeting);
+        agent.run().await.answer("{");
+        agent.run().await.answer("{");
+        let err = task.await.unwrap().unwrap_err();
+        assert_eq!(err.to_string(), "le modèle local n'a pas pu résumer une partie de la réunion");
+    }
+
+    /// A meeting longer than `MAX_PARTS` parts is refused before any run.
+    #[tokio::test]
+    async fn a_meeting_too_long_is_refused_before_any_run() {
+        use crate::agents::fake::FakeAgent;
+        let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = FakeAgent::install(&core);
+        let meeting = test_meeting(&core);
+        let ctx = ReportContext::default();
+        let transcript =
+            (0..(MAX_PARTS + 1) * 400).map(|i| format!("[{i:05}] Eux : {}", "parole ".repeat(12))).collect::<Vec<_>>().join("\n");
+        assert!(parts(&transcript, PART_CHARS).len() > MAX_PARTS);
+        let m = Material {
+            meeting: &meeting,
+            project_rev: None,
+            date: "01/12/2026",
+            transcript: &transcript,
+            notes: &[],
+            requests: &[],
+            ctx: &ctx,
+        };
+        let err = write(&core.inner, &m).await.unwrap_err();
+        assert!(err.chain().any(|c| c.is::<crate::agents::LocalTooLong>()), "{err:#}");
+        assert_eq!(agent.pending(), 0, "nothing was asked");
     }
 
     #[test]
