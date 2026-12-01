@@ -9,7 +9,10 @@ use anyhow::{Context, Result, bail};
 impl Core {
     // ------------------------------------------------------------------ réunions
 
+    /// Makes a meeting confidential, or not. Becoming confidential also removes its automatic
+    /// export (`Inner::settle`).
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
+        let was_confidential = self.inner.db.get_meeting(id)?.is_some_and(|m| m.confidential);
         let withdrawn = self.inner.db.change_confidentiality(id, on)?;
         self.inner.settle(&withdrawn);
         // Going back (misclick): the summary cancelled by the switch to confidential is restarted.
@@ -19,6 +22,15 @@ impl Core {
             && !self.inner.db.has_job("report", id, &["pending", "running"])?
         {
             self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+            self.inner.jobs_notify.notify_one();
+        } else if !on
+            && was_confidential
+            && self.inner.settings().privacy.auto_export_dir.is_some_and(|d| !d.trim().is_empty())
+            && self.inner.db.get_report(id)?.is_some()
+            && !self.inner.db.has_job("export", id, &["pending", "running"])?
+        {
+            // ...and its automatic export, removed by the switch, is written again.
+            self.inner.db.enqueue_job("export", Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
@@ -247,4 +259,131 @@ pub(super) fn decode_document(name: &str, data_base64: &str) -> Result<Document>
         base64::engine::general_purpose::STANDARD.decode(data_base64.trim()).context("contenu du fichier illisible (base64 attendu)")?;
     let (kind, text, truncated) = crate::context::extract(&name, &bytes)?;
     Ok(Document { name, kind, size: bytes.len() as i64, text, truncated })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Db;
+    use std::path::Path;
+
+    /// A core whose automatic export folder is `dir`, with the summarized meetings `ids` exported
+    /// there, next to two files of the user's.
+    fn exported(dir: &Path, ids: &[&str]) -> Core {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.privacy.auto_export_dir = Some(dir.display().to_string());
+        core.save_settings(s).unwrap();
+        exported_meetings(&core, dir, ids, None);
+        std::fs::write(dir.join("notes.md"), "Mes notes").unwrap();
+        std::fs::write(dir.join(format!("{}-copie.md", ids[0])), "Ma copie").unwrap();
+        core
+    }
+
+    fn exported_meetings(core: &Core, dir: &Path, ids: &[&str], project_id: Option<i64>) {
+        for id in ids {
+            let m = Meeting {
+                id: (*id).into(),
+                title: Some("Point budget".into()),
+                title_source: Some("user".into()),
+                started_at: "2026-11-16T09:30:00+01:00".into(),
+                ended_at: None,
+                status: "done".into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id,
+            };
+            core.db().insert_meeting(&m).unwrap();
+            core.db().save_report(id, "# Point budget\n\n## En bref\nGeler les dépenses\n", None, None, false).unwrap();
+            let p = crate::export::auto_export(core.db(), id, dir).unwrap().unwrap();
+            assert_eq!(p, dir.join(format!("{id}.md")));
+        }
+    }
+
+    /// Names of the files left in the export folder, sorted.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn confidential_meeting_loses_its_automatic_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = exported(dir.path(), &["m1", "m2"]);
+        core.set_confidential("m1", true).unwrap();
+        assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
+        // An export job that runs after the switch writes nothing.
+        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path()).unwrap(), None);
+        assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
+
+        // Going back (misclick) writes it again.
+        core.set_confidential("m1", false).unwrap();
+        assert!(core.db().has_job("export", "m1", &["pending"]).unwrap());
+        core.run_pending_jobs().await.unwrap();
+        assert_eq!(files(dir.path()), ["m1-copie.md", "m1.md", "m2.md", "notes.md"]);
+        // A meeting that never was confidential is not exported again.
+        core.set_confidential("m2", false).unwrap();
+        assert!(!core.db().has_job("export", "m2", &["pending"]).unwrap());
+    }
+
+    #[test]
+    fn deleted_meeting_loses_its_automatic_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = exported(dir.path(), &["m1", "m2"]);
+        core.delete_meeting("m1").unwrap();
+        assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
+        // An export job that runs after the deletion writes nothing.
+        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path()).unwrap(), None);
+        assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
+    }
+
+    #[test]
+    fn confidential_or_deleted_project_removes_the_exports_of_its_meetings() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = exported(dir.path(), &["out"]);
+        let p = core.create_project("Nova").unwrap().project.id;
+        exported_meetings(&core, dir.path(), &["in1", "in2"], Some(p));
+        core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert_eq!(files(dir.path()), ["notes.md", "out-copie.md", "out.md"]);
+
+        let q = core.create_project("Orion").unwrap().project.id;
+        exported_meetings(&core, dir.path(), &["in3", "in4"], Some(q));
+        core.delete_project(q, false).unwrap();
+        assert_eq!(files(dir.path()), ["in3.md", "in4.md", "notes.md", "out-copie.md", "out.md"], "detached, not deleted");
+        let r = core.create_project("Lyra").unwrap().project.id;
+        core.set_meeting_project("in3", Some(r)).unwrap();
+        core.delete_project(r, true).unwrap();
+        assert_eq!(files(dir.path()), ["in4.md", "notes.md", "out-copie.md", "out.md"]);
+    }
+
+    #[test]
+    fn deleting_all_data_removes_every_automatic_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = exported(dir.path(), &["m1", "m2"]);
+        core.delete_all_data().unwrap();
+        assert_eq!(files(dir.path()), ["m1-copie.md", "notes.md"]);
+    }
+
+    /// Only `<dir>/<id>.md` is ever removed: an id that could name another file removes nothing.
+    #[test]
+    fn export_removal_never_leaves_the_export_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("exports");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(root.path().join("outside.md"), "x").unwrap();
+        for id in ["../outside", "", "a/b", ".."] {
+            assert_eq!(crate::export::auto_export_path(&dir, id), None, "{id}");
+            crate::export::remove_auto_export(&dir, id);
+        }
+        assert!(root.path().join("outside.md").exists());
+        // A folder bearing the export's name is not a file the export wrote.
+        std::fs::create_dir(dir.join("m1.md")).unwrap();
+        crate::export::remove_auto_export(&dir, "m1");
+        assert!(dir.join("m1.md").is_dir());
+    }
 }

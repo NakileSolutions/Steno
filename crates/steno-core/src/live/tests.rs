@@ -121,6 +121,32 @@ done
     }
 }
 
+/// With a 0-day retention, a confidential meeting has nothing left to process once it ends: its
+/// recording goes at once. Another meeting keeps it for its summary.
+#[tokio::test]
+async fn ended_confidential_meeting_deletes_its_audio() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut secret = test_meeting(&format!("confidential-{}", uuid::Uuid::new_v4()));
+    secret.confidential = true;
+    let summarized = test_meeting(&format!("summarized-{}", uuid::Uuid::new_v4()));
+    let mut dirs = vec![];
+    for m in [&secret, &summarized] {
+        core.db().insert_meeting(m).unwrap();
+        let dir = crate::paths::cache_dir().join(&m.id);
+        crate::paths::create_private_dir(&dir).unwrap();
+        std::fs::write(dir.join("them.wav"), b"RIFF").unwrap();
+        let mut session = Session::new(core.inner.clone(), false);
+        session.meeting = Some(m.clone());
+        session.end_meeting().await.unwrap();
+        dirs.push(dir);
+    }
+    assert_eq!(core.db().get_meeting(&secret.id).unwrap().unwrap().status, "done");
+    assert!(!dirs[0].exists(), "confidential meeting's audio kept");
+    assert!(core.db().has_job("report", &summarized.id, &["pending"]).unwrap());
+    assert!(dirs[1].exists(), "the summary still has to come");
+    std::fs::remove_dir_all(&dirs[1]).unwrap();
+}
+
 async fn next_segment(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Segment {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {

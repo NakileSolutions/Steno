@@ -188,7 +188,9 @@ final class ChannelPipeline {
                     text: text, confidence: confidence, duration: utterance.duration,
                     rmsDb: HallucinationFilter.rmsDb(utterance.samples)
                 ) {
-                    Log.info("canal \(channel.rawValue) : phrase écartée « \(text) » (\(why))")
+                    // The words stay out of steno.log: only the debug level prints them.
+                    Log.info("channel \(channel.rawValue): sentence dropped (\(text.count) chars, \(String(format: "%.1f", utterance.duration)) s): \(why)")
+                    Log.debug("channel \(channel.rawValue): dropped text « \(text) »")
                     continue
                 }
                 let elapsed = Date().timeIntervalSince(started)

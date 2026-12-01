@@ -69,6 +69,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   marks it stopped on shutdown if it owns it. A core starting while another process's
   heartbeat is fresh leaves the meeting marked `live` alone (it belongs to that process);
   otherwise it closes it (crash recovery).
+  Only the heartbeat owner runs the job queue: a core starting while another process's
+  heartbeat is fresh (`steno serve` or `steno daemon` next to the app) neither puts the
+  `running` jobs back to `pending` nor claims jobs; the jobs it queues (UI requests,
+  reports…) are run by the owner. Once it takes the heartbeat over, it recovers the
+  `running` jobs left by the previous owner, then claims jobs; a core that loses the
+  heartbeat stops claiming new jobs.
 - `jobs.type = 'control'`: « arrête l'écoute » or « annule » asked from a process that does
   not own the heartbeat (`steno ask`) while another one does. The request stays `queued`
   and the owner runs it (live session, agents' cancellation tokens). Not an AI job: it
@@ -166,6 +172,7 @@ Migrations after `001_init.sql` (the schema above):
 | `013_request_project.sql` | `requests.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a history question about one project's meetings (`ask_history` with `projectId`); `NULL` = all meetings. |
 | `014_calendar_series.sql` | `meeting_context.event_series TEXT`, `meeting_context.event_title TEXT`: series and title of the calendar event a meeting is linked to; `project_series(series PRIMARY KEY, project_id REFERENCES projects ON DELETE CASCADE, title, added_at)`: calendar series whose occurrences join a project, index `project_series(project_id)`. |
 | `015_project_source_rev.sql` | `projects.source_rev INTEGER DEFAULT 0`: raised each time one of its meetings may no longer be read (made confidential, deleted, moved out), so that a run started before saves nothing; `project_status.inputs TEXT`: the summaries the status was written from (`<count>:<sum of versions>`, `NULL` = written before this column). `requests.context_project INTEGER`, `requests.context_rev INTEGER`: project whose meetings an answer may quote, and its revision then. `jobs.claim TEXT`: the run a job was claimed by. Indexes `actions(meeting_id)` and `jobs(meeting_id)`. Also makes confidential the meetings of confidential projects, and forgets what nothing tells the origin of, when there ever was a project: statuses and proposals, action checks, agent sessions, and the replay of earlier answers. |
+| `016_repo_ids_never_reused.sql` | `repos.id INTEGER PRIMARY KEY AUTOINCREMENT` (table rebuilt, rows kept): the id of a removed repository is never given to another one, so a project allowlist can never come to name a repository the user did not choose for it. Also drops from `projects.repo_ids` the ids of repositories removed before (an allowlist left empty becomes `[]`: no repository). |
 
 The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
 
@@ -397,7 +404,14 @@ cœur refuse aussi de les passer dans `ToolAccess::ReadOnly`.
 ## 4. Réglages
 
 Table `settings` : une ligne par section, `value` = JSON. Les sections absentes prennent
-leurs valeurs par défaut. Structure (valeurs par défaut) :
+leurs valeurs par défaut.
+A stored value that cannot be read (invalid JSON, a value of the wrong type) only
+resets itself: an unreadable field takes its default (nested objects and maps are read field by
+field), a section that is not valid JSON or not an object takes its defaults, and everything
+else keeps its stored value. Each case is logged as a warning naming the section and the fields,
+never their values. Saving leaves such a section's stored JSON untouched as long as the
+settings saved still hold what was loaded for it; once the user changes that section, it is
+written as shown to them. Structure (valeurs par défaut) :
 
 ```json
 {
@@ -496,6 +510,12 @@ leurs valeurs par défaut. Structure (valeurs par défaut) :
   the meeting's status). The switch cancels its pending jobs and runs, as
   `set_confidential(id, true)` does; a title without an excluded word never makes a meeting
   non-confidential again.
+- `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
+  writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
+  or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
+  `delete_all_data`) loses exactly that file, nothing else in the folder; an `export` job that was
+  running then removes the file it wrote. `set_confidential(id, false)` on a meeting that was
+  confidential and has a summary queues the export again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
   Team import (`import_settings`) also keeps the user's own security choices:
@@ -711,7 +731,7 @@ type Settings = /* section 4 */;
 | `list_repos` | — | `Repo[]` |
 | `add_repo` | `path, label?` | `Repo` |
 | `update_repo` | `repo: Repo` | `Repo` |
-| `remove_repo` | `id: number` | `null` |
+| `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |
 | `check_wake_word` | `word, strict: boolean` | `WakeCheck` |
 | `generate_variants` | `word` | `VariantCheck` |

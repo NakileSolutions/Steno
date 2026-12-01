@@ -344,7 +344,10 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
             match t.activity.update(entry.input_active) {
                 Transition::Started => {
                     t.title = read_title(&mut x11, &mut x11_retry, entry);
-                    crate::log::info(&format!("appel {} détecté (titre : {})", entry.app.name, t.title.as_deref().unwrap_or("inconnu")));
+                    crate::log::info(&call_started_line(&entry.app.name, t.title.as_deref()));
+                    if let Some(title) = &t.title {
+                        crate::log::debug(&format!("call {}: window title « {title} »", entry.app.name));
+                    }
                     let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: t.title.clone() });
                 }
                 Transition::Ended => {
@@ -368,9 +371,22 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
     }
 }
 
+/// INFO line for a call that starts: whether a window title was found, never the title itself
+/// (it is often the meeting's name; steno.log ends up in bug reports).
+fn call_started_line(app: &str, title: Option<&str>) -> String {
+    format!("call {app} detected (title: {})", if title.is_some() { "found" } else { "unknown" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_started_line_has_no_title() {
+        let line = call_started_line("Slack", Some("Budget review - Robin"));
+        assert_eq!(line, "call Slack detected (title: found)");
+        assert_eq!(call_started_line("Slack", None), "call Slack detected (title: unknown)");
+    }
 
     fn client(kind: ClientKind, index: u32, pid: u32, binary: &str, name: &str) -> AudioClient {
         AudioClient {

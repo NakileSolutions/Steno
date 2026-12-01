@@ -471,6 +471,69 @@ fn source_revision_migration_without_projects() {
     assert!(db.replayable_requests("m").unwrap()[0].summary.is_some());
 }
 
+/// Upgrading drops from the projects' allowlists the ids of repositories removed before, and no
+/// repository id is given twice from then on (issue #189).
+#[test]
+fn repo_ids_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 015: before `016_repo_ids_never_reused.sql`.
+    Migrations::new(MIGRATIONS[..15].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    // `/dev/gone` (id 3) was removed by an earlier version, which left its id in the allowlists.
+    conn.execute_batch(
+        "INSERT INTO repos (id, label, path, use_live, use_correlation, exclude_globs) VALUES
+           (1,'front','/dev/front',1,1,''), (2,'back','/dev/back',0,1,'*.env'), (3,'gone','/dev/gone',1,1,'');
+         DELETE FROM repos WHERE id = 3;
+         INSERT INTO projects (id, name, created_at, repo_ids) VALUES
+           (1,'Nova','2026-11-01','[2,3]'), (2,'Vega','2026-11-01','[3]'), (3,'Orion','2026-11-01',NULL),
+           (4,'Lyra','2026-11-01','[1,2]'), (5,'Draco','2026-11-01','{');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    let back = db.list_repos().unwrap().into_iter().find(|r| r.id == 2).unwrap();
+    assert_eq!(
+        (back.label.as_str(), back.path.as_str(), back.use_live, back.exclude_globs.as_str()),
+        ("back", "/dev/back", false, "*.env")
+    );
+    let raw =
+        |id: i64| db.with(|c| c.query_row("SELECT repo_ids FROM projects WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))).unwrap();
+    assert_eq!(raw(1).as_deref(), Some("[2]"));
+    assert_eq!(raw(2).as_deref(), Some("[]"), "no repository, not all of them");
+    assert_eq!((raw(3), raw(4).as_deref(), raw(5).as_deref()), (None, Some("[1,2]"), Some("{")));
+    // Ids are no longer reused: removing the last repository does not hand its id to the next one.
+    let new = db.add_repo("/dev/tools", "tools").unwrap();
+    db.remove_repo(new.id).unwrap();
+    assert!(db.add_repo("/dev/docs", "docs").unwrap().id > new.id);
+    assert!(db.add_repo("/dev/back", "back").is_ok_and(|r| r.id == 2), "paths stay unique");
+}
+
+/// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
+/// be decoded is left as it is (it fails closed).
+#[test]
+fn removed_repository_leaves_allowlists() {
+    let db = Db::open_in_memory().unwrap();
+    let a = db.add_repo("/dev/a", "a").unwrap().id;
+    let b = db.add_repo("/dev/b", "b").unwrap().id;
+    let set = |id: i64, json: Option<&str>| {
+        db.with(|c| {
+            c.execute("INSERT INTO projects (id, name, created_at, repo_ids) VALUES (?1,'P','2026-11-01',?2)", rusqlite::params![id, json])
+        })
+        .unwrap();
+    };
+    set(1, Some(&format!("[{a},{b}]")));
+    set(2, Some(&format!("[{b}]")));
+    set(3, None);
+    set(4, Some("{"));
+    db.remove_repo(b).unwrap();
+    let raw =
+        |id: i64| db.with(|c| c.query_row("SELECT repo_ids FROM projects WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))).unwrap();
+    assert_eq!(raw(1), Some(format!("[{a}]")));
+    assert_eq!(raw(2).as_deref(), Some("[]"));
+    assert_eq!((raw(3), raw(4).as_deref()), (None, Some("{")));
+}
+
 /// Database reads that decide anything must not take a failure for an absence: looks, on the result
 /// of a `db.<method>(…)` call and before any `?`, for `.ok()` and the like, and for `let Ok(…) =` and
 /// `matches!(…, Ok(…))` and `match` arms that catch any error, which drop it the same way. Returns the

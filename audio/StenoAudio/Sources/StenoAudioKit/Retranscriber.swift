@@ -87,7 +87,9 @@ enum Retranscriber {
                 let chunk = try source.read(range)
                 let raw = try await recognizer.transcribe(chunk).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard usable(raw, duration: item.t1 - item.t0) else {
-                    Log.info("retranscription : phrase \(item.id) gardée (texte douteux « \(raw.prefix(60)) »)")
+                    // The words stay out of steno.log: only the debug level prints them.
+                    Log.info("retranscription: sentence \(item.id) kept (doubtful text, \(raw.count) chars, \(String(format: "%.1f", item.t1 - item.t0)) s)")
+                    Log.debug("retranscription: doubtful text of sentence \(item.id) « \(raw.prefix(60)) »")
                     kept += 1
                     continue
                 }

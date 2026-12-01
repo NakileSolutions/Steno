@@ -299,7 +299,8 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 ## Confidentialité
 
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
-  temporaires sont supprimés après le compte rendu (rétention réglable, 0 jour par défaut).
+  temporaires sont supprimés une fois la réunion traitée : après le compte rendu, réussi ou en
+  échec, ou dès la fin d'une réunion confidentielle (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600), sauvegardes quotidiennes locales. Pas de serveur Sténo, pas de télémétrie,
   pas de compte.
@@ -313,6 +314,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à l'IA. Le titre
   est vérifié au démarrage et à chaque changement (fenêtre d'appel, événement du calendrier,
   renommage) ; un tel appel ne déclenche pas non plus la notification « appel détecté ».
+- **Export automatique** (Réglages → Confidentialité, désactivé par défaut) : un fichier Markdown
+  par réunion résumée, `<dossier>/<id de la réunion>.md`. Une réunion rendue confidentielle
+  (directement ou par son projet) ou supprimée perd ce fichier ; les autres fichiers du dossier ne
+  sont jamais touchés.
 - **Les apartés** (raccourci maintenu) sont exclus du compte rendu, de l'export, de la
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le

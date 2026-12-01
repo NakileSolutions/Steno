@@ -203,28 +203,80 @@ impl Settings {
     }
 
     /// Charge les réglages depuis la base (valeurs par défaut pour ce qui manque).
+    ///
+    /// A stored value that cannot be read (wrong type, invalid JSON) only resets itself: the
+    /// rest of its section and the other sections keep their stored values, and a warning
+    /// names the section and the fields (never their values).
     pub fn load(db: &Db) -> Result<Settings> {
-        let mut root = serde_json::Map::new();
-        for s in SECTIONS {
-            if let Some(v) = db.get_setting(s)?
-                && let Ok(json) = serde_json::from_str::<serde_json::Value>(&v)
-            {
-                root.insert(s.into(), json);
+        let (s, unread) = Self::read(db)?;
+        for (section, fields) in &unread {
+            if fields.is_empty() {
+                tracing::warn!(section, "settings section could not be read, defaults used");
+            } else {
+                tracing::warn!(section, ?fields, "settings fields could not be read, defaults used");
             }
-        }
-        let mut s: Settings = serde_json::from_value(serde_json::Value::Object(root)).unwrap_or_default();
-        if cfg!(target_os = "linux") {
-            complete_linux_bundles(&mut s.audio.call_apps);
         }
         Ok(s)
     }
 
+    /// Reads the settings, along with the sections holding values that could not be read:
+    /// section name and unreadable fields (dotted paths; empty when the whole section is).
+    fn read(db: &Db) -> Result<(Settings, BTreeMap<&'static str, Vec<String>>)> {
+        let mut stored = serde_json::Map::new();
+        let mut unread: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        for s in SECTIONS {
+            let Some(v) = db.get_setting(s)? else { continue };
+            match serde_json::from_str::<serde_json::Value>(&v) {
+                Ok(json) => {
+                    stored.insert(s.into(), json);
+                }
+                Err(_) => {
+                    unread.insert(s, vec![]);
+                }
+            }
+        }
+        let mut s = match Settings::deserialize(&serde_json::Value::Object(stored.clone())) {
+            Ok(s) => s,
+            Err(_) => {
+                let (s, dropped) = read_leniently::<Settings>(stored);
+                for path in dropped {
+                    let mut parts = path.splitn(2, '.');
+                    let Some(section) = parts.next().and_then(|p| SECTIONS.into_iter().find(|s| *s == p)) else { continue };
+                    let fields = unread.entry(section).or_default();
+                    if let Some(field) = parts.next() {
+                        fields.push(field.to_string());
+                    }
+                }
+                s
+            }
+        };
+        if cfg!(target_os = "linux") {
+            complete_linux_bundles(&mut s.audio.call_apps);
+        }
+        Ok((s, unread))
+    }
+
+    /// Saves every section, except a section that could not be fully read from the base and
+    /// that these settings leave as it was loaded: its stored JSON stays untouched, so saving
+    /// another section never turns a reading problem (a value written by a newer version, a
+    /// hand edit) into a permanent reset.
     pub(crate) fn save(&self, db: &Db) -> Result<()> {
         let v = serde_json::to_value(self)?;
+        let (loaded, unread) = Self::read(db)?;
+        let (loaded_v, normalized_v) = if unread.is_empty() {
+            (serde_json::Value::Null, serde_json::Value::Null)
+        } else {
+            // Compared as loaded and as normalized by `validated`, which runs before a save.
+            let normalized = loaded.clone().validated().ok().map(serde_json::to_value).transpose()?;
+            (serde_json::to_value(&loaded)?, normalized.unwrap_or_default())
+        };
         for s in SECTIONS {
-            if let Some(sec) = v.get(s) {
-                db.set_setting(s, &sec.to_string())?;
+            let Some(sec) = v.get(s) else { continue };
+            if unread.contains_key(s) && (loaded_v.get(s) == Some(sec) || normalized_v.get(s) == Some(sec)) {
+                tracing::warn!(section = s, "settings section left as stored: it could not be read and was not changed");
+                continue;
             }
+            db.set_setting(s, &sec.to_string())?;
         }
         Ok(())
     }
@@ -326,4 +378,68 @@ impl Settings {
         self.voice.variants.dedup();
         Ok(self)
     }
+}
+
+/// Reads a `T` from `stored`, keeping every value that can be read: the entries are copied one
+/// at a time over an empty object (which reads as the defaults), and an object that does not
+/// fit as a whole is merged field by field. Returns the dotted paths of the entries left out.
+fn read_leniently<T: serde::de::DeserializeOwned + Default>(stored: serde_json::Map<String, serde_json::Value>) -> (T, Vec<String>) {
+    let mut r = Lenient { root: serde_json::Value::Object(serde_json::Map::new()), value: T::default(), dropped: vec![] };
+    r.merge(&mut vec![], stored);
+    (r.value, r.dropped)
+}
+
+struct Lenient<T> {
+    /// Entries kept so far: always readable as a `T`.
+    root: serde_json::Value,
+    /// `root` read as a `T`.
+    value: T,
+    dropped: Vec<String>,
+}
+
+impl<T: serde::de::DeserializeOwned> Lenient<T> {
+    /// Copies the `stored` entries into the object at `path`.
+    fn merge(&mut self, path: &mut Vec<String>, stored: serde_json::Map<String, serde_json::Value>) {
+        for (key, value) in stored {
+            if self.fits(path, &key, &value) {
+                continue;
+            }
+            if let serde_json::Value::Object(fields) = value
+                && self.fits(path, &key, &serde_json::Value::Object(serde_json::Map::new()))
+            {
+                path.push(key);
+                self.merge(path, fields);
+                path.pop();
+                continue;
+            }
+            self.dropped.push(path.iter().chain([&key]).map(String::as_str).collect::<Vec<_>>().join("."));
+        }
+    }
+
+    /// Adds `key: value` to the object at `path` if the whole stays readable as a `T`.
+    fn fits(&mut self, path: &[String], key: &str, value: &serde_json::Value) -> bool {
+        let Some(obj) = object_at(&mut self.root, path) else { return false };
+        obj.insert(key.to_string(), value.clone());
+        match T::deserialize(&self.root) {
+            Ok(v) => {
+                self.value = v;
+                true
+            }
+            Err(_) => {
+                if let Some(obj) = object_at(&mut self.root, path) {
+                    obj.remove(key);
+                }
+                false
+            }
+        }
+    }
+}
+
+/// The object at `path` (keys from the root) in `value`.
+fn object_at<'a>(value: &'a mut serde_json::Value, path: &[String]) -> Option<&'a mut serde_json::Map<String, serde_json::Value>> {
+    let mut v = value;
+    for key in path {
+        v = v.as_object_mut()?.get_mut(key)?;
+    }
+    v.as_object_mut()
 }
