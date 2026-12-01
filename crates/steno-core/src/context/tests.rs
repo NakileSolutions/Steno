@@ -397,8 +397,12 @@ fn odt_repeated_spaces_bounded() {
         para.repeat(MAX_RAW_TEXT / 10_000 + 10)
     );
     let bytes = zip_of(&[("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", &content)]);
-    let (_, t, cut) = extract("note.odt", &bytes).unwrap();
-    assert!(cut && t.starts_with("Point") && t.chars().count() <= MAX_FILE_CHARS);
+    // The Rust reader stops at MAX_RAW_TEXT. Called directly: on macOS, `extract` reads ODT
+    // with textutil first, and its text (trailing spaces trimmed) stays under MAX_FILE_CHARS.
+    let (raw, cut_early) = archive::odt_text(&bytes).unwrap();
+    assert!(cut_early && raw.starts_with("Point") && raw.len() <= MAX_RAW_TEXT + 100);
+    let (_, t, _) = extract("note.odt", &bytes).unwrap();
+    assert!(t.starts_with("Point") && t.chars().count() <= MAX_FILE_CHARS);
 }
 
 /// OpenDocument workbook whose `content.xml` body is `tables`.
