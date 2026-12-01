@@ -14,6 +14,10 @@ const en: Record<string, string> = {
   'Générique': 'Generic',
   'Installé': 'Installed',
   'Non installé': 'Not installed',
+  'Agent de secours si le quota est épuisé': 'Backup agent when the quota is used up',
+  'Quand le quota de votre agent est épuisé, le compte rendu, la corrélation, l’état du projet et la vérification des actions partent vers cet agent au lieu d’attendre. Jamais pour une réunion ou un projet confidentiel ; même politique en lecture seule.':
+    'When your agent’s quota is used up, the summary, correlation, project status and action check go to this agent instead of waiting. Never for a confidential meeting or project; same read-only policy.',
+  'Aucun : attendre le retour du quota': 'None: wait for the quota to come back',
   'Version {v}': 'Version {v}',
   'ne sait pas bloquer l’écriture des connecteurs': 'cannot block connector writes',
   'Agent par défaut': 'Default agent',

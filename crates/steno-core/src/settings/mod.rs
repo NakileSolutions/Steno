@@ -362,6 +362,10 @@ impl Settings {
                 anyhow::bail!("niveau de réflexion invalide : {}", c.effort);
             }
         }
+        self.agent.quota_backup = self.agent.quota_backup.trim().to_string();
+        if !self.agent.quota_backup.is_empty() && crate::agents::adapter_for(&self.agent.quota_backup, "").is_none() {
+            anyhow::bail!("agent de secours inconnu : {}", crate::prompts::sanitize_inline(&self.agent.quota_backup, 40));
+        }
         // Old format, no longer shown in Settings: the user could not correct a refused value.
         for m in [&mut self.agent.models.search, &mut self.agent.models.summary, &mut self.agent.models.quick] {
             *m = m.trim().to_string();

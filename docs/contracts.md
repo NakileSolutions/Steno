@@ -151,7 +151,8 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   (« ⏳ Compte rendu en attente de quota »…, with the retry time), and `get_meeting_context`
   returns `quota`. `report_now` and `regenerate_report` start a waiting summary at once (and
   `report_now` a waiting correlation). A job still out of quota 8 days after the first deferral
-  fails as usual. A `request` fails at once, with a translated message (« Quota de Codex épuisé.
+  fails as usual. Another agent only takes such a job over when the user picks it
+  (`retry_with_agent`) or turned on `agent.quota_backup` (§4). A `request` fails at once, with a translated message (« Quota de Codex épuisé.
   Réessayez plus tard ou choisissez un autre agent dans les réglages. ») instead of the CLI's text.
 - `jobs.status`: a job whose task panics moves to `error` (« tâche interrompue par une erreur
   interne »), and so does its request when it is still `queued` or `running`; the job's
@@ -458,7 +459,8 @@ written as shown to them. Structure (valeurs par défaut) :
     "max_parallel": 2,
     "timeouts_s": { "quick": 90, "search": 240, "summary": 300 },
     "live_tool_budget": 15,
-    "live_context_seconds": 120
+    "live_context_seconds": 120,
+    "quota_backup": ""
   },
   "voice": {
     "wake_word": "Sténo",
@@ -552,8 +554,8 @@ written as shown to them. Structure (valeurs par défaut) :
   ignored on import (an older export that still has them never overwrites the importer's own
   values): `profile.name`, `profile.role`, `profile.theme`, `profile.language`,
   `audio.input_device`, `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
-  `privacy.auto_export_dir`, `privacy.consent_message` and `agent.custom_command`
-  (`PERSONAL_FIELDS` in `settings/team.rs`). Every other field is exported, `profile.team` and
+  `privacy.auto_export_dir`, `privacy.consent_message`, `agent.custom_command` and
+  `agent.quota_backup` (`PERSONAL_FIELDS` in `settings/team.rs`). Every other field is exported, `profile.team` and
   `profile.jira_key_pattern` included.
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
@@ -572,6 +574,16 @@ written as shown to them. Structure (valeurs par défaut) :
   names a known browser, or is a prefix of one such as `com.google`, makes a browser app
   whatever the file says), and bundle prefixes that match every app (`com.`, `org`, fewer than
   three characters) are dropped.
+- `agent.quota_backup` (« Agent de secours si le quota est épuisé », issue #506): an agent id
+  (`codex`, `gemini`…), empty = off, the default. When the agent of a `report`, `correlate`,
+  `check_actions` or `project_status` job is out of quota, the job goes at once to this agent (payload
+  `agent`, every use with the CLI's default model and effort, the summary credited to it) instead of
+  waiting, if it is installed, is not `custom` nor the agent out of quota, the job was not already
+  handed to another agent, and neither the meeting nor the project is confidential (read failures
+  count as confidential). One notification (« 🔁 Agent de secours »). If the backup is out of quota
+  too, the job waits as usual, and goes back to the chosen agent once the quota is back. Same
+  read-only policy as any run. A value that names no known agent is refused on save. Reserved for a
+  future local summary engine: it would be one more id, without a format change.
 - Values that reach an agent's command line or instructions are validated on save
   (`save_settings`, `import_settings`): `agent.tiers.*.effort` must match `[a-z0-9][a-z0-9_-]{0,19}`;
   `agent.tiers.*.model` must be 1 to 128 ASCII characters among letters, digits and
@@ -729,6 +741,7 @@ type Settings = /* section 4 */;
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
 | `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
+| `retry_with_agent` | `id, agent` | `null`: « Utiliser Codex pour ce compte rendu ? », confirmed by the user: the summary (or else the correlation) waiting for the agent's quota runs now with `agent` (payload `agent`), this once; refused for a confidential meeting or project, an agent that is not installed, `custom`, or the one out of quota |
 | `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
 | `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error` |
 | `check_update` | — | `UpdateStatus` après lecture de la dernière version publiée (API GitHub publique, sans authentification) |

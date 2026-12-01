@@ -1504,6 +1504,15 @@ export function createMockBackend(): Backend {
         quota: q ? { kind: 'report', agent: q.agent, until: new Date(q.until).toISOString() } : null,
       };
     },
+    retry_with_agent: (a) => {
+      const store = find(String(a.id));
+      if (store.meeting.confidential) throw 'Réunion confidentielle : aucun appel IA.';
+      const q = quotaWaits.get(store.meeting.id);
+      if (!q) throw 'Rien n’attend le quota de l’agent.';
+      if (!agents.some((x) => x.id === a.agent && x.installed && x.id !== 'custom' && x.name !== q.agent)) throw `Agent indisponible : ${a.agent}`;
+      retryAfterQuota(store, Date.now() + 800);
+      return null;
+    },
     report_now: (a) => {
       const store = find(String(a.id));
       if (quotaWaits.has(store.meeting.id)) retryAfterQuota(store, Date.now() + 800);

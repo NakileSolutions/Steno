@@ -364,6 +364,10 @@ const en: Record<string, string> = {
   'La transcription est conservée ; vous pouvez aussi choisir un autre agent dans les réglages.':
     'The transcript is kept; you can also pick another agent in Settings.',
   'Réessayer maintenant': 'Try again now',
+  'Utiliser {agent} pour ce compte rendu': 'Use {agent} for this summary',
+  'Utiliser {agent} pour cette corrélation': 'Use {agent} for this correlation',
+  'Ou, cette fois seulement, envoyer la transcription à un autre agent installé :': 'Or, this time only, send the transcript to another installed agent:',
+  '{agent} rédige le compte rendu.': '{agent} is writing the summary.',
   'Corrélation en attente.': 'Correlation waiting.',
   'Nouvelle version en attente.': 'New version waiting.',
   'Il apparaîtra ici dès qu’il sera prêt.': 'It will appear here as soon as it’s ready.',
