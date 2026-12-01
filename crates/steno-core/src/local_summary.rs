@@ -170,6 +170,43 @@ pub(crate) fn acceptable(answer: &str) -> bool {
     seen.values().all(|n| *n <= 4)
 }
 
+/// The answer with a structured block that holds its decisions and actions. When the block is
+/// missing, does not parse, or holds neither (the token limit was reached, say), they are read
+/// from the Markdown, as `report.rs` would, and written as the block: the self-check and the
+/// owner rule ([`verify`]) then apply to them too, instead of saving the Markdown's owners as
+/// they are. A block cut short (no heading after its fence) is dropped from the Markdown.
+pub(crate) fn with_block(answer: &str) -> String {
+    let (md, json) = split_json(answer);
+    let parsed = json.as_ref().and_then(|j| serde_json::from_value::<ReportJson>(j.clone()).ok());
+    if parsed.as_ref().is_some_and(|p| !p.decisions.is_empty() || !p.actions.is_empty()) {
+        return answer.to_string();
+    }
+    let md = match answer.rfind("```json") {
+        Some(fence) if json.is_none() && !answer[fence..].lines().any(|l| l.trim_start().starts_with('#')) => {
+            answer[..fence].trim().to_string()
+        }
+        _ => md,
+    };
+    let found = crate::report::parse_markdown(&md);
+    if found.decisions.is_empty() && found.actions.is_empty() {
+        return answer.to_string();
+    }
+    let mut block = match (json, &parsed) {
+        (Some(j), Some(_)) => j,
+        _ => serde_json::json!({ "replaces": [], "speakers": {}, "drafts": [] }),
+    };
+    if let Some(obj) = block.as_object_mut() {
+        obj.insert("decisions".into(), serde_json::json!(found.decisions));
+        let acts: Vec<serde_json::Value> = found
+            .actions
+            .iter()
+            .map(|a| serde_json::json!({ "owner": a.owner, "text": a.text, "due": a.due, "continues": null }))
+            .collect();
+        obj.insert("actions".into(), serde_json::Value::Array(acts));
+    }
+    format!("{md}\n\n```json\n{block}\n```")
+}
+
 /// Splits the transcript into parts of at most `max` characters, on line boundaries.
 pub(crate) fn parts(transcript: &str, max: usize) -> Vec<String> {
     let mut out = vec![];
@@ -328,6 +365,8 @@ pub(crate) async fn write(inner: &Inner, m: &Material<'_>) -> Result<RunResult> 
         res = run(inner, m, again, summary, started).await?;
         res.answer = unwrap_fence(&res.answer);
     }
+    // Even without a usable block, the decisions and actions saved are checked (see `with_block`).
+    res.answer = with_block(&res.answer);
     let people = known_people(m);
     res.answer = match self_check(inner, m, &res.answer, &evidence, &people, started).await {
         Ok(checked) => checked,
@@ -503,9 +542,10 @@ fn owner_known(owner: &str, evidence: &str, people: &[String]) -> bool {
 /// says nothing about (missing from its answer, or a check that failed) is kept, but unverified:
 /// its owner and due date stay only when its own transcript lines say them.
 pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Option<&Check>) -> String {
-    let (md, json) = split_json(answer);
-    let Some(json) = json else { return answer.to_string() };
-    let Ok(mut parsed) = serde_json::from_value::<ReportJson>(json.clone()) else { return answer.to_string() };
+    let answer = with_block(answer);
+    let (md, json) = split_json(&answer);
+    let Some(json) = json else { return answer };
+    let Ok(mut parsed) = serde_json::from_value::<ReportJson>(json.clone()) else { return answer };
     let find = |items: &[CheckItem], id: String| {
         items.iter().find(|c| c.id.trim().eq_ignore_ascii_case(&id)).map(|c| (c.keep, c.owner_ok, c.due_ok))
     };
@@ -567,7 +607,7 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
         }
     }
     if !changed {
-        return answer.to_string();
+        return answer;
     }
     let mut md = md;
     md = replace_section(&md, "Décisions", &parsed.decisions.iter().map(|d| format!("- {d}")).collect::<Vec<_>>().join("\n"));
@@ -783,6 +823,31 @@ mod tests {
         assert_eq!(r.actions[0].owner, None, "« Eux-1 » names nobody");
         assert_eq!(r.actions[1].owner.as_deref(), Some("Paul"), "the name in brackets, said in the transcript");
         assert!(!md.contains("Eux-1"), "{md}");
+    }
+
+    /// Without a usable block (cut by the token limit, or empty), the Markdown's decisions and
+    /// actions become the block, and the owner rule applies to them as to the model's own block.
+    #[test]
+    fn the_markdown_actions_are_checked_when_the_block_is_unusable() {
+        let md = ANSWER.split("\n\n```json").next().unwrap().replace("**Marie**", "**Eux-1**");
+        for answer in [
+            format!("{md}\n\n```json\n{{\"decisions\":[\"Garder"),
+            format!("{md}\n\n```json\n{{\"decisions\":[],\"actions\":[]}}\n```"),
+            md.clone(),
+        ] {
+            let out = verify(&answer, TRANSCRIPT, &["Moi".to_string()], Some(&Check::default()));
+            let (out_md, json) = split_json(&out);
+            let r: ReportJson = serde_json::from_value(json.unwrap_or_else(|| panic!("no block in {out}"))).unwrap();
+            assert_eq!(r.decisions, ["Garder le verrou", "Passer à Kafka"]);
+            assert_eq!(r.actions.len(), 2);
+            assert_eq!((r.actions[0].owner.as_deref(), r.actions[0].due.as_deref()), (None, Some("vendredi")), "« Eux-1 » names nobody");
+            assert_eq!(r.actions[1].owner, None, "Lucas is said nowhere near");
+            assert!(!out_md.contains("Lucas") && !out_md.contains("Eux-1") && !out_md.contains("```json"), "{out_md}");
+        }
+        // Nothing in the Markdown either: the answer is kept as it is.
+        let empty = "# Daily\n## En bref\nRien de décidé.";
+        assert_eq!(with_block(empty), empty);
+        assert_eq!(with_block(ANSWER), ANSWER, "a usable block is kept");
     }
 
     /// A line that only names the owner is not evidence: the action's own lines must name them.

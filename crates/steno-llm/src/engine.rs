@@ -357,22 +357,58 @@ pub(crate) fn info(model_path: Option<&Path>) -> Result<serde_json::Value> {
 mod tests {
     use super::*;
 
+    /// The text pattern of the summary schema (`report::TEXT_PATTERN` in steno-core).
+    const TEXT_PATTERN: &str = "^[^`\"\\\\\\x00-\\x1F\\x7F]*$";
+
+    /// A summary schema with two text fields.
+    fn text_schema() -> serde_json::Value {
+        let text = serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
+        serde_json::json!({ "type": "object", "properties": { "text": text,
+            "owner": { "anyOf": [text, { "type": "null" }] } }, "required": ["text", "owner"] })
+    }
+
     /// The summary's schema forbids backticks with a pattern: llama.cpp turns it into a grammar.
-    /// The text pattern of the summary schema (`report::summary_schema` in steno-core) becomes a
-    /// string rule that excludes the backtick (no fence inside the block) but also the quote, the
-    /// backslash and raw line breaks: otherwise the string never ends for the grammar, which lets
-    /// the model write past the object.
+    /// The text pattern becomes a string rule that excludes the backtick (no fence inside the
+    /// block) but also the quote and the backslash (otherwise the string never ends for the
+    /// grammar, which lets the model write past the object) and every control character, which
+    /// `serde_json` refuses raw in a string.
     #[test]
     fn patterns_become_grammars() {
-        let text = serde_json::json!({ "type": "string", "pattern": "^[^`\"\\\\\\n\\r\\t]*$" });
-        let schema = serde_json::json!({ "type": "object", "properties": { "text": text,
-            "owner": { "anyOf": [text, { "type": "null" }] } }, "required": ["text", "owner"] });
-        let g = llama_cpp_2::json_schema_to_grammar(&schema.to_string()).unwrap();
+        let g = llama_cpp_2::json_schema_to_grammar(&text_schema().to_string()).unwrap();
         assert!(g.contains("root ::="), "{g}");
         let class = g.lines().find_map(|l| l.find("[^`").map(|i| &l[i..])).unwrap_or_else(|| panic!("no string class in {g}"));
-        for excluded in ["\"", "\\\\", "\\n", "\\r", "\\t"] {
-            assert!(class.split(']').next().unwrap_or("").contains(excluded), "{excluded} not excluded: {class}");
+        let class = class.split(']').next().unwrap_or("");
+        for excluded in ["\"", "\\\\", "\\x00-\\x1F", "\\x7F"] {
+            assert!(class.contains(excluded), "{excluded} not excluded: {class}");
         }
+    }
+
+    /// With a real model's vocabulary (`STENO_LLM_TEST_MODEL=<file.gguf>`): llama.cpp's grammar
+    /// parser reads the text rule, and inside a string it refuses the backslash, the backtick and
+    /// control characters, but not plain text or the closing quote.
+    #[test]
+    #[ignore = "needs a GGUF model"]
+    fn the_text_grammar_refuses_control_characters() {
+        let Some(path) = std::env::var_os("STENO_LLM_TEST_MODEL") else { return };
+        let backend = backend().unwrap();
+        let params = LlamaModelParams::default().with_vocab_only(true);
+        let model = LlamaModel::load_from_file(&backend, Path::new(&path), &params).unwrap();
+        let g = llama_cpp_2::json_schema_to_grammar(&text_schema().to_string()).unwrap();
+        let mut grammar = LlamaSampler::grammar(&model, &g, "root").unwrap();
+        let one = |text: &str| {
+            let t = model.vocab().tokenize(text.as_bytes(), false, false);
+            assert_eq!(t.len(), 1, "{text:?} is one token: {t:?}");
+            t[0]
+        };
+        // Into the first string (« owner »: the schema's keys come sorted).
+        for t in model.vocab().tokenize(b"{\"owner\":\"", false, false) {
+            grammar.accept(t);
+        }
+        let tried = ["a", "\"", "\\", "`", "\n", "\t", "\x0b", "\x1b", "\x7f"];
+        let mut data = LlamaTokenDataArray::from_iter(tried.iter().map(|p| LlamaTokenData::new(one(p), 0.0, 0.0)), false);
+        grammar.apply(&mut data);
+        let allowed: Vec<&str> = tried.iter().zip(data.data.iter()).filter(|(_, d)| d.logit().is_finite()).map(|(p, _)| *p).collect();
+        assert_eq!(allowed, ["a", "\""]);
     }
 
     /// With a real model (`STENO_LLM_TEST_MODEL=<file.gguf>`): a summary's structured block is
@@ -383,7 +419,7 @@ mod tests {
     #[ignore = "needs a GGUF model"]
     fn the_structured_block_parses_and_ends_the_answer() {
         let Some(path) = std::env::var_os("STENO_LLM_TEST_MODEL") else { return };
-        let text = serde_json::json!({ "type": "string", "pattern": "^[^`\"\\\\\\n\\r\\t]*$" });
+        let text = serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
         let action = serde_json::json!({ "type": "object", "additionalProperties": false, "required": ["owner", "text", "due"],
             "properties": { "owner": { "anyOf": [text, { "type": "null" }] }, "text": text, "due": { "anyOf": [text, { "type": "null" }] } } });
         let schema = serde_json::json!({ "type": "object", "additionalProperties": false, "required": ["decisions", "actions"],
