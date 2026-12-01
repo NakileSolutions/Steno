@@ -245,7 +245,6 @@ static TABLE: &[(&str, &str)] = &[
     ("aucun modèle local dans le catalogue", "no local model in the catalogue"),
     ("suppression de {}", "deleting {}"),
     ("espace disque insuffisant pour le modèle local ({} Go nécessaires)", "not enough disk space for the local model ({} GB needed)"),
-    ("arrêt de Sténo", "Sténo is shutting down"),
     ("un autre modèle local est en cours de téléchargement", "another local model is being downloaded"),
     (
         "fichier du modèle local corrompu (somme de contrôle différente) : téléchargez-le à nouveau",

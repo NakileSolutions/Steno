@@ -51,6 +51,13 @@ impl Inner {
         AgentCapabilities { local_only, agent_features: !local_only, local_summary: a.agent_for(Tier::Summary) == AGENT_ID }
     }
 
+    /// The local AI can run now: its helper is installed and the model chosen in the settings
+    /// (or the catalogue's default) is downloaded and checked.
+    pub(crate) fn local_ready(&self) -> bool {
+        crate::local_model::helper().is_some()
+            && crate::local_model::model(&self.settings().agent.local_model).is_some_and(|m| crate::local_model::installed(&m))
+    }
+
     /// Refuses an agent feature other than the summary when the local model is the main engine.
     pub(crate) fn require_agent_features(&self) -> Result<()> {
         if self.settings().agent.local_only() { Err(LocalOnly.into()) } else { Ok(()) }
@@ -188,6 +195,16 @@ mod tests {
         let call = crate::core::AgentCall { project: Some(p.id), ..crate::core::AgentCall::new(None, Tier::Search, "question".into()) };
         assert!(LocalOnly::find(&core.inner.run_agent(call).await.unwrap_err()));
         assert!(LocalOnly::find(&crate::action_check::run(&core.inner, p.id).await.unwrap_err()));
+    }
+
+    /// A request prepared for one agent is never sent to another: the settings changed meanwhile,
+    /// so the run is dropped like a withdrawal (and its job starts again).
+    #[tokio::test]
+    async fn a_request_only_goes_to_the_agent_it_was_prepared_for() {
+        let core = core_with(|_| {});
+        let call = crate::core::AgentCall { agent: Some("codex".into()), ..crate::core::AgentCall::new(None, Tier::Summary, "x".into()) };
+        let err = core.inner.run_agent(call).await.unwrap_err();
+        assert!(crate::core::SourcesChanged::find(&err).is_some(), "{err:#}");
     }
 
     #[test]

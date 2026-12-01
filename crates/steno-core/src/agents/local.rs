@@ -19,6 +19,11 @@ const MIN_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
 /// Held while the helper runs (see `run`).
 static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The local AI is writing something now.
+pub(crate) fn busy() -> bool {
+    RUNNING.try_lock().is_err()
+}
+
 /// Exit code of the helper when the request does not fit in the model's context window.
 pub(crate) const EXIT_CONTEXT_OVERFLOW: i32 = 3;
 

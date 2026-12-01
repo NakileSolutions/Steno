@@ -265,6 +265,24 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
         panic!("test-injected panic in job {id}");
     }
     let kind = job.kind.clone();
+    // A summary by the local AI waits for its turn outside the job queue: it never holds a slot
+    // that a live question of the next meeting needs.
+    let must_wait = match crate::quota::with_job_agent(&job, async { local_must_wait(inner, &job) }).await {
+        Ok(wait) => kind == "report" && wait,
+        // The job itself will report what cannot be read.
+        Err(e) => {
+            tracing::warn!(job = id, "cannot tell whether the local AI must wait: {e:#}");
+            false
+        }
+    };
+    if must_wait {
+        let when = crate::db::utc_in(LOCAL_RETRY_S);
+        match inner.db.defer_job(&job, &job.payload, &when, "") {
+            Ok(_) => tracing::info!(job = id, "local summary deferred: a meeting is being listened to, or the local AI is busy"),
+            Err(e) => tracing::error!(job = id, "cannot defer the local summary: {e:#}"),
+        }
+        return;
+    }
     tracing::info!("tâche {id} ({kind}) démarrée");
     // A job handed to another agent (its quota) runs with it.
     let res = crate::quota::with_job_agent(&job, run(inner, &job)).await;
@@ -281,6 +299,20 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
         tracing::error!(job = id, kind = %kind, "cannot record the end of the job: {e:#}");
     }
     release_audio(inner, &job);
+}
+
+/// Seconds before a local summary that had to wait is tried again.
+const LOCAL_RETRY_S: i64 = 30;
+
+/// The summary would be written by the local AI while a meeting is being listened to (it must
+/// never slow a live transcription down), or while the local AI writes another one.
+fn local_must_wait(inner: &Inner, job: &Job) -> Result<bool> {
+    let Some(id) = job.meeting_id.as_deref() else { return Ok(false) };
+    let Some(m) = inner.db.get_meeting(id)? else { return Ok(false) };
+    if crate::report::origin(inner, &m)?.agent != crate::local_model::AGENT_ID {
+        return Ok(false);
+    }
+    Ok(inner.db.live_meeting()?.is_some() || crate::agents::local_busy())
 }
 
 async fn run(inner: &Inner, job: &Job) -> Result<()> {
@@ -1281,6 +1313,31 @@ mod tests {
     fn meeting_with_note(core: &Core, id: &str) {
         insert_meeting(core, id, "ended", false);
         core.db().add_note(id, "Valider le planning Nova", "text").unwrap();
+    }
+
+    /// A summary by the local AI while a meeting is being listened to: deferred, without
+    /// reading anything nor holding a job slot; it runs once listening has stopped.
+    #[tokio::test]
+    async fn local_summary_waits_outside_the_queue_while_listening() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.agent.provider = "local".into();
+        core.save_settings(s).unwrap();
+        meeting_with_note(&core, "m1");
+        insert_meeting(&core, "live", "live", false);
+        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        execute(&core.inner, claimed).await;
+        let waiting = core.db().get_job(job).unwrap().unwrap();
+        assert_eq!(waiting.status, "pending", "deferred, not running");
+        let start = core.db().pending_job_start("report", "m1").unwrap().flatten();
+        assert!(start.is_some_and(|t| t > crate::db::utc_in(5)), "tried again later");
+        assert_eq!(meeting_status(&core, "m1"), "ended", "nothing read or started");
+        // A cloud agent writes it at once: no wait.
+        let mut s = core.settings();
+        s.agent.provider = "claude-code".into();
+        core.save_settings(s).unwrap();
+        assert!(!local_must_wait(&core.inner, &waiting).unwrap());
     }
 
     const SUMMARY: &str = "# Point Nova\n\n## En bref\n- Planning validé\n";

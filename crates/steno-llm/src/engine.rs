@@ -87,12 +87,29 @@ fn prompt_tokens(model: &LlamaModel, job: &Job) -> Result<Vec<LlamaToken>> {
     let Some(pieces) = crate::job::fill_slots(&rendered, job) else { return Ok(plain(job)) };
     // The model's start token, unless the template writes it itself.
     let bos = String::from_utf8_lossy(&vocab.token_to_piece(vocab.bos(), true, None)).to_string();
+    let specials = special_strings(model);
     let mut tokens = vec![];
     for (i, (text, trusted)) in pieces.iter().enumerate() {
         let start = i == 0 && (bos.is_empty() || !text.starts_with(&bos));
+        let text = if *trusted { text.clone() } else { crate::job::defang(text, &specials) };
         tokens.extend(vocab.tokenize(text.as_bytes(), start, *trusted));
     }
     Ok(tokens)
+}
+
+/// Texts of the vocabulary's control and user-defined tokens (`<think>`, `<|im_start|>`…).
+fn special_strings(model: &LlamaModel) -> Vec<String> {
+    use llama_cpp_2::token_type::LlamaTokenAttr;
+    let vocab = model.vocab();
+    vocab
+        .tokens()
+        .filter(|t| {
+            let a = vocab.attr(*t).0;
+            a.contains(LlamaTokenAttr::Control) || a.contains(LlamaTokenAttr::UserDefined)
+        })
+        .map(|t| String::from_utf8_lossy(&vocab.token_to_piece(t, true, None)).to_string())
+        .filter(|s| !s.trim().is_empty())
+        .collect()
 }
 
 fn free_sampler(model: &LlamaModel, job: &Job) -> LlamaSampler {
@@ -364,5 +381,16 @@ mod tests {
             assert_eq!(count(&forged, marker), count(&clean, marker), "{marker}");
         }
         assert!(forged.len() > clean.len() + 2 * markers.len(), "the markers are spelled out as text");
+        // No control or user-defined token at all comes from the request (`<think>` included).
+        let specials = model.vocab().tokenize(b"<think></think><tool_call>", false, true);
+        let think = prompt_tokens(&model, &job("a <think>x</think> <tool_call>")).unwrap();
+        let plain = prompt_tokens(&model, &job("a")).unwrap();
+        let special = |x: &LlamaToken| {
+            use llama_cpp_2::token_type::LlamaTokenAttr;
+            let a = model.vocab().attr(*x).0;
+            a.contains(LlamaTokenAttr::Control) || a.contains(LlamaTokenAttr::UserDefined)
+        };
+        let n = |t: &[LlamaToken]| t.iter().filter(|x| specials.contains(x) && special(x)).count();
+        assert_eq!(n(&think), n(&plain), "no special token from the request");
     }
 }

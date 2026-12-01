@@ -548,31 +548,10 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
     })
 }
 
-/// The local AI writes summaries on this computer: it waits until no meeting is being listened
-/// to, so it never slows a live transcription down (it starts at once when nothing is live).
-async fn wait_while_listening(inner: &Inner) -> Result<()> {
-    let mut logged = false;
-    while inner.db.live_meeting()?.is_some() {
-        if !logged {
-            tracing::info!("local summary waits for the meeting in progress to end");
-            logged = true;
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
-            _ = inner.shutdown.cancelled() => anyhow::bail!("arrêt de Sténo"),
-        }
-    }
-    Ok(())
-}
-
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
     // The local AI waits for the meeting in progress to end before anything is read: what is
     // deleted or changed meanwhile never reaches the summary.
-    let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
-    if !first.confidential && origin(inner, &first).is_ok_and(|o| o.agent == crate::local_model::AGENT_ID) {
-        wait_while_listening(inner).await?;
-    }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if meeting.confidential {
         inner.db.set_meeting_status(meeting_id, "done")?;

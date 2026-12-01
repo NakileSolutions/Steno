@@ -113,6 +113,10 @@ pub(crate) async fn backup_for(inner: &Inner, job: &Job, failing: &str) -> Optio
     if backup.is_empty() || !backup_takes(&backup, &job.kind) || job.payload.get("agent").is_some() || confidential(inner, job) {
         return None;
     }
+    // The local AI: the model chosen in the settings must be there, not just any model.
+    if backup == crate::local_model::AGENT_ID && !inner.local_ready() {
+        return None;
+    }
     usable_agent(&backup, failing).await.then_some(backup)
 }
 

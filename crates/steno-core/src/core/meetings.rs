@@ -147,6 +147,10 @@ impl Core {
             bail!("réunion confidentielle : aucun appel IA");
         }
         let wait = self.inner.db.quota_wait(id)?.context("rien n'attend le quota de l'agent")?;
+        // The local AI only writes summaries, and only with its chosen model downloaded.
+        if !crate::quota::backup_takes(agent, &wait.kind) || (agent == crate::local_model::AGENT_ID && !self.inner.local_ready()) {
+            bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
+        }
         if !crate::quota::usable_agent(agent, &wait.agent).await {
             bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
         }

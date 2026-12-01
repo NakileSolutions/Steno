@@ -271,8 +271,9 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job <run>/
   `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).
 - The core refuses to run it for another tier than `summary` (`LocalOnly`), and the settings
   never accept it for `search` or `quick`.
-- One run at a time (a model takes several GB of memory); a summary waits until no meeting is
-  being listened to, then runs at a lower priority (`nice -n 10`, all cores but one), so live
-  transcription is never slowed down.
+- One run at a time (a model takes several GB of memory). A local summary job is put back in the
+  queue (tried again 30 s later, holding no job slot) while a meeting is being listened to or the
+  local AI is busy, then runs at a lower priority (`nice -n 10`, all cores but one), so live
+  transcription and live questions are never slowed down.
 - `detect`: installed when the helper is found and a model of the catalogue is downloaded.
 

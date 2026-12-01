@@ -177,7 +177,12 @@
   $effect(() => {
     if (quota && !agents.length) api.detectAgents().then((a) => (agents = a)).catch(() => {});
   });
-  const alternatives = $derived(quota ? agents.filter((a) => a.installed && !a.error && a.id !== 'custom' && a.name !== quota?.agent) : []);
+  // The local AI only writes summaries: never offered for a correlation.
+  const alternatives = $derived(
+    quota
+      ? agents.filter((a) => a.installed && !a.error && a.id !== 'custom' && a.name !== quota?.agent && !(a.id === 'local' && quota?.kind !== 'report'))
+      : [],
+  );
   async function useAgent(a: AgentInfo) {
     try {
       await api.retryWithAgent(m.id, a.id);
