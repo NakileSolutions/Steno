@@ -162,7 +162,8 @@ impl Inner {
     }
 
     /// After a change that withdrew meetings or projects was committed: stops the runs that read
-    /// them, and tells the app about the requests it cancelled.
+    /// them, tells the app about the requests it cancelled, and removes the automatic exports of
+    /// the meetings made confidential or deleted.
     pub(crate) fn settle(&self, w: &Withdrawn) {
         for run in self.runs.lock().unwrap_or_else(|e| e.into_inner()).runs.values_mut() {
             if run.scope.touched_by(w) {
@@ -182,6 +183,7 @@ impl Inner {
         for id in &w.confidential {
             self.set_live_state_of(id, |m| m.confidential = true);
         }
+        self.remove_auto_exports(w.confidential.iter().chain(&w.deleted));
     }
 
     fn announce_cancelled(&self, request_id: &str) -> Result<()> {

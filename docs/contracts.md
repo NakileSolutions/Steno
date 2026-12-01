@@ -502,6 +502,12 @@ written as shown to them. Structure (valeurs par défaut) :
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
   `audio.end_grace_s` : obsolète, ignoré.
 - `correlation.mode` : `off | on_demand | auto`.
+- `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
+  writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
+  or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
+  `delete_all_data`) loses exactly that file, nothing else in the folder; an `export` job that was
+  running then removes the file it wrote. `set_confidential(id, false)` on a meeting that was
+  confidential and has a summary queues the export again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
   Team import (`import_settings`) also keeps the user's own security choices:

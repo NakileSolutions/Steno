@@ -92,6 +92,15 @@ impl Inner {
         self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Removes the automatic exports (`<auto_export_dir>/<id>.md`) of meetings made confidential
+    /// or deleted, when an export folder is set.
+    pub(crate) fn remove_auto_exports<'a>(&self, ids: impl IntoIterator<Item = &'a String>) {
+        let Some(dir) = self.settings().privacy.auto_export_dir.filter(|d| !d.trim().is_empty()) else { return };
+        for id in ids {
+            crate::export::remove_auto_export(std::path::Path::new(&dir), id);
+        }
+    }
+
     fn apply_settings(&self, s: Settings) {
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
         self.send_live(LiveCmd::SettingsChanged);
@@ -441,8 +450,9 @@ impl Core {
     // ------------------------------------------------------------------ divers
 
     pub fn delete_all_data(&self) -> Result<()> {
-        self.inner.db.delete_all()?;
+        let deleted = self.inner.db.delete_all()?;
         self.inner.stop_all_runs();
+        self.inner.remove_auto_exports(&deleted);
         let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
         let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
         let _ = crate::paths::ensure_dirs();
