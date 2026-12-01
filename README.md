@@ -298,7 +298,8 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 ## Privacy
 
 - **Audio never leaves your computer.** Transcription runs locally. Temporary audio files are
-  deleted after the summary (configurable retention, 0 days by default).
+  deleted once the meeting is processed: after the summary, written or failed, or as soon as a
+  confidential meeting ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600), daily local backups. No Sténo
   server, no telemetry, no account.
@@ -308,6 +309,9 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
+- **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized
+  meeting, `<folder>/<meeting id>.md`. A meeting made confidential (directly or through its
+  project) or deleted loses that file; other files in the folder are never touched.
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it

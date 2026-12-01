@@ -12,7 +12,11 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
     inner.tasks.spawn(async move {
         let pid = std::process::id();
         loop {
-            let _ = i.db.beat_heartbeat(pid);
+            match i.db.beat_heartbeat(pid) {
+                Ok(owner) => i.set_heartbeat_owner(owner),
+                // The ownership stays as it was; the next beat retries.
+                Err(e) => tracing::warn!("heartbeat: {e:#}"),
+            }
             if let Err(e) = i.reload_settings_if_changed() {
                 tracing::warn!("settings reload: {e:#}");
             }
@@ -109,9 +113,7 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
                 continue;
             }
             // Unreadable: the recording may still be needed.
-            let pending = inner.db.has_job("report", &name, &["pending", "running"])?
-                || inner.db.has_job("diarize", &name, &["pending", "running"])?;
-            if pending {
+            if processing_pending(inner, &name)? {
                 continue;
             }
             let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
@@ -119,6 +121,37 @@ pub(crate) fn run_once(inner: &Inner) -> Result<()> {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
+    }
+    Ok(())
+}
+
+/// Whether the meeting's processing is still to come: a `diarize` job (which retranscribes and
+/// diarizes from the recording) or a `report` job, pending or running.
+fn processing_pending(inner: &Inner, meeting_id: &str) -> Result<bool> {
+    Ok(inner.db.has_job("report", meeting_id, &["pending", "running"])?
+        || inner.db.has_job("diarize", meeting_id, &["pending", "running"])?)
+}
+
+/// With a 0-day audio retention, deletes the meeting's recording as soon as its processing is
+/// over, whatever the outcome: summary written or failed, confidential meeting ended, summary
+/// cancelled by a switch to confidential. Kept while the meeting is live or its processing is
+/// still to come ([`processing_pending`]); the periodic maintenance above stays the safety net.
+pub(crate) fn release_audio_if_done(inner: &Inner, meeting_id: &str) -> Result<()> {
+    if inner.settings().privacy.audio_retention_days != 0 {
+        return Ok(());
+    }
+    let Some(dir) = crate::paths::meeting_subdir(&crate::paths::cache_dir(), meeting_id) else { return Ok(()) };
+    if !dir.exists() {
+        return Ok(());
+    }
+    let live = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.status == "live");
+    if live || processing_pending(inner, meeting_id)? {
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => tracing::info!(meeting = meeting_id, "audio deleted after processing"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(meeting = meeting_id, "audio not deleted after processing: {e}"),
     }
     Ok(())
 }

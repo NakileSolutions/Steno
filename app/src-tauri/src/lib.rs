@@ -175,6 +175,18 @@ pub fn quit(app: &tauri::AppHandle) {
     });
 }
 
+/// The menu's "Latest answers" follows `recent_requests`: a request that finished, and any
+/// change to meetings (made confidential, deleted, "Delete all data"), which can hide some.
+/// Making the live meeting confidential goes through `set_confidential`, which emits
+/// `MeetingsChanged` too.
+fn needs_answers_refresh(ev: &CoreEvent) -> bool {
+    match ev {
+        CoreEvent::Request(r) => matches!(r.status.as_str(), "done" | "error" | "cancelled"),
+        CoreEvent::MeetingsChanged => true,
+        _ => false,
+    }
+}
+
 /// Relaie les événements du cœur vers la WebView, les notifications et l'icône.
 fn forward_events(app: tauri::AppHandle, core: Core) {
     let mut rx = core.subscribe();
@@ -188,7 +200,7 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
             match &ev {
                 CoreEvent::Live(st) => tray::refresh(&app, st),
                 CoreEvent::Notify { title, body, route } => notify::show(&app, title, body, route.as_deref()),
-                CoreEvent::Request(r) if matches!(r.status.as_str(), "done" | "error" | "cancelled") => tray::refresh_answers(&app),
+                _ if needs_answers_refresh(&ev) => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
                 // Language or shortcut changed: native menu labels.
@@ -584,6 +596,39 @@ mod tests {
         // A very long cause is cut at a character boundary.
         let long = "é".repeat(super::STARTUP_ERROR_MAX);
         assert!(super::startup_error_message("en", &long, logs).len() < 2 * super::STARTUP_ERROR_MAX);
+    }
+
+    /// The menu's latest answers are rebuilt when a request ends and when meetings change
+    /// (made confidential, deleted, all data deleted), not on every event.
+    #[test]
+    fn answers_refresh_on_finished_request_and_meetings_change() {
+        use steno_core::events::CoreEvent;
+        let request = |status: &str| {
+            CoreEvent::Request(steno_core::model::Request {
+                id: "r1".into(),
+                meeting_id: Some("m1".into()),
+                created_at: "2026-11-30T10:00:00+01:00".into(),
+                origin: "voice".into(),
+                intent: "ask".into(),
+                query: "What did we promise on pricing?".into(),
+                context_seconds: None,
+                tier: "fast".into(),
+                status: status.into(),
+                started_at: None,
+                finished_at: None,
+                error: None,
+                summary: None,
+                answer_md: None,
+                tools_used: vec![],
+                project_id: None,
+            })
+        };
+        assert!(super::needs_answers_refresh(&CoreEvent::MeetingsChanged));
+        for status in ["done", "error", "cancelled"] {
+            assert!(super::needs_answers_refresh(&request(status)), "{status}");
+        }
+        assert!(!super::needs_answers_refresh(&request("running")));
+        assert!(!super::needs_answers_refresh(&CoreEvent::CommandDetected { played: true }));
     }
 
     /// Set to "none", the feedback sound is never played by the app.
