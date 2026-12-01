@@ -94,10 +94,9 @@ pub(super) fn retranscribe_items(segs: &[Segment], has_me: bool, has_them: bool)
 /// Retranscription de fin de réunion (langue imposée, modèle plus précis que le direct).
 /// Renvoie le nombre de phrases réécrites ; `Ok(0)` si désactivée ou sans audio.
 pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usize> {
-    let language = inner.settings().audio.final_transcription.clone();
-    if language == "off" || language.is_empty() {
+    let Some(language) = inner.settings().final_language() else {
         return Ok(0);
-    }
+    };
     // The project's language wins over the settings' (retranscription stays off when disabled).
     let language = match inner.db.get_meeting(meeting_id)? {
         Some(m) => crate::report::meeting_language(inner, &m)?.unwrap_or(language),

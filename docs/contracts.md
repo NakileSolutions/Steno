@@ -278,8 +278,8 @@ command and every message against both sides.
   capture sans l'interrompre (au plus un court trou, horloge `t0/t1` conservée).
 - `start.language`: ISO code of the spoken language, hinted to the live recognizer. The core
   sends the language of the meeting's project when it sets one, else the end-of-meeting
-  retranscription language (`audio.final_transcription`) when one is set, otherwise the
-  interface language. The macOS sidecar passes it to Parakeet (FluidAudio
+  retranscription language (`audio.final_transcription`) when one is set (`auto`, the
+  default, is the interface language), otherwise (`off`) the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
   script filter; `fr` also blocks English function words, so an English meeting must not get
   it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
@@ -324,6 +324,8 @@ Même protocole ; ce qui diffère :
   Le cœur attribue ensuite `Eux-1`, `Eux-2`… aux segments `them` selon le chevauchement.
 - `retranscribe` (fin de réunion, avant la diarisation, si `audio.final_transcription` ≠ `off`) :
   chaque phrase est retranscrite depuis `me.wav` / `them.wav` avec Canary 1B v2, langue imposée.
+  The language is the project's when it sets one, else `audio.final_transcription`, where
+  `auto` means the interface language.
   `retranscription` ne liste que les phrases dont le nouveau texte est exploitable (non vide,
   sans boucle de répétition) ; les autres gardent le texte du direct. Le cœur remplace le texte
   (`segments.text`, index plein texte compris) et émet `steno://segment` pour chacune.
@@ -471,7 +473,7 @@ written as shown to them. Structure (valeurs par défaut) :
     "vocabulary": [],
     "end_grace_s": 60,
     "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
-    "final_transcription": "fr"   // langue de la retranscription de fin de réunion, ou "off"
+    "final_transcription": "auto" // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
   },
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,

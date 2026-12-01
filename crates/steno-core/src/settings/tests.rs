@@ -187,7 +187,7 @@ fn apps_de_visio() {
 fn theme_et_retranscription_valides() {
     let mut s = Settings::default();
     assert_eq!(s.profile.theme, "auto");
-    assert_eq!(s.audio.final_transcription, "fr");
+    assert_eq!(s.audio.final_transcription, "auto");
     s.profile.theme = "rose".into();
     s.audio.final_transcription = "FR ".into();
     let v = s.validated().unwrap();
@@ -207,6 +207,40 @@ fn live_language_follows_retranscription_then_interface() {
     s.audio.final_transcription = "off".into();
     assert_eq!(s.live_language(), "fr");
     s.profile.language = "en".into();
+    assert_eq!(s.live_language(), "en");
+}
+
+#[test]
+fn default_retranscription_follows_the_interface_language() {
+    let mut s = Settings::default();
+    s.profile.language = "en".into();
+    assert_eq!(s.live_language(), "en");
+    assert_eq!(s.final_language().as_deref(), Some("en"));
+    s.profile.language = "fr".into();
+    assert_eq!(s.live_language(), "fr");
+    assert_eq!(s.final_language().as_deref(), Some("fr"));
+    // `auto` survives validation (whatever its case), a save and a reload.
+    s.audio.final_transcription = " Auto".into();
+    let v = s.validated().unwrap();
+    assert_eq!(v.audio.final_transcription, "auto");
+    let db = Db::open_in_memory().unwrap();
+    v.save(&db).unwrap();
+    assert_eq!(Settings::load(&db).unwrap().audio.final_transcription, "auto");
+}
+
+#[test]
+fn saved_retranscription_language_is_kept_over_the_interface_language() {
+    // Settings saved before `auto` existed hold the old default `fr`: it stays an explicit choice.
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("audio", r#"{"final_transcription":"fr"}"#).unwrap();
+    db.set_setting("profile", r#"{"language":"en"}"#).unwrap();
+    let s = Settings::load(&db).unwrap().validated().unwrap();
+    assert_eq!(s.audio.final_transcription, "fr");
+    assert_eq!(s.live_language(), "fr");
+    assert_eq!(s.final_language().as_deref(), Some("fr"));
+    let mut s = s;
+    s.audio.final_transcription = "off".into();
+    assert_eq!(s.final_language(), None);
     assert_eq!(s.live_language(), "en");
 }
 

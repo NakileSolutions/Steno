@@ -14,7 +14,7 @@
     { id: 'aside', label: tk('Aparté (maintenir)') },
     { id: 'quick_note', label: tk('Note rapide') },
   ] as const;
-  const FINAL_LANGUAGES = [['off', tk('Désactivée (garder le direct)')], ...SPOKEN_LANGUAGES] as const;
+  const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...SPOKEN_LANGUAGES] as const;
 </script>
 
 <InputDevice bind:settings={settings} />
@@ -34,7 +34,7 @@
 <div class="field">
   <label class="field-label" for="final-tr">{t('Retranscription finale')}<span class="hint">{t('À la fin de la réunion, un modèle plus précis réécrit la transcription dans la langue choisie (évite le mélange français / anglais). Premier usage : téléchargement d’environ 1 Go.')}</span></label>
   <div class="field-body">
-    <select id="final-tr" class="input" value={settings.audio.final_transcription ?? 'fr'} onchange={(e) => (settings.audio.final_transcription = e.currentTarget.value)}>
+    <select id="final-tr" class="input" value={settings.audio.final_transcription ?? 'auto'} onchange={(e) => (settings.audio.final_transcription = e.currentTarget.value)}>
       {#each FINAL_LANGUAGES as [v, l] (v)}<option value={v}>{t(l)}</option>{/each}
     </select>
   </div>

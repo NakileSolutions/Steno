@@ -199,6 +199,7 @@ pub struct AudioSettings {
     pub shortcuts: Shortcuts,
     /// Retranscription de fin de réunion avec un modèle plus précis, langue imposée
     /// (code ISO, ex. `fr`) ; `off` pour garder la transcription du direct.
+    /// `auto` (default) follows the interface language (see `Settings::final_language`).
     pub final_transcription: String,
 }
 
@@ -219,10 +220,14 @@ impl Default for AudioSettings {
             vocabulary: vec![],
             end_grace_s: 60,
             shortcuts: Shortcuts::default(),
-            final_transcription: "fr".into(),
+            final_transcription: FINAL_TRANSCRIPTION_AUTO.into(),
         }
     }
 }
+
+/// `audio.final_transcription` value that follows the interface language. Settings saved
+/// before it existed keep their explicit language (`fr` was the default).
+pub(crate) const FINAL_TRANSCRIPTION_AUTO: &str = "auto";
 
 /// Langues de la retranscription de fin de réunion (modèle Canary 1B v2).
 pub(crate) const FINAL_LANGUAGES: &[&str] = &[

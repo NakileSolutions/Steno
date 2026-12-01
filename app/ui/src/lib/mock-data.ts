@@ -499,7 +499,7 @@ export function defaultSettings(): Settings {
       input_device_name: null,
       call_apps: defaultCallApps(),
       silence_ms: 1000,
-      final_transcription: 'fr',
+      final_transcription: 'auto',
       vocabulary: ['ms-booking', 'ms-stations', 'ms-pricing', 'ORION', 'Brindille'],
       shortcuts: { toggle: 'Ctrl+Alt+S', aside: 'Ctrl+Alt+Space', quick_note: 'Ctrl+Alt+N' },
     },
