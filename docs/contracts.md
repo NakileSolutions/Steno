@@ -160,6 +160,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   deletes transcripts. Within a minute (or at the next start), the maintenance task takes
   today's backup again, deletes every other backup of both kinds, then clears the key if it
   still holds the value it read.
+- Maintenance pass (20 s after start, then every 6 h): transcript retention (settings, then
+  each project), backup refresh, backup pruning, today's backup, audio cleanup. Each step runs
+  even when another one failed; each failure is logged with its cause. `runtime` key
+  `backup_failure` (JSON `{since, error, notified}`): set when writing a backup fails (`since`:
+  first failure in a row, `notified`: day of the last notification, at most one a day);
+  deleted once a backup is written. `steno doctor` shows it as a "Sauvegardes" warning.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):

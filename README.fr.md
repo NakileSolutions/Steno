@@ -319,6 +319,9 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
   Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
   remplace dans la minute par une copie neuve qui ne les contient plus.
+  Une sauvegarde qui échoue (disque plein…) n'empêche jamais la rétention ni la suppression des
+  anciens fichiers audio ; vous êtes prévenu par une notification (une fois par jour) et
+  `steno doctor` en donne la cause.
 - **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
   et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
   texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
