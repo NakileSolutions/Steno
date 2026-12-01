@@ -314,6 +314,12 @@ pub(crate) fn report_now(window: tauri::WebviewWindow, st: State<'_, AppState>, 
 }
 
 #[tauri::command]
+pub(crate) async fn retry_with_agent(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, agent: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.retry_with_agent(&id, &agent).await.map_err(er)
+}
+
+#[tauri::command]
 pub(crate) fn list_report_templates(st: State<'_, AppState>) -> Vec<steno_core::report::Template> {
     st.core.report_templates()
 }

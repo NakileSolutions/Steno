@@ -171,6 +171,21 @@
   </div>
 </div>
 
+<div class="field">
+  <label class="field-label" for="quota-backup">{t('Agent de secours si le quota est épuisé')}<span class="hint">{t('Quand le quota de votre agent est épuisé, le compte rendu, la corrélation, l’état du projet et la vérification des actions partent vers cet agent au lieu d’attendre. Jamais pour une réunion ou un projet confidentiel ; même politique en lecture seule.')}</span></label>
+  <div class="field-body">
+    <select id="quota-backup" class="input" value={settings.agent.quota_backup ?? ''} onchange={(e) => (settings.agent.quota_backup = e.currentTarget.value)}>
+      <option value="">{t('Aucun : attendre le retour du quota')}</option>
+      {#each sorted.filter((a) => (a.installed && a.id !== 'custom') || a.id === settings.agent.quota_backup) as a (a.id)}
+        <option value={a.id}>{agentName(a.id, agents)}{a.installed ? '' : ` (${t('non installé')})`}</option>
+      {/each}
+    </select>
+    {#if settings.agent.quota_backup === 'local'}
+      <p class="faint small" data-local-backup>{t('L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.')}</p>
+    {/if}
+  </div>
+</div>
+
 <h2 class="group-title">{t('Skills')}</h2>
 <div class="field">
   <div class="field-label">{t('Pendant les recherches')}<span class="hint">{t('Claude Code : l’agent peut charger vos skills (Jira, Datadog, code…) pour aller droit aux bonnes requêtes. Toujours en lecture seule : un skill qui publie reste bloqué.')}</span></div>

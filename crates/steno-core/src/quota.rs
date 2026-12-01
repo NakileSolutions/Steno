@@ -5,6 +5,12 @@
 //!
 //! A deferred job goes back to `pending` with a `not_before` time: the reset time the CLI gave, or
 //! an increasing backoff. Its payload keeps `quota: {agent, tries, since}`.
+//!
+//! Text only goes to the agent the user picked (`AGENTS.md` rule 3), so another agent is never
+//! chosen behind their back: a job is handed to another one (payload `agent`) only when the user
+//! picks it for this summary (`Core::retry_with_agent`), or when they turned on a backup agent in
+//! Settings (`agent.quota_backup`, off by default). Never for a confidential meeting or project, and
+//! under the same read-only policy as any run.
 
 use crate::agents::AgentError;
 use crate::core::Inner;
@@ -46,6 +52,97 @@ pub(crate) fn exhausted(err: &anyhow::Error) -> Option<(&'static str, Option<Tim
         Some(AgentError::QuotaExhausted { agent, resets_at }) => Some((agent, *resets_at)),
         _ => None,
     }
+}
+
+tokio::task_local! {
+    /// Agent the running job was handed to (payload `agent`).
+    static JOB_AGENT: String;
+}
+
+/// Runs `job` with the agent it was handed to, if any: every settings read of the job (which agent
+/// runs it, which agent its summary is credited to) sees that agent for every use.
+pub(crate) async fn with_job_agent<F: Future>(job: &Job, run: F) -> F::Output {
+    match job.payload.get("agent").and_then(|a| a.as_str()).filter(|a| !a.is_empty()) {
+        Some(agent) => JOB_AGENT.scope(agent.to_string(), run).await,
+        None => run.await,
+    }
+}
+
+/// The agent the running job was handed to (see [`with_job_agent`]).
+pub(crate) fn job_agent() -> Option<String> {
+    JOB_AGENT.try_with(Clone::clone).ok()
+}
+
+/// Whether the job works on a confidential meeting or project. Fails closed: what cannot be read
+/// counts as confidential.
+fn confidential(inner: &Inner, job: &Job) -> bool {
+    let read = || -> Result<bool> {
+        let meeting = job.meeting_id.as_deref().map(|m| inner.db.get_meeting(m)).transpose()?.flatten();
+        if meeting.as_ref().is_some_and(|m| m.confidential) {
+            return Ok(true);
+        }
+        let project = meeting.as_ref().and_then(|m| m.project_id).or_else(|| job.payload.get("project_id").and_then(|v| v.as_i64()));
+        Ok(match project {
+            Some(p) => inner.db.get_project(p)?.is_none_or(|p| p.confidential),
+            None => false,
+        })
+    };
+    read().unwrap_or(true)
+}
+
+/// Whether a waiting job may be handed to `agent` (id): a known agent, installed, not `custom` (its
+/// output cannot be read, nor its tools held to the read-only policy), and not the one out of quota
+/// (`failing`, display name).
+pub(crate) async fn usable_agent(agent: &str, failing: &str) -> bool {
+    if agent == "custom" {
+        return false;
+    }
+    let Some(adapter) = crate::agents::adapter_for(agent, "") else { return false };
+    if adapter.display_name() == failing {
+        return false;
+    }
+    let found = adapter.detect().await;
+    found.installed && found.error.is_none()
+}
+
+/// The backup agent the job goes to now that `failing` (display name) is out of quota: the one set
+/// in Settings, when it is on, installed and another agent, the job was not already handed to
+/// another agent, and nothing confidential is involved. The local AI only takes summaries.
+pub(crate) async fn backup_for(inner: &Inner, job: &Job, failing: &str) -> Option<String> {
+    let backup = inner.settings().agent.quota_backup.trim().to_string();
+    if backup.is_empty() || !backup_takes(&backup, &job.kind) || job.payload.get("agent").is_some() || confidential(inner, job) {
+        return None;
+    }
+    usable_agent(&backup, failing).await.then_some(backup)
+}
+
+/// The backup agent takes jobs of this kind: the deferred ones, and only summaries for the local
+/// AI (the other jobs wait for the quota).
+pub(crate) fn backup_takes(backup: &str, kind: &str) -> bool {
+    DEFERRED_KINDS.contains(&kind) && (backup != crate::local_model::AGENT_ID || kind == "report")
+}
+
+/// Hands the job waiting for the quota to `agent`, which runs it now: the backup agent set in
+/// Settings, after the first agent ran out of quota.
+pub(crate) fn hand_over(inner: &Inner, job: &Job, failing: &str, agent: &str, error: &str) -> Result<()> {
+    let mut payload = job.payload.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        fields.insert("agent".into(), agent.into());
+    }
+    if inner.db.defer_job(job, &payload, &crate::db::utc_in(0), error)? {
+        tracing::info!(job = job.id, kind = %job.kind, agent, "job handed to the backup agent");
+        let name = crate::agents::adapter_for(agent, "").map_or_else(|| agent.to_string(), |a| a.display_name().to_string());
+        let body = inner.tr(
+            &format!("Quota de {failing} épuisé : confié à {name}, l'agent de secours choisi dans les réglages."),
+            &format!("{failing} quota exhausted: handed to {name}, the backup agent chosen in Settings."),
+        );
+        notify(inner, job, Notice::HandedOver, &body);
+        if job.meeting_id.is_some() {
+            inner.emit(CoreEvent::MeetingsChanged);
+        }
+        inner.jobs_notify.notify_one();
+    }
+    Ok(())
 }
 
 /// `t` plus `d`, saturating at the last representable time.
@@ -138,6 +235,8 @@ pub(crate) fn defer(inner: &Inner, job: &Job, agent: &'static str, resets_at: Op
     let mut payload = job.payload.clone();
     if let Some(fields) = payload.as_object_mut() {
         fields.insert("quota".into(), serde_json::json!({ "agent": agent, "tries": tries + 1, "since": crate::db::utc_rfc3339(since) }));
+        // Once the quota is back, the job goes to the agent the user chose again.
+        fields.remove("agent");
     }
     let until = crate::db::utc_rfc3339(at);
     if !inner.db.defer_job(job, &payload, &until, error)? {
@@ -148,17 +247,37 @@ pub(crate) fn defer(inner: &Inner, job: &Job, agent: &'static str, resets_at: Op
         inner.emit(CoreEvent::MeetingsChanged);
     }
     if tries == 0 {
-        notify(inner, job, &deferred_notice(inner.lang(), agent, at, resets_at.is_some_and(|r| r > now), now, &TimeZone::system()));
+        let mut body = deferred_notice(inner.lang(), agent, at, resets_at.is_some_and(|r| r > now), now, &TimeZone::system());
+        if job.meeting_id.is_some() {
+            body.push(' ');
+            body.push_str(
+                &inner.tr(
+                    "Ouvrez la réunion pour réessayer ou choisir un autre agent.",
+                    "Open the meeting to try again or pick another agent.",
+                ),
+            );
+        }
+        notify(inner, job, Notice::Waiting, &body);
     }
     Ok(Deferral::Done)
 }
 
-fn notify(inner: &Inner, job: &Job, body: &str) {
-    let title = match job.kind.as_str() {
-        "report" => inner.tr("⏳ Compte rendu en attente de quota", "⏳ Summary waiting for quota"),
-        "correlate" => inner.tr("⏳ Corrélation en attente de quota", "⏳ Correlation waiting for quota"),
-        crate::action_check::KIND => inner.tr("⏳ Vérification des actions en attente de quota", "⏳ Action check waiting for quota"),
-        crate::project_status::KIND => inner.tr("⏳ État du projet en attente de quota", "⏳ Project status waiting for quota"),
+/// What a quota notification tells.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notice {
+    /// The job waits for the quota.
+    Waiting,
+    /// The job went to the backup agent.
+    HandedOver,
+}
+
+fn notify(inner: &Inner, job: &Job, notice: Notice, body: &str) {
+    let title = match (job.kind.as_str(), notice) {
+        (_, Notice::HandedOver) if DEFERRED_KINDS.contains(&job.kind.as_str()) => inner.tr("🔁 Agent de secours", "🔁 Backup agent"),
+        ("report", _) => inner.tr("⏳ Compte rendu en attente de quota", "⏳ Summary waiting for quota"),
+        ("correlate", _) => inner.tr("⏳ Corrélation en attente de quota", "⏳ Correlation waiting for quota"),
+        (crate::action_check::KIND, _) => inner.tr("⏳ Vérification des actions en attente de quota", "⏳ Action check waiting for quota"),
+        (crate::project_status::KIND, _) => inner.tr("⏳ État du projet en attente de quota", "⏳ Project status waiting for quota"),
         _ => return,
     };
     let project = job.payload.get("project_id").and_then(|v| v.as_i64());
@@ -175,6 +294,16 @@ fn notify(inner: &Inner, job: &Job, body: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_local_ai_backs_up_summaries_only() {
+        assert!(super::backup_takes("local", "report"));
+        for kind in ["correlate", crate::action_check::KIND, crate::project_status::KIND, "request"] {
+            assert!(!super::backup_takes("local", kind), "{kind}");
+        }
+        assert!(super::backup_takes("codex", "correlate"));
+        assert!(!super::backup_takes("codex", "request"), "live requests never wait");
+    }
+
     use super::*;
 
     fn t(s: &str) -> Timestamp {

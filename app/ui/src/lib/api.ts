@@ -265,6 +265,8 @@ export const api = {
   templateFromExample: (example: string) => call<TemplateDraft>('template_from_example', { example }),
   /** La rédaction du compte rendu part sans attendre la fin du délai de contexte. */
   reportNow: (id: string) => call<null>('report_now', { id }),
+  /** Le compte rendu (ou la corrélation) qui attend le quota part tout de suite avec cet agent, cette fois seulement. */
+  retryWithAgent: (id: string, agent: string) => call<null>('retry_with_agent', { id, agent }),
   correlate: (id: string) => call<null>('correlate', { id }),
   exportMeeting: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt' = 'markdown') =>
     call<string>('export_meeting', format === 'markdown' ? { id } : { id, format }),

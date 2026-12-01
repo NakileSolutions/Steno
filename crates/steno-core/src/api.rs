@@ -81,6 +81,7 @@ pub const COMMANDS: &[&str] = &[
     "steno_skill_status",
     "install_steno_skill",
     "report_now",
+    "retry_with_agent",
     "get_update_status",
     "check_update",
     "install_update",
@@ -276,6 +277,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "install_steno_skill" => ok(core.install_steno_skill().await.map_err(e)?),
         "template_from_example" => ok(core.template_from_example(&a.s("example")?).await.map_err(e)?),
         "report_now" => ok(core.report_now(&a.s("id")?).map_err(e)?),
+        "retry_with_agent" => ok(core.retry_with_agent(&a.s("id")?, &a.s("agent")?).await.map_err(e)?),
         "get_update_status" => ok(core.update_status()),
         "upcoming" => {
             let days: Option<i64> = a.opt("days")?;

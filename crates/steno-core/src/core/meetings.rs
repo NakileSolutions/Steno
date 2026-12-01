@@ -133,6 +133,32 @@ impl Core {
         Ok(())
     }
 
+    /// « Utiliser Codex pour ce compte rendu ? », confirmed by the user: the summary (or the
+    /// correlation) waiting for the agent's quota runs now with `agent`, this once. Only an
+    /// installed agent other than the one out of quota (`custom` excepted), never for a
+    /// confidential meeting or project; the run keeps the read-only policy of any run.
+    pub async fn retry_with_agent(&self, id: &str, agent: &str) -> Result<()> {
+        let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        let project_confidential = match m.project_id {
+            Some(p) => self.inner.db.get_project(p)?.context("projet introuvable")?.confidential,
+            None => false,
+        };
+        if m.confidential || project_confidential {
+            bail!("réunion confidentielle : aucun appel IA");
+        }
+        let wait = self.inner.db.quota_wait(id)?.context("rien n'attend le quota de l'agent")?;
+        if !crate::quota::usable_agent(agent, &wait.agent).await {
+            bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
+        }
+        if !self.inner.db.hand_job_to(&wait.kind, id, agent)? {
+            bail!("rien n'attend le quota de l'agent");
+        }
+        tracing::info!(meeting = id, kind = %wait.kind, agent, "waiting job handed to the agent the user chose");
+        self.inner.jobs_notify.notify_one();
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
     // ---------- Contexte et documents ----------
 
     pub fn meeting_context(&self, id: &str) -> Result<crate::context::MeetingContext> {

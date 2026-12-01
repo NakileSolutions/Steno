@@ -421,6 +421,7 @@ pub fn run() {
             commands::steno_skill_status,
             commands::install_steno_skill,
             commands::report_now,
+            commands::retry_with_agent,
             commands::get_update_status,
             commands::upcoming,
             commands::plan_meeting,

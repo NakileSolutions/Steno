@@ -307,6 +307,8 @@ export type Settings = {
     live_context_seconds: number;
     /** Recherches : l'agent peut utiliser les skills de l'utilisateur (Claude Code). */
     use_skills: boolean;
+    /** Agent de secours quand le quota de l'agent choisi est épuisé (identifiant ; vide = désactivé). */
+    quota_backup?: string;
     /** Modèle local (identifiant du catalogue) qui rédige les comptes rendus avec l'agent `local` ; vide = celui par défaut. */
     local_model: string;
   };

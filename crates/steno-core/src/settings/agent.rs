@@ -42,6 +42,11 @@ pub struct AgentSettings {
     /// Laisser l'agent utiliser les skills de l'utilisateur pendant les recherches (Claude
     /// Code : outil `Skill`, toujours sous la politique lecture seule).
     pub use_skills: bool,
+    /// Agent asked instead when the chosen one is out of quota (issue #506), for summaries,
+    /// correlations, project statuses and action checks: an agent id (`codex`…; a local summary
+    /// engine may later be one), empty = off (default): the job waits for the quota. Never for a
+    /// confidential meeting or project; same read-only policy as any run.
+    pub quota_backup: String,
     /// Local model that writes the summaries when the agent `local` is chosen: id of an entry of
     /// the catalogue (`agent/local-models.json`); empty = the catalogue's default.
     pub local_model: String,
@@ -60,6 +65,7 @@ impl Default for AgentSettings {
             live_tool_budget: 15,
             live_context_seconds: 120,
             use_skills: true,
+            quota_backup: String::new(),
             local_model: String::new(),
         }
     }
