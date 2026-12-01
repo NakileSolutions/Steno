@@ -162,7 +162,8 @@ impl Inner {
     }
 
     /// After a change that withdrew meetings or projects was committed: stops the runs that read
-    /// them, and tells the app about the requests it cancelled.
+    /// them, tells the app about the requests it cancelled, and removes the automatic exports of
+    /// the meetings made confidential or deleted.
     pub(crate) fn settle(&self, w: &Withdrawn) {
         for run in self.runs.lock().unwrap_or_else(|e| e.into_inner()).runs.values_mut() {
             if run.scope.touched_by(w) {
@@ -181,7 +182,12 @@ impl Inner {
         }
         for id in &w.confidential {
             self.set_live_state_of(id, |m| m.confidential = true);
+            // Its summary was cancelled: with a 0-day retention, its recording goes now.
+            if let Err(e) = crate::maintenance::release_audio_if_done(self, id) {
+                tracing::warn!("cannot tell whether the audio of meeting {id} may be deleted: {e:#}");
+            }
         }
+        self.remove_auto_exports(w.confidential.iter().chain(&w.deleted));
     }
 
     fn announce_cancelled(&self, request_id: &str) -> Result<()> {

@@ -140,11 +140,13 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
 /// Écrit `<dossier>/<id>.md` et renvoie le chemin.
 /// Automatic export (Settings → Privacy): never a confidential meeting. Confidentiality is
 /// read again before and after writing a temporary file, which is only renamed if the
-/// meeting has not switched to confidential in the meantime.
+/// meeting has not switched to confidential in the meantime, and once more after the rename:
+/// a meeting made confidential or deleted while the file was being moved into place loses it,
+/// whichever of this check and the removal that follows the switch comes last.
 pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
-    if !crate::paths::valid_meeting_id(id) {
+    let Some(p) = auto_export_path(dir, id) else {
         bail!("identifiant de réunion invalide");
-    }
+    };
     let confidential = || -> Result<bool> { Ok(db.get_meeting(id)?.map(|m| m.confidential).unwrap_or(true)) };
     if confidential()? {
         return Ok(None);
@@ -157,9 +159,29 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
         let _ = std::fs::remove_file(&tmp);
         return Ok(None);
     }
-    let p = dir.join(format!("{id}.md"));
     std::fs::rename(&tmp, &p)?;
+    if confidential()? {
+        remove_auto_export(dir, id);
+        return Ok(None);
+    }
     Ok(Some(p))
+}
+
+/// File written by [`auto_export`] for a meeting: `<dir>/<id>.md`. `None` when the id could
+/// name a file elsewhere (path separators, `..`).
+pub(crate) fn auto_export_path(dir: &Path, id: &str) -> Option<PathBuf> {
+    crate::paths::valid_meeting_id(id).then(|| dir.join(format!("{id}.md")))
+}
+
+/// Removes the automatic export of a meeting made confidential or deleted: exactly
+/// `<dir>/<id>.md`, the file [`auto_export`] writes, and nothing else in the folder.
+pub(crate) fn remove_auto_export(dir: &Path, id: &str) {
+    let Some(p) = auto_export_path(dir, id) else { return };
+    match std::fs::remove_file(&p) {
+        Ok(()) => tracing::info!("automatic export of meeting {id} removed"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("automatic export of meeting {id} not removed ({}): {e}", p.display()),
+    }
 }
 
 /// Writes `<dir>/<id>.<extension>` in the given format (see [`FORMATS`]) and returns the path.

@@ -43,7 +43,7 @@ Useful environment variables:
 | `STENO_TAP_MODE=global` | plan B: tap on all of the Mac's audio except Sténo (if an app outputs audio through an unidentified process) |
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
 | `STENO_MODELS_DIR=<dir>` | models directory for all four models, one subfolder each (`parakeet-tdt-v3`, `silero-vad`, `diarizer`, `canary-1b-v2`); otherwise FluidAudio's default cache |
-| `STENO_AUDIO_DEBUG=1` | verbose logs on stderr |
+| `STENO_AUDIO_DEBUG=1` | verbose logs on stderr; only these DEBUG lines carry the words of the sentences the filter drops or keeps as doubtful and the call window title (INFO lines give the channel, length, duration and whether a title was found). The core copies stderr into `steno.log`, DEBUG lines only when `RUST_LOG` allows `debug`: leave it off before attaching logs to a bug report |
 
 Other commands: `--version`, `--help`, `--list-devices` (microphones and outputs with their UID, as
 the `devices` message presents them, then every HAL device with the reason it was excluded, if

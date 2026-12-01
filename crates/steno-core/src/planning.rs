@@ -240,8 +240,10 @@ pub(crate) async fn link_calendar(inner: &Inner, meeting_id: &str, call_title: O
     let events = calendar_events(inner, Some(from), Some(to)).await?;
     if let Some(ev) = event_for_now(&events, call_title, now.timestamp()) {
         inner.db.set_meeting_event(meeting_id, Some(&ev.id), ev.series.as_deref(), Some(&ev.title))?;
-        inner.db.set_participants(meeting_id, &participants_from_event(ev))?;
-        tracing::info!("réunion {meeting_id} : invités de « {} » rattachés", ev.title);
+        let participants = participants_from_event(ev);
+        inner.db.set_participants(meeting_id, &participants)?;
+        // A count, not the event title: steno.log ends up in bug reports.
+        tracing::info!("meeting {meeting_id}: {} calendar event attendees attached", participants.len());
         crate::core::join_series_project(inner, meeting_id)?;
     }
     Ok(())

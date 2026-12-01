@@ -185,6 +185,8 @@ export function createMockBackend(): Backend {
   let settings: Settings = loadSettings();
   let connectors = seedConnectors();
   let repos = seedRepos();
+  // As in the core, a removed repository's id is never given again.
+  let nextRepoId = Math.max(0, ...repos.map((r) => r.id)) + 1;
   const agents = seedAgents();
   const audioDevices = seedAudioDevices();
   const unplugged = new Set<string>();
@@ -1290,7 +1292,7 @@ export function createMockBackend(): Backend {
     add_repo: (a) => {
       const path = String(a.path);
       if (repos.some((r) => r.path === path)) throw 'Ce dossier est déjà dans la liste.';
-      const r: Repo = { id: Math.max(0, ...repos.map((x) => x.id)) + 1, label: (a.label as string) || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
+      const r: Repo = { id: nextRepoId++, label: (a.label as string) || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
       repos.push(r);
       return clone(r);
     },
@@ -1301,6 +1303,8 @@ export function createMockBackend(): Backend {
     },
     remove_repo: (a) => {
       repos = repos.filter((x) => x.id !== a.id);
+      // As in the core: the id leaves every project's allowlist (an empty one reads no repository).
+      for (const p of projects) if (p.repo_ids) p.repo_ids = p.repo_ids.filter((id) => id !== a.id);
       return null;
     },
     pick_folder: async () => {

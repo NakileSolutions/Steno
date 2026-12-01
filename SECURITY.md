@@ -24,7 +24,8 @@ Only the latest version of the main branch receives security fixes.
 
 - **Audio**: captured and transcribed locally (Neural Engine / GPU on a Mac, CPU on Linux).
   Never sent over the network. Temporary files (`~/Library/Caches/Steno/<meeting>` on macOS,
-  `~/.cache/Steno/<meeting>` on Linux) are deleted after the summary, unless you chose a
+  `~/.cache/Steno/<meeting>` on Linux) are deleted once the meeting is processed (after the
+  summary, written or failed, or as soon as a confidential meeting ends), unless you chose a
   retention period (0 days by default).
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
   `~/.local/share/Steno/steno.db` on Linux, mode 600), daily local backup (last 7). No Sténo
@@ -34,13 +35,14 @@ Only the latest version of the main branch receives security fixes.
 - **"Delete everything"** (Settings → Privacy) deletes every meeting (transcript, speakers,
   notes, requests, summaries and their versions, decisions, actions, context, attached
   documents, participants), every project, the saved repositories and detected connectors,
-  the pending jobs, the dismissed project suggestions, the backups (`backups/`: daily and
+  the pending jobs, the dismissed project suggestions, the automatic exports
+  (`<folder>/<meeting id>.md` in the automatic export folder), the backups (`backups/`: daily and
   pre-migration copies), the agents' working folders (`runs/`) and the temporary audio, and
   empties the log files (`logs/`). The database is then rewritten (`VACUUM`) and its
   write-ahead log emptied, so the deleted text is left neither in `steno.db` nor in
   `steno.db-wal`. It keeps the settings (including your profile, the consent message, the
-  excluded titles and summary templates), the downloaded audio models, the Markdown exports,
-  and what your agent CLI keeps in its own session history (for example under `~/.claude` or
+  excluded titles and summary templates), the downloaded audio models, the files you exported
+  by hand (and any other file in the export folder), and what your agent CLI keeps in its own session history (for example under `~/.claude` or
   `~/.codex`). Files are removed, not overwritten: only disk encryption (FileVault, LUKS)
   protects the blocks they used on the disk.
 
@@ -60,6 +62,10 @@ Only the latest version of the main branch receives security fixes.
 - **Switching to confidential mid-meeting**: the meeting's pending jobs (summary, correlation,
   export, requests) are cancelled, running agent runs are stopped, and automatic export never
   writes a confidential meeting.
+- **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
+  including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
+  that was being written when it switched removes the file it just wrote. Nothing else in the
+  folder is removed. Making it non-confidential again exports it again.
 - The **audio models** are downloaded from Hugging Face on first use; no data is sent during
   this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version

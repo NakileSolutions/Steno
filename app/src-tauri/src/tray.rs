@@ -39,6 +39,8 @@ pub(crate) struct TrayItems {
     /// A meeting was live at the last refresh: when it ends, the "Confidential meeting"
     /// checkbox is cleared (the choice only applies to one meeting).
     was_live: AtomicBool,
+    /// Last content of "Latest answers" (language, ids and labels): rebuilt only if it changes.
+    answers_shown: std::sync::Mutex<String>,
 }
 
 /// Fixed menu labels, in the settings language.
@@ -121,6 +123,16 @@ pub(crate) fn refresh_answers(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
     let core = app.state::<crate::AppState>().core.clone();
     let recent = core.recent_requests(RECENT_ANSWERS).unwrap_or_default();
+    // Meetings change often (titles, reports): the submenu is only rewritten when what it shows
+    // does (on Linux, each change goes through D-Bus).
+    let key = format!("{}|{:?}", core_lang(app), recent.iter().map(|r| (&r.id, answer_label(r))).collect::<Vec<_>>());
+    {
+        let mut shown = items.answers_shown.lock().unwrap_or_else(|e| e.into_inner());
+        if *shown == key {
+            return;
+        }
+        *shown = key;
+    }
     if let Ok(old) = items.answers.items() {
         for it in old {
             let _ = items.answers.remove(&it);
@@ -268,6 +280,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         quit,
         shown: std::sync::Mutex::new(String::new()),
         was_live: AtomicBool::new(false),
+        answers_shown: std::sync::Mutex::new(String::new()),
     });
     refresh_answers(app);
 
