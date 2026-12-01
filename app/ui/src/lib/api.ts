@@ -47,7 +47,39 @@ export function httpErrorMessage(status: number, body: string): string {
   return body.trim() || t('Erreur {status} du serveur Sténo.', { status });
 }
 
-export function httpBackend(base = ''): Backend {
+/**
+ * API token of `steno serve`: `?token=` in the address it prints at start. Kept for the tab's
+ * session and removed from the address bar, so a reload or a route change keeps working and
+ * the token does not linger in the history. Empty when absent (Playwright sends it as a header).
+ */
+export function httpToken(): string {
+  if (typeof location === 'undefined') return '';
+  const key = 'steno.serveToken';
+  const url = new URL(location.href);
+  const fromUrl = url.searchParams.get('token');
+  if (fromUrl) {
+    try {
+      sessionStorage.setItem(key, fromUrl);
+    } catch {
+      // Storage unavailable: the token still works until the page is reloaded.
+    }
+    url.searchParams.delete('token');
+    try {
+      history.replaceState(history.state, '', url.toString());
+    } catch {
+      // Address bar left as is.
+    }
+    return fromUrl;
+  }
+  try {
+    return sessionStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function httpBackend(base = '', token = httpToken()): Backend {
+  const tokenHeader: Record<string, string> = token ? { 'X-Steno-Token': token } : {};
   // Commandes traitées dans la page : pas de boîte de dialogue native hors de Tauri.
   const local: Record<string, () => unknown> = { pick_folder: () => null };
 
@@ -77,7 +109,8 @@ export function httpBackend(base = ''): Backend {
   };
   const ensureSource = () => {
     if (es) return;
-    es = new EventSource(`${base}/api/events`);
+    // `EventSource` cannot send headers: the token goes in the query string.
+    es = new EventSource(`${base}/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
     es.addEventListener('error', () => (lostOnce = true));
     es.addEventListener('open', () => {
       if (!lostOnce) return;
@@ -95,7 +128,7 @@ export function httpBackend(base = ''): Backend {
       try {
         res = await fetch(`${base}/api/invoke/${encodeURIComponent(cmd)}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...tokenHeader },
           body: JSON.stringify(args ?? {}),
         });
       } catch {

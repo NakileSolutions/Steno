@@ -22,6 +22,11 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   `agent/playbooks/*.md`, complétées par le profil) y sont écrites au format du CLI :
   `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` ou `INSTRUCTIONS.md`.
 - L'invite est envoyée sur l'**entrée standard** (pas de limite de taille de ligne de commande).
+  Grok and Antigravity document no way to read a single prompt from standard input: their
+  full prompt, instructions included, goes to a mode 600 file of the run folder
+  (`.steno/prompt-<run>.md`, removed after the run), and `-p` only names that file. The prompt
+  never goes through the command line, whose arguments every local account can read and
+  whose single argument Linux limits to 128 KiB.
 - Les clés d'API présentes dans l'environnement (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY`…) sont **retirées** de l'environnement de l'agent, sauf si « Autoriser
   l'utilisation d'une clé API » est coché : l'agent utilise donc l'abonnement du dev.
@@ -146,21 +151,27 @@ fournir, saisie libre sinon) et le niveau de réflexion.
 ## `antigravity` (expérimental)
 
 ```
-agy -p "<consignes + invite>" --output-format json [--model <slug>] [--effort <niveau>] [--conversation <id>]
+agy -p "<short instruction naming the prompt file>" --output-format json [--model <slug>]
+    [--effort <niveau>] [--conversation <id>]
 ```
 
 Sortie : `{conversation_id, status, response, error, …}`. En mode non interactif, tout outil
 qui demande une approbation est refusé d'office ; on ne passe jamais
 `--dangerously-skip-permissions`. Fichier de consignes lu par le CLI non confirmé : les
-consignes sont incluses dans l'invite. Doc : https://antigravity.google/docs/cli/reference/
+consignes sont incluses dans le fichier d'invite, que l'agent lit avec son outil de lecture. Doc : https://antigravity.google/docs/cli/reference/
 
 ## `grok` (expérimental)
 
 ```
-grok -p "<invite>" --output-format json --no-auto-update --disable-web-search --no-subagents
-     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Read,Grep sans outils)
-     --rules "<consignes>" [-m <modèle>] [--effort <niveau>] [-s <uuid de session>]
+grok -p "<short instruction naming the prompt file>" --output-format json --no-auto-update
+     --disable-web-search --no-subagents
+     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Grep sans outils)
+     [-m <modèle>] [--effort <niveau>] [-s <uuid de session>]
 ```
+
+The instructions are in the prompt file rather than in `--rules` (an argument as well). `Read`
+stays allowed even for a task without tools, so that Grok can read that file; the file then
+asks it to use no other tool.
 
 Forme de la sortie JSON non documentée (lecture souple : `result`/`response`/`text`,
 `session_id`). Syntaxe de `--disallowed-tools` à vérifier (S3). Doc :
@@ -200,8 +211,12 @@ opencode run --format json --agent steno-lecture|steno-sans-outil [-m provider/m
              [--session <id>] "<short instruction>"     # prompt on stdin
 ```
 
-`opencode.json` dans le dossier d'exécution : `edit` et `webfetch` refusés, `bash` refusé
-sauf les commandes de lecture de `agent/policy.toml`. Sortie JSON en flux (parties `text`)
+`opencode.json` dans le dossier d'exécution : `edit`, `webfetch` et `bash` refusés. The shell
+stays off even for the read commands of `agent/policy.toml`: OpenCode matches its permissions
+on the command text, so `"find *": "allow"` would also allow `find . -delete` or
+`rg --pre ./x.sh`, and only Claude Code's `policy-hook` checks options, paths and the call
+budget. Searches use OpenCode's `read`, `grep`, `glob` and `list` tools, which are not limited
+to the ticked repositories. Sortie JSON en flux (parties `text`)
 ou texte brut. Every other tool (MCP included) is turned off with `"*": false`. The
 `steno-sans-outil` agent (no tool) runs the tasks that need no tool, `steno-lecture` runs the
 searches.

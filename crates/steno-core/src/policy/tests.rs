@@ -98,8 +98,43 @@ fn outils_mcp() {
         "mcp__datadog__acknowledge_incident",
         "mcp__slack__slack_send_message",
         "mcp__claude_ai_Atlassian__getJiraIssue_and_assign",
+        // A name written as one lowercase word, or a doubled final consonant.
+        "mcp__datadog__archivechannel",
+        "mcp__datadog__addreaction",
+        "mcp__datadog__assignissue",
+        "mcp__datadog__moveticket",
+        "mcp__datadog__setstatus",
+        "mcp__datadog__setkey",
+        "mcp__datadog__resolveincident",
+        "mcp__datadog__closeissue",
+        "mcp__datadog__datadog_archivechannel",
+        "mcp__datadog__submitted_form",
+        "mcp__datadog__cancelled_runs",
+        "mcp__datadog__committing",
+        "mcp__datadog__stopping_monitor",
+        "mcp__datadog__putting",
+        "mcp__datadog__labelled",
     ] {
         assert!(!allow(t), "{t} devrait être refusé");
+    }
+    // Read tools whose words start with a refused word, or hold one later on.
+    for t in [
+        "mcp__datadog__searchissues",
+        "mcp__datadog__getchannel",
+        "mcp__datadog__listreactions",
+        "mcp__datadog__list_reactions",
+        "mcp__datadog__get_address",
+        "mcp__datadog__get_settings",
+        "mcp__datadog__list_deployments",
+        "mcp__datadog__list_assignees",
+        "mcp__datadog__get_execution",
+        "mcp__datadog__render_markdown",
+        "mcp__datadog__list_markets",
+        "mcp__datadog__get_runtime",
+        "mcp__datadog__get_monitor",
+        "mcp__datadog__slack_read_channel",
+    ] {
+        assert!(allow(t), "{t} devrait être autorisé");
     }
     assert!(!allow("mcp__slack__slack_read_channel"), "connecteur non activé");
     // Exact server name: a server whose name contains another's does not inherit it.

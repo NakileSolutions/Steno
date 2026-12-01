@@ -1,8 +1,11 @@
 //! Adaptateur OpenCode (`opencode run`), expérimental.
 //!
 //! Lecture seule : `opencode.json` dans le dossier d'exécution refuse l'édition, le web et
-//! any shell command outside the allowlist, and turns off every other tool (including
-//! those of MCP servers, `"*": false`). Two agents are defined there: `steno-lecture`
+//! the shell, and turns off every other tool (including those of MCP servers, `"*": false`).
+//! The shell stays off even for allowlisted commands: OpenCode matches its permissions on the
+//! command text (`"find *"` would allow `find . -delete`, `rg --pre`), and only the
+//! `policy-hook` of Claude Code checks options, paths and the call budget. Searches use
+//! OpenCode's own `read`, `grep`, `glob` and `list` tools. Two agents are defined there: `steno-lecture`
 //! (reads the repositories) and `steno-sans-outil` (no tool), picked from `ToolAccess` with
 //! `--agent`. MCP tools cannot be filtered by pattern: connectors cannot be enabled. The
 //! prompt goes through standard input (`opencode run` appends it to the message), never the
@@ -31,36 +34,32 @@ pub(crate) struct OpenCode;
 const AGENT_READ: &str = "steno-lecture";
 const AGENT_NO_TOOLS: &str = "steno-sans-outil";
 
-/// OpenCode read tools allowed for a search (the shell stays filtered).
-const READ_TOOLS: &[&str] = &["read", "grep", "glob", "list", "bash"];
+/// OpenCode read tools allowed for a search. Not `bash`: see the module documentation.
+const READ_TOOLS: &[&str] = &["read", "grep", "glob", "list"];
 
-pub(crate) fn config(policy: &ReadOnlyPolicy) -> Value {
-    let mut bash = serde_json::Map::new();
-    for c in &policy.base.allowed_commands {
-        bash.insert(format!("{c} *"), json!("allow"));
-        bash.insert(c.clone(), json!("allow"));
-    }
-    bash.insert("*".into(), json!("deny"));
+/// Tools always turned off: writing, the web, sub-agents and the shell.
+const DENIED_TOOLS: &[&str] = &["write", "edit", "patch", "webfetch", "todowrite", "task", "bash"];
+
+pub(crate) fn config() -> Value {
     // Patterns from the most general to the most specific: `*` turns everything off (MCP tools
     // included), then the read tools are turned back on.
     let mut read = serde_json::Map::new();
     read.insert("*".into(), json!(false));
-    for t in ["write", "edit", "patch", "webfetch", "todowrite", "task"] {
-        read.insert(t.into(), json!(false));
+    for t in DENIED_TOOLS {
+        read.insert((*t).into(), json!(false));
     }
     for t in READ_TOOLS {
         read.insert((*t).into(), json!(true));
     }
     let mut none = serde_json::Map::new();
     none.insert("*".into(), json!(false));
-    for t in READ_TOOLS.iter().chain(&["write", "edit", "patch", "webfetch", "todowrite", "task"]) {
+    for t in READ_TOOLS.iter().chain(DENIED_TOOLS) {
         none.insert((*t).into(), json!(false));
     }
-    let read_permission = json!({ "edit": "deny", "webfetch": "deny", "bash": bash });
-    let no_permission = json!({ "edit": "deny", "webfetch": "deny", "bash": "deny" });
+    let permission = json!({ "edit": "deny", "webfetch": "deny", "bash": "deny" });
     json!({
         "$schema": "https://opencode.ai/config.json",
-        "permission": read_permission,
+        "permission": permission,
         "tools": read,
         "mcp": {},
         "agent": {
@@ -68,13 +67,13 @@ pub(crate) fn config(policy: &ReadOnlyPolicy) -> Value {
                 "mode": "primary",
                 "description": "Sténo : lecture seule des dépôts",
                 "tools": read,
-                "permission": read_permission,
+                "permission": permission,
             },
             AGENT_NO_TOOLS: {
                 "mode": "primary",
                 "description": "Sténo : aucun outil",
                 "tools": none,
-                "permission": no_permission,
+                "permission": permission,
             },
         }
     })
@@ -154,8 +153,8 @@ impl AgentAdapter for OpenCode {
         std::fs::write(run_dir.join("AGENTS.md"), &instructions.markdown)?;
         Ok(())
     }
-    async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()> {
-        std::fs::write(run_dir.join("opencode.json"), serde_json::to_vec_pretty(&config(policy))?)?;
+    async fn apply_policy(&self, _policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()> {
+        std::fs::write(run_dir.join("opencode.json"), serde_json::to_vec_pretty(&config())?)?;
         Ok(())
     }
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
@@ -219,13 +218,15 @@ mod tests {
 
     #[test]
     fn configuration_by_tool_access() {
-        let mut p = ReadOnlyPolicy::no_tools();
-        p.base = crate::policy::PolicyFile::builtin();
-        let c = config(&p);
+        let c = config();
         assert_eq!(c["tools"]["*"], false, "MCP and unknown tools turned off");
         assert_eq!(c["tools"]["read"], true);
-        assert_eq!(c["permission"]["bash"]["*"], "deny");
-        assert_eq!(c["permission"]["bash"]["rg *"], "allow");
+        // No shell at all: OpenCode would allow `find . -delete` or `rg --pre x` for `find *`.
+        for agent in [&c, &c["agent"][AGENT_READ], &c["agent"][AGENT_NO_TOOLS]] {
+            assert_eq!(agent["tools"]["bash"], false, "{agent}");
+            assert_eq!(agent["permission"]["bash"], "deny", "{agent}");
+        }
+        assert_eq!(c["agent"][AGENT_READ]["tools"]["grep"], true);
         let none = &c["agent"][AGENT_NO_TOOLS];
         for t in ["*", "bash", "read", "grep", "glob", "list", "write", "webfetch"] {
             assert_eq!(none["tools"][t], false, "{t} turned off without tools");

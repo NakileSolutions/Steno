@@ -53,7 +53,7 @@ CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets -- -D warnings 
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps                         # rustdoc (as CI)
 cargo deny check                  # advisories, licenses, sources (deny.toml)
 make deps && make deb             # Linux: build packages (sudo), then the .deb
-make serve                        # UI + real core: http://127.0.0.1:4180/?backend=http
+make serve                        # UI + real core: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate                     # replays the sample meeting through the whole pipeline, fake agent
 ```
 
@@ -136,8 +136,8 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Tauri: a synchronous command on the main thread without a tokio runtime panics and kills
   the app; run it on the async runtime.
 - macOS permissions (TCC): an ad hoc signature makes every build a "new app";
-  `make install` signs with the local "Steno Local Signing" certificate. Changing the bundle
-  id forces users to re-grant everything.
+  `make install` signs with the local "Steno Local Signing 2" certificate (macOS asks for the
+  key at each signing). Changing the bundle id forces users to re-grant everything.
 - Bluetooth headsets in a call: output drops to 16 kHz while the tap reports 48 kHz.
 - Echo cancellation (voice processing): error -10875 on some Macs; never retry after a
   failure (it breaks the call app's audio).

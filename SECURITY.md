@@ -137,7 +137,12 @@ Only the latest version of the main branch receives security fixes.
 ### The agent only reads
 
 - The agent runs read-only: write tools denied, shell commands limited to an allowlist, reads
-  limited to the repositories you ticked.
+  limited to the repositories you ticked. Claude Code enforces all of this through the hook
+  below. Other agents get what their CLI can enforce: OpenCode runs without any shell (its
+  permissions match the command text, so they cannot refuse `find -exec` once `find` is
+  allowed), and their read tools may reach files outside the ticked repositories.
+- Grok and Antigravity take the prompt in a mode 600 file of the run folder, not on their
+  command line, where other accounts of the computer could read it.
 - For Claude Code, every tool call goes through a hook (`steno policy-hook`) that denies write
   MCP tools (`*send*`, `*create*`, `*comment*`, `executeWrite`…) and those of a server you did
   not tick (exact name), options that run a program or write a file (`rg --pre`,
@@ -196,8 +201,21 @@ your session's sound server (PipeWire or PulseAudio).
 ### Signing
 
 The app is built on your machine, without an Apple developer account. On macOS,
-`make install` creates once, in your login keychain, a self-signed "Steno Local Signing"
+`make install` creates once, in your login keychain, a self-signed "Steno Local Signing 2"
 certificate (`scripts/local-signing.sh`) and signs the app with it, so macOS keeps its
 permissions from one version to the next. This certificate never leaves your Mac and is only
 used for apps built there; you can delete it in Keychain Access (the signature then reverts
 to "ad hoc"). Build from a trusted source and review the repository before `make install`.
+
+macOS grants Sténo's permissions (microphone, system audio, calendars, accessibility) to any
+app that carries Sténo's identifier and is signed with this key. So no program may use the key
+silently: at each install or update, macOS asks to let `codesign` use it. Choose "Allow", never
+"Always Allow", and refuse a request you did not expect.
+
+Earlier versions created a "Steno Local Signing" identity that `codesign` could use without a
+prompt, so any program running as you could sign an app as Sténo and get its permissions. The
+next install or update deletes it, resets the permissions macOS recorded for it
+(`tccutil reset All app.getsteno.steno`: macOS asks for them once more), and creates the new
+identity. `install.sh` signs ad hoc any older version whose signing script still
+pre-authorizes `codesign`. Without updating, do it by hand: delete "Steno Local Signing" in
+Keychain Access, then run `tccutil reset All app.getsteno.steno`.

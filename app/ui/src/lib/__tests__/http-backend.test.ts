@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { httpBackend, httpErrorMessage } from '../api';
+import { httpBackend, httpErrorMessage, httpToken } from '../api';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -10,6 +10,19 @@ describe('httpErrorMessage', () => {
   it('replie sur le texte brut ou le statut', () => {
     expect(httpErrorMessage(500, 'boum')).toBe('boum');
     expect(httpErrorMessage(502, '')).toBe('Erreur 502 du serveur Sténo.');
+  });
+});
+
+describe('httpToken', () => {
+  it('lit ?token= une fois, le retire de l’adresse et le garde pour la session', () => {
+    history.replaceState(null, '', '/?backend=http&token=jeton-0123#/meetings');
+    expect(httpToken()).toBe('jeton-0123');
+    expect(location.search).toBe('?backend=http');
+    expect(location.hash).toBe('#/meetings');
+    expect(httpToken()).toBe('jeton-0123');
+    sessionStorage.clear();
+    expect(httpToken()).toBe('');
+    history.replaceState(null, '', '/');
   });
 });
 
@@ -24,6 +37,26 @@ describe('httpBackend', () => {
       body: '{"id":"m1"}',
       headers: { 'Content-Type': 'application/json' },
     }));
+  });
+
+  it('envoie le jeton de `steno serve` en en-tête, et dans l’URL du flux SSE', async () => {
+    const fetch = vi.fn(async () => new Response('null', { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    const urls: string[] = [];
+    vi.stubGlobal('EventSource', class {
+      constructor(url: string) {
+        urls.push(url);
+      }
+      addEventListener() {}
+    });
+    const b = httpBackend('', 'jeton-0123');
+    await b.invoke('live_state');
+    expect((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].headers).toEqual({
+      'Content-Type': 'application/json',
+      'X-Steno-Token': 'jeton-0123',
+    });
+    await b.listen('steno://live', () => {});
+    expect(urls).toEqual(['/api/events?token=jeton-0123']);
   });
 
   it('envoie {} sans arguments et accepte null', async () => {

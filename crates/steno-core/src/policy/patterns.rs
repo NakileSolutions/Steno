@@ -54,12 +54,53 @@ pub(crate) fn tool_words(name: &str) -> Vec<String> {
     words
 }
 
+/// Common read words that start with a refused word (`address` and `add`, `settings` and
+/// `set`): such a word only hits when it is the refused word itself. Keeps the compound rule of
+/// [`word_hits`] from refusing `get_address` or `list_deployments`.
+const READ_WORDS: &[&str] = &[
+    "address",
+    "addition",
+    "assignee",
+    "assignment",
+    "copyright",
+    "deployment",
+    "execution",
+    "importan",
+    "markdown",
+    "market",
+    "reaction",
+    "runbook",
+    "runtime",
+    "setting",
+];
+
+/// Shortest tail that makes `<refused word><tail>` a compound name (`archivechannel`,
+/// `setkey`, `addrow`) rather than an inflection (`labels`, `closed`).
+const MIN_COMPOUND_TAIL: usize = 3;
+
+/// Whether a word of a tool name is the refused word `denied`: the word itself, an inflection
+/// (`labels`, `closing`, `submitted`, `cancelling`) or a name written as one word that starts
+/// with it (`archivechannel`, `assignissue`). A false refusal is harmless; a false accept would
+/// let the agent write outside (`agent/policy.toml`).
 pub(super) fn word_hits(word: &str, denied: &str) -> bool {
     if word == denied {
         return true;
     }
+    if READ_WORDS.iter().any(|r| r.starts_with(denied) && word.starts_with(r)) {
+        return false;
+    }
     if let Some(rest) = word.strip_prefix(denied) {
-        return matches!(rest, "s" | "es" | "ed" | "d" | "ing" | "e");
+        if matches!(rest, "s" | "es" | "ed" | "d" | "ing" | "e") {
+            return true;
+        }
+        // Doubled final consonant: « submitted », « cancelling », « setting ».
+        if let Some(last) = denied.chars().last().filter(|c| !"aeiouy".contains(*c))
+            && let Some(tail) = rest.strip_prefix(last)
+            && matches!(tail, "ed" | "ing")
+        {
+            return true;
+        }
+        return rest.chars().count() >= MIN_COMPOUND_TAIL;
     }
     // « closing » pour « close »
     if let Some(stem) = denied.strip_suffix('e')

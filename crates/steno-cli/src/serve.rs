@@ -1,6 +1,7 @@
 //! `steno serve` : l'API de l'app (docs/contracts.md §5) en HTTP + SSE, et l'interface web
 //! servie depuis le même serveur. Sert aux tests e2e réels (Playwright) et au développement
-//! sans Tauri : ouvrir `http://127.0.0.1:<port>/?backend=http`.
+//! sans Tauri : ouvrir l'adresse affichée au lancement,
+//! `http://127.0.0.1:<port>/?backend=http&token=<jeton>`.
 //!
 //! - `POST /api/invoke/<commande>` : corps = arguments JSON (camelCase) → 200 + JSON, ou
 //!   4xx + `{"error": "…"}` ;
@@ -8,7 +9,9 @@
 //!
 //! Listens on 127.0.0.1 only. The `/api/*` routes only accept requests from the page served
 //! here (see `check_request`): a third-party web page open in the browser can neither call
-//! the API nor read the event stream.
+//! the API nor read the event stream. They also require the server's API token (see
+//! `token_ok`): another account or program of the computer, which can reach 127.0.0.1 too,
+//! gets 401. The token is printed with the interface's address at start.
 
 use anyhow::Result;
 use axum::extract::{Path, Request, State};
@@ -22,12 +25,48 @@ use futures_util::stream::Stream;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::Arc;
 use steno_core::api::ApiError;
 use steno_core::core::Core;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// Header carrying the API token. The event stream, which `EventSource` opens without custom
+/// headers, takes it as the `token` query parameter instead.
+pub(crate) const TOKEN_HEADER: &str = "x-steno-token";
+
+/// Variable that sets the API token (tests and e2e runs); otherwise a random one is drawn.
+const TOKEN_ENV: &str = "STENO_SERVE_TOKEN";
+
+/// Shortest token accepted from `STENO_SERVE_TOKEN`.
+const MIN_TOKEN_LEN: usize = 32;
+
+/// API token of this server: `STENO_SERVE_TOKEN` when set, otherwise 244 random bits.
+pub(crate) fn api_token(from_env: Option<String>) -> Result<String> {
+    match from_env.filter(|t| !t.is_empty()) {
+        Some(t) if t.len() >= MIN_TOKEN_LEN && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Ok(t),
+        Some(_) => anyhow::bail!("{TOKEN_ENV} : {MIN_TOKEN_LEN} caractères au moins, lettres, chiffres, - et _ seulement"),
+        None => Ok(format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())),
+    }
+}
+
+/// Comparison whose duration does not depend on where the first difference is.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether a request carries the API token, in the `X-Steno-Token` header or, for the event
+/// stream, the `token` query parameter.
+pub(crate) fn token_ok(token: &str, headers: &HeaderMap, query: Option<&str>) -> bool {
+    let from_header = match headers.get_all(TOKEN_HEADER).iter().collect::<Vec<_>>()[..] {
+        [one] => one.to_str().ok(),
+        _ => None,
+    };
+    let from_query = || query?.split('&').find_map(|pair| pair.strip_prefix("token="));
+    from_header.or_else(from_query).is_some_and(|given| same_secret(given.as_bytes(), token.as_bytes()))
+}
 
 fn single_header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Result<Option<&'a str>, ()> {
     let mut it = headers.get_all(name).iter();
@@ -95,9 +134,20 @@ pub(crate) fn check_request(port: u16, method: &Method, headers: &HeaderMap) -> 
     Ok(())
 }
 
-async fn guard(State(port): State<u16>, req: Request, next: Next) -> Response {
-    if let Err((status, msg)) = check_request(port, req.method(), req.headers()) {
+/// What the `/api/*` guard checks requests against.
+#[derive(Clone)]
+struct Access {
+    port: u16,
+    token: Arc<str>,
+}
+
+async fn guard(State(access): State<Access>, req: Request, next: Next) -> Response {
+    if let Err((status, msg)) = check_request(access.port, req.method(), req.headers()) {
         return (status, Json(json!({ "error": msg }))).into_response();
+    }
+    if !token_ok(&access.token, req.headers(), req.uri().query()) {
+        let msg = "jeton d'API absent ou invalide : ouvrir l'adresse affichée au lancement de `steno serve`";
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg }))).into_response();
     }
     next.run(req).await
 }
@@ -136,13 +186,15 @@ async fn events(State(core): State<Core>) -> Sse<impl Stream<Item = Result<Event
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-/// Server routes; `port` is the one it listens on (`Host` and `Origin` checks).
-pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
+/// Server routes; `port` is the one it listens on (`Host` and `Origin` checks), `token` the
+/// API token every `/api/*` request must carry.
+pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16, token: &str) -> Router {
+    let access = Access { port, token: Arc::from(token) };
     let api = Router::new()
         .route("/api/invoke/{cmd}", post(invoke))
         .route("/api/events", get(events))
         .with_state(core)
-        .route_layer(middleware::from_fn_with_state(port, guard));
+        .route_layer(middleware::from_fn_with_state(access, guard));
     match ui {
         Some(dir) => {
             let index = dir.join("index.html");
@@ -153,11 +205,15 @@ pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
 }
 
 pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
+    let token = api_token(std::env::var(TOKEN_ENV).ok())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
-    eprintln!("Sténo sert l'API sur http://{addr}/api ; interface : http://{addr}/?backend=http");
+    eprintln!(
+        "Sténo sert l'API sur http://{addr}/api (en-tête X-Steno-Token : {token}) ; \
+         interface : http://{addr}/?backend=http&token={token}"
+    );
     let (owner, signal) = (core.clone(), core.clone());
-    axum::serve(listener, router(core, ui, addr.port()))
+    axum::serve(listener, router(core, ui, addr.port(), &token))
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
             signal.shutdown();
@@ -213,6 +269,32 @@ mod tests {
             status(Method::POST, &[("host", "localhost"), ("content-type", "application/jsonp")]),
             Some(StatusCode::UNSUPPORTED_MEDIA_TYPE)
         );
+    }
+
+    #[test]
+    fn api_token_is_required() {
+        let token = "0123456789abcdef0123456789abcdef";
+        assert!(token_ok(token, &headers(&[("x-steno-token", token)]), None));
+        assert!(token_ok(token, &HeaderMap::new(), Some(&format!("token={token}"))), "event stream");
+        assert!(token_ok(token, &HeaderMap::new(), Some(&format!("a=1&token={token}"))));
+        assert!(!token_ok(token, &HeaderMap::new(), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", "0123456789abcdef0123456789abcdee")]), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", &token[1..])]), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", token), ("x-steno-token", token)]), None), "one header");
+        assert!(!token_ok(token, &HeaderMap::new(), Some("token=")));
+        assert!(!token_ok(token, &HeaderMap::new(), Some(&format!("xtoken={token}"))));
+    }
+
+    #[test]
+    fn api_token_source() {
+        let drawn = api_token(None).unwrap();
+        assert_eq!(drawn.len(), 64);
+        assert_ne!(drawn, api_token(None).unwrap());
+        assert_eq!(api_token(Some(String::new())).unwrap().len(), 64, "empty variable: drawn");
+        let set = "e2e-token-0123456789abcdef0123456789";
+        assert_eq!(api_token(Some(set.into())).unwrap(), set);
+        assert!(api_token(Some("court".into())).is_err());
+        assert!(api_token(Some(format!("{set}&x=1"))).is_err(), "would break the query string");
     }
 
     #[test]

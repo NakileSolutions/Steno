@@ -8,7 +8,7 @@
 #   sh install.sh 0.4.1      # a given version
 #
 # macOS (Apple Silicon): Steno.app goes to /Applications (APP_DIR), and is signed on this Mac
-# with the local "Steno Local Signing" identity, so macOS keeps its permissions across
+# with the local "Steno Local Signing 2" identity, so macOS keeps its permissions across
 # versions. The `steno` CLI goes to ~/.local/bin (BIN_DIR).
 # Debian / Ubuntu (amd64): installs the .deb with apt (asks for sudo).
 #
@@ -159,7 +159,14 @@ cp -R "$TMP/pkg/Steno.app" "$NEW"
 # Verified above: drop the "downloaded from the Internet" flag a browser may have set.
 xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
 # Same signature as `make install`: the stable local identity, otherwise ad hoc.
-ID=$(sh "$TMP/pkg/local-signing.sh" 2>/dev/null) || ID=-
+# The signing script of older versions imports its key with `-T /usr/bin/codesign`, which lets
+# any program of the user sign as Sténo without a prompt: never run it, sign ad hoc instead.
+if grep -q -- '-T /usr/bin/codesign' "$TMP/pkg/local-signing.sh"; then
+  say "This version's signing script pre-authorizes codesign: signing ad hoc instead."
+  ID=-
+else
+  ID=$(sh "$TMP/pkg/local-signing.sh") || ID=-
+fi
 if ! codesign --force --deep --sign "$ID" "$NEW" 2>/dev/null; then
   ID=-
   codesign --force --deep --sign - "$NEW"

@@ -168,8 +168,9 @@ sa signature : le SHA-256 du paquet doit figurer dans le `SHA256SUMS` de la rele
 la clé de publication (`ssh-keygen`). Le mainteneur signe chaque release sur son propre
 ordinateur, après avoir vérifié que chaque paquet a bien été produit par le workflow de release
 de ce dépôt, à partir du bon tag (attestation GitHub). Il l'installe ensuite :
-- sur macOS, en signant l'app sur votre Mac avec l'identité locale « Steno Local Signing », pour
-  que les autorisations soient conservées d'une mise à jour à l'autre ;
+- sur macOS, en signant l'app sur votre Mac avec l'identité locale « Steno Local Signing 2 », pour
+  que les autorisations soient conservées d'une mise à jour à l'autre (macOS demande d'autoriser
+  `codesign` à utiliser la clé : choisissez « Autoriser », pas « Toujours autoriser ») ;
 - sur Linux, en installant le `.deb` avec `apt`.
 
 ```bash
@@ -241,9 +242,10 @@ open /Applications/Steno.app
 
 L'app est compilée sur votre Mac, sans compte développeur Apple : macOS ne la bloque pas
 puisqu'elle n'a pas été téléchargée. Elle est signée avec un certificat local créé une fois
-dans votre trousseau (« Steno Local Signing »), pour que les autorisations macOS (micro, audio
-système…) soient conservées d'une mise à jour à l'autre. Pour l'installer ailleurs :
-`make install APP_DIR=~/Applications`.
+dans votre trousseau (« Steno Local Signing 2 »), pour que les autorisations macOS (micro, audio
+système…) soient conservées d'une mise à jour à l'autre. À chaque installation, macOS demande
+d'autoriser `codesign` à utiliser cette clé : choisissez « Autoriser », pas « Toujours
+autoriser » (voir `SECURITY.md`). Pour l'installer ailleurs : `make install APP_DIR=~/Applications`.
 
 Au premier lancement, l'assistant vous guide : permissions macOS (micro, audio du système,
 accessibilité facultative) ou, sous Linux, vérification du son et des raccourcis, choix et test de l'agent, dépôts lisibles, connecteurs, mot
@@ -413,7 +415,7 @@ docs/                contrats entre composants, adaptateurs d'agent, spikes
 
 ```bash
 make test        # Rust (unitaires, acceptation, perf), Swift (macOS), Vitest, Playwright
-make serve       # interface + vrai cœur dans le navigateur : http://127.0.0.1:4180/?backend=http
+make serve       # interface + vrai cœur dans le navigateur : l'adresse affichée (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent)
 make dev         # app avec rechargement à chaud, sidecar simulé, faux agent
 cd app/ui && npm run dev   # l'interface seule, avec des données d'exemple

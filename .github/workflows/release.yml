@@ -4,7 +4,7 @@ name: Release
 # GitHub with prebuilt binaries:
 #   - Steno-X.Y.Z-macos-arm64.tar.gz: Steno.app (with the Swift sidecar) and the `steno` CLI,
 #     ad hoc signed here; the installer re-signs it on the user's Mac with the local
-#     "Steno Local Signing" identity (scripts/local-signing.sh), so macOS keeps its permissions;
+#     "Steno Local Signing 2" identity (scripts/local-signing.sh), so macOS keeps its permissions;
 #   - steno_X.Y.Z_amd64.deb: the Debian / Ubuntu package, built on the oldest supported system
 #     (Ubuntu 22.04): it runs on systems with the same glibc or a newer one, not an older one.
 # Each file gets a GitHub artifact attestation (build provenance), attached as

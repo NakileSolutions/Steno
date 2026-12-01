@@ -849,6 +849,7 @@ async fn agent_modele_et_reflexion_par_usage() {
     let joined = last_call("fake-grok.log", "où est géré le verrou de créneau ?");
     assert!(joined.contains("-m grok-4.7") && joined.contains("--effort medium"), "{joined}");
     assert!(joined.contains("--disallowed-tools"), "lecture seule : outils d'écriture interdits");
+    assert_prompt_in_file(&joined, "où est géré le verrou de créneau ?");
 
     // Compte rendu → Antigravity, avec son modèle et sa réflexion.
     c.add_note(&m.id, "Marie corrige le APP-1234").unwrap();
@@ -859,8 +860,18 @@ async fn agent_modele_et_reflexion_par_usage() {
     assert_eq!(rep.provider.as_deref(), Some("antigravity"));
     let joined = last_call("fake-agy.log", "Point tarifs");
     assert!(joined.contains("--model gemini-4-neon-xhigh") && joined.contains("--effort max"), "{joined}");
+    assert_prompt_in_file(&joined, "Marie corrige le APP-1234");
     assert!(c.db().actions(&m.id).unwrap().iter().any(|a| a.owner.as_deref() == Some("Marie")));
     c.shutdown();
+}
+
+/// The prompt (`needle`) reached the fake Grok or Antigravity CLI through the prompt file only,
+/// never through its arguments, and the file was removed after the run.
+fn assert_prompt_in_file(joined: &str, needle: &str) {
+    let (args, prompt) = joined.split_once(" --fake-prompt-file ").unwrap_or_else(|| panic!("no prompt file: {joined}"));
+    assert!(prompt.contains(needle) && !args.contains(needle), "{joined}");
+    let path = args.split("dans le fichier ").nth(1).and_then(|r| r.split(" : ").next()).unwrap();
+    assert!(!std::path::Path::new(path).exists(), "{path} is removed after the run");
 }
 
 /// Last argument list (joined) logged in `file` by a fake agent CLI that contains `needle`.

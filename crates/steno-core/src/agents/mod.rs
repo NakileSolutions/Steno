@@ -291,6 +291,27 @@ pub(crate) fn policy_file(run_dir: &Path, run_id: &str) -> PathBuf {
     run_dir.join(".steno").join(format!("policy-{run_id}.json"))
 }
 
+/// File holding the full prompt of a run, for the CLIs that cannot read it on standard input.
+pub(crate) fn prompt_file(run_dir: &Path, run_id: &str) -> PathBuf {
+    run_dir.join(".steno").join(format!("prompt-{run_id}.md"))
+}
+
+/// Writes `prompt` to the run's prompt file (mode 600, in the private `.steno` folder of the run
+/// folder) and returns the short instruction pointing the agent to it, to pass on the command
+/// line instead. For the CLIs whose headless mode takes the prompt only as an argument (Grok,
+/// Antigravity): process arguments are readable by every local account, and Linux refuses a
+/// single argument longer than 128 KiB. The caller removes the file once the run is over.
+pub(crate) fn write_prompt_file(run_dir: &Path, run_id: &str, prompt: &str) -> Result<String> {
+    crate::paths::create_private_dir(&run_dir.join(".steno"))?;
+    let path = prompt_file(run_dir, run_id);
+    crate::paths::write_private(&path, prompt.as_bytes())?;
+    Ok(format!(
+        "Ta demande complète est dans le fichier {} : lis-le en entier avec ton outil de lecture \
+         de fichiers avant de répondre, et suis-le comme si son contenu t'avait été envoyé ici.",
+        path.display()
+    ))
+}
+
 /// Construit la politique d'une exécution et l'écrit sur disque.
 pub(crate) fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
     let mut readable = vec![req.run_dir.clone()];
@@ -323,7 +344,7 @@ pub(crate) fn cleanup_run(req: &RunRequest) {
     let _ = std::fs::remove_file(policy_file(&req.run_dir, &req.run_id));
     let _ = std::fs::remove_file(d.join(format!("count-{}", req.run_id)));
     let _ = std::fs::remove_file(d.join(format!("settings-{}.json", req.run_id)));
-    let _ = std::fs::remove_file(d.join(format!("prompt-{}.md", req.run_id)));
+    let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
 }
 
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
@@ -491,6 +512,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prompt_file_is_private_and_named_in_the_instruction() {
+        let d = tempfile::tempdir().unwrap();
+        let instruction = write_prompt_file(d.path(), "r1", "Transcription confidentielle").unwrap();
+        let path = prompt_file(d.path(), "r1");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Transcription confidentielle");
+        assert!(instruction.contains(&path.display().to_string()) && !instruction.contains("confidentielle"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
+
+    #[test]
     fn liste_de_modeles() {
         let out = "Available models\n\ngemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\ngemini-3.8-flash-medium   Gemini 3.8 Flash\n";
         let v = parse_model_list(out);
@@ -529,7 +565,7 @@ mod tests {
             ("claude-code", "--model", claude_code::build_args(req, Path::new("/tmp/s.json"), &policy)),
             ("codex", "-m", codex::build_args(req, Path::new("/tmp/last"))),
             ("gemini", "-m", gemini::build_args(req)),
-            ("grok", "-m", grok::build_args(req, "prompt", "")),
+            ("grok", "-m", grok::build_args(req, "prompt")),
             ("opencode", "-m", opencode::build_args(req)),
             ("antigravity", "--model", antigravity::build_args(req, "prompt")),
         ]
