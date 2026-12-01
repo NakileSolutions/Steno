@@ -627,8 +627,8 @@ written as shown to them. Structure (valeurs par défaut) :
   handed to another agent, and neither the meeting nor the project is confidential (read failures
   count as confidential). One notification (« 🔁 Agent de secours »). If the backup is out of quota
   too, the job waits as usual, and goes back to the chosen agent once the quota is back. Same
-  read-only policy as any run. A value that names no known agent is refused on save. Reserved for a
-  future local summary engine: it would be one more id, without a format change.
+  read-only policy as any run. A value that names no known agent is refused on save. `local` (the
+  local AI) only takes `report` jobs: the other jobs wait for the quota.
 - Values that reach an agent's command line or instructions are validated on save
   (`save_settings`, `import_settings`): `agent.tiers.*.effort` must match `[a-z0-9][a-z0-9_-]{0,19}`;
   `agent.tiers.*.model` must be 1 to 128 ASCII characters among letters, digits and

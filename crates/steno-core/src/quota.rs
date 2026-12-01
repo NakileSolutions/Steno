@@ -296,12 +296,12 @@ fn notify(inner: &Inner, job: &Job, notice: Notice, body: &str) {
 mod tests {
     #[test]
     fn the_local_ai_backs_up_summaries_only() {
-        assert!(super::backup_takes("local", "report"));
+        assert!(backup_takes("local", "report"));
         for kind in ["correlate", crate::action_check::KIND, crate::project_status::KIND, "request"] {
-            assert!(!super::backup_takes("local", kind), "{kind}");
+            assert!(!backup_takes("local", kind), "{kind}");
         }
-        assert!(super::backup_takes("codex", "correlate"));
-        assert!(!super::backup_takes("codex", "request"), "live requests never wait");
+        assert!(backup_takes("codex", "correlate"));
+        assert!(!backup_takes("codex", "request"), "live requests never wait");
     }
 
     use super::*;
