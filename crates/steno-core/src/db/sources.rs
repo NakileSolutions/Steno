@@ -39,9 +39,29 @@ impl Db {
         })
     }
 
+    /// Removes a repository, and its id from every project's allowlist (`projects.repo_ids`) in the
+    /// same transaction: a project restricted to it reads no repository afterwards (`[]`, never
+    /// `NULL`, which means all of them). An allowlist that cannot be decoded is left as it is: it
+    /// fails closed when read.
     pub fn remove_repo(&self, id: i64) -> Result<()> {
-        self.with(|c| c.execute("DELETE FROM repos WHERE id=?1", [id]))?;
-        Ok(())
+        self.tx(|t| {
+            t.execute("DELETE FROM repos WHERE id=?1", [id])?;
+            let lists = {
+                let mut st = t.prepare("SELECT id, repo_ids FROM projects WHERE repo_ids IS NOT NULL")?;
+                let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for (project, json) in lists {
+                let Ok(mut ids) = serde_json::from_str::<Vec<i64>>(&json) else { continue };
+                if !ids.contains(&id) {
+                    continue;
+                }
+                ids.retain(|i| *i != id);
+                let json = serde_json::to_string(&ids).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                t.execute("UPDATE projects SET repo_ids=?2 WHERE id=?1", params![project, json])?;
+            }
+            Ok(())
+        })
     }
 
     // ---------------------------------------------------------------- connecteurs
