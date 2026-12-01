@@ -120,7 +120,7 @@ impl AgentAdapter for Antigravity {
             ToolAccess::ReadOnly { .. } if !req.repos.is_empty() => {
                 prompt.push_str("\n\nDépôts lisibles (lecture seule) :\n");
                 for r in &req.repos {
-                    prompt.push_str(&format!("- {}\n", r.display()));
+                    prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
                 }
             }
             _ => {}

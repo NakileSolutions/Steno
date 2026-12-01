@@ -373,7 +373,13 @@ pub trait AgentAdapter: Send + Sync {
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>,
                  cancel: CancellationToken) -> Result<RunResult>;
+    // Deleted meetings: removes what the CLI kept of these runs in its own session history
+    // (best effort, never fails, returns how many sessions were removed). Default: nothing.
+    fn forget_sessions(&self, runs: &[RunTrace]) -> usize { 0 }
 }
+
+pub struct RunTrace { pub run_dir: PathBuf,                      // runs/<meeting>, still on disk
+                      pub session: Option<(String, String)> }    // (agent id, session id) Sténo recorded
 
 pub struct Capabilities {
     pub resume_session: bool,   // reprise d'une session par identifiant
@@ -412,6 +418,13 @@ pub struct RunResult { pub answer: String, pub session_id: Option<String>,
                        pub tools_used: Vec<String>, pub model: Option<String>,
                        pub denied_tools: Vec<String> }
 ```
+
+`forget_sessions` is called for every adapter (the agent may have changed since the runs) when
+meetings are deleted: a meeting, a project with its meetings, "Delete all data" (every run folder,
+`_global` included). An adapter only removes, inside its CLI's own session folder, regular files
+that are unambiguously one of these runs: the session id Sténo recorded, or the run folder the
+CLI recorded as its working directory. It never follows nor removes a symbolic link. Covered:
+Claude Code and Codex (see `docs/adapters.md`).
 
 Règle de sécurité : si `capabilities().tool_deny_list == false`, les connecteurs de cet
 adaptateur sont enregistrés avec `write_blockable = 0` et ne peuvent pas être activés ; le
@@ -536,6 +549,13 @@ written as shown to them. Structure (valeurs par défaut) :
   confidential and has a summary queues the export again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
+  The fields that belong to the user or to their computer are left out of the export and
+  ignored on import (an older export that still has them never overwrites the importer's own
+  values): `profile.name`, `profile.role`, `profile.theme`, `profile.language`,
+  `audio.input_device`, `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
+  `privacy.auto_export_dir`, `privacy.consent_message` and `agent.custom_command`
+  (`PERSONAL_FIELDS` in `settings/team.rs`). Every other field is exported, `profile.team` and
+  `profile.jira_key_pattern` included.
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another

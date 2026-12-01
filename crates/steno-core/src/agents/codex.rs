@@ -61,6 +61,49 @@ fn codex_home() -> PathBuf {
     std::env::var("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".codex"))
 }
 
+/// Codex's folder for its session logs (`CODEX_HOME`, else `~/.codex`). Unit tests use their own.
+fn sessions_home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some(crate::paths::home().join("codex-home"));
+    }
+    match std::env::var_os("CODEX_HOME").map(PathBuf::from) {
+        Some(d) if d.is_absolute() => Some(d),
+        _ => dirs::home_dir().map(|h| h.join(".codex")),
+    }
+}
+
+/// Removes the session logs Codex kept of these runs: `rollout-<time>-<thread>.jsonl` under
+/// `sessions/<year>/<month>/<day>/` and `archived_sessions/`, when the thread is the one Sténo
+/// recorded, or when the log's first line (`session_meta`) records one of the run folders as its
+/// working directory. `codex exec` logs every run, summaries included, whose thread Sténo does
+/// not record.
+pub(crate) fn forget_sessions_in(home: &Path, runs: &[RunTrace]) -> usize {
+    let known: Vec<String> = runs.iter().filter_map(|r| r.session_of("codex")).map(|id| format!("-{id}.jsonl")).collect();
+    let dirs: Vec<String> = runs.iter().flat_map(RunTrace::dir_forms).collect();
+    let mut logs: Vec<(String, PathBuf)> = vec![];
+    let mut days = vec![home.join("archived_sessions")];
+    for (_, year) in sessions::entries(&home.join("sessions"), false) {
+        for (_, month) in sessions::entries(&year, false) {
+            days.extend(sessions::entries(&month, false).into_iter().map(|(_, day)| day));
+        }
+    }
+    for day in days {
+        logs.extend(sessions::entries(&day, true).into_iter().filter(|(n, _)| n.starts_with("rollout-") && n.ends_with(".jsonl")));
+    }
+    let mut removed = 0;
+    for (name, path) in logs {
+        let ours = known.iter().any(|k| name.ends_with(k.as_str()))
+            || sessions::first_json_lines(&path, 1).first().is_some_and(|v| {
+                v.get("type").and_then(Value::as_str) == Some("session_meta")
+                    && v.pointer("/payload/cwd").and_then(Value::as_str).is_some_and(|cwd| dirs.iter().any(|d| d == cwd))
+            });
+        if ours && sessions::remove_file(&path) {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Modèles cités dans `config.toml` (clé `model` à la racine et dans les profils).
 pub(crate) fn models_from_config(path: &Path) -> Vec<ModelInfo> {
     let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
@@ -207,7 +250,7 @@ impl AgentAdapter for Codex {
         if !req.repos.is_empty() && req.tools != ToolAccess::None {
             prompt.push_str("\n\nDépôts lisibles (lecture seule) :\n");
             for r in &req.repos {
-                prompt.push_str(&format!("- {}\n", r.display()));
+                prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
             }
         }
         if req.tools == ToolAccess::None {
@@ -234,11 +277,70 @@ impl AgentAdapter for Codex {
         });
         Ok(RunResult { answer, session_id, tools_used: parser.tools.clone(), model: req.model_arg().map(String::from) })
     }
+    fn forget_sessions(&self, runs: &[RunTrace]) -> usize {
+        sessions_home().map_or(0, |h| forget_sessions_in(&h, runs))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Codex session log: `session_meta` first.
+    fn meta(cwd: &Path) -> String {
+        format!("{}\n{{\"type\":\"response_item\"}}\n", serde_json::json!({ "type": "session_meta", "payload": { "id": "t", "cwd": cwd } }))
+    }
+
+    #[test]
+    fn deleted_meeting_sessions_leave_codex_logs() {
+        let home = tempfile::tempdir().unwrap();
+        let codex = home.path().join(".codex");
+        let run = home.path().join("Steno/runs/m1");
+        std::fs::create_dir_all(&run).unwrap();
+        let day = codex.join("sessions/2026/11/02");
+        let archived = codex.join("archived_sessions");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::create_dir_all(&archived).unwrap();
+        let log = |dir: &Path, thread: &str, cwd: &Path| {
+            let p = dir.join(format!("rollout-2026-11-02T09-30-00-{thread}.jsonl"));
+            std::fs::write(&p, meta(cwd)).unwrap();
+            p
+        };
+        let elsewhere = home.path().join("projets/nova");
+        // The recorded thread (whatever its first line), a summary run in the meeting's folder,
+        // and an archived one.
+        let known = log(&day, "t-known", &elsewhere);
+        let summary = log(&day, "t-summary", &run);
+        let old = log(&archived, "t-archived", &run);
+        // The user's own sessions, and another meeting's.
+        let own = log(&day, "t-own", &elsewhere);
+        let other = log(&day, "t-other", &home.path().join("Steno/runs/m2"));
+        let not_a_log = day.join("notes.jsonl");
+        std::fs::write(&not_a_log, meta(&run)).unwrap();
+        // Links (a log, a day folder) are neither removed nor followed.
+        let outside = home.path().join("kept");
+        std::fs::create_dir_all(&outside).unwrap();
+        let kept = log(&outside, "t-link", &run);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&kept, day.join("rollout-2026-11-02T10-00-00-t-link.jsonl")).unwrap();
+            std::os::unix::fs::symlink(&outside, codex.join("sessions/2026/11/03")).unwrap();
+        }
+
+        let trace = RunTrace::new(run.clone(), Some("codex"), Some("t-known"));
+        assert_eq!(forget_sessions_in(&codex, &[trace]), 3);
+        for gone in [&known, &summary, &old] {
+            assert!(!gone.exists(), "{}", gone.display());
+        }
+        for stays in [&own, &other, &not_a_log, &kept] {
+            assert!(stays.exists(), "{}", stays.display());
+        }
+        #[cfg(unix)]
+        assert!(std::fs::symlink_metadata(day.join("rollout-2026-11-02T10-00-00-t-link.jsonl")).is_ok());
+        // A thread id that could name a path is never used.
+        assert_eq!(forget_sessions_in(&codex, &[RunTrace::new(home.path().join("x"), Some("codex"), Some("../t-own"))]), 0);
+        assert!(own.exists());
+    }
 
     #[test]
     fn modeles_de_la_config() {

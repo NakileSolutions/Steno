@@ -23,7 +23,9 @@ impl tracing::field::Visit for FieldRecorder {
     }
 }
 
-struct Recorder(Arc<Mutex<Vec<(String, String)>>>);
+/// Test subscriber that records the fields of every event as `(name, Debug of the value)`; the
+/// text of a message is recorded under `message`.
+pub(crate) struct Recorder(pub(crate) Arc<Mutex<Vec<(String, String)>>>);
 
 impl tracing::Subscriber for Recorder {
     fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
