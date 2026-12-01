@@ -197,7 +197,8 @@ impl Session {
             let withdrawn = self.inner.db.activate_planned(&p.id, &started, call_app.as_deref(), project_id, self.next_confidential)?;
             self.inner.settle(&withdrawn);
             let m = self.inner.db.get_meeting(&p.id)?.context("réunion prévue introuvable")?;
-            tracing::info!("réunion prévue « {} » reprise", m.title.clone().unwrap_or_default());
+            // The id, not the title: steno.log ends up in bug reports.
+            tracing::info!("planned meeting {} resumed", m.id);
             return self.begin_created(m, call_title).await;
         }
         let base = format!(
@@ -379,6 +380,10 @@ impl Session {
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
         if fresh.confidential {
             self.inner.db.set_meeting_status(&m.id, "done")?;
+            // Nothing else to process: with a 0-day retention, its recording goes now.
+            if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, &m.id) {
+                tracing::warn!("cannot tell whether the audio of meeting {} may be deleted: {e:#}", m.id);
+            }
         } else {
             let wav = crate::paths::cache_dir().join(&m.id).join(diarize_file(&fresh));
             let kind = if wav.exists() && self.sidecar.is_some() { "diarize" } else { "report" };
