@@ -62,6 +62,7 @@ fn run_in_child(test: &str) -> bool {
         // The local AI helper: the fake one, never a `steno-llm` installed on the machine.
         .env("STENO_LLM", root().join("fixtures/fake-bin/steno-llm"))
         .env("FAKE_LLM_LOG", home.join("fake-llm.log"))
+        .env("FAKE_LLM_HOLD", home.join("fake-llm.hold"))
         // Codex models come from `$CODEX_HOME/config.toml`, never from the real `~/.codex`.
         .env("CODEX_HOME", home.join("codex-home"))
         .env_remove("ANTHROPIC_API_KEY")
@@ -332,23 +333,167 @@ async fn daily_complete_compte_rendu_et_correlation() {
 /// The local AI as the main engine (#507): the daily's summary is written by the local helper,
 /// with the summary's JSON schema and the meeting's material; the voice search said during the
 /// meeting is refused where it shows, and questions and correlation are refused by the core.
+/// A tiny made-up local model (the data folder's catalogue replaces the built-in one), put in
+/// place and checked as after a download.
+fn install_test_model() {
+    let agent_dir = env().join("agent");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    let entry = |id: &str| {
+        serde_json::json!({
+            "id": id, "name": "Modèle d'essai", "size_class": "fast", "file": format!("{id}.gguf"),
+            "url": format!("https://example.test/{id}.gguf"), "sha256": "f84c5e79871e45fe275ee4afda10b07fc30fb4aa30206f1ceab85197d7e01ff4", "size": 5, "license": "MIT",
+            "author": "Sténo", "languages": ["fr", "en"], "params_b": 1.0, "min_ram_gb": 1, "n_ctx": 32768, "quality": null })
+    };
+    let catalogue = serde_json::json!({ "version": 1, "default": "essai", "models": [entry("essai"), entry("essai-2")] });
+    std::fs::write(agent_dir.join("local-models.json"), catalogue.to_string()).unwrap();
+    std::fs::create_dir_all(env().join("models/llm")).unwrap();
+    for id in ["essai", "essai-2"] {
+        std::fs::write(env().join(format!("models/llm/{id}.gguf")), b"GGUF.").unwrap();
+        // A file put in place by hand is used only once its checksum was checked.
+        assert!(steno_core::local_model::verify_installed(id).unwrap());
+    }
+}
+
+/// D-001: a confidential meeting gets a summary written by the local AI only, whatever the
+/// agent chosen for summaries; nothing of it reaches that agent, and nothing follows (no
+/// correlation, no export). With the setting off, no summary at all, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn confidential_meeting_summary_is_local_only() {
+    if run_in_child("confidential_meeting_summary_is_local_only") {
+        return;
+    }
+    install_test_model();
+    let c = core("confidential", None);
+    let mut s = c.settings();
+    s.correlation.mode = "auto".into();
+    s.privacy.auto_export_dir = Some(env().join("exports").display().to_string());
+    c.save_settings(s).unwrap();
+    assert_eq!(c.settings().agent.provider, "claude-code", "a cloud agent writes the other summaries");
+
+    c.set_live_confidential(true).unwrap();
+    let m = c.start_meeting(Some("Entretien Nova".into())).await.unwrap();
+    assert!(c.db().get_meeting(&m.id).unwrap().unwrap().confidential);
+    c.add_note(&m.id, "Revoir le budget confidentiel Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
+    let job = std::fs::read_to_string(env().join("fake-llm.log")).unwrap();
+    assert!(job.contains("budget confidentiel"), "written by the local AI");
+    assert!(last_prompt_with("budget confidentiel").is_none(), "never sent to the cloud agent");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!c.db().has_job("correlate", &m.id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!env().join("exports").join(format!("{}.md", m.id)).exists(), "never exported");
+    assert!(c.correlate(&m.id).is_err(), "no correlation");
+
+    // Off: no summary, as before.
+    let mut s = c.settings();
+    s.privacy.confidential_local_summary = false;
+    c.save_settings(s).unwrap();
+    c.set_live_confidential(true).unwrap();
+    let m2 = c.start_meeting(Some("Entretien Orion".into())).await.unwrap();
+    c.add_note(&m2.id, "Autre point confidentiel").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("réunion terminée", 30, || c.db().get_meeting(&m2.id).unwrap().unwrap().status == "done").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(c.db().get_report(&m2.id).unwrap().is_none());
+    assert!(c.regenerate_report(&m2.id).is_err());
+
+    // On again, then marked confidential (it already is) once ended without a summary: its local
+    // summary is queued.
+    let mut s = c.settings();
+    s.privacy.confidential_local_summary = true;
+    c.save_settings(s).unwrap();
+    c.set_confidential(&m2.id, true).unwrap();
+    wait_until("compte rendu local après coup", 60, || c.db().get_report(&m2.id).unwrap().is_some()).await;
+    assert!(local_runs_with("Autre point confidentiel") >= 1, "written by the local AI");
+    assert!(last_prompt_with("Autre point confidentiel").is_none(), "never sent to the cloud agent");
+    c.shutdown();
+}
+
+/// Runs of the fake local AI whose request holds `needle`.
+fn local_runs_with(needle: &str) -> usize {
+    std::fs::read_to_string(env().join("fake-llm.log")).unwrap_or_default().lines().filter(|l| l.contains(needle)).count()
+}
+
+/// D-001 in a confidential project, with cloud agents everywhere else (default agent, the project's
+/// own summary agent, the quota backup): the summary is the local AI's. A withdrawal while it is
+/// written starts it over instead of dropping it, and turning the setting off meanwhile leaves the
+/// meeting without a summary, never stuck « en préparation ».
+#[tokio::test(flavor = "multi_thread")]
+async fn confidential_project_summary_withdrawn_or_turned_off() {
+    if run_in_child("confidential_project_summary_withdrawn_or_turned_off") {
+        return;
+    }
+    install_test_model();
+    let c = core("confidential-project", None);
+    let mut s = c.settings();
+    s.agent.quota_backup = "codex".into();
+    c.save_settings(s).unwrap();
+    let p = c.create_project("Brindille").unwrap().project.id;
+    let codex = steno_core::settings::TierChoice { agent: "codex".into(), ..Default::default() };
+    let agents = steno_core::settings::TierChoices { summary: codex.clone(), search: codex.clone(), quick: codex };
+    let settings = steno_core::model::ProjectSettings { confidential: true, agent: Some(agents), ..Default::default() };
+    c.set_project_settings(p, &settings).unwrap();
+    let hold = env().join("fake-llm.hold");
+
+    // Withdrawn while the local AI writes it (the meeting leaves its project): started over.
+    std::fs::write(&hold, b"").unwrap();
+    let m = c.start_meeting(Some("Revue Brindille".into())).await.unwrap();
+    c.set_meeting_project(&m.id, Some(p)).unwrap();
+    assert!(c.db().get_meeting(&m.id).unwrap().unwrap().confidential, "made confidential by its project");
+    c.add_note(&m.id, "Avenant secret Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("rédaction locale commencée", 60, || local_runs_with("Avenant secret") >= 1).await;
+    c.set_meeting_project(&m.id, None).unwrap();
+    // Another local model chosen before it starts over: still the local AI's, so no loop.
+    let mut s = c.settings();
+    s.agent.local_model = "essai-2".into();
+    c.save_settings(s).unwrap();
+    let mut events = c.subscribe();
+    std::fs::remove_file(&hold).unwrap();
+    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
+    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().status, "done");
+    let runs = local_runs_with("Avenant secret");
+    assert!(runs >= 2, "started over after the withdrawal");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(local_runs_with("Avenant secret"), runs, "no loop");
+    // Its notification never shows its title.
+    let mut bodies = vec![];
+    loop {
+        match events.try_recv() {
+            Ok(steno_core::events::CoreEvent::Notify { title, body, .. }) => bodies.push(format!("{title} / {body}")),
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(bodies.iter().any(|b| b.ends_with("/ Réunion confidentielle (IA locale)")), "{bodies:?}");
+    assert!(!bodies.iter().any(|b| b.contains("Revue Brindille")), "{bodies:?}");
+    assert!(last_prompt_with("Avenant secret").is_none(), "never sent to the default agent");
+    let codex_log = std::fs::read_to_string(env().join("fake-codex.log")).unwrap_or_default();
+    assert!(!codex_log.contains("Avenant secret"), "never sent to the project's agent nor to the backup");
+
+    // Turned off while the local AI writes it: no summary, and the meeting is done.
+    std::fs::write(&hold, b"").unwrap();
+    let m2 = c.start_meeting(Some("Revue Brindille 2".into())).await.unwrap();
+    c.set_meeting_project(&m2.id, Some(p)).unwrap();
+    c.add_note(&m2.id, "Clause de sortie Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("rédaction locale commencée", 60, || local_runs_with("Clause de sortie") >= 1).await;
+    let mut s = c.settings();
+    s.privacy.confidential_local_summary = false;
+    c.save_settings(s).unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    wait_until("réunion terminée", 60, || c.db().get_meeting(&m2.id).unwrap().unwrap().status == "done").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(c.db().get_report(&m2.id).unwrap().is_none(), "turned off: nothing saved");
+    c.shutdown();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn local_ai_writes_the_summary_and_nothing_else() {
     if run_in_child("local_ai_writes_the_summary_and_nothing_else") {
         return;
     }
-    // A tiny made-up catalogue entry (the data folder's catalogue replaces the built-in one).
-    let agent_dir = env().join("agent");
-    std::fs::create_dir_all(&agent_dir).unwrap();
-    let catalogue = serde_json::json!({ "version": 1, "default": "essai", "models": [{
-        "id": "essai", "name": "Modèle d'essai", "size_class": "fast", "file": "essai.gguf",
-        "url": "https://example.test/essai.gguf", "sha256": "f84c5e79871e45fe275ee4afda10b07fc30fb4aa30206f1ceab85197d7e01ff4", "size": 5, "license": "MIT",
-        "author": "Sténo", "languages": ["fr", "en"], "params_b": 1.0, "min_ram_gb": 1, "n_ctx": 32768, "quality": null }]});
-    std::fs::write(agent_dir.join("local-models.json"), catalogue.to_string()).unwrap();
-    std::fs::create_dir_all(env().join("models/llm")).unwrap();
-    std::fs::write(env().join("models/llm/essai.gguf"), b"GGUF.").unwrap();
-    // A file put in place by hand is used only once its checksum was checked.
-    assert!(steno_core::local_model::verify_installed("essai").unwrap());
+    install_test_model();
     let c = core("local", Some(cat_sidecar()));
     let mut s = c.settings();
     s.agent.provider = "local".into();

@@ -33,6 +33,19 @@ impl Core {
             self.inner.db.enqueue_job("export", Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
+        // Made confidential once ended, without a summary yet: the local AI writes it (D-001). One
+        // being listened to gets it when it ends; a diarization queues it when it is done.
+        if on
+            && self.inner.confidential_local_summary()
+            && let Some(m) = self.inner.db.get_meeting(id)?
+            && matches!(m.status.as_str(), "ended" | "processing" | "done" | "error")
+            && self.inner.db.get_report(id)?.is_none()
+            && !self.inner.db.has_job("report", id, &["pending", "running"])?
+            && !self.inner.db.has_job("diarize", id, &["pending", "running"])?
+        {
+            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+            self.inner.jobs_notify.notify_one();
+        }
         self.inner.emit(CoreEvent::MeetingsChanged);
         if !on {
             self.inner.set_live_state_of(id, |m| m.confidential = false);
@@ -117,7 +130,8 @@ impl Core {
 
     pub fn regenerate_report(&self, id: &str) -> Result<()> {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        if m.confidential {
+        // A confidential meeting: the local AI only, when it is on and ready (D-001).
+        if m.confidential && !self.inner.confidential_local_summary() {
             bail!("réunion confidentielle : aucun appel IA");
         }
         if m.status == "live" {

@@ -26,13 +26,23 @@ impl Inner {
 
     pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
         let scope = call.scope();
-        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, json_schema, agent, .. } = call;
-        if meeting.is_some_and(|m| m.confidential) {
+        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, json_schema, agent, local_only, .. } = call;
+        // Confidential: no AI call that leaves the computer. Only a summary by the local AI (D-001).
+        if meeting.is_some_and(|m| m.confidential) && !local_only {
+            bail!("réunion confidentielle : aucun appel IA");
+        }
+        if local_only && (tier != Tier::Summary || !matches!(tools, ToolAccess::None)) {
             bail!("réunion confidentielle : aucun appel IA");
         }
         self.db.check_run(&scope)?;
         let s = self.settings_for_project(scope.project)?;
-        let adapter = self.adapter_in(&s, tier)?;
+        // The agent asked for: the local AI alone for a local-only run, whatever the settings.
+        let requested = if local_only { crate::local_model::AGENT_ID.to_string() } else { s.agent.agent_for(tier) };
+        let adapter = if local_only {
+            agents::adapter_for(crate::local_model::AGENT_ID, "").context("agent inconnu")?
+        } else {
+            self.adapter_in(&s, tier)?
+        };
         // The local model only writes summaries (the settings never give it another use), and with
         // it as the main engine nothing else runs, whatever a project's own agents (a job queued
         // before the switch included).
@@ -41,7 +51,7 @@ impl Inner {
         }
         // The settings changed since the request was prepared for another agent: dropped like a
         // withdrawal (the job starts again with what it may use now).
-        if agent.as_deref().is_some_and(|a| a != s.agent.agent_for(tier)) {
+        if agent.as_deref().is_some_and(|a| a != requested) {
             return Err(SourcesChanged::default().into());
         }
         let caps = adapter.capabilities();
@@ -85,8 +95,8 @@ impl Inner {
         let req = RunRequest {
             run_dir,
             prompt,
-            model: s.agent.model_for(tier),
-            effort: s.agent.effort_for(tier),
+            model: if local_only { crate::local_model::model(&s.agent.local_model).map(|m| m.id) } else { s.agent.model_for(tier) },
+            effort: if local_only { None } else { s.agent.effort_for(tier) },
             session: session.clone(),
             repos,
             exclude_globs,
@@ -112,6 +122,10 @@ impl Inner {
                 }
             }
         });
+        // Last check, on the adapter about to run: a local-only run reaches nothing but the local AI.
+        if local_only && !is_local(adapter.as_ref()) {
+            bail!("réunion confidentielle : aucun appel IA");
+        }
         let mut res = adapter.run(req, tx, cancel).await;
         // Read again before the answer is used: what it was written from must still be readable.
         if run.withdrawn() {
@@ -142,6 +156,11 @@ impl Inner {
         }
         res
     }
+}
+
+/// The adapter is the local AI (in tests, the fake installed in its place).
+fn is_local(adapter: &dyn agents::AgentAdapter) -> bool {
+    adapter.id() == crate::local_model::AGENT_ID || (cfg!(test) && adapter.id() == "fake")
 }
 
 /// Mots qui, en tête de demande, signifient « publier à l'extérieur ».
@@ -226,6 +245,9 @@ pub(crate) struct AgentCall<'a> {
     pub json_schema: Option<agents::JsonOutput>,
     /// Agent the prompt was prepared for: the run is dropped if the settings now choose another.
     pub agent: Option<String>,
+    /// Only the local AI may run it, whatever the settings: the summary of a confidential meeting
+    /// (D-001). Anything else is refused.
+    pub local_only: bool,
 }
 
 impl<'a> AgentCall<'a> {
@@ -236,6 +258,7 @@ impl<'a> AgentCall<'a> {
             project: self.meeting.map_or(self.project, |m| m.project_id),
             project_rev: self.project_rev,
             sources: self.sources.clone(),
+            local: self.local_only,
         }
     }
 
@@ -254,6 +277,7 @@ impl<'a> AgentCall<'a> {
             repos: None,
             json_schema: None,
             agent: None,
+            local_only: false,
         }
     }
 }

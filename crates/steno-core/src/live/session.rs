@@ -377,7 +377,8 @@ impl Session {
     /// Après la fin : diarisation puis compte rendu (sauf réunion confidentielle).
     fn after_end(&self, m: &Meeting) -> Result<()> {
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
-        if fresh.confidential {
+        // Confidential: processed only when the local AI writes its summary (D-001).
+        if fresh.confidential && !self.inner.confidential_local_summary() {
             self.inner.db.set_meeting_status(&m.id, "done")?;
             // Nothing else to process: with a 0-day retention, its recording goes now.
             if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, &m.id) {
@@ -391,7 +392,10 @@ impl Session {
             self.inner.jobs_notify.notify_one();
             let delay = self.inner.settings().report.context_delay_s;
             let en = self.inner.lang() == "en";
-            let body = match (delay > 0, en) {
+            let body = match (delay > 0 && !fresh.confidential, en) {
+                // A confidential meeting: no context to add, its summary is the local AI's.
+                _ if fresh.confidential && !en => "Compte rendu par l'IA locale en préparation…".into(),
+                _ if fresh.confidential => "Local AI summary in preparation…".into(),
                 (true, false) => {
                     format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
                 }

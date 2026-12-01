@@ -363,6 +363,10 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
     if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
         return Ok(None);
     }
+    // A confidential meeting: no context is asked for (D-001), its local summary starts at once.
+    if m.confidential {
+        return Ok(None);
+    }
     let delay = inner.settings().report.context_delay_s as i64;
     if delay == 0 {
         return Ok(None);
@@ -539,6 +543,16 @@ fn unchanged_items(inner: &Inner, meeting: &Meeting, sent: Option<&crate::prompt
 /// What a summary of the meeting is written with now: its agent and model (no tool).
 pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
     let agent = inner.settings_for(Some(meeting))?.agent;
+    // A confidential meeting's summary is written by the local AI only (D-001).
+    if meeting.confidential {
+        return Ok(RunOrigin {
+            project: meeting.project_id,
+            agent: crate::local_model::AGENT_ID.into(),
+            model: crate::local_model::model(&agent.local_model).map(|m| m.id),
+            repos: vec![],
+            connectors: vec![],
+        });
+    }
     Ok(RunOrigin {
         project: meeting.project_id,
         agent: agent.agent_for(Tier::Summary),
@@ -550,16 +564,28 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
 
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
-    // The local AI waits for the meeting in progress to end before anything is read: what is
-    // deleted or changed meanwhile never reaches the summary.
+    let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    // Confidential: no AI call that leaves the computer; a summary by the local AI only, when the
+    // user keeps that on and a local model is ready (D-001).
+    if first.confidential && !inner.confidential_local_summary() {
+        inner.db.set_meeting_status(meeting_id, "done")?;
+        return Ok(());
+    }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
-    if meeting.confidential {
+    if meeting.confidential && (!first.confidential || !inner.confidential_local_summary()) {
         inner.db.set_meeting_status(meeting_id, "done")?;
         return Ok(());
     }
     inner.db.set_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
     match write(inner, &meeting, limit).await {
+        // The local summary of confidential meetings turned off meanwhile: no summary, as asked.
+        Err(e) if crate::local_summary::ConfidentialSummaryOff::find(&e) => {
+            tracing::info!(meeting = meeting_id, "confidential summary dropped: its local summary was turned off");
+            inner.db.set_meeting_status(meeting_id, "done")?;
+            inner.emit(CoreEvent::MeetingsChanged);
+            Ok(())
+        }
         // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`. Out of
         // quota: it waits, still in preparation (`quota::defer`), or fails with its job.
         // Listening started between two steps of a local summary: put back in the queue, still in
@@ -603,9 +629,16 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         inner.emit(CoreEvent::MeetingsChanged);
         return Ok(());
     }
-    let ctx = report_context(inner, meeting)?;
+    let mut ctx = report_context(inner, meeting)?;
+    // A confidential meeting changes nothing of the project's other meetings: no « since last
+    // time », no action continued, no decision replaced.
+    if meeting.confidential {
+        ctx.carried = None;
+    }
     let origin = origin(inner, meeting)?;
-    if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
+    // A confidential meeting's summary is the local AI's whatever its project or model now say
+    // (D-001): what it was queued with limits nothing.
+    if let Some(limit) = limit.filter(|l| !meeting.confidential && l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
@@ -614,6 +647,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         json_schema: Some(crate::agents::JsonOutput { schema: summary_schema(), only: false }),
         // The request only goes to the agent it was prepared for.
         agent: Some(origin.agent.clone()),
+        // Confidential: the local AI only, and the summary is saved under that scope (D-001).
+        local_only: meeting.confidential,
         ..AgentCall::new(Some(meeting), Tier::Summary, prompt)
     };
     let scope = call.scope();
@@ -627,6 +662,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             notes: &notes,
             requests: &requests,
             ctx: &ctx,
+            local_only: meeting.confidential,
         };
         crate::local_summary::write(inner, &material).await
     } else {
@@ -656,6 +692,10 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     #[cfg(test)]
     {
         crate::core::pause::reached("summary");
+    }
+    // Turned off while it was written: nothing is saved (D-001).
+    if meeting.confidential && !inner.confidential_local_summary() {
+        return Err(crate::local_summary::ConfidentialSummaryOff.into());
     }
     let version = inner
         .db
@@ -694,7 +734,12 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     inner.emit(CoreEvent::MeetingsChanged);
     inner.emit(CoreEvent::Notify {
         title: inner.tr("📝 Compte rendu prêt", "📝 Summary ready"),
-        body: meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting")),
+        // A confidential meeting's title never shows in a notification.
+        body: if meeting.confidential {
+            inner.tr("Réunion confidentielle (IA locale)", "Confidential meeting (local AI)")
+        } else {
+            meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting"))
+        },
         route: Some(format!("/meetings/{meeting_id}?tab=report")),
     });
     Ok(())

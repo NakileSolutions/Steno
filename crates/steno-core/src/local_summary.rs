@@ -61,8 +61,31 @@ impl ListeningStarted {
     }
 }
 
-/// Before each step: stops when a meeting is being listened to, or when the summary has taken too long.
-fn gate(inner: &Inner, started: Instant) -> Result<()> {
+/// The local summary of confidential meetings was turned off (or its model removed) while one was
+/// being written: it stops, and nothing is saved (D-001: off means no summary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConfidentialSummaryOff;
+
+impl std::fmt::Display for ConfidentialSummaryOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("compte rendu local des réunions confidentielles désactivé")
+    }
+}
+
+impl std::error::Error for ConfidentialSummaryOff {}
+
+impl ConfidentialSummaryOff {
+    pub(crate) fn find(err: &anyhow::Error) -> bool {
+        err.chain().any(|c| c.is::<ConfidentialSummaryOff>())
+    }
+}
+
+/// Before each step: stops when a meeting is being listened to, when the summary has taken too
+/// long, or, for a confidential meeting (`local_only`), when its local summary was turned off.
+fn gate(inner: &Inner, started: Instant, local_only: bool) -> Result<()> {
+    if local_only && !inner.confidential_local_summary() {
+        return Err(ConfidentialSummaryOff.into());
+    }
     if inner.db.live_meeting()?.is_some() {
         return Err(ListeningStarted.into());
     }
@@ -81,6 +104,8 @@ pub(crate) struct Material<'a> {
     pub notes: &'a [Note],
     pub requests: &'a [Request],
     pub ctx: &'a ReportContext,
+    /// Confidential meeting (D-001): every run goes to the local AI only, whatever the settings.
+    pub local_only: bool,
 }
 
 /// Rules added for the local model: small models invent owners and dates more easily.
@@ -252,13 +277,14 @@ fn notes_text(parts: &[PartNotes]) -> String {
 }
 
 async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput, started: Instant) -> Result<RunResult> {
-    gate(inner, started)?;
+    gate(inner, started, m.local_only)?;
     let call = AgentCall {
         project_rev: m.project_rev,
         json_schema: Some(json),
         // Every step goes to the local AI only, even if the settings change meanwhile (in unit
         // tests, a fake agent stands in for it).
         agent: if cfg!(test) { None } else { Some(crate::local_model::AGENT_ID.into()) },
+        local_only: m.local_only,
         ..AgentCall::new(Some(m.meeting), Tier::Summary, prompt)
     };
     inner.run_agent(call).await
@@ -308,7 +334,8 @@ pub(crate) async fn write(inner: &Inner, m: &Material<'_>) -> Result<RunResult> 
         Err(e)
             if crate::core::SourcesChanged::find(&e).is_some()
                 || crate::agents::AgentError::is_cancelled(&e)
-                || ListeningStarted::find(&e) =>
+                || ListeningStarted::find(&e)
+                || ConfidentialSummaryOff::find(&e) =>
         {
             return Err(e);
         }
@@ -707,9 +734,11 @@ mod tests {
     #[test]
     fn steps_stop_while_listening_or_past_the_time_limit() {
         let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        assert!(gate(&core.inner, Instant::now()).is_ok());
+        assert!(gate(&core.inner, Instant::now(), false).is_ok());
+        // A confidential meeting's step, with the local summary off (here: no model at all).
+        assert!(ConfidentialSummaryOff::find(&gate(&core.inner, Instant::now(), true).unwrap_err()));
         if let Some(long_ago) = Instant::now().checked_sub(MAX_TOTAL + Duration::from_secs(1)) {
-            let err = gate(&core.inner, long_ago).unwrap_err().to_string();
+            let err = gate(&core.inner, long_ago, false).unwrap_err().to_string();
             assert_eq!(err, "compte rendu local trop long à rédiger : plus de 6 h");
         }
         core.db()
@@ -728,7 +757,7 @@ mod tests {
                 project_id: None,
             })
             .unwrap();
-        assert!(ListeningStarted::find(&gate(&core.inner, Instant::now()).unwrap_err()));
+        assert!(ListeningStarted::find(&gate(&core.inner, Instant::now(), false).unwrap_err()));
     }
 
     /// A line that only names the owner is not evidence: the action's own lines must name them.
@@ -789,6 +818,7 @@ mod tests {
                     notes: &[],
                     requests: &[],
                     ctx: &ctx,
+                    local_only: false,
                 };
                 let part = (0..40).map(|i| format!("[00:{i:02}] Eux : phrase {i}")).collect::<Vec<_>>().join("\n");
                 part_notes(&inner, &m, 1, 1, &part, Instant::now()).await.map(|n| n.len())
@@ -827,6 +857,7 @@ mod tests {
             notes: &[],
             requests: &[],
             ctx: &ctx,
+            local_only: false,
         };
         let err = write(&core.inner, &m).await.unwrap_err();
         assert!(err.chain().any(|c| c.is::<crate::agents::LocalTooLong>()), "{err:#}");

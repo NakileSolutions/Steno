@@ -15,6 +15,7 @@
   import PlannedPanel from './meeting/PlannedPanel.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects } from '../lib/projects.svelte';
+  import { capabilities } from '../lib/capabilities.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -84,7 +85,11 @@
     const on = !m.confidential;
     if (on && !(await confirmDialog({
       title: t('Marquer comme confidentielle ?'),
-      message: t('Aucun appel à l’IA ne sera plus fait pour cette réunion : ni compte rendu, ni corrélation, ni demande.'),
+      message: !capabilities.confidential_summary
+        ? t('Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni compte rendu, ni corrélation, ni demande.')
+        : detail?.report
+          ? t('Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni corrélation, ni demande. Le compte rendu existant, déjà rédigé par votre agent IA, reste consultable ; une nouvelle version ne pourra l’être que par l’IA locale.')
+          : t('Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni corrélation, ni demande ; son compte rendu sera rédigé par l’IA locale.'),
       confirm: t('Marquer confidentielle'),
     }))) return;
     try {

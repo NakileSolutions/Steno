@@ -256,7 +256,7 @@
     if (patch.confidential && !latest().confidential) {
       const ok = await confirmDialog({
         title: t('Rendre le projet confidentiel ?'),
-        message: t('Ses réunions deviennent confidentielles : aucun appel à l’IA (ni compte rendu, ni corrélation, ni demande), et elles restent confidentielles si vous changez d’avis.'),
+        message: t('Ses réunions deviennent confidentielles : aucun appel à une IA qui quitte l’ordinateur (ni corrélation, ni demande ; un compte rendu par l’IA locale seulement), et elles restent confidentielles si vous changez d’avis.'),
         confirm: t('Rendre confidentiel'),
       });
       if (!ok) return;
@@ -687,7 +687,7 @@
             <p>{t('Pas encore d’état du projet.')}</p>
             <p class="small faint">{t('L’agent résume où en est le projet à partir de ses comptes rendus, actions et décisions, puis le tient à jour après chaque nouveau compte rendu. Il peut aussi proposer de compléter le contexte de base.')}</p>
             {#if project.confidential}
-              <p class="small faint">{t('Projet confidentiel : aucun appel à l’IA.')}</p>
+              <p class="small faint">{t('Projet confidentiel : aucun appel à une IA qui quitte l’ordinateur.')}</p>
             {:else if reports.length}
               <AgentGate>
                 {#snippet children(off)}
@@ -860,7 +860,7 @@
           {/if}
 
           <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
-          <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.') : t('Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
+          <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.') : t('Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
         {@render proposal()}

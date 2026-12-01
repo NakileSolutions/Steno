@@ -12,6 +12,8 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("agent", "quota_backup"),
     // The local model downloaded on this computer.
     ("agent", "local_model"),
+    // Whether the local AI summarizes the user's confidential meetings: theirs alone.
+    ("privacy", "confidential_local_summary"),
     ("voice", "feedback_device"),
     ("audio", "input_device"),
     ("audio", "input_device_name"),

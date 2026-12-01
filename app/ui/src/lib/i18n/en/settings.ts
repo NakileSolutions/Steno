@@ -153,7 +153,7 @@ const en: Record<string, string> = {
   'Le rappeler au début de chaque écoute': 'Remind me at the start of each session',
   'Revenir au message par défaut': 'Restore default message',
   'Réunions exclues': 'Excluded meetings',
-  'Transcrites, mais jamais envoyées à l’IA (marquées confidentielles) si le titre contient l’un de ces mots.': 'Transcribed but never sent to the AI (marked confidential) if the title contains one of these words.',
+  "Transcrites, mais marquées confidentielles si le titre contient l’un de ces mots.": "Transcribed, but marked confidential if the title contains one of these words.",
   'Titres exclus': 'Excluded titles',
   'Ex. RH, médical…': 'E.g. HR, medical…',
   'Efface toutes les données de Sténo sur cet ordinateur. Les réglages sont conservés.': 'Erases all Sténo data on this computer. Settings are kept.',
@@ -394,5 +394,9 @@ const en: Record<string, string> = {
   "L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.": "The local AI only takes over the summaries: correlation, project status and action checks wait for the quota to come back.",
   "Autres modèles": "Other models",
   "Expérimental : la qualité des comptes rendus n’est pas encore mesurée, et le modèle par défaut peut changer.": "Experimental: summary quality is not measured yet, and the default model may change.",
+  "Réunions confidentielles": "Confidential meetings",
+  "Aucun appel à une IA qui quitte l’ordinateur : ni agent IA, ni agent de secours, ni corrélation, ni question, ni export automatique.": "No call to an AI that leaves the computer: no AI agent, no backup agent, no correlation, no question, no automatic export.",
+  "Compte rendu local pour les réunions confidentielles": "Local summary for confidential meetings",
+  "Rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi. Il faut un modèle téléchargé (Réglages → Agent IA → IA locale) ; sinon, pas de compte rendu.": "Written on this computer by the local AI, never by the chosen AI agent. It needs a downloaded model (Settings → AI agent → Local AI); otherwise, no summary.",
 };
 export default en;

@@ -26,11 +26,14 @@ pub(crate) struct RunScope {
     pub project_rev: Option<i64>,
     /// Other meetings quoted in the prompt, when they are known one by one.
     pub sources: Vec<String>,
+    /// A run of the local AI that never leaves the computer (D-001): a confidential meeting or
+    /// project may be read by it, and becoming confidential does not withdraw it.
+    pub local: bool,
 }
 
 impl RunScope {
     fn touched_by(&self, w: &Withdrawn) -> bool {
-        let gone = |id: &String| w.confidential.contains(id) || w.deleted.contains(id);
+        let gone = |id: &String| (!self.local && w.confidential.contains(id)) || w.deleted.contains(id);
         let reads = |id: &String| self.meeting.as_ref() == Some(id) || self.sources.contains(id);
         self.meeting.iter().chain(&self.sources).any(gone)
             || self.project.is_some_and(|p| {

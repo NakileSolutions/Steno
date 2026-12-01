@@ -25,7 +25,8 @@ Only the latest version of the main branch receives security fixes.
 - **Audio**: captured and transcribed locally (Neural Engine / GPU on a Mac, CPU on Linux).
   Never sent over the network. Temporary files (`~/Library/Caches/Steno/<meeting>` on macOS,
   `~/.cache/Steno/<meeting>` on Linux) are deleted once the meeting is processed (after the
-  summary, written or failed, or as soon as a confidential meeting ends), unless you chose a
+  summary, written or failed, or as soon as a confidential meeting without a local summary
+  ends), unless you chose a
   retention period (0 days by default).
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
   `~/.local/share/Steno/steno.db` on Linux, mode 600). No Sténo server, no telemetry.
@@ -97,9 +98,17 @@ Only the latest version of the main branch receives security fixes.
   only to the **AI agent CLI you chose**, which forwards it to its vendor under its own terms.
   This happens: when you ask (spoken or typed command), at the end of the meeting (summary),
   and for correlation if it is enabled.
-- **Confidential meeting**: no AI call at all, neither search nor summary; its excerpts are
-  never used as context for questions about past meetings, and the local MCP server
-  (`steno mcp`, opened read-only) neither lists nor returns it.
+- **Confidential meeting** (or project): no AI call that leaves the computer, neither search nor
+  summary; its excerpts are never used as context for questions about past meetings, and the
+  local MCP server (`steno mcp`, opened read-only) neither lists nor returns it. With a local
+  model downloaded and « Compte rendu local pour les réunions confidentielles » on (Settings →
+  Privacy, on by default), its summary is written by the local model, never by the agent you
+  picked nor by the quota backup agent (D-001 in `docs/decisions.md`). The core checks this
+  right before the run, on the adapter it resolved: a confidential summary that would reach any
+  other adapter is refused. Correlation, questions, action checks, project status and the
+  automatic export stay off, and its actions and decisions are never carried into the project's
+  other meetings. The project's Markdown export (Projects → Export) leaves confidential meetings
+  out, and a notification never shows a confidential meeting's title.
 - **Asides**: the private transcript and the requests made in an aside appear neither in the
   summary, nor in the export, nor in `steno mcp`, nor in the menu bar's recent requests; they
   do not resume the meeting's agent session, are never replayed to a public request, a note

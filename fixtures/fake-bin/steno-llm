@@ -28,6 +28,14 @@ log = os.environ.get("FAKE_LLM_LOG")
 if log:
     with open(log, "a") as f:
         f.write(json.dumps({**job, "_job_on_stdin": job_file == "-", "_no_backtrace": os.environ.get("GGML_NO_BACKTRACE")}) + "\n")
+# A test holds the run (as a slow model would) while FAKE_LLM_HOLD names a file that exists.
+hold = os.environ.get("FAKE_LLM_HOLD")
+if hold:
+    import time
+    for _ in range(600):
+        if not os.path.exists(hold):
+            break
+        time.sleep(0.1)
 if job.get("mode") == "markdown_json" and not job.get("json_schema"):
     print("fake steno-llm: markdown_json without a schema", file=sys.stderr); sys.exit(2)
 if len(job.get("user", "")) > 4 * job.get("n_ctx", 0):

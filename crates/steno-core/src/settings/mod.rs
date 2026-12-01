@@ -123,6 +123,10 @@ pub struct PrivacySettings {
     pub consent_reminder: bool,
     /// Message d'information à coller dans le chat de l'appel.
     pub consent_message: String,
+    /// « Compte rendu local pour les réunions confidentielles » (D-001): with a local model
+    /// downloaded, a confidential meeting or project gets a summary written by the local AI only,
+    /// never by an agent that sends text outside. Off: no summary, as before.
+    pub confidential_local_summary: bool,
 }
 
 /// Message d'information par défaut : honnête sur ce qui sort de l'ordinateur (le compte rendu passe
@@ -138,6 +142,7 @@ impl Default for PrivacySettings {
             excluded_titles: vec![],
             consent_reminder: true,
             consent_message: DEFAULT_CONSENT_MESSAGE.into(),
+            confidential_local_summary: true,
         }
     }
 }

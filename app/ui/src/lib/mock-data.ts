@@ -513,6 +513,7 @@ export function defaultSettings(): Settings {
       excluded_titles: [],
       consent_reminder: true,
       consent_message: DEFAULT_CONSENT_MESSAGE,
+      confidential_local_summary: true,
     },
     profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', language: 'fr' },
     updates: { check: true, auto_install: false },

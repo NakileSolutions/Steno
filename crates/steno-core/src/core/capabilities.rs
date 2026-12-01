@@ -20,6 +20,9 @@ pub struct AgentCapabilities {
     pub agent_features: bool,
     /// The summaries are written by the local model.
     pub local_summary: bool,
+    /// A confidential meeting gets a summary written by the local model (D-001): the setting
+    /// `privacy.confidential_local_summary` is on and a local model is ready.
+    pub confidential_summary: bool,
 }
 
 /// An agent feature asked while the local model is the main engine.
@@ -48,7 +51,12 @@ impl Inner {
     pub(crate) fn agent_capabilities(&self) -> AgentCapabilities {
         let a = self.settings().agent;
         let local_only = a.local_only();
-        AgentCapabilities { local_only, agent_features: !local_only, local_summary: a.agent_for(Tier::Summary) == AGENT_ID }
+        AgentCapabilities {
+            local_only,
+            agent_features: !local_only,
+            local_summary: a.agent_for(Tier::Summary) == AGENT_ID,
+            confidential_summary: self.confidential_local_summary(),
+        }
     }
 
     /// The local AI can run now: its helper is installed and the model chosen in the settings
@@ -60,6 +68,12 @@ impl Inner {
     /// The model chosen in the settings (or the catalogue's default) is downloaded and checked.
     fn chosen_local_model_installed(&self) -> bool {
         crate::local_model::model(&self.settings().agent.local_model).is_some_and(|m| crate::local_model::installed(&m))
+    }
+
+    /// A confidential meeting gets a summary written by the local AI (D-001): the user keeps
+    /// `privacy.confidential_local_summary` on, and the helper and the chosen model are ready.
+    pub(crate) fn confidential_local_summary(&self) -> bool {
+        self.settings().privacy.confidential_local_summary && self.local_ready()
     }
 
     /// Refuses an agent feature other than the summary when the local model is the main engine.
@@ -253,6 +267,38 @@ mod tests {
         let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
         std::fs::File::options().write(true).open(&b).unwrap().set_modified(old).unwrap();
         assert!(!core.inner.chosen_local_model_installed());
+    }
+
+    /// D-001: a confidential meeting's run goes to the local AI or nowhere, whatever the agent of
+    /// the settings, and only for its summary, without tools.
+    #[tokio::test]
+    async fn confidential_runs_reach_the_local_ai_only() {
+        let core = core_with(|s| s.agent.provider = "codex".into());
+        let mut m = live_meeting(&core);
+        core.db().set_confidential(&m.id, true).unwrap();
+        m.confidential = true;
+        let call = |tier| crate::core::AgentCall::new(Some(&m), tier, "Revoir le budget".into());
+        let refused = |e: anyhow::Error| e.to_string().contains("réunion confidentielle");
+        // Not marked local-only: refused, summary included.
+        for tier in [Tier::Summary, Tier::Search, Tier::Quick] {
+            assert!(refused(core.inner.run_agent(call(tier)).await.unwrap_err()), "{tier:?}");
+        }
+        // Local-only, but not a summary, or with tools: refused.
+        for tier in [Tier::Search, Tier::Quick] {
+            let c = crate::core::AgentCall { local_only: true, ..call(tier) };
+            assert!(refused(core.inner.run_agent(c).await.unwrap_err()), "{tier:?}");
+        }
+        let tools = crate::agents::ToolAccess::ReadOnly { connectors: vec![] };
+        let c = crate::core::AgentCall { local_only: true, tools, ..call(Tier::Summary) };
+        assert!(refused(core.inner.run_agent(c).await.unwrap_err()));
+        // Prepared for the cloud agent of the settings: never sent to it.
+        let c = crate::core::AgentCall { local_only: true, agent: Some("codex".into()), ..call(Tier::Summary) };
+        assert!(crate::core::SourcesChanged::find(&core.inner.run_agent(c).await.unwrap_err()).is_some());
+        // The summary goes to the local AI (here neither its helper nor its model is installed).
+        let c = crate::core::AgentCall { local_only: true, agent: Some("local".into()), ..call(Tier::Summary) };
+        let err = format!("{:#}", core.inner.run_agent(c).await.unwrap_err());
+        assert!(err.contains("steno-llm") || err.contains("modèle local"), "{err}");
+        assert!(!core.inner.confidential_local_summary(), "no local model: no confidential summary");
     }
 
     #[test]

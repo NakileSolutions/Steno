@@ -74,7 +74,8 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    (tool allowlist, MCP denials, call budget, readable repositories) must be explicitly
    requested and tested.
 3. **Audio never leaves the computer**; no telemetry, no Sténo server. Only text is sent, and only
-   to the agent the user picked.
+   to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
+   the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).
 4. **Listening never starts or stops on its own** (the end of a call does not stop it).
 5. **The core is the only writer to the database.** The CLI only writes to `jobs`.
 

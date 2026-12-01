@@ -365,11 +365,16 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   compte rendu est rédigé sur votre ordinateur : rien n'est envoyé. Son modèle n'est téléchargé
   depuis Hugging Face que si vous le demandez (somme de contrôle vérifiée) ; elle n'a aucun
   outil, aucun accès au réseau et tourne dans un processus séparé.
-- **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
-  l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
+- **Réunion confidentielle** (ou projet) : aucun appel à une IA qui quitte l'ordinateur, et elle
+  est exclue des questions sur l'historique et de `steno mcp`. Avec un modèle local téléchargé,
+  son compte rendu est rédigé sur votre ordinateur par l'IA locale seulement (Réglages →
+  Confidentialité, « Compte rendu local pour les réunions confidentielles », activé par défaut ;
+  désactivez-le pour n'avoir aucun compte rendu) ; jamais de corrélation, de question ni d'export
+  automatique. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
 - **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
-  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à l'IA. Le titre
+  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à une IA qui
+  quitte l'ordinateur. Le titre
   est vérifié au démarrage et à chaque changement (fenêtre d'appel, événement du calendrier,
   renommage) ; un tel appel ne déclenche pas non plus la notification « appel détecté ».
 - **Export automatique** (Réglages → Confidentialité, désactivé par défaut) : un fichier Markdown

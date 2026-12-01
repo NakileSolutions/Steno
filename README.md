@@ -328,7 +328,7 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 
 - **Audio never leaves your computer.** Transcription runs locally. Temporary audio files are
   deleted once the meeting is processed: after the summary, written or failed, or as soon as a
-  confidential meeting ends (configurable retention, 0 days by default).
+  confidential meeting without a local summary ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
   no account.
@@ -350,11 +350,14 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   agent vendor's terms. With the **local AI**, the summary is written on your computer: nothing
   is sent at all. Its model is downloaded from Hugging Face only when you ask for it (checksum
   verified); it has no tool, no network access and runs in a separate process.
-- **Confidential meeting**: no AI call at all, and it is left out of questions about past
-  meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
+- **Confidential meeting** (or project): no AI call that leaves the computer, and it is left out
+  of questions about past meetings and of `steno mcp`. With a local model downloaded, its summary
+  is written on your computer by the local AI only (Settings → Privacy, « Local summary for
+  confidential meetings », on by default; turn it off to keep no summary at all); never
+  correlation, questions or automatic export. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
 - **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
-  is still transcribed, but made confidential, never sent to the AI. The title is checked when
+  is still transcribed, but made confidential, never sent to an AI that leaves the computer. The title is checked when
   the meeting starts and whenever it changes (call window, calendar event, rename); such a call
   also gets no "call detected" notification.
 - **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized

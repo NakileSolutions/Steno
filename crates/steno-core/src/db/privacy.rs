@@ -82,7 +82,8 @@ fn refusal(c: &Connection, scope: &RunScope, moment: Moment) -> rusqlite::Result
     let project_refusal = |id: i64| -> rusqlite::Result<Option<Refusal>> {
         Ok(match project_flags(c, id)? {
             None => Some(Refusal::ProjectMissing),
-            Some((true, _)) => Some(Refusal::ProjectConfidential),
+            Some((true, _)) if !scope.local => Some(Refusal::ProjectConfidential),
+            Some((true, _)) => None,
             Some((false, _)) => None,
         })
     };
@@ -91,7 +92,8 @@ fn refusal(c: &Connection, scope: &RunScope, moment: Moment) -> rusqlite::Result
             None => return Ok(Some(Refusal::MeetingMissing)),
             Some(m) => m,
         };
-        if confidential {
+        // Confidential: no AI call that leaves the computer; the local AI may read it (D-001).
+        if confidential && !scope.local {
             return Ok(Some(Refusal::MeetingConfidential));
         }
         if let Some(r) = project.map(project_refusal).transpose()?.flatten() {
