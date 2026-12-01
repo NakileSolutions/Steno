@@ -278,9 +278,29 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job -
   timings) as JSON lines on stderr, copied to the log. Exit code 3: the request does not fit in
   the model's context window.
 - `markdown_json`: the model writes the Markdown freely; when it opens the ```` ```json ```` fence
-  (or stops without it), the helper writes the fence itself and generates the block under a
-  grammar built from the JSON schema (`json_schema_to_grammar`): the block always parses and has
-  every field `report.rs` reads.
+  (searched in all the new output, a fence cut across tokens included) or stops without it, the
+  helper writes the fence itself and generates the block under a grammar built from the JSON
+  schema (`json_schema_to_grammar`), then closes it as soon as the top-level object is complete:
+  the block has every field `report.rs` reads, and nothing follows it. Text fields use the
+  pattern ``^[^`"\\\x00-\x1F\x7F]*$`` (`report::TEXT_PATTERN`): no backtick (no fence inside the
+  block), no quote or backslash (the grammar would take them for text and never end the
+  string), and no control character (`serde_json` refuses them raw in a string). So a text field
+  holds a single line without straight quotes. In this schema `speakers` is a list of
+  `{label, name}` (a map's keys would follow no pattern); `report.rs` also reads the map form
+  (`{"Eux-1": "Marie"}`) that the procedure shows the cloud agents. The block can still be cut by
+  `max_json_tokens`: without a usable block (a JSON object), the decisions and actions are read
+  from the Markdown and written as the block, which is then checked like the model's
+  (`local_summary::with_block`, which always leaves a block). As a backstop, `report.rs` drops the
+  owners of a local summary's actions it reads from the Markdown itself (`report::read_answer`).
+- `report::split_json` reads the block as the first JSON value after the last ```` ```json ````
+  fence, so a backtick inside one of its strings (a cloud agent's `speakers` key or draft) does
+  not end it. Only a JSON object counts as a block (`ReportJson::read`).
+- Actions: a speaker label (« Eux-2 », « Them-1 », « Intervenant 3 ») is never kept as an owner
+  (a plain name in brackets after it is, when there is one, at one level only), owners are cut
+  to 120 characters, and `continues` only keeps the id of an action listed in the request
+  (`report::owner_name`, `report.rs`); this applies to every agent. For the local AI, an owner
+  must also be said in the transcript: a line's time and a label speaker (« Intervenant 2 : »)
+  are not evidence, and an owner holding a numbered label (« Intervenant 2 Paul ») is dropped.
 - No tool, connector, session, shell or network; `RunRequest.tools` other than `None` is refused.
   The model is chosen in `agent.local_model` (catalogue `agent/local-models.json`), passed as
   `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).

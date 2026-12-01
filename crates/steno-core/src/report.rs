@@ -169,6 +169,8 @@ pub(crate) struct DraftJson {
 pub(crate) struct ReportJson {
     pub decisions: Vec<String>,
     pub actions: Vec<ActionJson>,
+    /// Names proposed for speaker labels (label → name).
+    #[serde(deserialize_with = "speakers_any")]
     pub speakers: HashMap<String, String>,
     pub drafts: Vec<DraftJson>,
     pub refs: Vec<crate::model::ReportRef>,
@@ -176,12 +178,97 @@ pub(crate) struct ReportJson {
     pub replaces: Vec<ReplaceJson>,
 }
 
+impl ReportJson {
+    /// The block as a report: only a JSON object is one (serde would also read a list, such as
+    /// `[]`, as an empty report).
+    pub(crate) fn read(json: Option<serde_json::Value>) -> Option<Self> {
+        json.filter(serde_json::Value::is_object).and_then(|j| serde_json::from_value(j).ok())
+    }
+}
+
+/// `speakers`, as a map (`{"Eux-1": "Marie"}`, the procedure's example, which cloud agents
+/// follow) or as a list of `{label, name}` (the local AI's schema, whose texts all follow
+/// [`TEXT_PATTERN`]: a map's keys could not).
+fn speakers_any<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<HashMap<String, String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Named {
+        label: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Speakers {
+        Map(HashMap<String, String>),
+        List(Vec<Named>),
+    }
+    Ok(match Speakers::deserialize(d)? {
+        Speakers::Map(m) => m,
+        Speakers::List(l) => l.into_iter().map(|n| (n.label, n.name)).collect(),
+    })
+}
+
+/// Pattern of every text of the summary's block (see [`summary_schema`]).
+pub(crate) const TEXT_PATTERN: &str = "^[^`\"\\\\\\x00-\\x1F\\x7F]*$";
+
+/// Longest owner read, in characters: an owner is a name, and a longer one is cut first.
+const OWNER_CHARS: usize = 120;
+
+/// Words of speaker labels (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…).
+fn label_word(w: &str) -> bool {
+    matches!(w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur")
+}
+
+/// Normalized words of `text`, hyphens splitting words too (« Eux-1 » → eux, 1).
+fn words(text: &str) -> Vec<String> {
+    crate::text::normalize(text).split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// A speaker label (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…): it names nobody.
+pub(crate) fn speaker_label(text: &str) -> bool {
+    match words(text).as_slice() {
+        [w] => label_word(w),
+        [w, n] => label_word(w) && n.chars().all(|c| c.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+/// `text` holds a numbered speaker label among other words (« Intervenant 2 Paul »).
+pub(crate) fn holds_speaker_label(text: &str) -> bool {
+    words(text).windows(2).any(|p| label_word(&p[0]) && p[1].chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The person an action is given to, as written by an agent: a speaker label (« Eux-2 »,
+/// « Them-1 », « Intervenant 3 », « Speaker 1 »…) names nobody, so it is no owner, unless a plain
+/// name follows it in brackets (« Eux-1 (Paul) » → Paul; not another label, nor nested brackets).
+/// The user's own label (« Moi », « Me ») is kept. The owner is cut to [`OWNER_CHARS`] first.
+pub(crate) fn owner_name(owner: &str) -> Option<String> {
+    let strip = |s: &str| s.trim_matches(|c: char| c.is_whitespace() || c == '*' || c == '_').to_string();
+    let clean = strip(&crate::text::truncate(owner, OWNER_CHARS));
+    if clean.is_empty() {
+        return None;
+    }
+    let Some((base, rest)) = clean.split_once('(') else {
+        return (!speaker_label(&clean)).then_some(clean);
+    };
+    if !speaker_label(&strip(base)) {
+        return Some(clean);
+    }
+    // One level of brackets only: « Eux-1 (Eux-2 (Paul)) » and « Eux ((Paul)) » name nobody.
+    let named = strip(rest.split(')').next().unwrap_or_default());
+    (named.chars().any(char::is_alphabetic) && !named.contains('(') && !speaker_label(&named)).then_some(named)
+}
+
 /// JSON schema of the block that ends a summary ([`ReportJson`], as the procedure
 /// `compte-rendu` describes it). The local model's decoding is constrained to it, so its block
-/// always parses; the other agents follow the procedure's example.
+/// parses unless its token limit cuts it (`local_summary::with_block` then reads the Markdown);
+/// the other agents follow the procedure's example.
 pub(crate) fn summary_schema() -> serde_json::Value {
-    // No backtick in any text: a ``` inside a string would end the block for `split_json`.
-    let text = || serde_json::json!({ "type": "string", "pattern": "^[^`]*$" });
+    // No backtick in any text, so no fence inside the block. llama.cpp turns the pattern into the
+    // string's grammar as it is, so it also leaves out the quote and the backslash (with them the
+    // string never ends for the grammar, and the model writes past the object) and every control
+    // character (`serde_json` refuses them raw in a string): every text the grammar lets through
+    // is a valid JSON string.
+    let text = || serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
     let nullable = || serde_json::json!({ "anyOf": [text(), { "type": "null" }] });
     let object = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
     let list = |items: serde_json::Value| serde_json::json!({ "type": "array", "items": items });
@@ -193,7 +280,9 @@ pub(crate) fn summary_schema() -> serde_json::Value {
                 &["owner", "text", "due", "continues"],
             )),
             "replaces": list(object(serde_json::json!({ "id": text(), "by": text() }), &["id", "by"])),
-            "speakers": { "type": "object", "additionalProperties": text() },
+            // A list, not a map: a map's keys would follow no pattern (a backtick could hide the
+            // block's fence). `ReportJson` reads both forms.
+            "speakers": list(object(serde_json::json!({ "label": text(), "name": text() }), &["label", "name"])),
             "drafts": list(object(serde_json::json!({ "kind": text(), "target": nullable(), "body": text() }), &["kind", "target", "body"])),
         }),
         &["decisions", "actions", "replaces", "speakers", "drafts"],
@@ -207,19 +296,38 @@ pub(crate) fn split_continued<'a>(actions: &'a [ActionJson], carried_ids: &[i64]
     actions.iter().filter(|a| !a.text.trim().is_empty()).partition(|a| a.continues.is_some_and(|id| carried_ids.contains(&id)))
 }
 
-/// Sépare le dernier bloc ```json``` du markdown. Renvoie (markdown sans le bloc, JSON).
+/// Fences tried, from the last one back, to find a block whose strings hold a ```` ```json ````.
+/// The block at each one is read once: the cost stays linear in the answer.
+const FENCES_TRIED: usize = 8;
+
+/// Splits the last ```` ```json ```` block off the Markdown: (Markdown without the block, JSON).
+/// The block is the first JSON value after the fence, then ```` ``` ````: a backtick inside one of
+/// its strings does not end it. Without such a block, the answer is returned whole.
 pub(crate) fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
-    let Some(start) = answer.rfind("```json") else { return (answer.trim().to_string(), None) };
-    let after = &answer[start + 7..];
-    let Some(end) = after.find("```") else { return (answer.trim().to_string(), None) };
-    let json_text = after[..end].trim();
-    match serde_json::from_str::<serde_json::Value>(json_text) {
-        Ok(v) => {
-            let mut md = answer[..start].to_string();
-            md.push_str(&after[end + 3..]);
-            (md.trim().to_string(), Some(v))
+    const FENCE: &str = "```json";
+    let Some(last) = answer.rfind(FENCE) else { return (answer.trim().to_string(), None) };
+    // The block at the fence at `start`: its value, and where its closing fence ends.
+    let block_at = |start: usize| {
+        let body = &answer[start + FENCE.len()..];
+        let mut values = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+        let value = values.next()?.ok()?;
+        let close = body[values.byte_offset()..].trim_start();
+        close.starts_with("```").then(|| (value, answer.len() - close.len() + 3))
+    };
+    // The earliest block that holds the last fence (in one of its strings, or as its own fence)
+    // is the block: a fence quoted in a string is not taken for it.
+    let mut found = None;
+    let mut start = Some(last);
+    for _ in 0..FENCES_TRIED {
+        let Some(s) = start else { break };
+        if let Some((value, end)) = block_at(s).filter(|(_, end)| *end > last) {
+            found = Some((s, value, end));
         }
-        Err(_) => (answer.trim().to_string(), None),
+        start = answer[..s].rfind(FENCE);
+    }
+    match found {
+        Some((s, value, end)) => (format!("{}{}", &answer[..s], &answer[end..]).trim().to_string(), Some(value)),
+        None => (answer.trim().to_string(), None),
     }
 }
 
@@ -281,6 +389,26 @@ fn bullets(body: &str) -> Vec<String> {
 
 fn strip_md(s: &str) -> String {
     s.replace("**", "").replace('`', "").trim().to_string()
+}
+
+/// An agent's summary: its Markdown without the block, and its decisions and actions, from the
+/// block or else from the Markdown. The local AI's owners are only kept once checked
+/// (`local_summary::verify` runs on the block that `local_summary::with_block` always writes), so
+/// owners read from its Markdown here are dropped.
+pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
+    let (md, json) = split_json(answer);
+    let mut parsed = ReportJson::read(json).unwrap_or_default();
+    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
+        let fb = parse_markdown(&md);
+        parsed.decisions = fb.decisions;
+        parsed.actions = fb.actions;
+        if agent == crate::local_model::AGENT_ID {
+            for a in &mut parsed.actions {
+                a.owner = None;
+            }
+        }
+    }
+    (md, parsed)
 }
 
 /// Repli : décisions et actions lues dans les sections markdown.
@@ -669,17 +797,19 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         inner.run_agent(call).await
     };
     let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
-    let (md, json) = split_json(&res.answer);
-    let mut parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
-        let fb = parse_markdown(&md);
-        parsed.decisions = fb.decisions;
-        parsed.actions = fb.actions;
-    }
+    let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
     let md = ensure_title(&md, meeting, &date);
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
+    // `continues` only names an action listed in the request: without one, it means nothing.
+    for a in &mut parsed.actions {
+        if a.continues.is_some_and(|id| !carried_ids.contains(&id)) {
+            a.continues = None;
+        }
+        // A speaker label is no owner (« Eux-1 », or the name it gives in brackets).
+        a.owner = a.owner.as_deref().and_then(owner_name);
+    }
     let (continued, new) = split_continued(&parsed.actions, &carried_ids);
     let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.0 == id)).map(|a| a.2.clone());
     let continued: Vec<(i64, String, String)> = continued
@@ -836,14 +966,81 @@ mod tests {
             "decisions": ["Garder Postgres"],
             "actions": [{ "owner": "Lina", "text": "Relire la note", "due": null, "continues": 4 }],
             "replaces": [{ "id": "D3", "by": "Garder Postgres" }],
-            "speakers": { "Eux-1": "Lina" },
+            "speakers": [{ "label": "Eux-1", "name": "Lina" }],
             "drafts": [{ "kind": "jira_comment", "target": null, "body": "…" }],
         });
         let r: ReportJson = serde_json::from_value(answer).unwrap();
         assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
-        // Texts never hold a backtick, which could close the block early.
-        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], "^[^`]*$");
-        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], "^[^`]*$");
+        assert_eq!(r.speakers["Eux-1"], "Lina");
+        // Texts never hold a backtick, which could close the block early: speaker labels are
+        // texts too (a map's keys would follow no pattern).
+        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["label"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["name"]["pattern"], TEXT_PATTERN);
+        // The cloud agents' map form is still read; a list is no report.
+        let map: ReportJson = serde_json::from_value(serde_json::json!({ "speakers": { "Eux-2": "Paul" } })).unwrap();
+        assert_eq!(map.speakers["Eux-2"], "Paul");
+        assert!(ReportJson::read(Some(serde_json::json!([]))).is_none());
+        assert!(ReportJson::read(Some(serde_json::json!({ "speakers": [] }))).is_some());
+        // No quote, backslash or control character either: what the grammar allows in a text
+        // always ends the string and parses.
+        assert_eq!(TEXT_PATTERN, r#"^[^`"\\\x00-\x1F\x7F]*$"#);
+    }
+
+    #[test]
+    fn a_backtick_inside_the_block_does_not_end_it() {
+        // A cloud agent's `speakers` keys follow no pattern: a fence in one, or a quoted block in
+        // a draft, stays inside the block.
+        let answer = "## Résumé\nTexte.\n\n```json\n{\"decisions\":[\"Garder ```json et ``` ici\"],\
+                      \"speakers\":{\"Eux-1 ```\":\"Lina\"}}\n```\nFin.";
+        let (md, json) = split_json(answer);
+        let json = json.unwrap();
+        assert_eq!(json["decisions"][0], "Garder ```json et ``` ici");
+        assert_eq!(json["speakers"]["Eux-1 ```"], "Lina");
+        assert_eq!(md, "## Résumé\nTexte.\n\n\nFin.");
+        // A whole block quoted in a string is not taken for the block.
+        let quoted = "Texte.\n```json\n{\"decisions\":[\"voir ```json [1] ``` plus haut\"]}\n```";
+        assert_eq!(
+            split_json(quoted),
+            ("Texte.".to_string(), Some(serde_json::json!({ "decisions": ["voir ```json [1] ``` plus haut"] })))
+        );
+        // Still the last block, and nothing without a closing fence.
+        let two = "```json\n{\"decisions\":[\"ancien\"]}\n```\nTexte.\n```json\n{\"decisions\":[\"nouveau\"]}\n```";
+        assert_eq!(
+            split_json(two),
+            ("```json\n{\"decisions\":[\"ancien\"]}\n```\nTexte.".to_string(), Some(serde_json::json!({ "decisions": ["nouveau"] })))
+        );
+        assert_eq!(split_json("Texte.\n```json\n{\"decisions\":[]}").1, None);
+        assert_eq!(split_json("Texte.\n```json\n{\"decisions\":[\n```").1, None);
+    }
+
+    #[test]
+    fn speaker_labels_are_no_owners() {
+        for label in ["Eux-1", "Eux", "eux-12", "Them-2", "**Eux-3**", "Intervenant 4", "Speaker 1", "Eux-1 *(?)*"] {
+            assert_eq!(owner_name(label), None, "{label}");
+        }
+        assert_eq!(owner_name("Eux-1 (Paul)").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Eux-1 *(Paul)*").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Moi").as_deref(), Some("Moi"), "the user's own label");
+        assert_eq!(owner_name("**Marie**").as_deref(), Some("Marie"));
+        assert_eq!(owner_name("Eustache").as_deref(), Some("Eustache"), "a name that starts like a label");
+        assert_eq!(owner_name("  "), None);
+        // One level of brackets, holding a name.
+        assert_eq!(owner_name("Eux-1 (Eux-2 (Paul))"), None);
+        assert_eq!(owner_name("Eux ((Paul))"), None);
+        assert_eq!(owner_name("Eux-1 (Them-2)"), None);
+    }
+
+    #[test]
+    fn a_hostile_owner_is_read_quickly_and_cut() {
+        // Written by an agent that the transcript steered: nested labels, then a very long name.
+        let nested = format!("{}Paul{}", "Eux (".repeat(50_000), ")".repeat(50_000));
+        let started = std::time::Instant::now();
+        assert_eq!(owner_name(&nested), None);
+        let long = owner_name(&"Marie ".repeat(20_000)).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(long.chars().count() <= 120 && long.starts_with("Marie Marie"), "{long}");
     }
 
     #[test]

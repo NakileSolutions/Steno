@@ -2,7 +2,7 @@
 //! goes through the model's chat template, and the structured part is constrained by a grammar
 //! built from the JSON schema, so it always parses.
 
-use crate::job::{Event, Job, Mode, SYSTEM_SLOT, USER_SLOT, json_fence_end, json_opening, strip_reasoning};
+use crate::job::{Event, Job, JsonEnd, Mode, SYSTEM_SLOT, USER_SLOT, json_fence_end, json_opening, strip_reasoning};
 use anyhow::{Context, Result, anyhow};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -283,20 +283,26 @@ pub(crate) fn generate(model_path: &Path, job: &Job) -> Result<String> {
     if job.mode != Mode::Json {
         let mut sampler = free_sampler(&model, job);
         let mut free = 0u32;
+        let mut searched = 0;
+        let mut opened = false;
         while free < job.max_tokens {
             if s.step(&mut sampler)?.is_none() {
                 break;
             }
             free += 1;
             tick(&mut generated);
-            if job.mode == Mode::MarkdownJson
-                && let Some(end) = json_fence_end(&s.out)
-            {
-                s.reopen_fence(end)?;
-                break;
+            if job.mode == Mode::MarkdownJson {
+                // The model opens the block: it is written under the grammar from its fence on,
+                // never as the model's own free text.
+                if let Some(end) = json_fence_end(&s.out, searched) {
+                    s.reopen_fence(end)?;
+                    opened = true;
+                    break;
+                }
+                searched = s.out.len();
             }
         }
-        if job.mode == Mode::MarkdownJson && json_fence_end(&s.out).is_none() {
+        if job.mode == Mode::MarkdownJson && !opened {
             // The model ended (or ran out of room) without the block: it is opened for it.
             let opening = json_opening(&s.out);
             s.feed_text(opening)?;
@@ -305,11 +311,17 @@ pub(crate) fn generate(model_path: &Path, job: &Job) -> Result<String> {
     if job.mode != Mode::Text {
         let mut grammar = json_grammar(&model, job)?;
         let limit = if job.mode == Mode::Json { job.max_tokens } else { job.max_json_tokens };
+        let mut end = JsonEnd::default();
         for _ in 0..limit {
+            let before = s.out.len();
             if s.step_json(&mut grammar)?.is_none() {
                 break;
             }
             tick(&mut generated);
+            // The object is closed: the block ends here, whatever the grammar would still allow.
+            if end.push(&s.out[before..]) {
+                break;
+            }
         }
         if job.mode == Mode::MarkdownJson {
             s.out.extend_from_slice(b"\n```\n");
@@ -345,14 +357,96 @@ pub(crate) fn info(model_path: Option<&Path>) -> Result<serde_json::Value> {
 mod tests {
     use super::*;
 
+    /// The text pattern of the summary schema (`report::TEXT_PATTERN` in steno-core).
+    const TEXT_PATTERN: &str = "^[^`\"\\\\\\x00-\\x1F\\x7F]*$";
+
+    /// A summary schema with two text fields.
+    fn text_schema() -> serde_json::Value {
+        let text = serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
+        serde_json::json!({ "type": "object", "properties": { "text": text,
+            "owner": { "anyOf": [text, { "type": "null" }] } }, "required": ["text", "owner"] })
+    }
+
     /// The summary's schema forbids backticks with a pattern: llama.cpp turns it into a grammar.
+    /// The text pattern becomes a string rule that excludes the backtick (no fence inside the
+    /// block) but also the quote and the backslash (otherwise the string never ends for the
+    /// grammar, which lets the model write past the object) and every control character, which
+    /// `serde_json` refuses raw in a string.
     #[test]
     fn patterns_become_grammars() {
-        let schema = serde_json::json!({ "type": "object", "properties": { "text": { "type": "string", "pattern": "^[^`]*$" },
-            "owner": { "anyOf": [{ "type": "string", "pattern": "^[^`]*$" }, { "type": "null" }] } }, "required": ["text", "owner"] });
-        let g = llama_cpp_2::json_schema_to_grammar(&schema.to_string()).unwrap();
+        let g = llama_cpp_2::json_schema_to_grammar(&text_schema().to_string()).unwrap();
         assert!(g.contains("root ::="), "{g}");
-        assert!(g.contains("[^`]"), "{g}");
+        let class = g.lines().find_map(|l| l.find("[^`").map(|i| &l[i..])).unwrap_or_else(|| panic!("no string class in {g}"));
+        let class = class.split(']').next().unwrap_or("");
+        for excluded in ["\"", "\\\\", "\\x00-\\x1F", "\\x7F"] {
+            assert!(class.contains(excluded), "{excluded} not excluded: {class}");
+        }
+    }
+
+    /// With a real model's vocabulary (`STENO_LLM_TEST_MODEL=<file.gguf>`): llama.cpp's grammar
+    /// parser reads the text rule, and inside a string it refuses the backslash, the backtick and
+    /// control characters, but not plain text or the closing quote.
+    #[test]
+    #[ignore = "needs a GGUF model"]
+    fn the_text_grammar_refuses_control_characters() {
+        let Some(path) = std::env::var_os("STENO_LLM_TEST_MODEL") else { return };
+        let backend = backend().unwrap();
+        let params = LlamaModelParams::default().with_vocab_only(true);
+        let model = LlamaModel::load_from_file(&backend, Path::new(&path), &params).unwrap();
+        let g = llama_cpp_2::json_schema_to_grammar(&text_schema().to_string()).unwrap();
+        let mut grammar = LlamaSampler::grammar(&model, &g, "root").unwrap();
+        let one = |text: &str| {
+            let t = model.vocab().tokenize(text.as_bytes(), false, false);
+            assert_eq!(t.len(), 1, "{text:?} is one token: {t:?}");
+            t[0]
+        };
+        // Into the first string (« owner »: the schema's keys come sorted).
+        for t in model.vocab().tokenize(b"{\"owner\":\"", false, false) {
+            grammar.accept(t);
+        }
+        let tried = ["a", "\"", "\\", "`", "\n", "\t", "\x0b", "\x1b", "\x7f"];
+        let mut data = LlamaTokenDataArray::from_iter(tried.iter().map(|p| LlamaTokenData::new(one(p), 0.0, 0.0)), false);
+        grammar.apply(&mut data);
+        let allowed: Vec<&str> = tried.iter().zip(data.data.iter()).filter(|(_, d)| d.logit().is_finite()).map(|(p, _)| *p).collect();
+        assert_eq!(allowed, ["a", "\""]);
+    }
+
+    /// With a real model (`STENO_LLM_TEST_MODEL=<file.gguf>`): a summary's structured block is
+    /// written under the grammar, parses, holds only the schema's fields, and nothing follows it,
+    /// even when the request quotes text and the model is asked for its own ```` ```json ```` block.
+    /// llama.cpp's backend starts once per process: run the model tests one at a time (by name).
+    #[test]
+    #[ignore = "needs a GGUF model"]
+    fn the_structured_block_parses_and_ends_the_answer() {
+        let Some(path) = std::env::var_os("STENO_LLM_TEST_MODEL") else { return };
+        let text = serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
+        let action = serde_json::json!({ "type": "object", "additionalProperties": false, "required": ["owner", "text", "due"],
+            "properties": { "owner": { "anyOf": [text, { "type": "null" }] }, "text": text, "due": { "anyOf": [text, { "type": "null" }] } } });
+        let schema = serde_json::json!({ "type": "object", "additionalProperties": false, "required": ["decisions", "actions"],
+            "properties": { "decisions": { "type": "array", "items": text }, "actions": { "type": "array", "items": action } } });
+        let job = Job {
+            system: "Tu rédiges des comptes rendus de réunion en Markdown, puis un bloc ```json```.".into(),
+            user: "Transcription :\n[00:10] Moi : on garde le \"verrou de créneau\" jusqu'à la v2, c'est décidé.\n\
+                   [00:20] Moi : Marie, tu peux corriger le APP-1234 d'ici vendredi ?\n[00:25] Eux-1 : oui, je m'en occupe.\n\n\
+                   Écris un court compte rendu (## Décisions, ## Actions), puis termine par le bloc ```json``` \
+                   avec `decisions` (textes) et `actions` (owner, text, due)."
+                .into(),
+            mode: Mode::MarkdownJson,
+            json_schema: Some(schema),
+            n_ctx: 4096,
+            max_tokens: 400,
+            max_json_tokens: 400,
+            ..Job::default()
+        };
+        let out = generate(Path::new(&path), &job).unwrap();
+        let start = out.rfind("```json").unwrap_or_else(|| panic!("no block:\n{out}"));
+        let rest = &out[start + 7..];
+        let end = rest.find("```").unwrap_or_else(|| panic!("block not closed:\n{out}"));
+        let block: serde_json::Value = serde_json::from_str(rest[..end].trim()).unwrap_or_else(|e| panic!("{e}:\n{out}"));
+        assert!(rest[end + 3..].trim().is_empty(), "nothing after the block:\n{out}");
+        let keys: Vec<&String> = block.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["actions", "decisions"], "{block}");
+        assert_eq!(out.matches("```json").count(), 1, "one structured block only:\n{out}");
     }
 
     /// With a real model (`STENO_LLM_TEST_MODEL=<file.gguf>`): control strings written in the
