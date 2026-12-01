@@ -251,7 +251,8 @@ Linux specifics:
 - **Calendar**: GNOME Calendar / Evolution (online accounts included) is read automatically.
   Other calendars: one `.ics` URL or file per line in `~/.local/share/Steno/calendars.txt`
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
-  calendar).
+  calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
+  would send the secret link unencrypted, so it is ignored, with a warning in the log.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 

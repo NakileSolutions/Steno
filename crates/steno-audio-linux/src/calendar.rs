@@ -11,6 +11,10 @@
 //!    l'adresse iCal secrète d'un agenda Google ou un calendrier Outlook publié. Les adresses
 //!    sont relues au plus toutes les 10 minutes.
 //!
+//! Addresses are only fetched over HTTPS (`webcal://` is an alias of `https://`): a secret
+//! calendar address carries its secret in the URL, so a plain `http://` entry is ignored, with a
+//! warning in the log naming only its host (`entry_source`).
+//!
 //! « moi » : participant dont l'adresse est celle d'un compte en ligne de GNOME
 //! (`~/.config/goa-1.0/accounts.conf`) ou de `STENO_EMAIL`.
 
@@ -164,9 +168,7 @@ fn fetch(url: &str) -> Option<String> {
         }
     }
     let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(Duration::from_secs(20)).build();
-    // `webcal://` est un alias de https.
-    let real = url.strip_prefix("webcal://").map(|r| format!("https://{r}")).unwrap_or_else(|| url.to_string());
-    match agent.get(&real).call().ok().and_then(|r| r.into_string().ok()) {
+    match agent.get(url).call().ok().and_then(|r| r.into_string().ok()) {
         Some(text) => {
             let mut c = URL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             c.retain(|(u, _, _)| u != url);
@@ -188,15 +190,67 @@ fn calname(text: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// Where a `calendars.txt` entry is read from.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EntrySource {
+    /// Address fetched over HTTPS.
+    Url(String),
+    /// Local `.ics` file.
+    File(PathBuf),
+    /// Plain `http://` address, refused: its secret and the agenda would travel unencrypted.
+    /// Only the host is kept, the rest of the address may be the secret.
+    Insecure { host: String },
+}
+
+/// `rest` when `entry` starts with `scheme` (any letter case).
+fn strip_scheme<'a>(entry: &'a str, scheme: &str) -> Option<&'a str> {
+    let head = entry.get(..scheme.len())?;
+    head.eq_ignore_ascii_case(scheme).then(|| &entry[scheme.len()..])
+}
+
+/// Host of an address without its scheme (no user info, path, query or fragment).
+fn host_of(rest: &str) -> String {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.rsplit('@').next().unwrap_or_default().to_string()
+}
+
+/// Pure decision (tested): `https://` is fetched as is, `webcal://` over HTTPS, `http://` is
+/// refused, anything else is a file path (`~/` = the home folder).
+pub(crate) fn entry_source(entry: &str, home: &Path) -> EntrySource {
+    if let Some(rest) = strip_scheme(entry, "https://") {
+        EntrySource::Url(format!("https://{rest}"))
+    } else if let Some(rest) = strip_scheme(entry, "webcal://") {
+        EntrySource::Url(format!("https://{rest}"))
+    } else if let Some(rest) = strip_scheme(entry, "http://") {
+        EntrySource::Insecure { host: host_of(rest) }
+    } else {
+        EntrySource::File(entry.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| PathBuf::from(entry)))
+    }
+}
+
+/// Warns about refused `http://` entries at most once an hour per host (the calendar is read
+/// on every planning refresh).
+fn warn_insecure(host: &str) {
+    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(3600));
+    if WARNED.allow(host) {
+        crate::log::warn(&format!(
+            "calendar: ignoring the http:// address for host {host} in calendars.txt: secret calendar addresses are only fetched over https:// (replace http:// with https://)"
+        ));
+    }
+}
+
 fn user_sources() -> Vec<Source> {
+    let home = home();
     user_entries()
         .into_iter()
         .filter_map(|e| {
-            let text = if e.starts_with("https://") || e.starts_with("http://") || e.starts_with("webcal://") {
-                fetch(&e)?
-            } else {
-                let p = e.strip_prefix("~/").map(|r| home().join(r)).unwrap_or_else(|| PathBuf::from(&e));
-                std::fs::read_to_string(p).ok()?
+            let text = match entry_source(&e, &home) {
+                EntrySource::Url(url) => fetch(&url)?,
+                EntrySource::File(p) => std::fs::read_to_string(p).ok()?,
+                EntrySource::Insecure { host } => {
+                    warn_insecure(&host);
+                    return None;
+                }
             };
             Some(Source { name: calname(&text), text })
         })
@@ -204,7 +258,8 @@ fn user_sources() -> Vec<Source> {
 }
 
 fn sources_available() -> bool {
-    if !user_entries().is_empty() {
+    let home = home();
+    if user_entries().iter().any(|e| !matches!(entry_source(e, &home), EntrySource::Insecure { .. })) {
         return true;
     }
     [(cache_dir().join("evolution/calendar"), "cache.db"), (data_dir().join("evolution/calendar"), "calendar.ics")]
@@ -290,6 +345,29 @@ mod tests {
             vec!["moi@exemple.fr", "moi@exemple.fr"]
         );
         assert_eq!(calname("BEGIN:VCALENDAR\r\nX-WR-CALNAME:Équipe\r\n"), Some("Équipe".into()));
+    }
+
+    #[test]
+    fn calendar_addresses_are_only_fetched_over_https() {
+        let home = Path::new("/home/someone");
+        let url = |u: &str| EntrySource::Url(u.into());
+        assert_eq!(
+            entry_source("https://calendar.example.org/private-1a2b3c/basic.ics", home),
+            url("https://calendar.example.org/private-1a2b3c/basic.ics")
+        );
+        assert_eq!(entry_source("webcal://calendar.example.org/team.ics", home), url("https://calendar.example.org/team.ics"));
+        assert_eq!(entry_source("WEBCAL://calendar.example.org/team.ics", home), url("https://calendar.example.org/team.ics"));
+        // Plain http is refused, and only the host is kept (never the secret path or user info).
+        assert_eq!(
+            entry_source("http://calendar.example.org/private-1a2b3c/basic.ics", home),
+            EntrySource::Insecure { host: "calendar.example.org".into() }
+        );
+        assert_eq!(
+            entry_source("HTTP://user:s3cret@calendar.example.org:8080?token=abc", home),
+            EntrySource::Insecure { host: "calendar.example.org:8080".into() }
+        );
+        assert_eq!(entry_source("~/agendas/team.ics", home), EntrySource::File("/home/someone/agendas/team.ics".into()));
+        assert_eq!(entry_source("/srv/agendas/team.ics", home), EntrySource::File("/srv/agendas/team.ics".into()));
     }
 
     #[test]

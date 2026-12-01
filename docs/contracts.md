@@ -313,7 +313,9 @@ Même protocole ; ce qui diffère :
   (`~/.cache/evolution/calendar/*/cache.db`, `~/.local/share/evolution/calendar/*/calendar.ics`)
   et fichiers ou adresses `.ics` listés dans `<dossier des données>/calendars.txt` ; récurrences,
   exceptions et annulations développées ; `me` d'après les comptes en ligne de GNOME ou
-  `STENO_EMAIL`.
+  `STENO_EMAIL`. Addresses are only fetched over HTTPS (`webcal://` is read as `https://`); a
+  plain `http://` entry is ignored, with a warning in the log that names only its host, and does
+  not count as a calendar source for `permissions`.
 - **`retranscribe`** : Canary 180M Flash, langues `fr`, `en`, `es`, `de` ; autre langue →
   `model_missing` récupérable (le direct est gardé).
 - Annulation d'écho WebRTC sur le micro (sauf `room`), référence = son capté de l'app ; active
