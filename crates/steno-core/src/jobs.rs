@@ -759,7 +759,8 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
     let mid = job.meeting_id.clone().context("réunion manquante")?;
     crate::report::generate(inner, &mid, limit).await?;
     let meeting = inner.db.get_meeting(&mid)?.context("réunion introuvable")?;
-    // Confidential meeting: neither correlation nor automatic export.
+    // Confidential meeting: neither correlation nor automatic export. It can still switch after
+    // this read: the jobs below are queued only while it is not confidential.
     if meeting.confidential {
         return Ok(());
     }
@@ -775,7 +776,7 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
         crate::project_status::after_report(inner, pid)?;
     }
     if inner.settings().privacy.auto_export_dir.as_deref().map(|d| !d.trim().is_empty()).unwrap_or(false) {
-        inner.db.enqueue_job("export", Some(&mid), &serde_json::json!({}))?;
+        inner.db.enqueue_meeting_job("export", &mid, &serde_json::json!({}))?;
     }
     inner.jobs_notify.notify_one();
     Ok(())

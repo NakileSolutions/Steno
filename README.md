@@ -40,8 +40,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Summary**: decisions, actions (who / what / when), open questions, technical points, your
   notes. Asides never appear in it.
 - **Context and documents**: free text and attached documents (PDF, Excel, CSV, Word,
-  Markdown…) to steer the summary; an "⚠️ Important changes" section flags whatever
-  contradicts the context. A delay after the meeting leaves time to add them.
+  Markdown…; not encrypted PDFs) to steer the summary; an "⚠️ Important changes" section flags
+  whatever contradicts the context. A delay after the meeting leaves time to add them.
 - **Meeting preparation**: upcoming meetings (planned in Sténo or read from the calendar:
   macOS Calendar; on Linux, GNOME Calendar / Evolution, Google or Microsoft 365 online
   accounts, or `.ics` files and URLs), invited participants to name the speakers, and
@@ -322,6 +322,8 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
   last two taken before a database update. When you delete a meeting, or the retention deletes
   transcripts, Sténo replaces them within a minute with a fresh copy that no longer holds them.
+  A backup that fails (full disk…) never stops the retention or the deletion of old audio; you
+  get a notification (once a day) and `steno doctor` shows the cause.
 - **Deleting a meeting** also removes the sessions Claude Code and Codex kept of it in their own
   history (`~/.claude/projects/`, `~/.codex/sessions/`); the other agents' history is not cleaned
   (see `SECURITY.md`).

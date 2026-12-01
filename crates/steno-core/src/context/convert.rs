@@ -1,4 +1,4 @@
-//! External converters (`textutil`, `antiword`, `catdoc`), PDF and the document dispatcher.
+//! External converters (`textutil`, `antiword`, `catdoc`) and the document dispatcher.
 
 use super::archive::{docx_text, odt_text};
 use super::html::html_text;
@@ -69,17 +69,9 @@ fn textutil_text(name: &str, bytes: &[u8]) -> Result<String> {
     Ok(out.replace(['\u{2028}', '\u{2029}'], "\n"))
 }
 
-/// Text of a PDF; a malformed file that would make the library panic becomes an error.
-pub(super) fn pdf_text(bytes: &[u8]) -> Result<String> {
-    match std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes)) {
-        Ok(r) => r.map_err(|e| anyhow::anyhow!("PDF illisible : {e}")),
-        Err(_) => bail!("PDF illisible : fichier malformé"),
-    }
-}
-
 /// Texte d'un document Word, RTF, ODT ou HTML. Sur macOS, `textutil` d'abord, puis la lecture
-/// en Rust si `textutil` échoue.
-pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<String> {
+/// en Rust si `textutil` échoue. `true`: text cut at `MAX_RAW_TEXT`.
+pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<(String, bool)> {
     #[cfg(target_os = "macos")]
     {
         // textutil reads any file as plain text: a docx or odt that is not a zip archive
@@ -87,7 +79,7 @@ pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<String> {
         if matches!(extension(name).as_str(), "docx" | "odt") && !bytes.starts_with(b"PK") {
             return portable_document_text(name, bytes);
         }
-        textutil_text(name, bytes).or_else(|e| portable_document_text(name, bytes).map_err(|_| e))
+        textutil_text(name, bytes).map(|t| (t, false)).or_else(|e| portable_document_text(name, bytes).map_err(|_| e))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -96,13 +88,14 @@ pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<String> {
 }
 
 /// Lecture sans outil du système (sauf `.doc` : `antiword` ou `catdoc`).
-fn portable_document_text(name: &str, bytes: &[u8]) -> Result<String> {
+fn portable_document_text(name: &str, bytes: &[u8]) -> Result<(String, bool)> {
     match extension(name).as_str() {
         "docx" => docx_text(bytes),
         "odt" => odt_text(bytes),
-        "html" | "htm" => Ok(html_text(&String::from_utf8_lossy(bytes))),
-        "rtf" => Ok(rtf_text(&String::from_utf8_lossy(bytes))),
-        _ => legacy_doc_text(name, bytes),
+        // No longer than the file itself (20 MB at most).
+        "html" | "htm" => Ok((html_text(&String::from_utf8_lossy(bytes)), false)),
+        "rtf" => Ok((rtf_text(&String::from_utf8_lossy(bytes)), false)),
+        _ => legacy_doc_text(name, bytes).map(|t| (t, false)),
     }
 }
 

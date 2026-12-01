@@ -319,6 +319,11 @@ static TABLE: &[(&str, &str)] = &[
     ("document trop complexe ({} fichiers internes)", "document too complex ({} internal files)"),
     ("document trop volumineux une fois décompressé (plus de {} Mo)", "document too large once decompressed (over {} MB)"),
     ("PDF illisible : fichier malformé", "unreadable PDF: malformed file"),
+    ("PDF illisible : structure non prise en charge", "unreadable PDF: unsupported structure"),
+    (
+        "PDF protégé par chiffrement non pris en charge : enregistrez-en une copie sans protection",
+        "encrypted PDF not supported: save an unprotected copy of it",
+    ),
     // ------------------------------------------------------------ api.rs, commands.rs
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
     ("version introuvable", "version not found"),
@@ -332,6 +337,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Apps de visio", "Video call apps"),
     ("Système", "System"),
     ("Base de données", "Database"),
+    ("Sauvegardes", "Backups"),
     ("Capture audio", "Audio capture"),
     ("Micro", "Microphone"),
     ("Audio du système", "System audio"),
@@ -367,6 +373,8 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune session graphique détectée", "no graphical session detected"),
     ("modèle de transcription Parakeet absent de {}", "Parakeet transcription model missing from {}"),
     ("base en mémoire", "in-memory database"),
+    ("la sauvegarde quotidienne échoue depuis le {} : {}", "the daily backup has been failing since {}: {}"),
+    ("état des sauvegardes illisible : {}", "unreadable backup status: {}"),
     ("sidecar steno-audio lancé", "steno-audio sidecar running"),
     ("sidecar steno-audio introuvable", "steno-audio sidecar not found"),
     ("sidecar en cours de démarrage", "sidecar starting"),
@@ -389,6 +397,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
     ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
     ("Voir les journaux dans {}.", "See the logs in {}."),
+    ("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", "Free up disk space and check that {} is writable."),
     (
         "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
         "Reinstall with `make install`: steno-audio must be next to steno-app.",

@@ -15,11 +15,9 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("audio", "input_device_name"),
     ("audio", "shortcuts"),
     ("privacy", "auto_export_dir"),
-    ("privacy", "consent_message"),
     ("profile", "name"),
     ("profile", "role"),
     ("profile", "theme"),
-    ("profile", "language"),
 ];
 
 /// Removes the `PERSONAL_FIELDS` from settings read or written as TOML.

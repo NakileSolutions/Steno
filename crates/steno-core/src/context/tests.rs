@@ -205,32 +205,139 @@ fn malformed_pdf_without_panic() {
     assert!(e.to_string().contains("PDF illisible"), "{e}");
 }
 
-#[test]
-fn pdf_text_is_extracted() {
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
-        {
-            let content = "BT /F1 12 Tf 20 100 Td (Weekly sync agenda) Tj ET";
-            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len())
-        },
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+/// One-page PDF whose page content is object 4: `content_dict` (the stream dictionary's entries
+/// besides `/Length`) and `content` (its data, as stored), followed by `extra` objects (6, 7…).
+fn pdf_of(content_dict: &str, content: &[u8], extra: &[&str]) -> Vec<u8> {
+    let mut stream = format!("<< /Length {}{content_dict} >>\nstream\n", content.len()).into_bytes();
+    stream.extend_from_slice(content);
+    stream.extend_from_slice(b"\nendstream");
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+        stream,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
     ];
-    let mut pdf = String::from("%PDF-1.4\n");
+    objects.extend(extra.iter().map(|o| o.as_bytes().to_vec()));
+    let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = vec![];
     for (i, body) in objects.iter().enumerate() {
         offsets.push(pdf.len());
-        pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", i + 1));
+        pdf.extend(format!("{} 0 obj\n", i + 1).bytes());
+        pdf.extend(body);
+        pdf.extend(b"\nendobj\n");
     }
     let xref = pdf.len();
-    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
     for o in offsets {
-        pdf.push_str(&format!("{o:010} 00000 n \n"));
+        pdf.extend(format!("{o:010} 00000 n \n").bytes());
     }
-    pdf.push_str(&format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1));
-    let (_, t, _) = extract("agenda.pdf", pdf.as_bytes()).unwrap();
+    pdf.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+    pdf
+}
+
+fn zlib(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(data).unwrap();
+    e.finish().unwrap()
+}
+
+/// zlib stream of `mib` MiB of zeros, a few hundred bytes per MiB, built without compressing
+/// them all: one MiB compressed with a sync flush, repeated, then an empty final block (no
+/// checksum: decoders stop on it after producing everything).
+fn zeros_zlib(mib: usize) -> Vec<u8> {
+    let mut c = flate2::Compress::new(flate2::Compression::best(), false);
+    let mut chunk = Vec::with_capacity(64 * 1024);
+    c.compress_vec(&vec![0u8; 1 << 20], &mut chunk, flate2::FlushCompress::Sync).unwrap();
+    assert_eq!(c.total_in(), 1 << 20);
+    let mut out = vec![0x78, 0xDA];
+    for _ in 0..mib {
+        out.extend_from_slice(&chunk);
+    }
+    out.extend([0x03, 0x00]);
+    out
+}
+
+const AGENDA: &[u8] = b"BT /F1 12 Tf 20 100 Td (Weekly sync agenda) Tj ET";
+
+#[test]
+fn pdf_text_is_extracted() {
+    let (_, t, cut) = extract("agenda.pdf", &pdf_of("", AGENDA, &[])).unwrap();
+    assert!(t.contains("Weekly sync agenda") && !cut, "{t}");
+    // Compressed content, measured then read.
+    let (_, t, _) = extract("agenda.pdf", &pdf_of(" /Filter /FlateDecode", &zlib(AGENDA), &[])).unwrap();
     assert!(t.contains("Weekly sync agenda"), "{t}");
+}
+
+#[test]
+fn pdf_compression_bomb_refused() {
+    // 1 MiB on disk, 210 MiB once inflated: refused before lopdf inflates it.
+    let bomb = zeros_zlib(210);
+    assert!(bomb.len() < MAX_FILE_BYTES / 16, "{} bytes", bomb.len());
+    let start = std::time::Instant::now();
+    let e = extract("spec.pdf", &pdf_of(" /Filter /FlateDecode", &bomb, &[])).unwrap_err().to_string();
+    assert!(e.contains("trop volumineux une fois décompressé"), "{e}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(60), "{:?}", start.elapsed());
+}
+
+#[test]
+fn pdf_streams_measured_whatever_their_filters() {
+    use super::pdf::check_pdf;
+    const LIMIT: u64 = 1 << 20;
+    let four_mib = vec![0u8; 4 << 20];
+    let refused = |pdf: &[u8]| check_pdf(pdf, LIMIT).unwrap_err().to_string().contains("trop volumineux");
+    // Each stream counts, not only page contents: here an object stream with no direct length.
+    let extra = format!("<< /Type /ObjStm /Filter /FlateDecode >>\nstream\n{}", "x".repeat(10));
+    let mut with_obj_stream = pdf_of("", AGENDA, &[&extra]);
+    assert!(check_pdf(&with_obj_stream, LIMIT).is_ok());
+    let at = with_obj_stream.windows(10).position(|w| w == b"xxxxxxxxxx").unwrap();
+    with_obj_stream.splice(at..at + 10, zeros_zlib(4));
+    assert!(refused(&with_obj_stream), "object stream measured with its data running to the end");
+    // Filters as an array, a name with escapes, nested compression, ASCII85, LZW.
+    assert!(refused(&pdf_of(" /Filter [/FlateDecode]", &zlib(&four_mib), &[])));
+    assert!(refused(&pdf_of(" /Filter /Flate#44ecode", &zlib(&four_mib), &[])));
+    let nested = zlib(&zlib(&four_mib));
+    assert!(nested.len() < 1024);
+    assert!(refused(&pdf_of(" /Filter [/FlateDecode /FlateDecode]", &nested, &[])));
+    assert!(check_pdf(&pdf_of(" /Filter /FlateDecode", &nested, &[]), LIMIT).is_ok(), "one level only: small");
+    let a85 = b"z".repeat(1 << 20);
+    assert!(refused(&pdf_of(" /Filter /ASCII85Decode", &a85, &[])));
+    let a85_flate = zlib(&a85);
+    assert!(refused(&pdf_of(" /Filter [/FlateDecode /ASCII85Decode]", &a85_flate, &[])));
+    for (params, early) in [("", true), (" /DecodeParms << /EarlyChange 0 >>", false)] {
+        let mut encoder = if early {
+            weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+        } else {
+            weezl::encode::Encoder::new(weezl::BitOrder::Msb, 8)
+        };
+        let lzw = encoder.encode(&four_mib).unwrap();
+        assert!(refused(&pdf_of(&format!(" /Filter /LZWDecode{params}"), &lzw, &[])), "{params}");
+    }
+    // Uncompressed or unknown filter: nothing decoded.
+    assert!(check_pdf(&pdf_of(" /Filter /DCTDecode", &zlib(&four_mib), &[]), LIMIT).is_ok());
+    assert!(check_pdf(&pdf_of("", &four_mib, &[]), LIMIT).is_ok());
+}
+
+#[test]
+fn pdf_that_cannot_be_measured_refused() {
+    use super::pdf::check_pdf;
+    let content = zlib(AGENDA);
+    let ok = |dict: &str| check_pdf(&pdf_of(dict, &content, &[]), MAX_UNZIPPED_BYTES);
+    assert!(ok(" /Filter /FlateDecode /Name (report) /DL 50").is_ok());
+    // A comment, or an `obj` inside a string, could hide the real start of the dictionary.
+    for dict in [" /Filter /FlateDecode % note\n", " /Filter /FlateDecode /S (1 0 obj << >>)"] {
+        assert!(ok(dict).unwrap_err().to_string().contains("structure non prise en charge"), "{dict}");
+    }
+    // Encrypted: streams ciphered, cannot be measured (name also written with an escape).
+    for name in ["/Encrypt", "/Encr#79pt"] {
+        let mut pdf = pdf_of(" /Filter /FlateDecode", &content, &[]);
+        let at = pdf.windows(7).rposition(|w| w == b"/Root 1").unwrap();
+        pdf.splice(at..at, format!("{name} 6 0 R ").into_bytes());
+        let e = extract("protege.pdf", &pdf).unwrap_err().to_string();
+        assert!(e.contains("chiffrement"), "{name}: {e}");
+    }
+    assert!(ok(" /Filter /FlateDecode /EncryptMetadata false").is_ok());
 }
 
 #[test]
@@ -279,6 +386,57 @@ fn opendocument_odt() {
     let (k, t, _) = extract("note.odt", &bytes).unwrap();
     assert_eq!(k, "document");
     assert_eq!(t, "Décisions\nExport  validé\tvendredi\nSuite\nTaux < 20 %");
+}
+
+#[test]
+fn odt_repeated_spaces_bounded() {
+    // 22 bytes of XML for 100 spaces: the text would be far larger than the archive.
+    let para = format!("<text:p>Point{}</text:p>", r#"<text:s text:c="100"/>"#.repeat(100));
+    let content = format!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text>{}</office:text></office:body></office:document-content>"#,
+        para.repeat(MAX_RAW_TEXT / 10_000 + 10)
+    );
+    let bytes = zip_of(&[("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", &content)]);
+    let (_, t, cut) = extract("note.odt", &bytes).unwrap();
+    assert!(cut && t.starts_with("Point") && t.chars().count() <= MAX_FILE_CHARS);
+}
+
+/// OpenDocument workbook whose `content.xml` body is `tables`.
+fn ods(tables: &str) -> Vec<u8> {
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
+    );
+    zip_of(&[("mimetype", "application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", &content)])
+}
+
+#[test]
+fn opendocument_ods() {
+    let tables = r#"<table:table table:name="Budget"><table:table-column table:number-columns-repeated="3"/>
+<table:table-row><table:table-cell office:value-type="string"><text:p>Poste</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell office:value-type="float" office:value="1200.5"><text:p>1 200,50 €</text:p></table:table-cell></table:table-row>
+<table:table-row table:number-rows-repeated="3"><table:table-cell/></table:table-row>
+<table:table-row><table:table-cell office:value-type="string"><office:annotation><text:p>note cachée</text:p></office:annotation><text:p>Salles &amp; repas</text:p><text:p>T2</text:p></table:table-cell><table:table-cell office:value-type="date" office:date-value="2026-03-02"/><table:table-cell office:value-type="boolean" office:boolean-value="true"/></table:table-row>
+</table:table><table:table table:name="Vide"><table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>"#;
+    // Format picked from the content: also when renamed .xlsx.
+    for name in ["budget.ods", "budget.xlsx"] {
+        let (k, t, cut) = extract(name, &ods(tables)).unwrap();
+        assert_eq!(k, "tableur");
+        assert_eq!(t, "### Feuille « Budget »\nPoste |  |  | 1200.5\nSalles & repas T2 | 2026-03-02 | true", "{name}");
+        assert!(!cut);
+    }
+}
+
+#[test]
+fn ods_repeated_cells_without_dense_grid() {
+    // A few hundred bytes: a filled row repeated a million times, with a cell in column 16,000;
+    // calamine would build a grid of up to 100 million cells.
+    let tables = r#"<table:table table:name="Piège"><table:table-row table:number-rows-repeated="1048575"><table:table-cell office:value-type="float" office:value="1"/><table:table-cell table:number-columns-repeated="15998"/><table:table-cell office:value-type="float" office:value="2"/></table:table-row></table:table>"#;
+    let (_, t, cut) = extract("budget.ods", &ods(tables)).unwrap();
+    assert!(cut && t.chars().count() <= MAX_FILE_CHARS, "{} characters", t.chars().count());
+    assert!(t.contains("1 |  |") && t.contains(" | 2\n"), "{}", &t[..200]);
+    // A filled cell repeated across all columns, and four billion spaces in one cell.
+    let tables = r#"<table:table table:name="Piège"><table:table-row><table:table-cell table:number-columns-repeated="4000000000" office:value-type="string"><text:p>a<text:s text:c="4000000000"/>b</text:p></table:table-cell></table:table-row></table:table>"#;
+    let (_, t, cut) = extract("budget.ods", &ods(tables)).unwrap();
+    assert!(cut && t.chars().count() <= MAX_FILE_CHARS && t.contains("a    "), "{} characters", t.chars().count());
 }
 
 #[test]

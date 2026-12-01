@@ -168,6 +168,26 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
     });
 }
 
+/// Daily backups of a database file: failing since when and why (a full disk, a `backups/`
+/// folder that is not writable), as last seen by the maintenance task.
+pub(crate) fn backups_item(db: &crate::Db) -> Option<DoctorItem> {
+    db.path()?;
+    let dir = crate::paths::backups_dir();
+    Some(match crate::maintenance::backup_failure(db) {
+        Ok(None) => item("Sauvegardes", "ok", dir.display().to_string(), None),
+        Ok(Some(f)) => {
+            let since = steno_protocol::parse_rfc3339(&f.since).map_or(f.since.clone(), |t| t.strftime("%Y-%m-%d %H:%M").to_string());
+            item(
+                "Sauvegardes",
+                "warn",
+                format!("la sauvegarde quotidienne échoue depuis le {since} : {}", f.error),
+                Some(format!("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", dir.display()).as_str()),
+            )
+        }
+        Err(e) => item("Sauvegardes", "warn", format!("état des sauvegardes illisible : {e}"), None),
+    })
+}
+
 /// Écrit sur des outils d'écriture connus ? (vérifie que la politique les refuse).
 pub(crate) fn policy_self_test() -> Result<(), String> {
     let mut p = ReadOnlyPolicy::no_tools();
@@ -234,6 +254,7 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
         Some(p) => v.push(item("Base de données", "ok", p.display().to_string(), None)),
         None => v.push(item("Base de données", "warn", "base en mémoire", None)),
     }
+    v.extend(backups_item(&inner.db));
 
     // Sidecar et permissions
     let logs_fix = format!("Voir les journaux dans {}.", crate::paths::logs_dir().display());

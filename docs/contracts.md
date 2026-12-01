@@ -171,6 +171,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   deletes transcripts. Within a minute (or at the next start), the maintenance task takes
   today's backup again, deletes every other backup of both kinds, then clears the key if it
   still holds the value it read.
+- Maintenance pass (20 s after start, then every 6 h): transcript retention (settings, then
+  each project), backup refresh, backup pruning, today's backup, audio cleanup. Each step runs
+  even when another one failed; each failure is logged with its cause. `runtime` key
+  `backup_failure` (JSON `{since, error, notified}`): set when writing a backup fails (`since`:
+  first failure in a row, `notified`: day of the last notification, at most one a day);
+  deleted once a backup is written. `steno doctor` shows it as a "Sauvegardes" warning.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):
@@ -559,17 +565,19 @@ written as shown to them. Structure (valeurs par défaut) :
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
   `delete_all_data`) loses exactly that file, nothing else in the folder; an `export` job that was
-  running then removes the file it wrote. `set_confidential(id, false)` on a meeting that was
+  running then removes the file it wrote, and a summary that ends just after the switch queues
+  neither its export nor its correlation. `set_confidential(id, false)` on a meeting that was
   confidential and has a summary queues the export again.
 - Import/export TOML : mêmes sections, **sans** `profile.name`, `privacy.auto_export_dir`,
   ni dépôts (aucun chemin, aucune donnée personnelle).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `profile.language`,
-  `audio.input_device`, `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
-  `privacy.auto_export_dir`, `privacy.consent_message`, `agent.custom_command` and
-  `agent.quota_backup` (`PERSONAL_FIELDS` in `settings/team.rs`). Every other field is exported, `profile.team` and
-  `profile.jira_key_pattern` included.
+  values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
+  `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
+  `privacy.auto_export_dir`, `agent.custom_command` and `agent.quota_backup` (`PERSONAL_FIELDS` in
+  `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
+  `profile.language` and `privacy.consent_message` included: a team shares its interface language
+  and the wording of its consent message (write it without a personal name).
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another
@@ -752,7 +760,7 @@ type Settings = /* section 4 */;
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
 | `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`) |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
-| `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
+| `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF — an encrypted one is refused: its size once decompressed cannot be checked —, xlsx/ods (read cell by cell) — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés. Bounded memory: a document that would decompress to more than 200 MB (zip archive, or all the streams of a PDF) is refused, and text beyond 16 MB before tidying is cut (`truncated`) |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
 | `retry_with_agent` | `id, agent` | `null`: « Utiliser Codex pour ce compte rendu ? », confirmed by the user: the summary (or else the correlation) waiting for the agent's quota runs now with `agent` (payload `agent`), this once; refused for a confidential meeting or project, an agent that is not installed, `custom`, or the one out of quota |
 | `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |

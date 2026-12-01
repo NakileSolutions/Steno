@@ -9,6 +9,8 @@
 mod archive;
 mod convert;
 mod html;
+mod ods;
+mod pdf;
 mod rtf;
 mod spreadsheet;
 #[cfg(test)]
@@ -16,7 +18,8 @@ mod tests;
 
 use anyhow::{Context, Result, bail};
 use archive::check_archive;
-use convert::{document_text, pdf_text};
+use convert::document_text;
+use pdf::pdf_text;
 use serde::{Deserialize, Serialize};
 use spreadsheet::spreadsheet_text;
 
@@ -34,9 +37,12 @@ pub const MAX_PROJECT_CHARS: usize = 100_000;
 /// Archive (xlsx, ods, docx, odt): total decompressed size and number of internal files.
 pub(crate) const MAX_UNZIPPED_BYTES: u64 = 200 * 1024 * 1024;
 pub(crate) const MAX_ZIP_ENTRIES: usize = 2_000;
+/// Raw text kept from a document before it is tidied and capped (bytes): a small file can expand
+/// into far more text (repeated cells, spaces, glyphs), which is cut there and flagged truncated.
+pub(crate) const MAX_RAW_TEXT: usize = 16 * 1024 * 1024;
 /// External converters (`textutil`, `antiword`, `catdoc`): duration and text read at most.
 const CONVERT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-const MAX_CONVERT_OUTPUT: u64 = 16 * 1024 * 1024;
+const MAX_CONVERT_OUTPUT: u64 = MAX_RAW_TEXT as u64;
 
 /// Formats acceptés (extension → nature).
 pub(crate) const ACCEPTED: &[(&str, &str)] = &[
@@ -168,16 +174,11 @@ pub(crate) fn extract(name: &str, bytes: &[u8]) -> Result<(&'static str, String,
     if matches!(kind, "tableur" | "document") {
         check_archive(bytes, MAX_UNZIPPED_BYTES)?;
     }
-    let mut cut_early = false;
-    let raw = match kind {
+    let (raw, cut_early) = match kind {
         "pdf" => pdf_text(bytes)?,
-        "tableur" => {
-            let (text, cut) = spreadsheet_text(bytes)?;
-            cut_early = cut;
-            text
-        }
+        "tableur" => spreadsheet_text(bytes)?,
         "document" => document_text(name, bytes)?,
-        _ => String::from_utf8_lossy(bytes).into_owned(),
+        _ => (String::from_utf8_lossy(bytes).into_owned(), false),
     };
     let text = tidy(&raw);
     if text.is_empty() {

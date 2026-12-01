@@ -1,6 +1,6 @@
 //! Zip-based formats: archive bounds, Word (docx) and OpenDocument (odt) text.
 
-use super::MAX_ZIP_ENTRIES;
+use super::{MAX_RAW_TEXT, MAX_ZIP_ENTRIES};
 use anyhow::{Context, Result, bail};
 
 /// Zip archive (even renamed or preceded by stray bytes): number of internal files and actually
@@ -33,18 +33,22 @@ fn zip_entry(bytes: &[u8], entry: &str) -> Result<String> {
 
 /// Parcourt un XML et rassemble son texte. `on_tag(nom local, ouverture, attributs)` renvoie le
 /// texte à insérer pour une balise (fin de paragraphe, tabulation…) ; `keep(pile)` dit si le
-/// texte à cet endroit est gardé.
+/// texte à cet endroit est gardé. Stops at `MAX_RAW_TEXT` bytes (`true`: cut): repeated spaces
+/// (`text:s`) make the text larger than the XML.
 fn xml_text(
     xml: &str,
     collapse_spaces: bool,
     on_tag: impl Fn(&str, Tag, &quick_xml::events::BytesStart<'_>) -> Option<String>,
     keep: impl Fn(&[String]) -> bool,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     let mut stack: Vec<String> = vec![];
     let mut out = String::new();
     loop {
+        if out.len() >= MAX_RAW_TEXT {
+            return Ok((out, true));
+        }
         match reader.read_event().map_err(|e| anyhow::anyhow!("document illisible ({e})"))? {
             Event::Start(e) => {
                 let n = e.local_name().as_ref().to_string();
@@ -85,25 +89,28 @@ fn xml_text(
                 }
             }
             Event::CData(t) if keep(&stack) => out.push_str(&t.xml10_content()),
-            Event::GeneralRef(r) if keep(&stack) => {
-                let name = r.xml10_content();
-                match r.resolve_char_ref() {
-                    Ok(Some(c)) => out.push(c),
-                    _ => out.push_str(match name.as_ref() {
-                        "amp" => "&",
-                        "lt" => "<",
-                        "gt" => ">",
-                        "quot" => "\"",
-                        "apos" => "'",
-                        _ => "",
-                    }),
-                }
-            }
+            Event::GeneralRef(r) if keep(&stack) => push_entity(&mut out, &r),
             Event::Eof => break,
             _ => {}
         }
     }
-    Ok(out)
+    Ok((out, false))
+}
+
+/// Character or predefined entity reference (`&#233;`, `&amp;`); other entities are dropped.
+pub(super) fn push_entity(out: &mut String, r: &quick_xml::events::BytesRef<'_>) {
+    let name = r.xml10_content();
+    match r.resolve_char_ref() {
+        Ok(Some(c)) => out.push(c),
+        _ => out.push_str(match name.as_ref() {
+            "amp" => "&",
+            "lt" => "<",
+            "gt" => ">",
+            "quot" => "\"",
+            "apos" => "'",
+            _ => "",
+        }),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -114,7 +121,7 @@ enum Tag {
 }
 
 /// Word (docx) : `word/document.xml`, texte des balises `w:t`.
-pub(super) fn docx_text(bytes: &[u8]) -> Result<String> {
+pub(super) fn docx_text(bytes: &[u8]) -> Result<(String, bool)> {
     let xml = zip_entry(bytes, "word/document.xml")?;
     xml_text(
         &xml,
@@ -130,7 +137,7 @@ pub(super) fn docx_text(bytes: &[u8]) -> Result<String> {
 }
 
 /// OpenDocument (odt) : `content.xml`, texte du corps du document.
-pub(super) fn odt_text(bytes: &[u8]) -> Result<String> {
+pub(super) fn odt_text(bytes: &[u8]) -> Result<(String, bool)> {
     let xml = zip_entry(bytes, "content.xml")?;
     xml_text(
         &xml,

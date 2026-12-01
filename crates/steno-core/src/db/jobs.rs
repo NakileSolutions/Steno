@@ -226,6 +226,20 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// Queues a job of a meeting unless the meeting is confidential or gone (`false` then), in one
+    /// statement: a switch to confidential, which cancels the meeting's queued jobs in its own
+    /// transaction, either cancels this one or comes first and leaves nothing queued.
+    pub(crate) fn enqueue_meeting_job(&self, kind: &str, meeting_id: &str, payload: &serde_json::Value) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute(
+                "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) \
+                 SELECT ?1, id, ?3, 'pending', 0, ?4 FROM meetings WHERE id=?2 AND confidential=0",
+                params![kind, meeting_id, payload.to_string(), now_iso()],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
     pub fn has_job(&self, kind: &str, meeting_id: &str, statuses: &[&str]) -> Result<bool> {
         let st_list = statuses.iter().map(|s| format!("'{}'", s.replace('\'', ""))).collect::<Vec<_>>().join(",");
         self.with(|c| {
