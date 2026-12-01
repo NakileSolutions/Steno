@@ -354,6 +354,10 @@ fn defer_local_summary(inner: &Inner, job: &Job) {
 }
 
 async fn run(inner: &Inner, job: &Job) -> Result<()> {
+    #[cfg(test)]
+    if job.payload.get("test_listening").is_some() {
+        return Err(crate::local_summary::ListeningStarted.into());
+    }
     match job.kind.as_str() {
         "request" => run_request(inner, job).await,
         "control" => run_control(inner, job),
@@ -1406,6 +1410,21 @@ mod tests {
         assert_eq!(after_withdrawal(&core.inner, &job, None).unwrap(), AfterWithdrawal::Drop);
         end_failed(&core.inner, &job, &err, None).unwrap();
         assert_eq!(meeting_status(&core, "secret"), "done");
+    }
+
+    /// Listening started between two steps of a local summary: the job goes back to the queue,
+    /// neither failed nor holding a slot, and its meeting stays in preparation.
+    #[tokio::test]
+    async fn a_local_summary_interrupted_by_listening_is_deferred() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m4", "processing", false);
+        let job = core.db().enqueue_job("report", Some("m4"), &serde_json::json!({ "test_listening": true })).unwrap();
+        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        execute(&core.inner, claimed).await;
+        let waiting = core.db().get_job(job).unwrap().unwrap();
+        assert_eq!(waiting.status, "pending");
+        assert!(core.db().pending_job_start("report", "m4").unwrap().flatten().is_some_and(|t| t > crate::db::utc_in(5)));
+        assert_eq!(meeting_status(&core, "m4"), "processing");
     }
 
     /// Two local summaries due in the same pass: the first reserves the local AI, the second is
