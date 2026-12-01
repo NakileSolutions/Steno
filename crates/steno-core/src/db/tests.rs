@@ -216,6 +216,24 @@ fn versions_de_compte_rendu() {
     assert!(db.search("Brindille", 5).unwrap().is_empty(), "l'index suit la version courante");
 }
 
+/// What `run_report` queues after a summary: never for a meeting confidential or deleted
+/// meanwhile, and a switch to confidential cancels what it queued before.
+#[test]
+fn meeting_jobs_never_queued_for_a_confidential_meeting() {
+    let db = Db::open_in_memory().unwrap();
+    db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+    db.insert_meeting(&meeting("conf", "Point RH")).unwrap();
+    db.set_confidential("conf", true).unwrap();
+    assert!(db.enqueue_meeting_job("export", "pub", &serde_json::json!({})).unwrap());
+    assert!(!db.enqueue_meeting_job("export", "conf", &serde_json::json!({})).unwrap());
+    assert!(!db.enqueue_meeting_job("correlate", "gone", &serde_json::json!({})).unwrap());
+    assert!(!db.has_job("export", "conf", &["pending", "running", "cancelled"]).unwrap());
+    db.set_confidential("pub", true).unwrap();
+    assert!(db.has_job("export", "pub", &["cancelled"]).unwrap());
+    assert!(!db.has_job("export", "pub", &["pending", "running"]).unwrap());
+    assert!(db.pending_jobs().unwrap().is_empty());
+}
+
 #[test]
 fn file_de_taches() {
     let db = Db::open_in_memory().unwrap();

@@ -470,6 +470,9 @@ async fn switch_to_confidential_without_export_or_job() {
     let out = env().join("exports-confidentiels");
     let mut s = c.settings();
     s.privacy.auto_export_dir = Some(out.display().to_string());
+    // No summary starts on its own (`core` sets no delay): otherwise one could be written and
+    // exported between the end of a meeting and its switch, while it is still public.
+    s.report.context_delay_s = 600;
     c.save_settings(s).unwrap();
 
     // Switched to confidential while listening: neither summary nor automatic export.
@@ -479,21 +482,27 @@ async fn switch_to_confidential_without_export_or_job() {
     c.stop_meeting().await.unwrap();
     wait_until("réunion terminée", 60, || c.db().get_meeting(&m.id).unwrap().unwrap().status == "done").await;
 
-    // Pending jobs cancelled when switching to confidential.
+    // Pending jobs cancelled when switching to confidential: the summary waiting for the
+    // context delay, and an export queued for later.
     let m2 = c.start_meeting(Some("Point primes".into())).await.unwrap();
     c.stop_meeting().await.unwrap();
+    assert!(c.db().has_job("report", &m2.id, &["pending"]).unwrap(), "summary queued when listening stops");
     c.db().enqueue_job_at("export", Some(&m2.id), &serde_json::json!({}), Some("2999-01-01T00:00:00Z")).unwrap();
     assert!(c.db().has_job("export", &m2.id, &["pending"]).unwrap());
     c.set_confidential(&m2.id, true).unwrap();
+    assert!(!c.db().has_job("report", &m2.id, &["pending", "running"]).unwrap());
+    assert!(c.db().has_job("report", &m2.id, &["cancelled"]).unwrap());
     assert!(!c.db().has_job("export", &m2.id, &["pending", "running"]).unwrap());
     assert!(c.db().has_job("export", &m2.id, &["cancelled"]).unwrap());
-    // Export started anyway: nothing is written for a confidential meeting.
+    // Export started anyway: nothing is written for a confidential meeting. It is the only job
+    // that may write to the folder, and its file is in place before it is marked done.
     c.db().enqueue_job("export", Some(&m2.id), &serde_json::json!({})).unwrap();
     wait_until("export traité", 30, || !c.db().has_job("export", &m2.id, &["pending", "running"]).unwrap()).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(c.db().has_job("export", &m2.id, &["done"]).unwrap(), "the export ran");
     let written: Vec<_> = std::fs::read_dir(&out).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
     assert!(written.is_empty(), "export of a confidential meeting: {written:?}");
     assert!(c.db().get_report(&m.id).unwrap().is_none());
+    assert!(c.db().get_report(&m2.id).unwrap().is_none());
 
     // Summary being prepared: the meeting does not stay stuck "in progress".
     let m3 = c.start_meeting(Some("Point départs".into())).await.unwrap();
@@ -504,9 +513,6 @@ async fn switch_to_confidential_without_export_or_job() {
     assert!(steno_core::export::auto_export(c.db(), &m3.id, &out).unwrap().is_none());
 
     // Misclick: switching back to non-confidential restarts the cancelled summary.
-    let mut s = c.settings();
-    s.report.context_delay_s = 600;
-    c.save_settings(s).unwrap();
     let m4 = c.start_meeting(Some("Point planning".into())).await.unwrap();
     c.stop_meeting().await.unwrap();
     wait_until("compte rendu planifié", 30, || c.db().has_job("report", &m4.id, &["pending"]).unwrap()).await;
