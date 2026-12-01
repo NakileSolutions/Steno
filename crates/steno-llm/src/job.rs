@@ -125,11 +125,55 @@ pub(crate) fn defang(text: &str, specials: &[String]) -> String {
 /// Fence that opens the structured block of a summary.
 pub(crate) const JSON_FENCE: &[u8] = b"```json";
 
-/// Position just after a ```` ```json ```` fence near the end of `out`, if the model wrote one.
-/// Only the tail is searched: the check runs after every token.
-pub(crate) fn json_fence_end(out: &[u8]) -> Option<usize> {
-    let from = out.len().saturating_sub(JSON_FENCE.len() + 16);
-    out[from..].windows(JSON_FENCE.len()).rposition(|w| w == JSON_FENCE).map(|i| from + i + JSON_FENCE.len())
+/// Position just after the first ```` ```json ```` fence of `out` that ends after `from` (the
+/// length of the output already searched): every new token is searched, whatever its size, and a
+/// fence cut across two tokens is still found.
+pub(crate) fn json_fence_end(out: &[u8], from: usize) -> Option<usize> {
+    let start = from.saturating_sub(JSON_FENCE.len() - 1).min(out.len());
+    out[start..].windows(JSON_FENCE.len()).position(|w| w == JSON_FENCE).map(|i| start + i + JSON_FENCE.len())
+}
+
+/// Follows the JSON written so far and tells when its top-level value is complete, so that
+/// generation stops there: nothing after the object (or array) can reach the answer, whatever the
+/// grammar would still allow.
+#[derive(Debug, Default)]
+pub(crate) struct JsonEnd {
+    depth: u32,
+    started: bool,
+    in_string: bool,
+    escaped: bool,
+}
+
+impl JsonEnd {
+    /// Reads `bytes`; `true` once the top-level object or array is closed.
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> bool {
+        for &b in bytes {
+            if self.in_string {
+                match (self.escaped, b) {
+                    (true, _) => self.escaped = false,
+                    (false, b'\\') => self.escaped = true,
+                    (false, b'"') => self.in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match b {
+                b'"' => self.in_string = true,
+                b'{' | b'[' => {
+                    self.depth += 1;
+                    self.started = true;
+                }
+                b'}' | b']' => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.started && self.depth == 0 {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
 }
 
 /// Text appended when the model ends its Markdown without opening the JSON block itself.
@@ -243,12 +287,28 @@ mod tests {
     }
 
     #[test]
-    fn the_json_fence_is_found_at_the_end_only() {
-        assert_eq!(json_fence_end(b"## Mes notes\n- a\n\n```json"), Some(25));
-        assert_eq!(json_fence_end(b"x\n```json\n"), Some(9));
-        assert_eq!(json_fence_end(b"no fence here"), None);
-        let long = format!("```json{}", "a".repeat(100));
-        assert_eq!(json_fence_end(long.as_bytes()), None, "an old fence far back is not the end");
+    fn the_json_fence_is_found_in_the_new_output() {
+        assert_eq!(json_fence_end(b"## Mes notes\n- a\n\n```json", 0), Some(25));
+        assert_eq!(json_fence_end(b"x\n```json\n", 0), Some(9));
+        assert_eq!(json_fence_end(b"no fence here", 0), None);
+        // A token of any size: the fence is found however far from the end it is.
+        let long = format!("x\n```json{}", "a".repeat(100));
+        assert_eq!(json_fence_end(long.as_bytes(), 1), Some(9));
+        // A fence cut across two tokens is found once its last byte comes.
+        assert_eq!(json_fence_end(b"x\n```js", 0), None);
+        assert_eq!(json_fence_end(b"x\n```json", 7), Some(9));
+        // Output already searched is not searched again.
+        assert_eq!(json_fence_end(long.as_bytes(), long.len()), None);
+    }
+
+    #[test]
+    fn json_generation_stops_once_the_object_is_closed() {
+        let mut end = JsonEnd::default();
+        assert!(!end.push(br#"{"a": "}{\"]", "b": [1, {"c": 2}]"#), "braces and quotes inside strings do not count");
+        assert!(end.push(b"}"));
+        let mut end = JsonEnd::default();
+        assert!(!end.push(b"  "));
+        assert!(end.push(b"[] trailing"));
     }
 
     #[test]

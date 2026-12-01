@@ -278,9 +278,16 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job -
   timings) as JSON lines on stderr, copied to the log. Exit code 3: the request does not fit in
   the model's context window.
 - `markdown_json`: the model writes the Markdown freely; when it opens the ```` ```json ```` fence
-  (or stops without it), the helper writes the fence itself and generates the block under a
-  grammar built from the JSON schema (`json_schema_to_grammar`): the block always parses and has
-  every field `report.rs` reads.
+  (searched in all the new output, a fence cut across tokens included) or stops without it, the
+  helper writes the fence itself and generates the block under a grammar built from the JSON
+  schema (`json_schema_to_grammar`), then closes it as soon as the top-level object is complete:
+  the block always parses, has every field `report.rs` reads, and nothing follows it. Text fields
+  use the pattern `^[^`"\\\n\r\t]*$` (`report::TEXT_PATTERN`): no backtick (no fence inside the
+  block), and none of the characters a JSON string cannot hold as they are, which the grammar
+  would otherwise take for text and never end the string.
+- Actions: a speaker label (« Eux-2 », « Them-1 », « Intervenant 3 ») is never kept as an owner
+  (the name in brackets after it is, when there is one), and `continues` only keeps the id of an
+  action listed in the request (`report::owner_name`, `report.rs`); this applies to every agent.
 - No tool, connector, session, shell or network; `RunRequest.tools` other than `None` is refused.
   The model is chosen in `agent.local_model` (catalogue `agent/local-models.json`), passed as
   `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).

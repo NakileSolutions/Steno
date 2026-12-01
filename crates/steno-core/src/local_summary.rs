@@ -553,6 +553,12 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
         parsed.actions = kept;
     }
     for a in &mut parsed.actions {
+        // A speaker label is in every transcript line: it never counts as a named owner.
+        let named = a.owner.as_deref().and_then(crate::report::owner_name);
+        if named != a.owner {
+            a.owner = named;
+            changed = true;
+        }
         if let Some(o) = a.owner.as_deref()
             && !owner_known(o, evidence, people)
         {
@@ -758,6 +764,25 @@ mod tests {
             })
             .unwrap();
         assert!(ListeningStarted::find(&gate(&core.inner, Instant::now(), false).unwrap_err()));
+    }
+
+    /// A speaker label is no owner, even though every line of its speaker carries it: the action
+    /// gets the name it gives in brackets, when the transcript names them, or none.
+    #[test]
+    fn speaker_labels_never_count_as_named_owners() {
+        let answer =
+            ANSWER.replace("\"owner\":\"Marie\"", "\"owner\":\"Eux-1\"").replace("\"owner\":\"Lucas\"", "\"owner\":\"Eux-2 (Paul)\"");
+        let transcript = "[00:10] Eux-1 : je corrige le APP-1234 d'ici vendredi.\n[00:20] Eux-2 : Paul, je relis la MR lundi.";
+        let check: Check = serde_json::from_value(serde_json::json!({
+            "decisions": [], "actions": [{ "id": "A1", "keep": true, "owner_ok": true, "due_ok": true }, { "id": "A2", "keep": true, "owner_ok": true, "due_ok": true }],
+        }))
+        .unwrap();
+        let out = verify(&answer, transcript, &["Moi".to_string()], Some(&check));
+        let (md, json) = split_json(&out);
+        let r: ReportJson = serde_json::from_value(json.unwrap()).unwrap();
+        assert_eq!(r.actions[0].owner, None, "« Eux-1 » names nobody");
+        assert_eq!(r.actions[1].owner.as_deref(), Some("Paul"), "the name in brackets, said in the transcript");
+        assert!(!md.contains("Eux-1"), "{md}");
     }
 
     /// A line that only names the owner is not evidence: the action's own lines must name them.

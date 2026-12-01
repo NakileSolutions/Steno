@@ -166,6 +166,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
   can happen just after the awaiting caller resumes. A weak reference to that result may still
   be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
+- The `steno-llm` tests that need a real model (`#[ignore]`, `STENO_LLM_TEST_MODEL=<file.gguf>`)
+  must run one at a time, by name: llama.cpp's backend can be started only once per process
+  (`BackendAlreadyInitialized`).
 - The Linux sidecar's Cargo binary is `target/<profile>/steno-audio-linux`; `make sidecar` copies
   it to `app/src-tauri/binaries/steno-audio-<triple>`, so the installed name stays `steno-audio`.
   Do not rename it to `steno-audio`: `tauri-build` copies `bundle.externalBin` (the placeholder

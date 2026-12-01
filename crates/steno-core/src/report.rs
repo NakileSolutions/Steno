@@ -176,12 +176,43 @@ pub(crate) struct ReportJson {
     pub replaces: Vec<ReplaceJson>,
 }
 
+/// Pattern of every text of the summary's block (see [`summary_schema`]).
+pub(crate) const TEXT_PATTERN: &str = "^[^`\"\\\\\\n\\r\\t]*$";
+
+/// The person an action is given to, as written by an agent: a speaker label (« Eux-2 »,
+/// « Them-1 », « Intervenant 3 », « Speaker 1 »…) names nobody, so it is no owner, unless a name
+/// follows it in brackets (« Eux-1 (Paul) » → Paul). The user's own label (« Moi », « Me ») is kept.
+pub(crate) fn owner_name(owner: &str) -> Option<String> {
+    let clean = owner.trim().trim_matches(|c: char| c == '*' || c == '_').trim();
+    let (base, named) = match clean.split_once('(') {
+        Some((b, rest)) => (b.trim_matches(|c: char| c.is_whitespace() || c == '*' || c == '_'), rest.split(')').next()),
+        None => (clean, None),
+    };
+    let named = named.map(|n| n.trim().trim_matches(|c: char| c == '*' || c == '_').trim()).filter(|n| n.chars().any(char::is_alphabetic));
+    let norm = crate::text::normalize(base);
+    let words: Vec<&str> = norm.split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).collect();
+    let label = match words.as_slice() {
+        [w] => matches!(*w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur"),
+        [w, n] => matches!(*w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur") && n.chars().all(|c| c.is_ascii_digit()),
+        _ => false,
+    };
+    match (label, named) {
+        (true, Some(n)) => owner_name(n),
+        (true, None) => None,
+        (false, _) if clean.is_empty() => None,
+        (false, _) => Some(clean.to_string()),
+    }
+}
+
 /// JSON schema of the block that ends a summary ([`ReportJson`], as the procedure
 /// `compte-rendu` describes it). The local model's decoding is constrained to it, so its block
 /// always parses; the other agents follow the procedure's example.
 pub(crate) fn summary_schema() -> serde_json::Value {
-    // No backtick in any text: a ``` inside a string would end the block for `split_json`.
-    let text = || serde_json::json!({ "type": "string", "pattern": "^[^`]*$" });
+    // No backtick in any text: a ``` inside a string would end the block for `split_json`. The
+    // pattern is turned into the string's grammar as it is, so it also leaves out the quote, the
+    // backslash and raw line breaks: with them the string never ends for the grammar, and the
+    // model writes past the object (the block is then lost).
+    let text = || serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
     let nullable = || serde_json::json!({ "anyOf": [text(), { "type": "null" }] });
     let object = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
     let list = |items: serde_json::Value| serde_json::json!({ "type": "array", "items": items });
@@ -680,6 +711,14 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
+    // `continues` only names an action listed in the request: without one, it means nothing.
+    for a in &mut parsed.actions {
+        if a.continues.is_some_and(|id| !carried_ids.contains(&id)) {
+            a.continues = None;
+        }
+        // A speaker label is no owner (« Eux-1 », or the name it gives in brackets).
+        a.owner = a.owner.as_deref().and_then(owner_name);
+    }
     let (continued, new) = split_continued(&parsed.actions, &carried_ids);
     let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.0 == id)).map(|a| a.2.clone());
     let continued: Vec<(i64, String, String)> = continued
@@ -842,8 +881,23 @@ mod tests {
         let r: ReportJson = serde_json::from_value(answer).unwrap();
         assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
         // Texts never hold a backtick, which could close the block early.
-        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], "^[^`]*$");
-        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], "^[^`]*$");
+        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], TEXT_PATTERN);
+        // A JSON string can hold none of these as they are: the pattern leaves them all out.
+        assert_eq!(TEXT_PATTERN, r#"^[^`"\\\n\r\t]*$"#);
+    }
+
+    #[test]
+    fn speaker_labels_are_no_owners() {
+        for label in ["Eux-1", "Eux", "eux-12", "Them-2", "**Eux-3**", "Intervenant 4", "Speaker 1", "Eux-1 *(?)*"] {
+            assert_eq!(owner_name(label), None, "{label}");
+        }
+        assert_eq!(owner_name("Eux-1 (Paul)").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Eux-1 *(Paul)*").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Moi").as_deref(), Some("Moi"), "the user's own label");
+        assert_eq!(owner_name("**Marie**").as_deref(), Some("Marie"));
+        assert_eq!(owner_name("Eustache").as_deref(), Some("Eustache"), "a name that starts like a label");
+        assert_eq!(owner_name("  "), None);
     }
 
     #[test]
