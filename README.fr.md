@@ -331,8 +331,11 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   remplace dans la minute par une copie neuve qui ne les contient plus.
 - **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
   et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
-  texte supprimé n'y reste. Les réglages sont conservés ; ce que la CLI de votre agent garde dans
-  son propre historique n'est pas touché (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
+  texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
+  pas l'historique des autres CLI d'agent (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
+- **Supprimer une réunion** supprime aussi les sessions que Claude Code et Codex en ont gardées
+  dans leur propre historique (`~/.claude/projects/`, `~/.codex/sessions/`) ; l'historique des
+  autres agents n'est pas nettoyé (voir `SECURITY.md`).
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
   Il est traité selon les conditions de l'éditeur de cet agent.

@@ -462,9 +462,11 @@ impl Core {
     // ------------------------------------------------------------------ divers
 
     pub fn delete_all_data(&self) -> Result<()> {
+        let sessions = self.inner.db.agent_sessions()?;
         let deleted = self.inner.db.delete_all()?;
         self.inner.stop_all_runs();
         self.inner.remove_auto_exports(&deleted);
+        Self::forget_every_agent_session(sessions);
         let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
         let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
         // Dismissed project suggestions are meeting titles.

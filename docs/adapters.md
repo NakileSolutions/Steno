@@ -32,6 +32,22 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
   ticked repository.
 - Le processus est lancé dans son propre groupe et tué entièrement au délai ou à l'annulation.
+- **Session history kept by the CLI**: when a meeting is deleted (alone, with its project, or by
+  "Delete all data"), each adapter's `forget_sessions` removes what its CLI kept of the meeting's
+  runs, where the location is known and stable. Only regular files that are unambiguously one of
+  these runs go: the session id Sténo recorded, or the run folder recorded as the working
+  directory (sessions whose id Sténo no longer knows: a project change forgets them, Codex never
+  reports the summary's). Symbolic links are neither followed nor removed; a failure is logged and
+  never fails the deletion.
+
+  | Adapter | What its CLI keeps | Removed |
+  |---|---|---|
+  | `claude-code` | `$CLAUDE_CONFIG_DIR` or `~/.claude`: `projects/<run folder path, each character other than a letter or digit replaced by "-">/<session>.jsonl` and `<session>/` (only runs with a session; the others pass `--no-session-persistence`) | yes; not for a run folder path over 200 characters (Claude Code shortens the name with a hash), nor its other files (debug logs…) |
+  | `codex` | `$CODEX_HOME` or `~/.codex`: `sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl`, `archived_sessions/` (every run, summaries included) | yes (recorded thread, or `session_meta.payload.cwd` = run folder); not its other files (indexes, logs) |
+  | `antigravity`, `grok`, `gemini`, `opencode`, `custom` | their own history, location not verified | **no**: not covered |
+
+  Not covered either: transcript retention and making a meeting confidential (the meeting stays),
+  and anything the CLI's vendor keeps on its side.
 - Niveaux : `quick` (note, récap, test), `search` (recherche croisée, corrélation, historique),
   `summary` (compte rendu). Modèle vide = modèle par défaut du CLI.
 
