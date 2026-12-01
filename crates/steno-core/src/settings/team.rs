@@ -2,14 +2,39 @@
 
 use super::*;
 
+/// Fields that belong to the user or to their computer, as `(section, field)`: left out of the
+/// team export, and ignored when a file still has them (older exports do), so an import keeps
+/// the user's own values. `team_toml_exports_only_shared_fields` (settings tests) lists every
+/// other field: a new field has to be added to one list or the other.
+pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
+    ("agent", "custom_command"),
+    ("voice", "feedback_device"),
+    ("audio", "input_device"),
+    ("audio", "input_device_name"),
+    ("audio", "shortcuts"),
+    ("privacy", "auto_export_dir"),
+    ("privacy", "consent_message"),
+    ("profile", "name"),
+    ("profile", "role"),
+    ("profile", "theme"),
+    ("profile", "language"),
+];
+
+/// Removes the `PERSONAL_FIELDS` from settings read or written as TOML.
+fn remove_personal_fields(settings: &mut toml::Table) {
+    for (section, field) in PERSONAL_FIELDS {
+        if let Some(fields) = settings.get_mut(*section).and_then(toml::Value::as_table_mut) {
+            fields.remove(*field);
+        }
+    }
+}
+
 impl Settings {
-    /// Export TOML pour l'équipe : sans chemin ni donnée personnelle.
+    /// Export TOML pour l'équipe : sans chemin ni donnée personnelle (`PERSONAL_FIELDS`).
     pub(crate) fn to_team_toml(&self) -> Result<String> {
-        let mut s = self.clone();
-        s.profile.name = String::new();
-        s.privacy.auto_export_dir = None;
-        s.agent.custom_command = String::new();
-        let body = toml::to_string_pretty(&s)?;
+        let mut table = toml::Table::try_from(self)?;
+        remove_personal_fields(&mut table);
+        let body = toml::to_string_pretty(&table)?;
         Ok(format!(
             "# {}\n# {} {}\n\n{}",
             crate::i18n::tr(
@@ -23,8 +48,9 @@ impl Settings {
         ))
     }
 
-    /// Merges a team TOML into the current settings. Personal fields
-    /// (name, export folder, custom command) are kept, as well as the security choices that
+    /// Merges a team TOML into the current settings. Personal fields (`PERSONAL_FIELDS`: name,
+    /// role, theme, language, devices, shortcuts, export folder, consent message, custom command)
+    /// are ignored in the file and keep the user's values, as well as the security choices that
     /// belong to the user alone: environment API keys, automatic install, chosen agents (with
     /// their model and reasoning level when the team uses another agent), consent reminder,
     /// excluded meetings (imported exclusions are added, none is removed), the transcription
@@ -36,15 +62,13 @@ impl Settings {
     /// import, whatever the file says of its apps (a browser is recognized from its bundles).
     /// A model that is not a valid identifier is left out.
     pub(crate) fn merge_team_toml(&self, input: &str) -> Result<Settings> {
-        let incoming: toml::Value = toml::from_str(input).context("TOML invalide")?;
+        let mut incoming: toml::Table = toml::from_str(input).context("TOML invalide")?;
+        remove_personal_fields(&mut incoming);
         let mut cur = serde_json::to_value(self)?;
         let inc = serde_json::to_value(incoming)?;
         merge_json(&mut cur, &inc);
         let imports_call_apps = inc.pointer("/audio/call_apps").is_some();
         let mut out: Settings = serde_json::from_value(cur).context("réglages importés invalides")?;
-        out.profile.name = self.profile.name.clone();
-        out.privacy.auto_export_dir = self.privacy.auto_export_dir.clone();
-        out.agent.custom_command = self.agent.custom_command.clone();
         out.agent.allow_api_key = self.agent.allow_api_key;
         out.agent.use_skills = self.agent.use_skills;
         out.updates.auto_install = self.updates.auto_install;
