@@ -232,6 +232,7 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
+    ("{} : quota épuisé", "{}: quota exhausted"),
     ("crochet de politique indisponible : exécution de Claude Code refusée", "policy hook unavailable: Claude Code run refused"),
     // ------------------------------------------------------------ db/
     ("impossible de créer {}", "cannot create {}"),
@@ -697,6 +698,7 @@ pub(crate) mod tests {
                 AgentError::OutputTooLarge { agent },
                 AgentError::exited(agent, Some(2), "boom".into()),
                 AgentError::exited(agent, None, "boom".into()),
+                AgentError::QuotaExhausted { agent, resets_at: None },
             ] {
                 assert_translated(&err.to_string());
             }

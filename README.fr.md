@@ -93,6 +93,13 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   la dernière fois.
 - **Corrélation** (désactivée, à la demande ou automatique) : le compte rendu est croisé avec
   vos dépôts et connecteurs.
+- **Quota de l'IA épuisé** : quand la limite de votre abonnement est atteinte, le compte rendu (et
+  la corrélation, l'état du projet, la vérification des actions) n'est pas perdu : il attend,
+  toujours « en préparation », et repart seul à l'heure de réinitialisation donnée par l'agent
+  (sinon après 15 min, 30 min, 1 h, puis toutes les 2 h), avec une notification claire et
+  « Réessayer maintenant » sur la page de la réunion. Une question posée pendant une réunion échoue
+  tout de suite avec un message clair. La transcription reste sur votre ordinateur, et rien n'est
+  envoyé à un autre agent sans que vous le choisissiez dans les réglages.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
   `.txt`, sous-titres `.srt` / `.vtt`.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,

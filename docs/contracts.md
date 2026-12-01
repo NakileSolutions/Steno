@@ -143,6 +143,16 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   settings' language. Every failure
   after a request is `running` ends it. The payload of a question about a project also holds its
   `project_id`.
+- **Agent out of quota** (`AgentError::QuotaExhausted`, see §3): a `report`, `correlate`,
+  `check_actions` or `project_status` job does not fail. It goes back to `pending` with
+  `not_before` set just after the reset time the CLI gave (one minute later), or, without one, after
+  15 min, 30 min, 1 h, then every 2 h; its `attempts` start over, `error` keeps the cause, and its
+  payload holds `quota: {agent, tries, since}`. Its meeting stays `processing`; the user is told once
+  (« ⏳ Compte rendu en attente de quota »…, with the retry time), and `get_meeting_context`
+  returns `quota`. `report_now` and `regenerate_report` start a waiting summary at once (and
+  `report_now` a waiting correlation). A job still out of quota 8 days after the first deferral
+  fails as usual. A `request` fails at once, with a translated message (« Quota de Codex épuisé.
+  Réessayez plus tard ou choisissez un autre agent dans les réglages. ») instead of the CLI's text.
 - `jobs.status`: a job whose task panics moves to `error` (« tâche interrompue par une erreur
   interne »), and so does its request when it is still `queued` or `running`; the job's
   concurrency slot is freed. As on an ordinary failure, a panicking `report` moves its meeting
@@ -168,7 +178,7 @@ Migrations after `001_init.sql` (the schema above):
 |---|---|
 | `002_call_app.sql` | `meetings.call_app TEXT`: call app of the meeting (`teams`, `slack`, `zoom`…). |
 | `003_context.sql` | `meeting_context(meeting_id PK, text, template, updated_at)`: free-text context and report template of a meeting; `context_files(id, meeting_id, name, kind, size, text, truncated, added_at)`: attached documents (extracted text), index `context_files(meeting_id, id)`. |
-| `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written). |
+| `004_job_not_before.sql` | `jobs.not_before TEXT` (UTC, RFC 3339): a job waits until that time (delay left after the meeting to add context before the report is written; next try of a job whose agent is out of quota). |
 | `005_planning.sql` | `meeting_context.event_id TEXT`: link to the calendar event; `meeting_participants(id, meeting_id, name, email, source DEFAULT 'manual')`: invited participants, index `meeting_participants(meeting_id, id)`. Planned meetings use `meetings.status = 'planned'`, with `started_at` set to the scheduled time. |
 | `006_projects.sql` | `projects(id, name, context DEFAULT '', template, archived DEFAULT 0, created_at, updated_at)`: meetings grouped by hand, with a base context (free text) and a report format; `project_files(id, project_id, name, kind, size, text, truncated, added_at)`: documents of the base context (`ON DELETE CASCADE` on `projects`), index `project_files(project_id, id)`; `meetings.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a meeting belongs to at most one project, deleting a project detaches its meetings; index `meetings(project_id, started_at)`. |
 | `007_project_language.sql` | `projects.language TEXT`: spoken language of the project's meetings (ISO 639-1, one of the retranscription languages), `NULL` = the settings'. |
@@ -406,6 +416,14 @@ pub struct RunResult { pub answer: String, pub session_id: Option<String>,
                        pub tools_used: Vec<String>, pub model: Option<String>,
                        pub denied_tools: Vec<String> }
 ```
+
+Failures callers tell apart (`agents/error.rs`, `AgentError`): `Cancelled`, `SessionNotFound`,
+`NotFound`, `TimedOut`, `OutputTooLarge`, `Exited { agent, code, output }`, `Reported { message }`
+and `QuotaExhausted { agent, resets_at: Option<Timestamp> }`. An adapter builds `Exited` and
+`Reported` with `AgentError::exited` / `AgentError::reported(agent, message)`, which recognise a lost
+session and a used-up quota (usage limit, rate limit, 429, `RESOURCE_EXHAUSTED`, credits) from the
+CLI's text, in that one place, and read the reset time when the CLI gives one (Unix time, clock time,
+or delay; none further than 8 days). The `custom` command's failures are never classified.
 
 Règle de sécurité : si `capabilities().tool_deny_list == false`, les connecteurs de cet
 adaptateur sont enregistrés avec `write_blockable = 0` et ne peuvent pas être activés ; le
@@ -706,12 +724,12 @@ type Settings = /* section 4 */;
 | `add_note` | `meetingId, text` | `Note` |
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
-| `regenerate_report` | `id` | `null` |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to) |
+| `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`) |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
 | `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF, xlsx/ods — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
-| `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte |
+| `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
 | `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error` |
 | `check_update` | — | `UpdateStatus` après lecture de la dernière version publiée (API GitHub publique, sans authentification) |
 | `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |

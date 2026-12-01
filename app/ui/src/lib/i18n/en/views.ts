@@ -358,6 +358,14 @@ const en: Record<string, string> = {
   'Vous pouvez encore ajouter du contexte, des documents ou choisir le format ci-dessous. Chaque modification laisse au moins 30 s de plus.':
     'You can still add context or documents, or choose the format below. Each change gives at least 30 s more.',
   'Rédiger maintenant': 'Write now',
+  'Compte rendu en attente de quota': 'Summary waiting for quota',
+  'Quota de {agent} épuisé : nouvel essai automatique à {time}.': '{agent} quota exhausted: automatic retry at {time}.',
+  'Quota de {agent} épuisé : nouvel essai automatique le {date} à {time}.': '{agent} quota exhausted: automatic retry on {date} at {time}.',
+  'La transcription est conservée ; vous pouvez aussi choisir un autre agent dans les réglages.':
+    'The transcript is kept; you can also pick another agent in Settings.',
+  'Réessayer maintenant': 'Try again now',
+  'Corrélation en attente.': 'Correlation waiting.',
+  'Nouvelle version en attente.': 'New version waiting.',
   'Il apparaîtra ici dès qu’il sera prêt.': 'It will appear here as soon as it’s ready.',
   'Pas encore de compte rendu': 'No summary yet',
   'Générer le compte rendu': 'Generate summary',

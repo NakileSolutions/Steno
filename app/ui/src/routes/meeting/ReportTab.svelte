@@ -13,7 +13,7 @@
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
-  import type { MeetingContext } from '../../lib/types';
+  import type { MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
 
   let { detail, reload }: { detail: MeetingDetail; reload: () => Promise<void> } = $props();
@@ -149,8 +149,26 @@
     try {
       const c = await api.getMeetingContext(m.id);
       reportAt = c.report_at ? Date.parse(c.report_at) : null;
+      quota = c.quota ?? null;
     } catch {
       reportAt = null;
+    }
+  }
+  // Quota de l'agent épuisé : le compte rendu (ou la corrélation) attend, « Réessayer maintenant ».
+  let quota = $state<QuotaWait | null>(null);
+  const quotaText = $derived.by(() => {
+    if (!quota) return '';
+    const sameDay = new Date(quota.until).toDateString() === new Date().toDateString();
+    return sameDay
+      ? t('Quota de {agent} épuisé : nouvel essai automatique à {time}.', { agent: quota.agent, time: time(quota.until) })
+      : t('Quota de {agent} épuisé : nouvel essai automatique le {date} à {time}.', { agent: quota.agent, date: shortDate(quota.until), time: time(quota.until) });
+  });
+  async function retryNow() {
+    try {
+      await api.reportNow(m.id);
+      quota = null;
+    } catch (e) {
+      toastError(e);
     }
   }
   $effect(() => {
@@ -180,6 +198,7 @@
     api.getMeetingContext(m.id).then((c) => {
       onContext(c, false);
       reportAt = c.report_at ? Date.parse(c.report_at) : null;
+      quota = c.quota ?? null;
       nowMs = Date.now();
     }).catch(() => {});
   });
@@ -233,6 +252,14 @@
           {/if}
         </div>
       </details>
+    {/if}
+
+    {#if quota}
+      <div class="quota row" role="status">
+        <Icon name="warn" size={15} />
+        <p class="grow small">{quota.kind === 'correlate' ? t('Corrélation en attente.') : t('Nouvelle version en attente.')} {quotaText}</p>
+        <button class="btn sm" onclick={retryNow}>{t('Réessayer maintenant')}</button>
+      </div>
     {/if}
 
     <article class="report" class:stale={!!pending}>
@@ -344,6 +371,10 @@
       {:else if m.status === 'live'}
         <h2>{t('Réunion en cours')}</h2>
         <p>{t('Le compte rendu sera généré à la fin de la réunion.')}</p>
+      {:else if quota}
+        <h2>{t('Compte rendu en attente de quota')}</h2>
+        <p>{quotaText} {t('La transcription est conservée ; vous pouvez aussi choisir un autre agent dans les réglages.')}</p>
+        <button class="btn primary" onclick={retryNow}>{t('Réessayer maintenant')}</button>
       {:else if remaining > 0}
         <h2>{t('Rédaction du compte rendu dans')} <span class="tnum">{countdown}</span></h2>
         <p>{t('Vous pouvez encore ajouter du contexte, des documents ou choisir le format ci-dessous. Chaque modification laisse au moins 30 s de plus.')}</p>
@@ -382,6 +413,8 @@
   .ver { width: auto; height: 28px; font-size: var(--fs-meta); max-width: 260px; font-weight: 500; }
   .gen { display: flex; align-items: center; gap: 6px; margin: -8px 0 18px; }
   .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-weight: 500; font-size: var(--fs-micro); }
+  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+  .quota p { margin: 0; color: var(--text); }
   .vsep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
   .report { transition: opacity var(--t) var(--ease); }
   .report.stale { opacity: 0.55; }

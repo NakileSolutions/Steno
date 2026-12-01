@@ -104,4 +104,20 @@ mod tests {
         assert_eq!(m.as_deref(), Some("m-1"));
         assert_eq!(super::parse_output("texte brut\n").0, "texte brut");
     }
+
+    /// Made-up output: Gemini CLI exits with the API's 429 on stderr.
+    #[test]
+    fn exhausted_quota_is_told_apart() {
+        use crate::agents::AgentError;
+        use crate::agents::process::ProcOutput;
+        let daily =
+            ProcOutput { code: Some(1), stderr_tail: "You have exhausted your daily quota on this model.".into(), ..Default::default() };
+        assert_eq!(daily.failure("Gemini CLI"), AgentError::QuotaExhausted { agent: "Gemini CLI", resets_at: None });
+        let per_minute = ProcOutput {
+            code: Some(1),
+            stderr_tail: r#"[API Error: {"error":{"code":429,"message":"Quota exceeded for quota metric. Please retry in 23.5s.","status":"RESOURCE_EXHAUSTED"}}]"#.into(),
+            ..Default::default()
+        };
+        assert!(matches!(per_minute.failure("Gemini CLI"), AgentError::QuotaExhausted { resets_at: Some(_), .. }));
+    }
 }
