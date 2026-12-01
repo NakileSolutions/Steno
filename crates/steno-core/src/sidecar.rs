@@ -18,10 +18,63 @@ pub(crate) fn parse_line(line: &str) -> Option<SidecarEvent> {
     match serde_json::from_str::<SidecarEvent>(line) {
         Ok(e) => Some(e),
         Err(e) => {
-            tracing::warn!("ligne du sidecar illisible ({e}) : {line}");
+            // Never the line itself, at any level: a segment carries the transcript, asides
+            // included, and steno.log ends up in bug reports.
+            tracing::warn!("{}", unreadable_line(line, &e));
             None
         }
     }
+}
+
+/// Log line for a sidecar line that does not decode: the error's category (and column when serde
+/// knows it), the line's length, its event type and the JSON kind of each field, never a value.
+/// serde_json's own message is left out as well: it quotes the offending value
+/// (`invalid type: string "…"`).
+fn unreadable_line(line: &str, err: &serde_json::Error) -> String {
+    use serde_json::Value;
+    use serde_json::error::Category;
+    let category = match err.classify() {
+        Category::Io => "read error",
+        Category::Syntax => "invalid JSON",
+        Category::Eof => "truncated JSON",
+        Category::Data => "unexpected fields",
+    };
+    // A field error inside a tagged event has no position (serde buffers the object first).
+    let position = if err.line() > 0 { format!(" at column {}", err.column()) } else { String::new() };
+    let mut message = format!("unreadable sidecar line ({category}{position}, {} chars)", line.chars().count());
+    if let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) {
+        let kind = match fields.get("type") {
+            Some(Value::String(t)) => protocol_name(t),
+            Some(_) => "?",
+            None => "missing",
+        };
+        let mut shape: Vec<String> = fields
+            .iter()
+            .filter(|(name, _)| *name != "type")
+            .map(|(name, value)| {
+                let json_kind = match value {
+                    Value::Null => "null",
+                    Value::Bool(_) => "bool",
+                    Value::Number(_) => "number",
+                    Value::String(_) => "string",
+                    Value::Array(_) => "array",
+                    Value::Object(_) => "object",
+                };
+                format!("{}: {json_kind}", protocol_name(name))
+            })
+            .collect();
+        // Sorted, whether or not serde_json keeps the line's order.
+        shape.sort();
+        message.push_str(&format!(": type {kind}, fields {{{}}}", shape.join(", ")));
+    }
+    message
+}
+
+/// `name` when it looks like a protocol identifier (`segment`, `t0`, `wake_test`), else `?`: a
+/// broken sidecar could put anything in a field name or in `type`.
+fn protocol_name(name: &str) -> &str {
+    let identifier = !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if identifier { name } else { "?" }
 }
 
 /// Time the sidecar gets to exit after `shutdown` before it is killed. The macOS sidecar gives
@@ -129,5 +182,41 @@ mod tests {
         assert_eq!(w, r#"{"cmd":"watch","apps":[{"id":"slack","name":"Slack","bundles":["com.tinyspeck.slackmacgap"]}]}"#);
         let c = serde_json::to_string(&SidecarCommand::Stop).unwrap();
         assert_eq!(c, r#"{"cmd":"stop"}"#);
+    }
+
+    /// A known event whose fields do not decode (protocol drift) is logged without its content:
+    /// the words of an aside must not end up in steno.log.
+    #[test]
+    fn unreadable_line_is_logged_without_its_content() {
+        let fields = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let line = r#"{"type":"segment","ts":"x","t0":"oops","t1":1,"channel":"me","text":"salaire de Camille","private":true}"#;
+        let parsed = tracing::subscriber::with_default(crate::core::tests::Recorder(fields.clone()), || parse_line(line));
+        assert_eq!(parsed, None);
+        let fields = fields.lock().unwrap();
+        let logged: Vec<&str> = fields.iter().map(|(_, value)| value.as_str()).collect();
+        assert_eq!(
+            logged,
+            [
+                "unreadable sidecar line (unexpected fields, 104 chars): type segment, fields {channel: string, private: bool, t0: string, t1: number, text: string, ts: string}"
+            ]
+        );
+        for secret in ["salaire", "Camille", "oops"] {
+            assert!(!logged[0].contains(secret), "{secret} leaked into the log");
+        }
+    }
+
+    /// Invalid JSON gives no field list; a `type` or field name that is not a protocol
+    /// identifier is replaced by `?`.
+    #[test]
+    fn unreadable_line_hides_odd_names_and_invalid_json() {
+        let truncated = r#"{"type":"segment","text":"budget de Robin""#;
+        let err = serde_json::from_str::<SidecarEvent>(truncated).unwrap_err();
+        assert_eq!(unreadable_line(truncated, &err), "unreadable sidecar line (truncated JSON at column 42, 42 chars)");
+        let odd = r#"{"type":"budget de Robin","budget de Robin":1}"#;
+        // An unknown type decodes as `Unknown`: borrow the error of another line.
+        let err = serde_json::from_str::<SidecarEvent>(r#"{"type":"segment","t0":"x"}"#).unwrap_err();
+        let logged = unreadable_line(odd, &err);
+        assert!(logged.ends_with(": type ?, fields {?: number}"), "{logged}");
+        assert!(!logged.contains("Robin"));
     }
 }

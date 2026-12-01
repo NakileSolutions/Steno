@@ -10,7 +10,7 @@ mod run_scope;
 mod session;
 mod system;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use agent_run::AgentCall;
 pub(crate) use projects::join_series_project;
