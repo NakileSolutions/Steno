@@ -376,10 +376,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             }
             let abs = p.canonicalize().map_err(|x| x.to_string())?;
             let explicit = a.opt::<String>("label")?.filter(|l| !l.trim().is_empty());
-            let label = explicit
-                .clone()
-                .or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string()))
-                .unwrap_or_default();
+            let label = explicit.clone().or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
             let mut repo = db.add_repo(&abs.display().to_string(), &label).map_err(e)?;
             // An existing folder keeps its label, unless the caller passed a new one explicitly.
             if let Some(label) = explicit {

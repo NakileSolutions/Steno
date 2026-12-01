@@ -1319,8 +1319,13 @@ export function createMockBackend(): Backend {
     list_repos: () => clone(repos),
     add_repo: (a) => {
       const path = String(a.path);
-      if (repos.some((r) => r.path === path)) throw 'Ce dossier est déjà dans la liste.';
-      const r: Repo = { id: nextRepoId++, label: (a.label as string) || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
+      const explicitLabel = typeof a.label === 'string' && a.label.trim() ? a.label : undefined;
+      const existing = repos.find((r) => r.path === path);
+      if (existing) {
+        if (explicitLabel) existing.label = explicitLabel;
+        return clone(existing);
+      }
+      const r: Repo = { id: nextRepoId++, label: explicitLabel || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
       repos.push(r);
       return clone(r);
     },
