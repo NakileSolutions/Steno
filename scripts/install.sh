@@ -216,5 +216,5 @@ else
   # Exit 0 on purpose: the app is already replaced, and the in-app updater reports any
   # non-zero exit as a failed install (updates/install.rs, run_prebuilt).
   say "⚠️  Sténo $VERSION is installed, but its audio component (steno-audio) could not start: recording will not work and the speech models were not downloaded."
-  say "   Check with: steno doctor"
+  say "   Check with: $BIN_DIR/steno doctor"
 fi
