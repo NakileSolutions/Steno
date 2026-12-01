@@ -42,6 +42,13 @@ Only the latest version of the main branch receives security fixes.
   and deletes every other one, within a minute (or at the next start if it was closed first).
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
   the database; the original file is not kept.
+- **Summaries written by the local AI** (optional, Settings → AI agent → Local AI): the model
+  runs in a separate helper process (`steno-llm`, llama.cpp) started by the core at a lower
+  priority. It gets the same text a cloud agent would get for the summary, has no tool, no
+  connector, no shell and no network access, and its answer goes back to the core only. Nothing
+  leaves the computer. It writes summaries only: the core refuses to run it for anything else
+  (questions, correlation, action checks, project status), whatever asks (app, menu bar panel,
+  CLI, HTTP backend).
 
 ### What leaves your computer, and to whom
 
@@ -65,6 +72,10 @@ Only the latest version of the main branch receives security fixes.
   folder is removed. Making it non-confidential again exports it again.
 - The **audio models** are downloaded from Hugging Face on first use; no data is sent during
   this download.
+- **Local AI models** are downloaded from Hugging Face only when you ask for one in Settings
+  (never at install time), with `curl` (your system's proxy and certificate settings apply);
+  their SHA-256 is checked against the catalogue (`agent/local-models.json`) before the file is
+  kept, and a file that does not match is deleted. No data is sent during this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version
   from GitHub's public API (`api.github.com`), with no authentication and no personal data.
   This can be turned off in Settings → Updates. Installing fetches the version's tag into your

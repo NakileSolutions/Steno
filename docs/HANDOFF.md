@@ -42,7 +42,8 @@ Product rules added after the initial plan (applied everywhere):
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests | ~7,500 lines |
 | `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes | ~3,700 lines + 500 of tests |
 | `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx (Parakeet, Canary, Silero, pyannote), EDS / .ics calendar | ~5,000 lines, tests included |
-| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml` | |
+| `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar | ~400 lines, tests included |
+| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, local model catalogue `local-models.json` | |
 | `fixtures/` | synthetic 45-min daily, expected results, fake `claude` | |
 | `docs/` | contracts, adapters, spikes, screenshots, this document | |
 
@@ -180,6 +181,13 @@ below keeps what each spike covers.
 - Dock: the icon appears when the window is open and disappears when it closes (`ActivationPolicy`).
 - Signing: `make install` signs with the local identity "Steno Local Signing" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build.
 - Audio feedback when a command is detected (`afplay`): must never be injected into the Teams audio.
+
+**Local AI for the summaries (#507, experimental)**: `local` adapter and `steno-llm` helper
+(llama.cpp), catalogue of downloadable models (`agent/local-models.json`, checksum verified),
+capability gating (`agent_capabilities`: greyed-out buttons with their reason, API refusal
+`Unavailable` / HTTP 409, voice commands refused, native menu), doctor estimate. Verified on
+Linux x86-64 (CPU); not yet run on a Mac (Metal) — to check: `make app` with the Metal build,
+speed of a summary, signing of `steno-llm` inside the bundle.
 
 ### P2 — Features to refine
 - Wake word: tune the verbs and variants on real Parakeet transcripts, and run through the voice test on the Voice screen on a Mac.

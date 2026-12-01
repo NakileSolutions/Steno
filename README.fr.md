@@ -36,6 +36,16 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   code…), toujours en lecture seule.
 - **Compte rendu** : décisions, actions qui / quoi / échéance, questions ouvertes, points
   techniques, vos notes. Les apartés n'y figurent jamais.
+- **IA locale pour les comptes rendus** (facultative, expérimentale) : un modèle qui tourne sur
+  votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
+  → IA locale propose un catalogue de modèles (rapide, équilibré, meilleure qualité) avec leur
+  taille de téléchargement, la mémoire nécessaire, leurs langues et leur licence, et ceux que
+  cet ordinateur peut faire tourner avec une estimation du temps par réunion ; téléchargez celui
+  que vous voulez (rien n'est téléchargé à l'installation), supprimez-le quand vous voulez. Elle
+  ne rédige que les comptes rendus : comme agent par défaut, questions, corrélation,
+  vérification des actions, état des projets et préparation des réunions sont grisés (choisissez
+  un agent IA pour « Recherches » et « Notes » pour les garder). Elle tourne après la réunion,
+  avec une priorité plus basse que la transcription.
 - **Contexte et documents** : texte libre et documents joints (PDF, Excel, CSV, Word,
   Markdown…) pour orienter le compte rendu ; une section « ⚠️ Changements importants » signale
   ce qui contredit le contexte. Un délai après la réunion laisse le temps de les ajouter.
@@ -109,6 +119,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 **Partout**
 - Au moins un CLI d'agent installé et connecté : `claude`, `codex`, `gemini`, `opencode`…
 - Environ 2 Go d'espace disque pour les modèles audio.
+- IA locale facultative pour les comptes rendus : 2 à 8 Go de plus pour le modèle téléchargé,
+  et 8 à 18 Go de mémoire selon le modèle. Un Mac Apple Silicon rédige un compte rendu en
+  quelques minutes ; sous Linux, elle tourne sur le processeur (avec AVX2, 2013 ou plus récent)
+  et prend plus de temps (`steno doctor` donne une estimation).
 
 **macOS** : macOS 14.2 ou plus récent. La version précompilée vise les Mac Apple Silicon ; un
 Mac Intel compile depuis les sources (non testé).
@@ -128,7 +142,9 @@ téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manqu
 - Linux : les paquets de compilation, installés par `make deps` (`build-essential`, `meson`,
   `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Le `meson` d'Ubuntu 22.04 est trop
   ancien (0.63 ou plus récent est nécessaire) : lancez aussi `pipx install meson` ;
-- les deux : Rust stable 1.91 ou plus récent (`rustup`) et Node 22 (pour compiler l'interface).
+- les deux : Rust stable 1.91 ou plus récent (`rustup`), Node 22 (pour compiler l'interface) et
+  CMake (il compile llama.cpp pour l'IA locale ; `brew install cmake` sur macOS, dans
+  `make deps` sous Linux).
 
 ## Installation
 
@@ -318,7 +334,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   remplace dans la minute par une copie neuve qui ne les contient plus.
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
-  Il est traité selon les conditions de l'éditeur de cet agent.
+  Il est traité selon les conditions de l'éditeur de cet agent. Avec l'**IA locale**, le
+  compte rendu est rédigé sur votre ordinateur : rien n'est envoyé. Son modèle n'est téléchargé
+  depuis Hugging Face que si vous le demandez (somme de contrôle vérifiée) ; elle n'a aucun
+  outil, aucun accès au réseau et tourne dans un processus séparé.
 - **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
   l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
@@ -355,6 +374,8 @@ crates/steno-core/  Rust : SQLite (WAL + FTS5), file de tâches, mot d'appel, an
 crates/steno-protocol/
                      Rust : types du protocole du sidecar, partagés par le cœur et le
                      sidecar Linux
+crates/steno-llm/   assistant de l'IA locale (`steno-llm`, llama.cpp) : rédige les comptes
+                     rendus hors ligne, bloc JSON contraint à son schéma
 crates/steno-cli/   CLI `steno` : ask, doctor, init, export, mcp, serve, replay, simulate
 app/src-tauri/       app Tauri 2 (barre de menu, notifications, raccourcis globaux)
 app/ui/              interface Svelte 5 + Vite

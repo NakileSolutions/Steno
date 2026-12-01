@@ -10,6 +10,13 @@ pub(crate) enum Tier {
     Summary,
 }
 
+impl Intent {
+    /// The intent is answered by the agent (the others are handled by Sténo itself).
+    pub(crate) fn needs_agent(self) -> bool {
+        matches!(self, Intent::Search | Intent::Check | Intent::Recap | Intent::History)
+    }
+}
+
 impl Tier {
     pub(crate) fn as_str(&self) -> &'static str {
         match self {

@@ -282,6 +282,7 @@ mod tests {
             run_id: "x".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         };
         let a = build_args(&r, Path::new("/tmp/l"));
         assert_eq!(&a[..3], &["exec", "resume", "th-1"]);

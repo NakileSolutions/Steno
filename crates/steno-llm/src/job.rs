@@ -1,0 +1,170 @@
+//! What the core asks for (a JSON file, `generate --job <file>`) and the pure parts of the
+//! generation: stop detection, output assembly. No llama.cpp here, so it is unit-tested.
+
+use serde::{Deserialize, Serialize};
+
+/// How the answer is constrained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    /// Free text.
+    #[default]
+    Text,
+    /// Free Markdown, then a ```` ```json ```` block whose content is constrained to
+    /// `json_schema` (the output contract of a meeting summary).
+    MarkdownJson,
+    /// Only a JSON value constrained to `json_schema`.
+    Json,
+}
+
+/// One generation request.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct Job {
+    pub system: String,
+    pub user: String,
+    pub mode: Mode,
+    /// JSON schema of the structured part (`markdown_json` and `json` modes).
+    pub json_schema: Option<serde_json::Value>,
+    /// Context window asked for (tokens); capped by what the model was trained with.
+    pub n_ctx: u32,
+    /// Most tokens written for the free part (the whole answer in `text` and `json` modes).
+    pub max_tokens: u32,
+    /// Most tokens written for the JSON block in `markdown_json` mode.
+    pub max_json_tokens: u32,
+    pub temperature: f32,
+    pub seed: u32,
+    /// Threads used by the CPU (0: chosen from the machine).
+    pub threads: u32,
+}
+
+impl Default for Job {
+    fn default() -> Self {
+        Job {
+            system: String::new(),
+            user: String::new(),
+            mode: Mode::Text,
+            json_schema: None,
+            n_ctx: 16_384,
+            max_tokens: 3_000,
+            max_json_tokens: 2_000,
+            temperature: 0.2,
+            seed: 42,
+            threads: 0,
+        }
+    }
+}
+
+impl Job {
+    /// Checks what cannot work before the model is loaded.
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        if self.user.trim().is_empty() {
+            anyhow::bail!("empty request");
+        }
+        if self.mode != Mode::Text && self.json_schema.is_none() {
+            anyhow::bail!("a JSON schema is needed in this mode");
+        }
+        if !(0.0..=2.0).contains(&self.temperature) {
+            anyhow::bail!("temperature out of range");
+        }
+        if self.n_ctx < 512 || self.max_tokens == 0 {
+            anyhow::bail!("context or answer length too small");
+        }
+        Ok(())
+    }
+}
+
+/// Fence that opens the structured block of a summary.
+pub(crate) const JSON_FENCE: &[u8] = b"```json";
+
+/// Position just after a ```` ```json ```` fence near the end of `out`, if the model wrote one.
+/// Only the tail is searched: the check runs after every token.
+pub(crate) fn json_fence_end(out: &[u8]) -> Option<usize> {
+    let from = out.len().saturating_sub(JSON_FENCE.len() + 16);
+    out[from..].windows(JSON_FENCE.len()).rposition(|w| w == JSON_FENCE).map(|i| from + i + JSON_FENCE.len())
+}
+
+/// Text appended when the model ends its Markdown without opening the JSON block itself.
+pub(crate) fn json_opening(markdown: &[u8]) -> &'static str {
+    if markdown.ends_with(b"\n\n") {
+        "```json\n"
+    } else if markdown.ends_with(b"\n") {
+        "\n```json\n"
+    } else {
+        "\n\n```json\n"
+    }
+}
+
+/// Removes an empty or finished reasoning block (`<think>…</think>`) some models start with.
+pub(crate) fn strip_reasoning(text: &str) -> &str {
+    let t = text.trim_start();
+    if let Some(rest) = t.strip_prefix("<think>")
+        && let Some(end) = rest.find("</think>")
+    {
+        return rest[end + "</think>".len()..].trim_start();
+    }
+    text
+}
+
+/// What happened, printed as JSON lines on stderr for the core's log.
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub(crate) enum Event<'a> {
+    Loaded { model: &'a str, n_ctx: u32, n_ctx_train: u32, gpu: bool, threads: u32 },
+    Prompt { tokens: usize },
+    Generated { tokens: usize },
+    Done { prompt_tokens: usize, generated_tokens: usize, prompt_s: f64, generation_s: f64 },
+    Error { code: &'a str, message: String },
+}
+
+impl Event<'_> {
+    pub(crate) fn emit(&self) {
+        if let Ok(line) = serde_json::to_string(self) {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// Exit code when the request does not fit in the context window: the core cuts it and asks again.
+pub(crate) const EXIT_CONTEXT_OVERFLOW: i32 = 3;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_reads_with_defaults_and_is_checked() {
+        let j: Job = serde_json::from_str(r#"{"system":"s","user":"u"}"#).unwrap();
+        assert_eq!((j.mode, j.n_ctx, j.max_tokens), (Mode::Text, 16_384, 3_000));
+        assert!(j.validate().is_ok());
+        let j: Job = serde_json::from_str(r#"{"user":"u","mode":"markdown_json"}"#).unwrap();
+        assert!(j.validate().is_err(), "a schema is needed");
+        let j: Job = serde_json::from_str(r#"{"user":"u","mode":"json","json_schema":{"type":"object"}}"#).unwrap();
+        assert!(j.validate().is_ok());
+        assert!(serde_json::from_str::<Job>(r#"{"user":" "}"#).unwrap().validate().is_err());
+        assert!(serde_json::from_str::<Job>(r#"{"user":"u","temperature":5}"#).unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn the_json_fence_is_found_at_the_end_only() {
+        assert_eq!(json_fence_end(b"## Mes notes\n- a\n\n```json"), Some(25));
+        assert_eq!(json_fence_end(b"x\n```json\n"), Some(9));
+        assert_eq!(json_fence_end(b"no fence here"), None);
+        let long = format!("```json{}", "a".repeat(100));
+        assert_eq!(json_fence_end(long.as_bytes()), None, "an old fence far back is not the end");
+    }
+
+    #[test]
+    fn the_json_block_opens_on_its_own_paragraph() {
+        assert_eq!(json_opening(b"- a\n\n"), "```json\n");
+        assert_eq!(json_opening(b"- a\n"), "\n```json\n");
+        assert_eq!(json_opening(b"- a"), "\n\n```json\n");
+    }
+
+    #[test]
+    fn reasoning_blocks_are_removed() {
+        assert_eq!(strip_reasoning("<think>\n\n</think>\n\n# Titre"), "# Titre");
+        assert_eq!(strip_reasoning("# Titre <think>"), "# Titre <think>");
+        assert_eq!(strip_reasoning("<think>unfinished"), "<think>unfinished");
+    }
+}

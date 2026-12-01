@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, tick } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
@@ -449,11 +450,15 @@
       <aside class="side" aria-label={t('Demandes à Sténo')}>
         <form class="ask" onsubmit={ask}>
           <label class="label" for="live-ask">{t('Demander à Sténo')}</label>
-          <div class="askbox">
-            <Icon name="ask" size={15} />
-            <input id="live-ask" bind:value={query} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
-            <button class="btn primary sm" disabled={!query.trim()}>{t('Envoyer')}</button>
-          </div>
+          <AgentGate block align="start">
+            {#snippet children(off)}
+              <div class="askbox">
+                <Icon name="ask" size={15} />
+                <input id="live-ask" bind:value={query} disabled={off} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
+                <button class="btn primary sm" disabled={off || !query.trim()}>{t('Envoyer')}</button>
+              </div>
+            {/snippet}
+          </AgentGate>
           <p class="faint tiny">{t('Ou à voix haute : « Sténo, cherche… », « Sténo, note… »')}</p>
         </form>
         <div class="feed scroll">

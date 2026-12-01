@@ -1,6 +1,7 @@
 //! Façade du cœur : état partagé (`Inner`) et API utilisée par l'app et la CLI.
 
 mod agent_run;
+mod capabilities;
 mod meetings;
 #[cfg(test)]
 mod privacy_tests;
@@ -13,6 +14,8 @@ mod system;
 mod tests;
 
 pub(crate) use agent_run::AgentCall;
+pub(crate) use capabilities::LOCAL_ONLY;
+pub use capabilities::{AgentCapabilities, LocalOnly};
 pub(crate) use projects::join_series_project;
 pub(crate) use requests::{create_request, run_control};
 #[cfg(test)]
@@ -72,6 +75,8 @@ pub(crate) struct Inner {
     pub update: Mutex<crate::updates::UpdateStatus>,
     /// Derniers événements du calendrier reçus du sidecar.
     pub calendar_cache: Mutex<Vec<crate::planning::CalendarEvent>>,
+    /// Download of the local model in progress or last ended, and how to stop it.
+    pub(crate) local_download: Mutex<Option<(crate::local_model::Download, CancellationToken)>>,
     pub(super) meeting_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub live_state: Mutex<LiveState>,
     pub live: Mutex<Option<LiveHandle>>,
@@ -345,6 +350,7 @@ impl Core {
                 report_now: Mutex::new(Default::default()),
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
+                local_download: Mutex::new(None),
                 meeting_locks: Mutex::new(HashMap::new()),
                 live_state: Mutex::new(LiveState::default()),
                 live: Mutex::new(None),

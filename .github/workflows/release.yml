@@ -88,7 +88,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - name: Build the app (with the Swift sidecar) and the CLI
+      - name: Build the app (with the Swift sidecar and the local AI helper) and the CLI
         run: make app cli
       - name: Package
         id: pkg
@@ -152,7 +152,7 @@ jobs:
         run: |
           python3 -m pip install --user meson==1.6.1
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Build the .deb (app, sidecar, CLI)
+      - name: Build the .deb (app, sidecar, local AI helper, CLI)
         run: make deps && make deb
       - name: Package installs and sidecar responds
         id: pkg
@@ -164,7 +164,7 @@ jobs:
           mkdir -p dist
           cp target/release/bundle/deb/*.deb "$FILE"
           sudo apt-get install -y "./$FILE"
-          steno-audio --version && steno --help >/dev/null
+          steno-audio --version && steno-llm --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
       - name: Package declares the glibc it needs and installs on every supported system
         env:
@@ -188,7 +188,7 @@ jobs:
             docker run --rm -v "$PWD/dist:/dist:ro" -e DEB="/dist/$(basename "$FILE")" "$IMAGE" sh -ec '
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$DEB" >/dev/null
-              steno-audio --version && steno --help >/dev/null'
+              steno-audio --version && steno-llm --version && steno --help >/dev/null'
             echo "::endgroup::"
           done
       - name: Attest build provenance

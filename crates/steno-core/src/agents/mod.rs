@@ -10,6 +10,7 @@ mod error;
 pub(crate) mod fake;
 mod gemini;
 mod grok;
+mod local;
 mod opencode;
 pub(crate) mod process;
 pub mod skill;
@@ -31,6 +32,7 @@ pub(crate) use custom::Custom;
 pub(crate) use error::AgentError;
 pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
+pub(crate) use local::Local;
 pub(crate) use opencode::OpenCode;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,6 +136,9 @@ pub(crate) struct RunRequest {
     pub hook_exe: Option<PathBuf>,
     /// Laisser l'agent utiliser les skills de l'utilisateur (recherches seulement).
     pub skills: bool,
+    /// JSON schema of the ```` ```json ```` block the answer ends with (summaries). An adapter that
+    /// can constrain its decoding to it does (`local`); the others rely on the prompt.
+    pub json_schema: Option<serde_json::Value>,
 }
 
 impl RunRequest {
@@ -214,11 +219,12 @@ pub(crate) fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn Agen
         "gemini" => Arc::new(Gemini),
         "opencode" => Arc::new(OpenCode),
         "custom" => Arc::new(Custom::new(custom_command)),
+        crate::local_model::AGENT_ID => Arc::new(Local),
         _ => return None,
     })
 }
 
-pub(crate) const ALL_IDS: [&str; 7] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom"];
+pub(crate) const ALL_IDS: [&str; 8] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom", "local"];
 
 /// Détecte tous les agents connus.
 pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
@@ -488,6 +494,7 @@ mod tests {
             run_id: "r1".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         }
     }
 

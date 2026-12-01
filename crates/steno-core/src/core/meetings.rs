@@ -177,6 +177,7 @@ impl Core {
 
     /// Propose un format de compte rendu à partir d'un exemple collé (non enregistré).
     pub async fn template_from_example(&self, example: &str) -> Result<crate::report::TemplateDraft> {
+        self.inner.require_agent_features()?;
         crate::report::template_from_example(&self.inner, example).await
     }
 
@@ -185,6 +186,7 @@ impl Core {
     }
 
     pub fn correlate(&self, id: &str) -> Result<()> {
+        self.inner.require_agent_features()?;
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         if let Some(r) = crate::correlate::blocked_reason(&self.inner, &m) {
             bail!("Corrélation impossible : {r}");

@@ -40,6 +40,9 @@ fn blocked_by(inner: &Inner, meeting: &Meeting, project: Option<&Project>) -> Op
     if meeting.confidential {
         return Some("réunion confidentielle : aucun appel IA");
     }
+    if s.agent.local_only() {
+        return Some(crate::core::LOCAL_ONLY);
+    }
     if project.is_some_and(|p| p.confidential) {
         return Some("projet confidentiel : aucun appel IA");
     }

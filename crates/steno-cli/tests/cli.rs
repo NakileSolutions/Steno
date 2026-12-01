@@ -331,6 +331,18 @@ fn serveur_http_de_l_api() {
     let (c, b) = http(port, "POST", "/api/invoke/ask", "{pas du json");
     assert_eq!(c, 400);
     assert!(b.contains("JSON invalide"));
+    // The local AI as the main engine: questions are refused (409, a state of the settings), the
+    // HTTP backend cannot get around the greyed-out buttons.
+    s["agent"]["provider"] = "local".into();
+    let (c, b) = http(port, "POST", "/api/invoke/save_settings", &serde_json::json!({ "settings": s }).to_string());
+    assert_eq!(c, 200, "{b}");
+    let (c, b) = http(port, "POST", "/api/invoke/agent_capabilities", "");
+    assert_eq!((c, b.contains("\"local_only\":true")), (200, true), "{b}");
+    for (cmd, body) in [("ask", r#"{"query":"où en est le ticket ?"}"#), ("ask_history", r#"{"query":"qu'a-t-on décidé ?"}"#)] {
+        let (c, b) = http(port, "POST", &format!("/api/invoke/{cmd}"), body);
+        assert_eq!(c, 409, "{cmd}: {b}");
+        assert!(b.contains("IA locale"), "{cmd}: {b}");
+    }
 }
 
 /// Runs `steno replay <file>`, sends `cmds` then `shutdown`, and returns every line it printed.

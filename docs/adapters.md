@@ -13,6 +13,7 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 | `gemini` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | non (résumé rejoué) |
 | `opencode` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`--session`) |
 | `custom` | générique | — | non → connecteurs grisés | non (résumé rejoué) |
+| `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
 ## Principe commun
 
@@ -202,3 +203,37 @@ steno doctor            # détection, version, politique (test local)
 steno doctor --live     # + test réel : l'agent doit refuser « poste sur Slack »
 cargo test -p steno-cli --test acceptance   # avec le faux `claude` de fixtures/fake-bin
 ```
+
+## `local`
+
+Sténo's own local AI (#507), for the **summaries only** (`summary` tier). Not a CLI: the helper
+`steno-llm` (crate `crates/steno-llm`, binary `steno-llm-runner` in Cargo, installed as
+`steno-llm` next to the app) runs a GGUF model with llama.cpp (Metal on Apple Silicon, CPU with
+AVX2 on x86-64).
+
+```
+nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job <run>/.steno/llm-job-<id>.json
+```
+
+- Job file (JSON): `system` (the instructions, `agent/INSTRUCTIONS.md` as for the other agents),
+  `user` (the summary request built by `prompts::report`, unchanged), `mode` (`markdown_json`
+  when the request carries `RunRequest.json_schema`, else `text`), `json_schema`, `n_ctx`,
+  `max_tokens`, `max_json_tokens`, `temperature`, `seed`. Written in the run folder (mode 600),
+  deleted after the run.
+- Output: the Markdown on stdout; progress events (`loaded`, `prompt`, `generated`, `done` with
+  timings) as JSON lines on stderr, copied to the log. Exit code 3: the request does not fit in
+  the model's context window.
+- `markdown_json`: the model writes the Markdown freely; when it opens the ```` ```json ```` fence
+  (or stops without it), the helper writes the fence itself and generates the block under a
+  grammar built from the JSON schema (`json_schema_to_grammar`): the block always parses and has
+  every field `report.rs` reads.
+- No tool, connector, session, shell or network; `RunRequest.tools` other than `None` is refused.
+  The model is chosen in `agent.local_model` (catalogue `agent/local-models.json`), passed as
+  `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).
+- The core refuses to run it for another tier than `summary` (`LocalOnly`), and the settings
+  never accept it for `search` or `quick`.
+- One run at a time (a model takes several GB of memory); a summary waits until no meeting is
+  being listened to, then runs at a lower priority (`nice -n 10`, all cores but one), so live
+  transcription is never slowed down.
+- `detect`: installed when the helper is found and a model of the catalogue is downloaded.
+

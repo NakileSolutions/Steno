@@ -26,13 +26,17 @@ impl Inner {
 
     pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
         let scope = call.scope();
-        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, .. } = call;
+        let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, json_schema, .. } = call;
         if meeting.is_some_and(|m| m.confidential) {
             bail!("réunion confidentielle : aucun appel IA");
         }
         self.db.check_run(&scope)?;
         let s = self.settings_for_project(scope.project)?;
         let adapter = self.adapter_in(&s, tier)?;
+        // The local model only writes summaries (the settings never give it another use).
+        if adapter.id() == crate::local_model::AGENT_ID && tier != Tier::Summary {
+            return Err(super::LocalOnly.into());
+        }
         let caps = adapter.capabilities();
         if let ToolAccess::ReadOnly { connectors } = &mut tools
             && !caps.tool_deny_list
@@ -86,6 +90,7 @@ impl Inner {
             run_id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             hook_exe: self.hook_exe.clone(),
             skills: s.agent.use_skills,
+            json_schema,
         };
         // Registered before the last check: a change in between either cancels the run or is seen
         // by the check.
@@ -210,6 +215,8 @@ pub(crate) struct AgentCall<'a> {
     pub budget: u32,
     /// Repositories the agent may read.
     pub repos: Option<Vec<PathBuf>>,
+    /// See [`RunRequest::json_schema`].
+    pub json_schema: Option<serde_json::Value>,
 }
 
 impl<'a> AgentCall<'a> {
@@ -236,6 +243,7 @@ impl<'a> AgentCall<'a> {
             prompt,
             budget: 0,
             repos: None,
+            json_schema: None,
         }
     }
 }
@@ -293,6 +301,7 @@ impl Core {
                     run_id: "test".into(),
                     hook_exe: self.inner.hook_exe.clone(),
                     skills: false,
+                    json_schema: None,
                 },
                 tx,
                 CancellationToken::new(),

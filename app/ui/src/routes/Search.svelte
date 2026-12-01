@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, untrack } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { router, href, setQuery } from '../lib/router.svelte';
@@ -107,9 +108,13 @@
           {#each projects.list as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
         </select>
       {/if}
-      <button type="button" class="btn aibtn" onclick={askAi} disabled={!query.trim()} title={t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
-        <Icon name="ask" size={15} />{t('Demander à l’IA')}
-      </button>
+      <AgentGate align="end">
+        {#snippet children(off)}
+          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim()} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
+            <Icon name="ask" size={15} />{t('Demander à l’IA')}
+          </button>
+        {/snippet}
+      </AgentGate>
     </form>
 
     {#if aiReq}

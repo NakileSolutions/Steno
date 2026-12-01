@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
-default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
+members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "crates/steno-llm", "app/src-tauri"]
+default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "crates/steno-llm", "app/src-tauri"]
 
 [workspace.package]
 version = "0.7.0"

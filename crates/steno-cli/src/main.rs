@@ -514,7 +514,11 @@ fn log_event(ev: &CoreEvent) -> std::io::Result<()> {
         CoreEvent::Notify { title, body, .. } => outln!("🔔 {title} — {body}"),
         CoreEvent::CommandDetected { .. } => outln!("🔔 commande vocale détectée"),
         CoreEvent::Update(u) => outln!("⬆ mise à jour : {} {}", u.state, u.message.clone().unwrap_or_default()),
-        CoreEvent::Live(_) | CoreEvent::MeetingsChanged | CoreEvent::SegmentDeleted { .. } | CoreEvent::SettingsChanged(_) => Ok(()),
+        CoreEvent::Live(_)
+        | CoreEvent::MeetingsChanged
+        | CoreEvent::SegmentDeleted { .. }
+        | CoreEvent::SettingsChanged(_)
+        | CoreEvent::LocalModel(_) => Ok(()),
     }
 }
 

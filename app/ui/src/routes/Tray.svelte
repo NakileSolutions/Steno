@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   // Panneau de la barre de menu (~360×520).
   import { onMount } from 'svelte';
   import { api, onEvent, openMain } from '../lib/api';
@@ -211,7 +212,11 @@
 
   <form class="ask" onsubmit={ask}>
     <Icon name="ask" size={15} />
-    <input data-search bind:value={query} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
+    <AgentGate block align="start">
+      {#snippet children(off)}
+        <input data-search bind:value={query} disabled={off} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
+      {/snippet}
+    </AgentGate>
     <kbd>↩</kbd>
   </form>
 

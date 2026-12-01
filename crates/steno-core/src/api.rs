@@ -120,6 +120,10 @@ pub const COMMANDS: &[&str] = &[
     "unlink_calendar_series",
     "export_project_markdown",
     "merge_projects",
+    "agent_capabilities",
+    "local_model_status",
+    "download_local_model",
+    "delete_local_model",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -132,12 +136,18 @@ pub enum ApiError {
     InvalidArgument(String),
     /// The command ran and failed.
     Failed(String),
+    /// The command needs an agent feature the settings leave unavailable (the local model is
+    /// the main engine: it only writes summaries).
+    Unavailable(String),
 }
 
 impl ApiError {
     fn message(&self) -> &str {
         match self {
-            ApiError::UnknownCommand { message, .. } | ApiError::InvalidArgument(message) | ApiError::Failed(message) => message,
+            ApiError::UnknownCommand { message, .. }
+            | ApiError::InvalidArgument(message)
+            | ApiError::Failed(message)
+            | ApiError::Unavailable(message) => message,
         }
     }
 
@@ -147,6 +157,7 @@ impl ApiError {
             ApiError::UnknownCommand { command, message } => ApiError::UnknownCommand { message: tr(&message), command },
             ApiError::InvalidArgument(m) => ApiError::InvalidArgument(tr(&m)),
             ApiError::Failed(m) => ApiError::Failed(tr(&m)),
+            ApiError::Unavailable(m) => ApiError::Unavailable(tr(&m)),
         }
     }
 }
@@ -196,6 +207,9 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 }
 
 fn e(err: anyhow::Error) -> ApiError {
+    if crate::core::LocalOnly::find(&err) {
+        return ApiError::Unavailable(format!("{err:#}"));
+    }
     ApiError::Failed(format!("{err:#}"))
 }
 
@@ -210,8 +224,9 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 /// # Errors
 ///
 /// [`ApiError::UnknownCommand`] for a command outside [`COMMANDS`],
-/// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Failed`] when
-/// the command itself fails.
+/// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Unavailable`]
+/// for an agent feature the local model does not offer, [`ApiError::Failed`] when the command
+/// itself fails.
 pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
     run(core, cmd, args).await.map_err(|err| err.localized(core.settings().lang()))
 }
@@ -414,6 +429,13 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             ok(())
         }
         "delete_segment" => ok(core.delete_segment(a.get::<i64>("id")?).map_err(e)?),
+        "agent_capabilities" => ok(core.agent_capabilities()),
+        "local_model_status" => {
+            let c = core.clone();
+            ok(blocking(move || c.local_model_status()).await?)
+        }
+        "download_local_model" => ok(core.download_local_model(&a.s("id")?).map_err(e)?),
+        "delete_local_model" => ok(core.delete_local_model(&a.s("id")?).map_err(e)?),
         "log_ui_error" => {
             crate::core::log_ui_error(&a.s("message").unwrap_or_default());
             ok(())
@@ -439,6 +461,8 @@ mod tests {
             if matches!(
                 *c,
                 "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
+                // Download (network) or delete a model file.
+                | "download_local_model" | "delete_local_model"
                 // Écrivent dans la configuration des agents de l'utilisateur.
                 | "install_steno_skill" | "steno_skill_status"
             ) {
@@ -476,6 +500,46 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// With the local AI as the main engine, every agent feature is refused by the core itself,
+    /// with a typed error (`Unavailable`, HTTP 409) in the interface language; notes and the
+    /// summaries' own commands still work.
+    #[tokio::test]
+    async fn agent_features_are_refused_with_the_local_ai_alone() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.agent.provider = "local".into();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let caps = dispatch(&core, "agent_capabilities", Value::Null).await.unwrap();
+        assert_eq!((caps["local_only"].as_bool(), caps["agent_features"].as_bool()), (Some(true), Some(false)));
+        for (cmd, args) in [
+            ("ask", json!({ "query": "où en est APP-12 ?" })),
+            ("ask", json!({ "query": "vérifie que la MR est fusionnée" })),
+            ("ask_history", json!({ "query": "qu'a-t-on décidé ?" })),
+            ("ask_history", json!({ "query": "qu'a-t-on décidé ?", "projectId": 1 })),
+            ("correlate", json!({ "id": "m1" })),
+            ("check_project_actions", json!({ "id": 1 })),
+            ("refresh_project_status", json!({ "id": 1 })),
+            ("prepare_questions", json!({ "id": "m1" })),
+            ("prepare_apply", json!({ "id": "m1", "answers": [] })),
+            ("template_from_example", json!({ "example": "x".repeat(60) })),
+        ] {
+            let err = dispatch(&core, cmd, args).await.unwrap_err();
+            assert!(matches!(&err, ApiError::Unavailable(m) if m.starts_with("unavailable with the local AI")), "{cmd}: {err:?}");
+        }
+        // Not an agent feature: stopping, cancelling, reading.
+        assert!(dispatch(&core, "ask", json!({ "query": "annule" })).await.is_ok());
+        assert!(dispatch(&core, "local_model_status", Value::Null).await.is_ok());
+        // A cloud agent for questions and searches: nothing is refused any more.
+        let mut s = core.settings();
+        s.agent.tiers.quick.agent = "codex".into();
+        s.agent.tiers.search.agent = "codex".into();
+        core.save_settings(s).unwrap();
+        let caps = dispatch(&core, "agent_capabilities", Value::Null).await.unwrap();
+        assert_eq!((caps["local_only"].as_bool(), caps["local_summary"].as_bool()), (Some(false), Some(true)));
+        assert!(dispatch(&core, "ask", json!({ "query": "où en est APP-12 ?" })).await.is_ok());
     }
 
     #[tokio::test]

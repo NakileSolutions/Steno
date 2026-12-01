@@ -42,6 +42,9 @@ pub struct AgentSettings {
     /// Laisser l'agent utiliser les skills de l'utilisateur pendant les recherches (Claude
     /// Code : outil `Skill`, toujours sous la politique lecture seule).
     pub use_skills: bool,
+    /// Local model that writes the summaries when the agent `local` is chosen: id of an entry of
+    /// the catalogue (`agent/local-models.json`); empty = the catalogue's default.
+    pub local_model: String,
 }
 
 impl Default for AgentSettings {
@@ -57,6 +60,7 @@ impl Default for AgentSettings {
             live_tool_budget: 15,
             live_context_seconds: 120,
             use_skills: true,
+            local_model: String::new(),
         }
     }
 }
@@ -123,6 +127,10 @@ impl AgentSettings {
     /// Modèle de cet usage (`None` = défaut du CLI). L'ancien réglage `models` ne vaut que
     /// pour l'agent par défaut.
     pub(crate) fn model_for(&self, tier: Tier) -> Option<String> {
+        // The local model is chosen in its own setting (it is downloaded, not a CLI's name).
+        if self.agent_for(tier) == crate::local_model::AGENT_ID {
+            return crate::local_model::model(&self.local_model).map(|m| m.id);
+        }
         if let Some(m) = non_empty(&self.choice(tier).model) {
             return Some(m);
         }
@@ -138,7 +146,18 @@ impl AgentSettings {
 
     /// Niveau de réflexion de cet usage (`None` = défaut du CLI).
     pub(crate) fn effort_for(&self, tier: Tier) -> Option<String> {
+        if self.agent_for(tier) == crate::local_model::AGENT_ID {
+            return None;
+        }
         non_empty(&self.choice(tier).effort)
+    }
+
+    /// The local model is the main engine: questions or searches would have to use it. It only
+    /// writes summaries, so every other agent feature is unavailable (see
+    /// `core::AgentCapabilities`). A local model for the summaries alone, next to another agent
+    /// for the rest, leaves everything available.
+    pub fn local_only(&self) -> bool {
+        [Tier::Quick, Tier::Search].into_iter().any(|t| self.agent_for(t) == crate::local_model::AGENT_ID)
     }
     pub(crate) fn timeout_for(&self, tier: Tier) -> std::time::Duration {
         let s = match tier {

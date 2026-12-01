@@ -35,6 +35,9 @@ impl Core {
             Some(d) if d.verb.is_some() => (d.intent, if d.query.is_empty() { q.to_string() } else { d.query }, d.verb),
             _ => (Intent::Search, q.to_string(), None),
         };
+        if intent.needs_agent() {
+            self.inner.require_agent_features()?;
+        }
         create_request(&self.inner, meeting_id.as_deref(), origin, intent, &query, verb.as_deref(), &[])
     }
 
@@ -50,6 +53,7 @@ impl Core {
         if self.control_intent(query).is_some() {
             return self.ask(query, None, origin);
         }
+        self.inner.require_agent_features()?;
         if let Some(pid) = project_id {
             let p = self.inner.db.get_project(pid)?.context("projet introuvable")?;
             if p.confidential {
@@ -170,6 +174,15 @@ pub(crate) fn create_request_in(
                 r.status = "refused".into();
                 r.error = Some(crate::i18n_messages::localize(inner.lang(), "réunion confidentielle : aucun appel IA"));
                 r.summary = Some(inner.tr("Réunion confidentielle : aucune recherche.", "Confidential meeting: no search."));
+            } else if s.agent.local_only() {
+                // A voice command during a meeting: refused where it shows, instead of being queued.
+                r.status = "refused".into();
+                r.finished_at = Some(now_iso());
+                r.error = Some(crate::i18n_messages::localize(inner.lang(), super::capabilities::LOCAL_ONLY));
+                r.summary = Some(inner.tr(
+                    "Indisponible avec l'IA locale : elle ne rédige que les comptes rendus.",
+                    "Unavailable with the local AI: it only writes summaries.",
+                ));
             } else if is_publish_request(query) {
                 finish(
                     &mut r,

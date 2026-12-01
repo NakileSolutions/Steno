@@ -139,6 +139,7 @@ mod tests {
                     run_id: "t".into(),
                     hook_exe: None,
                     skills: false,
+                    json_schema: None,
                 },
                 tx,
                 CancellationToken::new(),
@@ -165,6 +166,7 @@ mod tests {
             run_id: "t".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         };
         let c = command("mon-ia", &req);
         assert_eq!(c.as_std().get_envs().filter(|(_, v)| v.is_none()).count(), 0, "no variable removed");

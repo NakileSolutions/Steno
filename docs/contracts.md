@@ -352,7 +352,7 @@ CLI, de modèles ou d'options.
 ```rust
 #[async_trait]
 pub trait AgentAdapter: Send + Sync {
-    fn id(&self) -> &'static str;            // "claude-code" | "codex" | "antigravity" | "grok" | "gemini" | "opencode" | "custom"
+    fn id(&self) -> &'static str;            // "claude-code" | "codex" | "antigravity" | "grok" | "gemini" | "opencode" | "custom" | "local"
     fn display_name(&self) -> &'static str;
     fn support(&self) -> Support;            // Supported | Experimental | Generic
     async fn detect(&self) -> Detection;     // { installed, version, path, error }
@@ -393,6 +393,7 @@ pub struct RunRequest {
     pub run_id: String,              // unique run id (temporary files)
     pub hook_exe: Option<PathBuf>,   // executable that answers `policy-hook <file>`
     pub skills: bool,                // let the agent use the user's skills (searches only)
+    pub json_schema: Option<Value>,  // schema of the final ```json block (summaries): `local` constrains its decoding to it
 }
 
 pub struct ModelInfo { pub id: String, pub name: String, pub note: Option<String> }
@@ -404,6 +405,14 @@ pub struct RunResult { pub answer: String, pub session_id: Option<String>,
                        pub tools_used: Vec<String>, pub model: Option<String>,
                        pub denied_tools: Vec<String> }
 ```
+
+Adapter `local` (`agents/local.rs`): Sténo's own local model, for **summaries only**. It starts
+the helper `steno-llm` (crate `crates/steno-llm`, llama.cpp, installed next to the app) as a
+separate process at a lower priority (`nice`), with a JSON job file (instructions, request,
+JSON schema, context size); the answer is its standard output. No tool, no connector, no
+session, no network. The final ```` ```json ```` block is generated under a grammar built from
+`RunRequest.json_schema`, so it always parses. Exit code 3: the request does not fit in the
+model's context window. The core refuses any run of it for another tier than `summary`.
 
 Règle de sécurité : si `capabilities().tool_deny_list == false`, les connecteurs de cet
 adaptateur sont enregistrés avec `write_blockable = 0` et ne peuvent pas être activés ; le
@@ -438,7 +447,8 @@ written as shown to them. Structure (valeurs par défaut) :
     "max_parallel": 2,
     "timeouts_s": { "quick": 90, "search": 240, "summary": 300 },
     "live_tool_budget": 15,
-    "live_context_seconds": 120
+    "live_context_seconds": 120,
+    "local_model": ""            // local model (catalogue id) used by the agent "local"; "" = the catalogue's default
   },
   "voice": {
     "wake_word": "Sténo",
@@ -490,7 +500,21 @@ written as shown to them. Structure (valeurs par défaut) :
 ```
 
 - `agent.provider` : agent par défaut (`claude-code`, `codex`, `antigravity`, `grok`, `gemini`,
-  `opencode`, `custom`).
+  `opencode`, `custom`, `local`).
+- Local AI (`local`, #507): it only writes summaries. It may be chosen as `agent.provider` or as
+  `agent.tiers.summary.agent`, never as `agent.tiers.search.agent` or `agent.tiers.quick.agent`
+  (refused on save, also in a project's settings). When `search` or `quick` resolve to it (it is
+  the default agent and they name no other), the local AI is the **main engine**
+  (`AgentCapabilities.local_only`): questions, correlation, action checks, project status,
+  format suggestions and meeting preparation are unavailable, and refused by the core (§5,
+  `Unavailable`); voice commands during a meeting become a `refused` request. A project's
+  agents do not lift this. With a cloud agent for `search` and `quick`, nothing is unavailable;
+  the project status is then written by the `search` agent when the summaries are local.
+  `agent.local_model`: id of an entry of the catalogue `agent/local-models.json` (`""` = its
+  default; an id it no longer offers is reset on save). The catalogue is data (version 1: id,
+  name, size class, file, https URL, SHA-256, size, license, author, languages, parameters,
+  memory needed, context size, measured quality); an `agent/local-models.json` in the data
+  folder replaces it. Models are downloaded on demand into `<data>/models/llm/`, never at install.
 - `agent.tiers` : choix **par usage**. `search` = recherches en direct, questions sur
   l'historique et corrélation ; `summary` = compte rendu de fin de réunion ; `quick` = notes,
   récapitulatifs, tests. Pour chacun : `agent` (vide = `provider`), `model` (vide = modèle par
@@ -568,7 +592,11 @@ Errors: a command that fails rejects with a string in the interface language (`p
 `app/src-tauri/src/commands.rs`). The text is for people: never match on it, in the interface
 or in a test. Behind the string, `dispatch` returns a typed `ApiError`: `UnknownCommand` (not
 a §5 command), `InvalidArgument` (missing or invalid argument) or `Failed` (the command ran and
-failed); the HTTP backend (§7) answers a status from it.
+failed) or `Unavailable` (an agent feature that the settings leave unavailable: with the local AI
+as the main engine, `ask` with a question, `ask_history`, `correlate`, `check_project_actions`,
+`refresh_project_status`, `prepare_questions`, `prepare_apply` and `template_from_example` are
+refused, whatever calls them: app, menu bar panel, CLI, HTTP backend); the HTTP backend (§7)
+answers a status from it.
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data,
@@ -673,6 +701,21 @@ type ProjectReport = { meeting_id: string; title: string | null; started_at: str
 type Settings = /* section 4 */;
 ```
 
+```ts
+type AgentCapabilities = { local_only: boolean /* the local AI is the main engine */;
+  agent_features: boolean /* questions, correlation, action checks, project status, format suggestion, meeting preparation */;
+  local_summary: boolean /* the summaries are written by the local AI */ };
+type LocalModelEntry = { id: string; name: string; size_class: "fast" | "balanced" | "best"; file: string; url: string;
+  sha256: string; size: number /* bytes */; license: string; author: string; languages: string[]; params_b: number;
+  min_ram_gb: number; n_ctx: number; quality: { score: number; passed: boolean; minutes: number | null; measured_on: string } | null;
+  installed: boolean; verdict: "ok" | "slow" | "insufficient" /* on this machine */; minutes_per_meeting: number | null };
+type LocalDownload = { model: string; received: number; total: number;
+  state: "downloading" | "verifying" | "done" | "failed" | "cancelled"; error: string | null };
+type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boolean /* steno-llm found */;
+  machine: { ram_gb: number | null; cores: number; apple_silicon: boolean; cpu_supported: boolean };
+  download: LocalDownload | null };
+```
+
 ### Commandes
 
 | Commande | Arguments | Retour |
@@ -772,6 +815,10 @@ type Settings = /* section 4 */;
 | `suggest_projects` | — | `ProjectSuggestion[]` `{key, name, project_id, meetings: [{id, title, started_at}]}`: finished meetings without a project whose titles were given (user, calendar, call window; not inferred) and match once dates and numbers are left out (normalized title `key`), 2 meetings at least, largest series first (20 at most). `name`: the most frequent spelling of the title without dates nor call app suffix; `project_id`: a non-archived project with the same name, which the meetings would join. Nothing is attached: the user reviews the meetings first. Dismissed series are left out |
 | `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
 | `export_project` | `id: number` | `string`: project template as TOML (`name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`; the agent is named when the project sets one, or next to a model or an effort). Repositories, connectors, documents, meetings and dates are never in it |
+| `agent_capabilities` | — | `AgentCapabilities`: what the agents of the settings can do. The interface greys out the agent features from `agent_features` (never from its own reading of the settings) |
+| `local_model_status` | — | `LocalModelStatus`: the catalogue of local models, the one chosen, which ones this machine can run, the download in progress |
+| `download_local_model` | `id: string` | `LocalModelStatus`: starts downloading a model of the catalogue (nothing if it is there; refused while another one downloads). Progress by `steno://local-model`; the SHA-256 is checked before the file is kept |
+| `delete_local_model` | `id: string` | `LocalModelStatus`: deletes the model's file, or stops its download |
 | `merge_projects` | `from: number, into: number` | `ProjectDetail` (`into`): the meetings of `from` move to `into` with their actions and decisions (confidential if `into` is), its documents and history questions follow, its base context is added after `into`'s, then `from` is deleted. `into` keeps its name and settings. Refused into itself, into an archived project, from a confidential project into one that is not, or when the base context would exceed 60,000 characters or the documents 100,000 (`doc_limit`). One transaction: a refused or failed merge changes nothing. The status of `into` is forgotten |
 | `export_project_markdown` | `id: number` | `string`: the whole project as one Markdown document, for the user (a local export, confidential meetings included, nothing sent anywhere): base context, status, pending actions with their checks, done actions, standing then replaced decisions, and every summary oldest first (headings moved down under `### <title> — <date>`) |
 | `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`; the `agent` of a use is never imported, and its `model` and `effort` are only kept when the template names the agent and it is the user's own for that use; a retention longer than the settings' is shortened to theirs, and left out when the settings keep everything; unknown formats and languages, invalid models and efforts are dropped; invalid TOML or a missing name is refused, and nothing is created |
@@ -801,6 +848,7 @@ type Settings = /* section 4 */;
 | `steno://update` | `UpdateStatus` (nouvelle version, installation en cours, terminée ou en échec) |
 | `steno://navigate` | `{ route: string }` (ex. `"/meetings/<id>?tab=requests&request=<rid>"`) |
 | `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts) |
+| `steno://local-model` | `LocalDownload` (download of a local model: progress, checksum check, end) |
 
 ---
 
@@ -828,7 +876,8 @@ l'interface sur la même origine. Ouvrir `http://127.0.0.1:4180/?backend=http`.
   200 → JSON du résultat (`null` si rien). A failure answers `{"error": "…"}` with the message
   in the interface language (§5), and a status chosen from the `ApiError` variant
   (`crates/steno-cli/src/serve.rs`): `UnknownCommand` → 404, `InvalidArgument` and `Failed` →
-  400. A body that is not valid JSON is refused with 400 before the dispatcher.
+  400, `Unavailable` (an agent feature the settings leave unavailable: the local AI is the main
+  engine, §4) → 409. A body that is not valid JSON is refused with 400 before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than

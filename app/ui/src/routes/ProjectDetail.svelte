@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
   import { onMount } from 'svelte';
@@ -646,8 +647,12 @@
       {:else if tab === 'status'}
         {#if !project.confidential}
           <form class="row ask" onsubmit={(e) => { e.preventDefault(); askProject(); }}>
-            <input class="input grow" bind:value={question} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
-            <button class="btn" type="submit" disabled={!question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+            <AgentGate block align="start">
+              {#snippet children(off)}
+                <input class="input grow" bind:value={question} disabled={off} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
+                <button class="btn" type="submit" disabled={off || !question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+              {/snippet}
+            </AgentGate>
           </form>
           {#if answer}
             <section class="answer" aria-label={t('Réponse sur le projet')}>
@@ -664,7 +669,11 @@
           <div class="row filters">
             <span class="small faint grow">{t('Mis à jour {when}', { when: relDay(project.status.updated_at).toLowerCase() })}{#if project.status.stale} · <span class="pill-stale">{t('Nouveau compte rendu depuis')}</span>{/if}</span>
             {#if !project.confidential}
-              <button class="btn sm" onclick={refreshStatus} disabled={refreshing}><Icon name="refresh" size={13} />{refreshing ? t('Mise à jour…') : t('Mettre à jour')}</button>
+              <AgentGate align="end">
+                {#snippet children(off)}
+                  <button class="btn sm" onclick={refreshStatus} disabled={off || refreshing}><Icon name="refresh" size={13} />{refreshing ? t('Mise à jour…') : t('Mettre à jour')}</button>
+                {/snippet}
+              </AgentGate>
             {/if}
           </div>
           {@render proposal()}
@@ -680,7 +689,11 @@
             {#if project.confidential}
               <p class="small faint">{t('Projet confidentiel : aucun appel à l’IA.')}</p>
             {:else if reports.length}
-              <button class="btn sm primary" onclick={refreshStatus} disabled={refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
+              <AgentGate>
+                {#snippet children(off)}
+                  <button class="btn sm primary" onclick={refreshStatus} disabled={off || refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
+                {/snippet}
+              </AgentGate>
             {:else}
               <p class="small faint">{t('Il faut au moins un compte rendu dans le projet.')}</p>
             {/if}
@@ -707,9 +720,13 @@
           </select>
           <span class="grow"></span>
           {#if openActions.length}
-            <button class="btn sm" onclick={checkActions} disabled={checking} title={t('L’agent cherche dans les dépôts et connecteurs du projet si chaque action est faite. Il ne modifie rien.')}>
-              <Icon name="search" size={13} />{checking ? t('Vérification…') : t('Vérifier avec l’agent')}
-            </button>
+            <AgentGate align="end">
+              {#snippet children(off)}
+                <button class="btn sm" onclick={checkActions} disabled={off || checking} title={off ? undefined : t('L’agent cherche dans les dépôts et connecteurs du projet si chaque action est faite. Il ne modifie rien.')}>
+                  <Icon name="search" size={13} />{checking ? t('Vérification…') : t('Vérifier avec l’agent')}
+                </button>
+              {/snippet}
+            </AgentGate>
           {/if}
         </div>
         {#if shownActions.length}

@@ -34,6 +34,10 @@ pub(crate) fn enqueue(inner: &Inner, project_id: i64) -> Result<bool> {
 /// asked for it once) and is not confidential.
 pub(crate) fn after_report(inner: &Inner, project_id: i64) -> Result<()> {
     let Some(p) = inner.db.get_project(project_id)? else { return Ok(()) };
+    // The local model does not write project statuses.
+    if inner.settings().agent.local_only() {
+        return Ok(());
+    }
     if blocked_reason(&p).is_none() && !p.archived && inner.db.follows_project_status(project_id)? {
         enqueue(inner, project_id)?;
     }
@@ -93,7 +97,12 @@ pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
         decisions: &decisions,
     };
     let prompt = crate::prompts::project_status(&material) + crate::i18n::answer_language(inner.lang());
-    let call = AgentCall { project: Some(project_id), project_rev: Some(inputs.source_rev), ..AgentCall::new(None, Tier::Summary, prompt) };
+    // Written by the summaries' agent, unless that is the local model: it only writes meeting
+    // summaries, so the searches' agent writes the status then.
+    inner.require_agent_features()?;
+    let local = inner.settings_for_project(Some(project_id))?.agent.agent_for(Tier::Summary) == crate::local_model::AGENT_ID;
+    let tier = if local { Tier::Search } else { Tier::Summary };
+    let call = AgentCall { project: Some(project_id), project_rev: Some(inputs.source_rev), ..AgentCall::new(None, tier, prompt) };
     let res = inner.run_agent(call).await?;
     let now = inner.db.get_project(project_id)?.context("projet introuvable")?;
     let (md, json) = crate::report::split_json(&res.answer);

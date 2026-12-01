@@ -11,6 +11,7 @@ import type {
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
+  AgentCapabilities, LocalModelStatus,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -386,6 +387,16 @@ export const api = {
   setParticipants: (id: string, participants: Participant[]) => call<Participant[]>('set_participants', { id, participants }),
   prepareQuestions: (id: string) => call<string[]>('prepare_questions', { id }),
   prepareApply: (id: string, answers: PrepAnswer[]) => call<MeetingContext>('prepare_apply', { id, answers }),
+
+  // IA locale (comptes rendus seulement)
+  /** Ce que permettent les agents des réglages : l'IA locale seule ne répond à aucune question. */
+  agentCapabilities: () => call<AgentCapabilities>('agent_capabilities'),
+  /** Catalogue des modèles locaux, celui choisi, ce que cette machine peut faire tourner. */
+  localModelStatus: () => call<LocalModelStatus>('local_model_status'),
+  /** Télécharge un modèle du catalogue (avancement : `steno://local-model`). */
+  downloadLocalModel: (id: string) => call<LocalModelStatus>('download_local_model', { id }),
+  /** Supprime le fichier d'un modèle local, ou arrête son téléchargement. */
+  deleteLocalModel: (id: string) => call<LocalModelStatus>('delete_local_model', { id }),
 
   // Mises à jour
   getUpdateStatus: () => call<UpdateStatus>('get_update_status'),

@@ -176,6 +176,31 @@ pub(crate) struct ReportJson {
     pub replaces: Vec<ReplaceJson>,
 }
 
+/// JSON schema of the block that ends a summary ([`ReportJson`], as the procedure
+/// `compte-rendu` describes it). The local model's decoding is constrained to it, so its block
+/// always parses; the other agents follow the procedure's example.
+pub(crate) fn summary_schema() -> serde_json::Value {
+    let nullable = |t: &str| serde_json::json!({ "type": [t, "null"] });
+    let object = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
+    let list = |items: serde_json::Value| serde_json::json!({ "type": "array", "items": items });
+    object(
+        serde_json::json!({
+            "decisions": list(serde_json::json!({ "type": "string" })),
+            "actions": list(object(
+                serde_json::json!({ "owner": nullable("string"), "text": { "type": "string" }, "due": nullable("string"), "continues": nullable("integer") }),
+                &["owner", "text", "due", "continues"],
+            )),
+            "replaces": list(object(serde_json::json!({ "id": { "type": "string" }, "by": { "type": "string" } }), &["id", "by"])),
+            "speakers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "drafts": list(object(
+                serde_json::json!({ "kind": { "type": "string" }, "target": nullable("string"), "body": { "type": "string" } }),
+                &["kind", "target", "body"],
+            )),
+        }),
+        &["decisions", "actions", "replaces", "speakers", "drafts"],
+    )
+}
+
 /// Actions of a report split into those that restate an open action listed in the request
 /// (`continues` with one of `carried_ids`) and the new ones. Empty actions are dropped; an
 /// unknown `continues` (not listed) counts as new.
@@ -523,6 +548,23 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
     })
 }
 
+/// The local AI writes summaries on this computer: it waits until no meeting is being listened
+/// to, so it never slows a live transcription down (it starts at once when nothing is live).
+async fn wait_while_listening(inner: &Inner) -> Result<()> {
+    let mut logged = false;
+    while inner.db.live_meeting()?.is_some() {
+        if !logged {
+            tracing::info!("local summary waits for the meeting in progress to end");
+            logged = true;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(15)) => {}
+            _ = inner.shutdown.cancelled() => anyhow::bail!("arrêt de Sténo"),
+        }
+    }
+    Ok(())
+}
+
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
@@ -574,8 +616,11 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
+    if origin.agent == crate::local_model::AGENT_ID {
+        wait_while_listening(inner).await?;
+    }
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
-    let call = AgentCall { project_rev, ..AgentCall::new(Some(meeting), Tier::Summary, prompt) };
+    let call = AgentCall { project_rev, json_schema: Some(summary_schema()), ..AgentCall::new(Some(meeting), Tier::Summary, prompt) };
     let scope = call.scope();
     let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = split_json(&res.answer);
@@ -718,6 +763,25 @@ mod tests {
             vec![(7, "Livrer le 19 mars".to_string()), (8, "Garder Postgres".to_string())]
         );
         assert!(replaced_decisions(&parsed.replaces, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_summary_schema_describes_what_is_parsed() {
+        let schema = summary_schema();
+        let props = schema["properties"].as_object().unwrap();
+        for key in ["decisions", "actions", "replaces", "speakers", "drafts"] {
+            assert!(props.contains_key(key), "{key}");
+        }
+        // An answer that follows the schema reads as a report.
+        let answer = serde_json::json!({
+            "decisions": ["Garder Postgres"],
+            "actions": [{ "owner": "Lina", "text": "Relire la note", "due": null, "continues": 4 }],
+            "replaces": [{ "id": "D3", "by": "Garder Postgres" }],
+            "speakers": { "Eux-1": "Lina" },
+            "drafts": [{ "kind": "jira_comment", "target": null, "body": "…" }],
+        });
+        let r: ReportJson = serde_json::from_value(answer).unwrap();
+        assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
     }
 
     #[test]

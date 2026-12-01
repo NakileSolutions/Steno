@@ -1,0 +1,189 @@
+//! What the agents of the settings can do. The local model only writes summaries: when it is the
+//! main engine ([`crate::settings::AgentSettings::local_only`]), questions (live, typed, about
+//! the history or a project), correlation, action checks, project status, format suggestions and
+//! meeting preparation are refused here, whatever asks (app, menu bar panel, CLI, HTTP backend),
+//! and the interface greys them out from [`AgentCapabilities`].
+
+use super::{Core, Inner};
+use crate::local_model::AGENT_ID;
+use crate::model::Tier;
+use anyhow::Result;
+use serde::Serialize;
+
+/// Agent features available with the current settings (`agent_capabilities`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AgentCapabilities {
+    /// The local model is the main engine: it only writes summaries.
+    pub local_only: bool,
+    /// Questions, correlation, action checks, project status, format suggestions and meeting
+    /// preparation can run (`!local_only`).
+    pub agent_features: bool,
+    /// The summaries are written by the local model.
+    pub local_summary: bool,
+}
+
+/// An agent feature asked while the local model is the main engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalOnly;
+
+impl std::fmt::Display for LocalOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(LOCAL_ONLY)
+    }
+}
+
+impl std::error::Error for LocalOnly {}
+
+/// Message of [`LocalOnly`], translated by `i18n_messages`.
+pub(crate) const LOCAL_ONLY: &str = "indisponible avec l'IA locale : elle ne rédige que les comptes rendus. Choisissez un agent IA dans Réglages → Agent pour poser des questions, corréler avec le code ou vérifier les actions";
+
+impl LocalOnly {
+    /// The refusal behind `err`, if any.
+    pub fn find(err: &anyhow::Error) -> bool {
+        err.chain().any(|cause| cause.downcast_ref::<LocalOnly>().is_some())
+    }
+}
+
+impl Inner {
+    pub(crate) fn agent_capabilities(&self) -> AgentCapabilities {
+        let a = self.settings().agent;
+        let local_only = a.local_only();
+        AgentCapabilities { local_only, agent_features: !local_only, local_summary: a.agent_for(Tier::Summary) == AGENT_ID }
+    }
+
+    /// Refuses an agent feature other than the summary when the local model is the main engine.
+    pub(crate) fn require_agent_features(&self) -> Result<()> {
+        if self.settings().agent.local_only() { Err(LocalOnly.into()) } else { Ok(()) }
+    }
+}
+
+impl Core {
+    pub fn agent_capabilities(&self) -> AgentCapabilities {
+        self.inner.agent_capabilities()
+    }
+
+    /// The local models of the catalogue: downloaded or not, which one is chosen, which ones this
+    /// machine can run, download in progress.
+    pub fn local_model_status(&self) -> crate::local_model::LocalModelStatus {
+        crate::local_model::status(&self.inner)
+    }
+
+    /// Starts downloading a model of the catalogue; progress comes as `steno://local-model` events.
+    pub fn download_local_model(&self, id: &str) -> Result<crate::local_model::LocalModelStatus> {
+        crate::local_model::start_download(self.inner.clone(), id)
+    }
+
+    /// Deletes a local model's file, or stops its download.
+    pub fn delete_local_model(&self, id: &str) -> Result<crate::local_model::LocalModelStatus> {
+        crate::local_model::delete(&self.inner, id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalOnly;
+    use crate::core::Core;
+    use crate::model::Tier;
+    use crate::settings::{Settings, TierChoice};
+
+    fn core_with(f: impl FnOnce(&mut Settings)) -> Core {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        f(&mut s);
+        core.save_settings(s).unwrap();
+        core
+    }
+
+    fn cloud(agent: &str) -> TierChoice {
+        TierChoice { agent: agent.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn local_main_engine_leaves_only_summaries() {
+        let core = core_with(|s| s.agent.provider = "local".into());
+        let c = core.agent_capabilities();
+        assert!(c.local_only && !c.agent_features && c.local_summary);
+    }
+
+    #[test]
+    fn local_summaries_next_to_a_cloud_agent_disable_nothing() {
+        let core = core_with(|s| s.agent.tiers.summary = cloud("local"));
+        let c = core.agent_capabilities();
+        assert!(!c.local_only && c.agent_features && c.local_summary);
+        // Local default agent, with a cloud agent for questions and searches.
+        let core = core_with(|s| {
+            s.agent.provider = "local".into();
+            s.agent.tiers.quick = cloud("codex");
+            s.agent.tiers.search = cloud("claude-code");
+        });
+        let c = core.agent_capabilities();
+        assert!(!c.local_only && c.agent_features && c.local_summary);
+        let c = core_with(|_| {}).agent_capabilities();
+        assert!(!c.local_only && c.agent_features && !c.local_summary);
+    }
+
+    fn live_meeting(core: &Core) -> crate::model::Meeting {
+        let m = crate::model::Meeting {
+            id: "m1".into(),
+            title: Some("Point Nova".into()),
+            title_source: Some("user".into()),
+            started_at: crate::now_iso(),
+            ended_at: None,
+            status: "live".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: Some("auto".into()),
+            call_app: None,
+            project_id: None,
+        };
+        core.db().insert_meeting(&m).unwrap();
+        m
+    }
+
+    /// A voice command during a meeting is refused where it shows (a refused request and its
+    /// notification), never queued for the local AI; a voice note still goes in.
+    #[test]
+    fn voice_questions_are_refused_with_visible_feedback() {
+        let core = core_with(|s| s.agent.provider = "local".into());
+        let m = live_meeting(&core);
+        let r = crate::core::create_request(&core.inner, Some(&m.id), "voice", crate::model::Intent::Search, "le ticket APP-12", None, &[])
+            .unwrap();
+        assert_eq!(r.status, "refused");
+        assert!(r.summary.as_deref().unwrap().contains("IA locale"), "{r:?}");
+        assert!(r.error.as_deref().unwrap().contains("ne rédige que les comptes rendus"));
+        assert!(!core.db().has_job("request", &m.id, &["pending", "running"]).unwrap(), "nothing queued");
+        let note =
+            crate::core::create_request(&core.inner, Some(&m.id), "voice", crate::model::Intent::Note, "relire la MR", None, &[]).unwrap();
+        assert_eq!(note.status, "done");
+    }
+
+    /// Whatever asks it, the core never hands anything but a summary to the local AI, and no
+    /// correlation follows its summaries.
+    #[tokio::test]
+    async fn the_local_ai_never_runs_anything_but_summaries() {
+        let core = core_with(|s| s.agent.provider = "local".into());
+        let m = live_meeting(&core);
+        for tier in [Tier::Quick, Tier::Search] {
+            let err = core.inner.run_agent(crate::core::AgentCall::new(None, tier, "question".into())).await.unwrap_err();
+            assert!(LocalOnly::find(&err), "{tier:?}: {err:#}");
+        }
+        assert!(!crate::correlate::should_auto(&core.inner, &m), "no automatic correlation");
+        assert!(crate::correlate::blocked_reason(&core.inner, &m).is_some());
+    }
+
+    #[test]
+    fn questions_and_searches_never_go_to_the_local_model_by_name() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        for tier in ["quick", "search"] {
+            let mut s = core.settings();
+            if tier == "quick" {
+                s.agent.tiers.quick = cloud("local");
+            } else {
+                s.agent.tiers.search = cloud("local");
+            }
+            let err = core.save_settings(s).unwrap_err().to_string();
+            assert!(err.contains("ne rédige que les comptes rendus"), "{tier}: {err}");
+        }
+    }
+}
