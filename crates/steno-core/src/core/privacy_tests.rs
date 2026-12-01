@@ -1118,6 +1118,70 @@ async fn deleting_everything_stops_the_runs() {
     assert!(core.db().get_report("pub").unwrap().is_none());
 }
 
+/// "Delete everything" leaves no copy of a transcript behind: not in the backups, the logs, or the
+/// free pages of the database and its write-ahead log; the saved repositories and connectors go too.
+#[test]
+fn deleting_everything_leaves_no_copy_behind() {
+    use std::io::Write;
+    const SENTENCE: &str = "Le verger de Montclair ouvrira ses portes au printemps";
+    let found =
+        |p: &std::path::Path, needle: &str| std::fs::read(p).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle.as_bytes()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("steno.db");
+    let wal = dir.path().join("steno.db-wal");
+    let core = Core::new(Db::open(&path).unwrap(), Default::default()).unwrap();
+    core.db().insert_meeting(&meeting("verger", 1, None)).unwrap();
+    for _ in 0..200 {
+        let segment = crate::db::NewSegment {
+            meeting_id: "verger".into(),
+            ts: crate::now_iso(),
+            t0: None,
+            t1: None,
+            channel: "me".into(),
+            speaker: "Moi".into(),
+            text: SENTENCE.into(),
+            private: false,
+            is_echo: false,
+        };
+        core.db().insert_segment(&segment).unwrap();
+    }
+    core.db().add_repo("/srv/depots/verger-montclair", "verger-montclair").unwrap();
+    core.db().sync_connectors("claude", &[("Agenda Montclair".into(), "connected".into())], true).unwrap();
+    core.dismiss_project_suggestion("Point Montclair").unwrap();
+    // A daily backup, a backup made before a migration, and the logs (one held open in append
+    // mode, as the app's own log).
+    crate::maintenance::daily_backup(&core.inner).unwrap();
+    let backups = crate::paths::backups_dir();
+    std::fs::copy(backups.read_dir().unwrap().next().unwrap().unwrap().path(), backups.join("avant-migration-v3-20261101-090000.db"))
+        .unwrap();
+    let logs = crate::paths::logs_dir();
+    crate::paths::create_private_dir(&logs.join("old")).unwrap();
+    std::fs::write(logs.join("old").join("steno.log.1"), SENTENCE).unwrap();
+    std::fs::write(logs.join("update.log"), SENTENCE).unwrap();
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(logs.join("steno.log")).unwrap();
+    writeln!(log, "scheduled meeting « {SENTENCE} » resumed").unwrap();
+    assert!(found(&path, SENTENCE) || found(&wal, SENTENCE));
+    assert!(backups.read_dir().unwrap().all(|e| found(&e.unwrap().path(), SENTENCE)));
+
+    core.delete_all_data().unwrap();
+
+    assert_eq!(backups.read_dir().unwrap().count(), 0);
+    assert!(core.db().list_repos().unwrap().is_empty());
+    assert!(core.db().list_connectors(None).unwrap().is_empty());
+    assert!(core.inner.db.get_runtime(super::projects::DISMISSED_KEY).unwrap().is_none());
+    for file in [&path, &wal] {
+        for needle in [SENTENCE, "Montclair", "Comité verger"] {
+            assert!(!found(file, needle), "{needle} in {}", file.display());
+        }
+    }
+    let names: Vec<_> = logs.read_dir().unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(std::fs::metadata(logs.join("update.log")).unwrap().len(), 0);
+    // The log still being written goes on from its new, empty start.
+    writeln!(log, "after").unwrap();
+    assert_eq!(std::fs::read_to_string(logs.join("steno.log")).unwrap(), "after\n");
+}
+
 // ------------------------------------------------------------------ what may start again
 
 /// A repository, checked in the settings.

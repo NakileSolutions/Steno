@@ -45,6 +45,11 @@ impl Db {
         self.with(|c| c.query_row("SELECT value, updated_at FROM runtime WHERE key=?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional())
     }
 
+    pub(crate) fn delete_runtime(&self, key: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM runtime WHERE key=?1", [key]))?;
+        Ok(())
+    }
+
     /// Deletes a runtime key, only if it still holds `value`.
     pub(crate) fn clear_runtime_if(&self, key: &str, value: &str) -> Result<()> {
         self.with(|c| c.execute("DELETE FROM runtime WHERE key=?1 AND value=?2", params![key, value]))?;

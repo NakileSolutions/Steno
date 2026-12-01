@@ -239,6 +239,12 @@ static TABLE: &[(&str, &str)] = &[
     ("impossible d'ouvrir la base {} en lecture", "cannot open database {} for reading"),
     ("sauvegarde avant migration", "backup before migration"),
     ("migration de la base", "database migration"),
+    (
+        "la base est ouverte par un autre programme : fermez-le puis relancez « Tout supprimer »",
+        "the database is open in another program: close it, then run “Delete everything” again",
+    ),
+    ("impossible d'effacer les sauvegardes ({})", "cannot erase the backups ({})"),
+    ("impossible de vider les journaux ({})", "cannot empty the logs ({})"),
     // ------------------------------------------------------------ permissions.rs
     ("permission inconnue : {}", "unknown permission: {}"),
     ("impossible d'ouvrir les Réglages Système", "cannot open System Settings"),

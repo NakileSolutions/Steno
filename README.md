@@ -305,6 +305,10 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
   no account.
+- **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
+  connectors, backups and logs, and rewrites the database so no deleted text is left in it.
+  Settings are kept; what your agent CLI keeps in its own history is not touched (exact scope in
+  [`SECURITY.md`](SECURITY.md)).
 - **Backups** (full copies of the database, mode 600) sit in the `backups/` folder next to it:
   one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
   last two taken before a database update. When you delete a meeting, or the retention deletes
