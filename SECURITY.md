@@ -42,6 +42,19 @@ Only the latest version of the main branch receives security fixes.
   and deletes every other one, within a minute (or at the next start if it was closed first).
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
   the database; the original file is not kept.
+- **"Delete everything"** (Settings → Privacy) deletes every meeting (transcript, speakers,
+  notes, requests, summaries and their versions, decisions, actions, context, attached
+  documents, participants), every project, the saved repositories and detected connectors,
+  the pending jobs, the dismissed project suggestions, the automatic exports
+  (`<folder>/<meeting id>.md` in the automatic export folder), the backups (`backups/`: daily and
+  pre-migration copies), the agents' working folders (`runs/`) and the temporary audio, and
+  empties the log files (`logs/`). The database is then rewritten (`VACUUM`) and its
+  write-ahead log emptied, so the deleted text is left neither in `steno.db` nor in
+  `steno.db-wal`. It keeps the settings (including your profile, the consent message, the
+  excluded titles and summary templates), the downloaded audio models, the files you exported
+  by hand (and any other file in the export folder), and what agent CLIs other than Claude Code
+  and Codex keep in their own session history (see the next point). Files are removed, not overwritten: only disk encryption (FileVault, LUKS)
+  protects the blocks they used on the disk.
 - **Your agent CLI's own session history**: the CLI you chose may keep what Sténo sent it and
   its answers (Claude Code under `~/.claude/projects/`, for runs that resume the meeting's
   session; Codex under `~/.codex/sessions/`, for every run, summaries included). Deleting a

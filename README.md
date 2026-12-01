@@ -251,7 +251,8 @@ Linux specifics:
 - **Calendar**: GNOME Calendar / Evolution (online accounts included) is read automatically.
   Other calendars: one `.ics` URL or file per line in `~/.local/share/Steno/calendars.txt`
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
-  calendar).
+  calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
+  would send the secret link unencrypted, so it is ignored, with a warning in the log.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 
@@ -304,6 +305,10 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
   no account.
+- **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
+  connectors, backups and logs, and rewrites the database so no deleted text is left in it.
+  Settings are kept; Claude Code and Codex sessions are cleaned, not the history of other agent
+  CLIs (exact scope in [`SECURITY.md`](SECURITY.md)).
 - **Backups** (full copies of the database, mode 600) sit in the `backups/` folder next to it:
   one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
   last two taken before a database update. When you delete a meeting, or the retention deletes

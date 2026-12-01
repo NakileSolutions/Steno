@@ -28,7 +28,7 @@
   async function wipe() {
     if (!(await confirmDialog({
       title: t('Tout supprimer ?'),
-      message: t('Toutes les réunions, transcriptions, comptes rendus, demandes, notes et dépôts enregistrés seront effacés de cet ordinateur. Cette action est irréversible.'),
+      message: t('Toutes les réunions, transcriptions, comptes rendus, demandes, notes et projets, les dépôts et connecteurs enregistrés, ainsi que les sauvegardes et les journaux de Sténo, seront effacés de cet ordinateur. Les réglages sont conservés, comme l’historique que votre agent IA garde de son côté. Cette action est irréversible.'),
       confirm: t('Continuer'),
       danger: true,
     }))) return;

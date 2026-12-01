@@ -123,7 +123,7 @@ const en: Record<string, string> = {
   'Liste disponible dans l’app de bureau.': 'List available in the desktop app.',
   'Appliqué dès l’enregistrement, même pendant l’écoute, sans couper la transcription.': 'Applied as soon as you save, even while listening, without interrupting transcription.',
   'Tout supprimer ?': 'Delete everything?',
-  'Toutes les réunions, transcriptions, comptes rendus, demandes, notes et dépôts enregistrés seront effacés de cet ordinateur. Cette action est irréversible.': 'All meetings, transcripts, summaries, requests, notes and saved repositories will be erased from this computer. This cannot be undone.',
+  'Toutes les réunions, transcriptions, comptes rendus, demandes, notes et projets, les dépôts et connecteurs enregistrés, ainsi que les sauvegardes et les journaux de Sténo, seront effacés de cet ordinateur. Les réglages sont conservés, comme l’historique que votre agent IA garde de son côté. Cette action est irréversible.': 'All meetings, transcripts, summaries, requests, notes and projects, the saved repositories and connectors, and Sténo’s backups and logs will be erased from this computer. Settings are kept, as is the history your AI agent keeps on its side. This cannot be undone.',
   'Continuer': 'Continue',
   'Confirmation finale': 'Final confirmation',
   'Dernière vérification avant l’effacement définitif.': 'Last check before permanent deletion.',

@@ -256,7 +256,9 @@ Particularités de Linux :
 - **Calendrier** : celui de GNOME Agenda / Evolution (comptes en ligne compris) est lu
   automatiquement. Autres calendriers : une adresse ou un fichier `.ics` par ligne dans
   `~/.local/share/Steno/calendars.txt` (par exemple l'« adresse secrète au format iCal » d'un
-  agenda Google, ou un calendrier Outlook publié).
+  agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
+  `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
+  elle est donc ignorée, avec un avertissement dans le journal.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 
@@ -316,6 +318,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
   Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
   remplace dans la minute par une copie neuve qui ne les contient plus.
+- **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
+  et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
+  texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
+  pas l'historique des autres CLI d'agent (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
 - **Supprimer une réunion** supprime aussi les sessions que Claude Code et Codex en ont gardées
   dans leur propre historique (`~/.claude/projects/`, `~/.codex/sessions/`) ; l'historique des
   autres agents n'est pas nettoyé (voir `SECURITY.md`).
