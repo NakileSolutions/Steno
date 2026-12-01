@@ -342,11 +342,13 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     std::fs::create_dir_all(&agent_dir).unwrap();
     let catalogue = serde_json::json!({ "version": 1, "default": "essai", "models": [{
         "id": "essai", "name": "Modèle d'essai", "size_class": "fast", "file": "essai.gguf",
-        "url": "https://example.test/essai.gguf", "sha256": "0".repeat(64), "size": 5, "license": "MIT",
+        "url": "https://example.test/essai.gguf", "sha256": "f84c5e79871e45fe275ee4afda10b07fc30fb4aa30206f1ceab85197d7e01ff4", "size": 5, "license": "MIT",
         "author": "Sténo", "languages": ["fr", "en"], "params_b": 1.0, "min_ram_gb": 1, "n_ctx": 32768, "quality": null }]});
     std::fs::write(agent_dir.join("local-models.json"), catalogue.to_string()).unwrap();
     std::fs::create_dir_all(env().join("models/llm")).unwrap();
     std::fs::write(env().join("models/llm/essai.gguf"), b"GGUF.").unwrap();
+    // A file put in place by hand is used only once its checksum was checked.
+    assert!(steno_core::local_model::verify_installed("essai").unwrap());
     let c = core("local", Some(cat_sidecar()));
     let mut s = c.settings();
     s.agent.provider = "local".into();
@@ -367,6 +369,8 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     assert!(job["user"].as_str().unwrap().contains("verrou"), "the transcript is in the request");
     assert!(!job["user"].as_str().unwrap().contains("entretien annuel"), "asides never reach the model");
     assert!(job["system"].as_str().unwrap().contains("Sténo"), "the instructions come as the system prompt");
+    // The request goes on stdin, never into a file left behind; ggml never starts a debugger.
+    assert_eq!((job["_job_on_stdin"].as_bool(), job["_no_backtrace"].as_str()), (Some(true), Some("1")));
 
     // The voice search of the daily: refused, never queued; the voice note went in.
     let reqs = c.db().requests(&id).unwrap();

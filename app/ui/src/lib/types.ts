@@ -603,6 +603,8 @@ export type LocalModelStatus = {
   helper: boolean;
   machine: { ram_gb: number | null; cores: number; apple_silicon: boolean; cpu_supported: boolean };
   download: LocalDownload | null;
+  /** Le catalogue vient de `agent/local-models.json` du dossier des données, pas de Sténo. */
+  catalog_overridden: boolean;
 };
 
 // --- Événements ---

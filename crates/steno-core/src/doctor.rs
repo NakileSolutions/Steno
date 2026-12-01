@@ -214,6 +214,17 @@ fn local_model_items(core: &Core) -> Vec<DoctorItem> {
             None,
         )
     }];
+    if st.catalog_overridden {
+        v.push(item(
+            &name,
+            "warn",
+            inner.tr(
+                "catalogue des modèles remplacé par agent/local-models.json du dossier des données",
+                "model catalogue replaced by agent/local-models.json in the data folder",
+            ),
+            None,
+        ));
+    }
     if used {
         if !st.helper {
             v.push(item(

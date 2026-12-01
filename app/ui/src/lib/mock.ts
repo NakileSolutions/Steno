@@ -282,6 +282,7 @@ export function createMockBackend(): Backend {
     helper: true,
     machine: { ram_gb: 16, cores: 8, apple_silicon: true, cpu_supported: true },
     download: localDownload ? clone(localDownload) : null,
+    catalog_overridden: false,
   });
   const syncLocalAgent = () => {
     const local = agents.find((a) => a.id === 'local');

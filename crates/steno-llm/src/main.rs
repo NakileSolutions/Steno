@@ -4,7 +4,7 @@
 //! (`agents/local.rs`), so a crash or an out-of-memory error never takes the app down.
 //!
 //! ```text
-//! steno-llm generate --model <file.gguf> --job <job.json>   answer on stdout, events on stderr
+//! steno-llm generate --model <file.gguf> --job <job.json|->   answer on stdout, events on stderr
 //! steno-llm info [--model <file.gguf>]                      JSON: GPU offload, threads, model
 //! steno-llm --version
 //! ```
@@ -35,7 +35,14 @@ fn run(args: &[String]) -> Result<i32> {
         Some("generate") => {
             let model = flag(args, "--model").context(usage())?;
             let job_file = flag(args, "--job").context(usage())?;
-            let text = std::fs::read_to_string(&job_file).with_context(|| format!("cannot read {}", job_file.display()))?;
+            // `-`: the job comes on stdin (the core's way: no file holds the request).
+            let text = if job_file.as_os_str() == "-" {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).context("cannot read the job on stdin")?;
+                s
+            } else {
+                std::fs::read_to_string(&job_file).with_context(|| format!("cannot read {}", job_file.display()))?
+            };
             let job: job::Job = serde_json::from_str(&text).context("invalid job file")?;
             match engine::generate(&model, &job) {
                 Ok(answer) => {
@@ -61,7 +68,15 @@ fn run(args: &[String]) -> Result<i32> {
     }
 }
 
+/// Linux: when memory runs out, the kernel kills this process before the app or the audio sidecar
+/// (raising one's own score needs no privilege).
+fn prefer_oom_kill() {
+    #[cfg(target_os = "linux")]
+    let _ = std::fs::write("/proc/self/oom_score_adj", "500");
+}
+
 fn main() {
+    prefer_oom_kill();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match run(&args) {
         Ok(code) => code,

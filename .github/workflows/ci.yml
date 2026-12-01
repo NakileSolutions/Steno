@@ -62,6 +62,14 @@ jobs:
         run: npm ci && npm run check && npm run test:unit && npm run build
       - name: Rust tests (unit, CLI functional, acceptance with the fake agent, command conformance)
         run: make sidecar-placeholder && cargo test --workspace --locked
+      - name: The local AI helper holds no network code
+        # steno-llm (llama.cpp) must never reach the network: no socket, resolver, TLS or curl
+        # symbol, no libssl or libcurl.
+        run: |
+          B=target/debug/steno-llm-runner
+          test -x "$B"
+          if nm -D --undefined-only "$B" | grep -E ' (socket|connect|getaddrinfo|gethostbyname|SSL_[A-Za-z_]+|curl_[a-z_]+)$'; then exit 1; fi
+          if ldd "$B" | grep -E 'libssl|libcurl'; then exit 1; fi
       - name: Search performance (500 meetings)
         run: cargo test -p steno-core --release --locked --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)

@@ -142,16 +142,59 @@ fn partial_path(m: &CatalogModel) -> PathBuf {
     models_dir().join(format!("{}.part", m.file))
 }
 
-/// The model's file is there with its full size (its checksum was checked when it was downloaded).
-pub(crate) fn installed(m: &CatalogModel) -> bool {
-    std::fs::metadata(model_path(m)).is_ok_and(|md| md.is_file() && md.len() == m.size)
+/// Record of a model file whose SHA-256 was checked: `<file>.verified`, with the checksum, the
+/// size and the modification time it was checked at.
+fn marker_path(m: &CatalogModel) -> PathBuf {
+    models_dir().join(format!("{}.verified", m.file))
 }
 
-/// The helper program: `STENO_LLM` (development, tests), the Cargo binary next to the running
-/// program (a development build), `steno-llm` next to it (app bundle, Linux install folder,
-/// `.deb`), the app's install folders (the CLI in `~/.local/bin`), then the `PATH`.
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let md = std::fs::metadata(path).ok()?;
+    let mtime = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    md.is_file().then_some((md.len(), mtime))
+}
+
+fn write_marker(m: &CatalogModel) -> Result<()> {
+    let (size, mtime) = file_stamp(&model_path(m)).context("modèle local non téléchargé : Réglages → Agent IA → Modèle local")?;
+    let marker = serde_json::json!({ "sha256": m.sha256, "size": size, "mtime": mtime });
+    crate::paths::write_private(&marker_path(m), marker.to_string().as_bytes())?;
+    Ok(())
+}
+
+/// The model's file is there, with the size, checksum and modification time recorded when it was
+/// downloaded and checked: a file replaced or changed since is not used.
+pub(crate) fn installed(m: &CatalogModel) -> bool {
+    let Some((size, mtime)) = file_stamp(&model_path(m)) else { return false };
+    let Some(marker) = std::fs::read_to_string(marker_path(m)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+        return false;
+    };
+    size == m.size && marker["sha256"] == m.sha256 && marker["size"] == size && marker["mtime"] == mtime
+}
+
+/// Checks the SHA-256 of a model file put in place by hand (tests, evaluation, a copy from
+/// another computer) and records it: `true` when it matches the catalogue.
+pub fn verify_installed(id: &str) -> Result<bool> {
+    let m = catalog_model(id)?;
+    if sha256_file(&model_path(&m))? != m.sha256 {
+        return Ok(false);
+    }
+    write_marker(&m)?;
+    Ok(true)
+}
+
+/// The catalogue comes from the data folder (`agent/local-models.json`), not from Sténo.
+pub(crate) fn catalog_overridden() -> bool {
+    std::fs::read_to_string(crate::paths::home().join("agent").join("local-models.json")).ok().and_then(|t| parse_catalog(&t)).is_some()
+}
+
+/// The helper program, as installed with Sténo: `steno-llm` next to the running program (app
+/// bundle, Linux install folder, `.deb`), or in the app's install folders (the CLI in
+/// `~/.local/bin`). A development build (debug assertions on) also takes `STENO_LLM`, the Cargo
+/// binary `steno-llm-runner` next to it, and the `PATH`: a release build never runs a helper
+/// found elsewhere.
 pub(crate) fn helper() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("STENO_LLM").filter(|p| !p.is_empty()) {
+    let dev = cfg!(debug_assertions);
+    if dev && let Some(p) = std::env::var_os("STENO_LLM").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
@@ -159,14 +202,16 @@ pub(crate) fn helper() -> Option<PathBuf> {
     if let Some(d) = &exe_dir {
         // The Cargo binary first: in a development build, `tauri-build` leaves the placeholder
         // of `bundle.externalBin` as `steno-llm` next to it.
-        candidates.push(d.join("steno-llm-runner"));
+        if dev {
+            candidates.push(d.join("steno-llm-runner"));
+        }
         candidates.push(d.join("steno-llm"));
     }
     if let Some(h) = dirs::home_dir() {
         candidates.push(h.join(".local/lib/steno/steno-llm"));
     }
     candidates.push(PathBuf::from("/Applications/Steno.app/Contents/MacOS/steno-llm"));
-    candidates.into_iter().find(|p| p.is_file()).or_else(|| crate::paths::resolve_program("steno-llm").ok())
+    candidates.into_iter().find(|p| p.is_file()).or_else(|| if dev { crate::paths::resolve_program("steno-llm").ok() } else { None })
 }
 
 /// This machine.
@@ -286,6 +331,8 @@ pub struct LocalModelStatus {
     pub helper: bool,
     pub machine: Machine,
     pub download: Option<Download>,
+    /// The catalogue is the data folder's `agent/local-models.json`, not Sténo's own.
+    pub catalog_overridden: bool,
 }
 
 pub(crate) fn status(inner: &Inner) -> LocalModelStatus {
@@ -309,6 +356,7 @@ pub(crate) fn status(inner: &Inner) -> LocalModelStatus {
         helper: helper().is_some(),
         machine: hw,
         download: inner.local_download.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(d, _)| d.clone()),
+        catalog_overridden: catalog_overridden(),
     }
 }
 
@@ -347,8 +395,20 @@ pub(crate) fn start_download(inner: std::sync::Arc<Inner>, id: &str) -> Result<L
     if installed(&m) {
         return Ok(status(&inner));
     }
+    let curl = crate::paths::resolve_program("curl").context("curl introuvable")?;
+    crate::paths::create_private_dir(&models_dir())?;
+    let received = std::fs::metadata(partial_path(&m)).map(|md| md.len()).unwrap_or(0);
+    // Room for the rest of the file, and 1 GB to spare.
+    if let Some(free) = available_bytes(&models_dir())
+        && free < m.size.saturating_sub(received) + 1_000_000_000
     {
-        let current = inner.local_download.lock().unwrap_or_else(|e| e.into_inner());
+        bail!("espace disque insuffisant pour le modèle local ({:.1} Go nécessaires)", m.size as f64 / 1e9);
+    }
+    let cancel = CancellationToken::new();
+    let first = Download { model: m.id.clone(), received, total: m.size, state: "downloading".into(), error: None };
+    {
+        // Checked and set under one lock: two clicks never start two downloads of the same file.
+        let mut current = inner.local_download.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((d, _)) = current.as_ref().filter(|(d, _)| d.state == "downloading" || d.state == "verifying") {
             if d.model == m.id {
                 drop(current);
@@ -356,12 +416,9 @@ pub(crate) fn start_download(inner: std::sync::Arc<Inner>, id: &str) -> Result<L
             }
             bail!("un autre modèle local est en cours de téléchargement");
         }
+        *current = Some((first.clone(), cancel.clone()));
     }
-    let curl = crate::paths::resolve_program("curl").context("curl introuvable")?;
-    crate::paths::create_private_dir(&models_dir())?;
-    let cancel = CancellationToken::new();
-    let received = std::fs::metadata(partial_path(&m)).map(|md| md.len()).unwrap_or(0);
-    set_download(&inner, Download { model: m.id.clone(), received, total: m.size, state: "downloading".into(), error: None }, &cancel);
+    inner.emit(CoreEvent::LocalModel(first));
     let task_inner = inner.clone();
     inner.tasks.spawn(async move {
         let result = download(&task_inner, &m, &curl, &cancel).await;
@@ -383,14 +440,36 @@ pub(crate) fn start_download(inner: std::sync::Arc<Inner>, id: &str) -> Result<L
     Ok(status(&inner))
 }
 
+/// Free space of the file system holding `dir`, from `df -Pk` (`None` when it cannot tell).
+fn available_bytes(dir: &Path) -> Option<u64> {
+    let out = crate::paths::command("df").arg("-Pk").arg(dir).output().ok()?;
+    parse_df(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Available kilobytes of `df -Pk`'s second line (fourth column), in bytes.
+pub(crate) fn parse_df(text: &str) -> Option<u64> {
+    let kb: u64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+/// curl arguments: https only (redirects included), no URL globbing, no user `.curlrc` (`-q`,
+/// first), at most the catalogue's size, resuming a partial file (`-C -`).
+pub(crate) fn curl_args(m: &CatalogModel, part: &Path) -> Vec<std::ffi::OsString> {
+    let mut v: Vec<std::ffi::OsString> =
+        ["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--globoff", "--retry", "3", "--max-filesize"]
+            .iter()
+            .map(Into::into)
+            .collect();
+    v.push(m.size.to_string().into());
+    v.extend(["-C".into(), "-".into(), "-o".into(), part.as_os_str().to_owned(), m.url.clone().into()]);
+    v
+}
+
 async fn download(inner: &Inner, m: &CatalogModel, curl: &Path, cancel: &CancellationToken) -> Result<()> {
     let part = partial_path(m);
     let progress = |received: u64, state: &str| Download { model: m.id.clone(), received, total: m.size, state: state.into(), error: None };
-    // `-C -` resumes a partial file left by an interrupted download.
     let mut child = crate::paths::async_command(curl)
-        .args(["-fsSL", "--retry", "3", "-C", "-", "-o"])
-        .arg(&part)
-        .arg(&m.url)
+        .args(curl_args(m, &part))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -407,6 +486,11 @@ async fn download(inner: &Inner, m: &CatalogModel, curl: &Path, cancel: &Cancell
             }
             _ = tokio::time::sleep(Duration::from_millis(700)) => {
                 let received = std::fs::metadata(&part).map(|md| md.len()).unwrap_or(0);
+                if received > m.size {
+                    let _ = child.kill().await;
+                    let _ = std::fs::remove_file(&part);
+                    bail!("fichier du modèle local corrompu (somme de contrôle différente) : téléchargez-le à nouveau");
+                }
                 set_download(inner, progress(received, "downloading"), cancel);
             }
         }
@@ -427,6 +511,7 @@ async fn download(inner: &Inner, m: &CatalogModel, curl: &Path, cancel: &Cancell
         bail!("fichier du modèle local corrompu (somme de contrôle différente) : téléchargez-le à nouveau");
     }
     std::fs::rename(&part, model_path(m))?;
+    write_marker(m)?;
     tracing::info!("local model {} downloaded and checked", m.id);
     Ok(())
 }
@@ -442,7 +527,7 @@ pub(crate) fn delete(inner: &Inner, id: &str) -> Result<LocalModelStatus> {
             cancel.cancel();
         }
     }
-    for p in [model_path(&m), partial_path(&m)] {
+    for p in [model_path(&m), partial_path(&m), marker_path(&m)] {
         match std::fs::remove_file(&p) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -512,6 +597,43 @@ mod tests {
     fn memory_from_meminfo() {
         assert_eq!(parse_meminfo("MemTotal:       16303428 kB\nMemFree: 1 kB\n"), Some(16));
         assert_eq!(parse_meminfo("MemFree: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn free_space_and_curl_arguments() {
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 263174212 63000000 9650000 87% /\n";
+        assert_eq!(parse_df(df), Some(9_650_000 * 1024));
+        assert_eq!(parse_df("garbage"), None);
+        let (_, models) = parse_catalog(BUILTIN_CATALOG).unwrap();
+        let args: Vec<String> = curl_args(&models[0], Path::new("/tmp/m.part")).iter().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(args[0], "-q", "the user's .curlrc is ignored (must come first)");
+        for w in [["--proto", "=https"], ["--proto-redir", "=https"], ["--max-filesize", &models[0].size.to_string()], ["-C", "-"]] {
+            assert!(args.windows(2).any(|p| p[0] == w[0] && p[1] == w[1]), "{w:?} in {args:?}");
+        }
+        assert!(args.contains(&"--globoff".to_string()));
+        assert_eq!(args.last(), Some(&models[0].url));
+    }
+
+    #[test]
+    fn a_model_file_is_used_only_as_checked() {
+        let m = CatalogModel {
+            file: "essai.gguf".into(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            size: 3,
+            ..parse_catalog(BUILTIN_CATALOG).unwrap().1[0].clone()
+        };
+        std::fs::create_dir_all(models_dir()).unwrap();
+        std::fs::write(model_path(&m), b"abc").unwrap();
+        assert!(!installed(&m), "not checked yet");
+        write_marker(&m).unwrap();
+        assert!(installed(&m));
+        // Replaced by another file of the same size: its modification time changed.
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(model_path(&m), b"xyz").unwrap();
+        assert!(!installed(&m));
+        for p in [model_path(&m), marker_path(&m)] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 
     #[test]

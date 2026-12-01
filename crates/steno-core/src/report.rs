@@ -180,22 +180,21 @@ pub(crate) struct ReportJson {
 /// `compte-rendu` describes it). The local model's decoding is constrained to it, so its block
 /// always parses; the other agents follow the procedure's example.
 pub(crate) fn summary_schema() -> serde_json::Value {
-    let nullable = |t: &str| serde_json::json!({ "type": [t, "null"] });
+    // No backtick in any text: a ``` inside a string would end the block for `split_json`.
+    let text = || serde_json::json!({ "type": "string", "pattern": "^[^`]*$" });
+    let nullable = || serde_json::json!({ "anyOf": [text(), { "type": "null" }] });
     let object = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
     let list = |items: serde_json::Value| serde_json::json!({ "type": "array", "items": items });
     object(
         serde_json::json!({
-            "decisions": list(serde_json::json!({ "type": "string" })),
+            "decisions": list(text()),
             "actions": list(object(
-                serde_json::json!({ "owner": nullable("string"), "text": { "type": "string" }, "due": nullable("string"), "continues": nullable("integer") }),
+                serde_json::json!({ "owner": nullable(), "text": text(), "due": nullable(), "continues": { "type": ["integer", "null"] } }),
                 &["owner", "text", "due", "continues"],
             )),
-            "replaces": list(object(serde_json::json!({ "id": { "type": "string" }, "by": { "type": "string" } }), &["id", "by"])),
-            "speakers": { "type": "object", "additionalProperties": { "type": "string" } },
-            "drafts": list(object(
-                serde_json::json!({ "kind": { "type": "string" }, "target": nullable("string"), "body": { "type": "string" } }),
-                &["kind", "target", "body"],
-            )),
+            "replaces": list(object(serde_json::json!({ "id": text(), "by": text() }), &["id", "by"])),
+            "speakers": { "type": "object", "additionalProperties": text() },
+            "drafts": list(object(serde_json::json!({ "kind": text(), "target": nullable(), "body": text() }), &["kind", "target", "body"])),
         }),
         &["decisions", "actions", "replaces", "speakers", "drafts"],
     )
@@ -567,6 +566,12 @@ async fn wait_while_listening(inner: &Inner) -> Result<()> {
 
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
+    // The local AI waits for the meeting in progress to end before anything is read: what is
+    // deleted or changed meanwhile never reaches the summary.
+    let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    if !first.confidential && origin(inner, &first).is_ok_and(|o| o.agent == crate::local_model::AGENT_ID) {
+        wait_while_listening(inner).await?;
+    }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if meeting.confidential {
         inner.db.set_meeting_status(meeting_id, "done")?;
@@ -616,11 +621,14 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
-    if origin.agent == crate::local_model::AGENT_ID {
-        wait_while_listening(inner).await?;
-    }
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
-    let call = AgentCall { project_rev, json_schema: Some(summary_schema()), ..AgentCall::new(Some(meeting), Tier::Summary, prompt) };
+    let call = AgentCall {
+        project_rev,
+        json_schema: Some(summary_schema()),
+        // The request only goes to the agent it was prepared for.
+        agent: Some(origin.agent.clone()),
+        ..AgentCall::new(Some(meeting), Tier::Summary, prompt)
+    };
     let scope = call.scope();
     let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = split_json(&res.answer);
@@ -782,6 +790,9 @@ mod tests {
         });
         let r: ReportJson = serde_json::from_value(answer).unwrap();
         assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
+        // Texts never hold a backtick, which could close the block early.
+        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], "^[^`]*$");
+        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], "^[^`]*$");
     }
 
     #[test]

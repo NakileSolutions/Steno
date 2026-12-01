@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fake "steno-llm" (local AI helper) for tests: `--version`, and
-`generate --model <file> --job <job.json>`. Checks the model file exists, logs the job to
+`generate --model <file> --job <job.json|->` (`-`: the job on stdin). Checks the model file exists, logs the job to
 FAKE_LLM_LOG, and answers a summary of the synthetic daily (made-up data) that follows the
 output contract: Markdown, then a ```json block. Never touches the network."""
 import json, os, sys
@@ -19,12 +19,15 @@ def value_after(flag):
 model, job_file = value_after("--model"), value_after("--job")
 if not model or not os.path.isfile(model):
     print(json.dumps({"event": "error", "code": "failed", "message": "model not found"}), file=sys.stderr); sys.exit(1)
-with open(job_file) as f:
-    job = json.load(f)
+if job_file == "-":
+    job = json.load(sys.stdin)
+else:
+    with open(job_file) as f:
+        job = json.load(f)
 log = os.environ.get("FAKE_LLM_LOG")
 if log:
     with open(log, "a") as f:
-        f.write(json.dumps(job) + "\n")
+        f.write(json.dumps({**job, "_job_on_stdin": job_file == "-", "_no_backtrace": os.environ.get("GGML_NO_BACKTRACE")}) + "\n")
 if job.get("mode") == "markdown_json" and not job.get("json_schema"):
     print("fake steno-llm: markdown_json without a schema", file=sys.stderr); sys.exit(2)
 if len(job.get("user", "")) > 4 * job.get("n_ctx", 0):

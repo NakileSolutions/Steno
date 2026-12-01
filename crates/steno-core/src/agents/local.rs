@@ -49,10 +49,11 @@ pub(crate) fn job(system: &str, prompt: &str, json_schema: Option<&serde_json::V
     })
 }
 
-/// Runs the helper on a job file; the answer is its standard output.
+/// Runs the helper on a job, sent on its standard input (no file holds the request, even after a
+/// crash); the answer is its standard output.
 pub(crate) async fn generate(
     m: &local_model::CatalogModel,
-    job_file: &Path,
+    job: String,
     run_dir: &Path,
     timeout: Duration,
     cancel: CancellationToken,
@@ -74,8 +75,11 @@ pub(crate) async fn generate(
         }
         Err(_) => crate::paths::async_command(&helper),
     };
-    cmd.arg("generate").arg("--model").arg(&model_path).arg("--job").arg(job_file).current_dir(run_dir);
-    let out = run_streaming(cmd, None, timeout.max(MIN_TIMEOUT), cancel, |_| {}).await?;
+    cmd.arg("generate").arg("--model").arg(&model_path).args(["--job", "-"]).current_dir(run_dir);
+    // On an internal error, ggml would start `gdb` (looked up in the PATH) and print a backtrace,
+    // fragments of the request included, to stderr, which the core keeps in its errors.
+    cmd.env("GGML_NO_BACKTRACE", "1");
+    let out = run_streaming(cmd, Some(job), timeout.max(MIN_TIMEOUT), cancel, |_| {}).await?;
     if out.cancelled {
         return Err(AgentError::Cancelled.into());
     }
@@ -141,19 +145,16 @@ impl AgentAdapter for Local {
         let system = std::fs::read_to_string(req.run_dir.join("INSTRUCTIONS.md")).unwrap_or_default();
         // The settings' `agent.local_model`, passed as the model (`AgentSettings::model_for`).
         let m = local_model::model(req.model.as_deref().unwrap_or_default()).context("aucun modèle local dans le catalogue")?;
-        let job = job(&system, &req.prompt, req.json_schema.as_ref(), m.n_ctx);
-        let job_file = req.run_dir.join(".steno").join(format!("llm-job-{}.json", req.run_id));
-        crate::paths::write_private(&job_file, job.to_string().as_bytes())?;
+        let job = job(&system, &req.prompt, req.json_schema.as_ref(), m.n_ctx).to_string();
         // One model in memory at a time: two summaries never run side by side (several GB each).
         let answer = tokio::select! {
             guard = RUNNING.lock() => {
-                let answer = generate(&m, &job_file, &req.run_dir, req.timeout, cancel).await;
+                let answer = generate(&m, job, &req.run_dir, req.timeout, cancel).await;
                 drop(guard);
                 answer
             }
             _ = cancel.cancelled() => Err(AgentError::Cancelled.into()),
         };
-        let _ = std::fs::remove_file(&job_file);
         Ok(RunResult { answer: answer?, model: Some(m.id), ..Default::default() })
     }
 }

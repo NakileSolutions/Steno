@@ -572,6 +572,10 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
     }
     let s = inner.settings();
     let intent = Intent::parse(&req.intent).unwrap_or(Intent::Search);
+    // Queued before the local AI became the main engine: refused now.
+    if intent.needs_agent() {
+        inner.require_agent_features()?;
+    }
     let aside = req.origin == "hotkey";
     let adapter_caps = inner.adapter_in(&inner.settings_for(meeting.as_ref())?, intent.tier())?.capabilities();
     let now = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();

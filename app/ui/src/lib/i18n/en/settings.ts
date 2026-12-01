@@ -386,5 +386,6 @@ const en: Record<string, string> = {
   "Téléchargement de {name}": "Downloading {name}",
   "Télécharger ({size} Go)": "Download ({size} GB)",
   "Choisi dans « IA locale » ci-dessous.": "Chosen in “Local AI” below.",
+  "Catalogue des modèles remplacé par agent/local-models.json du dossier des données : vérifiez d’où viennent ces modèles.": "Model catalogue replaced by agent/local-models.json in the data folder: check where these models come from.",
 };
 export default en;

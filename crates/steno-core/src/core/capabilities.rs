@@ -172,6 +172,24 @@ mod tests {
         assert!(crate::correlate::blocked_reason(&core.inner, &m).is_some());
     }
 
+    /// A project whose searches use a cloud agent does not lift the block once the local AI is the
+    /// main engine, for a run asked now or a job queued before the switch.
+    #[tokio::test]
+    async fn a_project_cloud_agent_does_not_lift_the_block() {
+        let core = core_with(|_| {});
+        let p = core.create_project("Nova").unwrap().project;
+        let cloud = crate::settings::TierChoices { search: cloud("codex"), quick: cloud("codex"), ..Default::default() };
+        core.set_project_settings(p.id, &crate::model::ProjectSettings { agent: Some(cloud), ..Default::default() }).unwrap();
+        // A check of the project's actions queued while a cloud agent was the default.
+        assert!(crate::action_check::enqueue(&core.inner, p.id).unwrap());
+        let mut s = core.settings();
+        s.agent.provider = "local".into();
+        core.save_settings(s).unwrap();
+        let call = crate::core::AgentCall { project: Some(p.id), ..crate::core::AgentCall::new(None, Tier::Search, "question".into()) };
+        assert!(LocalOnly::find(&core.inner.run_agent(call).await.unwrap_err()));
+        assert!(LocalOnly::find(&crate::action_check::run(&core.inner, p.id).await.unwrap_err()));
+    }
+
     #[test]
     fn questions_and_searches_never_go_to_the_local_model_by_name() {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
