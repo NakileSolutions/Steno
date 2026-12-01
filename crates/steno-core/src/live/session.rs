@@ -36,7 +36,8 @@ impl Session {
 
     fn close_stale_meeting(&self) -> Result<()> {
         let Some(m) = self.inner.db.live_meeting()? else { return Ok(()) };
-        self.inner.db.end_meeting(&m.id, &now_iso())?;
+        let last = self.inner.db.last_segment_ts(&m.id)?;
+        self.inner.db.end_meeting(&m.id, &stale_meeting_end(&m.started_at, last))?;
         self.after_end(&m)
     }
 
@@ -420,5 +421,16 @@ trait IfEmpty {
 impl IfEmpty for String {
     fn if_empty(self, d: &str) -> String {
         if self.is_empty() { d.to_string() } else { self }
+    }
+}
+
+/// End time of a meeting left live by a crash, a logout or a quit that could not wait: its
+/// last sentence, not the next start (which may be the next morning), or its start when nothing
+/// was transcribed.
+pub(super) fn stale_meeting_end(started_at: &str, last_segment_ts: Option<String>) -> String {
+    let parse = |s: &str| s.parse::<jiff::Timestamp>().ok();
+    match (last_segment_ts, parse(started_at)) {
+        (Some(ts), Some(start)) if parse(&ts).is_some_and(|t| t >= start) => ts,
+        _ => started_at.to_string(),
     }
 }

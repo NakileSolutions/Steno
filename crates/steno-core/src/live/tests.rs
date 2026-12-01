@@ -520,3 +520,44 @@ fn attribution_des_intervenants() {
     let a = assign_speakers(&[seg(1, 1.0, 4.0), seg(2, 11.0, 15.0), seg(3, 21.0, 25.0)], &turns);
     assert_eq!(a, vec![(1, "Eux-1".into()), (2, "Eux-2".into()), (3, "Eux-1".into())]);
 }
+
+/// A meeting left live by a crash or a forced quit ends with its last sentence, not at the
+/// next start (#409).
+#[tokio::test]
+async fn stale_meeting_ends_at_its_last_sentence() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("m1");
+    m.started_at = "2026-11-26T10:00:00+01:00".into();
+    core.db().insert_meeting(&m).unwrap();
+    for ts in ["2026-11-26T10:05:00+01:00", "2026-11-26T10:10:00+01:00"] {
+        core.db()
+            .insert_segment(&NewSegment {
+                meeting_id: "m1".into(),
+                ts: ts.into(),
+                t0: None,
+                t1: None,
+                channel: "me".into(),
+                speaker: "me".into(),
+                text: "Synthetic sentence".into(),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+    }
+    let h = spawn(core.inner.clone(), true);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    h.send(LiveCmd::Shutdown);
+    let m = core.db().get_meeting("m1").unwrap().unwrap();
+    assert_eq!((m.status.as_str(), m.ended_at.as_deref()), ("ended", Some("2026-11-26T10:10:00+01:00")));
+}
+
+#[test]
+fn stale_meeting_end_falls_back_to_the_start() {
+    use super::session::stale_meeting_end;
+    let start = "2026-11-26T10:00:00+01:00";
+    assert_eq!(stale_meeting_end(start, None), start, "nothing transcribed");
+    assert_eq!(stale_meeting_end(start, Some("2026-11-26T08:59:00+00:00".into())), start, "before the start");
+    assert_eq!(stale_meeting_end(start, Some("not a date".into())), start);
+    // Another offset, same instant order.
+    assert_eq!(stale_meeting_end(start, Some("2026-11-26T09:30:00+00:00".into())), "2026-11-26T09:30:00+00:00");
+}

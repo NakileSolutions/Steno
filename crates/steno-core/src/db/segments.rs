@@ -24,6 +24,14 @@ pub struct NewSegment {
 impl Db {
     // ---------------------------------------------------------------- segments
 
+    /// Time of the meeting's last transcribed sentence, if any.
+    pub(crate) fn last_segment_ts(&self, meeting_id: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row("SELECT ts FROM segments WHERE meeting_id=?1 ORDER BY seq DESC LIMIT 1", [meeting_id], |r| r.get(0))
+                .optional()
+        })
+    }
+
     pub fn insert_segment(&self, s: &NewSegment) -> Result<Segment> {
         self.tx(|t| {
             let seq: i64 = t.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM segments WHERE meeting_id=?1", [&s.meeting_id], |r| r.get(0))?;
