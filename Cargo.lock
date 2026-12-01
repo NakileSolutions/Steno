@@ -4816,6 +4816,7 @@ dependencies = [
  "base64 0.23.1",
  "calamine",
  "dirs 7.0.0",
+ "flate2",
  "jiff 1.0.3",
  "libc",
  "pdf-extract",
@@ -4834,6 +4835,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "uuid",
+ "weezl",
  "which",
  "zip",
 ]

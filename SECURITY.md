@@ -41,7 +41,9 @@ Only the latest version of the main branch receives security fixes.
   its meetings), or once the retention deleted transcripts, Sténo takes today's backup again
   and deletes every other one, within a minute (or at the next start if it was closed first).
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
-  the database; the original file is not kept.
+  the database; the original file is not kept. Reading one takes bounded memory: a document
+  that would decompress to more than 200 MB, or an encrypted PDF (whose content cannot be
+  checked first), is refused.
 - **"Delete everything"** (Settings → Privacy) deletes every meeting (transcript, speakers,
   notes, requests, summaries and their versions, decisions, actions, context, attached
   documents, participants), every project, the saved repositories and detected connectors,

@@ -315,6 +315,11 @@ static TABLE: &[(&str, &str)] = &[
     ("document trop complexe ({} fichiers internes)", "document too complex ({} internal files)"),
     ("document trop volumineux une fois décompressé (plus de {} Mo)", "document too large once decompressed (over {} MB)"),
     ("PDF illisible : fichier malformé", "unreadable PDF: malformed file"),
+    ("PDF illisible : structure non prise en charge", "unreadable PDF: unsupported structure"),
+    (
+        "PDF protégé par chiffrement non pris en charge : enregistrez-en une copie sans protection",
+        "encrypted PDF not supported: save an unprotected copy of it",
+    ),
     // ------------------------------------------------------------ api.rs, commands.rs
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
     ("version introuvable", "version not found"),
