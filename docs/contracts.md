@@ -377,7 +377,13 @@ pub trait AgentAdapter: Send + Sync {
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>,
                  cancel: CancellationToken) -> Result<RunResult>;
+    // Deleted meetings: removes what the CLI kept of these runs in its own session history
+    // (best effort, never fails, returns how many sessions were removed). Default: nothing.
+    fn forget_sessions(&self, runs: &[RunTrace]) -> usize { 0 }
 }
+
+pub struct RunTrace { pub run_dir: PathBuf,                      // runs/<meeting>, still on disk
+                      pub session: Option<(String, String)> }    // (agent id, session id) Sténo recorded
 
 pub struct Capabilities {
     pub resume_session: bool,   // reprise d'une session par identifiant
@@ -424,6 +430,13 @@ and `QuotaExhausted { agent, resets_at: Option<Timestamp> }`. An adapter builds 
 session and a used-up quota (usage limit, rate limit, 429, `RESOURCE_EXHAUSTED`, credits) from the
 CLI's text, in that one place, and read the reset time when the CLI gives one (Unix time, clock time,
 or delay; none further than 8 days). The `custom` command's failures are never classified.
+
+`forget_sessions` is called for every adapter (the agent may have changed since the runs) when
+meetings are deleted: a meeting, a project with its meetings, "Delete all data" (every run folder,
+`_global` included). An adapter only removes, inside its CLI's own session folder, regular files
+that are unambiguously one of these runs: the session id Sténo recorded, or the run folder the
+CLI recorded as its working directory. It never follows nor removes a symbolic link. Covered:
+Claude Code and Codex (see `docs/adapters.md`).
 
 Règle de sécurité : si `capabilities().tool_deny_list == false`, les connecteurs de cet
 adaptateur sont enregistrés avec `write_blockable = 0` et ne peuvent pas être activés ; le
