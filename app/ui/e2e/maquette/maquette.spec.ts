@@ -1092,6 +1092,9 @@ test.describe('modèles de projet', () => {
   });
 
   test('brief avant la prochaine réunion du projet', async ({ page }) => {
+    // The demo "Daily ORION" is seeded at 09:30 today: in the afternoon it is the last meeting
+    // of the project, whatever the hour the suite runs at (#440).
+    await page.clock.install({ time: new Date('2026-11-26T15:00:00+01:00') });
     await open(page, '/projects/1?tab=status');
     const brief = page.getByRole('region', { name: 'Brief avant la réunion' });
     await expect(brief.getByRole('link', { name: 'Daily ORION' })).toBeVisible();
