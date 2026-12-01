@@ -276,6 +276,11 @@ same signing identity, so its permissions too. On Linux, the install script remo
 build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop entry), so the
 menu does not show Sténo twice.
 
+**If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
+newer version after going back to an older one), it says why in a message, then quits. The
+details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on macOS and
+`~/.local/share/Steno/logs/` on Linux.
+
 ## Usage
 
 | Where | What |

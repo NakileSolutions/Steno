@@ -293,6 +293,28 @@ fn ouverture_fichier_et_permissions() {
     }
 }
 
+/// A database written by a newer version (after a downgrade) is refused with an explicit
+/// message, untouched and without a migration backup.
+#[test]
+fn newer_schema_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("steno.db");
+    let newer = MIGRATIONS.len() as i64 + 1;
+    Db::open(&p).unwrap().with(|c| c.pragma_update(None, "user_version", newer)).unwrap();
+    let err = format!("{:#}", Db::open(&p).unwrap_err());
+    assert!(err.contains("version plus récente de Sténo"), "{err}");
+    assert!(err.contains(&format!("schéma {newer}")), "{err}");
+    // The startup dialog shows it in English too, with the context the app adds.
+    let en = crate::i18n_messages::localize("en", &format!("ouverture de la base de données: {err}"));
+    assert!(en.starts_with("opening the database: the database "), "{en}");
+    assert!(
+        en.ends_with(&format!("(schema version {newer}, this version knows up to {}): install the latest version", MIGRATIONS.len())),
+        "{en}"
+    );
+    let version: i64 = Db::open_read_only(&p).unwrap().with(|c| c.pragma_query_value(None, "user_version", |r| r.get(0))).unwrap();
+    assert_eq!(version, newer);
+}
+
 #[test]
 fn read_only_open() {
     let dir = tempfile::tempdir().unwrap();
