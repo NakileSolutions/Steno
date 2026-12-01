@@ -28,6 +28,9 @@ FIRST_SIGNED=0.7.1
 # Oldest glibc the prebuilt .deb runs on: the libc6 dependency in app/src-tauri/tauri.conf.json
 # (a test keeps them identical), set by the system the Release workflow builds it on.
 MIN_GLIBC=2.35
+# Oldest macOS the app runs on (system audio capture): minimumSystemVersion in
+# app/src-tauri/tauri.conf.json (a test keeps them identical).
+MIN_MACOS=14.2
 # Linux: how to get root for apt (the app passes `pkexec`, which asks graphically).
 SUDO=${STENO_SUDO:-sudo}
 
@@ -61,6 +64,11 @@ glibc_version() {
   printf '%s\n' "$v" | grep -Eo '^[0-9]+\.[0-9]+' || true
 }
 
+# macos_version: this Mac's macOS version (X.Y), empty when unknown.
+macos_version() {
+  sw_vers -productVersion 2>/dev/null | grep -Eo '^[0-9]+(\.[0-9]+)?' | awk -F. '{print $1 "." ($2 + 0)}' || true
+}
+
 # Version: argument, otherwise the latest published release.
 VERSION=${1:-}
 if [ -z "$VERSION" ]; then
@@ -76,6 +84,12 @@ ARCH=$(uname -m)
 case "$OS" in
   Darwin)
     [ "$ARCH" = arm64 ] || fail "prebuilt packages are for Apple Silicon Macs only; on this Mac, build from source (README)."
+    # Checked before downloading: the app and its audio sidecar do not start on an older macOS.
+    MACOS=$(macos_version)
+    if [ -n "$MACOS" ] && older "$MACOS.0" "$MIN_MACOS.0"; then
+      fail "macOS $MIN_MACOS or later is required (system audio capture), this Mac has macOS $MACOS.
+  Update macOS first (System Settings, General, Software Update)."
+    fi
     FILE="Steno-$VERSION-macos-arm64.tar.gz" ;;
   Linux)
     [ "$ARCH" = x86_64 ] || fail "prebuilt packages are for amd64 only; on this machine, build from source (README)."
@@ -181,9 +195,15 @@ else
   say "Signed with $ID: permissions are kept across versions."
 fi
 
-say "Downloading the speech models (first install only, a few minutes)…"
-"$APP_DIR/Steno.app/Contents/MacOS/steno-audio" --prefetch-models \
-  || say "Model download failed: Sténo will retry on first use."
+AUDIO="$APP_DIR/Steno.app/Contents/MacOS/steno-audio"
+if ! "$AUDIO" --version >/dev/null; then
+  # Its own message (above, on stderr) says why; a model download would fail the same way.
+  say "The audio component (steno-audio) could not start on this Mac: the speech models were not downloaded. Check with: steno doctor"
+else
+  say "Downloading the speech models (first install only, a few minutes)…"
+  "$AUDIO" --prefetch-models \
+    || say "Model download failed: Sténo will retry on first use."
+fi
 
 say ""
 say "✅ Sténo $VERSION is installed. CLI: $BIN_DIR/steno (add this directory to your PATH if needed)."
