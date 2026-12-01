@@ -296,6 +296,12 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     tracing::info!("tâche {id} ({kind}) démarrée");
     // A job handed to another agent (its quota) runs with it.
     let res = crate::quota::with_job_agent(&job, run(inner, &job)).await;
+    // A meeting started being listened to between two steps of a local summary: tried again later.
+    if res.as_ref().is_err_and(crate::local_summary::ListeningStarted::find) {
+        defer_local_summary(inner, &job);
+        release_audio(inner, &job);
+        return;
+    }
     // Out of quota: the backup agent chosen in Settings, if any, takes the job over.
     let backup = match res.as_ref().err().and_then(crate::quota::exhausted) {
         Some((failing, _)) => crate::quota::backup_for(inner, &job, failing).await,

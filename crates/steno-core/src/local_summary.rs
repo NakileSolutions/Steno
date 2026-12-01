@@ -14,7 +14,9 @@
 //!    actions page.
 //!
 //! Every step is a run of the `local` adapter (`Inner::run_agent`, tier `summary`), with the
-//! scope of the summary: a meeting withdrawn meanwhile stops it like any other run.
+//! scope of the summary: a meeting withdrawn meanwhile stops it like any other run. Between steps,
+//! a meeting being listened to puts the summary back in the queue ([`ListeningStarted`]), and the
+//! whole summary is bounded ([`MAX_PARTS`], [`MAX_TOTAL`]).
 
 use crate::agents::{JsonOutput, RunResult};
 use crate::core::{AgentCall, Inner};
@@ -24,6 +26,7 @@ use crate::report::{ActionJson, ReportJson, split_json};
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 /// Tokens kept out of the context window for the answer and the instructions.
 const RESERVED_TOKENS: usize = 7_000;
@@ -33,6 +36,41 @@ const CHARS_PER_TOKEN: usize = 3;
 const PART_CHARS: usize = 30_000;
 /// Transcript lines quoted as evidence for each checked item.
 const EVIDENCE_LINES: usize = 4;
+/// Parts at most (about 4 hours of meeting): beyond, the meeting is too long for the local AI.
+pub(crate) const MAX_PARTS: usize = 8;
+/// Time a whole summary may take, every step included (each step has its own timeout as well).
+pub(crate) const MAX_TOTAL: Duration = Duration::from_secs(6 * 3600);
+
+/// A meeting started being listened to between two steps of a local summary: the summary job is
+/// put back in the queue (`jobs::execute`) and starts again once listening has stopped, so live
+/// transcription is not slowed down for long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListeningStarted;
+
+impl std::fmt::Display for ListeningStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("écoute en cours : compte rendu local repris après la réunion")
+    }
+}
+
+impl std::error::Error for ListeningStarted {}
+
+impl ListeningStarted {
+    pub(crate) fn find(err: &anyhow::Error) -> bool {
+        err.chain().any(|c| c.is::<ListeningStarted>())
+    }
+}
+
+/// Before each step: stops when a meeting is being listened to, or when the summary has taken too long.
+fn gate(inner: &Inner, started: Instant) -> Result<()> {
+    if inner.db.live_meeting()?.is_some() {
+        return Err(ListeningStarted.into());
+    }
+    if started.elapsed() > MAX_TOTAL {
+        anyhow::bail!("compte rendu local trop long à rédiger : plus de 6 h");
+    }
+    Ok(())
+}
 
 /// What the summary is written from.
 pub(crate) struct Material<'a> {
@@ -215,7 +253,8 @@ fn notes_text(parts: &[PartNotes]) -> String {
     out
 }
 
-async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput) -> Result<RunResult> {
+async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput, started: Instant) -> Result<RunResult> {
+    gate(inner, started)?;
     let call = AgentCall {
         project_rev: m.project_rev,
         json_schema: Some(json),
@@ -235,21 +274,24 @@ pub(crate) async fn write(inner: &Inner, m: &Material<'_>) -> Result<RunResult> 
     let report = |transcript: &str| crate::prompts::report(m.meeting, m.date, transcript, m.notes, m.requests, m.ctx) + &extra;
     let summary = JsonOutput { schema: crate::report::summary_schema(), only: false };
     let budget = n_ctx.saturating_sub(RESERVED_TOKENS) * CHARS_PER_TOKEN;
+    let started = Instant::now();
     let mut prompt = report(m.transcript);
     let mut evidence = m.transcript.to_string();
-    let mut first = if prompt.len() <= budget { Some(run(inner, m, prompt.clone(), summary.clone()).await) } else { None };
+    let mut first = if prompt.len() <= budget { Some(run(inner, m, prompt.clone(), summary.clone(), started).await) } else { None };
     if first.as_ref().is_none_or(|r| r.as_ref().is_err_and(|e| e.chain().any(|c| c.is::<crate::agents::LocalTooLong>()))) {
         // Map: notes of each part, then the summary from the notes.
         let parts = parts(m.transcript, PART_CHARS);
+        if parts.len() > MAX_PARTS {
+            return Err(crate::agents::LocalTooLong.into());
+        }
         tracing::info!("local summary: meeting split into {} parts", parts.len());
         let mut notes = vec![];
         for (i, part) in parts.iter().enumerate() {
-            let r = run(inner, m, part_prompt(m, i + 1, parts.len(), part), JsonOutput { schema: part_schema(), only: true }).await?;
-            notes.push(serde_json::from_str::<PartNotes>(r.answer.trim()).unwrap_or_default());
+            notes.extend(part_notes(inner, m, i + 1, parts.len(), part, started).await?);
         }
         evidence = notes_text(&notes);
         prompt = report(&evidence);
-        first = Some(run(inner, m, prompt.clone(), summary.clone()).await);
+        first = Some(run(inner, m, prompt.clone(), summary.clone(), started).await);
     }
     let mut res = first.unwrap_or_else(|| Err(anyhow::anyhow!("modèle local : aucune réponse")))?;
     res.answer = unwrap_fence(&res.answer);
@@ -259,19 +301,51 @@ pub(crate) async fn write(inner: &Inner, m: &Material<'_>) -> Result<RunResult> 
             "{prompt}\n\n**Rappel** : la réponse précédente était inutilisable. Rédige le compte rendu en Markdown \
              avec les titres de la procédure, sans répéter de ligne, puis termine par le bloc ```json```."
         );
-        res = run(inner, m, again, summary).await?;
+        res = run(inner, m, again, summary, started).await?;
         res.answer = unwrap_fence(&res.answer);
     }
     let people = known_people(m);
-    res.answer = match self_check(inner, m, &res.answer, &evidence, &people).await {
+    res.answer = match self_check(inner, m, &res.answer, &evidence, &people, started).await {
         Ok(checked) => checked,
-        Err(e) if crate::core::SourcesChanged::find(&e).is_some() || crate::agents::AgentError::is_cancelled(&e) => return Err(e),
+        Err(e)
+            if crate::core::SourcesChanged::find(&e).is_some()
+                || crate::agents::AgentError::is_cancelled(&e)
+                || ListeningStarted::find(&e) =>
+        {
+            return Err(e);
+        }
         Err(e) => {
-            tracing::warn!("local summary self-check failed, owners checked only: {e:#}");
-            verify(&res.answer, &evidence, &people, None)
+            // Fails closed: nothing was confirmed, so owners and due dates stay only where the
+            // transcript lines of the item say them.
+            tracing::warn!("local summary self-check failed, every item kept unverified: {e:#}");
+            verify(&res.answer, &evidence, &people, Some(&Check::default()))
         }
     };
     Ok(res)
+}
+
+/// Notes of one part. A small model's JSON can be cut by its token limit: an answer that does
+/// not parse is asked again once as two smaller halves; still unreadable, the summary fails
+/// rather than leaving part of the meeting out without saying so.
+async fn part_notes(inner: &Inner, m: &Material<'_>, i: usize, n: usize, part: &str, started: Instant) -> Result<Vec<PartNotes>> {
+    let json = || JsonOutput { schema: part_schema(), only: true };
+    let r = run(inner, m, part_prompt(m, i, n, part), json(), started).await?;
+    if let Ok(notes) = serde_json::from_str::<PartNotes>(r.answer.trim()) {
+        return Ok(vec![notes]);
+    }
+    tracing::warn!(part = i, "local summary: notes of a part unreadable, asked again in two halves");
+    let mut out = vec![];
+    for half in parts(part, part.len() / 2 + 1) {
+        let r = run(inner, m, part_prompt(m, i, n, &half), json(), started).await?;
+        match serde_json::from_str::<PartNotes>(r.answer.trim()) {
+            Ok(notes) => out.push(notes),
+            Err(e) => {
+                tracing::warn!(part = i, "local summary: notes of half a part still unreadable: {e}");
+                anyhow::bail!("le modèle local n'a pas pu résumer une partie de la réunion");
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// People an action may be given to: the user, the invited participants, the speakers' names.
@@ -367,14 +441,18 @@ fn check_prompt(parsed: &ReportJson, evidence: &str) -> String {
     out
 }
 
-async fn self_check(inner: &Inner, m: &Material<'_>, answer: &str, evidence: &str, people: &[String]) -> Result<String> {
+async fn self_check(inner: &Inner, m: &Material<'_>, answer: &str, evidence: &str, people: &[String], started: Instant) -> Result<String> {
     let (_, json) = split_json(answer);
     let parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
     if parsed.decisions.is_empty() && parsed.actions.is_empty() {
         return Ok(answer.to_string());
     }
-    let r = run(inner, m, check_prompt(&parsed, evidence), JsonOutput { schema: check_schema(), only: true }).await?;
-    let check: Check = serde_json::from_str(r.answer.trim()).unwrap_or_default();
+    let r = run(inner, m, check_prompt(&parsed, evidence), JsonOutput { schema: check_schema(), only: true }, started).await?;
+    // An answer that does not parse confirms nothing: every item is then treated as unverified.
+    let check: Check = serde_json::from_str(r.answer.trim()).unwrap_or_else(|e| {
+        tracing::warn!("local summary self-check unreadable, every item kept unverified: {e}");
+        Check::default()
+    });
     Ok(verify(answer, evidence, people, Some(&check)))
 }
 
@@ -391,7 +469,9 @@ fn owner_known(owner: &str, evidence: &str, people: &[String]) -> bool {
 
 /// Applies the check (items it rejects are removed, owners and dates it does not find are
 /// cleared) and the owner rule, then writes the answer again: the Markdown's « Décisions » and
-/// « Actions » sections follow the verified block when something changed.
+/// « Actions » sections follow the verified block when something changed. An action the check
+/// says nothing about (missing from its answer, or a check that failed) is kept, but unverified:
+/// its owner and due date stay only when its own transcript lines say them.
 pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Option<&Check>) -> String {
     let (md, json) = split_json(answer);
     let Some(json) = json else { return answer.to_string() };
@@ -429,7 +509,19 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
                     }
                     kept.push(a);
                 }
-                None => kept.push(a),
+                None => {
+                    let lines =
+                        evidence_for(&format!("{} {}", a.text, a.owner.as_deref().unwrap_or("")), evidence, EVIDENCE_LINES).join(" ");
+                    if a.owner.as_deref().is_some_and(|o| !owner_known(o, &lines, &[])) {
+                        a.owner = None;
+                        changed = true;
+                    }
+                    if a.due.as_deref().is_some_and(|d| !said_in(d, &lines)) {
+                        a.due = None;
+                        changed = true;
+                    }
+                    kept.push(a);
+                }
             }
         }
         parsed.actions = kept;
@@ -465,6 +557,12 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
         obj.insert("actions".into(), serde_json::Value::Array(acts));
     }
     format!("{md}\n\n```json\n{block}\n```")
+}
+
+/// `text` (a due date) appears in `lines`, accents and case ignored.
+fn said_in(text: &str, lines: &str) -> bool {
+    let t = crate::text::normalize(text);
+    !t.is_empty() && format!(" {} ", crate::text::normalize(lines)).contains(&format!(" {t} "))
 }
 
 /// Replaces the body of the `## <heading…>` section, when there is one (« Aucune » when empty).
@@ -567,6 +665,65 @@ mod tests {
         // Nothing to change: the answer is kept as written.
         let fine = ANSWER.replace("Lucas", "Marie").replace("- Passer à Kafka\n", "").replace(",\"Passer à Kafka\"", "");
         assert_eq!(verify(&fine, TRANSCRIPT, &people, None), fine);
+    }
+
+    /// A check that confirms nothing (unreadable, or silent about an item) keeps the items but
+    /// only the owners and due dates their own transcript lines say.
+    #[test]
+    fn an_unverified_item_keeps_only_what_its_lines_say() {
+        let people = vec!["Moi".to_string(), "Lucas".to_string()];
+        let out = verify(ANSWER, TRANSCRIPT, &people, Some(&Check::default()));
+        let (_, json) = split_json(&out);
+        let r: ReportJson = serde_json::from_value(json.unwrap()).unwrap();
+        assert_eq!(r.decisions.len(), 2, "nothing removed without the check saying so");
+        assert_eq!((r.actions[0].owner.as_deref(), r.actions[0].due.as_deref()), (Some("Marie"), Some("vendredi")), "said in its line");
+        assert_eq!((r.actions[1].owner.as_deref(), r.actions[1].due.as_deref()), (None, None), "Lucas and « lundi » said nowhere near");
+        assert!(said_in("d'ici vendredi", "[00:20] Moi : Marie, tu peux corriger d'ici vendredi ?"));
+        assert!(!said_in("lundi", TRANSCRIPT));
+    }
+
+    #[test]
+    fn listening_and_too_long_are_told_apart() {
+        let e: anyhow::Error = ListeningStarted.into();
+        assert!(ListeningStarted::find(&e.context("compte rendu")));
+        assert_eq!(
+            crate::i18n_messages::localize("en", &ListeningStarted.to_string()),
+            "listening in progress: local summary resumed after the meeting"
+        );
+        let long = (0..(MAX_PARTS + 1) * 3)
+            .map(|i| format!("[{i:02}:00] Eux : {}", "mot ".repeat(PART_CHARS / 15)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(parts(&long, PART_CHARS).len() > MAX_PARTS, "such a meeting is refused as too long");
+    }
+
+    /// Each step first checks that no meeting is being listened to and that the summary has not
+    /// taken too long.
+    #[test]
+    fn steps_stop_while_listening_or_past_the_time_limit() {
+        let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        assert!(gate(&core.inner, Instant::now()).is_ok());
+        if let Some(long_ago) = Instant::now().checked_sub(MAX_TOTAL + Duration::from_secs(1)) {
+            let err = gate(&core.inner, long_ago).unwrap_err().to_string();
+            assert_eq!(err, "compte rendu local trop long à rédiger : plus de 6 h");
+        }
+        core.db()
+            .insert_meeting(&Meeting {
+                id: "live".into(),
+                title: Some("Point Nova".into()),
+                title_source: Some("user".into()),
+                started_at: crate::now_iso(),
+                ended_at: None,
+                status: "live".into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: None,
+            })
+            .unwrap();
+        assert!(ListeningStarted::find(&gate(&core.inner, Instant::now()).unwrap_err()));
     }
 
     #[test]

@@ -577,7 +577,13 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&Run
     match write(inner, &meeting, limit).await {
         // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`. Out of
         // quota: it waits, still in preparation (`quota::defer`), or fails with its job.
-        Err(e) if SourcesChanged::find(&e).is_none() && crate::quota::exhausted(&e).is_none() => {
+        // Listening started between two steps of a local summary: put back in the queue, still in
+        // preparation (`jobs::execute`).
+        Err(e)
+            if SourcesChanged::find(&e).is_none()
+                && crate::quota::exhausted(&e).is_none()
+                && !crate::local_summary::ListeningStarted::find(&e) =>
+        {
             // Writing stopped by a switch to confidential: meeting done, without error.
             let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
             inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
