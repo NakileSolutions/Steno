@@ -570,11 +570,12 @@ written as shown to them. Structure (valeurs par défaut) :
   ni dépôts (aucun chemin, aucune donnée personnelle).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `profile.language`,
-  `audio.input_device`, `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
-  `privacy.auto_export_dir`, `privacy.consent_message` and `agent.custom_command`
-  (`PERSONAL_FIELDS` in `settings/team.rs`). Every other field is exported, `profile.team` and
-  `profile.jira_key_pattern` included.
+  values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
+  `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
+  `privacy.auto_export_dir` and `agent.custom_command` (`PERSONAL_FIELDS` in
+  `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
+  `profile.language` and `privacy.consent_message` included: a team shares its interface language
+  and the wording of its consent message (write it without a personal name).
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another
