@@ -65,11 +65,20 @@ jobs:
       - name: The local AI helper holds no network code
         # steno-llm (llama.cpp) must never reach the network: no socket, resolver, TLS or curl
         # symbol, no libssl or libcurl.
+        # `cargo test` only builds the crate's test harness: the binary is built here.
         run: |
+          cargo build --locked -p steno-llm --bin steno-llm-runner
           B=target/debug/steno-llm-runner
-          test -x "$B"
-          if nm -D --undefined-only "$B" | grep -E ' (socket|connect|getaddrinfo|gethostbyname|SSL_[A-Za-z_]+|curl_[a-z_]+)$'; then exit 1; fi
-          if ldd "$B" | grep -E 'libssl|libcurl'; then exit 1; fi
+          echo "Checking $B"
+          nm -D --undefined-only "$B" > undefined.txt
+          echo "$(wc -l < undefined.txt) undefined dynamic symbols"
+          if grep -E ' (socket|connect|getaddrinfo|gethostbyname|SSL_[A-Za-z_]+|curl_[a-z_]+)$' undefined.txt; then
+            echo "::error::steno-llm-runner uses network functions (listed above)"; exit 1
+          fi
+          ldd "$B"
+          if ldd "$B" | grep -E 'libssl|libcurl'; then echo "::error::steno-llm-runner links a network library"; exit 1; fi
+          rm undefined.txt
+          echo "No network symbol or library"
       - name: Search performance (500 meetings)
         run: cargo test -p steno-core --release --locked --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)

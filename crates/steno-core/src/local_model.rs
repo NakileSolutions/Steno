@@ -229,6 +229,7 @@ pub struct Machine {
 }
 
 /// Total memory in GiB, from `MemTotal` of `/proc/meminfo`.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_meminfo(text: &str) -> Option<u32> {
     let kb: u64 = text.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
     u32::try_from(kb.div_ceil(1024 * 1024)).ok()
