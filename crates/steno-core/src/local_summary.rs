@@ -160,7 +160,7 @@ pub(crate) fn unwrap_fence(answer: &str) -> String {
 pub(crate) fn acceptable(answer: &str) -> bool {
     let (md, json) = split_json(answer);
     let Some(json) = json else { return false };
-    if serde_json::from_value::<ReportJson>(json).is_err() || md.trim().chars().count() < 40 {
+    if ReportJson::read(Some(json)).is_none() || md.trim().chars().count() < 40 {
         return false;
     }
     let mut seen = std::collections::HashMap::new();
@@ -170,30 +170,33 @@ pub(crate) fn acceptable(answer: &str) -> bool {
     seen.values().all(|n| *n <= 4)
 }
 
-/// The answer with a structured block that holds its decisions and actions. When the block is
-/// missing, does not parse, or holds neither (the token limit was reached, say), they are read
-/// from the Markdown, as `report.rs` would, and written as the block: the self-check and the
-/// owner rule ([`verify`]) then apply to them too, instead of saving the Markdown's owners as
-/// they are. A block cut short (no heading after its fence) is dropped from the Markdown.
+/// The answer with a structured block (a JSON object) that holds its decisions and actions, so
+/// `report.rs` never reads the Markdown itself. When the block is missing, does not read as a
+/// report, or holds neither (the token limit was reached, say), they are read from the Markdown
+/// and written as the block: the self-check and the owner rule ([`verify`]) then apply to them
+/// too, instead of saving the Markdown's owners as they are.
 pub(crate) fn with_block(answer: &str) -> String {
     let (md, json) = split_json(answer);
-    let parsed = json.as_ref().and_then(|j| serde_json::from_value::<ReportJson>(j.clone()).ok());
+    let parsed = ReportJson::read(json.clone());
     if parsed.as_ref().is_some_and(|p| !p.decisions.is_empty() || !p.actions.is_empty()) {
         return answer.to_string();
     }
-    let md = match answer.rfind("```json") {
-        Some(fence) if json.is_none() && !answer[fence..].lines().any(|l| l.trim_start().starts_with('#')) => {
+    // The local AI's first fence is the one its helper opens to write the block under the
+    // grammar: an unusable block is dropped from there, unless a heading follows (the fence was
+    // then the Markdown's own).
+    let md = match answer.find("```json") {
+        Some(fence) if parsed.is_none() && !answer[fence..].lines().any(|l| l.trim_start().starts_with('#')) => {
             answer[..fence].trim().to_string()
         }
         _ => md,
     };
     let found = crate::report::parse_markdown(&md);
-    if found.decisions.is_empty() && found.actions.is_empty() {
+    if parsed.is_some() && found.decisions.is_empty() && found.actions.is_empty() {
         return answer.to_string();
     }
-    let mut block = match (json, &parsed) {
+    let mut block = match (json, parsed) {
         (Some(j), Some(_)) => j,
-        _ => serde_json::json!({ "replaces": [], "speakers": {}, "drafts": [] }),
+        _ => serde_json::json!({ "replaces": [], "speakers": [], "drafts": [] }),
     };
     if let Some(obj) = block.as_object_mut() {
         obj.insert("decisions".into(), serde_json::json!(found.decisions));
@@ -512,7 +515,7 @@ fn check_prompt(parsed: &ReportJson, evidence: &str) -> String {
 
 async fn self_check(inner: &Inner, m: &Material<'_>, answer: &str, evidence: &str, people: &[String], started: Instant) -> Result<String> {
     let (_, json) = split_json(answer);
-    let parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
+    let parsed = ReportJson::read(json).unwrap_or_default();
     if parsed.decisions.is_empty() && parsed.actions.is_empty() {
         return Ok(answer.to_string());
     }
@@ -527,13 +530,32 @@ async fn self_check(inner: &Inner, m: &Material<'_>, answer: &str, evidence: &st
 
 /// An owner is kept when the transcript (or the notes) names them, when they are the user, or an
 /// invited participant: otherwise the action has no owner rather than an invented one.
+/// The evidence only counts by what was said: a label (« Intervenant 2 ») names nobody, even
+/// next to a name, and neither the time nor a label speaker of a line can be read as an owner.
 fn owner_known(owner: &str, evidence: &str, people: &[String]) -> bool {
     let o = crate::text::normalize(owner);
-    if o.is_empty() {
+    if o.is_empty() || crate::report::holds_speaker_label(owner) {
         return false;
     }
-    let ev = format!(" {} ", crate::text::normalize(evidence));
+    let said: Vec<&str> = evidence.lines().map(spoken).collect();
+    let ev = format!(" {} ", crate::text::normalize(&said.join("\n")));
     people.iter().any(|p| crate::text::normalize(p) == o) || ev.contains(&format!(" {o} "))
+}
+
+/// A transcript line (`[mm:ss] Speaker : text`) or a note line (`- [mm:ss] …`) without its time,
+/// and without its speaker when that is a label. A named speaker (« Paul : … ») is kept: the
+/// line is theirs.
+fn spoken(line: &str) -> &str {
+    let t = line.trim_start();
+    let t = t.strip_prefix("- ").unwrap_or(t);
+    let t = match t.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((time, rest)) if time.chars().all(|c| c.is_ascii_digit() || c == ':') => rest.trim_start(),
+        _ => t,
+    };
+    match t.split_once(" : ") {
+        Some((who, said)) if crate::report::speaker_label(who) => said,
+        _ => t,
+    }
 }
 
 /// Applies the check (items it rejects are removed, owners and dates it does not find are
@@ -545,7 +567,7 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
     let answer = with_block(answer);
     let (md, json) = split_json(&answer);
     let Some(json) = json else { return answer };
-    let Ok(mut parsed) = serde_json::from_value::<ReportJson>(json.clone()) else { return answer };
+    let Some(mut parsed) = ReportJson::read(Some(json.clone())) else { return answer };
     let find = |items: &[CheckItem], id: String| {
         items.iter().find(|c| c.id.trim().eq_ignore_ascii_case(&id)).map(|c| (c.keep, c.owner_ok, c.due_ok))
     };
@@ -634,7 +656,7 @@ pub(crate) fn verify(answer: &str, evidence: &str, people: &[String], check: Opt
 /// The transcript lines of an action, found from its text alone: a line that only names the owner
 /// (« Lucas est en congé ») is not evidence that they took it.
 fn action_lines(text: &str, evidence: &str) -> String {
-    evidence_for(text, evidence, EVIDENCE_LINES).join(" ")
+    evidence_for(text, evidence, EVIDENCE_LINES).join("\n")
 }
 
 /// `text` (a due date) appears in `lines`, accents and case ignored.
@@ -844,10 +866,61 @@ mod tests {
             assert_eq!(r.actions[1].owner, None, "Lucas is said nowhere near");
             assert!(!out_md.contains("Lucas") && !out_md.contains("Eux-1") && !out_md.contains("```json"), "{out_md}");
         }
-        // Nothing in the Markdown either: the answer is kept as it is.
+        // Nothing in the Markdown either: an empty block, so `report.rs` reads nothing more.
         let empty = "# Daily\n## En bref\nRien de décidé.";
-        assert_eq!(with_block(empty), empty);
+        for answer in [empty.to_string(), format!("{empty}\n\n```json\n{{\"decisions\":[\"Gar")] {
+            let out = with_block(&answer);
+            let (md, json) = split_json(&out);
+            assert_eq!(md, empty);
+            let r = ReportJson::read(json).unwrap();
+            assert!(r.decisions.is_empty() && r.actions.is_empty());
+        }
         assert_eq!(with_block(ANSWER), ANSWER, "a usable block is kept");
+        let usable_empty = format!("{empty}\n\n```json\n{{\"decisions\":[],\"actions\":[]}}\n```");
+        assert_eq!(with_block(&usable_empty), usable_empty);
+    }
+
+    /// Fences hidden in `speakers` keys (which the old schema could not keep backticks out of)
+    /// make `split_json` read a `[]` from a key: that is no block, the Markdown's actions are
+    /// checked instead, and `report.rs` never saves the local AI's owners unchecked.
+    #[test]
+    fn fences_hidden_in_speaker_keys_never_save_unchecked_owners() {
+        let md = ANSWER.split("\n\n```json").next().unwrap();
+        let keys: String = (0..8).map(|i| format!("\"```json [] ``` {i}\":\"x\",")).collect();
+        let block = format!(
+            "{{\"decisions\":[\"Garder le verrou\"],\"actions\":[{{\"owner\":\"Lucas\",\"text\":\"Relire la MR\",\"due\":null,\
+             \"continues\":null}}],\"replaces\":[],\"speakers\":{{{keys}\"Eux-1\":\"Lina\"}},\"drafts\":[]}}"
+        );
+        let answer = format!("{md}\n\n```json\n{block}\n```");
+        assert_eq!(split_json(&answer).1, Some(serde_json::json!([])), "the scenario: a key's `[]` is read");
+        assert!(ReportJson::read(Some(serde_json::json!([]))).is_none(), "a list is no report");
+
+        let local = crate::local_model::AGENT_ID;
+        let out = verify(&with_block(&answer), TRANSCRIPT, &["Moi".to_string()], Some(&Check::default()));
+        let (out_md, r) = crate::report::read_answer(&out, local);
+        assert_eq!(r.decisions, ["Garder le verrou", "Passer à Kafka"], "from the Markdown");
+        let owners: Vec<Option<&str>> = r.actions.iter().map(|a| a.owner.as_deref()).collect();
+        assert_eq!(owners, [Some("Marie"), None], "Marie is said in her action's line, Lucas nowhere");
+        assert!(!out_md.contains("```") && !out_md.contains("Lucas"), "{out_md}");
+
+        // The backstop: an answer of the local AI whose owners were not checked keeps none.
+        let (_, raw) = crate::report::read_answer(&answer, local);
+        assert!(raw.actions.len() == 2 && raw.actions.iter().all(|a| a.owner.is_none()));
+        let (_, cloud) = crate::report::read_answer(&answer, "claude-code");
+        assert_eq!(cloud.actions[1].owner.as_deref(), Some("Lucas"), "a cloud agent's Markdown is read as before");
+    }
+
+    /// Only what was said counts as evidence of an owner: not a line's time, nor its label speaker.
+    #[test]
+    fn labels_in_the_transcript_are_no_evidence_of_an_owner() {
+        let t = "[00:20] Intervenant 2 : je corrige le APP-1234.\n[00:30] Paul : je relis la MR.\n- [00:40] Eux : à voir";
+        for owner in ["[00:20] Intervenant 2", "Intervenant 2", "Intervenant 2 Paul", "Paul (Intervenant 2)", "00:20", "Eux"] {
+            assert!(!owner_known(owner, t, &[]), "{owner}");
+        }
+        assert!(owner_known("Paul", t, &[]), "a named speaker's line is theirs");
+        assert!(owner_known("Marie", "[00:20] Moi : Marie, tu peux corriger ?", &[]));
+        assert_eq!(spoken("- [03:00] Marie — Corriger APP-1234 — vendredi"), "Marie — Corriger APP-1234 — vendredi");
+        assert_eq!(spoken("[APP-1234] reste ouvert"), "[APP-1234] reste ouvert", "not a time");
     }
 
     /// A line that only names the owner is not evidence: the action's own lines must name them.

@@ -169,11 +169,42 @@ pub(crate) struct DraftJson {
 pub(crate) struct ReportJson {
     pub decisions: Vec<String>,
     pub actions: Vec<ActionJson>,
+    /// Names proposed for speaker labels (label → name).
+    #[serde(deserialize_with = "speakers_any")]
     pub speakers: HashMap<String, String>,
     pub drafts: Vec<DraftJson>,
     pub refs: Vec<crate::model::ReportRef>,
     /// Standing decisions of the project that the meeting replaced.
     pub replaces: Vec<ReplaceJson>,
+}
+
+impl ReportJson {
+    /// The block as a report: only a JSON object is one (serde would also read a list, such as
+    /// `[]`, as an empty report).
+    pub(crate) fn read(json: Option<serde_json::Value>) -> Option<Self> {
+        json.filter(serde_json::Value::is_object).and_then(|j| serde_json::from_value(j).ok())
+    }
+}
+
+/// `speakers`, as a map (`{"Eux-1": "Marie"}`, the procedure's example, which cloud agents
+/// follow) or as a list of `{label, name}` (the local AI's schema, whose texts all follow
+/// [`TEXT_PATTERN`]: a map's keys could not).
+fn speakers_any<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<HashMap<String, String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Named {
+        label: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Speakers {
+        Map(HashMap<String, String>),
+        List(Vec<Named>),
+    }
+    Ok(match Speakers::deserialize(d)? {
+        Speakers::Map(m) => m,
+        Speakers::List(l) => l.into_iter().map(|n| (n.label, n.name)).collect(),
+    })
 }
 
 /// Pattern of every text of the summary's block (see [`summary_schema`]).
@@ -182,16 +213,28 @@ pub(crate) const TEXT_PATTERN: &str = "^[^`\"\\\\\\x00-\\x1F\\x7F]*$";
 /// Longest owner read, in characters: an owner is a name, and a longer one is cut first.
 const OWNER_CHARS: usize = 120;
 
+/// Words of speaker labels (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…).
+fn label_word(w: &str) -> bool {
+    matches!(w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur")
+}
+
+/// Normalized words of `text`, hyphens splitting words too (« Eux-1 » → eux, 1).
+fn words(text: &str) -> Vec<String> {
+    crate::text::normalize(text).split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
 /// A speaker label (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…): it names nobody.
-fn speaker_label(text: &str) -> bool {
-    let norm = crate::text::normalize(text);
-    let words: Vec<&str> = norm.split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).collect();
-    let label = |w: &str| matches!(w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur");
-    match words.as_slice() {
-        [w] => label(w),
-        [w, n] => label(w) && n.chars().all(|c| c.is_ascii_digit()),
+pub(crate) fn speaker_label(text: &str) -> bool {
+    match words(text).as_slice() {
+        [w] => label_word(w),
+        [w, n] => label_word(w) && n.chars().all(|c| c.is_ascii_digit()),
         _ => false,
     }
+}
+
+/// `text` holds a numbered speaker label among other words (« Intervenant 2 Paul »).
+pub(crate) fn holds_speaker_label(text: &str) -> bool {
+    words(text).windows(2).any(|p| label_word(&p[0]) && p[1].chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The person an action is given to, as written by an agent: a speaker label (« Eux-2 »,
@@ -237,7 +280,9 @@ pub(crate) fn summary_schema() -> serde_json::Value {
                 &["owner", "text", "due", "continues"],
             )),
             "replaces": list(object(serde_json::json!({ "id": text(), "by": text() }), &["id", "by"])),
-            "speakers": { "type": "object", "additionalProperties": text() },
+            // A list, not a map: a map's keys would follow no pattern (a backtick could hide the
+            // block's fence). `ReportJson` reads both forms.
+            "speakers": list(object(serde_json::json!({ "label": text(), "name": text() }), &["label", "name"])),
             "drafts": list(object(serde_json::json!({ "kind": text(), "target": nullable(), "body": text() }), &["kind", "target", "body"])),
         }),
         &["decisions", "actions", "replaces", "speakers", "drafts"],
@@ -344,6 +389,26 @@ fn bullets(body: &str) -> Vec<String> {
 
 fn strip_md(s: &str) -> String {
     s.replace("**", "").replace('`', "").trim().to_string()
+}
+
+/// An agent's summary: its Markdown without the block, and its decisions and actions, from the
+/// block or else from the Markdown. The local AI's owners are only kept once checked
+/// (`local_summary::verify` runs on the block that `local_summary::with_block` always writes), so
+/// owners read from its Markdown here are dropped.
+pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
+    let (md, json) = split_json(answer);
+    let mut parsed = ReportJson::read(json).unwrap_or_default();
+    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
+        let fb = parse_markdown(&md);
+        parsed.decisions = fb.decisions;
+        parsed.actions = fb.actions;
+        if agent == crate::local_model::AGENT_ID {
+            for a in &mut parsed.actions {
+                a.owner = None;
+            }
+        }
+    }
+    (md, parsed)
 }
 
 /// Repli : décisions et actions lues dans les sections markdown.
@@ -732,13 +797,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         inner.run_agent(call).await
     };
     let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
-    let (md, json) = split_json(&res.answer);
-    let mut parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
-        let fb = parse_markdown(&md);
-        parsed.decisions = fb.decisions;
-        parsed.actions = fb.actions;
-    }
+    let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
     let md = ensure_title(&md, meeting, &date);
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
@@ -907,14 +966,23 @@ mod tests {
             "decisions": ["Garder Postgres"],
             "actions": [{ "owner": "Lina", "text": "Relire la note", "due": null, "continues": 4 }],
             "replaces": [{ "id": "D3", "by": "Garder Postgres" }],
-            "speakers": { "Eux-1": "Lina" },
+            "speakers": [{ "label": "Eux-1", "name": "Lina" }],
             "drafts": [{ "kind": "jira_comment", "target": null, "body": "…" }],
         });
         let r: ReportJson = serde_json::from_value(answer).unwrap();
         assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
-        // Texts never hold a backtick, which could close the block early.
+        assert_eq!(r.speakers["Eux-1"], "Lina");
+        // Texts never hold a backtick, which could close the block early: speaker labels are
+        // texts too (a map's keys would follow no pattern).
         assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], TEXT_PATTERN);
         assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["label"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["name"]["pattern"], TEXT_PATTERN);
+        // The cloud agents' map form is still read; a list is no report.
+        let map: ReportJson = serde_json::from_value(serde_json::json!({ "speakers": { "Eux-2": "Paul" } })).unwrap();
+        assert_eq!(map.speakers["Eux-2"], "Paul");
+        assert!(ReportJson::read(Some(serde_json::json!([]))).is_none());
+        assert!(ReportJson::read(Some(serde_json::json!({ "speakers": [] }))).is_some());
         // No quote, backslash or control character either: what the grammar allows in a text
         // always ends the string and parses.
         assert_eq!(TEXT_PATTERN, r#"^[^`"\\\x00-\x1F\x7F]*$"#);
@@ -922,8 +990,8 @@ mod tests {
 
     #[test]
     fn a_backtick_inside_the_block_does_not_end_it() {
-        // `speakers` keys follow no pattern: a fence in one, or a quoted block in a cloud agent's
-        // draft, stays inside the block.
+        // A cloud agent's `speakers` keys follow no pattern: a fence in one, or a quoted block in
+        // a draft, stays inside the block.
         let answer = "## Résumé\nTexte.\n\n```json\n{\"decisions\":[\"Garder ```json et ``` ici\"],\
                       \"speakers\":{\"Eux-1 ```\":\"Lina\"}}\n```\nFin.";
         let (md, json) = split_json(answer);
