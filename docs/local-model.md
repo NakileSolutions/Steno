@@ -30,8 +30,14 @@ summaries. This page describes how a summary is written and how the models of th
    support are cleared, and an owner who is neither the user, an invited participant, nor named in
    the transcript is cleared whatever the model says. When something changed, the « Décisions »
    and « Actions » sections of the Markdown are rewritten from the verified block.
-5. **Scheduling**: one helper at a time; a summary waits until no meeting is being listened to,
-   then runs at a lower priority (`nice -n 10`, all cores but one).
+   A check that confirms nothing about an item (its answer unreadable, or silent about the item)
+   fails closed: the item stays, but its owner and due date only when its own transcript lines
+   say them. Part notes that do not parse (a JSON cut by the token limit) are asked again once as
+   two halves; still unreadable, the summary fails rather than leaving part of the meeting out.
+5. **Scheduling**: one summary at a time (reserved before it starts); a summary waits until no
+   meeting is being listened to, and is put back in the queue when listening starts between two
+   of its steps; it runs at a lower priority (`nice -n 10`, all cores but one). At most 8 parts
+   and 6 hours per summary.
 
 ## Evaluation
 

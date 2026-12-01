@@ -10,8 +10,11 @@
 //! make llm   # or: GGML_AVX2=ON … cargo build --release -p steno-llm
 //! STENO_LLM=$PWD/target/release/steno-llm-runner STENO_EVAL_MODEL=ministral-3-8b \
 //!   STENO_EVAL_MODELS=<folder holding the .gguf files> \
-//!   cargo test -p steno-cli --release --test local_eval -- --ignored --nocapture
+//!   cargo test -p steno-cli --test local_eval -- --ignored --nocapture
 //! ```
+//!
+//! The test itself runs in a debug build (`STENO_LLM` is only read with debug assertions); the
+//! helper it points to is the release build, which does the work.
 //!
 //! The scores are written to `STENO_EVAL_OUT` (default `target/local-eval-<model>.json`).
 //! `STENO_EVAL_DB=<eval.db>` scores the summary of an earlier run again, without the model.
