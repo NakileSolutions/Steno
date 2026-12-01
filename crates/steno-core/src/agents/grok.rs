@@ -154,7 +154,7 @@ impl AgentAdapter for Grok {
         } else if !req.repos.is_empty() {
             prompt.push_str("\n\nDépôts lisibles (lecture seule, outils Read et Grep) :\n");
             for r in &req.repos {
-                prompt.push_str(&format!("- {}\n", r.display()));
+                prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
             }
         }
         let mut cmd = crate::paths::async_command(bin);

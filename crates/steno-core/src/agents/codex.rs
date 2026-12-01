@@ -207,7 +207,7 @@ impl AgentAdapter for Codex {
         if !req.repos.is_empty() && req.tools != ToolAccess::None {
             prompt.push_str("\n\nDépôts lisibles (lecture seule) :\n");
             for r in &req.repos {
-                prompt.push_str(&format!("- {}\n", r.display()));
+                prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
             }
         }
         if req.tools == ToolAccess::None {
