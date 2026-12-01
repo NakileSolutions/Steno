@@ -256,7 +256,8 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job <run>/
 
 - Job file (JSON): `system` (the instructions, `agent/INSTRUCTIONS.md` as for the other agents),
   `user` (the summary request built by `prompts::report`, unchanged), `mode` (`markdown_json`
-  when the request carries `RunRequest.json_schema`, else `text`), `json_schema`, `n_ctx`,
+  when the request carries `RunRequest.json_schema`, `json` when it asks for JSON only, else
+  `text`), `json_schema`, `n_ctx`,
   `max_tokens`, `max_json_tokens`, `temperature`, `seed`. Written in the run folder (mode 600),
   deleted after the run.
 - Output: the Markdown on stdout; progress events (`loaded`, `prompt`, `generated`, `done` with
@@ -271,6 +272,8 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job <run>/
   `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).
 - The core refuses to run it for another tier than `summary` (`LocalOnly`), and the settings
   never accept it for `search` or `quick`.
+- A summary is several runs (`local_summary.rs`: notes of each part for a long meeting, the
+  summary, a self-check of its decisions and actions): see `docs/local-model.md`.
 - One run at a time (a model takes several GB of memory). A local summary job is put back in the
   queue (tried again 30 s later, holding no job slot) while a meeting is being listened to or the
   local AI is busy, then runs at a lower priority (`nice -n 10`, all cores but one), so live

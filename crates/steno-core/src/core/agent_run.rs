@@ -223,7 +223,7 @@ pub(crate) struct AgentCall<'a> {
     /// Repositories the agent may read.
     pub repos: Option<Vec<PathBuf>>,
     /// See [`RunRequest::json_schema`].
-    pub json_schema: Option<serde_json::Value>,
+    pub json_schema: Option<agents::JsonOutput>,
     /// Agent the prompt was prepared for: the run is dropped if the settings now choose another.
     pub agent: Option<String>,
 }

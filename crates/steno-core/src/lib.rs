@@ -23,6 +23,7 @@ pub(crate) mod instructions;
 pub(crate) mod jobs;
 pub mod live;
 pub mod local_model;
+pub(crate) mod local_summary;
 pub(crate) mod maintenance;
 pub mod model;
 pub mod paths;

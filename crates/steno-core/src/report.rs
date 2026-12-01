@@ -605,13 +605,28 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
     let call = AgentCall {
         project_rev,
-        json_schema: Some(summary_schema()),
+        json_schema: Some(crate::agents::JsonOutput { schema: summary_schema(), only: false }),
         // The request only goes to the agent it was prepared for.
         agent: Some(origin.agent.clone()),
         ..AgentCall::new(Some(meeting), Tier::Summary, prompt)
     };
     let scope = call.scope();
-    let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
+    let res = if origin.agent == crate::local_model::AGENT_ID {
+        // Several short runs of the local AI (parts, summary, self-check): see `local_summary`.
+        let material = crate::local_summary::Material {
+            meeting,
+            project_rev,
+            date: &date,
+            transcript: &transcript,
+            notes: &notes,
+            requests: &requests,
+            ctx: &ctx,
+        };
+        crate::local_summary::write(inner, &material).await
+    } else {
+        inner.run_agent(call).await
+    };
+    let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = split_json(&res.answer);
     let mut parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
     if parsed.decisions.is_empty() && parsed.actions.is_empty() {

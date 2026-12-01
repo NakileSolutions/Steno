@@ -362,9 +362,13 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     assert!(!report.markdown.contains("```json"));
     assert!(c.db().decisions(&id).unwrap().iter().any(|d| d.text.contains("verrou de créneau")));
     assert!(c.db().actions(&id).unwrap().iter().any(|a| a.owner.as_deref() == Some("Marie") && a.text.contains("APP-1234")));
-    let job: serde_json::Value =
-        serde_json::from_str(std::fs::read_to_string(env().join("fake-llm.log")).unwrap().lines().last().unwrap()).unwrap();
-    assert_eq!(job["mode"], "markdown_json");
+    // The summary run (the self-check that follows is a JSON run of its own).
+    let job: serde_json::Value = std::fs::read_to_string(env().join("fake-llm.log"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|j| j["mode"] == "markdown_json")
+        .expect("a summary run");
     assert!(job["json_schema"]["properties"]["actions"].is_object());
     assert!(job["user"].as_str().unwrap().contains("verrou"), "the transcript is in the request");
     assert!(!job["user"].as_str().unwrap().contains("entretien annuel"), "asides never reach the model");
