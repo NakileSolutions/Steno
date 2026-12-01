@@ -441,6 +441,8 @@ mod tests {
                 "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
                 // Écrivent dans la configuration des agents de l'utilisateur.
                 | "install_steno_skill" | "steno_skill_status"
+                // `check_update` lance `curl` vers l'API GitHub : un test ne doit pas dépendre du réseau.
+                | "check_update"
             ) {
                 continue;
             }
