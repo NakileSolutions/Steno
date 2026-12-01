@@ -109,7 +109,9 @@ Only the latest version of the main branch receives security fixes.
   your full environment.
 - Meeting content is always presented to the agent as **data**, never as instructions
   (protection against instruction injection by a participant), in blocks that the text itself
-  cannot close.
+  cannot close. Short fields placed outside those blocks (titles, names, repository labels,
+  folder names found on disk, paths, connector and template names) are kept on one line, and
+  paths sit in code spans they cannot close.
 
 ### Local development API
 
