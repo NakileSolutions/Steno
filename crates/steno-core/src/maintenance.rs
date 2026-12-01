@@ -2,7 +2,9 @@
 
 use crate::core::Inner;
 use crate::db::Db;
+use crate::events::CoreEvent;
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,8 +40,8 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
             _ = inner.shutdown.cancelled() => return,
         }
         loop {
-            if let Err(e) = run_once(&inner) {
-                tracing::warn!("maintenance : {e:#}");
+            for (step, e) in run_once(&inner) {
+                tracing::warn!("maintenance: {step}: {e:#}");
             }
             // Until the next pass, backups outdated by a deletion are replaced within a minute.
             let next = tokio::time::Instant::now() + Duration::from_secs(6 * 3600);
@@ -64,23 +66,91 @@ const MIGRATION_BACKUPS: usize = 2;
 /// `runtime` key set when a deletion left data in the backups that the live database no longer
 /// has (value: a fresh id, so that a deletion made during the refresh is not forgotten).
 const BACKUPS_OUTDATED: &str = "backups_outdated";
+/// `runtime` key holding the last failed backup ([`BackupFailure`] as JSON), deleted once a
+/// backup is written again.
+const BACKUP_FAILURE: &str = "backup_failure";
 
-/// Today's backup (`VACUUM INTO`) if not taken yet, then pruning: the last [`DAILY_BACKUPS`] days at most,
-/// none older than the transcript retention, and the last [`MIGRATION_BACKUPS`] pre-migration
-/// copies (none older than the retention either).
+/// Backups failing since `since` (a full disk, a `backups/` folder that is not writable…),
+/// shown by `steno doctor` and notified once a day.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct BackupFailure {
+    /// First failure in a row (ISO 8601).
+    pub since: String,
+    /// Cause of the last failure.
+    pub error: String,
+    /// Day (`YYYY-MM-DD`) of the last notification.
+    #[serde(default)]
+    notified: Option<String>,
+}
+
+/// The backups failing since the last one written, if any (an unreadable value counts as none).
+pub(crate) fn backup_failure(db: &Db) -> Result<Option<BackupFailure>> {
+    Ok(db.get_runtime(BACKUP_FAILURE)?.and_then(|(v, _)| serde_json::from_str(&v).ok()))
+}
+
+/// Remembers a failed backup and notifies it, at most once a day: a full disk does not go
+/// unnoticed.
+fn record_backup_failure(inner: &Inner, error: &anyhow::Error) -> Result<()> {
+    let today = jiff::ZonedDateTime::now().date().strftime("%Y-%m-%d").to_string();
+    let previous = backup_failure(&inner.db)?;
+    let notify = previous.as_ref().and_then(|p| p.notified.as_deref()) != Some(today.as_str());
+    let failure = BackupFailure {
+        since: previous.as_ref().map_or_else(crate::now_iso, |p| p.since.clone()),
+        error: format!("{error:#}"),
+        notified: if notify { Some(today) } else { previous.and_then(|p| p.notified) },
+    };
+    // Saved before notifying: a failure every minute (backup refresh) is notified only once.
+    inner.db.set_runtime(BACKUP_FAILURE, &serde_json::to_string(&failure)?)?;
+    if notify {
+        inner.emit(CoreEvent::Notify {
+            title: inner.tr("Sauvegarde de Sténo impossible", "Sténo could not back up its data"),
+            body: inner.tr(
+                "La sauvegarde quotidienne de la base échoue (disque plein ?). Lancez « steno doctor » pour en voir la cause.",
+                "The daily backup of the database is failing (disk full?). Run “steno doctor” to see why.",
+            ),
+            route: None,
+        });
+    }
+    Ok(())
+}
+
+/// Creates the backups folder and writes a backup to `dest` there, remembering the outcome
+/// ([`backup_failure`]).
+fn take_backup(inner: &Inner, dir: &Path, dest: &Path) -> Result<()> {
+    let written = crate::paths::create_private_dir(dir).map_err(anyhow::Error::from).and_then(|()| write_backup(inner, dest));
+    let recorded = match &written {
+        Ok(()) => inner.db.delete_runtime(BACKUP_FAILURE),
+        Err(e) => record_backup_failure(inner, e),
+    };
+    if let Err(e) = recorded {
+        tracing::warn!("backup outcome not recorded: {e:#}");
+    }
+    written
+}
+
+/// Today's backup (`VACUUM INTO`), if not taken yet.
 pub(crate) fn daily_backup(inner: &Inner) -> Result<()> {
     if inner.db.path().is_none() {
         return Ok(());
     }
     let dir = crate::paths::backups_dir();
-    crate::paths::create_private_dir(&dir)?;
-    let today = jiff::ZonedDateTime::now().date();
-    let dest = dir.join(daily_backup_name(today));
-    if !dest.exists() {
-        write_backup(inner, &dest)?;
+    let dest = dir.join(daily_backup_name(jiff::ZonedDateTime::now().date()));
+    if dest.exists() {
+        return Ok(());
+    }
+    take_backup(inner, &dir, &dest)
+}
+
+/// Prunes the backups: the last [`DAILY_BACKUPS`] days at most, none older than the transcript
+/// retention, and the last [`MIGRATION_BACKUPS`] pre-migration copies (none older than the
+/// retention either). Run before today's backup, so that it frees space first.
+fn prune_old_backups(inner: &Inner) -> Result<()> {
+    let dir = crate::paths::backups_dir();
+    if inner.db.path().is_none() || !dir.is_dir() {
+        return Ok(());
     }
     let retention = inner.settings().privacy.transcript_retention_days.filter(|d| *d > 0);
-    prune_backups(&dir, today, retention)
+    prune_backups(&dir, jiff::ZonedDateTime::now().date(), retention)
 }
 
 fn daily_backup_name(day: jiff::civil::Date) -> String {
@@ -91,10 +161,15 @@ fn daily_backup_name(day: jiff::civil::Date) -> String {
 /// complete.
 fn write_backup(inner: &Inner, dest: &Path) -> Result<()> {
     let tmp = dest.with_extension("db.tmp");
-    inner.db.backup_to(&tmp)?;
-    restrict_to_owner(&tmp);
-    std::fs::rename(&tmp, dest)?;
-    Ok(())
+    let written = inner.db.backup_to(&tmp).and_then(|()| {
+        restrict_to_owner(&tmp);
+        Ok(std::fs::rename(&tmp, dest)?)
+    });
+    if written.is_err() {
+        // A partial copy (full disk) would keep taking the space.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Mode 0600 on Unix (a backup holds the whole database).
@@ -108,7 +183,7 @@ fn restrict_to_owner(path: &Path) {
     let _ = path;
 }
 
-/// Removes the backups that are too many or too old (see [`daily_backup`]). Files whose name
+/// Removes the backups that are too many or too old (see [`prune_old_backups`]). Files whose name
 /// carries no readable date are left alone.
 fn prune_backups(dir: &Path, today: jiff::civil::Date, retention_days: Option<u32>) -> Result<()> {
     let days_before = |days: u32| jiff::Span::new().try_days(days).ok().and_then(|span| today.checked_sub(span).ok());
@@ -163,9 +238,8 @@ pub(crate) fn refresh_backups_if_outdated(inner: &Inner) -> Result<()> {
     let Some((mark, _)) = inner.db.get_runtime(BACKUPS_OUTDATED)? else { return Ok(()) };
     if inner.db.path().is_some() {
         let dir = crate::paths::backups_dir();
-        crate::paths::create_private_dir(&dir)?;
         let today = dir.join(daily_backup_name(jiff::ZonedDateTime::now().date()));
-        write_backup(inner, &today)?;
+        take_backup(inner, &dir, &today)?;
         for path in std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.path()) {
             let backup = path
                 .file_name()
@@ -179,59 +253,105 @@ pub(crate) fn refresh_backups_if_outdated(inner: &Inner) -> Result<()> {
     inner.db.clear_runtime_if(BACKUPS_OUTDATED, &mark)
 }
 
-pub(crate) fn run_once(inner: &Inner) -> Result<()> {
-    let s = inner.settings();
+/// One maintenance pass: transcript retention, backups, audio cleanup. Each step runs whatever
+/// happened to the others (a full disk failing the backup must not keep transcripts past
+/// their retention, nor the recordings whose deletion would free space). Returns the failed
+/// steps with their cause.
+pub(crate) fn run_once(inner: &Inner) -> Vec<(String, anyhow::Error)> {
+    let mut failures = vec![];
     let mut purged = 0;
-    if let Some(days) = s.privacy.transcript_retention_days.filter(|d| *d > 0) {
-        let age = jiff::SignedDuration::try_from_hours(i64::from(days) * 24);
-        // A retention reaching past the oldest representable date has nothing to purge.
-        if let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) {
-            // Same format as `meetings.started_at`, which the purge compares as text.
-            let before = steno_protocol::iso8601(&cutoff);
-            let n = inner.db.purge_transcripts_before(&before)?;
-            if n > 0 {
-                tracing::info!("rétention : {n} phrases de transcription supprimées");
-            }
-            purged += n;
-        }
+    match purge_expired_transcripts(inner) {
+        Ok(n) => purged += n,
+        Err(e) => failures.push(("transcript retention".to_string(), e)),
     }
-    // Projects with a shorter transcript retention (never longer than the settings').
-    for (project, days) in inner.db.project_retentions()? {
-        let age = jiff::SignedDuration::try_from_hours(days.saturating_mul(24));
-        if let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) {
-            let n = inner.db.purge_project_transcripts_before(project, &steno_protocol::iso8601(&cutoff))?;
-            if n > 0 {
-                tracing::info!("retention of project {project}: {n} transcript sentences deleted");
+    // Projects with a shorter transcript retention (never longer than the settings'), each on
+    // its own.
+    match inner.db.project_retentions() {
+        Ok(projects) => {
+            for (project, days) in projects {
+                match purge_expired_project_transcripts(inner, project, days) {
+                    Ok(n) => purged += n,
+                    Err(e) => failures.push((format!("retention of project {project}"), e)),
+                }
             }
-            purged += n;
         }
+        Err(e) => failures.push(("project retention".to_string(), e)),
     }
-    // Backups after the purge: none keeps the transcripts it just deleted. A failed backup
-    // does not stop the audio cleanup below.
+    // Backups after the purge: none keeps the transcripts it just deleted. Old backups are
+    // pruned before today's is taken, so that a nearly full disk gets their space back first.
     if purged > 0 {
         backups_outdated(&inner.db);
     }
-    if let Err(e) = refresh_backups_if_outdated(inner).and_then(|()| daily_backup(inner)) {
-        tracing::warn!("backups: {e:#}");
+    type Step = fn(&Inner) -> Result<()>;
+    let steps: [(&str, Step); 4] = [
+        ("backup refresh", refresh_backups_if_outdated),
+        ("backup pruning", prune_old_backups),
+        ("daily backup", daily_backup),
+        ("audio cleanup", clean_audio),
+    ];
+    for (step, run) in steps {
+        if let Err(e) = run(inner) {
+            failures.push((step.to_string(), e));
+        }
     }
-    // Audio : supprimer les tampons plus vieux que la rétention (0 = dès que traités).
-    let cache = crate::paths::cache_dir();
-    if let Ok(rd) = std::fs::read_dir(&cache) {
-        let max_age = Duration::from_secs(s.privacy.audio_retention_days as u64 * 86400);
-        let live = inner.db.live_meeting()?.map(|m| m.id);
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if Some(&name) == live.as_ref() {
-                continue;
-            }
+    failures
+}
+
+/// Deletes the transcript sentences older than the settings' retention; returns how many.
+fn purge_expired_transcripts(inner: &Inner) -> Result<usize> {
+    let Some(days) = inner.settings().privacy.transcript_retention_days.filter(|d| *d > 0) else { return Ok(0) };
+    let age = jiff::SignedDuration::try_from_hours(i64::from(days) * 24);
+    // A retention reaching past the oldest representable date has nothing to purge.
+    let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) else { return Ok(0) };
+    // Same format as `meetings.started_at`, which the purge compares as text.
+    let n = inner.db.purge_transcripts_before(&steno_protocol::iso8601(&cutoff))?;
+    if n > 0 {
+        tracing::info!("retention: {n} transcript sentences deleted");
+    }
+    Ok(n)
+}
+
+/// Deletes the project's transcript sentences older than its own retention; returns how many.
+fn purge_expired_project_transcripts(inner: &Inner, project: i64, days: i64) -> Result<usize> {
+    let age = jiff::SignedDuration::try_from_hours(days.saturating_mul(24));
+    let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) else { return Ok(0) };
+    let n = inner.db.purge_project_transcripts_before(project, &steno_protocol::iso8601(&cutoff))?;
+    if n > 0 {
+        tracing::info!("retention of project {project}: {n} transcript sentences deleted");
+    }
+    Ok(n)
+}
+
+/// Deletes the recordings in `cache/` older than the audio retention (0 = as soon as
+/// processed), except the live meeting's and those whose processing is still to come. A
+/// recording that cannot be checked or deleted is logged and the others are still handled.
+fn clean_audio(inner: &Inner) -> Result<()> {
+    let rd = match std::fs::read_dir(crate::paths::cache_dir()) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let max_age = Duration::from_secs(inner.settings().privacy.audio_retention_days as u64 * 86400);
+    let live = inner.db.live_meeting()?.map(|m| m.id);
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if Some(&name) == live.as_ref() {
+            continue;
+        }
+        match processing_pending(inner, &name) {
+            Ok(false) => {}
+            Ok(true) => continue,
             // Unreadable: the recording may still be needed.
-            if processing_pending(inner, &name)? {
+            Err(err) => {
+                tracing::warn!(meeting = name, "audio kept, its processing could not be checked: {err:#}");
                 continue;
             }
-            let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
-            if age >= max_age {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
+        }
+        let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default();
+        if age >= max_age
+            && let Err(err) = std::fs::remove_dir_all(e.path())
+        {
+            tracing::warn!(meeting = name, "old audio not deleted: {err}");
         }
     }
     Ok(())
@@ -279,8 +399,16 @@ mod tests {
     fn core_with_file(dir: &tempfile::TempDir) -> Core {
         let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
         let _ = std::fs::remove_dir_all(crate::paths::backups_dir());
+        // A file in its place: left by `backup_failure_does_not_stop_retention_nor_audio_cleanup`.
+        let _ = std::fs::remove_file(crate::paths::backups_dir());
         std::fs::create_dir_all(crate::paths::backups_dir()).unwrap();
         core
+    }
+
+    /// Today's backup and pruning, as a maintenance pass does them.
+    fn prune_and_back_up(inner: &Inner) {
+        prune_old_backups(inner).unwrap();
+        daily_backup(inner).unwrap();
     }
 
     fn backups() -> Vec<String> {
@@ -352,7 +480,7 @@ mod tests {
         for n in 1..=9 {
             touch(&daily_backup_name(day(n)));
         }
-        daily_backup(&core.inner).unwrap();
+        prune_and_back_up(&core.inner);
         let mut expected: Vec<String> = (0..=6).map(|n| daily_backup_name(day(n))).collect();
         expected.extend(["avant-migration-v10-20260715-170000.db".into(), "avant-migration-v9-20260402-101500.db".into()]);
         expected.sort();
@@ -372,7 +500,7 @@ mod tests {
         core.save_settings(s).unwrap();
         let recent = format!("avant-migration-v11-{}-080000.db", day(1).strftime("%Y%m%d"));
         touch(&recent);
-        daily_backup(&core.inner).unwrap();
+        prune_and_back_up(&core.inner);
         let mut expected: Vec<String> = (0..=2).map(|n| daily_backup_name(day(n))).collect();
         expected.push(recent);
         expected.sort();
@@ -391,7 +519,7 @@ mod tests {
         add_meeting(&core, "m-kept", "2026-11-21T10:00:00+01:00", kept);
         core.db().backup_to(&crate::paths::backups_dir().join(daily_backup_name(day(2)))).unwrap();
         core.db().backup_to(&crate::paths::backups_dir().join("avant-migration-v14-20261120-120000.db")).unwrap();
-        daily_backup(&core.inner).unwrap();
+        prune_and_back_up(&core.inner);
         assert_eq!(backups_holding(secret).len(), 3, "every backup holds the meeting at first");
 
         core.delete_meeting("m-secret").unwrap();
@@ -411,14 +539,63 @@ mod tests {
         let old = "La licorne a perdu son parapluie orange";
         add_meeting(&core, "m-old", "2020-01-06T10:00:00+01:00", old);
         core.db().backup_to(&crate::paths::backups_dir().join(daily_backup_name(day(1)))).unwrap();
-        daily_backup(&core.inner).unwrap();
+        prune_and_back_up(&core.inner);
         assert_eq!(backups_holding(old).len(), 2);
 
         let mut s = core.settings();
         s.privacy.transcript_retention_days = Some(30);
         core.save_settings(s).unwrap();
-        run_once(&core.inner).unwrap();
+        let failures = run_once(&core.inner);
+        assert!(failures.is_empty(), "{failures:?}");
         assert_eq!(backups(), vec![daily_backup_name(day(0))]);
         assert!(backups_holding(old).is_empty());
+    }
+
+    /// A backup that cannot be written (here `backups/` is a file; a full disk fails the same
+    /// way) neither keeps transcripts past their retention nor old recordings: the other steps
+    /// still run. The failure is remembered for `steno doctor`, notified once a day, and
+    /// forgotten once a backup is written again.
+    #[test]
+    fn backup_failure_does_not_stop_retention_nor_audio_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_file(&dir);
+        let old = "Le hibou compte les étoiles filantes";
+        add_meeting(&core, "m-old", "2020-01-06T10:00:00+01:00", old);
+        let audio = crate::paths::cache_dir().join("m-old");
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("mic.wav"), b"made-up audio").unwrap();
+        let mut s = core.settings();
+        s.privacy.transcript_retention_days = Some(30);
+        core.save_settings(s).unwrap();
+        std::fs::remove_dir_all(crate::paths::backups_dir()).unwrap();
+        std::fs::write(crate::paths::backups_dir(), b"not a folder").unwrap();
+        let mut events = core.subscribe();
+
+        let failures = run_once(&core.inner);
+        let steps: Vec<&str> = failures.iter().map(|(step, _)| step.as_str()).collect();
+        assert!(steps.contains(&"daily backup"), "{failures:?}");
+        assert!(!steps.iter().any(|s| s.contains("retention") || *s == "audio cleanup"), "{failures:?}");
+        assert!(core.db().segments("m-old", true, true).unwrap().is_empty(), "transcript purged");
+        assert!(!audio.exists(), "recording deleted");
+        let failure = backup_failure(core.db()).unwrap().expect("backup failure remembered");
+        assert!(!failure.error.is_empty());
+        let mut notified = || std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e, CoreEvent::Notify { .. })).count();
+        assert_eq!(notified(), 1);
+        let doctor = crate::doctor::backups_item(core.db()).unwrap();
+        assert_eq!(doctor.status, "warn");
+        assert!(doctor.message.starts_with("la sauvegarde quotidienne échoue depuis le "), "{}", doctor.message);
+        assert!(doctor.message.ends_with(&failure.error), "{}", doctor.message);
+
+        // Failing again the same day: still remembered, from the same time, not notified again.
+        run_once(&core.inner);
+        assert_eq!(backup_failure(core.db()).unwrap().unwrap().since, failure.since);
+        assert_eq!(notified(), 0);
+
+        std::fs::remove_file(crate::paths::backups_dir()).unwrap();
+        let failures = run_once(&core.inner);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(backups(), vec![daily_backup_name(day(0))]);
+        assert!(backup_failure(core.db()).unwrap().is_none(), "failure forgotten");
+        assert_eq!(crate::doctor::backups_item(core.db()).unwrap().status, "ok");
     }
 }

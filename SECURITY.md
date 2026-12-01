@@ -40,6 +40,10 @@ Only the latest version of the main branch receives security fixes.
   Backups never outlive deleted data for long: after you delete a meeting (or a project with
   its meetings), or once the retention deleted transcripts, Sténo takes today's backup again
   and deletes every other one, within a minute (or at the next start if it was closed first).
+
+  A failed backup (full disk, `backups/` not writable) does not stop the rest of the
+  maintenance: transcripts past their retention and old audio are still deleted. The failure
+  is logged, notified once a day and shown by `steno doctor` until a backup is written again.
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
   the database; the original file is not kept.
 - **"Delete everything"** (Settings → Privacy) deletes every meeting (transcript, speakers,
