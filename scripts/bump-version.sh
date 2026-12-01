@@ -13,5 +13,7 @@ replace "s/\"version\": \"$OLD\"/\"version\": \"$NEW\"/" app/src-tauri/tauri.con
 replace "s/static let version = \"$OLD\"/static let version = \"$NEW\"/" audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift
 replace "s#<string>$OLD</string>#<string>$NEW</string>#" audio/StenoAudio/Info.plist
 (cd app/ui && npm install --package-lock-only --silent >/dev/null)
-cargo update --workspace --quiet 2>/dev/null || cargo generate-lockfile --quiet
+# Only the workspace members change in Cargo.lock. No fallback on failure: regenerating the
+# lockfile would upgrade every dependency in the version pull request.
+cargo update --workspace --quiet
 echo "Version $OLD → $NEW. Review, then commit: git commit -am \"Version $NEW\""
