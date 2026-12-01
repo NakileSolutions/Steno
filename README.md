@@ -40,8 +40,8 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Summary**: decisions, actions (who / what / when), open questions, technical points, your
   notes. Asides never appear in it.
 - **Context and documents**: free text and attached documents (PDF, Excel, CSV, Word,
-  Markdown…) to steer the summary; an "⚠️ Important changes" section flags whatever
-  contradicts the context. A delay after the meeting leaves time to add them.
+  Markdown…; not encrypted PDFs) to steer the summary; an "⚠️ Important changes" section flags
+  whatever contradicts the context. A delay after the meeting leaves time to add them.
 - **Meeting preparation**: upcoming meetings (planned in Sténo or read from the calendar:
   macOS Calendar; on Linux, GNOME Calendar / Evolution, Google or Microsoft 365 online
   accounts, or `.ics` files and URLs), invited participants to name the speakers, and

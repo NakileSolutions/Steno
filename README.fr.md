@@ -37,8 +37,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Compte rendu** : décisions, actions qui / quoi / échéance, questions ouvertes, points
   techniques, vos notes. Les apartés n'y figurent jamais.
 - **Contexte et documents** : texte libre et documents joints (PDF, Excel, CSV, Word,
-  Markdown…) pour orienter le compte rendu ; une section « ⚠️ Changements importants » signale
-  ce qui contredit le contexte. Un délai après la réunion laisse le temps de les ajouter.
+  Markdown… ; pas de PDF chiffré) pour orienter le compte rendu ; une section « ⚠️ Changements
+  importants » signale ce qui contredit le contexte. Un délai après la réunion laisse le temps
+  de les ajouter.
 - **Préparation des réunions** : réunions à venir (prévues dans Sténo ou lues dans le
   calendrier : Calendrier de macOS ; sous Linux, GNOME Agenda / Evolution, comptes en ligne
   Google ou Microsoft 365, ou fichiers et adresses `.ics`), participants invités pour nommer les intervenants, et préparation
