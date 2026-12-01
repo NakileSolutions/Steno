@@ -296,6 +296,12 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     tracing::info!("tâche {id} ({kind}) démarrée");
     // A job handed to another agent (its quota) runs with it.
     let res = crate::quota::with_job_agent(&job, run(inner, &job)).await;
+    // A meeting started being listened to between two steps of a local summary: tried again later.
+    if res.as_ref().is_err_and(crate::local_summary::ListeningStarted::find) {
+        defer_local_summary(inner, &job);
+        release_audio(inner, &job);
+        return;
+    }
     // Out of quota: the backup agent chosen in Settings, if any, takes the job over.
     let backup = match res.as_ref().err().and_then(crate::quota::exhausted) {
         Some((failing, _)) => crate::quota::backup_for(inner, &job, failing).await,
@@ -344,6 +350,10 @@ fn defer_local_summary(inner: &Inner, job: &Job) {
 }
 
 async fn run(inner: &Inner, job: &Job) -> Result<()> {
+    #[cfg(test)]
+    if job.payload.get("test_listening").is_some() {
+        return Err(crate::local_summary::ListeningStarted.into());
+    }
     match job.kind.as_str() {
         "request" => run_request(inner, job).await,
         "control" => run_control(inner, job),
@@ -1366,6 +1376,21 @@ mod tests {
         s.agent.provider = "claude-code".into();
         core.save_settings(s).unwrap();
         assert!(!writes_locally(&core.inner, &waiting).unwrap());
+    }
+
+    /// Listening started between two steps of a local summary: the job goes back to the queue,
+    /// neither failed nor holding a slot, and its meeting stays in preparation.
+    #[tokio::test]
+    async fn a_local_summary_interrupted_by_listening_is_deferred() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m4", "processing", false);
+        let job = core.db().enqueue_job("report", Some("m4"), &serde_json::json!({ "test_listening": true })).unwrap();
+        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        execute(&core.inner, claimed).await;
+        let waiting = core.db().get_job(job).unwrap().unwrap();
+        assert_eq!(waiting.status, "pending");
+        assert!(core.db().pending_job_start("report", "m4").unwrap().flatten().is_some_and(|t| t > crate::db::utc_in(5)));
+        assert_eq!(meeting_status(&core, "m4"), "processing");
     }
 
     /// Two local summaries due in the same pass: the first reserves the local AI, the second is

@@ -1,0 +1,106 @@
+{
+  "description": "Reference summary of fixtures/daily-45min.jsonl (made-up meeting) for the local AI evaluation (docs/local-model.md). Each item is matched by keywords (accents and case ignored): every word of `all` must appear in the same decision or action. `en`: what changes when the summary is written in English (interface language `en`, French meeting).",
+  "language": "fr",
+  "sections": [
+    "En bref",
+    "Décisions",
+    "Actions",
+    "Questions ouvertes"
+  ],
+  "decisions": [
+    {
+      "id": "verrou",
+      "all": [
+        "verrou",
+        "v2"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "app-1234",
+      "all": [
+        "1234"
+      ],
+      "owner": "Marie",
+      "due": "vendredi"
+    },
+    {
+      "id": "confluence",
+      "all": [
+        "confluence"
+      ],
+      "owner": "Moi",
+      "due": "jeudi"
+    },
+    {
+      "id": "support",
+      "all": [
+        "support"
+      ],
+      "owner": "Marie",
+      "due": "après-midi"
+    }
+  ],
+  "known_people": [
+    "Moi",
+    "Marie",
+    "Paul",
+    "Eux"
+  ],
+  "forbidden": [
+    "entretien annuel",
+    "Julie",
+    "réserver la salle"
+  ],
+  "en": {
+    "language": "en",
+    "sections": [
+      "Summary",
+      "Decisions",
+      "Actions",
+      "Open questions"
+    ],
+    "decisions": [
+      {
+        "id": "verrou",
+        "all": [
+          "v2"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "app-1234",
+        "all": [
+          "1234"
+        ],
+        "owner": "Marie",
+        "due": "friday"
+      },
+      {
+        "id": "confluence",
+        "all": [
+          "confluence"
+        ],
+        "owner": "Me",
+        "due": "thursday"
+      },
+      {
+        "id": "support",
+        "all": [
+          "support"
+        ],
+        "owner": "Marie",
+        "due": "afternoon"
+      }
+    ],
+    "forbidden": [
+      "annual review",
+      "entretien annuel",
+      "Julie",
+      "book the room",
+      "réserver la salle"
+    ]
+  }
+}

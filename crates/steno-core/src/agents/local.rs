@@ -44,12 +44,17 @@ impl std::fmt::Display for TooLong {
 impl std::error::Error for TooLong {}
 
 /// Generation request written for the helper (`steno-llm generate --job`).
-pub(crate) fn job(system: &str, prompt: &str, json_schema: Option<&serde_json::Value>, n_ctx: u32) -> serde_json::Value {
+pub(crate) fn job(system: &str, prompt: &str, json: Option<&JsonOutput>, n_ctx: u32) -> serde_json::Value {
+    let mode = match json {
+        Some(j) if j.only => "json",
+        Some(_) => "markdown_json",
+        None => "text",
+    };
     serde_json::json!({
         "system": system,
         "user": prompt,
-        "mode": if json_schema.is_some() { "markdown_json" } else { "text" },
-        "json_schema": json_schema,
+        "mode": mode,
+        "json_schema": json.map(|j| &j.schema),
         "n_ctx": n_ctx,
         "max_tokens": 3000,
         "max_json_tokens": 2500,
@@ -180,9 +185,12 @@ mod tests {
     #[test]
     fn a_summary_job_constrains_its_json_block() {
         let schema = serde_json::json!({ "type": "object" });
-        let j = job("consignes", "demande", Some(&schema), 32_768);
+        let out = JsonOutput { schema: schema.clone(), only: false };
+        let j = job("consignes", "demande", Some(&out), 32_768);
         assert_eq!(j["mode"], "markdown_json");
         assert_eq!(j["json_schema"], schema);
+        let j = job("consignes", "demande", Some(&JsonOutput { only: true, ..out }), 32_768);
+        assert_eq!(j["mode"], "json");
         assert_eq!(j["n_ctx"], 32_768);
         let j = job("", "dis OK", None, 8192);
         assert_eq!(j["mode"], "text");

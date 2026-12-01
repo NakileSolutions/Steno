@@ -418,7 +418,8 @@ pub struct RunRequest {
     pub run_id: String,              // unique run id (temporary files)
     pub hook_exe: Option<PathBuf>,   // executable that answers `policy-hook <file>`
     pub skills: bool,                // let the agent use the user's skills (searches only)
-    pub json_schema: Option<Value>,  // schema of the final ```json block (summaries): `local` constrains its decoding to it
+    pub json_schema: Option<JsonOutput>, // { schema, only }: JSON expected (summaries): Markdown ending with a ```json
+                                     // block, or JSON only; `local` constrains its decoding to the schema
 }
 
 pub struct ModelInfo { pub id: String, pub name: String, pub note: Option<String> }

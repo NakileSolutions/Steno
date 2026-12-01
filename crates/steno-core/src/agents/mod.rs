@@ -33,7 +33,7 @@ pub(crate) use custom::Custom;
 pub(crate) use error::AgentError;
 pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
-pub(crate) use local::{Local, reserve as reserve_local};
+pub(crate) use local::{Local, TooLong as LocalTooLong, reserve as reserve_local};
 pub(crate) use opencode::OpenCode;
 pub(crate) use sessions::RunTrace;
 
@@ -138,9 +138,17 @@ pub(crate) struct RunRequest {
     pub hook_exe: Option<PathBuf>,
     /// Laisser l'agent utiliser les skills de l'utilisateur (recherches seulement).
     pub skills: bool,
-    /// JSON schema of the ```` ```json ```` block the answer ends with (summaries). An adapter that
-    /// can constrain its decoding to it does (`local`); the others rely on the prompt.
-    pub json_schema: Option<serde_json::Value>,
+    /// JSON expected in the answer (summaries). An adapter that can constrain its decoding to
+    /// the schema does (`local`); the others rely on the prompt.
+    pub json_schema: Option<JsonOutput>,
+}
+
+/// Structured part of an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct JsonOutput {
+    pub schema: serde_json::Value,
+    /// The whole answer is the JSON value; otherwise Markdown ending with a ```` ```json ```` block.
+    pub only: bool,
 }
 
 impl RunRequest {
