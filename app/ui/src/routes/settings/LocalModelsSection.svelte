@@ -6,6 +6,7 @@
   import { api, onEvent } from '../../lib/api';
   import type { LocalModelEntry, LocalModelStatus, Settings } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
+  import { refreshCapabilities } from '../../lib/capabilities.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tk } from '../../lib/i18n.svelte';
 
@@ -67,6 +68,7 @@
     busy = e.id;
     try {
       status = await api.deleteLocalModel(e.id);
+      void refreshCapabilities();
     } catch (err) {
       toastError(err);
     } finally {

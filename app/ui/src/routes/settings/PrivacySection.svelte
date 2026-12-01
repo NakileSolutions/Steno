@@ -83,8 +83,15 @@
   </div>
 </div>
 <div class="field">
-  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Transcrites, mais jamais envoyées à l’IA (marquées confidentielles) si le titre contient l’un de ces mots.')}</span></div>
+  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Transcrites, mais marquées confidentielles si le titre contient l’un de ces mots.')}</span></div>
   <div class="field-body"><TagInput bind:values={settings.privacy.excluded_titles} label={t('Titres exclus')} placeholder={t('Ex. RH, médical…')} /></div>
+</div>
+<div class="field">
+  <div class="field-label">{t('Réunions confidentielles')}<span class="hint">{t('Aucun appel à une IA qui quitte l’ordinateur : ni agent IA, ni agent de secours, ni corrélation, ni question, ni export automatique.')}</span></div>
+  <div class="field-body">
+    <label class="check toggle"><span>{t('Compte rendu local pour les réunions confidentielles')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.confidential_local_summary} /></label>
+    <p class="small faint">{t('Rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi. Il faut un modèle téléchargé (Réglages → Agent IA → IA locale) ; sinon, pas de compte rendu.')}</p>
+  </div>
 </div>
 <div class="field danger-zone">
   <div class="field-label">{t('Tout supprimer')}</div>

@@ -189,6 +189,10 @@ capability gating (`agent_capabilities`: greyed-out buttons with their reason, A
 `Unavailable` / HTTP 409, voice commands refused, native menu), doctor estimate. Verified on
 Linux x86-64 (CPU); not yet run on a Mac (Metal) — to check: `make app` with the Metal build,
 speed of a summary, signing of `steno-llm` inside the bundle.
+Confidential meetings and projects (D-001): summary by the local AI only, setting
+`privacy.confidential_local_summary` (on by default), local-only runs checked on the resolved
+adapter right before they start (`confidential_meeting_summary_is_local_only`,
+`core::capabilities::tests::confidential_runs_reach_the_local_ai_only`).
 
 ### P2 — Features to refine
 - Wake word: tune the verbs and variants on real Parakeet transcripts, and run through the voice test on the Voice screen on a Mac.

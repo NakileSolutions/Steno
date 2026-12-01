@@ -12,7 +12,7 @@ context, the decision, its consequences and the related issues and pull requests
 ## D-001 — Confidential meetings may get a summary, written by the local model only
 
 - **Date**: 2026-12-01
-- **Status**: accepted; implementation in progress (#507)
+- **Status**: implemented (#PRNUM)
 - **Replaces**: the summary part of "confidential meeting = no AI call" (`PLAN.md` §3 schema
   comment, §5 "no AI job", §7.1 "always, except for confidential meetings", §13 "Privacy" row;
   `SECURITY.md` "Confidential meeting"; the confidentiality texts of both READMEs and the UI).

@@ -529,7 +529,8 @@ written as shown to them. Structure (valeurs par défaut) :
   },
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
-               "auto_export_dir": null, "excluded_titles": [] },
+               "auto_export_dir": null, "excluded_titles": [],
+               "confidential_local_summary": true },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
                "theme": "auto" },  // auto | light | dark (thème natif de toutes les fenêtres)
   "report": { "default_template": "standard",   // format utilisé quand la réunion n'en choisit pas
@@ -586,6 +587,17 @@ written as shown to them. Structure (valeurs par défaut) :
   the meeting's status). The switch cancels its pending jobs and runs, as
   `set_confidential(id, true)` does; a title without an excluded word never makes a meeting
   non-confidential again.
+- `privacy.confidential_local_summary` (D-001 in `docs/decisions.md`, default `true`): a
+  confidential meeting (or a meeting of a confidential project) makes no AI call that leaves the
+  computer; with this on and a local model ready (helper installed, the chosen model downloaded
+  and checked), its summary is written by the local AI, whatever `agent.provider`,
+  `agent.tiers.summary`, the project's agents and `agent.quota_backup` say. The run is marked
+  local-only: the core refuses it unless the adapter it resolved, checked right before the run,
+  is `local`, without tools, for the summary only. Correlation, questions, action checks,
+  project status, meeting preparation and the automatic export stay refused; its actions and
+  decisions are never carried into the project's other meetings, and none of theirs into its
+  summary. Off, or without a local model: no summary at all (`regenerate_report` refused), as
+  before. Personal (not in team exports).
 - `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
@@ -599,7 +611,8 @@ written as shown to them. Structure (valeurs par défaut) :
   ignored on import (an older export that still has them never overwrites the importer's own
   values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
-  `privacy.auto_export_dir`, `agent.custom_command`, `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
+  `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
+  `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
   `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
   `profile.language` and `privacy.consent_message` included: a team shares its interface language
   and the wording of its consent message (write it without a personal name).
@@ -765,7 +778,9 @@ type Settings = /* section 4 */;
 ```ts
 type AgentCapabilities = { local_only: boolean /* the local AI is the main engine */;
   agent_features: boolean /* questions, correlation, action checks, project status, format suggestion, meeting preparation */;
-  local_summary: boolean /* the summaries are written by the local AI */ };
+  local_summary: boolean /* the summaries are written by the local AI */,
+  confidential_summary: boolean /* a confidential meeting gets a summary written by the local AI
+    (D-001): `privacy.confidential_local_summary` on and a local model ready */ };
 type LocalModelEntry = { id: string; name: string; size_class: "fast" | "balanced" | "best"; file: string; url: string;
   sha256: string; size: number /* bytes */; license: string; author: string; languages: string[]; params_b: number;
   min_ram_gb: number; n_ctx: number; quality: { score: number; passed: boolean; minutes: number | null; measured_on: string } | null;

@@ -539,6 +539,16 @@ fn unchanged_items(inner: &Inner, meeting: &Meeting, sent: Option<&crate::prompt
 /// What a summary of the meeting is written with now: its agent and model (no tool).
 pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
     let agent = inner.settings_for(Some(meeting))?.agent;
+    // A confidential meeting's summary is written by the local AI only (D-001).
+    if meeting.confidential {
+        return Ok(RunOrigin {
+            project: meeting.project_id,
+            agent: crate::local_model::AGENT_ID.into(),
+            model: crate::local_model::model(&agent.local_model).map(|m| m.id),
+            repos: vec![],
+            connectors: vec![],
+        });
+    }
     Ok(RunOrigin {
         project: meeting.project_id,
         agent: agent.agent_for(Tier::Summary),
@@ -550,10 +560,15 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
 
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
-    // The local AI waits for the meeting in progress to end before anything is read: what is
-    // deleted or changed meanwhile never reaches the summary.
+    let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    // Confidential: no AI call that leaves the computer; a summary by the local AI only, when the
+    // user keeps that on and a local model is ready (D-001).
+    if first.confidential && !inner.confidential_local_summary() {
+        inner.db.set_meeting_status(meeting_id, "done")?;
+        return Ok(());
+    }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
-    if meeting.confidential {
+    if meeting.confidential && (!first.confidential || !inner.confidential_local_summary()) {
         inner.db.set_meeting_status(meeting_id, "done")?;
         return Ok(());
     }
@@ -597,7 +612,12 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         inner.emit(CoreEvent::MeetingsChanged);
         return Ok(());
     }
-    let ctx = report_context(inner, meeting)?;
+    let mut ctx = report_context(inner, meeting)?;
+    // A confidential meeting changes nothing of the project's other meetings: no « since last
+    // time », no action continued, no decision replaced.
+    if meeting.confidential {
+        ctx.carried = None;
+    }
     let origin = origin(inner, meeting)?;
     if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
@@ -608,6 +628,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         json_schema: Some(crate::agents::JsonOutput { schema: summary_schema(), only: false }),
         // The request only goes to the agent it was prepared for.
         agent: Some(origin.agent.clone()),
+        // Confidential: the local AI only, and the summary is saved under that scope (D-001).
+        local_only: meeting.confidential,
         ..AgentCall::new(Some(meeting), Tier::Summary, prompt)
     };
     let scope = call.scope();
@@ -621,6 +643,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             notes: &notes,
             requests: &requests,
             ctx: &ctx,
+            local_only: meeting.confidential,
         };
         crate::local_summary::write(inner, &material).await
     } else {

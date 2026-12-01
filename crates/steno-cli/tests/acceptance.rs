@@ -332,12 +332,9 @@ async fn daily_complete_compte_rendu_et_correlation() {
 /// The local AI as the main engine (#507): the daily's summary is written by the local helper,
 /// with the summary's JSON schema and the meeting's material; the voice search said during the
 /// meeting is refused where it shows, and questions and correlation are refused by the core.
-#[tokio::test(flavor = "multi_thread")]
-async fn local_ai_writes_the_summary_and_nothing_else() {
-    if run_in_child("local_ai_writes_the_summary_and_nothing_else") {
-        return;
-    }
-    // A tiny made-up catalogue entry (the data folder's catalogue replaces the built-in one).
+/// A tiny made-up local model (the data folder's catalogue replaces the built-in one), put in
+/// place and checked as after a download.
+fn install_test_model() {
     let agent_dir = env().join("agent");
     std::fs::create_dir_all(&agent_dir).unwrap();
     let catalogue = serde_json::json!({ "version": 1, "default": "essai", "models": [{
@@ -349,6 +346,59 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     std::fs::write(env().join("models/llm/essai.gguf"), b"GGUF.").unwrap();
     // A file put in place by hand is used only once its checksum was checked.
     assert!(steno_core::local_model::verify_installed("essai").unwrap());
+}
+
+/// D-001: a confidential meeting gets a summary written by the local AI only, whatever the
+/// agent chosen for summaries; nothing of it reaches that agent, and nothing follows (no
+/// correlation, no export). With the setting off, no summary at all, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn confidential_meeting_summary_is_local_only() {
+    if run_in_child("confidential_meeting_summary_is_local_only") {
+        return;
+    }
+    install_test_model();
+    let c = core("confidential", None);
+    let mut s = c.settings();
+    s.correlation.mode = "auto".into();
+    s.privacy.auto_export_dir = Some(env().join("exports").display().to_string());
+    c.save_settings(s).unwrap();
+    assert_eq!(c.settings().agent.provider, "claude-code", "a cloud agent writes the other summaries");
+
+    c.set_live_confidential(true).unwrap();
+    let m = c.start_meeting(Some("Entretien Nova".into())).await.unwrap();
+    assert!(c.db().get_meeting(&m.id).unwrap().unwrap().confidential);
+    c.add_note(&m.id, "Revoir le budget confidentiel Brindille").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
+    let job = std::fs::read_to_string(env().join("fake-llm.log")).unwrap();
+    assert!(job.contains("budget confidentiel"), "written by the local AI");
+    assert!(last_prompt_with("budget confidentiel").is_none(), "never sent to the cloud agent");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!c.db().has_job("correlate", &m.id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!env().join("exports").join(format!("{}.md", m.id)).exists(), "never exported");
+    assert!(c.correlate(&m.id).is_err(), "no correlation");
+
+    // Off: no summary, as before.
+    let mut s = c.settings();
+    s.privacy.confidential_local_summary = false;
+    c.save_settings(s).unwrap();
+    c.set_live_confidential(true).unwrap();
+    let m2 = c.start_meeting(Some("Entretien Orion".into())).await.unwrap();
+    c.add_note(&m2.id, "Autre point confidentiel").unwrap();
+    c.stop_meeting().await.unwrap();
+    wait_until("réunion terminée", 30, || c.db().get_meeting(&m2.id).unwrap().unwrap().status == "done").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(c.db().get_report(&m2.id).unwrap().is_none());
+    assert!(c.regenerate_report(&m2.id).is_err());
+    c.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_ai_writes_the_summary_and_nothing_else() {
+    if run_in_child("local_ai_writes_the_summary_and_nothing_else") {
+        return;
+    }
+    install_test_model();
     let c = core("local", Some(cat_sidecar()));
     let mut s = c.settings();
     s.agent.provider = "local".into();

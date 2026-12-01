@@ -319,6 +319,10 @@ const LOCAL_RETRY_S: i64 = 30;
 fn writes_locally(inner: &Inner, job: &Job) -> Result<bool> {
     let Some(id) = job.meeting_id.as_deref() else { return Ok(false) };
     let Some(m) = inner.db.get_meeting(id)? else { return Ok(false) };
+    // A confidential meeting without a local summary has nothing to write: done at once.
+    if m.confidential && !inner.confidential_local_summary() {
+        return Ok(false);
+    }
     Ok(crate::report::origin(inner, &m)?.agent == crate::local_model::AGENT_ID)
 }
 

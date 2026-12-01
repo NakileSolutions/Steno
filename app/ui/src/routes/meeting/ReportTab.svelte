@@ -16,6 +16,7 @@
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
   import type { AgentInfo, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
+  import { capabilities } from '../../lib/capabilities.svelte';
 
   let { detail, reload }: { detail: MeetingDetail; reload: () => Promise<void> } = $props();
 
@@ -48,7 +49,7 @@
 
   const canCorrelate = $derived(!m.confidential && m.correlation !== 'off' && !!current && m.status !== 'live');
   const correlateHint = $derived(
-    m.confidential ? t('Réunion confidentielle : aucun appel à l’IA.')
+    m.confidential ? t('Réunion confidentielle : aucun appel à une IA qui quitte l’ordinateur.')
       : m.correlation === 'off' ? t('Corrélation désactivée pour cette réunion.')
       : !current ? t('Il faut d’abord un compte rendu.')
       : t('Croiser le compte rendu avec le code et les connecteurs cochés')
@@ -252,7 +253,7 @@
           </button>
         {/snippet}
       </AgentGate>
-      <button class="btn sm" onclick={regenerate} disabled={m.confidential || !!pending} title={t('Relancer le compte rendu (nouvelle version)')}>
+      <button class="btn sm" onclick={regenerate} disabled={(m.confidential && !capabilities.confidential_summary) || !!pending} title={m.confidential ? t('Relancer le compte rendu avec l’IA locale (nouvelle version)') : t('Relancer le compte rendu (nouvelle version)')}>
         {#if pending?.op === 'regenerate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={14} />{/if}{pending?.op === 'regenerate' ? t('Régénération…') : t('Régénérer')}
       </button>
       <span class="vsep" aria-hidden="true"></span>
@@ -393,9 +394,13 @@
   {:else}
     <div class="empty">
       <Icon name="note" size={24} stroke={1.5} />
-      {#if m.confidential}
+      {#if m.confidential && !capabilities.confidential_summary}
         <h2>{t('Réunion confidentielle')}</h2>
-        <p>{t('Aucun compte rendu n’est généré : aucune donnée n’est envoyée à l’IA.')}</p>
+        <p>{t('Aucun compte rendu : aucun appel à une IA qui quitte l’ordinateur. L’IA locale peut le rédiger sur cet ordinateur (Réglages → Agent IA → IA locale, et Réglages → Confidentialité).')}</p>
+      {:else if m.confidential && m.status !== 'live' && m.status !== 'processing' && !pending}
+        <h2>{t('Réunion confidentielle')}</h2>
+        <p>{t('Le compte rendu est rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi.')}</p>
+        <button class="btn primary" onclick={regenerate}>{t('Générer le compte rendu avec l’IA locale')}</button>
       {:else if m.status === 'live'}
         <h2>{t('Réunion en cours')}</h2>
         <p>{t('Le compte rendu sera généré à la fin de la réunion.')}</p>

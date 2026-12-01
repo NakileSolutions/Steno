@@ -284,6 +284,8 @@ export function createMockBackend(): Backend {
     download: localDownload ? clone(localDownload) : null,
     catalog_overridden: false,
   });
+  /** D-001: a confidential meeting gets a summary by the local AI only, when it is on and a model is ready. */
+  const confidentialSummary = () => settings.privacy.confidential_local_summary && installedModels.has(localStatus().active);
   const syncLocalAgent = () => {
     const local = agents.find((a) => a.id === 'local');
     if (!local) return;
@@ -410,7 +412,7 @@ export function createMockBackend(): Backend {
     store.meeting.status = 'done';
     store.reports.push({
       meeting_id: store.meeting.id, version: store.reports.length + 1, correlated: false,
-      generated_at: iso(new Date()), provider: settings.agent.provider, model: null,
+      generated_at: iso(new Date()), provider: store.meeting.confidential ? 'local' : settings.agent.provider, model: null,
       markdown: `# ${store.meeting.title ?? 'Réunion'}\n\n## En bref\n- ${store.segments.length} interventions transcrites.\n- Estimation des tickets APP-1255 et APP-1260.\n\n## Décisions\n- APP-1260 estimé à 3 points, avec la table de référence des modèles de vélos.\n\n## Actions — qui / quoi / échéance\n| Qui | Quoi | Échéance |\n|---|---|---|\n| Moi | Analyser APP-1262 (doublons de comptes) | cette semaine |`,
     });
     store.decisions.push({ id: nextIds.decision(), meeting_id: store.meeting.id, text: 'APP-1260 estimé à 3 points, avec la table de référence des modèles de vélos.', created_at: iso(new Date()) });
@@ -463,7 +465,8 @@ export function createMockBackend(): Backend {
     live.meeting = clone(store.meeting);
     emitLive();
     emit('steno://meetings', null);
-    if (store.meeting.confidential) store.meeting.status = 'ended';
+    if (store.meeting.confidential && !confidentialSummary()) store.meeting.status = 'ended';
+    else if (store.meeting.confidential) scheduleReport(store, Date.now() + 3000);
     else scheduleReport(store, Date.now() + Math.max(3, settings.report?.context_delay_s ?? 0) * 1000);
     setTimeout(() => {
       live.state = 'idle';
@@ -858,7 +861,7 @@ export function createMockBackend(): Backend {
     },
     regenerate_report: (a) => {
       const s = find(a.id as string);
-      if (s.meeting.confidential) throw 'Réunion confidentielle : aucun compte rendu n’est généré.';
+      if (s.meeting.confidential && !confidentialSummary()) throw 'Réunion confidentielle : aucun compte rendu n’est généré.';
       if (quotaWaits.has(s.meeting.id)) {
         retryAfterQuota(s, Date.now() + 800);
         return null;
@@ -869,7 +872,7 @@ export function createMockBackend(): Backend {
       setTimeout(() => {
         const last = s.reports.at(-1);
         const md = last ? last.markdown.split('\n## Liens avec le code')[0] : `# ${s.meeting.title}\n\n## En bref\n- Compte rendu régénéré.`;
-        s.reports.push({ meeting_id: s.meeting.id, markdown: md, generated_at: iso(new Date()), provider: settings.agent.provider, model: settings.agent.models.summary || null, correlated: false, version: s.reports.length + 1 });
+        s.reports.push({ meeting_id: s.meeting.id, markdown: md, generated_at: iso(new Date()), provider: s.meeting.confidential ? 'local' : settings.agent.provider, model: settings.agent.models.summary || null, correlated: false, version: s.reports.length + 1 });
         s.meeting.status = prevStatus === 'processing' ? 'done' : prevStatus === 'ended' ? 'done' : prevStatus;
         emit('steno://report', { meeting_id: s.meeting.id, version: s.reports.length });
         emit('steno://meetings', null);
@@ -1472,7 +1475,7 @@ export function createMockBackend(): Backend {
     },
     complete_onboarding: () => null,
     get_update_status: () => clone(updateStatus),
-    agent_capabilities: () => ({ local_only: localOnly(), agent_features: !localOnly(), local_summary: tierAgent('summary') === 'local' }),
+    agent_capabilities: () => ({ local_only: localOnly(), agent_features: !localOnly(), local_summary: tierAgent('summary') === 'local', confidential_summary: confidentialSummary() }),
     local_model_status: () => localStatus(),
     download_local_model: (a) => {
       const m = localModels.find((x) => x.id === a.id);

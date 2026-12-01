@@ -377,7 +377,8 @@ impl Session {
     /// Après la fin : diarisation puis compte rendu (sauf réunion confidentielle).
     fn after_end(&self, m: &Meeting) -> Result<()> {
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
-        if fresh.confidential {
+        // Confidential: processed only when the local AI writes its summary (D-001).
+        if fresh.confidential && !self.inner.confidential_local_summary() {
             self.inner.db.set_meeting_status(&m.id, "done")?;
             // Nothing else to process: with a 0-day retention, its recording goes now.
             if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, &m.id) {

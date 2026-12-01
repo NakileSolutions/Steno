@@ -43,6 +43,8 @@ pub(crate) struct Material<'a> {
     pub notes: &'a [Note],
     pub requests: &'a [Request],
     pub ctx: &'a ReportContext,
+    /// Confidential meeting (D-001): every run goes to the local AI only, whatever the settings.
+    pub local_only: bool,
 }
 
 /// Rules added for the local model: small models invent owners and dates more easily.
@@ -219,6 +221,7 @@ async fn run(inner: &Inner, m: &Material<'_>, prompt: String, json: JsonOutput) 
         json_schema: Some(json),
         // Every step goes to the local AI only, even if the settings change meanwhile.
         agent: Some(crate::local_model::AGENT_ID.into()),
+        local_only: m.local_only,
         ..AgentCall::new(Some(m.meeting), Tier::Summary, prompt)
     };
     inner.run_agent(call).await

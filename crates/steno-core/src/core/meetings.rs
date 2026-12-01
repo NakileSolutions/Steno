@@ -117,7 +117,8 @@ impl Core {
 
     pub fn regenerate_report(&self, id: &str) -> Result<()> {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        if m.confidential {
+        // A confidential meeting: the local AI only, when it is on and ready (D-001).
+        if m.confidential && !self.inner.confidential_local_summary() {
             bail!("réunion confidentielle : aucun appel IA");
         }
         if m.status == "live" {

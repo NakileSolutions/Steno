@@ -1284,6 +1284,33 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     await main(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
   });
 
+  test('réunion confidentielle : compte rendu par l’IA locale seulement (D-001)', async ({ page }) => {
+    // Without a local model: no summary for a confidential meeting.
+    await open(page, '/meetings/daily-orion');
+    const detail = page.getByRole('region', { name: 'Détail de la réunion' });
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ni compte rendu, ni corrélation, ni demande');
+    await dialog.getByRole('button', { name: 'Marquer confidentielle' }).click();
+    await expect(page.getByRole('button', { name: 'Régénérer' })).toBeDisabled();
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+
+    // A downloaded model: the setting is on by default, and the local AI writes the summary.
+    await page.goto('/#/settings?section=privacy');
+    await expect(page.getByRole('switch', { name: 'Compte rendu local pour les réunions confidentielles' })).toBeChecked();
+    await page.goto('/#/settings?section=agent');
+    const balanced = page.locator('[data-model="moyen-8b"]');
+    await balanced.getByRole('button', { name: 'Télécharger (5,2 Go)' }).click();
+    await expect(balanced.getByText('Téléchargé', { exact: true })).toBeVisible();
+    await page.goto('/#/meetings/daily-orion');
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+    await expect(dialog).toContainText('son compte rendu sera rédigé par l’IA locale');
+    await dialog.getByRole('button', { name: 'Marquer confidentielle' }).click();
+    await expect(page.getByRole('button', { name: 'Corréler' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Régénérer' }).click();
+    await expect(detail.getByText(/Généré par IA locale/)).toBeVisible({ timeout: 8000 });
+  });
+
   test('panneau de barre de menu : demande rapide grisée', async ({ page }) => {
     await page.goto('/#/settings?section=agent');
     await page.getByText(/^Autres agents/).click();

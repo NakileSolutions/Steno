@@ -349,6 +349,8 @@ export type Settings = {
     consent_reminder: boolean;
     /** Message d'information à coller dans le chat de l'appel. */
     consent_message: string;
+    /** Compte rendu par l'IA locale pour les réunions confidentielles (D-001), si un modèle est téléchargé. */
+    confidential_local_summary: boolean;
   };
   profile: { name: string; role: string; team: string; jira_key_pattern: string; theme?: 'auto' | 'light' | 'dark'; language?: 'auto' | 'fr' | 'en' };
   /** Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso (enregistrés sur cet ordinateur). */
@@ -571,6 +573,8 @@ export type AgentCapabilities = {
   agent_features: boolean;
   /** Les comptes rendus sont rédigés par l'IA locale. */
   local_summary: boolean;
+  /** Une réunion confidentielle a un compte rendu rédigé par l'IA locale (D-001). */
+  confidential_summary: boolean;
 };
 
 export type LocalModelQuality = { score: number; passed: boolean; minutes: number | null; measured_on: string };
