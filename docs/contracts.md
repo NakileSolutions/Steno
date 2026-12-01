@@ -479,7 +479,8 @@ written as shown to them. Structure (valeurs par défaut) :
     "timeouts_s": { "quick": 90, "search": 240, "summary": 300 },
     "live_tool_budget": 15,
     "live_context_seconds": 120,
-    "quota_backup": ""
+    "quota_backup": "",
+    "use_skills": true
   },
   "voice": {
     "wake_word": "Sténo",
@@ -487,12 +488,12 @@ written as shown to them. Structure (valeurs par défaut) :
     "prefixes": ["ok", "dis", "hey"],
     "variants": [],
     "verbs": {
-      "search": ["cherche", "recherche", "regarde", "trouve"],
-      "check": ["vérifie", "confirme"],
-      "note": ["note", "ajoute une action", "retiens"],
-      "recap": ["résume", "récap", "récapitule"],
-      "cancel": ["annule"],
-      "stop": ["arrête l'écoute", "arrête d'écouter", "arrête la transcription", "termine la réunion", "fin de la réunion"]
+      "search": ["cherche", "recherche", "regarde", "trouve", "search", "find", "look up", "look for"],
+      "check": ["vérifie", "confirme", "check", "verify", "confirm"],
+      "note": ["note", "ajoute une action", "retiens", "take a note", "add an action", "remember"],
+      "recap": ["résume", "récap", "récapitule", "summarize", "summarise", "recap"],
+      "cancel": ["annule", "cancel"],
+      "stop": ["arrête l'écoute", "arrête d'écouter", "arrête la transcription", "termine la réunion", "fin de la réunion", "stop listening", "end the meeting"]
     },
     "feedback": "system",
     "feedback_device": null
@@ -518,9 +519,12 @@ written as shown to them. Structure (valeurs par défaut) :
   },
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
-               "auto_export_dir": null, "excluded_titles": [] },
+               "auto_export_dir": null, "excluded_titles": [],
+               "consent_reminder": true,   // rappel de consentement au lancement d'une réunion
+               "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
-               "theme": "auto" },  // auto | light | dark (thème natif de toutes les fenêtres)
+               "theme": "auto",       // auto | light | dark (thème natif de toutes les fenêtres)
+               "language": "auto" },  // auto | fr | en (langue de l'interface)
   "report": { "default_template": "standard",   // format utilisé quand la réunion n'en choisit pas
               "ask_context_on_stop": false,      // fenêtre de contexte à l'arrêt (sinon arrêt en un clic)
               "context_delay_s": 60,             // délai avant la rédaction pour ajouter du contexte (0 = immédiat)
@@ -538,6 +542,8 @@ written as shown to them. Structure (valeurs par défaut) :
   défaut du CLI ; texte libre accepté) et `effort` (niveau de réflexion, vide = défaut du CLI ;
   valeurs proposées par l'agent, voir `AgentInfo.efforts`). `agent.models` est l'ancien format
   (modèle par niveau pour l'agent par défaut), encore lu si `tiers.*.model` est vide.
+- Bornes appliquées à l'enregistrement (valeurs hors bornes ramenées dedans) :
+  `agent.max_parallel` de 1 à 8, `audio.silence_ms` de 500 à 3000, `report.context_delay_s` au plus 600.
 - `voice.feedback` : `none | system | headset`. `voice.feedback_device` : UID de la sortie où
   jouer le signal (`null` = sortie par défaut ; `headset` sans périphérique choisi = sortie par
   défaut si c'est un casque, sinon rien).
