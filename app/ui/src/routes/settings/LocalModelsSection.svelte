@@ -31,6 +31,8 @@
   const CLASS: Record<string, string> = { fast: tk('Rapide'), balanced: tk('Équilibré'), best: tk('Meilleure qualité') };
   const gb = (bytes: number) => (bytes / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 });
   const active = $derived(settings.agent.local_model || status?.active || '');
+  /** Families of the catalogue, in its order: each one is shown, the user picks a model. */
+  const families = $derived([...new Set((status?.models ?? []).map((m) => m.family))]);
   const dl = $derived(status?.download ?? null);
   const downloading = (id: string) => !!dl && dl.model === id && (dl.state === 'downloading' || dl.state === 'verifying');
   const machine = $derived.by(() => {
@@ -90,7 +92,9 @@
       <p class="warnline small" role="status"><Icon name="warn" size={13} />{t('Programme steno-llm introuvable : réinstallez Sténo pour utiliser l’IA locale.')}</p>
     {/if}
     <div class="models" role="radiogroup" aria-label={t('Modèle local utilisé')}>
-      {#each status.models as e (e.id)}
+      {#each families as family (family)}
+      <h3 class="family small" data-family={family}>{family || t('Autres modèles')}</h3>
+      {#each status.models.filter((m) => m.family === family) as e (e.id)}
         <div class="model" class:sel={active === e.id} class:off={e.verdict === 'insufficient'} data-model={e.id}>
           <label class="pick">
             <input type="radio" name="local-model" value={e.id} checked={active === e.id} onchange={() => (settings.agent.local_model = e.id)} />
@@ -127,6 +131,7 @@
           {#if dl && dl.model === e.id && dl.state === 'failed'}<p class="warnline small" role="alert">{dl.error}</p>{/if}
         </div>
       {/each}
+      {/each}
     </div>
   {:else}
     <p class="faint small">{t('Vérification…')}</p>
@@ -138,6 +143,7 @@
   .card-group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
   .lead { line-height: 1.5; color: var(--text-2); }
   .models { display: flex; flex-direction: column; gap: 6px; }
+  .family { margin: 6px 0 0; font-weight: 600; color: var(--text-2); }
   .model { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
   .model.sel { background: var(--accent-soft); border-color: var(--accent-line); }
   .model.off { opacity: 0.75; }

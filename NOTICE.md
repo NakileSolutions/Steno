@@ -77,5 +77,9 @@ computer (`<data>/models/llm`).
 | Ministral 3 3B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-3B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF) |
 | Ministral 3 8B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-8B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF) |
 | Ministral 3 14B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-14B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF) |
+| Qwen3 4B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-4B-GGUF`](https://huggingface.co/Qwen/Qwen3-4B-GGUF) |
+| Qwen3 8B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-8B-GGUF`](https://huggingface.co/Qwen/Qwen3-8B-GGUF) |
+| Qwen3 14B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-14B-GGUF`](https://huggingface.co/Qwen/Qwen3-14B-GGUF) |
 
-The models are used unmodified (official quantized GGUF files published by Mistral AI).
+The models are used unmodified: the official quantized GGUF files published by Mistral AI and by
+the Qwen team (no third-party requantization).

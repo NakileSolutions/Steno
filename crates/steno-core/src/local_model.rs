@@ -49,6 +49,9 @@ pub struct Quality {
 pub struct CatalogModel {
     pub id: String,
     pub name: String,
+    /// Model family (`Ministral 3`, `Qwen3`…): Settings groups the catalogue by it.
+    #[serde(default)]
+    pub family: String,
     /// `fast`, `balanced` or `best`.
     pub size_class: String,
     /// File name on disk.
@@ -547,6 +550,12 @@ mod tests {
         let raw: serde_json::Value = serde_json::from_str(BUILTIN_CATALOG).unwrap();
         assert_eq!(models.len(), raw["models"].as_array().unwrap().len(), "every built-in entry is valid");
         assert!(models.len() >= 2 && models.iter().any(|m| m.id == default));
+        // Two families to choose from, each with a fast, a balanced and a best option.
+        for family in ["Ministral 3", "Qwen3"] {
+            let mut classes: Vec<&str> = models.iter().filter(|m| m.family == family).map(|m| m.size_class.as_str()).collect();
+            classes.sort_unstable();
+            assert_eq!(classes, ["balanced", "best", "fast"], "{family}");
+        }
         for m in &models {
             assert!(m.url.starts_with("https://huggingface.co/") && m.url.ends_with(&m.file), "{}", m.id);
             assert!(["Apache-2.0", "MIT"].contains(&m.license.as_str()), "{}: redistributable license", m.id);

@@ -1234,7 +1234,8 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     await open(page, '/settings?section=agent');
     // Catalogue: size, memory and what this machine can run; nothing downloaded beforehand.
     const local = page.locator('[data-section="local-models"]');
-    await expect(local.locator('[data-model]')).toHaveCount(3);
+    await expect(local.locator('[data-model]')).toHaveCount(4);
+    await expect(local.locator('[data-family]')).toHaveText(['Famille A', 'Famille B']);
     const balanced = local.locator('[data-model="moyen-8b"]');
     await expect(balanced).toContainText('5,2 Go à télécharger');
     await expect(balanced).toContainText('Qualité mesurée : 80/100');

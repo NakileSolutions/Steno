@@ -392,5 +392,6 @@ const en: Record<string, string> = {
   "Choisi dans « IA locale » ci-dessous.": "Chosen in “Local AI” below.",
   "Catalogue des modèles remplacé par agent/local-models.json du dossier des données : vérifiez d’où viennent ces modèles.": "Model catalogue replaced by agent/local-models.json in the data folder: check where these models come from.",
   "L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.": "The local AI only takes over the summaries: correlation, project status and action checks wait for the quota to come back.",
+  "Autres modèles": "Other models",
 };
 export default en;

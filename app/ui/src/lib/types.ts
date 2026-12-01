@@ -579,6 +579,8 @@ export type LocalModelQuality = { score: number; passed: boolean; minutes: numbe
 export type LocalModelEntry = {
   id: string;
   name: string;
+  /** Famille du modèle (Ministral 3, Qwen3…) : les réglages regroupent le catalogue par famille. */
+  family: string;
   size_class: 'fast' | 'balanced' | 'best' | string;
   file: string;
   url: string;
