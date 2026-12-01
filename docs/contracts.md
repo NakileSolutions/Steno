@@ -404,7 +404,14 @@ cœur refuse aussi de les passer dans `ToolAccess::ReadOnly`.
 ## 4. Réglages
 
 Table `settings` : une ligne par section, `value` = JSON. Les sections absentes prennent
-leurs valeurs par défaut. Structure (valeurs par défaut) :
+leurs valeurs par défaut.
+A stored value that cannot be read (invalid JSON, a value of the wrong type) only
+resets itself: an unreadable field takes its default (nested objects and maps are read field by
+field), a section that is not valid JSON or not an object takes its defaults, and everything
+else keeps its stored value. Each case is logged as a warning naming the section and the fields,
+never their values. Saving leaves such a section's stored JSON untouched as long as the
+settings saved still hold what was loaded for it; once the user changes that section, it is
+written as shown to them. Structure (valeurs par défaut) :
 
 ```json
 {
