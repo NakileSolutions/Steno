@@ -42,6 +42,15 @@ Only the latest version of the main branch receives security fixes.
   and deletes every other one, within a minute (or at the next start if it was closed first).
 - **Documents attached** to a meeting's context: their text is extracted locally and kept in
   the database; the original file is not kept.
+- **Your agent CLI's own session history**: the CLI you chose may keep what Sténo sent it and
+  its answers (Claude Code under `~/.claude/projects/`, for runs that resume the meeting's
+  session; Codex under `~/.codex/sessions/`, for every run, summaries included). Deleting a
+  meeting (alone, with its project, or with "Delete all data") also removes these session files
+  for Claude Code and Codex: only files inside the CLI's own session folder that are one of the
+  meeting's runs (the session id Sténo recorded, or the meeting's run folder recorded as their
+  working directory), never a symbolic link. It is best effort: other files of the CLI (indexes,
+  debug logs), the other agents' history, a meeting made confidential or whose transcript the
+  retention deleted are not cleaned; the CLI's own retention applies (see `docs/adapters.md`).
 
 ### What leaves your computer, and to whom
 

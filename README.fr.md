@@ -316,6 +316,9 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
   Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
   remplace dans la minute par une copie neuve qui ne les contient plus.
+- **Supprimer une réunion** supprime aussi les sessions que Claude Code et Codex en ont gardées
+  dans leur propre historique (`~/.claude/projects/`, `~/.codex/sessions/`) ; l'historique des
+  autres agents n'est pas nettoyé (voir `SECURITY.md`).
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
   Il est traité selon les conditions de l'éditeur de cet agent.
