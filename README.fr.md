@@ -100,7 +100,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   (sinon après 15 min, 30 min, 1 h, puis toutes les 2 h), avec une notification claire et
   « Réessayer maintenant » sur la page de la réunion. Une question posée pendant une réunion échoue
   tout de suite avec un message clair. La transcription reste sur votre ordinateur, et rien n'est
-  envoyé à un autre agent sans que vous le choisissiez dans les réglages.
+  envoyé à un autre agent dans votre dos : la page de la réunion propose « Utiliser Codex pour ce
+  compte rendu » parmi vos autres agents installés (cette fois seulement), et Réglages → Agent IA →
+  « Agent de secours si le quota est épuisé » (désactivé par défaut) confie ces tâches à l'agent
+  choisi. Jamais pour une réunion ou un projet confidentiel, et toujours avec la même politique en
+  lecture seule.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
   `.txt`, sous-titres `.srt` / `.vtt`.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,

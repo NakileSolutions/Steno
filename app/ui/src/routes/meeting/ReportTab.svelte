@@ -13,7 +13,7 @@
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
-  import type { MeetingContext, QuotaWait } from '../../lib/types';
+  import type { AgentInfo, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
 
   let { detail, reload }: { detail: MeetingDetail; reload: () => Promise<void> } = $props();
@@ -171,6 +171,21 @@
       toastError(e);
     }
   }
+  // « Utiliser Codex pour ce compte rendu ? » : les autres agents installés, au choix de l'utilisateur, cette fois seulement.
+  let agents = $state<AgentInfo[]>([]);
+  $effect(() => {
+    if (quota && !agents.length) api.detectAgents().then((a) => (agents = a)).catch(() => {});
+  });
+  const alternatives = $derived(quota ? agents.filter((a) => a.installed && !a.error && a.id !== 'custom' && a.name !== quota?.agent) : []);
+  async function useAgent(a: AgentInfo) {
+    try {
+      await api.retryWithAgent(m.id, a.id);
+      quota = null;
+      toast(t('{agent} rédige le compte rendu.', { agent: a.name }));
+    } catch (e) {
+      toastError(e);
+    }
+  }
   $effect(() => {
     if (!reportAt) return;
     const timer = setInterval(() => {
@@ -259,6 +274,9 @@
         <Icon name="warn" size={15} />
         <p class="grow small">{quota.kind === 'correlate' ? t('Corrélation en attente.') : t('Nouvelle version en attente.')} {quotaText}</p>
         <button class="btn sm" onclick={retryNow}>{t('Réessayer maintenant')}</button>
+        {#each alternatives as a (a.id)}
+          <button class="btn sm" onclick={() => useAgent(a)}>{quota.kind === 'correlate' ? t('Utiliser {agent} pour cette corrélation', { agent: a.name }) : t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+        {/each}
       </div>
     {/if}
 
@@ -375,6 +393,14 @@
         <h2>{t('Compte rendu en attente de quota')}</h2>
         <p>{quotaText} {t('La transcription est conservée ; vous pouvez aussi choisir un autre agent dans les réglages.')}</p>
         <button class="btn primary" onclick={retryNow}>{t('Réessayer maintenant')}</button>
+        {#if alternatives.length}
+          <p class="small muted alt">{t('Ou, cette fois seulement, envoyer la transcription à un autre agent installé :')}</p>
+          <div class="row alts">
+            {#each alternatives as a (a.id)}
+              <button class="btn" onclick={() => useAgent(a)}>{t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+            {/each}
+          </div>
+        {/if}
       {:else if remaining > 0}
         <h2>{t('Rédaction du compte rendu dans')} <span class="tnum">{countdown}</span></h2>
         <p>{t('Vous pouvez encore ajouter du contexte, des documents ou choisir le format ci-dessous. Chaque modification laisse au moins 30 s de plus.')}</p>
@@ -414,7 +440,10 @@
   .gen { display: flex; align-items: center; gap: 6px; margin: -8px 0 18px; }
   .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-weight: 500; font-size: var(--fs-micro); }
   .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+  .quota { flex-wrap: wrap; }
   .quota p { margin: 0; color: var(--text); }
+  .alt { margin: 14px 0 6px; }
+  .alts { gap: 6px; flex-wrap: wrap; justify-content: center; }
   .vsep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
   .report { transition: opacity var(--t) var(--ease); }
   .report.stale { opacity: 0.55; }

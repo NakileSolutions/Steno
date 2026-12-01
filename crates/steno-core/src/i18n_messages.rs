@@ -233,6 +233,9 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
     ("{} : quota épuisé", "{}: quota exhausted"),
+    ("rien n'attend le quota de l'agent", "nothing is waiting for the agent's quota"),
+    ("agent indisponible : {}", "agent unavailable: {}"),
+    ("agent de secours inconnu : {}", "unknown backup agent: {}"),
     ("crochet de politique indisponible : exécution de Claude Code refusée", "policy hook unavailable: Claude Code run refused"),
     // ------------------------------------------------------------ db/
     ("impossible de créer {}", "cannot create {}"),

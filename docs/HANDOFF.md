@@ -100,7 +100,7 @@ AppIndicator icon, clicking on notifications.
 | Read-only policy + hook | ✅ | tests `policy::*`, `cli::crochet_de_politique`, `doctor --live` on fake CLI |
 | Report, decisions, action items, suggested speakers, drafts | ✅ on fake CLI | acceptance §7.3 |
 | Correlation (off / on demand / auto, exclusions, versions) | ✅ on fake CLI | acceptance §7.3 + `exclusions_et_confidentialite` |
-| Agent quota exhausted (issue #506): recognised per CLI with its reset time; background jobs wait (`not_before`) instead of failing, requests fail with a clear message, "Try again now" | ✅ on made-up CLI output (real wording not yet seen for Antigravity, OpenCode, Grok Build) | `agents::*::tests::*quota*`, `jobs::tests::*quota*`, Playwright `quota de l’agent épuisé` |
+| Agent quota exhausted (issue #506): recognised per CLI with its reset time; background jobs wait (`not_before`) instead of failing, requests fail with a clear message, "Try again now"; another agent only when the user picks it for one summary (`retry_with_agent`) or turns on `agent.quota_backup` | ✅ on made-up CLI output (real wording not yet seen for Antigravity, OpenCode, Grok Build) | `agents::*::tests::*quota*`, `jobs::tests::*quota*`, `jobs::tests::*backup_agent*`, `jobs::tests::user_hands_a_waiting_summary_to_another_agent`, Playwright `quota de l’agent épuisé` |
 | Manual listening only; end of Teams call has no effect; voice stop | ✅ | `appel_teams_propose_sans_demarrer_et_arret_a_la_voix`, `daily_complete…` |
 | CLI (ask, export, mcp, settings, policy-hook, serve, simulate) | ✅ | `crates/steno-cli/tests/cli.rs` (binary as a subprocess) |
 | Read-only MCP server | ✅ | `cli::serveur_mcp_lecture_seule` |

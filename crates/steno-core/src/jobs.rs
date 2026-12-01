@@ -266,37 +266,47 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     }
     let kind = job.kind.clone();
     tracing::info!("tâche {id} ({kind}) démarrée");
-    let res = match kind.as_str() {
-        "request" => run_request(inner, &job).await,
-        "control" => run_control(inner, &job),
-        "report" => match queued_origin(inner, &job) {
-            Ok(limit) => run_report(inner, &job, limit.as_ref()).await,
-            Err(e) => Err(e),
-        },
-        "correlate" => match queued_origin(inner, &job) {
-            Ok(limit) => crate::correlate::run(inner, job.meeting_id.as_deref().unwrap_or_default(), limit.as_ref()).await,
-            Err(e) => Err(e),
-        },
-        crate::action_check::KIND => match project_id(&job) {
-            Some(pid) => crate::action_check::run(inner, pid).await,
-            None => Err(anyhow::anyhow!("projet introuvable")),
-        },
-        crate::project_status::KIND => match project_id(&job) {
-            Some(pid) => crate::project_status::run(inner, pid).await,
-            None => Err(anyhow::anyhow!("projet introuvable")),
-        },
-        "diarize" => run_diarize(inner, &job).await,
-        "export" => run_export(inner, &job),
-        other => Err(anyhow::anyhow!("type de tâche inconnu : {other}")),
+    // A job handed to another agent (its quota) runs with it.
+    let res = crate::quota::with_job_agent(&job, run(inner, &job)).await;
+    // Out of quota: the backup agent chosen in Settings, if any, takes the job over.
+    let backup = match res.as_ref().err().and_then(crate::quota::exhausted) {
+        Some((failing, _)) => crate::quota::backup_for(inner, &job, failing).await,
+        None => None,
     };
     let ended = match res {
         Ok(()) => end_done(inner, &job),
-        Err(e) => end_failed(inner, &job, &e),
+        Err(e) => end_failed(inner, &job, &e, backup.as_deref()),
     };
     if let Err(e) = ended {
         tracing::error!(job = id, kind = %kind, "cannot record the end of the job: {e:#}");
     }
     release_audio(inner, &job);
+}
+
+async fn run(inner: &Inner, job: &Job) -> Result<()> {
+    match job.kind.as_str() {
+        "request" => run_request(inner, job).await,
+        "control" => run_control(inner, job),
+        "report" => match queued_origin(inner, job) {
+            Ok(limit) => run_report(inner, job, limit.as_ref()).await,
+            Err(e) => Err(e),
+        },
+        "correlate" => match queued_origin(inner, job) {
+            Ok(limit) => crate::correlate::run(inner, job.meeting_id.as_deref().unwrap_or_default(), limit.as_ref()).await,
+            Err(e) => Err(e),
+        },
+        crate::action_check::KIND => match project_id(job) {
+            Some(pid) => crate::action_check::run(inner, pid).await,
+            None => Err(anyhow::anyhow!("projet introuvable")),
+        },
+        crate::project_status::KIND => match project_id(job) {
+            Some(pid) => crate::project_status::run(inner, pid).await,
+            None => Err(anyhow::anyhow!("projet introuvable")),
+        },
+        "diarize" => run_diarize(inner, job).await,
+        "export" => run_export(inner, job),
+        other => Err(anyhow::anyhow!("type de tâche inconnu : {other}")),
+    }
 }
 
 /// After a job of a meeting ended, whatever the outcome: with a 0-day retention, its recording
@@ -319,7 +329,8 @@ fn end_done(inner: &Inner, job: &Job) -> Result<()> {
     Ok(())
 }
 
-fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error) -> Result<()> {
+/// `backup`: the agent that takes the job over if its agent is out of quota (`quota::backup_for`).
+fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str>) -> Result<()> {
     let msg = format!("{err:#}");
     tracing::warn!("tâche {} ({}) en échec : {msg}", job.id, job.kind);
     let mut status = failed_status(err);
@@ -328,6 +339,12 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error) -> Result<()> {
         && crate::quota::DEFERRED_KINDS.contains(&job.kind.as_str())
         && SourcesChanged::find(err).is_none()
     {
+        if let Some(backup) = backup {
+            match crate::quota::hand_over(inner, job, agent, backup, &msg) {
+                Ok(()) => return Ok(()),
+                Err(e) => tracing::error!(job = job.id, "cannot hand the job to the backup agent: {e:#}"),
+            }
+        }
         match crate::quota::defer(inner, job, agent, resets_at, &msg) {
             Ok(crate::quota::Deferral::Done) => return Ok(()),
             Ok(crate::quota::Deferral::GiveUp) => tracing::warn!(job = job.id, "still out of quota after 8 days: the job fails"),
@@ -1251,6 +1268,153 @@ mod tests {
         assert_eq!(told, [("⚠️ Request failed".to_string(), r.error.clone().unwrap())]);
         assert!(crate::quota::DEFERRED_KINDS.contains(&"correlate"));
         assert!(!crate::quota::DEFERRED_KINDS.contains(&"request"));
+    }
+
+    fn quota(agent: &'static str) -> AgentError {
+        AgentError::QuotaExhausted { agent, resets_at: None }
+    }
+
+    fn meeting_with_note(core: &Core, id: &str) {
+        insert_meeting(core, id, "ended", false);
+        core.db().add_note(id, "Valider le planning Nova", "text").unwrap();
+    }
+
+    const SUMMARY: &str = "# Point Nova\n\n## En bref\n- Planning validé\n";
+
+    /// The backup agent set in Settings takes over a summary whose agent is out of quota, and the
+    /// summary is credited to it; never while the setting is off (the default).
+    #[tokio::test]
+    async fn backup_agent_takes_over_only_when_turned_on() {
+        use crate::agents::fake::{Behaviour, FakeAgent};
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut main = FakeAgent::install(&core);
+        let mut backup = FakeAgent::new(Behaviour { deaf: false, resume: true });
+        meeting_with_note(&core, "m1");
+        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+
+        let jobs = run_jobs(&core);
+        main.run().await.fail(quota("Claude Code"));
+        ended(jobs).await;
+        assert_eq!(status(&core, job), "pending", "off: the summary waits");
+        assert_eq!(backup.pending(), 0, "the other agent is never asked");
+
+        let mut s = core.settings();
+        s.agent.quota_backup = "inconnu".into();
+        assert!(core.save_settings(s.clone()).is_err(), "an unknown agent is refused");
+        s.agent.quota_backup = backup.id.clone();
+        core.save_settings(s).unwrap();
+        core.report_now("m1").unwrap();
+        let mut events = core.subscribe();
+        let jobs = run_jobs(&core);
+        main.run().await.fail(quota("Claude Code"));
+        let run = backup.run().await;
+        assert!(run.req.prompt.contains("Valider le planning Nova"));
+        run.answer(SUMMARY);
+        assert_eq!(ended(jobs).await, 2);
+        assert_eq!(meeting_status(&core, "m1"), "done");
+        assert_eq!(core.db().get_report("m1").unwrap().unwrap().provider.as_deref(), Some(backup.id.as_str()));
+        let told = notifications(&mut events);
+        assert!(told.iter().any(|(title, _)| *title == core.inner.tr("🔁 Agent de secours", "🔁 Backup agent")), "{told:?}");
+    }
+
+    /// A backup agent out of quota too: the summary waits, and goes back to the chosen agent once
+    /// the quota is back.
+    #[tokio::test]
+    async fn backup_agent_out_of_quota_too_leaves_the_summary_waiting() {
+        use crate::agents::fake::{Behaviour, FakeAgent};
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut main = FakeAgent::install(&core);
+        let mut backup = FakeAgent::new(Behaviour { deaf: false, resume: true });
+        let mut s = core.settings();
+        s.agent.quota_backup = backup.id.clone();
+        core.save_settings(s).unwrap();
+        meeting_with_note(&core, "m1");
+        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let jobs = run_jobs(&core);
+        main.run().await.fail(quota("Claude Code"));
+        backup.run().await.fail(quota("Codex"));
+        assert_eq!(ended(jobs).await, 2);
+        let waiting = core.db().get_job(job).unwrap().unwrap();
+        assert_eq!(waiting.status, "pending");
+        assert!(waiting.payload.get("agent").is_none(), "back to the chosen agent");
+        assert_eq!(core.meeting_context("m1").unwrap().quota.unwrap().agent, "Codex");
+        core.report_now("m1").unwrap();
+        let jobs = run_jobs(&core);
+        main.run().await.answer(SUMMARY);
+        ended(jobs).await;
+        assert_eq!(core.db().get_report("m1").unwrap().unwrap().provider.as_deref(), Some(main.id.as_str()));
+        assert_eq!(backup.pending(), 0);
+    }
+
+    /// Nothing confidential ever goes to the backup agent, nor a job already handed to another
+    /// agent, nor a request, nor the agent that is out of quota itself.
+    #[tokio::test]
+    async fn backup_agent_never_for_a_confidential_meeting_or_project() {
+        use crate::agents::fake::{Behaviour, FakeAgent};
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let backup = FakeAgent::new(Behaviour { deaf: false, resume: true });
+        let mut s = core.settings();
+        s.agent.quota_backup = backup.id.clone();
+        core.save_settings(s).unwrap();
+        insert_meeting(&core, "open", "ended", false);
+        insert_meeting(&core, "secret", "ended", true);
+        let p = core.create_project("Nova").unwrap().project.id;
+        let job = |kind: &str, meeting: Option<&str>, payload: serde_json::Value| {
+            let id = core.db().enqueue_job(kind, meeting, &payload).unwrap();
+            core.db().get_job(id).unwrap().unwrap()
+        };
+        let backup_for = |job: Job, failing: &'static str| {
+            let inner = core.inner.clone();
+            async move { crate::quota::backup_for(&inner, &job, failing).await }
+        };
+        let open = job("report", Some("open"), serde_json::json!({}));
+        let status_job = job(crate::project_status::KIND, None, serde_json::json!({ "project_id": p }));
+        assert_eq!(backup_for(open.clone(), "Claude Code").await, Some(backup.id.clone()));
+        assert_eq!(backup_for(status_job.clone(), "Claude Code").await, Some(backup.id.clone()));
+        assert_eq!(backup_for(open, "Fake").await, None, "the agent out of quota itself");
+        let handed = job("report", Some("open"), serde_json::json!({ "agent": "codex" }));
+        assert_eq!(backup_for(handed, "Claude Code").await, None);
+        assert_eq!(backup_for(job("report", Some("secret"), serde_json::json!({})), "Claude Code").await, None);
+        core.set_project_settings(p, &crate::model::ProjectSettings { confidential: true, ..Default::default() }).unwrap();
+        assert_eq!(backup_for(status_job, "Claude Code").await, None);
+        let gone = job(crate::project_status::KIND, None, serde_json::json!({ "project_id": 999 }));
+        assert_eq!(backup_for(gone, "Claude Code").await, None, "unreadable counts as confidential");
+        let request = job("request", None, serde_json::json!({ "request_id": "r1" }));
+        assert_eq!(backup_for(request, "Claude Code").await, None, "a request is never handed over");
+    }
+
+    /// « Utiliser … pour ce compte rendu ? »: a waiting summary goes to another agent only once the
+    /// user picks it, this once.
+    #[tokio::test]
+    async fn user_hands_a_waiting_summary_to_another_agent() {
+        use crate::agents::fake::{Behaviour, FakeAgent};
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut main = FakeAgent::install(&core);
+        let mut other = FakeAgent::new(Behaviour { deaf: false, resume: true });
+        meeting_with_note(&core, "m1");
+        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let jobs = run_jobs(&core);
+        main.run().await.fail(quota("Claude Code"));
+        ended(jobs).await;
+        assert_eq!((status(&core, job).as_str(), other.pending()), ("pending", 0), "nothing without the user's choice");
+
+        for refused in ["inconnu", "custom"] {
+            assert!(core.retry_with_agent("m1", refused).await.is_err(), "{refused}");
+        }
+        core.retry_with_agent("m1", &other.id).await.unwrap();
+        let jobs = run_jobs(&core);
+        let run = other.run().await;
+        assert!(run.req.prompt.contains("Valider le planning Nova"));
+        run.answer(SUMMARY);
+        ended(jobs).await;
+        assert_eq!(meeting_status(&core, "m1"), "done");
+        assert_eq!(core.db().get_report("m1").unwrap().unwrap().provider.as_deref(), Some(other.id.as_str()));
+        assert_eq!(main.pending(), 0);
+        let err = core.retry_with_agent("m1", &other.id).await.unwrap_err().to_string();
+        assert_eq!(err, "rien n'attend le quota de l'agent");
+        insert_meeting(&core, "secret", "ended", true);
+        let err = core.retry_with_agent("secret", &other.id).await.unwrap_err().to_string();
+        assert_eq!(err, "réunion confidentielle : aucun appel IA");
     }
 
     /// A job still out of quota after 8 days fails as any other: the quota is not what blocks it.

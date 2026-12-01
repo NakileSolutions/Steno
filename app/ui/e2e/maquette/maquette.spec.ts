@@ -1259,4 +1259,30 @@ test.describe('quota de l’agent épuisé', () => {
     await expect(waiting).toHaveCount(0);
     await expect(detail.getByLabel('Version du compte rendu')).toBeVisible({ timeout: 8000 });
   });
+
+  test('un autre agent seulement au choix de l’utilisateur ; agent de secours dans les réglages', async ({ page }) => {
+    await open(page, '/meetings/daily-orion');
+    const detail = page.getByRole('region', { name: 'Détail de la réunion' });
+    await expect(detail.getByRole('region', { name: 'En bref' })).toBeVisible();
+    await page.evaluate(() => (window as unknown as Mock).__stenoMock.quota('daily-orion', 90, 'Claude Code'));
+    const waiting = detail.getByRole('status').filter({ hasText: 'Quota de Claude Code épuisé' });
+    const useCodex = waiting.getByRole('button', { name: 'Utiliser Codex pour ce compte rendu', exact: true });
+    await expect(useCodex).toBeVisible();
+    // Neither the agent out of quota nor one that is not installed is offered.
+    await expect(waiting.getByRole('button', { name: /Utiliser Claude Code|Utiliser Gemini CLI|Utiliser Commande/ })).toHaveCount(0);
+    await useCodex.click();
+    await expect(page.getByText('Codex rédige le compte rendu.')).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+    await expect(detail.getByLabel('Version du compte rendu')).toBeVisible({ timeout: 8000 });
+
+    await open(page, '/settings?section=agent');
+    const backup = page.getByLabel('Agent de secours si le quota est épuisé');
+    await expect(backup).toHaveValue('');
+    await expect(backup.locator('option', { hasText: 'Gemini CLI' })).toHaveCount(0);
+    await backup.selectOption({ label: 'Codex' });
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel('Agent de secours si le quota est épuisé')).toHaveValue('codex');
+  });
 });

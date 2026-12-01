@@ -130,6 +130,19 @@ impl Db {
         })
     }
 
+    /// Hands the meeting's `kind` job waiting for its agent's quota to `agent`, which runs it now.
+    /// `false` when no such job waits.
+    pub(crate) fn hand_job_to(&self, kind: &str, meeting_id: &str, agent: &str) -> Result<bool> {
+        self.with(|c| {
+            let n = c.execute(
+                "UPDATE jobs SET payload=json_set(payload, '$.agent', ?3), not_before=NULL \
+                 WHERE type=?1 AND meeting_id=?2 AND status='pending' AND json_extract(payload, '$.quota') IS NOT NULL",
+                params![kind, meeting_id, agent],
+            )?;
+            Ok(n > 0)
+        })
+    }
+
     /// The meeting's summary or correlation waiting for its agent's quota, until a time still to come.
     pub(crate) fn quota_wait(&self, meeting_id: &str) -> Result<Option<crate::quota::QuotaWait>> {
         self.with(|c| {

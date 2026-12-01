@@ -8,6 +8,8 @@ use super::*;
 /// other field: a new field has to be added to one list or the other.
 pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("agent", "custom_command"),
+    // Which vendor may receive the user's text when their agent is out of quota: theirs alone.
+    ("agent", "quota_backup"),
     ("voice", "feedback_device"),
     ("audio", "input_device"),
     ("audio", "input_device_name"),
@@ -47,7 +49,7 @@ impl Settings {
     }
 
     /// Merges a team TOML into the current settings. Personal fields (`PERSONAL_FIELDS`: name,
-    /// role, theme, language, devices, shortcuts, export folder, consent message, custom command)
+    /// role, theme, language, devices, shortcuts, export folder, consent message, custom command, backup agent)
     /// are ignored in the file and keep the user's values, as well as the security choices that
     /// belong to the user alone: environment API keys, automatic install, chosen agents (with
     /// their model and reasoning level when the team uses another agent), consent reminder,

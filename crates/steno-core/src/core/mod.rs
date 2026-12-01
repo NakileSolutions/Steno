@@ -175,8 +175,20 @@ impl Inner {
         Ok(self.settings_with_agent(agent))
     }
 
-    /// The global settings with a project's agent, model and effort per use.
+    /// The global settings with a project's agent, model and effort per use. Within a job handed
+    /// to another agent because the chosen one was out of quota ([`crate::quota::job_agent`]),
+    /// that agent for every use, with its CLI's default model and effort.
     pub(super) fn settings_with_agent(&self, agent: Option<crate::settings::TierChoices>) -> Settings {
+        let mut s = self.settings_with_project_agent(agent);
+        if let Some(id) = crate::quota::job_agent() {
+            for tier in [&mut s.agent.tiers.search, &mut s.agent.tiers.summary, &mut s.agent.tiers.quick] {
+                *tier = crate::settings::TierChoice { agent: id.clone(), ..Default::default() };
+            }
+        }
+        s
+    }
+
+    fn settings_with_project_agent(&self, agent: Option<crate::settings::TierChoices>) -> Settings {
         let mut s = self.settings();
         let Some(over) = agent else { return s };
         for (mine, theirs) in

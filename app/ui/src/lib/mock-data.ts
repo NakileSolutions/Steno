@@ -476,6 +476,7 @@ export function defaultSettings(): Settings {
       live_tool_budget: 15,
       live_context_seconds: 120,
       use_skills: true,
+      quota_backup: '',
     },
     voice: {
       wake_word: 'Sténo',
