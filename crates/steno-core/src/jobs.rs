@@ -403,9 +403,18 @@ fn end_done(inner: &Inner, job: &Job) -> Result<()> {
     Ok(())
 }
 
+/// Times a job is started over after a withdrawal before it fails: sources that keep changing
+/// never make it loop.
+const MAX_RESTARTS: u64 = 5;
+
+/// Times `job` was already started over after a withdrawal.
+fn restarts(job: &Job) -> u64 {
+    job.payload.get("restarts").and_then(serde_json::Value::as_u64).unwrap_or(0)
+}
+
 /// `backup`: the agent that takes the job over if its agent is out of quota (`quota::backup_for`).
 fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str>) -> Result<()> {
-    let msg = format!("{err:#}");
+    let mut msg = format!("{err:#}");
     tracing::warn!("tâche {} ({}) en échec : {msg}", job.id, job.kind);
     let mut status = failed_status(err);
     // Out of quota: the job waits for it to come back instead of failing.
@@ -431,6 +440,11 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str
             AfterWithdrawal::Fail
         });
         match next {
+            AfterWithdrawal::Restart if restarts(job) >= MAX_RESTARTS => {
+                tracing::warn!(job = job.id, "started over {MAX_RESTARTS} times after withdrawals: the job fails");
+                msg = "sources modifiées pendant chaque rédaction : relancez-la".to_string();
+                status = "error";
+            }
             AfterWithdrawal::Restart => match inner.db.restart_job(job, &payload_from(job, changed.origin.as_deref())?, &msg) {
                 Ok(_) => {
                     inner.jobs_notify.notify_one();
@@ -468,11 +482,14 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str
     Ok(())
 }
 
-/// Payload of a job queued again, with what it may work with.
+/// Payload of a job queued again, with what it may work with, and one more restart counted.
 fn payload_from(job: &Job, origin: Option<&RunOrigin>) -> Result<serde_json::Value> {
     let mut payload = job.payload.clone();
-    if let (Some(origin), Some(fields)) = (origin, payload.as_object_mut()) {
-        fields.insert("origin".into(), serde_json::to_value(origin)?);
+    if let Some(fields) = payload.as_object_mut() {
+        if let Some(origin) = origin {
+            fields.insert("origin".into(), serde_json::to_value(origin)?);
+        }
+        fields.insert("restarts".into(), (restarts(job) + 1).into());
     }
     Ok(payload)
 }
@@ -1410,6 +1427,31 @@ mod tests {
         assert_eq!(after_withdrawal(&core.inner, &job, None).unwrap(), AfterWithdrawal::Drop);
         end_failed(&core.inner, &job, &err, None).unwrap();
         assert_eq!(meeting_status(&core, "secret"), "done");
+    }
+
+    /// A job whose sources keep changing is started over at most `MAX_RESTARTS` times, then fails
+    /// with a clear error, and its meeting is not left in preparation.
+    #[tokio::test]
+    async fn restarts_after_withdrawals_are_capped() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "busy", "processing", false);
+        let origin = crate::report::origin(&core.inner, &core.db().get_meeting("busy").unwrap().unwrap()).unwrap();
+        let err: anyhow::Error = SourcesChanged { origin: Some(Box::new(origin)) }.into();
+        core.db().enqueue_job("report", Some("busy"), &serde_json::json!({})).unwrap();
+        // Each restart queues the job again, with one more restart counted.
+        for n in 0..MAX_RESTARTS {
+            let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+            assert_eq!(restarts(&claimed), n);
+            end_failed(&core.inner, &claimed, &err, None).unwrap();
+        }
+        let last = core.db().claim_job(&["report"]).unwrap().unwrap();
+        assert_eq!(restarts(&last), MAX_RESTARTS);
+        end_failed(&core.inner, &last, &err, None).unwrap();
+        assert!(!core.db().has_job("report", "busy", &["pending", "running"]).unwrap(), "not queued again");
+        let failed = core.db().get_job(last.id).unwrap().unwrap();
+        assert_eq!(failed.status, "error");
+        assert_eq!(failed.error.as_deref(), Some("sources modifiées pendant chaque rédaction : relancez-la"));
+        assert_eq!(meeting_status(&core, "busy"), "error", "never left in preparation");
     }
 
     /// Listening started between two steps of a local summary: the job goes back to the queue,

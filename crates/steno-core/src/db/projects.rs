@@ -347,8 +347,8 @@ impl Db {
         })
     }
 
-    /// Every report of the project's meetings, confidential ones included (a local export for
-    /// the user, never sent anywhere), oldest first: (title, start, markdown).
+    /// Every report of the project's meetings but the confidential ones (the export is made to be
+    /// shared), oldest first: (title, start, markdown).
     pub(crate) fn project_reports_for_export(&self, id: i64) -> Result<Vec<(Option<String>, String, String)>> {
         self.with(|c| {
             let mut st = c.prepare(

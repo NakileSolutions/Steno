@@ -363,6 +363,10 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
     if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
         return Ok(None);
     }
+    // A confidential meeting: no context is asked for (D-001), its local summary starts at once.
+    if m.confidential {
+        return Ok(None);
+    }
     let delay = inner.settings().report.context_delay_s as i64;
     if delay == 0 {
         return Ok(None);
@@ -632,7 +636,9 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         ctx.carried = None;
     }
     let origin = origin(inner, meeting)?;
-    if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
+    // A confidential meeting's summary is the local AI's whatever its project or model now say
+    // (D-001): what it was queued with limits nothing.
+    if let Some(limit) = limit.filter(|l| !meeting.confidential && l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);

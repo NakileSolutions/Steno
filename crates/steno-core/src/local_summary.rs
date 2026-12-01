@@ -818,6 +818,7 @@ mod tests {
                     notes: &[],
                     requests: &[],
                     ctx: &ctx,
+                    local_only: false,
                 };
                 let part = (0..40).map(|i| format!("[00:{i:02}] Eux : phrase {i}")).collect::<Vec<_>>().join("\n");
                 part_notes(&inner, &m, 1, 1, &part, Instant::now()).await.map(|n| n.len())
@@ -856,6 +857,7 @@ mod tests {
             notes: &[],
             requests: &[],
             ctx: &ctx,
+            local_only: false,
         };
         let err = write(&core.inner, &m).await.unwrap_err();
         assert!(err.chain().any(|c| c.is::<crate::agents::LocalTooLong>()), "{err:#}");
