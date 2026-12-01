@@ -75,8 +75,9 @@
   }
 </script>
 
-<h2 class="group-title" id="local-ai">{t('IA locale (comptes rendus)')}</h2>
+<h2 class="group-title" id="local-ai">{t('IA locale (comptes rendus)')} <span class="badge warn" data-experimental>{t('Expérimental')}</span></h2>
 <div class="card-group" data-section="local-models">
+  <p class="small muted" role="note" data-experimental-note><Icon name="info" size={13} /> {t('Expérimental : la qualité des comptes rendus n’est pas encore mesurée, et le modèle par défaut peut changer.')}</p>
   <p class="lead small">
     {t('Un modèle qui tourne sur cet ordinateur rédige les comptes rendus, sans connexion ni abonnement : rien ne sort de l’ordinateur. Il ne répond à aucune question, ne corrèle pas avec le code et ne vérifie pas les actions : ces usages restent à votre agent IA.')}
   </p>

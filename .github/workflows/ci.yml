@@ -65,13 +65,11 @@ jobs:
       - name: The local AI helper holds no network code
         # steno-llm (llama.cpp) must never reach the network: no socket, resolver, TLS or curl
         # function, no libssl or libcurl. `cargo test` only builds the crate's test harness: the
-        # binary is built here. The check must also fail on curl, or it proves nothing.
+        # binary is built here. The self-test first proves the check fails on curl and getent.
         run: |
           cargo build --locked -p steno-llm --bin steno-llm-runner
+          scripts/check-no-network.sh --self-test
           scripts/check-no-network.sh target/debug/steno-llm-runner
-          if scripts/check-no-network.sh "$(command -v curl)"; then
-            echo "::error::scripts/check-no-network.sh does not detect curl's network code"; exit 1
-          fi
       - name: Search performance (500 meetings)
         run: cargo test -p steno-core --release --locked --test perf -- --ignored
       - name: e2e tests (mock + real via steno serve)

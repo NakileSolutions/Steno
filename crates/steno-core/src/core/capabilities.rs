@@ -54,8 +54,12 @@ impl Inner {
     /// The local AI can run now: its helper is installed and the model chosen in the settings
     /// (or the catalogue's default) is downloaded and checked.
     pub(crate) fn local_ready(&self) -> bool {
-        crate::local_model::helper().is_some()
-            && crate::local_model::model(&self.settings().agent.local_model).is_some_and(|m| crate::local_model::installed(&m))
+        crate::local_model::helper().is_some() && self.chosen_local_model_installed()
+    }
+
+    /// The model chosen in the settings (or the catalogue's default) is downloaded and checked.
+    fn chosen_local_model_installed(&self) -> bool {
+        crate::local_model::model(&self.settings().agent.local_model).is_some_and(|m| crate::local_model::installed(&m))
     }
 
     /// Refuses an agent feature other than the summary when the local model is the main engine.
@@ -205,6 +209,50 @@ mod tests {
         let call = crate::core::AgentCall { agent: Some("codex".into()), ..crate::core::AgentCall::new(None, Tier::Summary, "x".into()) };
         let err = core.inner.run_agent(call).await.unwrap_err();
         assert!(crate::core::SourcesChanged::find(&err).is_some(), "{err:#}");
+    }
+
+    /// The local AI is ready only with the *chosen* model downloaded and checked: another model
+    /// of the catalogue, or a file put in place without its checksum checked, does not count.
+    #[test]
+    fn the_chosen_local_model_must_be_downloaded_and_checked() {
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_dir_all(crate::local_model::models_dir());
+            }
+        }
+        let entry = |id: &str| {
+            serde_json::json!({
+                "id": id, "name": id, "size_class": "fast", "file": format!("{id}.gguf"),
+                "url": format!("https://example.test/{id}.gguf"),
+                "sha256": "f84c5e79871e45fe275ee4afda10b07fc30fb4aa30206f1ceab85197d7e01ff4", "size": 5,
+                "license": "MIT", "author": "Sténo", "languages": ["fr"], "params_b": 1.0, "min_ram_gb": 1,
+                "n_ctx": 8192, "quality": null
+            })
+        };
+        let catalogue = crate::paths::home().join("agent").join("local-models.json");
+        std::fs::create_dir_all(catalogue.parent().unwrap()).unwrap();
+        std::fs::write(&catalogue, serde_json::json!({ "version": 1, "default": "a", "models": [entry("a"), entry("b")] }).to_string())
+            .unwrap();
+        let _cleanup = Cleanup(catalogue);
+        let core = core_with(|s| s.agent.local_model = "b".into());
+        std::fs::create_dir_all(crate::local_model::models_dir()).unwrap();
+        // Another model of the catalogue is downloaded and checked: not the chosen one.
+        std::fs::write(crate::local_model::models_dir().join("a.gguf"), b"GGUF.").unwrap();
+        assert!(crate::local_model::verify_installed("a").unwrap());
+        assert!(!core.inner.chosen_local_model_installed());
+        // The chosen one put in place by hand: not until its checksum is checked.
+        std::fs::write(crate::local_model::models_dir().join("b.gguf"), b"GGUF.").unwrap();
+        assert!(!core.inner.chosen_local_model_installed());
+        assert!(crate::local_model::verify_installed("b").unwrap());
+        assert!(core.inner.chosen_local_model_installed());
+        // A changed file is no longer the one checked.
+        let b = crate::local_model::models_dir().join("b.gguf");
+        std::fs::write(&b, b"GGUF!").unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options().write(true).open(&b).unwrap().set_modified(old).unwrap();
+        assert!(!core.inner.chosen_local_model_installed());
     }
 
     #[test]

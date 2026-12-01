@@ -67,9 +67,12 @@ pub(crate) fn load_model(backend: &LlamaBackend, path: &Path) -> Result<LlamaMod
 /// text, so a `[INST]`, `[SYSTEM_PROMPT]` or `</s>` written in them never becomes a real turn.
 fn prompt_tokens(model: &LlamaModel, job: &Job) -> Result<Vec<LlamaToken>> {
     let vocab = model.vocab();
+    let specials = special_strings(model);
+    // Without a usable template: the plain text, its control strings broken all the same.
     let plain = |job: &Job| {
         let mut t = vocab.tokenize(b"", true, false);
-        t.extend(vocab.tokenize(format!("{}\n\n{}\n\n", job.system.trim(), job.user.trim()).as_bytes(), false, false));
+        let text = crate::job::defang(&format!("{}\n\n{}\n\n", job.system.trim(), job.user.trim()), &specials);
+        t.extend(vocab.tokenize(text.as_bytes(), false, false));
         t
     };
     let Ok(template) = model.chat_template(None) else { return Ok(plain(job)) };
@@ -87,7 +90,6 @@ fn prompt_tokens(model: &LlamaModel, job: &Job) -> Result<Vec<LlamaToken>> {
     let Some(pieces) = crate::job::fill_slots(&rendered, job) else { return Ok(plain(job)) };
     // The model's start token, unless the template writes it itself.
     let bos = String::from_utf8_lossy(&vocab.token_to_piece(vocab.bos(), true, None)).to_string();
-    let specials = special_strings(model);
     let mut tokens = vec![];
     for (i, (text, trusted)) in pieces.iter().enumerate() {
         let start = i == 0 && (bos.is_empty() || !text.starts_with(&bos));

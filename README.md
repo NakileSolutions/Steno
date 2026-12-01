@@ -39,8 +39,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   read-only.
 - **Summary**: decisions, actions (who / what / when), open questions, technical points, your
   notes. Asides never appear in it.
-- **Local AI for the summaries** (optional, experimental): a model that runs on your computer
-  writes the summaries, offline and without a subscription. Settings → AI agent → Local AI lists
+- **Local AI for the summaries** (optional, **experimental**: summary quality is not measured
+  yet, and the default model may change): a model that runs on your computer writes the
+  summaries, offline and without a subscription. Settings → AI agent → Local AI lists
   a catalogue of models (fast, balanced, best quality) with their download size, the memory
   they need, their languages and license, and which ones this computer can run with an
   estimated time per meeting; download the one you want (nothing is downloaded at install

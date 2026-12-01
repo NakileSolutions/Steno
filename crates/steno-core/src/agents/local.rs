@@ -7,7 +7,7 @@
 //! block to it: the block always parses.
 
 use super::*;
-use crate::agents::process::run_streaming;
+use crate::agents::process::{ProcOutput, run_streaming};
 use crate::local_model;
 use anyhow::Context;
 
@@ -16,12 +16,16 @@ pub(crate) struct Local;
 /// A summary on a CPU takes minutes: the tier's timeout (meant for cloud agents) is raised to this.
 const MIN_TIMEOUT: Duration = Duration::from_secs(3 * 3600);
 
-/// Held while the helper runs (see `run`).
+/// Held while the helper runs (see `run`): one model in memory at a time.
 static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The local AI is writing something now.
-pub(crate) fn busy() -> bool {
-    RUNNING.try_lock().is_err()
+/// Held by the job writing a summary with the local AI, from the moment it is decided that the
+/// job runs until it ends (`jobs::execute`), across the several runs of one summary.
+static RESERVED: std::sync::LazyLock<Arc<tokio::sync::Mutex<()>>> = std::sync::LazyLock::new(Default::default);
+
+/// Reserves the local AI for one summary job; `None` while another job holds it.
+pub(crate) fn reserve() -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    RESERVED.clone().try_lock_owned().ok()
 }
 
 /// Exit code of the helper when the request does not fit in the model's context window.
@@ -85,6 +89,11 @@ pub(crate) async fn generate(
     // fragments of the request included, to stderr, which the core keeps in its errors.
     cmd.env("GGML_NO_BACKTRACE", "1");
     let out = run_streaming(cmd, Some(job), timeout.max(MIN_TIMEOUT), cancel, |_| {}).await?;
+    answer_of(out)
+}
+
+/// The helper's answer, or why there is none.
+fn answer_of(out: ProcOutput) -> Result<String> {
     if out.cancelled {
         return Err(AgentError::Cancelled.into());
     }
@@ -178,6 +187,26 @@ mod tests {
         let j = job("", "dis OK", None, 8192);
         assert_eq!(j["mode"], "text");
         assert!(j["json_schema"].is_null());
+    }
+
+    /// Exit code 3 of the helper: a request too long for the model, told as such (localized).
+    #[test]
+    fn a_request_too_long_for_the_model_is_told_apart() {
+        let out = |code| ProcOutput {
+            code: Some(code),
+            stdout: String::new(),
+            stdout_truncated: false,
+            stdout_line_dropped: false,
+            stderr_tail: r#"{"event":"error","code":"context_overflow"}"#.into(),
+            timed_out: false,
+            cancelled: false,
+        };
+        let err = answer_of(out(EXIT_CONTEXT_OVERFLOW)).unwrap_err();
+        assert!(err.downcast_ref::<TooLong>().is_some());
+        assert_eq!(err.to_string(), "réunion trop longue pour le modèle local");
+        assert_eq!(crate::i18n_messages::localize("en", &err.to_string()), "meeting too long for the local model");
+        let err = answer_of(out(1)).unwrap_err();
+        assert!(err.downcast_ref::<TooLong>().is_none(), "{err:#}");
     }
 
     #[tokio::test]

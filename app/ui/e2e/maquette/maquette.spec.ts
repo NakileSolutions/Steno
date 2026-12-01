@@ -1235,6 +1235,9 @@ test.describe('IA locale (comptes rendus seulement)', () => {
     // Catalogue: size, memory and what this machine can run; nothing downloaded beforehand.
     const local = page.locator('[data-section="local-models"]');
     await expect(local.locator('[data-model]')).toHaveCount(4);
+    // Experimental: said next to the section title and in a one-line note.
+    await expect(page.locator('#local-ai [data-experimental]')).toHaveText('Expérimental');
+    await expect(local.locator('[data-experimental-note]')).toContainText('pas encore mesurée');
     await expect(local.locator('[data-family]')).toHaveText(['Famille A', 'Famille B']);
     const balanced = local.locator('[data-model="moyen-8b"]');
     await expect(balanced).toContainText('5,2 Go à télécharger');

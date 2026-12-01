@@ -33,7 +33,7 @@ pub(crate) use custom::Custom;
 pub(crate) use error::AgentError;
 pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
-pub(crate) use local::{Local, busy as local_busy};
+pub(crate) use local::{Local, reserve as reserve_local};
 pub(crate) use opencode::OpenCode;
 pub(crate) use sessions::RunTrace;
 

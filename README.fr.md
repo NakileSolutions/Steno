@@ -36,8 +36,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   code…), toujours en lecture seule.
 - **Compte rendu** : décisions, actions qui / quoi / échéance, questions ouvertes, points
   techniques, vos notes. Les apartés n'y figurent jamais.
-- **IA locale pour les comptes rendus** (facultative, expérimentale) : un modèle qui tourne sur
-  votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
+- **IA locale pour les comptes rendus** (facultative, **expérimentale** : la qualité des comptes
+  rendus n'est pas encore mesurée, et le modèle par défaut peut changer) : un modèle qui tourne
+  sur votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
   → IA locale propose un catalogue de modèles (rapide, équilibré, meilleure qualité) avec leur
   taille de téléchargement, la mémoire nécessaire, leurs langues et leur licence, et ceux que
   cet ordinateur peut faire tourner avec une estimation du temps par réunion ; téléchargez celui
