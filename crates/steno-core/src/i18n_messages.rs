@@ -13,6 +13,15 @@ use std::sync::OnceLock;
 static TABLE: &[(&str, &str)] = &[
     // ------------------------------------------------------------ core/
     ("agent inconnu", "unknown agent"),
+    ("création des dossiers de données", "creating the data folders"),
+    ("ouverture de la base de données", "opening the database"),
+    ("chargement des réglages", "loading the settings"),
+    ("lecture de l'état de l'assistant de démarrage", "reading the onboarding state"),
+    ("création de l'icône de la barre des menus", "creating the menu bar icon"),
+    (
+        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : installez la dernière version",
+        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): install the latest version",
+    ),
     ("agent inconnu : {}", "unknown agent: {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),
     ("la session de l'agent a expiré ; relancez la demande", "the agent session has expired; send the request again"),

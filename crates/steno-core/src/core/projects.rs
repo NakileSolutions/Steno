@@ -186,6 +186,7 @@ impl Core {
         let (ids, withdrawn) = self.inner.db.delete_project(id, delete_meetings)?;
         self.inner.settle(&withdrawn);
         if delete_meetings {
+            crate::maintenance::backups_outdated(&self.inner.db);
             Self::remove_meeting_folders(&ids);
         } else {
             // The detached meetings lose the project's context: a report still waiting for

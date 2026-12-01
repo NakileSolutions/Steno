@@ -89,6 +89,13 @@ impl Db {
         let migs = migrations();
         if existed {
             let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if current > MIGRATIONS.len() as i64 {
+                anyhow::bail!(
+                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
+                    path.display(),
+                    MIGRATIONS.len()
+                );
+            }
             if current > 0 && (current as usize) < MIGRATIONS.len() {
                 // Sauvegarde juste avant une migration.
                 let backup = crate::paths::backups_dir().join(format!(
@@ -98,6 +105,11 @@ impl Db {
                 ));
                 let _ = crate::paths::create_private_dir(&crate::paths::backups_dir());
                 conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().to_string()]).context("sauvegarde avant migration")?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
             }
         }
         migs.to_latest(&mut conn).context("migration de la base")?;

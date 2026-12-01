@@ -148,7 +148,7 @@ const en: Record<string, string> = {
   'Le rappeler au début de chaque écoute': 'Remind me at the start of each session',
   'Revenir au message par défaut': 'Restore default message',
   'Réunions exclues': 'Excluded meetings',
-  'Jamais enregistrées si le titre contient l’un de ces mots.': 'Never recorded if the title contains one of these words.',
+  'Transcrites, mais jamais envoyées à l’IA (marquées confidentielles) si le titre contient l’un de ces mots.': 'Transcribed but never sent to the AI (marked confidential) if the title contains one of these words.',
   'Titres exclus': 'Excluded titles',
   'Ex. RH, médical…': 'E.g. HR, medical…',
   'Efface toutes les données de Sténo sur cet ordinateur. Les réglages sont conservés.': 'Erases all Sténo data on this computer. Settings are kept.',

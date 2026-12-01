@@ -276,6 +276,11 @@ same signing identity, so its permissions too. On Linux, the install script remo
 build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop entry), so the
 menu does not show Sténo twice.
 
+**If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
+newer version after going back to an older one), it says why in a message, then quits. The
+details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on macOS and
+`~/.local/share/Steno/logs/` on Linux.
+
 ## Usage
 
 | Where | What |
@@ -296,18 +301,26 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   deleted once the meeting is processed: after the summary, written or failed, or as soon as a
   confidential meeting ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
-  macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600), daily local backups. No Sténo
-  server, no telemetry, no account.
+  macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
+  no account.
 - **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
   connectors, backups and logs, and rewrites the database so no deleted text is left in it.
   Settings are kept; what your agent CLI keeps in its own history is not touched (exact scope in
   [`SECURITY.md`](SECURITY.md)).
+- **Backups** (full copies of the database, mode 600) sit in the `backups/` folder next to it:
+  one per day of use, kept 7 days at most (less with a shorter transcript retention), and the
+  last two taken before a database update. When you delete a meeting, or the retention deletes
+  transcripts, Sténo replaces them within a minute with a fresh copy that no longer holds them.
 - **Only text is sent, and only to the AI agent you chose**: when you ask, at the end of the
   meeting for the summary, and for correlation if you enable it. It is processed under that
   agent vendor's terms.
 - **Confidential meeting**: no AI call at all, and it is left out of questions about past
   meetings and of `steno mcp`. Meetings whose title contains "1:1", "RH", "entretien" or
   "perso" are never correlated (configurable).
+- **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
+  is still transcribed, but made confidential, never sent to the AI. The title is checked when
+  the meeting starts and whenever it changes (call window, calendar event, rename); such a call
+  also gets no "call detected" notification.
 - **Automatic export** (Settings → Privacy, off by default): one Markdown file per summarized
   meeting, `<folder>/<meeting id>.md`. A meeting made confidential (directly or through its
   project) or deleted loses that file; other files in the folder are never touched.

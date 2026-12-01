@@ -152,6 +152,14 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `runtime` key `settings_rev`: new random value on every settings save. A running core
   checks it every 5 s and reloads the settings (`steno://settings`) when another process
   (`steno settings import`) saved them.
+- Backups, in `backups/` next to the database (mode `0600`): `steno-YYYY-MM-DD.db` taken by the
+  maintenance task, at most 7, none older than 7 days or than `transcript_retention_days` if
+  shorter; `avant-migration-v{N}-{YYYYmmdd-HHMMSS}.db`, the last 2 (none older than the
+  retention either). `runtime` key `backups_outdated` (new random value): set when meetings
+  are deleted (`delete_meeting`, `delete_project` with its meetings) or a retention purge
+  deletes transcripts. Within a minute (or at the next start), the maintenance task takes
+  today's backup again, deletes every other backup of both kinds, then clears the key if it
+  still holds the value it read.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):
@@ -502,6 +510,14 @@ written as shown to them. Structure (valeurs par défaut) :
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
   `audio.end_grace_s` : obsolète, ignoré.
 - `correlation.mode` : `off | on_demand | auto`.
+- `privacy.excluded_titles`: excluded meetings. A meeting whose title contains one of these words
+  (case and accents ignored) is still listened to and transcribed, but **confidential**: nothing
+  of it goes to the agent, and no "call detected" notification is shown for such a call. The
+  title is checked when the meeting is planned, when it starts (planned or not), and whenever it
+  gets a new one: call window title, linked calendar event, rename (`rename_meeting`, whatever
+  the meeting's status). The switch cancels its pending jobs and runs, as
+  `set_confidential(id, true)` does; a title without an excluded word never makes a meeting
+  non-confidential again.
 - `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,

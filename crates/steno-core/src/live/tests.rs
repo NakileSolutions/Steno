@@ -335,6 +335,75 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert!(!session.next_confidential);
 }
 
+/// A core whose excluded meetings (Settings → Privacy) hold "RH".
+fn core_excluding_rh() -> crate::core::Core {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.privacy.excluded_titles = vec!["rh".into()];
+    core.save_settings(s).unwrap();
+    core
+}
+
+/// A planned meeting with an excluded title is confidential once started, and already when planned.
+#[tokio::test]
+async fn planned_meeting_with_an_excluded_title_is_confidential_when_started() {
+    let core = core_excluding_rh();
+    let mut m = test_meeting("planned-rh");
+    (m.title, m.title_source, m.status) = (Some("Point RH — Synthetic".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(None, "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned-rh");
+    assert!(started.confidential && core.db().get_meeting("planned-rh").unwrap().unwrap().confidential);
+    assert!(core.live_state().meeting.is_some_and(|m| m.confidential), "the live screen shows it");
+
+    let planned = core.plan_meeting("Entretien RH Nova", "2030-01-07T10:00:00Z", None).unwrap();
+    assert!(planned.confidential);
+    assert!(!core.plan_meeting("Revue Orion", "2030-01-07T11:00:00Z", None).unwrap().confidential);
+}
+
+/// The call window's title arrives after the start: an excluded one makes the meeting confidential,
+/// and its pending work is cancelled.
+#[tokio::test]
+async fn call_title_arriving_after_the_start_makes_an_excluded_meeting_confidential() {
+    let core = core_excluding_rh();
+    let app = core.settings().audio.call_apps.iter().find(|a| a.enabled && !a.browser).unwrap().id.clone();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.on_event(SidecarEvent::Call { active: true, app: app.clone(), title: None }).await;
+    let started = session.create_meeting(None, "inferred", Some(app.clone()), None).await.unwrap();
+    assert!(!started.confidential);
+    core.db().enqueue_job("correlate", Some(&started.id), &serde_json::json!({})).unwrap();
+
+    let mut events = core.subscribe();
+    session.on_event(SidecarEvent::Call { active: true, app, title: Some("Point RH | Synthetic call".into()) }).await;
+    let m = core.db().get_meeting(&started.id).unwrap().unwrap();
+    assert_eq!(m.title.as_deref(), Some("Point RH | Synthetic call"));
+    assert!(m.confidential);
+    assert!(core.db().has_job("correlate", &started.id, &["cancelled"]).unwrap());
+    assert!(core.live_state().meeting.is_some_and(|m| m.confidential));
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CoreEvent::MeetingsChanged)));
+}
+
+/// Renaming a meeting, live or ended, to an excluded title makes it confidential; renaming it back
+/// does not undo it.
+#[tokio::test]
+async fn renaming_a_meeting_to_an_excluded_title_makes_it_confidential() {
+    let core = core_excluding_rh();
+    let mut ended = test_meeting("ended");
+    (ended.status, ended.ended_at) = ("done".into(), Some(now_iso()));
+    for m in [test_meeting("live"), ended] {
+        core.db().insert_meeting(&m).unwrap();
+        core.db().enqueue_job("report", Some(&m.id), &serde_json::json!({})).unwrap();
+        core.rename_meeting(&m.id, "Synthetic review").unwrap();
+        assert!(!core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
+        core.rename_meeting(&m.id, "Bilan Rh Nova").unwrap();
+        assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
+        assert!(core.db().has_job("report", &m.id, &["cancelled"]).unwrap(), "{}", m.id);
+        core.rename_meeting(&m.id, "Synthetic review").unwrap();
+        assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "never switched back: {}", m.id);
+    }
+}
+
 fn assign_speakers(segments: &[Segment], turns: &[Turn]) -> Vec<(i64, String)> {
     assign_speakers_on(segments, turns, "them")
 }

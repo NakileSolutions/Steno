@@ -282,6 +282,11 @@ identité de signature, donc ses autorisations aussi. Sous Linux, le script d'in
 l'ancienne version de `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, l'entrée du menu),
 pour que le menu n'affiche pas Sténo en double.
 
+**Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
+version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
+message, puis se ferme. Le détail est dans `steno.log`, dans
+`~/Library/Application Support/Steno/logs/` sur Mac et `~/.local/share/Steno/logs/` sous Linux.
+
 ## Utilisation
 
 | Où | Quoi |
@@ -302,8 +307,13 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   temporaires sont supprimés une fois la réunion traitée : après le compte rendu, réussi ou en
   échec, ou dès la fin d'une réunion confidentielle (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
-  macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600), sauvegardes quotidiennes locales. Pas de serveur Sténo, pas de télémétrie,
+  macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
   pas de compte.
+- **Sauvegardes** (copies complètes de la base, droits 600) dans le dossier `backups/` à côté
+  d'elle : une par jour d'utilisation, gardée 7 jours au plus (moins avec une rétention des
+  transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
+  Quand vous supprimez une réunion, ou que la rétention supprime des transcriptions, Sténo les
+  remplace dans la minute par une copie neuve qui ne les contient plus.
 - **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
   et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
   texte supprimé n'y reste. Les réglages sont conservés ; ce que la CLI de votre agent garde dans
@@ -314,6 +324,10 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 - **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
   l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
+- **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
+  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à l'IA. Le titre
+  est vérifié au démarrage et à chaque changement (fenêtre d'appel, événement du calendrier,
+  renommage) ; un tel appel ne déclenche pas non plus la notification « appel détecté ».
 - **Export automatique** (Réglages → Confidentialité, désactivé par défaut) : un fichier Markdown
   par réunion résumée, `<dossier>/<id de la réunion>.md`. Une réunion rendue confidentielle
   (directement ou par son projet) ou supprimée perd ce fichier ; les autres fichiers du dossier ne

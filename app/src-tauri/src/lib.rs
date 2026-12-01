@@ -8,11 +8,14 @@ mod notify;
 mod shortcuts;
 mod tray;
 
+use anyhow::Context;
 use steno_core::core::Core;
 use steno_core::core::CoreOptions;
 use steno_core::db::Db;
 use steno_core::events::CoreEvent;
+use steno_core::i18n::tr;
 use steno_core::live::SidecarSpec;
+use steno_core::settings::Settings;
 use tauri::{Emitter, Manager, WindowEvent};
 
 pub struct AppState {
@@ -217,6 +220,132 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
 /// Argument passé par l'agent de lancement à l'ouverture de session.
 const AUTOSTART_ARG: &str = "--autostart";
 
+/// Exit code of the app when it could not start.
+const STARTUP_FAILURE_EXIT_CODE: i32 = 1;
+
+/// Longest error text shown in the startup error dialog, in bytes (the log keeps all of it).
+const STARTUP_ERROR_MAX: usize = 1500;
+
+/// Managed once startup has failed: a second launch or a click on the app icon then shows
+/// nothing more than the error dialog already open.
+struct StartupFailed;
+
+/// Text of the startup error dialog: what failed and why (`error`, the whole cause chain), and
+/// where the log is.
+fn startup_error_message(lang: &str, error: &str, logs_dir: &std::path::Path) -> String {
+    let error = &error[..error.floor_char_boundary(STARTUP_ERROR_MAX)];
+    let log = logs_dir.join("steno.log");
+    let log = log.display();
+    tr(
+        lang,
+        &format!(
+            "Sténo n'a pas pu démarrer.\n\n{error}\n\nSi le disque est plein, libérez de l'espace puis relancez Sténo. \
+             Si vous êtes revenu à une version plus ancienne, réinstallez la plus récente.\n\nDétails dans le journal : {log}"
+        ),
+        &format!(
+            "Sténo could not start.\n\n{error}\n\nIf the disk is full, free some space and start Sténo again. \
+             If you went back to an older version, install the latest one again.\n\nDetails in the log: {log}"
+        ),
+    )
+}
+
+/// Language of the startup error dialog: the saved setting when the database can still be
+/// read (it may only be too new, or need a migration that failed), otherwise the system
+/// language.
+fn startup_lang() -> &'static str {
+    Db::open_read_only(&steno_core::paths::db_path()).and_then(|db| Settings::load(&db)).unwrap_or_default().lang()
+}
+
+/// Startup failed: logs the whole cause, shows it in a native dialog, then exits with
+/// `STARTUP_FAILURE_EXIT_CODE` once the dialog is closed. Without this, an app that lives in
+/// the menu bar (no Dock icon on macOS) and is often started at login would just vanish.
+fn startup_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    tracing::error!("startup failed: {error:#}");
+    eprintln!("Sténo: startup failed: {error:#}");
+    app.manage(StartupFailed);
+    let lang = startup_lang();
+    let cause = steno_core::i18n_messages::localize(lang, &format!("{error:#}"));
+    let text = startup_error_message(lang, &cause, &steno_core::paths::logs_dir());
+    // An accessory app has no Dock icon and its dialog may stay behind other windows.
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let handle = app.clone();
+    // Not `blocking_show`: setup runs on the main thread, which must keep running the dialog.
+    app.dialog()
+        .message(text)
+        .title("Sténo")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::Ok)
+        .show(move |_| handle.exit(STARTUP_FAILURE_EXIT_CODE));
+}
+
+/// Starts the core and the menu bar icon (Tauri `setup`, on the main thread).
+fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    steno_core::paths::ensure_dirs().context("création des dossiers de données")?;
+    // Asks the login shell for its PATH now, off the main thread, rather than at the first
+    // program lookup (see `steno_core::paths::effective_path`).
+    std::thread::spawn(|| tracing::info!("PATH: {} directories", std::env::split_paths(&steno_core::paths::effective_path()).count()));
+    let db = Db::open_default().context("ouverture de la base de données")?;
+    let core = Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()) })
+        .context("chargement des réglages")?;
+    // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
+    // même si l'app a été relancée entre-temps.
+    let first_run = !core.onboarded().context("lecture de l'état de l'assistant de démarrage")?;
+    commands::init(&core);
+    app.manage(AppState { core: core.clone() });
+    let c = core.clone();
+    tauri::async_runtime::spawn(async move { c.start_background() });
+    notify::init(app.handle());
+    forward_events(app.handle().clone(), core.clone());
+    tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
+    shortcuts::register(app.handle(), &core);
+    apply_theme(app.handle(), &core.settings().profile.theme);
+    if first_run {
+        use tauri_plugin_autostart::ManagerExt;
+        if !app.autolaunch().is_enabled().unwrap_or(false) {
+            let _ = app.autolaunch().enable();
+        }
+        tray::show_main(app.handle(), None);
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.eval("location.hash = '#/onboarding'");
+        }
+    } else {
+        // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
+        // lancement avec le chemin et les arguments actuels.
+        use tauri_plugin_autostart::ManagerExt;
+        match app.autolaunch().is_enabled() {
+            Ok(true) => {
+                if let Err(e) = app.autolaunch().enable() {
+                    tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
+                }
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
+        }
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let action = shortcuts::cli_action(&args);
+    if !first_run && !args.iter().any(|a| a == AUTOSTART_ARG) && action.is_none() {
+        // Lancement manuel : on montre la fenêtre. À l'ouverture de session, l'app
+        // reste discrète dans la barre d'état.
+        tray::show_main(app.handle(), None);
+    }
+    // Premier lancement par un raccourci du bureau (`steno-app --toggle`…) : l'action
+    // demandée est faite aussi.
+    if let Some(action) = action {
+        let (handle, c) = (app.handle().clone(), core.clone());
+        tauri::async_runtime::spawn(async move {
+            // La session en direct démarre en arrière-plan (`start_background`).
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            shortcuts::run_action(&handle, &c, action);
+        });
+    }
+    Ok(())
+}
+
 /// Starts the app.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -226,6 +355,9 @@ pub fn run() {
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if app.try_state::<StartupFailed>().is_some() {
+                return;
+            }
             match (shortcuts::cli_action(&args), app.try_state::<AppState>()) {
                 (Some(action), Some(st)) => shortcuts::run_action(app, &st.core, action),
                 // Encore en démarrage (cœur pas prêt) ou sans action : on montre la fenêtre.
@@ -238,67 +370,8 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            steno_core::paths::ensure_dirs()?;
-            // Asks the login shell for its PATH now, off the main thread, rather than at the first
-            // program lookup (see `steno_core::paths::effective_path`).
-            std::thread::spawn(|| {
-                tracing::info!("PATH: {} directories", std::env::split_paths(&steno_core::paths::effective_path()).count())
-            });
-            let db = Db::open_default()?;
-            let core = Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar: Some(sidecar_spec()) })?;
-            // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
-            // même si l'app a été relancée entre-temps.
-            let first_run = !core.onboarded()?;
-            commands::init(&core);
-            app.manage(AppState { core: core.clone() });
-            let c = core.clone();
-            tauri::async_runtime::spawn(async move { c.start_background() });
-            notify::init(app.handle());
-            forward_events(app.handle().clone(), core.clone());
-            tray::setup(app.handle())?;
-            shortcuts::register(app.handle(), &core);
-            apply_theme(app.handle(), &core.settings().profile.theme);
-            if first_run {
-                use tauri_plugin_autostart::ManagerExt;
-                if !app.autolaunch().is_enabled().unwrap_or(false) {
-                    let _ = app.autolaunch().enable();
-                }
-                tray::show_main(app.handle(), None);
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.eval("location.hash = '#/onboarding'");
-                }
-            } else {
-                // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
-                // lancement avec le chemin et les arguments actuels.
-                use tauri_plugin_autostart::ManagerExt;
-                match app.autolaunch().is_enabled() {
-                    Ok(true) => {
-                        if let Err(e) = app.autolaunch().enable() {
-                            tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
-                }
-            }
-            let args: Vec<String> = std::env::args().collect();
-            let action = shortcuts::cli_action(&args);
-            if !first_run && !args.iter().any(|a| a == AUTOSTART_ARG) && action.is_none() {
-                // Lancement manuel : on montre la fenêtre. À l'ouverture de session, l'app
-                // reste discrète dans la barre d'état.
-                tray::show_main(app.handle(), None);
-            }
-            // Premier lancement par un raccourci du bureau (`steno-app --toggle`…) : l'action
-            // demandée est faite aussi.
-            if let Some(action) = action {
-                let (handle, c) = (app.handle().clone(), core.clone());
-                tauri::async_runtime::spawn(async move {
-                    // La session en direct démarre en arrière-plan (`start_background`).
-                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                    shortcuts::run_action(&handle, &c, action);
-                });
+            if let Err(e) = setup(app) {
+                startup_failed(app.handle(), &e);
             }
             Ok(())
         })
@@ -430,8 +503,15 @@ pub fn run() {
             commands::resume_meeting,
         ])
         .build(tauri::generate_context!());
-    #[expect(clippy::expect_used, reason = "the app cannot run without its Tauri runtime: a startup failure ends the process")]
-    let app = built.expect("erreur au démarrage de Sténo");
+    let app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            // No runtime, so no dialog either: what failed is usually the windowing system itself.
+            tracing::error!("startup failed: {e}");
+            eprintln!("Sténo: startup failed: {e}");
+            std::process::exit(STARTUP_FAILURE_EXIT_CODE);
+        }
+    };
     app.run(|app, ev| match ev {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             // `code == None`: the last window was destroyed. No open window does not mean
@@ -456,7 +536,7 @@ pub fn run() {
         // Clic sur l'icône dans le Finder, le Launchpad ou Spotlight alors que l'app tourne
         // déjà (dans la barre de menu) : macOS envoie « reopen », pas un second lancement.
         #[cfg(target_os = "macos")]
-        tauri::RunEvent::Reopen { .. } => tray::show_main(app, None),
+        tauri::RunEvent::Reopen { .. } if app.try_state::<StartupFailed>().is_none() => tray::show_main(app, None),
         _ => {}
     });
 }
@@ -500,6 +580,22 @@ mod tests {
         let mut contract: Vec<&str> = steno_core::api::COMMANDS.to_vec();
         contract.sort();
         assert_eq!(registered, contract);
+    }
+
+    /// The startup error dialog says what failed, in the settings' language, and where the log is.
+    #[test]
+    fn startup_error_message_has_cause_and_log() {
+        let logs = std::path::Path::new("/tmp/steno-home/logs");
+        let error = "opening the database: the database was written by a newer version of Sténo";
+        let fr = super::startup_error_message("fr", error, logs);
+        assert!(fr.starts_with("Sténo n'a pas pu démarrer."), "{fr}");
+        assert!(fr.contains(error) && fr.contains("/tmp/steno-home/logs/steno.log"), "{fr}");
+        let en = super::startup_error_message("en", error, logs);
+        assert!(en.starts_with("Sténo could not start."), "{en}");
+        assert!(en.contains(error) && en.contains("Details in the log: /tmp/steno-home/logs/steno.log"), "{en}");
+        // A very long cause is cut at a character boundary.
+        let long = "é".repeat(super::STARTUP_ERROR_MAX);
+        assert!(super::startup_error_message("en", &long, logs).len() < 2 * super::STARTUP_ERROR_MAX);
     }
 
     /// The menu's latest answers are rebuilt when a request ends and when meetings change
