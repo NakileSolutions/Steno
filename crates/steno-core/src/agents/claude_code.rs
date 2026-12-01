@@ -22,7 +22,7 @@ fn check_outcome(out: &ProcOutput, parser: &StreamParser) -> Result<()> {
     }
     if !out.success() || parser.is_error {
         let err = match parser.result.clone().filter(|r| !r.is_empty()) {
-            Some(msg) => AgentError::reported(msg),
+            Some(msg) => AgentError::reported("Claude Code", msg),
             None => out.failure("Claude Code"),
         };
         return Err(err.into());
@@ -521,5 +521,18 @@ mod tests {
         assert!(check_outcome(&truncated_only, &parser).is_ok(), "every event reached the parser");
         let timed_out = ProcOutput { timed_out: true, stdout_line_dropped: true, ..Default::default() };
         assert_eq!(check_outcome(&timed_out, &StreamParser::default()).unwrap_err().to_string(), "Claude Code : délai dépassé");
+    }
+
+    /// Made-up output: Claude Code ends a run at the plan's limit with an error result, sometimes
+    /// with exit code 0.
+    #[test]
+    fn usage_limit_is_an_exhausted_quota() {
+        let mut p = StreamParser::default();
+        p.line(r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 3:45pm","session_id":"s-1"}"#);
+        let err = check_outcome(&ProcOutput { code: Some(0), ..Default::default() }, &p).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: Some(_) })), "{err:?}");
+        let crashed = ProcOutput { code: Some(1), stderr_tail: "API Error: 429 rate_limit_error".into(), ..Default::default() };
+        let err = check_outcome(&crashed, &StreamParser::default()).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { resets_at: None, .. })), "{err:?}");
     }
 }

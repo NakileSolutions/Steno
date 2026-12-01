@@ -28,7 +28,7 @@ fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
     }
     let (answer, conv, err) = parse_output(out.complete_stdout("Antigravity")?);
     if !out.success() || (answer.is_empty() && err.is_some()) {
-        return Err(err.map_or_else(|| out.failure("Antigravity"), AgentError::reported).into());
+        return Err(err.map_or_else(|| out.failure("Antigravity"), |m| AgentError::reported("Antigravity", m)).into());
     }
     Ok((answer, conv))
 }
@@ -169,13 +169,25 @@ mod tests {
     fn incomplete_stdout_never_hides_the_failure() {
         let timed_out = ProcOutput { timed_out: true, stdout_truncated: true, ..Default::default() };
         assert_eq!(outcome(&timed_out).unwrap_err().to_string(), "Antigravity : délai dépassé");
-        let crashed = ProcOutput { code: Some(2), stdout_line_dropped: true, stderr_tail: "quota exceeded".into(), ..Default::default() };
+        let crashed = ProcOutput { code: Some(2), stdout_line_dropped: true, stderr_tail: "internal error".into(), ..Default::default() };
         let err = outcome(&crashed).unwrap_err().to_string();
-        assert!(err.contains("quota exceeded") && !err.contains("trop volumineuse"), "{err}");
+        assert!(err.contains("internal error") && !err.contains("trop volumineuse"), "{err}");
         let ok_but_cut = ProcOutput { code: Some(0), stdout_truncated: true, ..Default::default() };
         assert!(outcome(&ok_but_cut).unwrap_err().to_string().contains("trop volumineuse"));
         let failed_with_json =
             ProcOutput { code: Some(1), stdout: r#"{"status":"ERROR","error":"bad model"}"#.into(), ..Default::default() };
         assert_eq!(outcome(&failed_with_json).unwrap_err().to_string(), "bad model", "the JSON error of a complete stdout");
+    }
+
+    /// Made-up output: Antigravity reports the Gemini API's exhausted quota as a JSON error.
+    #[test]
+    fn exhausted_quota_is_told_apart() {
+        let out = ProcOutput {
+            code: Some(1),
+            stdout: r#"{"status":"ERROR","error":"RESOURCE_EXHAUSTED: You have exhausted your daily quota on this model."}"#.into(),
+            ..Default::default()
+        };
+        let err = outcome(&out).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { agent: "Antigravity", resets_at: None })), "{err:?}");
     }
 }

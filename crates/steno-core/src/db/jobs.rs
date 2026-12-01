@@ -115,6 +115,41 @@ impl Db {
         self.tx(|t| end_claim(t, job, status, error))
     }
 
+    /// Puts a claimed job back in the queue, with `payload`, to start at `not_before` (UTC, RFC
+    /// 3339): its agent ran out of quota. Its attempts start over, so that the runs it waits
+    /// through never count as interrupted ones. `false` when this run of it is over (see
+    /// [`Db::finish_job`]).
+    pub(crate) fn defer_job(&self, job: &Job, payload: &serde_json::Value, not_before: &str, error: &str) -> Result<bool> {
+        self.with(|c| {
+            let n = c.execute(
+                "UPDATE jobs SET status='pending', not_before=?3, payload=?4, error=?5, attempts=0, claim=NULL \
+                 WHERE id=?1 AND claim=?2 AND status='running'",
+                params![job.id, job.claim, not_before, payload.to_string(), error],
+            )?;
+            Ok(n > 0)
+        })
+    }
+
+    /// The meeting's summary or correlation waiting for its agent's quota, until a time still to come.
+    pub(crate) fn quota_wait(&self, meeting_id: &str) -> Result<Option<crate::quota::QuotaWait>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT type, json_extract(payload, '$.quota.agent'), not_before FROM jobs \
+                 WHERE meeting_id=?1 AND status='pending' AND type IN ('report','correlate') \
+                 AND json_extract(payload, '$.quota') IS NOT NULL AND not_before > ?2 ORDER BY id LIMIT 1",
+                params![meeting_id, utc_now()],
+                |r| {
+                    Ok(crate::quota::QuotaWait {
+                        kind: r.get(0)?,
+                        agent: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        until: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
     /// Ends a claimed job as cancelled and queues it again with `payload`, in one step, unless the
     /// same work is already queued or running. `false`, and nothing queued, when this run of it is over (see
     /// [`Db::finish_job`]).

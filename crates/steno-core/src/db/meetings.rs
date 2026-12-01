@@ -258,6 +258,7 @@ impl Db {
                 series: None,
                 series_title: None,
                 series_project_id: None,
+                quota: None,
             })
         })
     }

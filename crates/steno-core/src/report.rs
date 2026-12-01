@@ -534,8 +534,9 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&Run
     inner.db.set_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
     match write(inner, &meeting, limit).await {
-        // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`.
-        Err(e) if SourcesChanged::find(&e).is_none() => {
+        // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`. Out of
+        // quota: it waits, still in preparation (`quota::defer`), or fails with its job.
+        Err(e) if SourcesChanged::find(&e).is_none() && crate::quota::exhausted(&e).is_none() => {
             // Writing stopped by a switch to confidential: meeting done, without error.
             let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
             inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;

@@ -91,6 +91,12 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   derived from a summary you like. A recurring meeting reuses the format chosen last time.
 - **Correlation** (off, on demand or automatic): the summary is cross-checked against your
   repositories and connectors.
+- **AI quota used up**: when your plan's limit is reached, the summary (and correlation, project
+  status, action check) is not lost: it waits, still "in preparation", and is tried again on its
+  own at the reset time the agent gives (else after 15 min, 30 min, 1 h, then every 2 h), with a
+  clear notification and "Try again now" on the meeting page. A question asked during a meeting
+  fails at once with a clear message. The transcript stays on your computer, and nothing is sent to
+  another agent unless you choose it in Settings.
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles.
 - **History**: full-text search, decisions and actions, natural-language questions, and a

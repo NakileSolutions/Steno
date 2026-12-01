@@ -211,6 +211,29 @@ Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Varia
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
 `{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
 
+## Quota exhausted
+
+When the user's plan or API quota is used up, every CLI fails with its own message. Sténo
+recognises it in one place (`crates/steno-core/src/agents/error.rs`, `AgentError::QuotaExhausted`)
+and reads the reset time when the CLI gives one. Background jobs then wait for it instead of
+failing; a live request fails at once with a clear message (`docs/contracts.md` §1).
+
+| Agent | What the CLI prints (examples) | Reset time read |
+|---|---|---|
+| `claude-code` | error result `Claude AI usage limit reached\|<Unix time>`, `You've hit your session limit · resets 3:45pm`, `You've hit your weekly limit · resets Mon 12:00am`, `Credit balance is too low`, `Request rejected (429)`, `API Error: 429 … rate_limit_error` (exit code sometimes 0) | Unix time, clock time (optional `(Area/City)` time zone) |
+| `codex` | `turn.failed` / `error` event: `You've hit your usage limit. … Try again at 3:05 PM.` (or `Sep 12th, 2026 3:05 PM`), `Quota exceeded. Check your plan and billing details.`, `rate limit exceeded`, `Your workspace is out of credits` | clock time, date and time |
+| `gemini` | stderr: `You have exhausted your daily quota on this model.`, `RESOURCE_EXHAUSTED`, 429, `Please retry in 23.5s` | delay |
+| `antigravity` | JSON `error`, same API as Gemini: `RESOURCE_EXHAUSTED`, `exhausted your … quota`, 429 | delay |
+| `opencode` | its provider's error on stderr: `429 Too Many Requests`, `rate limit`, `insufficient_quota`, `exceeded your current quota` | delay |
+| `grok` | JSON `error` from the xAI API: 429, `rate limit`, `Too Many Requests` | delay |
+| `custom` | not recognised: its output is free-form, a failure stays a failure | — |
+
+The wording comes from the Claude Code error reference, Codex's `protocol/src/error.rs` and Gemini
+CLI's `googleQuotaErrors.ts`; for Antigravity, OpenCode and Grok Build, which pass their provider's
+error through, the patterns are the conservative ones above (429, "rate limit", "usage limit",
+"quota", `RESOURCE_EXHAUSTED`, credits). A server overload (529) or a context window that is too
+small is not a quota. A reset time already past or more than 8 days away is ignored (backoff).
+
 ## Tester un adaptateur
 
 ```bash

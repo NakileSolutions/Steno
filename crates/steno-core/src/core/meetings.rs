@@ -123,7 +123,12 @@ impl Core {
         if m.status == "live" {
             bail!("la réunion est encore en cours");
         }
-        self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+        // A summary waiting for the agent's quota is tried again now rather than queued twice.
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "report") {
+            self.inner.db.set_job_start("report", id, None)?;
+        } else {
+            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+        }
         self.inner.jobs_notify.notify_one();
         Ok(())
     }
@@ -133,7 +138,9 @@ impl Core {
     pub fn meeting_context(&self, id: &str) -> Result<crate::context::MeetingContext> {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         let mut c = self.inner.db.meeting_context(id)?;
-        c.report_at = crate::report::report_at(&self.inner, &m)?;
+        c.quota = self.inner.db.quota_wait(id)?;
+        // Waiting for the quota is no delay left to add context.
+        c.report_at = if c.quota.as_ref().is_some_and(|q| q.kind == "report") { None } else { crate::report::report_at(&self.inner, &m)? };
         if c.template.is_none()
             && let Some((t, source)) = crate::report::inherited_template_source(&self.inner, &m)?
         {
@@ -178,9 +185,12 @@ impl Core {
     }
 
     /// « Rédiger maintenant » : le compte rendu part sans attendre la fin du délai de contexte.
+    /// "Try again now": a summary or a correlation waiting for the agent's quota starts at once.
     pub fn report_now(&self, id: &str) -> Result<()> {
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        if self.inner.db.set_job_start("report", id, None)? == 0 {
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "correlate") {
+            self.inner.db.set_job_start("correlate", id, None)?;
+        } else if self.inner.db.set_job_start("report", id, None)? == 0 {
             self.inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
         }
         self.inner.jobs_notify.notify_one();

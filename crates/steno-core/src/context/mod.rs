@@ -112,6 +112,10 @@ pub struct MeetingContext {
     pub series_title: Option<String>,
     #[serde(default)]
     pub series_project_id: Option<i64>,
+    /// The summary or the correlation waits for the agent's quota to come back: which, the agent,
+    /// and the next try.
+    #[serde(default)]
+    pub quota: Option<crate::quota::QuotaWait>,
 }
 
 fn extension(name: &str) -> String {

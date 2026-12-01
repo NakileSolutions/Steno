@@ -248,4 +248,16 @@ mod tests {
         assert_eq!(t, vec!["grep"]);
         assert_eq!(parse_output("brut").0, "brut");
     }
+
+    /// Made-up output: OpenCode exits with its provider's rate-limit error.
+    #[test]
+    fn exhausted_quota_is_told_apart() {
+        use crate::agents::process::ProcOutput;
+        let out = ProcOutput {
+            code: Some(1),
+            stderr_tail: "AI_APICallError: 429 Too Many Requests: You exceeded your current quota (insufficient_quota)".into(),
+            ..Default::default()
+        };
+        assert_eq!(out.failure("OpenCode"), AgentError::QuotaExhausted { agent: "OpenCode", resets_at: None });
+    }
 }

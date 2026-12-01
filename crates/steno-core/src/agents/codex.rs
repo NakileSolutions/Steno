@@ -18,7 +18,7 @@ fn check_outcome(out: &ProcOutput, parser: &JsonlParser) -> Result<()> {
         return Err(AgentError::Cancelled.into());
     }
     if !out.success() {
-        return Err(parser.error.clone().map_or_else(|| out.failure("Codex"), AgentError::reported).into());
+        return Err(parser.error.clone().map_or_else(|| out.failure("Codex"), |m| AgentError::reported("Codex", m)).into());
     }
     out.ensure_every_line_streamed("Codex")
 }
@@ -409,5 +409,14 @@ mod tests {
         let crashed = ProcOutput { code: Some(1), stdout_line_dropped: true, stderr_tail: "not logged in".into(), ..Default::default() };
         let err = check_outcome(&crashed, &JsonlParser::default()).unwrap_err().to_string();
         assert!(err.contains("not logged in") && !err.contains("trop volumineuse"), "{err}");
+    }
+
+    /// Made-up output: Codex reports the plan's limit in a `turn.failed` event.
+    #[test]
+    fn usage_limit_is_an_exhausted_quota() {
+        let mut p = JsonlParser::default();
+        p.line(r#"{"type":"turn.failed","error":{"message":"You've hit your usage limit. Upgrade to Plus to continue using Codex (https://chatgpt.example.test/plus), or try again at 3:05 PM."}}"#);
+        let err = check_outcome(&ProcOutput { code: Some(1), ..Default::default() }, &p).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { agent: "Codex", resets_at: Some(_) })), "{err:?}");
     }
 }

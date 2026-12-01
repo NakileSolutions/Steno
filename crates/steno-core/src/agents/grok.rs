@@ -29,7 +29,7 @@ fn outcome(out: &ProcOutput) -> Result<(String, Option<String>)> {
     }
     let (answer, session, err) = parse_output(out.complete_stdout("Grok Build")?);
     if !out.success() || (answer.is_empty() && err.is_some()) {
-        return Err(err.map_or_else(|| out.failure("Grok Build"), AgentError::reported).into());
+        return Err(err.map_or_else(|| out.failure("Grok Build"), |m| AgentError::reported("Grok Build", m)).into());
     }
     Ok((answer, session))
 }
@@ -212,5 +212,17 @@ mod tests {
         assert!(outcome(&ok_but_cut).unwrap_err().to_string().contains("trop volumineuse"));
         let complete = ProcOutput { code: Some(0), stdout: r#"{"result":"TL;DR: ok","session_id":"s-1"}"#.into(), ..Default::default() };
         assert_eq!(outcome(&complete).unwrap(), ("TL;DR: ok".to_string(), Some("s-1".to_string())));
+    }
+
+    /// Made-up output: Grok Build reports the API's rate limit as a JSON error.
+    #[test]
+    fn exhausted_quota_is_told_apart() {
+        let out = ProcOutput {
+            code: Some(1),
+            stdout: r#"{"error":{"message":"429 Too Many Requests: rate limit exceeded, retry after 60s"}}"#.into(),
+            ..Default::default()
+        };
+        let err = outcome(&out).unwrap_err();
+        assert!(matches!(AgentError::find(&err), Some(AgentError::QuotaExhausted { agent: "Grok Build", resets_at: Some(_) })), "{err:?}");
     }
 }
