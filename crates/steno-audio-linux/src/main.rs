@@ -57,6 +57,7 @@ mod x11;
 
 #[cfg(all(not(target_os = "linux"), test))]
 mod log {
+    pub(crate) fn debug(_m: &str) {}
     pub(crate) fn warn(m: &str) {
         eprintln!("[steno-audio] WARN {m}");
     }
