@@ -947,7 +947,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 ## 7. Backend HTTP (`steno serve`)
 
 `steno serve --port 4180 --ui app/ui/dist` expose l'API du §5 sur `127.0.0.1` et sert
-l'interface sur la même origine. Ouvrir `http://127.0.0.1:4180/?backend=http`.
+l'interface sur la même origine. Open the address it prints at start,
+`http://127.0.0.1:4180/?backend=http&token=<token>`.
 
 - `POST /api/invoke/<commande>` : corps = arguments JSON en camelCase (vide = aucun) ;
   200 → JSON du résultat (`null` si rien). A failure answers `{"error": "…"}` with the message
@@ -961,7 +962,16 @@ l'interface sur la même origine. Ouvrir `http://127.0.0.1:4180/?backend=http`.
   `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a `Sec-Fetch-Site` other than
   `same-origin` or `none`: a third-party web page can neither call the API nor read the stream.
   Command calls also require `Content-Type: application/json` (415 otherwise).
-- Variables : `STENO_HOME`, `STENO_SIDECAR` (ex. `steno replay fichier.jsonl --speed 20`).
+- Every `/api/*` route also requires the server's API token (401 otherwise), so that another
+  account or program of the computer, which can reach `127.0.0.1` as well, cannot use the API:
+  in the `X-Steno-Token` header, or as the `token` query parameter for `GET /api/events`
+  (`EventSource` sends no custom header). The token is `STENO_SERVE_TOKEN` when set (32
+  characters at least: letters, digits, `-`, `_`), otherwise drawn at random at each start,
+  and printed on stderr with the interface's address. The interface reads it from `?token=`,
+  keeps it for the tab's session and removes it from the address bar; Playwright sends it as
+  a header (`extraHTTPHeaders`).
+- Variables : `STENO_HOME`, `STENO_SIDECAR` (ex. `steno replay fichier.jsonl --speed 20`),
+  `STENO_SERVE_TOKEN`.
 - `pick_folder` renvoie `null` (pas de sélecteur natif).
 
 Le répartiteur (`steno_core::api::dispatch`) couvre exactement les commandes du §5 ; un test

@@ -1,11 +1,16 @@
 //! Adaptateur Grok Build CLI (`grok -p`), expérimental.
 //! Doc : <https://docs.x.ai/build/cli/reference> et /build/cli/headless-scripting.
 //!
-//! - Non interactif : `grok -p "<invite>" --output-format json --no-auto-update`.
+//! - Non interactif : `grok -p "<invite>" --output-format json --no-auto-update`. The CLI
+//!   documents no other way to pass the prompt (no standard input, no file): the full prompt,
+//!   instructions included, is written to a mode 600 file of the run folder, and `-p` only
+//!   points to it (`write_prompt_file`). Arguments are readable by every local account, and Linux
+//!   refuses one longer than 128 KiB. Grok reads the file with its `Read` tool, which stays
+//!   allowed even when the task allows no tool.
 //! - Modèle : `-m <modèle>` (liste : `grok models`) ; réflexion : `--effort <niveau>` (niveaux
 //!   selon le modèle : le CLI refuse un niveau non pris en charge).
 //! - Session : `-s <uuid>` crée ou reprend une session non interactive nommée.
-//! - Consignes : `--rules <texte>`.
+//! - Consignes : in the prompt file, not in `--rules <texte>` (an argument as well).
 //! - Lecture seule : outils intégrés d'écriture, web et MCP interdits (`--disallowed-tools`),
 //!   recherche web et sous-agents désactivés. Pas de filtre fiable par motif sur les outils MCP :
 //!   connecteurs non activables. Forme exacte de la sortie JSON et syntaxe de
@@ -38,10 +43,11 @@ const API_KEY_ENV: &[&str] = &["XAI_API_KEY"];
 #[derive(Default)]
 pub(crate) struct Grok;
 
-pub(crate) fn build_args(req: &RunRequest, prompt: &str, rules: &str) -> Vec<String> {
+/// `grok` arguments; `instruction` is the short instruction pointing to the prompt file.
+pub(crate) fn build_args(req: &RunRequest, instruction: &str) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-p".into(),
-        prompt.into(),
+        instruction.into(),
         "--output-format".into(),
         "json".into(),
         "--no-auto-update".into(),
@@ -49,14 +55,11 @@ pub(crate) fn build_args(req: &RunRequest, prompt: &str, rules: &str) -> Vec<Str
         "--no-subagents".into(),
         "--disallowed-tools".into(),
         match req.tools {
-            ToolAccess::None => "Bash,Edit,Read,Grep,MCPTool,WebFetch,WebSearch".into(),
+            // `Read` stays allowed: the prompt is in a file.
+            ToolAccess::None => "Bash,Edit,Grep,MCPTool,WebFetch,WebSearch".into(),
             ToolAccess::ReadOnly { .. } => "Bash,Edit,MCPTool,WebFetch,WebSearch".into(),
         },
     ];
-    if !rules.trim().is_empty() {
-        a.push("--rules".into());
-        a.push(rules.into());
-    }
     if let Some(m) = req.model_arg() {
         a.push("-m".into());
         a.push(m.into());
@@ -148,19 +151,22 @@ impl AgentAdapter for Grok {
         }
         let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
         let rules = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
-        let mut prompt = req.prompt.clone();
+        let mut prompt = if rules.trim().is_empty() { req.prompt.clone() } else { format!("{rules}\n\n---\n\n{}", req.prompt) };
         if req.tools == ToolAccess::None {
-            prompt.push_str("\n\nN'utilise aucun outil : réponds directement.");
+            prompt.push_str("\n\nN'utilise aucun autre outil que la lecture de ce fichier : réponds directement.");
         } else if !req.repos.is_empty() {
             prompt.push_str("\n\nDépôts lisibles (lecture seule, outils Read et Grep) :\n");
             for r in &req.repos {
                 prompt.push_str(&format!("- {}\n", crate::prompts::code_span(&r.display().to_string(), 1000)));
             }
         }
+        let instruction = write_prompt_file(&req.run_dir, &req.run_id, &prompt)?;
         let mut cmd = crate::paths::async_command(bin);
-        cmd.args(build_args(&req, &prompt, &rules)).current_dir(&req.run_dir);
+        cmd.args(build_args(&req, &instruction)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
-        let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
+        let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await;
+        let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
+        let out = out?;
         let (answer, session) = outcome(&out)?;
         let session_id = session.or(match &req.session {
             SessionMode::New(id) | SessionMode::Resume(id) if !id.is_empty() => Some(id.clone()),
@@ -196,10 +202,12 @@ mod tests {
             skills: false,
             json_schema: None,
         };
-        let a = build_args(&r, "q", "règles").join(" ");
+        let a = build_args(&r, "q").join(" ");
         assert!(a.contains("-m grok-4.7") && a.contains("--effort medium") && a.contains("-s 123e4567"));
         assert!(a.contains("--disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch"));
-        assert!(a.contains("--rules règles"));
+        assert!(!a.contains("--rules"), "the instructions do not go through the command line");
+        let none = RunRequest { tools: ToolAccess::None, ..r };
+        assert!(build_args(&none, "q").join(" ").contains("--disallowed-tools Bash,Edit,Grep,MCPTool,WebFetch,WebSearch"));
     }
 
     #[test]

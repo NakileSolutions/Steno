@@ -12,10 +12,13 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+/// API token of the `steno serve` instances started by these tests.
+const TOKEN: &str = "cli-tests-0123456789abcdef0123456789";
+
 fn steno(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
     let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
-    c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn");
+    c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn").env("STENO_SERVE_TOKEN", TOKEN);
     c
 }
 
@@ -254,7 +257,7 @@ fn reglages_d_equipe_sans_donnees_perso() {
 
 /// Requête HTTP minimale (pas de dépendance) sur 127.0.0.1.
 fn http(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
-    http_with(port, method, path, "Host: localhost\r\nContent-Type: application/json\r\n", body)
+    http_with(port, method, path, &format!("Host: localhost\r\nContent-Type: application/json\r\nX-Steno-Token: {TOKEN}\r\n"), body)
 }
 
 /// HTTP request with chosen headers (each ending with `\r\n`).
@@ -422,8 +425,24 @@ fn http_server_refuses_foreign_requests() {
     }
     let mut child = Kill(steno(&h).args(["serve", "--port", "0"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
     let port = served_port(child.0.stderr.take().unwrap());
-    let local = format!("Host: 127.0.0.1:{port}\r\n");
+    let local = format!("Host: 127.0.0.1:{port}\r\nX-Steno-Token: {TOKEN}\r\n");
     let json = "Content-Type: application/json\r\n";
+    // Another account or program of the computer: right host, JSON body, no origin (what
+    // `curl` sends), but without the token printed at start.
+    let anonymous = format!("Host: 127.0.0.1:{port}\r\n{json}");
+    let (c, b) = http_with(port, "POST", "/api/invoke/list_meetings", &anonymous, "{}");
+    assert_eq!(c, 401, "{b}");
+    let (c, _) = http_with(port, "POST", "/api/invoke/list_meetings", &format!("{anonymous}X-Steno-Token: x{}\r\n", &TOKEN[1..]), "{}");
+    assert_eq!(c, 401, "wrong token");
+    let (c, _) = http_with(port, "GET", "/api/events", &format!("Host: 127.0.0.1:{port}\r\n"), "");
+    assert_eq!(c, 401, "event stream protected too");
+    // The stream of the served page stays open: read its status line only.
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    write!(s, "GET /api/events?token={TOKEN} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    let mut status = [0u8; 12];
+    s.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200", "event stream of the served page");
     // Legitimate request from the served page.
     let (c, b) = http_with(
         port,

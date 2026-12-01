@@ -180,7 +180,7 @@ below keeps what each spike covers.
 - Global shortcuts: ⌃⌥S, ⌃⌥Space held (aside, with press and release events), ⌃⌥N.
 - macOS notifications. Clicking a notification that carries a route (answer ready, report…) opens Sténo on it (`app/src-tauri/src/notify.rs`: `mac-notification-sys` on macOS, D-Bus on Linux).
 - Dock: the icon appears when the window is open and disappears when it closes (`ActivationPolicy`).
-- Signing: `make install` signs with the local identity "Steno Local Signing" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build.
+- Signing: `make install` signs with the local identity "Steno Local Signing 2" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build. The key is imported without pre-authorizing `codesign` (macOS asks at each signing: any app signed with it would get Sténo's permissions); the older "Steno Local Signing" identity, which `codesign` could use silently, is deleted at the next install along with its TCC grants (`tccutil reset All app.getsteno.steno`). Not tested on a Mac yet.
 - Audio feedback when a command is detected (`afplay`): must never be injected into the Teams audio.
 
 **Local AI for the summaries (#507, experimental)**: `local` adapter and `steno-llm` helper
@@ -240,7 +240,7 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 
 ```bash
 make test                     # all tests
-make serve                    # UI + real core in the browser: http://127.0.0.1:4180/?backend=http
+make serve                    # UI + real core in the browser: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate                 # sample daily through the whole pipeline, text output
 make dev                      # Tauri app in development (simulated sidecar, fake agent)
 make install                  # on a Mac: build, sign, install Steno.app + CLI + models

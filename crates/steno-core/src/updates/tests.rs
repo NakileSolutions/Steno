@@ -135,6 +135,89 @@ fn install_script_checks_the_glibc_the_package_depends_on() {
     assert!(INSTALL_SCRIPT.contains("older \"$GLIBC.0\" \"$MIN_GLIBC.0\""), "install.sh no longer checks the glibc");
 }
 
+/// Local signing script (`make install` and `install.sh` run it on macOS).
+const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
+
+#[test]
+fn signing_key_is_never_usable_without_a_prompt() {
+    // macOS grants Sténo's permissions to any app with its identifier signed with this key:
+    // no program may use the key silently, and install.sh never runs an older script that did.
+    assert!(!SIGNING_SCRIPT.contains("-T /usr/bin/codesign") && !SIGNING_SCRIPT.contains("security import \"$TMP/identity.p12\" -A"));
+    assert!(INSTALL_SCRIPT.contains("if grep -q -- '-T /usr/bin/codesign' \"$TMP/pkg/local-signing.sh\"; then"));
+}
+
+/// Runs the signing script with fake `security` and `tccutil` commands: the keychain is a folder
+/// of `<label>` files holding the certificate's hash, and every call is logged.
+#[cfg(unix)]
+fn run_signing_script(dir: &Path) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let security = r#"#!/bin/sh
+echo "security $*" >> "$FAKE_LOG"
+case "$1" in
+  find-certificate)
+    shift; z=; name=
+    while [ $# -gt 0 ]; do case "$1" in -c) name=$2; shift ;; -Z) z=1 ;; esac; shift; done
+    for f in "$FAKE_KEYCHAIN"/*; do
+      [ -f "$f" ] || continue
+      label=$(basename "$f")
+      case "$label" in *"$name"*) ;; *) continue ;; esac
+      [ -n "$z" ] && echo "SHA-1 hash: $(cat "$f")"
+      printf 'keychain: "login"\nattributes:\n    "labl"<blob>="%s"\n' "$label"
+    done ;;
+  delete-identity)
+    for f in "$FAKE_KEYCHAIN"/*; do [ "$(cat "$f")" = "$3" ] && rm "$f"; done ;;
+  import)
+    echo NEWHASH > "$FAKE_KEYCHAIN/Steno Local Signing 2" ;;
+esac
+exit 0
+"#;
+    for (name, body) in [("security", security), ("tccutil", "#!/bin/sh\necho \"tccutil $*\" >> \"$FAKE_LOG\"\n")] {
+        std::fs::write(bin.join(name), body).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let script = dir.join("local-signing.sh");
+    std::fs::write(&script, SIGNING_SCRIPT).unwrap();
+    let log = dir.join("log");
+    let _ = std::fs::remove_file(&log);
+    let out = Command::new("sh")
+        .arg(&script)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", dir)
+        .env("FAKE_LOG", &log)
+        .env("FAKE_KEYCHAIN", dir.join("keychain"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    (String::from_utf8_lossy(&out.stdout).trim().to_string(), std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+#[cfg(unix)]
+#[test]
+fn signing_script_replaces_the_old_identity_once() {
+    if !Path::new("/usr/bin/openssl").exists() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let keychain = d.path().join("keychain");
+    std::fs::create_dir_all(&keychain).unwrap();
+    // Identity of an earlier version, which codesign could use without a prompt.
+    std::fs::write(keychain.join("Steno Local Signing"), "OLDHASH").unwrap();
+    let (id, log) = run_signing_script(d.path());
+    assert_eq!(id, "Steno Local Signing 2");
+    assert!(log.contains("security delete-identity -Z OLDHASH"), "{log}");
+    assert!(log.contains("tccutil reset All app.getsteno.steno"), "{log}");
+    let import = log.lines().find(|l| l.starts_with("security import")).unwrap();
+    assert!(!import.contains("-T") && !import.contains("-A"), "{import}");
+    assert!(!keychain.join("Steno Local Signing").exists());
+    // Next install: the new identity is kept, and the permissions are not reset again (its name
+    // contains the old one, which a substring lookup would find).
+    let (id, log) = run_signing_script(d.path());
+    assert_eq!(id, "Steno Local Signing 2");
+    assert!(!log.contains("delete-identity") && !log.contains("tccutil") && !log.contains("security import"), "{log}");
+}
+
 #[test]
 fn prebuilt_offered_only_for_a_blocked_source_build() {
     // Built here, sources blocked, prebuilt usable: offered (after confirmation).

@@ -7,7 +7,7 @@
 //! - sinon, **version précompilée** : `scripts/install.sh` (embarqué dans ce binaire, donc la
 //!   version installée, déjà vérifiée) télécharge le paquet de la release, vérifie son
 //!   attestation GitHub (dépôt, workflow de release, tag) et l'installe ; sur macOS, l'app est
-//!   signée sur place avec l'identité locale « Steno Local Signing ».
+//!   signée sur place avec l'identité locale « Steno Local Signing 2 ».
 //!
 //! L'app installée est remplacée à la fin seulement : un échec laisse la version courante en
 //! place. Le redémarrage reste à l'initiative de l'utilisateur (jamais pendant une réunion).

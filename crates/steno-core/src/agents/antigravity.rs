@@ -2,7 +2,11 @@
 //! Doc : <https://antigravity.google/docs/cli/reference/> et /docs/cli/headless/.
 //!
 //! - Non interactif : `agy -p "<invite>" --output-format json` → objet `{conversation_id,
-//!   status, response, error, …}`.
+//!   status, response, error, …}`. The CLI documents no other way to pass a single prompt (no
+//!   standard input outside `--input-format stream-json`, no file): the full prompt,
+//!   instructions included, is written to a mode 600 file of the run folder, and `-p` only
+//!   points to it (`write_prompt_file`). Arguments are readable by every local account, and
+//!   Linux refuses one longer than 128 KiB.
 //! - Modèle : `--model <slug>` (liste : `agy models`) ; réflexion : `--effort low|…|max`.
 //! - Reprise : `--conversation <conversation_id>`.
 //! - Lecture seule : en mode non interactif, tout outil qui demande une approbation (écriture,
@@ -37,8 +41,9 @@ const API_KEY_ENV: &[&str] = &["GEMINI_API_KEY", "GOOGLE_API_KEY"];
 #[derive(Default)]
 pub(crate) struct Antigravity;
 
-pub(crate) fn build_args(req: &RunRequest, prompt: &str) -> Vec<String> {
-    let mut a: Vec<String> = vec!["-p".into(), prompt.into(), "--output-format".into(), "json".into()];
+/// `agy` arguments; `instruction` is the short instruction pointing to the prompt file.
+pub(crate) fn build_args(req: &RunRequest, instruction: &str) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-p".into(), instruction.into(), "--output-format".into(), "json".into()];
     if let Some(m) = req.model_arg() {
         a.push("--model".into());
         a.push(m.into());
@@ -116,7 +121,7 @@ impl AgentAdapter for Antigravity {
         let instructions = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = format!("{instructions}\n\n---\n\n{}", req.prompt);
         match &req.tools {
-            ToolAccess::None => prompt.push_str("\n\nN'utilise aucun outil : réponds directement."),
+            ToolAccess::None => prompt.push_str("\n\nN'utilise aucun autre outil que la lecture de ce fichier : réponds directement."),
             ToolAccess::ReadOnly { .. } if !req.repos.is_empty() => {
                 prompt.push_str("\n\nDépôts lisibles (lecture seule) :\n");
                 for r in &req.repos {
@@ -125,10 +130,13 @@ impl AgentAdapter for Antigravity {
             }
             _ => {}
         }
+        let instruction = write_prompt_file(&req.run_dir, &req.run_id, &prompt)?;
         let mut cmd = crate::paths::async_command(bin);
-        cmd.args(build_args(&req, &prompt)).current_dir(&req.run_dir);
+        cmd.args(build_args(&req, &instruction)).current_dir(&req.run_dir);
         strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
-        let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await?;
+        let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await;
+        let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
+        let out = out?;
         let (answer, conv) = outcome(&out)?;
         Ok(RunResult { answer, session_id: conv, tools_used: vec![], model: req.model_arg().map(String::from) })
     }

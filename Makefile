@@ -5,7 +5,7 @@
 #   make deb        Linux: Debian/Ubuntu package (target/release/bundle/deb/)
 #   make test       all tests: Rust (unit, functional, acceptance, perf), UI, e2e
 #   make test-e2e   Playwright e2e (mock + real: UI → steno serve → core → fake agent)
-#   make serve      UI + real core in a browser: http://127.0.0.1:4180/?backend=http
+#   make serve      UI + real core in a browser: the address it prints (with its API token)
 #   make dev        app in development mode (UI hot reload)
 #   make simulate   replays the sample daily through the whole pipeline (fake agent, no Mac or subscription)
 
@@ -156,10 +156,11 @@ ifeq ($(UNAME),Darwin)
 	mkdir -p $(APP_DIR)
 	rm -rf "$(APP_DIR)/Steno.app"
 	cp -R target/release/bundle/macos/Steno.app "$(APP_DIR)/"
-	# Sign with the local "Steno Local Signing" identity (created once in the keychain,
+	# Sign with the local "Steno Local Signing 2" identity (created once in the keychain,
 	# see scripts/local-signing.sh): the app keeps the same identity across versions and
 	# macOS keeps its permissions. Otherwise, ad hoc signing. The sidecar is signed with the app.
-	@ID=$$(scripts/local-signing.sh 2>/dev/null) || ID=-; \
+	# The script's messages (key access prompt, replaced identity) are shown.
+	@ID=$$(scripts/local-signing.sh) || ID=-; \
 	  codesign --force --deep --sign "$$ID" "$(APP_DIR)/Steno.app" 2>/dev/null \
 	    || { ID=-; codesign --force --deep --sign - "$(APP_DIR)/Steno.app"; }; \
 	  if [ "$$ID" = "-" ]; then echo "Ad hoc signature (macOS will ask for permissions again after each update)."; \
@@ -222,7 +223,7 @@ test-e2e: app/ui/node_modules
 	cd app/ui && npm run build && npm run test:e2e
 
 # UI + real core in a browser (simulated sidecar, fake agent):
-# open http://127.0.0.1:4180/?backend=http
+# open the address it prints: http://127.0.0.1:4180/?backend=http&token=…
 serve: ui
 	cargo build -p steno-cli
 	PATH="$(CURDIR)/fixtures/fake-bin:$(CURDIR)/target/debug:$$PATH" \

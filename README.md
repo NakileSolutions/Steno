@@ -160,8 +160,9 @@ signature: the package's SHA-256 must be listed in the release's `SHA256SUMS`, s
 release key (`ssh-keygen`). The maintainer signs each release on their own computer, after
 checking that every package was built by this repository's Release workflow from the matching
 tag (GitHub artifact attestation). It then installs it:
-- on macOS, it signs the app on your Mac with the local "Steno Local Signing" identity, so
-  permissions are kept across updates;
+- on macOS, it signs the app on your Mac with the local "Steno Local Signing 2" identity, so
+  permissions are kept across updates (macOS asks to let `codesign` use the key: choose
+  "Allow", not "Always Allow");
 - on Linux, it installs the `.deb` with `apt`.
 
 ```bash
@@ -232,8 +233,10 @@ open /Applications/Steno.app
 
 The app is built on your Mac, without an Apple developer account: macOS does not block it
 since it was not downloaded. It is signed with a local certificate created once in your
-keychain ("Steno Local Signing"), so that macOS permissions (microphone, system audio…) are
-kept from one update to the next. To install it elsewhere: `make install APP_DIR=~/Applications`.
+keychain ("Steno Local Signing 2"), so that macOS permissions (microphone, system audio…) are
+kept from one update to the next. At each install, macOS asks to let `codesign` use that key:
+choose "Allow", not "Always Allow" (see `SECURITY.md`). To install it elsewhere:
+`make install APP_DIR=~/Applications`.
 
 On first launch, the assistant walks you through: macOS permissions (microphone, system audio,
 optional accessibility) or, on Linux, a sound and shortcut check; choosing and testing the
@@ -399,7 +402,7 @@ docs/                component contracts, agent adapters, spikes, handoff
 
 ```bash
 make test        # Rust (unit, acceptance, perf), Swift (macOS), Vitest, Playwright
-make serve       # UI + real core in the browser: http://127.0.0.1:4180/?backend=http
+make serve       # UI + real core in the browser: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate    # replays the sample meeting through the whole pipeline (fake agent)
 make dev         # app with hot reload, simulated sidecar, fake agent
 cd app/ui && npm run dev   # the UI alone, with sample data

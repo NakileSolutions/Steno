@@ -38,7 +38,7 @@ public API, every 6 hours) and offer to install it:
      (`<file>.sigstore.json`), and attaches them to the draft:
      - `Steno-X.Y.Z-macos-arm64.tar.gz`: `Steno.app` (with the Swift sidecar), the `steno`
        CLI and `local-signing.sh`. It is signed ad hoc only: the installer signs it again on
-       the user's Mac with the local "Steno Local Signing" identity, so macOS keeps its
+       the user's Mac with the local "Steno Local Signing 2" identity, so macOS keeps its
        permissions across versions;
      - `steno_X.Y.Z_amd64.deb`: the Debian / Ubuntu package, built on Ubuntu 22.04 (the
        oldest supported system: binaries run on their build system's glibc or a newer one).
