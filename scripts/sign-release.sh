@@ -61,7 +61,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # 1. Keys from main, never from the tagged commit or the working tree (same rule as the
 # workflow and the app).
-say "Fetching main and $TAG…"
+say "Fetching main and ${TAG}…"
 git fetch --quiet --force origin "+refs/heads/main:refs/remotes/origin/main" "refs/tags/$TAG:refs/tags/$TAG" \
   || fail "could not fetch main and $TAG from origin."
 git show origin/main:crates/steno-core/release-signers > "$TMP/release-signers"
