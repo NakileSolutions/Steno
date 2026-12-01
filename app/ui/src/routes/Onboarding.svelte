@@ -64,7 +64,15 @@
   async function addRepo() {
     try {
       const p = await api.pickFolder();
-      if (p) repos.push(await api.addRepo(p));
+      if (!p) return;
+      const r = await api.addRepo(p);
+      const i = repos.findIndex((x) => x.id === r.id);
+      if (i >= 0) {
+        repos[i] = r;
+        toast(t('Dépôt « {label} » déjà dans la liste.', { label: r.label }));
+      } else {
+        repos.push(r);
+      }
     } catch (e) {
       toastError(e);
     }

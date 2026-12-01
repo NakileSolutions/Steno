@@ -196,6 +196,7 @@ const en: Record<string, string> = {
   'Nouveau format': 'New format',
   'Prédéfinis : {list}.': 'Built-in: {list}.',
   'Dépôt « {label} » ajouté.': 'Repository “{label}” added.',
+  'Dépôt « {label} » déjà dans la liste.': 'Repository “{label}” is already in the list.',
   'Retirer « {label} » ?': 'Remove “{label}”?',
   'Le dossier ne sera plus lisible par l’agent. Rien n’est supprimé sur le disque.': 'The agent will no longer be able to read this folder. Nothing is deleted from disk.',
   'Retirer': 'Remove',
