@@ -331,7 +331,6 @@ pub(super) struct Document {
 
 /// Decodes a document (content in base64) and extracts its text.
 pub(super) fn decode_document(name: &str, data_base64: &str) -> Result<Document> {
-    use base64::Engine;
     let name = std::path::Path::new(name.trim())
         .file_name()
         .and_then(|n| n.to_str())
@@ -339,11 +338,9 @@ pub(super) fn decode_document(name: &str, data_base64: &str) -> Result<Document>
         .context("nom de fichier manquant")?
         .to_string();
     // Size checked before decoding: oversized content is never decoded in memory.
-    if data_base64.trim().len() > crate::context::MAX_FILE_BYTES / 3 * 4 + 64 {
-        bail!("« {name} » dépasse {} Mo", crate::context::MAX_FILE_BYTES / 1024 / 1024);
-    }
-    let bytes =
-        base64::engine::general_purpose::STANDARD.decode(data_base64.trim()).context("contenu du fichier illisible (base64 attendu)")?;
+    let too_large = || anyhow::anyhow!("« {name} » dépasse {} Mo", crate::context::MAX_FILE_BYTES / 1024 / 1024);
+    let bytes = crate::inbound::bytes::decode_base64(data_base64, crate::context::MAX_FILE_BYTES)
+        .map_err(|e| if matches!(crate::inbound::refusal(&e), Some(crate::inbound::Refusal::TooLarge { .. })) { too_large() } else { e })?;
     let (kind, text, truncated) = crate::context::extract(&name, &bytes)?;
     Ok(Document { name, kind, size: bytes.len() as i64, text, truncated })
 }

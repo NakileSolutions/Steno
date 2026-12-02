@@ -108,6 +108,13 @@ static TABLE: &[(&str, &str)] = &[
     ("action introuvable", "action not found"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
+    // ------------------------------------------------------------ inbound/ (checks of the data from outside)
+    ("contenu trop volumineux (plus de {} Mo)", "content too large (over {} MB)"),
+    ("contenu trop volumineux (plus de {} Ko)", "content too large (over {} KB)"),
+    ("contenu trop volumineux (plus de {} octets)", "content too large (over {} bytes)"),
+    ("archive trop complexe ({} fichiers internes)", "archive too complex ({} internal files)"),
+    ("archive zip attendue", "zip archive expected"),
+    ("date trop tardive dans {}", "date too late in {}"),
     // ------------------------------------------------------------ share/, core/share.rs (.steno files)
     ("ce fichier n'est pas un fichier Sténo", "this file is not a Sténo file"),
     (

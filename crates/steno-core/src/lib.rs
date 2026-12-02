@@ -19,6 +19,7 @@ pub mod events;
 pub mod export;
 pub mod i18n;
 pub mod i18n_messages;
+pub(crate) mod inbound;
 pub(crate) mod instructions;
 pub(crate) mod jobs;
 pub mod live;

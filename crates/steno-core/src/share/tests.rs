@@ -5,7 +5,7 @@ use crate::core::Core;
 use crate::db::{Db, NewSegment};
 use crate::model::ProjectSettings;
 use crate::planning::Participant;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 
 const ID: &str = "2026-11-24-1000-revue-nova";
 

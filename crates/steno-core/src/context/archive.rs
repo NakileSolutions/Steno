@@ -1,24 +1,23 @@
 //! Zip-based formats: archive bounds, Word (docx) and OpenDocument (odt) text.
 
 use super::{MAX_RAW_TEXT, MAX_ZIP_ENTRIES};
-use anyhow::{Context, Result, bail};
+use crate::inbound::zip::{Limits, NotZip};
+use crate::inbound::{self, Refusal};
+use anyhow::{Context, Result};
 
 /// Zip archive (even renamed or preceded by stray bytes): number of internal files and actually
-/// decompressed size bounded before anything is read by `calamine` or `textutil`.
+/// decompressed size (`limit`, over all the entries) bounded before anything is read by
+/// `calamine` or `textutil`. Bytes that are not an archive are left to their format's reader.
 pub(super) fn check_archive(bytes: &[u8], limit: u64) -> Result<()> {
-    let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return Ok(()) };
-    if zip.len() > MAX_ZIP_ENTRIES {
-        bail!("document trop complexe ({} fichiers internes)", zip.len());
-    }
-    let mut total: u64 = 0;
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).context("document illisible")?;
-        total += std::io::copy(&mut std::io::Read::take(entry, limit - total + 1), &mut std::io::sink()).context("document illisible")?;
-        if total > limit {
-            bail!("document trop volumineux une fois décompressé (plus de {} Mo)", limit / 1024 / 1024);
+    let limits = Limits { max_entries: MAX_ZIP_ENTRIES, max_total_unzipped: limit, max_entry: limit };
+    let checked = inbound::zip::open(bytes, limits, NotZip::Pass).and_then(|zip| zip.map_or(Ok(()), |mut zip| zip.check_all()));
+    checked.map_err(|e| match inbound::refusal(&e) {
+        Some(Refusal::TooManyEntries { count }) => anyhow::anyhow!("document trop complexe ({count} fichiers internes)"),
+        Some(Refusal::TooLarge { .. }) => {
+            anyhow::anyhow!("document trop volumineux une fois décompressé (plus de {} Mo)", limit / 1024 / 1024)
         }
-    }
-    Ok(())
+        _ => e.context("document illisible"),
+    })
 }
 
 /// Fichier XML d'une archive zip (docx, odt).

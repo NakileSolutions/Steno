@@ -1,5 +1,6 @@
 //! Construction des invites envoyées à l'agent (texte uniquement, jamais d'audio).
 
+use crate::inbound::text::is_single_line;
 use crate::model::{Intent, Meeting, Note, Request, SearchHit, Segment, Speaker};
 use std::collections::HashMap;
 
@@ -59,29 +60,9 @@ pub(crate) fn fenced(text: &str) -> String {
 }
 
 /// Short field inserted outside a data block (title, file name, participant, speaker): on a
-/// single line, with no control character, of reasonable length.
-pub(crate) fn sanitize_inline(s: &str, max: usize) -> String {
-    let one_line: String = s.chars().map(|c| if c.is_control() || c == '\u{2028}' || c == '\u{2029}' { ' ' } else { c }).collect();
-    let t = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if t.chars().count() > max { format!("{}…", t.chars().take(max).collect::<String>()) } else { t }
-}
-
-/// Text of several lines kept from a user setting or a file: line breaks become `\n`, the other
-/// control characters (except tabs) are removed, and it is cut to `max` characters.
-pub(crate) fn sanitize_block(s: &str, max: usize) -> String {
-    let normalized = s.replace("\r\n", "\n");
-    let kept: String = normalized
-        .chars()
-        .filter_map(|c| match c {
-            '\n' | '\t' => Some(c),
-            '\r' | '\u{2028}' | '\u{2029}' => Some('\n'),
-            c if c.is_control() => None,
-            c => Some(c),
-        })
-        .collect();
-    let t = kept.trim();
-    if t.chars().count() > max { t.chars().take(max).collect::<String>().trim_end().to_string() } else { t.to_string() }
-}
+/// single line, with no control character, of reasonable length; and text of several lines kept
+/// from a user setting or a file. Both live in [`crate::inbound::text`].
+pub(crate) use crate::inbound::text::{block as sanitize_block, single_line as sanitize_inline};
 
 /// Path or name inserted outside a data block as an inline code span: on one line (see
 /// [`sanitize_inline`]) and delimited by more backticks than any run inside it, so a folder
@@ -91,11 +72,6 @@ pub(crate) fn code_span(s: &str, max: usize) -> String {
     let longest = t.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest + 1);
     if longest > 0 { format!("{fence} {t} {fence}") } else { format!("{fence}{t}{fence}") }
-}
-
-/// Whether a name found on disk can be shown as is on one line of a prompt.
-fn printable_on_one_line(s: &str) -> bool {
-    !s.chars().any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
 }
 
 fn title_of(m: &Meeting, default: &str) -> String {
@@ -135,7 +111,7 @@ pub(crate) fn find_projects(root: &std::path::Path) -> Vec<(String, String)> {
         let mut v: Vec<_> =
             std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
         v.retain(|p| {
-            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.') && n != "node_modules" && printable_on_one_line(n))
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.') && n != "node_modules" && is_single_line(n))
         });
         v.sort();
         v

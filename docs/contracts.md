@@ -12,6 +12,7 @@ Sommaire :
 6. Fichiers d'exemple (`fixtures/`)
 7. Backend HTTP (`steno serve`) : tests e2e et développement sans Tauri
 8. App de bureau : actions en ligne de commande
+9. Inputs: the data that reaches Sténo from outside, and their contracts
 
 > **Règle produit** : l'écoute ne démarre **jamais** automatiquement et ne s'arrête **jamais**
 > automatiquement. Un appel détecté (Teams, Slack, Zoom…) donne au plus une notification qui propose de
@@ -614,7 +615,8 @@ written as shown to them. Structure (valeurs par défaut) :
   (the next ones are dropped), a name on one line of at most 120 characters, instructions of at
   most 4,000 characters (cut beyond) without control characters other than line breaks and tabs.
   In the summary prompt, the chosen format's instructions sit in a data block, introduced as a
-  description of the summary's form only.
+  description of the summary's form only. The name and instructions are cleaned by
+  `crates/steno-core/src/inbound/` (`text`, §9).
 - `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
@@ -992,7 +994,7 @@ action 5,000, the summary 2 MB. Single-line fields (title, names, speaker, owner
 model, call app, decisions, actions) lose their control characters and line breaks. Multi-line texts
 (summary, sentences) have their line breaks written `\n` and keep no control character other than
 `\n` and `\t`. An unknown action status is `open`; empty decisions, actions and participants are left
-out.
+out. These checks come from `crates/steno-core/src/inbound/` (§9).
 
 **The sender is informative only.** `sender` is free text that anyone can write: it authenticates
 nothing, and nothing in an import or an update depends on it. `inspect_meeting_file` shows it next to
@@ -1087,3 +1089,54 @@ lancée (`tauri-plugin-single-instance`) puis se termine ; si l'app ne tourne pa
 exécute l'action. Sert aux raccourcis personnalisés du bureau sous Wayland, où les raccourcis
 globaux de Tauri ne fonctionnent pas, et aux actions du raccourci de bureau
 (`packaging/linux/steno.desktop`).
+
+---
+
+## 9. Inputs
+
+Everything that reaches Sténo from outside (files the user picks or receives, protocol lines,
+outputs of the user's agent, requests to its servers) is an input, read with the rules below.
+
+### General rules
+
+- **A written contract per input**: where it comes from, its format and version, its limits, what
+  is refused, what is cleaned, and where it is checked. The table below points to each one.
+- **One place for the checks**: `crates/steno-core/src/inbound/`. An input path uses its helpers,
+  with the input's own limits as parameters, rather than a check of its own: bounded reads and
+  base64 (`bytes`), zip archives (`zip`: number of entries, bytes decompressed by each entry and by
+  the whole read, every read bounded whatever size the archive declares), texts (`text`),
+  lists (`list`), RFC 3339 dates (`date`), format versions (`version`) and links (`url`).
+- **Refuse or clean**: files and protocol data are refused over a limit or when invalid, since a
+  cut would change their meaning. Texts that are shown or sent in a prompt are cleaned and cut to
+  their limit; their contract says how.
+- **Single line** for anything that can reach a prompt, a title or a log line: control characters
+  and Unicode line or paragraph separators become spaces, runs of white space a single space, both
+  ends trimmed.
+- **Multi-line texts** keep no control character other than `\n` and `\t`; `\r\n` and `\r` are
+  written `\n`.
+- **Unknown fields** are ignored within a format version, unless the contract says otherwise.
+- **Versions**: a format version newer than the one this Sténo reads is refused with « this file was
+  made by a newer version of Sténo: update Sténo ».
+
+### Inputs and their contracts
+
+| Input | Source | Contract |
+|---|---|---|
+| `.steno` files | a file the user receives (`inspect_meeting_file`, `import_meeting_file`, `steno import`) | [§5 `.steno` files](#steno-files) |
+| Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |
+| `report.templates` | settings saved by the user or imported with team settings | [§4 Réglages](#4-réglages), `report.templates` |
+| Team settings import | a TOML file (`import_settings`) | [§4 Réglages](#4-réglages), import/export TOML |
+| Project template import | a TOML text (`import_project`) | [§5 Commandes](#commandes), `import_project` |
+| Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages) |
+| Agent outputs | the output of the agent CLIs, read by `crates/steno-core/src/agents/process.rs` | to be written (#541) |
+| Summary JSON block | the JSON block at the end of a summary written by an agent | to be written (#541) |
+| Sidecar JSON lines | the audio sidecar's standard output | [§2](#2-protocole-du-sidecar-steno-audio) |
+| Transcripts | the sentences of a meeting | to be written (#541) |
+| Call-window titles | the titles of the call apps' windows | to be written (#541) |
+| Calendars | the calendar sources of the computer | to be written (#541) |
+| MCP requests | the MCP client of the user's agent (`steno mcp`) | to be written (#541) |
+| HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
+| CLI files | files given to the `steno` CLI | to be written (#541) |
+| Update metadata | the description of a new version, read when checking for updates | to be written (#541) |
+| Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
+| Policy file | the read-only policy given to the agent's hook | to be written (#541) |
