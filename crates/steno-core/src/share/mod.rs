@@ -10,7 +10,8 @@
 //! refused. The file comes from someone else: [`read`] bounds its size, its number of entries and
 //! what it decompresses, only reads the entries it needs, and checks every field (identifiers,
 //! dates, counts, lengths) before anything is written. Single-line fields lose their control
-//! characters and line breaks: they end up in agent prompts.
+//! characters and line breaks: they end up in agent prompts. Multi-line texts (summary, sentences)
+//! keep only `\n` and `\t`. The sender's name is free text: it is shown, never trusted.
 
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,8 @@ const MAX_SEGMENT_TEXT: usize = 20_000;
 const MAX_ITEM_TEXT: usize = 5_000;
 /// Bytes of a summary.
 const MAX_SUMMARY_BYTES: usize = 2 * 1024 * 1024;
+/// How far after the reader's clock an export date may be.
+const MAX_CLOCK_AHEAD: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
 /// `manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -193,6 +196,10 @@ pub struct ExistingMeeting {
     /// The file is a newer export of a meeting imported before: importing it with `update`
     /// replaces its content.
     pub newer: bool,
+    /// Sender named by the file it was imported from (`None` for the user's own meeting or a file
+    /// without one), to show next to the new file's before the user agrees to an update. A name is
+    /// free text: it is informative only and proves nothing about who wrote either file.
+    pub from: Option<String>,
 }
 
 /// How to import a `.steno` file (`import_meeting_file`).
@@ -277,6 +284,12 @@ pub(crate) fn write(manifest: &Manifest, meetings: &[SharedMeeting]) -> Result<V
 /// another kind of content, when it is too large (as is or once decompressed) or has too many
 /// entries, and when a meeting it lists is missing or one of its fields is invalid.
 pub fn read(bytes: &[u8]) -> Result<SharedFile> {
+    read_at(bytes, jiff::Timestamp::now())
+}
+
+/// [`read`], `now` being the current time (an export date further than [`MAX_CLOCK_AHEAD`] after
+/// it is refused).
+pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> {
     if bytes.len() > MAX_FILE_BYTES {
         bail!("fichier Sténo trop volumineux (plus de {} Mo)", MAX_FILE_BYTES / 1024 / 1024);
     }
@@ -306,7 +319,7 @@ pub fn read(bytes: &[u8]) -> Result<SharedFile> {
     if value.get("kind").and_then(serde_json::Value::as_str) != Some(KIND_MEETING) {
         bail!("ce type de fichier Sténo n'est pas encore pris en charge");
     }
-    let manifest = checked_manifest(serde_json::from_value(value).map_err(|e| unreadable("manifest.json", e))?)?;
+    let manifest = checked_manifest(serde_json::from_value(value).map_err(|e| unreadable("manifest.json", e))?, now)?;
     let mut meetings = vec![];
     for id in &manifest.meetings {
         let name = format!("meetings/{id}.json");
@@ -355,19 +368,26 @@ fn unreadable(name: &str, cause: impl std::fmt::Display) -> anyhow::Error {
     invalid(format!("contenu de {name} illisible ({})", crate::prompts::sanitize_inline(&cause.to_string(), 300)))
 }
 
-fn checked_manifest(mut m: Manifest) -> Result<Manifest> {
+fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
     count("meetings", m.meetings.len(), MAX_ENTRIES)?;
     m.meetings = m.meetings.iter().map(|id| share_id(id)).collect::<Result<_>>()?;
     if m.meetings.len() != 1 {
         return Err(invalid("un fichier de réunion contient une seule réunion".into()));
     }
-    m.exported_at = utc(&m.exported_at, "exported_at")?;
+    let exported = instant(&m.exported_at).ok_or_else(|| invalid("date invalide dans exported_at".into()))?;
+    // An export dated in the future would look newer than every later export of the meeting, and
+    // keep them from updating it. A day of margin for clocks that drift.
+    if exported.duration_since(now) > MAX_CLOCK_AHEAD {
+        return Err(invalid("date d'export dans le futur".into()));
+    }
+    m.exported_at = exported.to_string();
     m.app_version = line("app_version", &m.app_version, MAX_NAME)?;
     m.sender = opt_line("sender", m.sender, MAX_NAME)?;
     Ok(m)
 }
 
-/// The meeting with every field checked, and its single-line fields cleaned.
+/// The meeting with every field checked, its single-line fields cleaned and its multi-line texts
+/// rid of control characters.
 fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
     count("decisions", m.decisions.len(), MAX_ITEMS)?;
     count("actions", m.actions.len(), MAX_ITEMS)?;
@@ -380,7 +400,7 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
                 return Err(invalid(format!("summary trop long (plus de {MAX_SUMMARY_BYTES} octets)")));
             }
             Some(SharedSummary {
-                markdown: s.markdown,
+                markdown: multiline(&s.markdown),
                 provider: opt_line("provider", s.provider, MAX_NAME)?,
                 model: opt_line("model", s.model, MAX_NAME)?,
             })
@@ -428,20 +448,28 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
             return Err(invalid(format!("segment trop long (plus de {MAX_SEGMENT_TEXT} caractères)")));
         }
         let speaker = line("speaker", &s.speaker, MAX_NAME)?;
+        offsets(s.t0, s.t1)?;
         segments.push(SharedSegment {
             ts: date(&s.ts, "segments")?,
             t0: s.t0,
             t1: s.t1,
             // Without a name: one of "them", as an unnamed voice of the call.
             speaker: if speaker.is_empty() { "Eux".into() } else { speaker },
-            text: s.text,
+            text: multiline(&s.text),
         });
+    }
+    let started_at = date(&m.started_at, "started_at")?;
+    let ended_at = m.ended_at.map(|t| date(&t, "ended_at")).transpose()?;
+    if let (Some(end), Some(start)) = (ended_at.as_deref().and_then(instant), instant(&started_at))
+        && end < start
+    {
+        return Err(invalid("fin de réunion avant son début".into()));
     }
     Ok(SharedMeeting {
         share_id: share_id(&m.share_id)?,
         title: line("title", &m.title, MAX_TITLE)?,
-        started_at: date(&m.started_at, "started_at")?,
-        ended_at: m.ended_at.map(|t| date(&t, "ended_at")).transpose()?,
+        started_at,
+        ended_at,
         call_app: opt_line("call_app", m.call_app, MAX_NAME)?,
         summary,
         decisions,
@@ -465,9 +493,29 @@ fn date(t: &str, field: &str) -> Result<String> {
     }
 }
 
-/// An RFC 3339 time, in UTC.
-fn utc(t: &str, field: &str) -> Result<String> {
-    steno_protocol::parse_rfc3339(t).map(|t| t.timestamp().to_string()).ok_or_else(|| invalid(format!("date invalide dans {field}")))
+/// The instant of an RFC 3339 time.
+fn instant(t: &str) -> Option<jiff::Timestamp> {
+    steno_protocol::parse_rfc3339(t).map(|t| t.timestamp())
+}
+
+/// Offsets of a sentence in the recording (seconds): each one absent, or finite and not negative,
+/// and the end not before the start.
+fn offsets(t0: Option<f64>, t1: Option<f64>) -> Result<()> {
+    let valid = |t: Option<f64>| t.is_none_or(|t| t.is_finite() && t >= 0.0);
+    if !valid(t0) || !valid(t1) || matches!((t0, t1), (Some(start), Some(end)) if end < start) {
+        return Err(invalid("horodatage invalide dans segments".into()));
+    }
+    Ok(())
+}
+
+/// A multi-line text (summary, sentence): line breaks written `\n`, and no control character
+/// other than `\n` and `\t` (a terminal escape, a NUL…).
+fn multiline(s: &str) -> String {
+    s.replace("\r\n", "\n")
+        .chars()
+        .map(|c| if c == '\r' { '\n' } else { c })
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }
 
 fn count(field: &str, len: usize, max: usize) -> Result<()> {

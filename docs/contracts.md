@@ -744,7 +744,8 @@ type MeetingImport = { from: string | null /* sender's name, when the file gives
 type SharePreview = { kind: "meeting"; sender: string | null; exported_at: string; transcript: boolean;
   meetings: { share_id: string; title: string; started_at: string; ended_at: string | null;
               segments: number; decisions: number; actions: number }[];
-  existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */ } | null };
+  existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */;
+              from: string | null /* sender named by the file it was imported from (informative only); null for the user's own meeting */ } | null };
 type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
   kind: "segment" | "report"; snippet: string; ts: string | null };
@@ -974,11 +975,24 @@ at most, 128 MB decompressed at most over the entries read (1 MB for `manifest.j
 with a bound whatever size it declares; only the manifest and the meetings it lists are read. Not a zip,
 no manifest or another `format`: « this file is not a Sténo file »; another `kind`: « this kind of Sténo
 file is not supported yet ». Every listed meeting must be there; share ids are UUIDs, times RFC 3339.
+`exported_at` may not be more than 24 hours after the reader's clock (a date in the future would look
+newer than every later export and block their updates); `ended_at` may not be before `started_at`
+(instants compared); a sentence's `t0` and `t1` are `null` or finite and not negative, `t1` not before
+`t0`. The exporter leaves out such values of the sender's own data rather than writing a file the
+recipient would refuse.
 Limits: 200,000 segments, 5,000 decisions or actions, 1,000 speakers or participants; title 500
 characters, a name, owner, due date, provider, model or call app 200, a segment 20,000, a decision or an
 action 5,000, the summary 2 MB. Single-line fields (title, names, speaker, owner, due date, provider,
-model, call app, decisions, actions) lose their control characters and line breaks. An unknown action
-status is `open`; empty decisions, actions and participants are left out.
+model, call app, decisions, actions) lose their control characters and line breaks. Multi-line texts
+(summary, sentences) have their line breaks written `\n` and keep no control character other than
+`\n` and `\t`. An unknown action status is `open`; empty decisions, actions and participants are left
+out.
+
+**The sender is informative only.** `sender` is free text that anyone can write: it authenticates
+nothing, and nothing in an import or an update depends on it. `inspect_meeting_file` shows it next to
+`existing.from`, the sender of the file the meeting was imported from, so that the user sees both
+("sent by X, earlier import: Y") before deciding; a newer export only replaces an imported meeting when
+the user explicitly asks for it (`update: true`) after that preview.
 
 **Import** (`import_meeting_file`, `steno import`), in one transaction, no AI call and no job. A
 `share_id` already known (the user's own meeting, or imported before) writes nothing (`existing`),

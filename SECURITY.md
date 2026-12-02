@@ -123,8 +123,11 @@ Only the latest version of the main branch receives security fixes.
   A received file is untrusted input: its size (32 MB), number of entries (1,000) and what it
   decompresses (128 MB, each entry read with a bound) are limited, every field is checked
   (identifiers, dates, counts, lengths) and names lose their line breaks and control characters
-  before they can reach an agent prompt; nothing in it is run, and the import makes no AI call
-  and queues no job. Imported meetings keep the confidential flag you choose (or their project's).
+  before they can reach an agent prompt (longer texts keep only line breaks and tabs); nothing in
+  it is run, and the import makes no AI call and queues no job. Imported meetings keep the
+  confidential flag you choose (or their project's). The sender's name in a file is free text and
+  proves nothing and nothing depends on it: a newer file replaces a meeting imported before only
+  when you explicitly ask for it (`steno import --update`).
 - **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the

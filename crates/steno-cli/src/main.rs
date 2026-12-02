@@ -24,7 +24,7 @@ mod serve;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -389,11 +389,14 @@ async fn run() -> Result<ExitCode> {
             eprintln!("{}", path.display());
         }
         Cmd::Import { file, project, confidential, update } => {
-            let size = std::fs::metadata(&file).with_context(|| format!("impossible de lire {}", file.display()))?.len();
-            if size > steno_core::share::MAX_FILE_BYTES as u64 {
+            // Read with a bound: the size a file declares says nothing of a device or a pipe.
+            let mut bytes = vec![];
+            std::fs::File::open(&file)
+                .and_then(|f| f.take(steno_core::share::MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+                .with_context(|| format!("impossible de lire {}", file.display()))?;
+            if bytes.len() > steno_core::share::MAX_FILE_BYTES {
                 bail!("fichier Sténo trop volumineux (plus de {} Mo)", steno_core::share::MAX_FILE_BYTES / 1024 / 1024);
             }
-            let bytes = std::fs::read(&file).with_context(|| format!("impossible de lire {}", file.display()))?;
             let core = open_core(None)?;
             let preview = core.inspect_meeting_file(&bytes)?;
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };

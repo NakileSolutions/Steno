@@ -30,6 +30,12 @@ fn is_me(owner: &str) -> bool {
     o.eq_ignore_ascii_case("moi") || o.eq_ignore_ascii_case("me")
 }
 
+/// A sentence's offset in the recording, as the recipient accepts it (finite, not negative);
+/// left out otherwise.
+fn offset(t: Option<f64>) -> Option<f64> {
+    t.filter(|t| t.is_finite() && *t >= 0.0)
+}
+
 impl Core {
     /// The meeting as a `.steno` file (zip bytes); with its transcript when `transcript` is true,
     /// never its private sentences or echoes. The user's own voice, and the actions they own, take
@@ -64,14 +70,18 @@ impl Core {
                         names.get(&s.speaker).cloned().unwrap_or_else(|| s.speaker.clone())
                     },
                     ts: s.ts,
-                    t0: s.t0,
-                    t1: s.t1,
+                    t0: offset(s.t0),
+                    // An end before the start is left out rather than refused by the recipient.
+                    t1: offset(s.t1).filter(|end| offset(s.t0).is_none_or(|start| *end >= start)),
                     text: s.text,
                 })
                 .collect()
         } else {
             vec![]
         };
+        // Same for an end of meeting recorded before its start (clock changed meanwhile).
+        let instant = |t: &str| steno_protocol::parse_rfc3339(t).map(|t| t.timestamp());
+        let ended_at = m.ended_at.clone().filter(|end| instant(end) >= instant(&m.started_at));
         // As in `export_project_markdown`: a decision replaced in a confidential meeting still
         // stands, as if that meeting did not exist.
         let mut decisions = vec![];
@@ -98,7 +108,7 @@ impl Core {
             share_id: share_id.clone(),
             title: m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting")),
             started_at: m.started_at.clone(),
-            ended_at: m.ended_at.clone(),
+            ended_at,
             call_app: m.call_app.clone(),
             summary: db.get_report(id)?.map(|r| SharedSummary { markdown: r.markdown, provider: r.provider, model: r.model }),
             decisions,
@@ -137,7 +147,11 @@ impl Core {
         if let Some(m) = file.meetings.first()
             && let Some(row) = self.inner.db.share_row(&m.share_id)?
         {
-            existing = Some(ExistingMeeting { newer: row.older_than(&file.manifest.exported_at), meeting_id: row.meeting_id });
+            existing = Some(ExistingMeeting {
+                newer: row.older_than(&file.manifest.exported_at),
+                meeting_id: row.meeting_id,
+                from: row.imported_from,
+            });
         }
         Ok(SharePreview {
             meetings: file
@@ -164,7 +178,9 @@ impl Core {
     /// Imports a `.steno` file, in one transaction. A meeting already there (the user's own, or
     /// imported before) is left as it is, unless the file is a newer export of an imported meeting
     /// and `update` is asked: its content is then replaced, its title, project and confidentiality
-    /// stay the recipient's. Otherwise a new meeting is created, done, in `project_id`, confidential
+    /// stay the recipient's. Nothing ties the update to the sender (a name is free text): `update`
+    /// is the user's own choice, made after [`Core::inspect_meeting_file`] showed them both files'
+    /// senders. Otherwise a new meeting is created, done, in `project_id`, confidential
     /// when asked, when that project is, or when its title has an excluded word (Settings →
     /// Privacy). No AI call, no job.
     ///

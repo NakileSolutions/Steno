@@ -378,13 +378,16 @@ fn import_into_a_project() {
 fn same_file_twice_then_a_newer_export() {
     let sender = core_of("Camille Durand");
     sample(&sender);
-    let first = written_at(&sender.export_meeting_file(ID, true).unwrap(), "2026-11-24T12:00:00Z");
+    let first = written_at(&sender.export_meeting_file(ID, true).unwrap(), "2020-01-01T12:00:00Z");
     let recipient = core_of("Hugo Petit");
     let id = recipient.import_meeting_file(&first, &ImportOptions::default()).unwrap().meeting_id;
     let again = recipient.import_meeting_file(&first, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((again.meeting_id.as_str(), again.status), (id.as_str(), ImportStatus::Existing));
     assert_eq!((count(recipient.db(), "meetings"), count(recipient.db(), "segments"), count(recipient.db(), "report_versions")), (1, 4, 1));
-    assert_eq!(recipient.inspect_meeting_file(&first).unwrap().existing, Some(ExistingMeeting { meeting_id: id.clone(), newer: false }));
+    assert_eq!(
+        recipient.inspect_meeting_file(&first).unwrap().existing,
+        Some(ExistingMeeting { meeting_id: id.clone(), newer: false, from: Some("Camille Durand".into()) })
+    );
 
     // The recipient renames it, puts it in a project and closes an action.
     recipient.rename_meeting(&id, "Revue Nova (reçue)").unwrap();
@@ -404,8 +407,16 @@ fn same_file_twice_then_a_newer_export() {
         )
         .unwrap();
     say(sender.db(), ID, "them", "Eux-2", 20.0, "Je réserve la salle pour les tests.");
-    let newer = written_at(&sender.export_meeting_file(ID, true).unwrap(), "2026-11-25T08:00:00.250Z");
-    assert_eq!(recipient.inspect_meeting_file(&newer).unwrap().existing, Some(ExistingMeeting { meeting_id: id.clone(), newer: true }));
+    // Signed with another name: a name proves nothing, the preview shows both before the user
+    // chooses to update.
+    let newer = edited(&written_at(&sender.export_meeting_file(ID, true).unwrap(), "2020-01-02T08:00:00.250Z"), |name, json| {
+        if name == "manifest.json" {
+            json["sender"] = "C. Durand".into();
+        }
+    });
+    let preview = recipient.inspect_meeting_file(&newer).unwrap();
+    assert_eq!(preview.sender.as_deref(), Some("C. Durand"));
+    assert_eq!(preview.existing, Some(ExistingMeeting { meeting_id: id.clone(), newer: true, from: Some("Camille Durand".into()) }));
 
     let kept = recipient.import_meeting_file(&newer, &ImportOptions::default()).unwrap();
     assert_eq!(kept.status, ImportStatus::Existing, "not without `update`");
@@ -426,7 +437,9 @@ fn same_file_twice_then_a_newer_export() {
     let segs = recipient.db().segments(&id, true, true).unwrap();
     assert_eq!(segs.len(), 5);
     assert_eq!(segs.last().map(|s| s.text.as_str()), Some("Je réserve la salle pour les tests."));
-    assert_eq!(d.import.unwrap().exported_at, "2026-11-25T08:00:00.25Z");
+    let import = d.import.unwrap();
+    assert_eq!((import.exported_at.as_str(), import.from.as_deref()), ("2020-01-02T08:00:00.25Z", Some("C. Durand")));
+    assert_eq!(recipient.inspect_meeting_file(&newer).unwrap().existing.unwrap().from.as_deref(), Some("C. Durand"));
     assert_eq!(count(recipient.db(), "meetings"), 1);
     // Imported again: nothing newer any more.
     let last = recipient.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
@@ -437,7 +450,7 @@ fn same_file_twice_then_a_newer_export() {
 
     // The sender's own meeting is never replaced by a file of it.
     let own = sender.inspect_meeting_file(&newer).unwrap().existing.unwrap();
-    assert_eq!(own, ExistingMeeting { meeting_id: ID.into(), newer: false });
+    assert_eq!(own, ExistingMeeting { meeting_id: ID.into(), newer: false, from: None });
     let back = sender.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((back.meeting_id.as_str(), back.status), (ID, ImportStatus::Existing));
 
@@ -574,6 +587,115 @@ fn meeting_fields_are_checked_and_cleaned() {
         crate::i18n_messages::localize("en", &invalid(&|m| m["title"] = "x".repeat(501).into())),
         "invalid Sténo file: title too long (over 500 characters)"
     );
+}
+
+/// Multi-line texts keep their lines and tabs, every line break written `\n`, and no other control
+/// character (terminal escapes, NUL, bell, backspace).
+#[test]
+fn multi_line_texts_lose_their_control_characters() {
+    let file = read(&edited(&small_file(), |name, json| {
+        if name.starts_with("meetings/") {
+            json["summary"] = serde_json::json!({ "markdown": "# Titre\r\n\r\n- un\r- deux\u{1b}[2J\u{0}\n\tfin\u{7}" });
+            json["segments"][0]["text"] = "Bonjour\u{1b}]0;titre\u{7}\r\nà tous\u{8}\u{8}".into();
+        }
+    }))
+    .unwrap();
+    let m = &file.meetings[0];
+    assert_eq!(m.summary.as_ref().unwrap().markdown, "# Titre\n\n- un\n- deux[2J\n\tfin");
+    assert_eq!(m.segments[0].text, "Bonjour]0;titre\nà tous");
+}
+
+/// A sentence's offsets are absent, or finite and not negative, the end never before the start.
+#[test]
+fn sentence_offsets_are_checked() {
+    use serde_json::json;
+    let valid = small_file();
+    let with = |t0: serde_json::Value, t1: serde_json::Value| {
+        read(&edited(&valid, |name, m| {
+            if name.starts_with("meetings/") {
+                m["segments"][0]["t0"] = t0.clone();
+                m["segments"][0]["t1"] = t1.clone();
+            }
+        }))
+    };
+    for (t0, t1) in
+        [(json!(null), json!(null)), (json!(0.0), json!(0)), (json!(1.5), json!(null)), (json!(null), json!(3)), (json!(2), json!(2.5))]
+    {
+        assert!(with(t0.clone(), t1.clone()).is_ok(), "{t0} {t1}");
+    }
+    for (t0, t1) in [(json!(-1.0), json!(2.0)), (json!(1.0), json!(-0.5)), (json!(5.0), json!(4.0)), (json!(-3), json!(null))] {
+        assert_eq!(error(with(t0, t1)), "fichier Sténo invalide : horodatage invalide dans segments");
+    }
+    // JSON cannot carry a value that is not finite; the check stands anyway.
+    assert!(offsets(Some(f64::NAN), None).is_err());
+    assert!(offsets(None, Some(f64::INFINITY)).is_err());
+    assert!(offsets(Some(1.0), Some(f64::NEG_INFINITY)).is_err());
+    assert_eq!(
+        crate::i18n_messages::localize("en", &error(with(json!(5.0), json!(4.0)))),
+        "invalid Sténo file: invalid timestamp in segments"
+    );
+}
+
+/// An export dated more than a day ahead of the reader's clock would look newer than every later
+/// export and keep them from updating the meeting; a meeting cannot end before it starts.
+#[test]
+fn dates_in_the_future_and_meetings_ending_before_they_start_are_refused() {
+    let valid = small_file();
+    let now: jiff::Timestamp = "2026-12-02T12:00:00Z".parse().unwrap();
+    let future = "fichier Sténo invalide : date d'export dans le futur";
+    assert!(read_at(&written_at(&valid, "2026-12-03T11:59:59Z"), now).is_ok(), "less than a day ahead: clocks drift");
+    assert_eq!(error(read_at(&written_at(&valid, "2026-12-03T12:00:01Z"), now)), future);
+    assert_eq!(error(read_at(&written_at(&valid, "2026-12-03T14:00:01+02:00"), now)), future);
+    assert!(read_at(&written_at(&valid, "2001-01-01T00:00:00Z"), now).is_ok());
+    // With the real clock.
+    assert_eq!(error(read(&written_at(&valid, "2999-01-01T00:00:00Z"))), future);
+    assert_eq!(crate::i18n_messages::localize("en", future), "invalid Sténo file: export date in the future");
+
+    // The meeting starts at 2026-11-24T10:00:00+01:00; instants are compared, not texts.
+    let ends = |end: &str| {
+        read(&edited(&valid, |name, m| {
+            if name.starts_with("meetings/") {
+                m["ended_at"] = end.into();
+            }
+        }))
+    };
+    let before = "fichier Sténo invalide : fin de réunion avant son début";
+    assert_eq!(error(ends("2026-11-24T09:59:59+01:00")), before);
+    assert_eq!(error(ends("2026-11-24T08:59:59Z")), before);
+    assert!(ends("2026-11-24T10:00:00+01:00").is_ok());
+    assert!(ends("2026-11-24T09:30:00+00:00").is_ok(), "09:30 UTC is after 10:00 in UTC+1");
+    assert_eq!(crate::i18n_messages::localize("en", before), "invalid Sténo file: meeting ends before it starts");
+}
+
+/// What the recipient would refuse in the sender's own data (an end of meeting before its start,
+/// odd offsets) is left out of the file rather than making the export fail.
+#[test]
+fn export_leaves_out_times_the_recipient_would_refuse() {
+    let core = core_of("Camille Durand");
+    let mut m = meeting(ID, "Revue Nova", "done");
+    m.ended_at = Some("2026-11-24T09:00:00+01:00".into());
+    core.db().insert_meeting(&m).unwrap();
+    for (t0, t1) in [(Some(5.0), Some(4.0)), (Some(-1.0), Some(2.0)), (Some(6.0), Some(7.5))] {
+        core.db()
+            .insert_segment(&NewSegment {
+                meeting_id: ID.into(),
+                ts: "2026-11-24T10:00:05+01:00".into(),
+                t0,
+                t1,
+                channel: "them".into(),
+                speaker: "Eux-1".into(),
+                text: "Bonjour.".into(),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+    }
+    let file = read(&core.export_meeting_file(ID, true).unwrap()).unwrap();
+    let m = &file.meetings[0];
+    assert_eq!(m.ended_at, None);
+    let mut offsets: Vec<(Option<f64>, Option<f64>)> = m.segments.iter().map(|s| (s.t0, s.t1)).collect();
+    offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(offsets, [(None, Some(2.0)), (Some(5.0), None), (Some(6.0), Some(7.5))]);
 }
 
 /// An entry that decompresses beyond the limit is refused, without being decompressed in memory.

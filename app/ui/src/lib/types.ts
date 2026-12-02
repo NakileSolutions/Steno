@@ -159,8 +159,12 @@ export type SharePreview = {
   exported_at: string;
   transcript: boolean;
   meetings: SharedMeetingPreview[];
-  /** The local meeting it already is (the user's own or one imported before). */
-  existing: { meeting_id: string; newer: boolean } | null;
+  /**
+   * The local meeting it already is (the user's own or one imported before). `from`: sender named by
+   * the file it was imported from (`null` for the user's own meeting). Names are free text,
+   * informative only: show both before the user chooses to update.
+   */
+  existing: { meeting_id: string; newer: boolean; from: string | null } | null;
 };
 
 export type SharedMeetingPreview = {

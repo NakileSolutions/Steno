@@ -18,6 +18,8 @@ pub(crate) struct ShareRow {
     pub imported_at: Option<String>,
     /// When the file it was imported from was written.
     pub exported_at: Option<String>,
+    /// Sender named by that file (informative only).
+    pub imported_from: Option<String>,
 }
 
 impl ShareRow {
@@ -45,8 +47,8 @@ pub(crate) struct ImportedMeeting<'a> {
 }
 
 fn share_row(c: &Connection, share_id: &str) -> rusqlite::Result<Option<ShareRow>> {
-    c.query_row("SELECT meeting_id, imported_at, exported_at FROM meeting_shares WHERE share_id=?1", [share_id], |r| {
-        Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)? })
+    c.query_row("SELECT meeting_id, imported_at, exported_at, imported_from FROM meeting_shares WHERE share_id=?1", [share_id], |r| {
+        Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)?, imported_from: r.get(3)? })
     })
     .optional()
 }

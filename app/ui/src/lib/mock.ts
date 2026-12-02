@@ -969,7 +969,10 @@ export function createMockBackend(): Backend {
           share_id: file.share_id, title: file.meeting.title ?? '', started_at: file.meeting.started_at, ended_at: file.meeting.ended_at,
           segments: file.segments.length, decisions: file.decisions.length, actions: file.actions.length,
         }],
-        existing: local ? { meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at } : null,
+        existing: local ? {
+          meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at,
+          from: imports.get(local)?.from ?? null,
+        } : null,
       };
       return preview;
     },
@@ -982,6 +985,8 @@ export function createMockBackend(): Backend {
         const s = find(local);
         if (file.report) s.reports.push({ ...file.report, meeting_id: local, version: s.reports.length + 1, generated_at: iso(new Date()), correlated: false });
         importedAt.set(local, file.exported_at);
+        const previous = imports.get(local);
+        if (previous) imports.set(local, { ...previous, from: file.sender, exported_at: file.exported_at });
         emit('steno://meetings', null);
         return { meeting_id: local, status: 'updated' } satisfies ImportOutcome;
       }

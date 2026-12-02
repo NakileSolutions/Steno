@@ -160,6 +160,21 @@ fn steno_file_to_another_install() {
     assert!(!steno(h).args(["export", &id, "--transcript"]).output().unwrap().status.success());
 }
 
+/// `steno import` reads a bounded amount whatever size the file declares: a device that never ends
+/// (size 0 for the file system) is refused once past the limit.
+#[cfg(unix)]
+#[test]
+fn import_reads_a_bounded_amount() {
+    let h = std::env::temp_dir().join(format!("steno-cli-import-bound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let out = steno(&h).args(["import", "/dev/zero"]).output().unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("fichier Sténo trop volumineux (plus de 32 Mo)"), "{err}");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();
