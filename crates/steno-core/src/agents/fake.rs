@@ -17,13 +17,18 @@ pub(super) fn installed(id: &str) -> Option<Arc<dyn AgentAdapter>> {
 /// A run waiting for its answer.
 pub(crate) struct FakeRun {
     pub req: RunRequest,
-    reply: oneshot::Sender<std::result::Result<String, AgentError>>,
+    reply: oneshot::Sender<std::result::Result<RunResult, AgentError>>,
 }
 
 impl FakeRun {
     /// Answers the run, unless it was already cancelled.
     pub(crate) fn answer(self, text: &str) {
-        let _cancelled = self.reply.send(Ok(text.into()));
+        let _cancelled = self.reply.send(Ok(RunResult { answer: text.into(), ..Default::default() }));
+    }
+
+    /// Answers the run with a session id the agent CLI chose itself (Codex, OpenCode…).
+    pub(crate) fn answer_with_session(self, text: &str, session_id: &str) {
+        let _cancelled = self.reply.send(Ok(RunResult { answer: text.into(), session_id: Some(session_id.into()), ..Default::default() }));
     }
 
     /// Ends the run with `err`, as the agent CLI would report it.
@@ -136,7 +141,7 @@ impl AgentAdapter for FakeAdapter {
         self.runs.send(FakeRun { req, reply }).unwrap();
         tokio::select! {
             () = cancel.cancelled(), if !self.deaf => Err(AgentError::Cancelled.into()),
-            answer = answer => Ok(RunResult { answer: answer??, ..Default::default() }),
+            answer = answer => Ok(answer??),
         }
     }
 }

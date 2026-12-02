@@ -1,5 +1,7 @@
 use super::agent_run::is_publish_request;
 use super::*;
+use crate::agents::fake::{Behaviour, FakeAgent, FakeRun};
+use crate::agents::{AgentError, RunRequest, SessionMode, ToolAccess};
 use crate::now_iso;
 
 #[test]
@@ -309,4 +311,264 @@ fn a_refused_settings_import_changes_nothing() {
     for (section, row) in SECTIONS.iter().zip(stored(&core)) {
         assert!(!row.unwrap_or_default().contains("steno_format"), "{section}: the format version is never stored");
     }
+}
+
+const EXPIRED: &str = "expired-sid";
+
+/// A live meeting of project Nova, whose agent session was saved by an earlier question and has
+/// since been purged by the agent CLI. Nova also holds a past meeting, `rh`, with a summary.
+fn core_with_expired_session(deaf: bool) -> (Core, FakeAgent) {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "fr".into();
+    core.save_settings(s).unwrap();
+    let agent = if deaf { FakeAgent::install_deaf(&core) } else { FakeAgent::install(&core) };
+    let db = core.db();
+    let p = core.create_project("Nova").unwrap().project.id;
+    let meeting = |id: &str, status: &str| Meeting {
+        id: id.into(),
+        title: Some(format!("Point {id}")),
+        title_source: Some("user".into()),
+        started_at: now_iso(),
+        ended_at: None,
+        status: status.into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: Some(p),
+    };
+    db.insert_meeting(&meeting("rh", "done")).unwrap();
+    db.save_report("rh", "# Point rh\n\n## En bref\nRevoir le verrou de créneau\n", None, None, false).unwrap();
+    db.insert_meeting(&meeting("now", "live")).unwrap();
+    db.set_agent_session("now", &RunScope::default(), "fake", EXPIRED).unwrap();
+    (core, agent)
+}
+
+fn session_not_found() -> AgentError {
+    AgentError::SessionNotFound { message: format!("No conversation found with session ID: {EXPIRED}") }
+}
+
+fn saved_session(core: &Core) -> Option<String> {
+    core.db().get_meeting("now").unwrap().unwrap().agent_session_id
+}
+
+/// Runs every queued job, in the background.
+fn run_jobs(core: &Core) -> tokio::task::JoinHandle<usize> {
+    let core = core.clone();
+    tokio::spawn(async move { core.run_pending_jobs().await.unwrap() })
+}
+
+async fn ended(jobs: tokio::task::JoinHandle<usize>) -> usize {
+    tokio::time::timeout(Duration::from_secs(10), jobs).await.expect("the jobs never ended").unwrap()
+}
+
+/// The first run resumes the purged session and fails as the agent CLI reports it. The next one,
+/// returned, is the same request in a new session.
+async fn session_expires(agent: &mut FakeAgent) -> FakeRun {
+    let first = agent.run().await;
+    assert_eq!(first.req.session, SessionMode::Resume(EXPIRED.into()));
+    let sent = first.req.clone();
+    first.fail(session_not_found());
+    let retry = agent.run().await;
+    assert!(matches!(&retry.req.session, SessionMode::New(id) if !id.is_empty() && id != EXPIRED), "{:?}", retry.req.session);
+    assert_ne!(retry.req.run_id, sent.run_id, "its own temporary files");
+    let same = RunRequest { session: sent.session.clone(), run_id: sent.run_id.clone(), ..retry.req.clone() };
+    assert_eq!(format!("{same:?}"), format!("{sent:?}"), "the same question, sources and limits");
+    retry
+}
+
+/// The agent CLI purged the session a live meeting resumes: the question is asked again once, in a
+/// new session that the meeting keeps, and nobody has to ask it again out loud.
+#[tokio::test]
+async fn expired_meeting_session_retries_once_with_a_new_session() {
+    let (core, mut agent) = core_with_expired_session(false);
+    let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+    let mut events = core.subscribe();
+    let jobs = run_jobs(&core);
+    let retry = session_expires(&mut agent).await;
+    let SessionMode::New(new_id) = retry.req.session.clone() else { unreachable!() };
+    retry.answer("TL;DR: Le verrou est dans lock.rs");
+    assert_eq!(ended(jobs).await, 1);
+
+    assert_eq!(agent.pending(), 0, "asked again only once");
+    let r = core.db().get_request(&r.id).unwrap().unwrap();
+    assert_eq!((r.status.as_str(), r.summary.as_deref(), r.error), ("done", Some("Le verrou est dans lock.rs"), None));
+    let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| match e {
+            CoreEvent::Notify { title, .. } => Some(title),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notified, ["✅ Sténo"], "answered, never reported as failed");
+    assert_eq!(saved_session(&core), Some(new_id), "the next question resumes the new session");
+}
+
+/// An agent CLI that chooses its own session ids (Codex, OpenCode…): the meeting keeps the one it
+/// reported for the retry.
+#[tokio::test]
+async fn expired_meeting_session_saves_adapter_returned_session_id() {
+    let (core, mut agent) = core_with_expired_session(false);
+    let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+    let jobs = run_jobs(&core);
+    session_expires(&mut agent).await.answer_with_session("TL;DR: OK", "cli-new-thread-42");
+    ended(jobs).await;
+    assert_eq!(core.db().get_request(&r.id).unwrap().unwrap().status, "done");
+    assert_eq!(saved_session(&core).as_deref(), Some("cli-new-thread-42"));
+}
+
+/// The retry fails too: the request fails, nothing is asked a third time, and the purged session
+/// is not resumed again.
+#[tokio::test]
+async fn expired_meeting_session_fails_if_retry_also_fails() {
+    for second in [AgentError::Exited { agent: "Fake", code: Some(1), output: "boom".into() }, session_not_found()] {
+        let (core, mut agent) = core_with_expired_session(false);
+        let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+        let jobs = run_jobs(&core);
+        session_expires(&mut agent).await.fail(second.clone());
+        ended(jobs).await;
+        assert_eq!(agent.pending(), 0, "{second:?}: asked again only once");
+        assert_eq!(core.db().get_request(&r.id).unwrap().unwrap().status, "error", "{second:?}");
+        assert_eq!(saved_session(&core), None, "{second:?}");
+    }
+}
+
+/// What a user does to a live question (its id) or to what it reads.
+type Stop = fn(&Core, &str);
+
+/// Withdrawals of what a live question reads.
+const WITHDRAWALS: [(&str, Stop); 2] = [
+    ("its meeting made confidential", |core, _| core.set_confidential("now", true).unwrap()),
+    ("another meeting of its project made confidential", |core, _| core.set_confidential("rh", true).unwrap()),
+];
+
+/// The same withdrawals committed by another process (the `steno` CLI): nothing stops the run in
+/// flight, the check before the retry sees them.
+const WITHDRAWN_ELSEWHERE: [(&str, Stop); 2] = [
+    ("its meeting made confidential elsewhere", |core, _| core.db().set_confidential("now", true).unwrap()),
+    ("another meeting of its project made confidential elsewhere", |core, _| core.db().set_confidential("rh", true).unwrap()),
+];
+
+/// What stops a live question while it resumes the purged session (its meeting made confidential,
+/// another meeting of its project withdrawn, here or elsewhere, a cancellation, the app quitting)
+/// also stops it from being asked again.
+#[tokio::test]
+async fn expired_meeting_session_does_not_retry_after_withdrawal_or_cancellation() {
+    let cancelled: [(&str, Stop); 2] =
+        [("cancelled", |core, request| core.cancel_request(request).unwrap()), ("the app quitting", |core, _| core.shutdown())];
+    for (how, stop) in WITHDRAWALS.into_iter().chain(WITHDRAWN_ELSEWHERE).chain(cancelled) {
+        let (core, mut agent) = core_with_expired_session(true);
+        let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+        let jobs = run_jobs(&core);
+        let first = agent.run().await;
+        assert_eq!(first.req.session, SessionMode::Resume(EXPIRED.into()), "{how}");
+        stop(&core, &r.id);
+        first.fail(session_not_found());
+        ended(jobs).await;
+        assert_eq!(agent.pending(), 0, "{how}: not asked again");
+        let r = core.db().get_request(&r.id).unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.answer_md), ("cancelled", None), "{how}");
+        assert_eq!(saved_session(&core), None, "{how}");
+        assert!(core.inner.cancels.lock().unwrap().is_empty(), "{how}");
+    }
+}
+
+/// Withdrawn while the question is asked again: the answer is dropped and no session is kept.
+#[tokio::test]
+async fn expired_meeting_session_retry_withdrawn_while_running_is_dropped() {
+    for (how, withdraw) in WITHDRAWALS {
+        let (core, mut agent) = core_with_expired_session(true);
+        let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+        let jobs = run_jobs(&core);
+        let retry = session_expires(&mut agent).await;
+        withdraw(&core, &r.id);
+        retry.answer("TL;DR: Le verrou est dans lock.rs");
+        ended(jobs).await;
+        assert_eq!(agent.pending(), 0, "{how}");
+        let r = core.db().get_request(&r.id).unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.answer_md), ("cancelled", None), "{how}");
+        assert_eq!(saved_session(&core), None, "{how}");
+    }
+}
+
+/// The settings changed while the purged session was being resumed: the question is not asked
+/// again of an agent the user no longer picked, nor sent anywhere once the local AI is the main
+/// engine.
+#[tokio::test]
+async fn expired_meeting_session_retry_follows_the_settings() {
+    for local in [false, true] {
+        let (core, mut agent) = core_with_expired_session(false);
+        let mut other = FakeAgent::new(Behaviour { deaf: false, resume: true });
+        let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+        let jobs = run_jobs(&core);
+        let first = agent.run().await;
+        let mut s = core.settings();
+        s.agent.provider = if local { "local".into() } else { other.id.clone() };
+        core.save_settings(s).unwrap();
+        first.fail(session_not_found());
+        ended(jobs).await;
+        assert_eq!((agent.pending(), other.pending()), (0, 0), "local = {local}: not asked again");
+        let r = core.db().get_request(&r.id).unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.answer_md), (if local { "error" } else { "cancelled" }, None), "local = {local}");
+        assert_eq!(saved_session(&core), None, "local = {local}");
+    }
+}
+
+/// Settings changed while the purged session was being resumed: the retry, a new agent process,
+/// runs with the model, reasoning level, limits and API key choice of now. It reads no source the
+/// user unchecked meanwhile, nor one added since: its prompt names those of the first run.
+#[tokio::test]
+async fn expired_meeting_session_retry_uses_the_settings_of_now() {
+    let (core, mut agent) = core_with_expired_session(false);
+    let db = core.db();
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let repo = |i: usize, label: &str| db.add_repo(&dirs[i].path().display().to_string(), label).unwrap();
+    let (kept, unchecked) = (repo(0, "alpha"), repo(1, "beta"));
+    let connectors = |names: &[&str]| names.iter().map(|n| (n.to_string(), "connected".to_string())).collect::<Vec<_>>();
+    db.sync_connectors("fake", &connectors(&["tickets", "wiki"]), true).unwrap();
+    for c in db.list_connectors(Some("fake")).unwrap() {
+        db.update_connector(c.id, true, false).unwrap();
+    }
+    let mut s = core.settings();
+    s.agent.tiers.search.model = "model-a".into();
+    s.agent.allow_api_key = true;
+    core.save_settings(s).unwrap();
+    let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+    let jobs = run_jobs(&core);
+    let first = agent.run().await;
+    let path = |r: &Repo| PathBuf::from(&r.path);
+    assert_eq!((first.req.model.as_deref(), first.req.effort.as_deref(), first.req.allow_api_key), (Some("model-a"), None, true));
+    assert_eq!(first.req.repos, [path(&kept), path(&unchecked)]);
+    assert!(first.req.exclude_globs.is_empty());
+    assert_eq!(first.req.tools, ToolAccess::ReadOnly { connectors: vec!["tickets".into(), "wiki".into()] });
+    let (first_skills, first_timeout) = (first.req.skills, first.req.timeout);
+
+    let mut s = core.settings();
+    s.agent.tiers.search.model = "model-b".into();
+    s.agent.tiers.search.effort = "high".into();
+    s.agent.allow_api_key = false;
+    s.agent.use_skills = !s.agent.use_skills;
+    s.agent.timeouts_s.search += 60;
+    core.save_settings(s).unwrap();
+    db.update_repo(&Repo { exclude_globs: "secrets/**".into(), ..kept.clone() }).unwrap();
+    db.update_repo(&Repo { use_live: false, ..unchecked }).unwrap();
+    repo(2, "gamma");
+    db.sync_connectors("fake", &connectors(&["docs", "tickets", "wiki"]), true).unwrap();
+    for c in db.list_connectors(Some("fake")).unwrap() {
+        db.update_connector(c.id, c.name != "wiki", false).unwrap();
+    }
+    first.fail(session_not_found());
+
+    let retry = agent.run().await;
+    assert!(matches!(retry.req.session, SessionMode::New(_)), "{:?}", retry.req.session);
+    assert_eq!((retry.req.model.as_deref(), retry.req.effort.as_deref(), retry.req.allow_api_key), (Some("model-b"), Some("high"), false));
+    assert_eq!((retry.req.skills, retry.req.timeout), (!first_skills, core.settings().agent.timeout_for(Tier::Search)));
+    assert_ne!(retry.req.timeout, first_timeout);
+    assert_eq!(retry.req.repos, [path(&kept)], "the unchecked repository is gone, the added one is not read");
+    assert_eq!(retry.req.exclude_globs, ["secrets/**"]);
+    assert_eq!(retry.req.tools, ToolAccess::ReadOnly { connectors: vec!["tickets".into()] }, "the same narrowing for connectors");
+    retry.answer("TL;DR: OK");
+    ended(jobs).await;
+    assert_eq!(core.db().get_request(&r.id).unwrap().unwrap().status, "done");
 }

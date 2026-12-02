@@ -114,6 +114,7 @@ mod tests {
     fn core_with(f: impl FnOnce(&mut Settings)) -> Core {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
         let mut s = core.settings();
+        s.profile.language = "fr".into();
         f(&mut s);
         core.save_settings(s).unwrap();
         core
