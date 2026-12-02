@@ -1,9 +1,10 @@
 //! File de tâches persistante (PLAN §5.2) : `request`, `report`, `correlate`, `check_actions`,
 //! `project_status`, `diarize`, `export`, `control` (stop / cancel typed in another process).
-//! Les tâches IA sont limitées à `agent.max_parallel` en parallèle.
+//! AI jobs run within `agent.max_parallel`; a request is claimed first and may take one slot more.
 
 use crate::agents::{AgentError, RunResult, SessionMode, ToolAccess};
 use crate::core::{AgentCall, Inner, RunOrigin, RunScope, SourcesChanged};
+use crate::db::AbandonedJob;
 use crate::events::CoreEvent;
 use crate::model::{Intent, Job, JobKind, Request, RequestScope, Tier};
 use anyhow::{Context, Result};
@@ -16,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 /// ([`lane`], an exhaustive match): a new kind does not build until it has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lane {
-    /// Agent runs, within `agent.max_parallel`.
+    /// Agent runs, within `agent.max_parallel`, plus one slot that only a job someone waits for
+    /// ([`is_interactive`]) may take.
     Ai,
     /// A `diarize` job retranscribes the meeting with the final model, then diarizes it: both
     /// load large models in the audio sidecar and read the whole recording. Two meetings
@@ -51,6 +53,50 @@ const fn lane(kind: JobKind) -> Lane {
     }
 }
 
+/// A job someone is waiting for right now: a question asked during a meeting, from the app or with
+/// `steno ask`. It is claimed before the other jobs of its lane and may take one slot beyond the
+/// lane's limit, so it is never queued behind summaries, correlations or project updates: a question
+/// starts at once even when they take every slot, and the next one waits for the next free slot.
+/// An exhaustive match: a new kind does not build until it is classified.
+const fn is_interactive(kind: JobKind) -> bool {
+    match kind {
+        JobKind::Request => true,
+        JobKind::Report
+        | JobKind::Correlate
+        | JobKind::CheckActions
+        | JobKind::ProjectStatus
+        | JobKind::Diarize
+        | JobKind::Control
+        | JobKind::Export => false,
+    }
+}
+
+/// A lane as the runner claims its jobs, with the count of those running.
+#[derive(Debug)]
+struct LaneQueue {
+    lane: Lane,
+    /// Claimed first, within one slot more than the lane's limit ([`is_interactive`]).
+    interactive: Vec<JobKind>,
+    /// Claimed next, within the lane's limit.
+    background: Vec<JobKind>,
+    running: Arc<AtomicUsize>,
+}
+
+impl LaneQueue {
+    fn new(lane: Lane) -> LaneQueue {
+        let (interactive, background) = lane.kinds().into_iter().partition(|k| is_interactive(*k));
+        LaneQueue { lane, interactive, background, running: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    /// One pass of the runner over the lane. Its background jobs only start while fewer than its
+    /// limit run, so the slot above it stays free for an interactive job.
+    fn spawn_ready(&self, inner: &Arc<Inner>, settings: &crate::settings::Settings) {
+        let max = self.lane.max_parallel(settings);
+        spawn_bounded(inner, &self.interactive, &self.running, max.saturating_add(1));
+        spawn_bounded(inner, &self.background, &self.running, max);
+    }
+}
+
 /// Error recorded on a job (and on the request it answers) whose task panicked.
 const PANIC_ERROR: &str = "tâche interrompue par une erreur interne";
 /// Error of a request whose job was interrupted too many times.
@@ -62,7 +108,7 @@ pub(crate) const ABANDONED: &str = "abandonnée après 3 essais";
 pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
     let tasks = inner.tasks.clone();
     tasks.spawn(async move {
-        let running = Lane::ALL.map(|lane| (lane, lane.kinds(), Arc::new(AtomicUsize::new(0))));
+        let lanes = Lane::ALL.map(LaneQueue::new);
         let mut recovered = recovered;
         // Checked before every pass: `select!` may pick a wake-up over a shutdown that is also
         // ready, and no job may start once the shutdown is signalled.
@@ -74,8 +120,8 @@ pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
                     recovered = true;
                 }
                 let settings = inner.settings();
-                for (lane, kinds, running) in &running {
-                    spawn_bounded(&inner, kinds, running, lane.max_parallel(&settings));
+                for lane in &lanes {
+                    lane.spawn_ready(&inner, &settings);
                 }
             }
             tokio::select! {
@@ -120,6 +166,9 @@ impl Drop for JobSlot {
 /// Claims pending jobs of `kinds` while one of the `max` slots of `running` is free, and runs
 /// each one in its own tracked task, which holds the slot until the job is over.
 fn spawn_bounded(inner: &Arc<Inner>, kinds: &[JobKind], running: &Arc<AtomicUsize>, max: usize) {
+    if kinds.is_empty() {
+        return;
+    }
     while let Some(slot) = JobSlot::try_acquire(running, max) {
         match inner.db.claim_job(kinds) {
             Ok(Some(job)) => {
@@ -224,6 +273,58 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
     }
     release_audio(inner, job);
     Ok(())
+}
+
+/// Jobs left `running` by a process that stopped go back to `pending`. Those interrupted 3 times
+/// end as a failed job does: the summary's meeting stops waiting, the request fails, a `diarize`
+/// still queues the summary, the user is told, and the recording goes once nothing needs it.
+pub(crate) fn recover_jobs(inner: &Inner) {
+    let abandoned = request_error(inner, ABANDONED);
+    let recovered = match inner.db.recover_jobs(&abandoned) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("interrupted jobs not recovered: {e:#}");
+            return;
+        }
+    };
+    if recovered.requeued > 0 {
+        tracing::info!(jobs = recovered.requeued, "interrupted jobs queued again");
+    }
+    let mut meetings_changed = false;
+    for AbandonedJob { job, meeting_settled, request_failed } in recovered.abandoned {
+        tracing::warn!(job = job.id, kind = %job.kind, "job given up after 3 interrupted attempts");
+        if let Some(rid) = request_failed {
+            emit_request(inner, &rid);
+            // Same notification as a request whose agent fails (`run_request`).
+            if job.kind == JobKind::Request {
+                inner.emit(CoreEvent::Notify {
+                    title: inner.tr("⚠️ Demande en échec", "⚠️ Request failed"),
+                    body: crate::text::truncate(&abandoned, 200),
+                    route: None,
+                });
+            }
+        }
+        // As when diarization fails: the summary still follows.
+        if job.kind == JobKind::Diarize
+            && let Some(mid) = job.meeting_id.as_deref()
+        {
+            match inner.db.meeting_exists(mid) {
+                Ok(true) => {
+                    if let Err(e) = queue_report(inner, mid) {
+                        tracing::error!(job = job.id, "summary of meeting {mid} not queued: {e:#}");
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => tracing::error!(job = job.id, "cannot tell whether meeting {mid} still exists: {e:#}"),
+            }
+        }
+        meetings_changed |= meeting_settled;
+        notify_failure(inner, &job, ABANDONED);
+        release_audio(inner, &job);
+    }
+    if meetings_changed {
+        inner.emit(CoreEvent::MeetingsChanged);
+    }
 }
 
 /// Tells the user that a summary, a correlation, an action check or a project status failed;
@@ -957,8 +1058,10 @@ fn queue_report(inner: &Inner, mid: &str) -> Result<()> {
         Some(m) => crate::report::scheduled_start(inner, &m)?,
         None => None,
     };
-    inner.db.enqueue_job_at(JobKind::Report, Some(mid), &serde_json::json!({}), start.as_deref())?;
-    inner.jobs_notify.notify_one();
+    // Checked again on insert: « Régénérer » in another process may have queued one meanwhile.
+    if inner.db.enqueue_report_once(mid, start.as_deref())? {
+        inner.jobs_notify.notify_one();
+    }
     Ok(())
 }
 
@@ -1695,5 +1798,216 @@ mod tests {
         ended(jobs).await;
         assert_eq!(status(&core, job), "error");
         assert_eq!(meeting_status(&core, "m1"), "error");
+    }
+
+    fn english(core: &Core) {
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+    }
+
+    /// Marks the job as left `running` by a process that stopped, after `attempts` runs.
+    fn interrupted(core: &Core, job: i64, attempts: i64) {
+        core.db()
+            .with(|c| {
+                c.execute("UPDATE jobs SET status='running', attempts=?2, claim='gone' WHERE id=?1", rusqlite::params![job, attempts])
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn abandoned_jobs_are_told_in_english() {
+        assert_eq!(crate::i18n_messages::localize("en", ABANDONED), "given up after 3 attempts");
+        assert_eq!(crate::i18n_messages::localize("fr", ABANDONED), ABANDONED);
+    }
+
+    /// A summary interrupted 3 times no longer leaves its meeting « en préparation » forever: it
+    /// ends in error (done when confidential), the list refreshes, the user is told, the
+    /// recording goes, and « Régénérer » works again. A meeting with another summary queued keeps
+    /// waiting for it.
+    #[tokio::test]
+    async fn abandoned_summary_ends_its_meeting() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        english(&core);
+        insert_meeting(&core, "m1", "processing", false);
+        insert_meeting(&core, "m2", "processing", true);
+        insert_meeting(&core, "m3", "processing", false);
+        let audio = recording("m1");
+        let jobs: Vec<i64> =
+            ["m1", "m2", "m3"].map(|m| core.db().enqueue_job(JobKind::Report, Some(m), &serde_json::json!({})).unwrap()).into();
+        for job in &jobs {
+            interrupted(&core, *job, 3);
+        }
+        let again = core.db().enqueue_job(JobKind::Report, Some("m3"), &serde_json::json!({})).unwrap();
+        interrupted(&core, again, 1);
+        let mut events = core.subscribe();
+        core.inner.recover_jobs();
+        for job in &jobs {
+            let j = core.db().get_job(*job).unwrap().unwrap();
+            assert_eq!((j.status.as_str(), j.error.as_deref(), j.claim), ("error", Some(ABANDONED), None));
+        }
+        assert_eq!(status(&core, again), "pending");
+        assert_eq!(
+            [meeting_status(&core, "m1"), meeting_status(&core, "m2"), meeting_status(&core, "m3")],
+            ["error", "done", "processing"]
+        );
+        assert!(!audio.exists(), "nothing needs the recording any more");
+        let (mut refreshed, mut notified) = (0, vec![]);
+        while let Ok(ev) = events.try_recv() {
+            match ev {
+                CoreEvent::MeetingsChanged => refreshed += 1,
+                CoreEvent::Notify { title, body, route } => notified.push((title, body, route)),
+                _ => {}
+            }
+        }
+        assert_eq!(refreshed, 1);
+        let told = |m: &str| ("⚠️ Summary failed".to_string(), "given up after 3 attempts".to_string(), Some(format!("/meetings/{m}")));
+        assert_eq!(notified, [told("m1"), told("m2"), told("m3")]);
+        core.regenerate_report("m1").unwrap();
+        assert!(core.db().has_job(JobKind::Report, "m1", &["pending"]).unwrap());
+    }
+
+    /// A diarization interrupted 3 times still queues the summary, as a failed one does, and its
+    /// meeting keeps waiting for it even when an earlier summary was given up in the same pass.
+    #[tokio::test]
+    async fn abandoned_diarization_still_queues_the_summary() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "ended", false);
+        insert_meeting(&core, "m2", "ended", false);
+        let job = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        let early = core.db().enqueue_job(JobKind::Report, Some("m2"), &serde_json::json!({})).unwrap();
+        let diarize = core.db().enqueue_job(JobKind::Diarize, Some("m2"), &serde_json::json!({})).unwrap();
+        for j in [job, early, diarize] {
+            interrupted(&core, j, 3);
+        }
+        core.inner.recover_jobs();
+        assert_eq!([status(&core, job), status(&core, early), status(&core, diarize)], ["error", "error", "error"]);
+        for m in ["m1", "m2"] {
+            assert!(core.db().has_job(JobKind::Report, m, &["pending"]).unwrap(), "{m}");
+            assert_eq!(meeting_status(&core, m), "ended", "{m}");
+        }
+    }
+
+    /// A question interrupted 3 times fails, the UI stops waiting for it and the user is told.
+    #[tokio::test]
+    async fn abandoned_request_fails_and_is_told() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        english(&core);
+        let mut r = req("r1", "text", "Où en est Nova ?");
+        (r.status, r.meeting_id) = ("running".into(), None);
+        core.db().insert_request(&r).unwrap();
+        let job = core.db().enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1" })).unwrap();
+        interrupted(&core, job, 3);
+        let mut events = core.subscribe();
+        core.inner.recover_jobs();
+        assert_eq!(status(&core, job), "error");
+        let r = core.db().get_request("r1").unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.error.as_deref()), ("error", Some("given up after 3 attempts")));
+        let (mut announced, mut notified) = (vec![], vec![]);
+        while let Ok(ev) = events.try_recv() {
+            match ev {
+                CoreEvent::Request(r) => announced.push((r.id, r.status)),
+                CoreEvent::Notify { title, body, route } => notified.push((title, body, route)),
+                _ => {}
+            }
+        }
+        assert_eq!(announced, [("r1".to_string(), "error".to_string())]);
+        assert_eq!(notified, [("⚠️ Request failed".to_string(), "given up after 3 attempts".to_string(), None)]);
+    }
+
+    /// The AI lane of the runner, with `agent.max_parallel` set to `max`.
+    fn ai_lane(core: &Core, max: u32) -> LaneQueue {
+        let mut s = core.settings();
+        s.agent.max_parallel = max;
+        core.save_settings(s).unwrap();
+        LaneQueue::new(Lane::Ai)
+    }
+
+    /// One pass of the runner over `lane` (the jobs it starts are claimed, but never polled here).
+    fn pass(core: &Core, lane: &LaneQueue) {
+        lane.spawn_ready(&core.inner, &core.settings());
+    }
+
+    /// Summaries already being written, each holding a slot of `lane`.
+    fn writing(core: &Core, lane: &LaneQueue, meetings: &[&str]) -> Vec<JobSlot> {
+        meetings
+            .iter()
+            .map(|m| {
+                core.db().enqueue_job(JobKind::Report, Some(m), &serde_json::json!({})).unwrap();
+                let slot = JobSlot::try_acquire(&lane.running, lane.lane.max_parallel(&core.settings())).unwrap();
+                core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
+                slot
+            })
+            .collect()
+    }
+
+    fn question(core: &Core, id: &str) -> i64 {
+        core.db().enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": id })).unwrap()
+    }
+
+    #[test]
+    fn only_requests_are_interactive() {
+        let lane = LaneQueue::new(Lane::Ai);
+        assert_eq!(lane.interactive, [JobKind::Request]);
+        assert_eq!(lane.background, [JobKind::Report, JobKind::Correlate, JobKind::CheckActions, JobKind::ProjectStatus]);
+        assert!(Lane::ALL.into_iter().filter(|l| *l != Lane::Ai).all(|l| LaneQueue::new(l).interactive.is_empty()));
+    }
+
+    /// Both slots taken by summaries: a live question still starts at once, in the slot above the
+    /// limit, while an older correlation waits. A second question waits for a slot to free.
+    #[tokio::test]
+    async fn a_question_never_waits_behind_summaries() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let lane = ai_lane(&core, 2);
+        let mut held = writing(&core, &lane, &["m1", "m2"]);
+        let correlate = core.db().enqueue_job(JobKind::Correlate, Some("m1"), &serde_json::json!({})).unwrap();
+        let first = question(&core, "r1");
+        pass(&core, &lane);
+        assert_eq!((status(&core, first).as_str(), status(&core, correlate).as_str()), ("running", "pending"));
+        assert_eq!(lane.running.load(Ordering::Acquire), 3);
+        let second = question(&core, "r2");
+        pass(&core, &lane);
+        assert_eq!(status(&core, second), "pending");
+        assert_eq!(lane.running.load(Ordering::Acquire), 3);
+        // A summary is written: the second question takes its slot, the correlation still waits.
+        drop(held.pop());
+        pass(&core, &lane);
+        assert_eq!((status(&core, second).as_str(), status(&core, correlate).as_str()), ("running", "pending"));
+        assert_eq!(lane.running.load(Ordering::Acquire), 3);
+    }
+
+    /// With one AI job at a time, a question still starts next to the summary being written.
+    #[tokio::test]
+    async fn a_question_starts_next_to_the_only_summary() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let lane = ai_lane(&core, 1);
+        let _held = writing(&core, &lane, &["m1"]);
+        let asked = question(&core, "r1");
+        pass(&core, &lane);
+        assert_eq!(status(&core, asked), "running");
+        assert_eq!(lane.running.load(Ordering::Acquire), 2);
+    }
+
+    /// Nothing running and one AI job at a time: a question starts before an older summary.
+    #[tokio::test]
+    async fn a_question_starts_before_an_older_summary() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let lane = ai_lane(&core, 1);
+        let report = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+        let asked = question(&core, "r1");
+        pass(&core, &lane);
+        assert_eq!((status(&core, asked).as_str(), status(&core, report).as_str()), ("running", "pending"));
+        assert_eq!(lane.running.load(Ordering::Acquire), 1);
+    }
+
+    /// Without a question, background jobs use every slot: none is kept idle.
+    #[tokio::test]
+    async fn background_jobs_use_every_slot_when_nobody_asks() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let lane = ai_lane(&core, 2);
+        let jobs = ["m1", "m2", "m3"].map(|m| core.db().enqueue_job(JobKind::Report, Some(m), &serde_json::json!({})).unwrap());
+        pass(&core, &lane);
+        assert_eq!(jobs.map(|j| status(&core, j)), ["running", "running", "pending"]);
+        assert_eq!(lane.running.load(Ordering::Acquire), 2);
     }
 }

@@ -62,6 +62,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   à jour par des **triggers** `AFTER INSERT / UPDATE / DELETE`.
 - `jobs.status` : `pending | running | done | error | cancelled`. Au démarrage de l'app,
   les tâches `running` repassent en `pending` (`attempts + 1`, abandon après 3 essais).
+  A job abandoned after 3 interrupted attempts ends as a failed one does: in the same transaction,
+  an abandoned `report` moves its meeting from `ended` or `processing` to `error` (`done` if it is
+  confidential) unless another `report` or a `diarize` of it is still to come, and an abandoned
+  `request` or `control` job moves its request to `error`; then the user is told as on a failure,
+  an abandoned `diarize` still queues the `report`, and the recording goes once nothing needs it
+  (0-day retention).
 - `requests.status` : `queued | running | done | error | cancelled | refused`.
 - `runtime` clé `app_heartbeat` : mise à jour toutes les 5 s par l'app. La CLI considère
   que l'app tourne si le battement a moins de 15 s ; sinon elle exécute la tâche elle-même.
@@ -84,6 +90,17 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   finished meeting. One runs at a time (both load large models in the audio sidecar and
   read the whole recording); the others stay `pending` until it ends. Not an AI job: it
   never waits behind `agent.max_parallel`.
+- `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
+  before any other job (oldest first among them, then the other jobs oldest first), and may use one
+  slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,
+  `project_status`) only start while fewer than `agent.max_parallel` AI jobs run, so up to
+  `max_parallel + 1` run when a question comes while they take every slot. A question is never
+  queued behind summaries, correlations or project updates: it starts at once even when they take
+  every slot, and the next one waits for the next free slot.
+- `jobs.type = 'report'`: `regenerate_report` never queues a second one for a meeting. A `report`
+  still `pending` (context delay, agent quota, local AI) starts at once, with the current settings
+  (its `origin` goes); one `running` refuses the call (« un compte rendu est déjà en cours de
+  rédaction »), and so does a `planned` or `live` meeting.
 - **Overdue actions reminder**: when listening starts in a meeting of a project (or a meeting
   being listened to is attached to one), a notification lists its overdue open actions (due date
   `YYYY-MM-DD` before today, not from confidential meetings; free-text due dates never count),

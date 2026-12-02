@@ -17,6 +17,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use jobs::AbandonedJob;
 pub(crate) use meetings::AgentSession;
 pub(crate) use privacy::Withdrawn;
 pub(crate) use projects::{CarriedAction, ExportedReport, NewProject, TitledMeeting};

@@ -5,8 +5,39 @@ use super::domain::kind_list;
 use super::rows::{JOB_COLS, job_row, utc_now};
 use crate::model::*;
 use crate::now_iso;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::{OptionalExtension, Transaction, params};
+
+/// What asking for a meeting's summary again did ([`Db::queue_report_again`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReportQueueOutcome {
+    /// A new summary job was queued.
+    Enqueued,
+    /// The summary job already waiting (context delay, agent quota, local AI) starts now.
+    Promoted,
+}
+
+/// Jobs left `running` by a process that stopped ([`Db::recover_jobs`]).
+#[derive(Debug)]
+pub(crate) struct RecoveredJobs {
+    /// Interrupted jobs (`attempts < 3`) put back to `pending`.
+    pub requeued: usize,
+    /// Jobs abandoned after 3 interrupted attempts, with what changed with them.
+    pub abandoned: Vec<AbandonedJob>,
+}
+
+/// A job given up after 3 interrupted attempts, and what giving it up settled in the same
+/// transaction.
+#[derive(Debug)]
+pub(crate) struct AbandonedJob {
+    pub job: Job,
+    /// Its meeting no longer waits for a summary: it moved from `ended` or `processing` to `error`
+    /// (`done` when confidential).
+    pub meeting_settled: bool,
+    /// The request it answered (a `request` or `control` job), moved from `queued` or `running`
+    /// to `error`.
+    pub request_failed: Option<String>,
+}
 
 /// Ends a claimed job. A meeting waiting for a summary that will not come ends in error with it, or
 /// done when it was switched to confidential in the meantime.
@@ -16,12 +47,19 @@ fn end_claim(t: &Transaction<'_>, job: &Job, status: &str, error: Option<&str>) 
         params![job.id, job.claim, status, now_iso(), error],
     )?;
     if n > 0 && status == "error" && job.kind == JobKind::Report {
-        t.execute(
-            "UPDATE meetings SET status=CASE WHEN confidential <> 0 THEN 'done' ELSE 'error' END \
-             WHERE id=?1 AND status IN ('ended','processing')",
-            [&job.meeting_id],
-        )?;
+        settle_summary_wait(t, job.meeting_id.as_deref())?;
     }
+    Ok(n > 0)
+}
+
+/// The meeting no longer waits for a summary: from `ended` or `processing` to `error`, or `done`
+/// when it was switched to confidential in the meantime. `true` when its status changed.
+fn settle_summary_wait(t: &Transaction<'_>, meeting_id: Option<&str>) -> rusqlite::Result<bool> {
+    let n = t.execute(
+        "UPDATE meetings SET status=CASE WHEN confidential <> 0 THEN 'done' ELSE 'error' END \
+         WHERE id=?1 AND status IN ('ended','processing')",
+        [meeting_id],
+    )?;
     Ok(n > 0)
 }
 
@@ -79,7 +117,8 @@ impl Db {
         })
     }
 
-    /// Réserve la plus ancienne tâche en attente parmi les types donnés (et dont l'heure est venue).
+    /// Claims the next pending job among `kinds` whose start time has come: a `request` before any
+    /// other kind (someone is waiting for its answer), else the oldest one.
     pub(crate) fn claim_job(&self, kinds: &[JobKind]) -> Result<Option<Job>> {
         if kinds.is_empty() {
             return Ok(None);
@@ -91,9 +130,9 @@ impl Db {
                     &format!(
                         "SELECT {JOB_COLS} FROM jobs \
                          WHERE status='pending' AND type IN ({kinds}) \
-                         AND (not_before IS NULL OR not_before <= ?1) ORDER BY id LIMIT 1"
+                         AND (not_before IS NULL OR not_before <= ?1) ORDER BY type <> ?2, id LIMIT 1"
                     ),
-                    [utc_now()],
+                    params![utc_now(), JobKind::Request],
                     job_row,
                 )
                 .optional()?;
@@ -191,20 +230,139 @@ impl Db {
         self.with(|c| c.query_row(&format!("SELECT {JOB_COLS} FROM jobs WHERE id=?1"), [id], job_row).optional())
     }
 
-    /// Au redémarrage : les tâches interrompues repartent (3 essais au maximum). `abandoned`: error
-    /// of a request given up, shown to the user.
-    pub(crate) fn recover_jobs(&self, abandoned: &str) -> Result<usize> {
-        self.with(|c| {
-            c.execute("UPDATE jobs SET status='error', error='abandonnée après 3 essais' WHERE status='running' AND attempts>=3", [])?;
-            // Their requests would otherwise stay queued or running forever.
-            c.execute(
-                "UPDATE requests SET status='error', finished_at=?1, error=?2 \
-                 WHERE status IN ('queued','running') AND id IN \
-                 (SELECT json_extract(payload, '$.request_id') FROM jobs WHERE type=?3 AND status='error')",
-                params![now_iso(), abandoned, JobKind::Request],
+    /// Jobs left `running` by a process that stopped, in one transaction: those interrupted fewer
+    /// than 3 times go back to `pending`, the others end in `error`. A given-up `report` ends the
+    /// wait of its meeting (as a failed one does) unless another summary of it, or a diarization
+    /// that queues one, is still to come; a given-up `request` or `control` job fails its request
+    /// with `abandoned` (shown to the user). A job of a kind this version does not know is given up
+    /// or put back, but never read.
+    pub(crate) fn recover_jobs(&self, abandoned: &str) -> Result<RecoveredJobs> {
+        let kinds = kind_list(JobKind::ALL);
+        let answering = kind_list([JobKind::Request, JobKind::Control]);
+        let summary = kind_list([JobKind::Report, JobKind::Diarize]);
+        self.tx(|t| {
+            let now = now_iso();
+            let given_up = {
+                let mut st = t.prepare(&format!(
+                    "SELECT {JOB_COLS} FROM jobs WHERE status='running' AND attempts>=3 AND type IN ({kinds}) ORDER BY id"
+                ))?;
+                st.query_map([], job_row)?.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            t.execute(
+                "UPDATE jobs SET status='error', finished_at=?1, error=?2, claim=NULL WHERE status='running' AND attempts>=3",
+                params![now, crate::jobs::ABANDONED],
             )?;
-            c.execute("UPDATE jobs SET status='pending' WHERE status='running'", [])
+            let requeued = t.execute("UPDATE jobs SET status='pending', claim=NULL WHERE status='running'", [])?;
+            // A diarization given up here still queues the summary (`jobs::recover_jobs`).
+            let diarized: Vec<String> =
+                given_up.iter().filter(|j| j.kind == JobKind::Diarize).filter_map(|j| j.meeting_id.clone()).collect();
+            let mut out = Vec::with_capacity(given_up.len());
+            for job in given_up {
+                let meeting_settled = match (job.kind, job.meeting_id.as_deref()) {
+                    (JobKind::Report, Some(mid)) => {
+                        let queued = t
+                            .query_row(
+                                &format!(
+                                    "SELECT 1 FROM jobs WHERE type IN ({summary}) AND meeting_id=?1 \
+                                     AND status IN ('pending','running') LIMIT 1"
+                                ),
+                                [mid],
+                                |_| Ok(()),
+                            )
+                            .optional()?
+                            .is_some();
+                        !queued && !diarized.iter().any(|m| m == mid) && settle_summary_wait(t, Some(mid))?
+                    }
+                    _ => false,
+                };
+                // A `request` job, or a `control` one (« annule » typed in another process).
+                let request_failed = match job.payload.get("request_id").and_then(|v| v.as_str()) {
+                    Some(rid) => {
+                        let n = t.execute(
+                            "UPDATE requests SET status='error', finished_at=?1, error=?2 WHERE id=?3 AND status IN ('queued','running')",
+                            params![now, abandoned, rid],
+                        )?;
+                        (n > 0).then(|| rid.to_string())
+                    }
+                    None => None,
+                };
+                out.push(AbandonedJob { job, meeting_settled, request_failed });
+            }
+            // A request whose job ended in error without it would stay queued or running forever.
+            t.execute(
+                &format!(
+                    "UPDATE requests SET status='error', finished_at=?1, error=?2 \
+                     WHERE status IN ('queued','running') AND id IN \
+                     (SELECT json_extract(payload, '$.request_id') FROM jobs WHERE type IN ({answering}) AND status='error')"
+                ),
+                params![now, abandoned],
+            )?;
+            Ok(RecoveredJobs { requeued, abandoned: out })
         })
+    }
+
+    /// Queues the meeting's summary again (« Régénérer »), in one transaction: never for a meeting
+    /// missing, still listened to or not yet held, nor for a confidential one unless
+    /// `allow_confidential` (D-001: the local AI writes it). A summary already being written is
+    /// refused; one waiting (context delay, agent quota, local AI) starts at once instead of being
+    /// queued twice, without the limits a restart after a withdrawal gave it (`origin`).
+    pub(crate) fn queue_report_again(&self, meeting_id: &str, allow_confidential: bool) -> Result<ReportQueueOutcome> {
+        self.try_tx(|t| {
+            let meeting = t
+                .query_row("SELECT status, confidential FROM meetings WHERE id=?1", [meeting_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+                })
+                .optional()?;
+            let Some((status, confidential)) = meeting else { bail!("réunion introuvable") };
+            if confidential && !allow_confidential {
+                bail!("réunion confidentielle : aucun appel IA");
+            }
+            match status.as_str() {
+                "live" => bail!("la réunion est encore en cours"),
+                "planned" => bail!("cette réunion n'a pas encore eu lieu"),
+                _ => {}
+            }
+            let job_status = |status: &str| {
+                t.query_row(
+                    "SELECT 1 FROM jobs WHERE type=?1 AND meeting_id=?2 AND status=?3 LIMIT 1",
+                    params![JobKind::Report, meeting_id, status],
+                    |_| Ok(()),
+                )
+                .optional()
+                .map(|o| o.is_some())
+            };
+            if job_status("running")? {
+                bail!("un compte rendu est déjà en cours de rédaction");
+            }
+            // Asked by the user: it runs with what the settings say now, as a new one would.
+            if job_status("pending")? {
+                t.execute(
+                    "UPDATE jobs SET not_before=NULL, payload=json_remove(payload, '$.origin', '$.restarts') \
+                     WHERE type=?1 AND meeting_id=?2 AND status='pending'",
+                    params![JobKind::Report, meeting_id],
+                )?;
+                return Ok(ReportQueueOutcome::Promoted);
+            }
+            t.execute(
+                "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) VALUES (?1,?2,'{}','pending',0,?3)",
+                params![JobKind::Report, meeting_id, now_iso()],
+            )?;
+            Ok(ReportQueueOutcome::Enqueued)
+        })
+    }
+
+    /// Queues the meeting's summary, to start at `not_before` (UTC, RFC 3339), unless one is
+    /// already pending or running (`false` then), in one statement.
+    pub(crate) fn enqueue_report_once(&self, meeting_id: &str, not_before: Option<&str>) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute(
+                "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at, not_before) \
+                 SELECT ?1, ?2, '{}', 'pending', 0, ?3, ?4 \
+                 WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE type=?1 AND meeting_id=?2 AND status IN ('pending','running'))",
+                params![JobKind::Report, meeting_id, now_iso(), not_before],
+            )
+        })?;
+        Ok(n > 0)
     }
 
     /// Queued and running jobs, without those of a kind this version does not know: it never runs them.

@@ -128,13 +128,11 @@ impl Inner {
         Ok(true)
     }
 
-    /// Jobs left `running` by a process that stopped go back to `pending` (abandoned after 3
-    /// attempts). Only the heartbeat owner may call it: another process's jobs are running.
+    /// Jobs left `running` by a process that stopped go back to `pending`; those abandoned after
+    /// 3 attempts end as failed jobs do ([`crate::jobs::recover_jobs`]). Only the heartbeat owner
+    /// may call it: another process's jobs are running.
     pub(crate) fn recover_jobs(&self) {
-        let abandoned = crate::i18n_messages::localize(self.lang(), crate::jobs::ABANDONED);
-        if let Err(e) = self.db.recover_jobs(&abandoned) {
-            tracing::error!("interrupted jobs not recovered: {e:#}");
-        }
+        crate::jobs::recover_jobs(self);
     }
 
     /// Records the result of a heartbeat beat; taking the heartbeat over wakes the job runner.
@@ -492,8 +490,8 @@ impl Core {
     }
 
     /// Runs pending jobs in a tracked background task until `request_id` is answered (CLI while
-    /// the app is not running): older jobs first, as the queue orders them, and none after the
-    /// answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
+    /// the app is not running): requests first, then older jobs, as the queue orders them, and
+    /// none after the answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
     pub fn spawn_jobs_until_answered(&self, request_id: &str) {
         let (inner, rid) = (self.inner.clone(), request_id.to_string());
         self.inner.tasks.spawn(async move {

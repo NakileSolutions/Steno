@@ -55,6 +55,7 @@ static TABLE: &[(&str, &str)] = &[
     ("corrélation impossible : {}", "cannot correlate: {}"),
     ("aucun compte rendu à corréler", "no summary to correlate"),
     ("une corrélation est déjà en cours", "a correlation is already in progress"),
+    ("un compte rendu est déjà en cours de rédaction", "a summary is already being written"),
     ("écriture de {}", "writing {}"),
     ("aucune réunion en cours pour cette note", "no meeting in progress for this note"),
     ("identifiant de réunion invalide", "invalid meeting identifier"),
