@@ -525,7 +525,8 @@ written as shown to them. Structure (valeurs par défaut) :
     "vocabulary": [],
     "end_grace_s": 60,
     "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
-    "final_transcription": "auto" // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
+    "final_transcription": "auto", // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
+    "island": true                // macOS: island at the top centre of the screen while listening
   },
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
@@ -578,6 +579,13 @@ written as shown to them. Structure (valeurs par défaut) :
   FaceTime ; des réglages importés d'un Mac reçoivent ces valeurs en plus des leurs. `browser: true` signale qu'on capte **tout**
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
   `audio.end_grace_s` : obsolète, ignoré.
+- `audio.island` (macOS, default `true`, personal): while a meeting is listened to or paused, a
+  small window at the top centre of the screen with the menu bar, just below it (it hangs from
+  the camera notch on Macs that have one): a small waveform and the elapsed time; on hover, the
+  last three public sentences, Stop and, unless the AI is local only or the meeting
+  confidential, a field to ask about the live meeting. No text during an aside or for a
+  confidential meeting. Hidden while the main window is in the foreground. The window is
+  excluded from screen capture where macOS honours it (`content_protected`).
 - `correlation.mode` : `off | on_demand | auto`.
 - `privacy.excluded_titles`: excluded meetings. A meeting whose title contains one of these words
   (case and accents ignored) is still listened to and transcribed, but **confidential**: nothing
@@ -610,7 +618,7 @@ written as shown to them. Structure (valeurs par défaut) :
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
   values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
-  `audio.input_device_name`, `audio.shortcuts`, `voice.feedback_device`,
+  `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
   `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
@@ -679,7 +687,11 @@ install an update, write a file or request a permission only answer the main win
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
 meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
-`projectId` (picked in the panel, preselected with `suggest_project`).
+`projectId` (picked in the panel, preselected with `suggest_project`). The island (macOS,
+`audio.island`, window `island`) calls `live_state`, `get_settings`, `agent_capabilities`,
+`get_transcript` (`include_private: false` only), `stop_meeting` and `ask` (live meeting only);
+it receives the `steno://island` event (`{ expanded: boolean }`) when the cursor enters or
+leaves it.
 
 ### Types (TypeScript)
 

@@ -5,7 +5,7 @@
   import CallApps from './CallApps.svelte';
   import InputDevice from './InputDevice.svelte';
   import { t, tk } from '../../lib/i18n.svelte';
-  import { isLinux } from '../../lib/platform';
+  import { isLinux, isMac } from '../../lib/platform';
   import DesktopShortcuts from '../../lib/components/DesktopShortcuts.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
@@ -43,6 +43,14 @@
   <div class="field-label">{t('Vocabulaire')}<span class="hint">{t('Noms de services, d’équipe, produits : aide la transcription.')}</span></div>
   <div class="field-body"><TagInput bind:values={settings.audio.vocabulary} label={t('Vocabulaire')} placeholder="ms-booking, ORION…" /></div>
 </div>
+{#if isMac}
+  <div class="field">
+    <div class="field-label">{t('Île pendant l’écoute')}<span class="hint">{t('En haut au centre de l’écran, sous l’encoche de la caméra : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.')}</span></div>
+    <div class="field-body">
+      <label class="check toggle"><span>{t('Afficher l’île')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.audio.island} /></label>
+    </div>
+  </div>
+{/if}
 <div class="field">
   <div class="field-label">{t('Raccourcis globaux')}<span class="hint">{isLinux ? t('Ex. Ctrl+Alt+S, Super+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, icône de la barre d’état ou voix.') : t('Ex. Ctrl+Alt+S, Cmd+Shift+Space. La fin d’un appel n’arrête pas l’écoute : bouton, raccourci, barre d’état ou voix.')}</span></div>
   <div class="field-body">

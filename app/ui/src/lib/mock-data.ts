@@ -502,6 +502,7 @@ export function defaultSettings(): Settings {
       call_apps: defaultCallApps(),
       silence_ms: 1000,
       final_transcription: 'auto',
+      island: true,
       vocabulary: ['ms-booking', 'ms-stations', 'ms-pricing', 'ORION', 'Brindille'],
       shortcuts: { toggle: 'Ctrl+Alt+S', aside: 'Ctrl+Alt+Space', quick_note: 'Ctrl+Alt+N' },
     },

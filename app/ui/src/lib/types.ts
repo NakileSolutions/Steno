@@ -338,6 +338,8 @@ export type Settings = {
     shortcuts: { toggle: string; aside: string; quick_note: string };
     /** Retranscription de fin de réunion, langue imposée (`fr`…) ; `off` = transcription du direct. `auto` (default): the interface language. */
     final_transcription?: string;
+    /** macOS: island at the top centre of the screen while listening (the core fills it in: on by default). */
+    island: boolean;
   };
   correlation: { mode: 'off' | 'on_demand' | 'auto'; budget: number; exclude_words: string[] };
   privacy: {
@@ -637,5 +639,7 @@ export type EventMap = {
   'steno://navigate': { route: string };
   'steno://settings': Settings;
   'steno://local-model': LocalDownload;
+  /** Sent to the island window (macOS) when the cursor enters or leaves it. */
+  'steno://island': { expanded: boolean };
 };
 export type EventName = keyof EventMap;

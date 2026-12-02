@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod commands;
+mod island;
 mod notify;
 mod shortcuts;
 mod tray;
@@ -198,13 +199,20 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
                 Err(_) => break,
             };
             match &ev {
-                CoreEvent::Live(st) => tray::refresh(&app, st),
+                CoreEvent::Live(st) => {
+                    tray::refresh(&app, st);
+                    island::refresh(&app, st);
+                }
                 CoreEvent::Notify { title, body, route } => notify::show(&app, title, body, route.as_deref()),
                 _ if needs_answers_refresh(&ev) => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
-                // Language or shortcut changed: native menu labels.
-                CoreEvent::SettingsChanged(_) => tray::relabel(&app),
+                // Language or shortcut changed: native menu labels. The island may be turned on
+                // or off.
+                CoreEvent::SettingsChanged(_) => {
+                    tray::relabel(&app);
+                    island::refresh(&app, &core.live_state());
+                }
                 _ => {}
             }
             if let Some((name, mut payload)) = ev.to_wire() {
@@ -301,6 +309,10 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     notify::init(app.handle());
     forward_events(app.handle().clone(), core.clone());
     tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
+    // Not fatal: Sténo works without the island.
+    if let Err(e) = island::setup(app.handle()) {
+        tracing::warn!("island window: {e}");
+    }
     shortcuts::register(app.handle(), &core);
     apply_theme(app.handle(), &core.settings().profile.theme);
     if first_run {
@@ -388,6 +400,8 @@ pub fn run() {
             WindowEvent::Focused(false) if win.label() == "tray" => {
                 let _ = win.hide();
             }
+            // The island hides while the main window is in the foreground.
+            WindowEvent::Focused(focused) if win.label() == "main" => island::main_focused(win.app_handle(), *focused),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![

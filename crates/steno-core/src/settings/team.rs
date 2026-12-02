@@ -18,6 +18,8 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("audio", "input_device"),
     ("audio", "input_device_name"),
     ("audio", "shortcuts"),
+    // How the island shows on this computer's screen.
+    ("audio", "island"),
     ("privacy", "auto_export_dir"),
     ("profile", "name"),
     ("profile", "role"),

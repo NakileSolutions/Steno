@@ -8,10 +8,13 @@
   import Dialogs from './lib/components/Dialogs.svelte';
   import Toasts from './lib/components/Toasts.svelte';
   import Tray from './routes/Tray.svelte';
+  import Island from './routes/Island.svelte';
   import Onboarding from './routes/Onboarding.svelte';
   import Shell from './routes/Shell.svelte';
 
   const isTray = $derived(router.route.path.startsWith('/tray'));
+  /** Island at the top centre of the screen while listening (macOS): its own window. */
+  const isIsland = $derived(router.route.path.startsWith('/island'));
 
   onMount(() => {
     initLive();
@@ -22,6 +25,7 @@
 
   $effect(() => {
     document.documentElement.classList.toggle('tray', isTray);
+    document.documentElement.classList.toggle('island', isIsland);
   });
 
   function editable(el: Element | null): boolean {
@@ -31,6 +35,11 @@
   }
 
   async function onkeydown(e: KeyboardEvent) {
+    // The island has no other screen to go to: only Escape, to leave its field.
+    if (isIsland) {
+      if (e.key === 'Escape' && editable(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      return;
+    }
     if (document.querySelector('dialog[open]')) return;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === '/' && !mod && !editable(document.activeElement)) {
@@ -66,13 +75,17 @@
 
 <svelte:window {onkeydown} />
 
-{#if isTray}
-  <Tray />
-{:else if router.route.path.startsWith('/onboarding')}
-  <Onboarding />
+{#if isIsland}
+  <Island />
 {:else}
-  <Shell />
-{/if}
+  {#if isTray}
+    <Tray />
+  {:else if router.route.path.startsWith('/onboarding')}
+    <Onboarding />
+  {:else}
+    <Shell />
+  {/if}
 
-<Dialogs />
-<Toasts />
+  <Dialogs />
+  <Toasts />
+{/if}

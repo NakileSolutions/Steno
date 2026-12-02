@@ -448,6 +448,8 @@ pub(crate) fn hide_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
+    // A hidden window may not report losing the focus: the island can show again.
+    crate::island::main_focused(app, false);
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }

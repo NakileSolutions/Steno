@@ -838,3 +838,17 @@ fn saving_another_section_keeps_an_unreadable_one_as_stored() {
     assert_eq!(s.audio.silence_ms, AudioSettings::default().silence_ms);
     assert_eq!(db.get_setting("profile").unwrap().as_deref(), Some("{not json"), "still unchanged");
 }
+
+/// The island (#535) is on for settings saved before it existed, and stays off once turned off.
+#[test]
+fn island_defaults_on_for_saved_audio_settings() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("audio", r#"{"silence_ms": 900}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert!(s.audio.island);
+    assert_eq!(s.audio.silence_ms, 900);
+    let mut off = s.clone();
+    off.audio.island = false;
+    off.save(&db).unwrap();
+    assert!(!Settings::load(&db).unwrap().audio.island);
+}
