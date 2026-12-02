@@ -78,5 +78,9 @@ export function downloadText(filename: string, text: string, type = 'text/markdo
 }
 
 export function slug(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'reunion';
+  // Unicode-aware: letters and numbers from any script survive (Greek, Cyrillic,
+  // Arabic, …), only the accents are stripped by the NFD pass above — so a
+  // title in another language still names its own export instead of falling
+  // back. The fallback is English, like the rest of the export names.
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'meeting';
 }
