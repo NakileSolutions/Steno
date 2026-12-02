@@ -61,7 +61,7 @@ pub(super) fn save_report(
     Ok(version)
 }
 
-fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[ReportRef]) -> rusqlite::Result<()> {
+pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[ReportRef]) -> rusqlite::Result<()> {
     t.execute("DELETE FROM report_refs WHERE meeting_id=?1", [meeting_id])?;
     for r in refs {
         t.execute(

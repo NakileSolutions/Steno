@@ -134,6 +134,8 @@ static TABLE: &[(&str, &str)] = &[
     ("date d'export dans le futur", "export date in the future"),
     ("fin de réunion avant son début", "meeting ends before it starts"),
     ("horodatage invalide dans {}", "invalid timestamp in {}"),
+    ("lien invalide dans {}", "invalid link in {}"),
+    ("statut inconnu dans {}", "unknown status in {}"),
     ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
     ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
     ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),

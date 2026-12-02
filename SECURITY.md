@@ -120,10 +120,13 @@ Only the latest version of the main branch receives security fixes.
   steno`) and reads one you give it (`steno import`); nothing is sent anywhere, you pass the file
   on yourself. A confidential meeting is never exported; the file holds no audio, notes, requests,
   context, documents, asides, echoes or participants' emails, and the transcript only when asked.
+  The summary's links to code and tools and the actions' checks are in it with https links only: a
+  link to code or a tool without one is left out.
   A received file is untrusted input: its size (32 MB), number of entries (1,000) and what it
   decompresses (128 MB, each entry read with a bound) are limited, every field is checked
-  (identifiers, dates, counts, lengths) and names lose their line breaks and control characters
-  before they can reach an agent prompt (longer texts keep only line breaks and tabs); nothing in
+  (identifiers, dates, counts, lengths, links: https only) and names lose their line breaks and
+  control characters before they can reach an agent prompt (longer texts keep only line breaks and
+  tabs); nothing in
   it is run, and the import makes no AI call and queues no job. Imported meetings keep the
   confidential flag you choose (or their project's). The sender's name in a file is free text and
   proves nothing and nothing depends on it: a newer file replaces a meeting imported before only
