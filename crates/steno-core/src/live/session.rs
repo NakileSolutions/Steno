@@ -6,13 +6,13 @@ use crate::model::JobKind;
 
 impl Session {
     pub(super) async fn run(&mut self, mut cmds: mpsc::UnboundedReceiver<LiveCmd>) {
-        // Une réunion restée « live » (plantage) est close au démarrage.
-        if self.close_stale
-            && let Err(e) = self.close_stale_meeting()
-        {
-            tracing::error!("meeting left live by a crash not closed: {e:#}");
-        }
+        // The sidecar first: a meeting left live by a crash is then diarized from its recording.
         self.start_sidecar().await;
+        if self.close_stale
+            && let Err(e) = self.close_stale_meeting().await
+        {
+            tracing::warn!("recovery of the meeting left live by a crash failed: {e:#}");
+        }
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
@@ -35,10 +35,23 @@ impl Session {
         }
     }
 
-    fn close_stale_meeting(&self) -> Result<()> {
+    /// Closes the meeting left live by a crash, a forced quit or a power loss at its last
+    /// sentence, with its recordings finalized, then queues its end-of-meeting processing.
+    async fn close_stale_meeting(&self) -> Result<()> {
         let Some(m) = self.inner.db.live_meeting()? else { return Ok(()) };
-        self.inner.db.end_meeting(&m.id, &now_iso())?;
-        self.after_end(&m)
+        if let Some(dir) = crate::paths::meeting_subdir(&crate::paths::cache_dir(), &m.id).filter(|d| d.is_dir())
+            && let Err(e) = tokio::task::spawn_blocking(move || recording::repair_interrupted_recordings(&dir)).await
+        {
+            tracing::warn!("recordings of meeting {} not repaired: {e}", m.id);
+        }
+        let last_ts = self.inner.db.last_segment_ts(&m.id)?;
+        let ended_at = stale_meeting_end(&m.started_at, last_ts.as_deref(), self.inner.db.max_segment_end_s(&m.id)?);
+        self.inner.db.end_meeting(&m.id, &ended_at)?;
+        tracing::info!("meeting {} left live closed at {ended_at}", m.id);
+        if let Err(e) = self.after_end(&m) {
+            tracing::warn!("meeting {} closed at {ended_at}, but its processing was not queued: {e:#}", m.id);
+        }
+        Ok(())
     }
 
     pub(super) async fn start_sidecar(&mut self) {
@@ -376,17 +389,28 @@ impl Session {
                 tracing::warn!("cannot tell whether the audio of meeting {} may be deleted: {e:#}", m.id);
             }
         } else {
-            let wav = crate::paths::cache_dir().join(&m.id).join(diarize_file(&fresh));
-            let (kind, start) = if wav.exists() && self.sidecar.is_some() {
-                (JobKind::Diarize, None)
-            } else {
-                (JobKind::Report, crate::report::scheduled_start(&self.inner, &fresh)?)
-            };
-            self.inner.db.enqueue_job_at(kind, Some(&m.id), &serde_json::json!({}), start.as_deref())?;
+            let dir = crate::paths::meeting_subdir(&crate::paths::cache_dir(), &m.id);
+            let readable = |file: &str| dir.as_deref().is_some_and(|d| recording::has_readable_wav(&d.join(file)));
+            let other = if fresh.in_person() { "them.wav" } else { "me.wav" };
+            // The diarize job first retranscribes both channels with the final model.
+            let retranscribed = self.inner.settings().final_language().is_some();
+            // A diarization still to come queues the summary once it is over.
+            let diarizing = self.inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?;
+            if !diarizing && self.sidecar.is_some() && (readable(diarize_file(&fresh)) || (retranscribed && readable(other))) {
+                self.inner.db.enqueue_job(JobKind::Diarize, Some(&m.id), &serde_json::json!({}))?;
+            } else if !diarizing {
+                let start = crate::report::scheduled_start(&self.inner, &fresh)?;
+                self.inner.db.enqueue_report_once(&m.id, start.as_deref())?;
+            }
             self.inner.jobs_notify.notify_one();
             let delay = self.inner.settings().report.context_delay_s;
+            // The delay counts from the end: a meeting left live by a crash may have ended long ago.
+            let waits = delay > 0
+                && fresh.ended_at.as_deref().and_then(steno_protocol::parse_rfc3339).is_some_and(|end| {
+                    end.timestamp().checked_add(jiff::SignedDuration::from_secs(i64::from(delay))).is_ok_and(|t| t > jiff::Timestamp::now())
+                });
             let en = self.inner.lang() == "en";
-            let body = match (delay > 0 && !fresh.confidential, en) {
+            let body = match (waits && !fresh.confidential, en) {
                 // A confidential meeting: no context to add, its summary is the local AI's.
                 _ if fresh.confidential && !en => "Compte rendu par l'IA locale en préparation…".into(),
                 _ if fresh.confidential => "Local AI summary in preparation…".into(),
@@ -406,4 +430,28 @@ impl Session {
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
     }
+}
+
+/// End time of a meeting left live by a crash, a logout or a quit that could not wait: its last
+/// sentence, never the next start (which may be the next morning). That is the later of the time
+/// the sidecar stamped on the last sentence and the latest sentence end on the recording's
+/// timeline counted from the start, written in the start's offset; a time before the start or
+/// after now does not count. The start when nothing was transcribed; a start that is not a time is
+/// kept as it is (now if empty).
+pub(super) fn stale_meeting_end(started_at: &str, last_segment_ts: Option<&str>, max_segment_end_s: Option<f64>) -> String {
+    let Some(start) = steno_protocol::parse_rfc3339(started_at) else {
+        return if started_at.is_empty() { now_iso() } else { started_at.to_string() };
+    };
+    let stamped = last_segment_ts.and_then(steno_protocol::parse_rfc3339).map(|t| t.timestamp());
+    let on_timeline = max_segment_end_s
+        .filter(|s| *s > 0.0)
+        .and_then(|s| jiff::SignedDuration::try_from_secs_f64(s.ceil()).ok())
+        .and_then(|d| start.timestamp().checked_add(d).ok());
+    let range = start.timestamp()..=jiff::Timestamp::now();
+    [stamped, on_timeline]
+        .into_iter()
+        .flatten()
+        .filter(|t| range.contains(t))
+        .max()
+        .map_or_else(|| started_at.to_string(), |end| steno_protocol::iso8601(&end.to_zoned_datetime(start.time_zone().clone())))
 }
