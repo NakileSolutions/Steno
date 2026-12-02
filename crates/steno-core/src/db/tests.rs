@@ -148,11 +148,82 @@ fn abandoned_request_jobs_fail_their_requests() {
     let j2 = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r2" })).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=3 WHERE id=?1", [j1])).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=1 WHERE id=?1", [j2])).unwrap();
-    db.recover_jobs("given up").unwrap();
+    let recovered = db.recover_jobs("given up").unwrap();
+    assert_eq!(recovered.requeued, 1);
+    assert_eq!(
+        recovered.abandoned.iter().map(|a| (a.job.id, a.meeting_settled, a.request_failed.as_deref())).collect::<Vec<_>>(),
+        [(j1, false, Some("r1"))]
+    );
     assert_eq!(db.get_job(j1).unwrap().unwrap().status, "error");
-    assert_eq!(db.get_request("r1").unwrap().unwrap().status, "error");
+    let r1 = db.get_request("r1").unwrap().unwrap();
+    assert_eq!((r1.status.as_str(), r1.error.as_deref()), ("error", Some("given up")));
     assert_eq!(db.get_job(j2).unwrap().unwrap().status, "pending");
     assert_eq!(db.get_request("r2").unwrap().unwrap().status, "queued", "retried job: request untouched");
+    assert!(db.recover_jobs("given up").unwrap().abandoned.is_empty(), "given up once");
+}
+
+/// A summary given up after 3 interrupted runs ends its meeting's wait in the same transaction,
+/// unless another summary of it is queued; a job of a kind this version does not know is given up
+/// too, without being read.
+#[test]
+fn abandoned_jobs_settle_what_waits_for_them() {
+    let db = Db::open_in_memory().unwrap();
+    for id in ["alone", "queued", "written"] {
+        db.insert_meeting(&Meeting { status: if id == "written" { "done" } else { "processing" }.into(), ..meeting(id, "Revue") }).unwrap();
+    }
+    let interrupted = |id: i64, attempts: i64| {
+        db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=?2 WHERE id=?1", rusqlite::params![id, attempts])).unwrap();
+    };
+    let alone = db.enqueue_job(JobKind::Report, Some("alone"), &serde_json::json!({})).unwrap();
+    let queued = db.enqueue_job(JobKind::Report, Some("queued"), &serde_json::json!({})).unwrap();
+    let retried = db.enqueue_job(JobKind::Report, Some("queued"), &serde_json::json!({})).unwrap();
+    let written = db.enqueue_job(JobKind::Report, Some("written"), &serde_json::json!({})).unwrap();
+    for (job, attempts) in [(alone, 3), (queued, 3), (retried, 2), (written, 4)] {
+        interrupted(job, attempts);
+    }
+    db.with(|c| {
+        c.execute(
+            "INSERT INTO jobs (type, payload, status, attempts, created_at) VALUES ('archive', 'not json', 'running', 3, ?1)",
+            [now_iso()],
+        )
+    })
+    .unwrap();
+    let recovered = db.recover_jobs("given up").unwrap();
+    assert_eq!(recovered.requeued, 1);
+    assert_eq!(
+        recovered.abandoned.iter().map(|a| (a.job.id, a.meeting_settled)).collect::<Vec<_>>(),
+        [(alone, true), (queued, false), (written, false)]
+    );
+    let status = |id: &str| db.get_meeting(id).unwrap().unwrap().status;
+    assert_eq!([status("alone"), status("queued"), status("written")], ["error", "processing", "done"]);
+    let unknown = db.with(|c| c.query_row("SELECT status FROM jobs WHERE type='archive'", [], |r| r.get::<_, String>(0))).unwrap();
+    assert_eq!(unknown, "error");
+}
+
+/// Someone waits for a request's answer: it is claimed before older background jobs, and requests
+/// keep their order among themselves.
+#[test]
+fn requests_are_claimed_before_older_jobs() {
+    let db = Db::open_in_memory().unwrap();
+    let project = serde_json::json!({ "project_id": 1 });
+    let report = db.enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+    let correlate = db.enqueue_job(JobKind::Correlate, Some("m1"), &serde_json::json!({})).unwrap();
+    let check = db.enqueue_job(JobKind::CheckActions, None, &project).unwrap();
+    let status = db.enqueue_job(JobKind::ProjectStatus, None, &project).unwrap();
+    let first = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1" })).unwrap();
+    let not_yet = db.enqueue_job_at(JobKind::Request, None, &serde_json::json!({ "request_id": "r2" }), Some(&utc_in(600))).unwrap();
+    let second = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r3" })).unwrap();
+    let ai = [JobKind::Report, JobKind::Correlate, JobKind::CheckActions, JobKind::ProjectStatus, JobKind::Request];
+    let order: Vec<i64> = std::iter::from_fn(|| db.claim_job(&ai).unwrap().map(|j| j.id)).collect();
+    assert_eq!(order, [first, second, report, correlate, check, status]);
+    assert_eq!(db.get_job(not_yet).unwrap().unwrap().status, "pending", "its time has not come");
+
+    // The CLI drains every kind in the same order.
+    let db = Db::open_in_memory().unwrap();
+    let diarize = db.enqueue_job(JobKind::Diarize, Some("m2"), &serde_json::json!({})).unwrap();
+    let asked = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1" })).unwrap();
+    let order: Vec<i64> = std::iter::from_fn(|| db.claim_job(&JobKind::ALL).unwrap().map(|j| j.id)).collect();
+    assert_eq!(order, [asked, diarize]);
 }
 
 #[test]
@@ -241,7 +312,7 @@ fn file_de_taches() {
     let j = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     assert_eq!(j.id, id);
     assert!(db.claim_job(&[JobKind::Report]).unwrap().is_none());
-    assert_eq!(db.recover_jobs("given up").unwrap(), 1);
+    assert_eq!(db.recover_jobs("given up").unwrap().requeued, 1);
     let j = db.claim_job(&[JobKind::Report, JobKind::Request]).unwrap().unwrap();
     assert_eq!(j.attempts, 1);
     assert!(db.finish_job(&j, "done", None).unwrap());
