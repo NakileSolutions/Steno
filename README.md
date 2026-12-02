@@ -118,10 +118,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles.
 - **Share a meeting with another Sténo user** (command line for now): `steno export <id> --format
-  steno` writes a `.steno` file (summary, decisions, actions, participants' names and, with
-  `--transcript`, the transcript without asides); `steno import <file>.steno` adds it to their
-  Sténo, recognises a file already imported and updates it from a newer export with `--update`.
-  Never a confidential meeting; nothing is sent anywhere, you pass the file on yourself.
+  steno` writes a `.steno` file (summary with its https links to code and tools, decisions, actions
+  with their checks, participants' names and, with `--transcript`, the transcript without asides);
+  `steno import <file>.steno` adds it to their Sténo, recognises a file already imported and
+  updates it from a newer export with `--update`. Never a confidential meeting; nothing is sent
+  anywhere, you pass the file on yourself.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
   read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
   actions with their checks, standing decisions) and filters every tool by project.

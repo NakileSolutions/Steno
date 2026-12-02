@@ -3,7 +3,7 @@
 use super::*;
 use crate::core::Core;
 use crate::db::{Db, NewSegment};
-use crate::model::ProjectSettings;
+use crate::model::{ProjectSettings, ReportRef};
 use crate::planning::Participant;
 use std::io::{Read as _, Write as _};
 
@@ -158,6 +158,46 @@ fn error(r: Result<impl std::fmt::Debug>) -> String {
 
 fn count(db: &Db, table: &str) -> i64 {
     db.with(|c| c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))).unwrap()
+}
+
+/// Adds a reference to the meeting's summary, as a correlation does.
+fn add_ref(db: &Db, meeting: &str, r: &ReportRef) {
+    db.with(|c| {
+        c.execute(
+            "INSERT INTO report_refs (meeting_id, kind, ref, title, url, verified, note) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            rusqlite::params![meeting, r.kind, r.reference, r.title, r.url, r.verified, r.note],
+        )
+    })
+    .unwrap();
+}
+
+/// A ticket reference with an https link.
+fn ticket(key: &str) -> ReportRef {
+    ReportRef {
+        kind: "ticket".into(),
+        reference: key.into(),
+        url: Some(format!("https://tickets.example.test/{key}")),
+        verified: true,
+        ..Default::default()
+    }
+}
+
+/// Sets the check of the meeting's action that has this text: (status, evidence, url, checked_at).
+fn set_check(db: &Db, meeting: &str, text: &str, (status, evidence, url, at): (&str, &str, Option<&str>, &str)) {
+    let n = db
+        .with(|c| {
+            c.execute(
+                "UPDATE actions SET check_status=?3, check_evidence=?4, check_url=?5, checked_at=?6 WHERE meeting_id=?1 AND text=?2",
+                rusqlite::params![meeting, text, status, evidence, url, at],
+            )
+        })
+        .unwrap();
+    assert_eq!(n, 1, "{text}");
+}
+
+/// The instant of an RFC 3339 time.
+fn instant(t: &str) -> jiff::Timestamp {
+    steno_protocol::parse_rfc3339(t).unwrap().timestamp()
 }
 
 #[test]
@@ -698,6 +738,378 @@ fn export_leaves_out_times_the_recipient_would_refuse() {
     assert_eq!(offsets, [(None, Some(2.0)), (Some(5.0), None), (Some(6.0), Some(7.5))]);
 }
 
+/// The summary's references and the actions' checks travel with the meeting, their links only when
+/// they are https: a reference without such a link is left out, a check keeps its other fields.
+#[test]
+fn references_and_checks_round_trip() {
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    let db = sender.db();
+    add_ref(
+        db,
+        ID,
+        &ReportRef {
+            title: Some("Migrer le\ncatalogue".into()),
+            url: Some(" https://tickets.example.test/NOVA-12 ".into()),
+            note: Some("Fermé lundi".into()),
+            ..ticket("NOVA-12")
+        },
+    );
+    add_ref(
+        db,
+        ID,
+        &ReportRef {
+            kind: "commit".into(),
+            reference: "a1b2c3d".into(),
+            title: Some("Index des produits".into()),
+            url: Some("http://git.example.test/nova/commit/a1b2c3d".into()),
+            verified: true,
+            ..Default::default()
+        },
+    );
+    add_ref(
+        db,
+        ID,
+        &ReportRef {
+            kind: "file".into(),
+            reference: "docs/notes-internes.md".into(),
+            title: Some("Notes internes".into()),
+            ..Default::default()
+        },
+    );
+    set_check(
+        db,
+        ID,
+        "Publier la note de migration",
+        ("in_progress", "Brouillon\nrelu par Inès", Some("https://wiki.example.test/nova/migration"), "2026-11-25T09:00:00+01:00"),
+    );
+    set_check(
+        db,
+        ID,
+        "Préparer les tests de charge",
+        ("done", "Rapport de charge publié", Some("http://ci.example.test/nova/42"), "2026-11-25T09:30:00+01:00"),
+    );
+    let bytes = sender.export_meeting_file(ID, false).unwrap();
+    let all: String = unzip(&bytes).into_iter().map(|(_, t)| t).collect();
+    assert!(!all.contains("http://") && !all.contains("notes-internes") && !all.contains("Notes internes"), "{all}");
+    let file = read(&bytes).unwrap();
+    let m = &file.meetings[0];
+    assert_eq!(
+        m.refs,
+        [SharedRef {
+            kind: Some("ticket".into()),
+            reference: Some("NOVA-12".into()),
+            title: Some("Migrer le catalogue".into()),
+            url: "https://tickets.example.test/NOVA-12".into(),
+            verified: true,
+            note: Some("Fermé lundi".into()),
+        }]
+    );
+    let checks: Vec<(&str, Option<&SharedCheck>)> = m.actions.iter().map(|a| (a.text.as_str(), a.check.as_ref())).collect();
+    assert_eq!(
+        checks,
+        [
+            (
+                "Préparer les tests de charge",
+                Some(&SharedCheck {
+                    status: "done".into(),
+                    evidence: Some("Rapport de charge publié".into()),
+                    url: None,
+                    checked_at: "2026-11-25T09:30:00+01:00".into(),
+                })
+            ),
+            (
+                "Publier la note de migration",
+                Some(&SharedCheck {
+                    status: "in_progress".into(),
+                    evidence: Some("Brouillon relu par Inès".into()),
+                    url: Some("https://wiki.example.test/nova/migration".into()),
+                    checked_at: "2026-11-25T09:00:00+01:00".into(),
+                })
+            ),
+        ]
+    );
+
+    let recipient = core_of("Hugo Petit");
+    assert_eq!(recipient.inspect_meeting_file(&bytes).unwrap().meetings[0].refs, 1);
+    let id = recipient.import_meeting_file(&bytes, &ImportOptions::default()).unwrap().meeting_id;
+    let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
+    let refs: Vec<_> = d
+        .refs
+        .iter()
+        .map(|r| (r.kind.as_str(), r.reference.as_str(), r.title.as_deref(), r.url.as_deref(), r.verified, r.note.as_deref()))
+        .collect();
+    assert_eq!(
+        refs,
+        [("ticket", "NOVA-12", Some("Migrer le catalogue"), Some("https://tickets.example.test/NOVA-12"), true, Some("Fermé lundi"))]
+    );
+    let checks: Vec<_> = d
+        .actions
+        .iter()
+        .map(|a| {
+            let c = a.check.as_ref().unwrap();
+            (a.text.as_str(), c.status.as_str(), c.evidence.as_str(), c.url.as_deref(), instant(&c.checked_at))
+        })
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            ("Préparer les tests de charge", "done", "Rapport de charge publié", None, instant("2026-11-25T09:30:00+01:00")),
+            (
+                "Publier la note de migration",
+                "in_progress",
+                "Brouillon relu par Inès",
+                Some("https://wiki.example.test/nova/migration"),
+                instant("2026-11-25T09:00:00+01:00")
+            ),
+        ]
+    );
+}
+
+/// What the recipient would refuse in the sender's own references and checks is cut or left out
+/// rather than making the export fail: texts over their limit, more references than a file holds,
+/// a check of an unknown status or dated too far ahead.
+#[test]
+fn export_fits_references_and_checks_to_the_reader() {
+    let core = core_of("Camille Durand");
+    sample(&core);
+    let db = core.db();
+    for i in 0..=MAX_REFS {
+        add_ref(
+            db,
+            ID,
+            &ReportRef {
+                kind: "ticket\nouvert".into(),
+                title: Some("é".repeat(MAX_REF_TITLE + 50)),
+                note: Some("x".repeat(MAX_NOTE * 2)),
+                ..ticket(&format!("NOVA-{i}"))
+            },
+        );
+    }
+    set_check(db, ID, "Publier la note de migration", ("maybe", "Peut-être", None, "2026-11-25T09:00:00+01:00"));
+    set_check(db, ID, "Préparer les tests de charge", ("done", "Rapport", None, "2999-01-01T00:00:00Z"));
+    let file = read(&core.export_meeting_file(ID, false).unwrap()).unwrap();
+    let m = &file.meetings[0];
+    assert_eq!(m.refs.len(), MAX_REFS);
+    assert_eq!((m.refs[0].kind.as_deref(), m.refs[0].reference.as_deref()), (Some("ticket ouvert"), Some("NOVA-0")));
+    let title = m.refs[0].title.as_deref().unwrap();
+    assert_eq!((title.chars().count(), title.ends_with('…')), (MAX_REF_TITLE, true));
+    assert_eq!(m.refs[0].note.as_deref().unwrap().chars().count(), MAX_NOTE);
+    assert!(m.actions.iter().all(|a| a.check.is_none()), "{:?}", m.actions);
+}
+
+/// A reference or a check the reader cannot accept makes the whole file refused; the others are
+/// kept on one line.
+#[test]
+fn hostile_references_and_checks_are_refused() {
+    use serde_json::json;
+    // Read at a fixed time, after the file was written.
+    let now: jiff::Timestamp = "2026-12-02T12:00:00Z".parse().unwrap();
+    let valid = written_at(&small_file(), "2026-12-01T00:00:00Z");
+    let with = |refs: serde_json::Value, actions: serde_json::Value| {
+        edited(&valid, |name, m| {
+            if name.starts_with("meetings/") {
+                m["refs"] = refs.clone();
+                m["actions"] = actions.clone();
+            }
+        })
+    };
+    let link = |url: &str| json!([{ "kind": "ticket", "ref": "NOVA-12", "url": url }]);
+    let file = read_at(
+        &with(
+            json!([{
+                "kind": "ticket\n", "ref": " NOVA-12", "title": "Migrer\r\nle catalogue\u{7}",
+                "url": " https://tickets.example.test/NOVA-12 ", "verified": true, "note": "Fermé\u{2028}lundi"
+            }]),
+            json!([{ "text": "Publier", "check": {
+            "status": "in_progress", "evidence": "Brouillon\nrelu", "url": null, "checked_at": "2026-11-25T09:00:00+01:00"
+        } }]),
+        ),
+        now,
+    )
+    .unwrap();
+    let m = &file.meetings[0];
+    assert_eq!(
+        m.refs,
+        [SharedRef {
+            kind: Some("ticket".into()),
+            reference: Some("NOVA-12".into()),
+            title: Some("Migrer le catalogue".into()),
+            url: "https://tickets.example.test/NOVA-12".into(),
+            verified: true,
+            note: Some("Fermé lundi".into()),
+        }]
+    );
+    assert_eq!(m.actions[0].check.as_ref().map(|c| (c.evidence.as_deref(), c.url.as_deref())), Some((Some("Brouillon relu"), None)));
+
+    let bad_link = "fichier Sténo invalide : lien invalide dans refs";
+    for url in
+        ["javascript:alert(1)", "http://tickets.example.test/NOVA-12", "https://user@tickets.example.test/NOVA-12", "file:///etc/hosts", ""]
+    {
+        assert_eq!(error(read_at(&with(link(url), json!([])), now)), bad_link, "{url}");
+    }
+    assert!(
+        error(read_at(&with(json!([{ "kind": "ticket" }]), json!([])), now)).starts_with("fichier Sténo invalide : contenu de meetings/")
+    );
+    let one = json!({ "url": "https://tickets.example.test/NOVA-12" });
+    assert!(read_at(&with(json!(vec![one.clone(); MAX_REFS]), json!([])), now).is_ok());
+    assert_eq!(
+        error(read_at(&with(json!(vec![one; MAX_REFS + 1]), json!([])), now)),
+        "fichier Sténo invalide : trop d'éléments dans refs (plus de 500)"
+    );
+    for (field, max) in [("kind", MAX_REF_KEY), ("ref", MAX_REF_KEY), ("title", MAX_REF_TITLE), ("note", MAX_NOTE)] {
+        let mut r = json!({ "url": "https://tickets.example.test/NOVA-12" });
+        r[field] = "é".repeat(max).into();
+        assert!(read_at(&with(json!([r.clone()]), json!([])), now).is_ok(), "{field}");
+        r[field] = "é".repeat(max + 1).into();
+        assert_eq!(
+            error(read_at(&with(json!([r]), json!([])), now)),
+            format!("fichier Sténo invalide : refs.{field} trop long (plus de {max} caractères)")
+        );
+    }
+
+    let check = json!({
+        "status": "done", "evidence": "Fermé", "url": "https://tickets.example.test/NOVA-12", "checked_at": "2026-11-25T09:00:00+01:00"
+    });
+    let checked = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut c = check.clone();
+        edit(&mut c);
+        read_at(&with(json!([]), json!([{ "text": "Publier", "check": c }])), now)
+    };
+    assert!(checked(&|_| {}).is_ok());
+    for status in ["done", "in_progress", "not_started", "unknown"] {
+        assert!(checked(&|c| c["status"] = status.into()).is_ok(), "{status}");
+    }
+    assert_eq!(error(checked(&|c| c["status"] = "maybe".into())), "fichier Sténo invalide : statut inconnu dans check");
+    assert_eq!(error(checked(&|c| c["status"] = "Done".into())), "fichier Sténo invalide : statut inconnu dans check");
+    assert_eq!(
+        error(checked(&|c| c["url"] = "http://tickets.example.test/NOVA-12".into())),
+        "fichier Sténo invalide : lien invalide dans check"
+    );
+    assert_eq!(
+        error(checked(&|c| c["evidence"] = "é".repeat(MAX_NOTE + 1).into())),
+        "fichier Sténo invalide : check.evidence trop long (plus de 600 caractères)"
+    );
+    assert_eq!(error(checked(&|c| c["checked_at"] = "hier".into())), "fichier Sténo invalide : date invalide dans check.checked_at");
+    // A day ahead of the reader's clock at most, as the export date.
+    let late = "fichier Sténo invalide : date trop tardive dans check.checked_at";
+    assert!(checked(&|c| c["checked_at"] = "2026-12-03T12:00:00Z".into()).is_ok());
+    assert_eq!(error(checked(&|c| c["checked_at"] = "2026-12-03T12:00:01Z".into())), late);
+    assert_eq!(error(checked(&|c| c["checked_at"] = "2999-01-01T00:00:00Z".into())), late);
+    // Translated.
+    let en = |msg: &str| crate::i18n_messages::localize("en", msg);
+    assert_eq!(en(bad_link), "invalid Sténo file: invalid link in refs");
+    assert_eq!(en("fichier Sténo invalide : statut inconnu dans check"), "invalid Sténo file: unknown status in check");
+    assert_eq!(en(late), "invalid Sténo file: date too late in check.checked_at");
+}
+
+/// A newer export replaces the meeting's references with its own, and gives each action the file's
+/// check unless the recipient's own check of it is more recent; a file without a check of an
+/// action leaves the recipient's.
+#[test]
+fn update_replaces_references_and_keeps_more_recent_checks() {
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    let db = sender.db();
+    db.replace_decisions_actions(
+        ID,
+        &["Sortie le 15 décembre".into()],
+        &[
+            (Some("Inès".into()), "Publier la note de migration".into(), None),
+            (None, "Préparer les tests de charge".into(), None),
+            (None, "Réserver la salle".into(), None),
+        ],
+    )
+    .unwrap();
+    add_ref(db, ID, &ticket("NOVA-12"));
+    set_check(db, ID, "Publier la note de migration", ("in_progress", "Brouillon", None, "2026-11-25T09:00:00+01:00"));
+    let first = written_at(&sender.export_meeting_file(ID, false).unwrap(), "2020-01-01T12:00:00Z");
+    let recipient = core_of("Hugo Petit");
+    let id = recipient.import_meeting_file(&first, &ImportOptions::default()).unwrap().meeting_id;
+    let r = recipient.db();
+    assert_eq!(r.refs(&id).unwrap().len(), 1);
+    // The recipient's own checks: one newer than the sender's next one, one older, one the next
+    // file has none of.
+    set_check(
+        r,
+        &id,
+        "Publier la note de migration",
+        ("done", "Note publiée", Some("https://wiki.example.test/nova/note"), "2026-11-27T10:00:00Z"),
+    );
+    set_check(r, &id, "Préparer les tests de charge", ("not_started", "Rien encore", None, "2026-11-20T10:00:00Z"));
+    set_check(r, &id, "Réserver la salle", ("in_progress", "Demande envoyée", None, "2026-11-21T10:00:00Z"));
+    // The sender's link changes; their checks are older than one of the recipient's, newer than another.
+    db.with(|c| c.execute("DELETE FROM report_refs WHERE meeting_id=?1", [ID])).unwrap();
+    add_ref(db, ID, &ticket("NOVA-14"));
+    set_check(db, ID, "Publier la note de migration", ("in_progress", "Relecture", None, "2026-11-26T10:00:00+01:00"));
+    set_check(
+        db,
+        ID,
+        "Préparer les tests de charge",
+        ("done", "Rapport publié", Some("https://ci.example.test/nova/42"), "2026-11-26T12:00:00+01:00"),
+    );
+    let newer = written_at(&sender.export_meeting_file(ID, false).unwrap(), "2020-01-02T12:00:00Z");
+    let out = recipient.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    assert_eq!(out.status, ImportStatus::Updated);
+    let d = r.meeting_detail(&id).unwrap().unwrap();
+    let refs: Vec<(&str, Option<&str>)> = d.refs.iter().map(|x| (x.reference.as_str(), x.url.as_deref())).collect();
+    assert_eq!(refs, [("NOVA-14", Some("https://tickets.example.test/NOVA-14"))]);
+    let checks: Vec<_> = d
+        .actions
+        .iter()
+        .map(|a| {
+            let c = a.check.as_ref().unwrap();
+            (a.text.as_str(), c.status.as_str(), c.evidence.as_str(), c.url.as_deref(), instant(&c.checked_at))
+        })
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            (
+                "Publier la note de migration",
+                "done",
+                "Note publiée",
+                Some("https://wiki.example.test/nova/note"),
+                instant("2026-11-27T10:00:00Z")
+            ),
+            (
+                "Préparer les tests de charge",
+                "done",
+                "Rapport publié",
+                Some("https://ci.example.test/nova/42"),
+                instant("2026-11-26T12:00:00+01:00")
+            ),
+            ("Réserver la salle", "in_progress", "Demande envoyée", None, instant("2026-11-21T10:00:00Z")),
+        ]
+    );
+}
+
+/// A file written before references and checks were shared still reads and imports.
+#[test]
+fn older_files_without_references_or_checks_still_import() {
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    add_ref(sender.db(), ID, &ticket("NOVA-12"));
+    set_check(sender.db(), ID, "Publier la note de migration", ("in_progress", "Brouillon", None, "2026-11-25T09:00:00+01:00"));
+    let older = edited(&sender.export_meeting_file(ID, true).unwrap(), |name, m| {
+        if name.starts_with("meetings/") {
+            m.as_object_mut().unwrap().remove("refs");
+            for a in m["actions"].as_array_mut().unwrap() {
+                a.as_object_mut().unwrap().remove("check");
+            }
+        }
+    });
+    let json: serde_json::Value = serde_json::from_str(&unzip(&older)[1].1).unwrap();
+    assert!(json.get("refs").is_none() && json["actions"][1].get("check").is_none(), "{json}");
+    let recipient = core();
+    assert_eq!(recipient.inspect_meeting_file(&older).unwrap().meetings[0].refs, 0);
+    let id = recipient.import_meeting_file(&older, &ImportOptions::default()).unwrap().meeting_id;
+    let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
+    assert!(d.refs.is_empty());
+    assert_eq!(d.actions.len(), 2);
+    assert!(d.actions.iter().all(|a| a.check.is_none()), "{:?}", d.actions);
+}
+
 /// An entry that decompresses beyond the limit is refused, without being decompressed in memory.
 #[test]
 fn zip_bomb_is_refused() {
@@ -748,6 +1160,7 @@ async fn api_round_trip() {
         (preview["kind"].as_str(), preview["meetings"][0]["segments"].as_u64(), &preview["existing"]),
         (Some("meeting"), Some(4), &json!(null))
     );
+    assert_eq!(preview["meetings"][0]["refs"].as_u64(), Some(0));
     let out = dispatch(&recipient, "import_meeting_file", json!({ "data": data, "projectId": p, "confidential": true })).await.unwrap();
     assert_eq!(out["status"], "created");
     let id = out["meeting_id"].as_str().unwrap();

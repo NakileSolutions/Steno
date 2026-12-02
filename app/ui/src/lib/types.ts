@@ -175,6 +175,8 @@ export type SharedMeetingPreview = {
   segments: number;
   decisions: number;
   actions: number;
+  /** The summary's links to code and tools. */
+  refs: number;
 };
 
 export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };

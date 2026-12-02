@@ -751,7 +751,7 @@ type MeetingImport = { from: string | null /* sender's name, when the file gives
 // What a `.steno` file holds (`inspect_meeting_file`): nothing is written.
 type SharePreview = { kind: "meeting"; sender: string | null; exported_at: string; transcript: boolean;
   meetings: { share_id: string; title: string; started_at: string; ended_at: string | null;
-              segments: number; decisions: number; actions: number }[];
+              segments: number; decisions: number; actions: number; refs: number /* the summary's links */ }[];
   existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */;
               from: string | null /* sender named by the file it was imported from (informative only); null for the user's own meeting */ } | null };
 type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
@@ -958,13 +958,17 @@ the file; the user passes it on as they like, nothing is sent anywhere. Version 
 - `manifest.json`: `{ "format": "steno", "version": 1, "kind": "meeting", "exported_at": "<RFC 3339 UTC>",
   "app_version": "<version>", "sender": "<profile.name> | null", "transcript": bool, "meetings": ["<share_id>"] }`;
 - `meetings/<share_id>.json`, one per listed meeting (one in a `meeting` file): `{ share_id (UUID), title,
-  started_at, ended_at, call_app, summary: { markdown, provider, model } | null, decisions: [{ text }],
-  actions: [{ owner, text, due, status: "open" | "done" }], speakers: [{ label, display_name }],
+  started_at, ended_at, call_app, summary: { markdown, provider, model } | null, refs: [{ kind, ref, title,
+  url, verified: bool, note }], decisions: [{ text }], actions: [{ owner, text, due, status: "open" | "done",
+  check: { status, evidence, url, checked_at } | null }], speakers: [{ label, display_name }],
   participants: [{ name }], segments: [{ ts, t0, t1, speaker, text }] }`. `segments` only when
-  `transcript` is true.
+  `transcript` is true. `refs` are the summary's links to code and tools (`report_refs`, `ReportRef`
+  without its `id`; `kind`, `ref`, `title`, `note` may be `null`); `check` is the agent's last check of
+  the action (`ActionCheck`, `evidence` may be `null`).
 
 Unknown fields are ignored (a later version 1 may add some); a higher `version` is refused with « this
-file was made by a newer version of Sténo ».
+file was made by a newer version of Sténo ». `refs` and `check` were added within version 1: a file
+without them has no references and no checks.
 
 **Export** (`export_meeting_file`, `steno export <id> --format steno`): refused for a confidential
 meeting (a meeting of a confidential project is), also when it becomes confidential while the file is
@@ -973,8 +977,14 @@ user's own voice (speaker `Moi`, or channel `me` outside an in-person meeting) a
 (`Moi` or `Me`, whatever the case) take `profile.name`, or « Expéditeur » / "Sender" without one.
 Renamed speakers take their name; the others keep their label (`Eux-3`), which the recipient's Sténo
 shows in its own language. `speakers` is therefore written empty; read from a file, its entries rename those labels. Only standing decisions are written (a
-decision replaced in a confidential meeting still stands). Never the audio, notes, questions, drafts,
-meeting context, documents, references or participants' emails. The meeting keeps its `share_id`
+decision replaced in a confidential meeting still stands). The summary's references are written only
+when their link is an https link that passes the link check (`inbound::url`, 500 bytes): a reference
+without one is left out entirely, since it may name something only the sender can reach. An action's
+check is written when its status is one of `done`, `in_progress`, `not_started`, `unknown` and its
+`checked_at` is a readable time not more than 24 hours ahead of the clock; its link only when it is
+such an https link (`null` otherwise). Their texts are written on one line and cut to the reading
+limits below (`…` at the end); at most 500 references. Never the audio, notes, questions, drafts,
+meeting context, documents or participants' emails. The meeting keeps its `share_id`
 (`meeting_shares`) from one export to the next; an imported meeting keeps the one of its file. The
 file is read back as the recipient will read it before it is returned.
 
@@ -988,12 +998,17 @@ newer than every later export and block their updates); `ended_at` may not be be
 (instants compared); a sentence's `t0` and `t1` are `null` or finite and not negative, `t1` not before
 `t0`. The exporter leaves out such values of the sender's own data rather than writing a file the
 recipient would refuse.
-Limits: 200,000 segments, 5,000 decisions or actions, 1,000 speakers or participants; title 500
-characters, a name, owner, due date, provider, model or call app 200, a segment 20,000, a decision or an
-action 5,000, the summary 2 MB. Single-line fields (title, names, speaker, owner, due date, provider,
-model, call app, decisions, actions) lose their control characters and line breaks. Multi-line texts
-(summary, sentences) have their line breaks written `\n` and keep no control character other than
-`\n` and `\t`. An unknown action status is `open`; empty decisions, actions and participants are left
+A reference's `url`, and a check's `url` when it is not `null`, must be an https link of at most 500
+bytes with a host and no user name or password (« invalid link in refs / check »); a check's `status`
+must be one of the four above (« unknown status in check ») and its `checked_at` an RFC 3339 time not
+more than 24 hours after the reader's clock, as `exported_at`. Such a file is refused, not cleaned.
+Limits: 200,000 segments, 5,000 decisions or actions, 1,000 speakers or participants, 500 references;
+title 500 characters, a name, owner, due date, provider, model or call app 200, a segment 20,000, a
+decision or an action 5,000, the summary 2 MB; a reference's `kind` or `ref` 200, its `title` 300, its
+`note` 600, a check's `evidence` 600. Single-line fields (title, names, speaker, owner, due date,
+provider, model, call app, decisions, actions, the references' and checks' texts) lose their control
+characters and line breaks. Multi-line texts (summary, sentences) have their line breaks written `\n`
+and keep no control character other than `\n` and `\t`. An unknown action status is `open`; empty decisions, actions and participants are left
 out. These checks come from `crates/steno-core/src/inbound/` (§9).
 
 **The sender is informative only.** `sender` is free text that anyone can write: it authenticates
@@ -1006,13 +1021,16 @@ the user explicitly asks for it (`update: true`) after that preview.
 `share_id` already known (the user's own meeting, or imported before) writes nothing (`existing`),
 unless the file is a newer export (`exported_at`) of an imported meeting and `update` is asked
 (`updated`): its transcript (when the file has one), speakers' names, participants, summary (a new
-version), decisions and actions are replaced; an action the meeting had done stays done (same text);
-its title, project and confidentiality stay the recipient's. Otherwise a new meeting (`created`): id
-`YYYY-MM-DD-HHMM-<slug>` from the local time of `started_at`, status `done`, `title_source = "user"`,
-times in the local zone, sentences on channel `them` (none private, none an echo), participants as
-`manual` without email, the summary as a version not correlated, actions with their status. It is
-confidential when asked, when its project is, or when its title has an excluded word (Settings →
-Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
+version), the summary's references, decisions and actions are replaced; an action the meeting had done
+stays done (same text), and an action keeps the check the meeting had for it (same text) when that
+check is more recent than the file's (`checked_at`, instants compared) or the file has none; otherwise
+it takes the file's. Its title, project and confidentiality stay the recipient's. Otherwise a new
+meeting (`created`): id `YYYY-MM-DD-HHMM-<slug>` from the local time of `started_at`, status `done`,
+`title_source = "user"`, times in the local zone, sentences on channel `them` (none private, none an
+echo), participants as `manual` without email, the summary as a version not correlated and its
+references (`report_refs`), actions with their status and their check (`checked_at` in the local
+zone). It is confidential when asked, when its project is, or when its title has an excluded word
+(Settings → Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
 
 ### Événements (`listen`)
 

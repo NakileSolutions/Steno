@@ -4,10 +4,11 @@
 use super::Core;
 use crate::db::ImportedMeeting;
 use crate::events::CoreEvent;
-use crate::model::Meeting;
+use crate::inbound;
+use crate::model::{ActionCheck, Meeting, ReportRef};
 use crate::share::{
-    self, ExistingMeeting, ImportOptions, ImportOutcome, ImportStatus, Manifest, SharePreview, SharedAction, SharedDecision, SharedMeeting,
-    SharedMeetingPreview, SharedParticipant, SharedSegment, SharedSummary,
+    self, ExistingMeeting, ImportOptions, ImportOutcome, ImportStatus, Manifest, SharePreview, SharedAction, SharedCheck, SharedDecision,
+    SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedRef, SharedSegment, SharedSummary,
 };
 use anyhow::{Context, Result, bail};
 
@@ -36,12 +37,59 @@ fn offset(t: Option<f64>) -> Option<f64> {
     t.filter(|t| t.is_finite() && *t >= 0.0)
 }
 
+/// A short text of the sender's own data as the recipient accepts it: on one line, at most `max`
+/// characters (a longer one is cut and ends with `…`); `None` when empty.
+fn line(s: &str, max: usize) -> Option<String> {
+    let mut t = inbound::text::single_line(s, max);
+    if t.chars().count() > max {
+        // `single_line` adds its `…` after `max` characters.
+        t = inbound::text::single_line(s, max.saturating_sub(1));
+    }
+    Some(t).filter(|t| !t.is_empty())
+}
+
+/// An https link of the sender's own data, as the recipient accepts it; `None` for any other.
+fn https(url: &str) -> Option<String> {
+    inbound::url::checked_url(url, share::MAX_URL, share::LINK_SCHEMES)
+}
+
+/// A reference of the summary, only when it has an https link: one without may name something
+/// only the sender can reach (a local path, a private host).
+fn shared_ref(r: &ReportRef) -> Option<SharedRef> {
+    Some(SharedRef {
+        url: https(r.url.as_deref()?)?,
+        kind: line(&r.kind, share::MAX_REF_KEY),
+        reference: line(&r.reference, share::MAX_REF_KEY),
+        title: r.title.as_deref().and_then(|t| line(t, share::MAX_REF_TITLE)),
+        verified: r.verified,
+        note: r.note.as_deref().and_then(|n| line(n, share::MAX_NOTE)),
+    })
+}
+
+/// An action's check, only with a known status and a time the recipient accepts (readable, not
+/// too far after `now`); its link only when it is https.
+fn shared_check(c: &ActionCheck, now: jiff::Timestamp) -> Option<SharedCheck> {
+    if !crate::action_check::STATUSES.contains(&c.status.as_str()) {
+        return None;
+    }
+    let at = inbound::date::rfc3339("checked_at", &c.checked_at).ok()?;
+    inbound::date::not_after("checked_at", at, now, share::MAX_CLOCK_AHEAD).ok()?;
+    Some(SharedCheck {
+        status: c.status.clone(),
+        evidence: line(&c.evidence, share::MAX_NOTE),
+        url: c.url.as_deref().and_then(https),
+        checked_at: c.checked_at.clone(),
+    })
+}
+
 impl Core {
     /// The meeting as a `.steno` file (zip bytes); with its transcript when `transcript` is true,
     /// never its private sentences or echoes. The user's own voice, and the actions they own, take
     /// their name (`profile.name`, « Expéditeur » / "Sender" without one); speakers they renamed
-    /// take that name, the others keep their label. Only the decisions that stand are kept. Gives the meeting its share id
-    /// the first time.
+    /// take that name, the others keep their label. Only the decisions that stand are kept. The
+    /// summary's references and the actions' checks go with it, their links only when they are
+    /// https (a reference without such a link is left out). Gives the meeting its share id the
+    /// first time.
     ///
     /// # Errors
     ///
@@ -94,10 +142,12 @@ impl Core {
                 decisions.push(SharedDecision { text: d.text });
             }
         }
+        let now = jiff::Timestamp::now();
         let actions = db
             .actions(id)?
             .into_iter()
             .map(|a| SharedAction {
+                check: a.check.as_ref().and_then(|c| shared_check(c, now)),
                 owner: a.owner.map(|o| if is_me(&o) { me.clone() } else { o }),
                 text: a.text,
                 due: a.due,
@@ -111,6 +161,7 @@ impl Core {
             ended_at,
             call_app: m.call_app.clone(),
             summary: db.get_report(id)?.map(|r| SharedSummary { markdown: r.markdown, provider: r.provider, model: r.model }),
+            refs: db.refs(id)?.iter().filter_map(shared_ref).take(share::MAX_REFS).collect(),
             decisions,
             actions,
             speakers: vec![],
@@ -121,7 +172,7 @@ impl Core {
             format: share::FORMAT.into(),
             version: share::VERSION,
             kind: share::KIND_MEETING.into(),
-            exported_at: jiff::Timestamp::now().round(jiff::Unit::Millisecond)?.to_string(),
+            exported_at: now.round(jiff::Unit::Millisecond)?.to_string(),
             app_version: env!("CARGO_PKG_VERSION").into(),
             sender,
             transcript,
@@ -165,6 +216,7 @@ impl Core {
                     segments: m.segments.len(),
                     decisions: m.decisions.len(),
                     actions: m.actions.len(),
+                    refs: m.refs.len(),
                 })
                 .collect(),
             kind: file.manifest.kind,

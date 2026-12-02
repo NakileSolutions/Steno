@@ -9,10 +9,10 @@
 //! Unknown fields are ignored, so a later writer of version 1 may add some; a higher `version` is
 //! refused. The file comes from someone else: [`read`] bounds its size, its number of entries and
 //! what it decompresses, only reads the entries it needs, and checks every field (identifiers,
-//! dates, counts, lengths) before anything is written. Single-line fields lose their control
-//! characters and line breaks: they end up in agent prompts. Multi-line texts (summary, sentences)
-//! keep only `\n` and `\t`. The sender's name is free text: it is shown, never trusted. The checks
-//! come from `crate::inbound`, with the limits below.
+//! dates, counts, lengths, links) before anything is written. Single-line fields lose their
+//! control characters and line breaks: they end up in agent prompts. Multi-line texts (summary,
+//! sentences) keep only `\n` and `\t`. Links are https only. The sender's name is free text: it is
+//! shown, never trusted. The checks come from `crate::inbound`, with the limits below.
 
 #[cfg(test)]
 mod tests;
@@ -58,8 +58,20 @@ const MAX_SEGMENT_TEXT: usize = 20_000;
 const MAX_ITEM_TEXT: usize = 5_000;
 /// Bytes of a summary.
 const MAX_SUMMARY_BYTES: usize = 2 * 1024 * 1024;
-/// How far after the reader's clock an export date may be.
-const MAX_CLOCK_AHEAD: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
+/// References of a summary (links to code and tools).
+pub(crate) const MAX_REFS: usize = 500;
+/// Characters of a reference's kind or identifier (`kind`, `ref`).
+pub(crate) const MAX_REF_KEY: usize = 200;
+/// Characters of a reference's title.
+pub(crate) const MAX_REF_TITLE: usize = 300;
+/// Characters of a reference's note, or of the evidence of an action's check.
+pub(crate) const MAX_NOTE: usize = 600;
+/// Bytes of a link.
+pub(crate) const MAX_URL: usize = 500;
+/// Schemes of the links a file holds.
+pub(crate) const LINK_SCHEMES: &[&str] = &["https"];
+/// How far after the reader's clock an export date, or the date of an action's check, may be.
+pub(crate) const MAX_CLOCK_AHEAD: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 
 /// `manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -86,7 +98,8 @@ pub struct Manifest {
 }
 
 /// `meetings/<share_id>.json`: what is shared of a meeting. Never its audio, notes, questions,
-/// drafts, context, documents, references, private sentences, echoes or participants' emails.
+/// drafts, context, documents, private sentences, echoes or participants' emails; its summary's
+/// references only with an https link.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SharedMeeting {
     /// Random UUID that stays the same from one export of the meeting to the next.
@@ -99,6 +112,10 @@ pub struct SharedMeeting {
     pub call_app: Option<String>,
     #[serde(default)]
     pub summary: Option<SharedSummary>,
+    /// Links of the summary to code and tools, each with an https link. Absent from files written
+    /// before they were shared: none then.
+    #[serde(default, deserialize_with = "references")]
+    pub refs: Vec<SharedRef>,
     #[serde(default, deserialize_with = "items")]
     pub decisions: Vec<SharedDecision>,
     #[serde(default, deserialize_with = "items")]
@@ -139,6 +156,44 @@ pub struct SharedAction {
     /// `open` or `done` (anything else is read as `open`).
     #[serde(default)]
     pub status: String,
+    /// The agent's last check of the action, if any (absent from files written before checks were
+    /// shared).
+    #[serde(default)]
+    pub check: Option<SharedCheck>,
+}
+
+/// A link of the summary to code or a tool (`report_refs`). A reference without an https link is
+/// never written: it may name something only the sender can reach.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedRef {
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Identifier of what it points to (a ticket key, a commit…).
+    #[serde(rename = "ref", default)]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    /// An https link.
+    pub url: String,
+    /// The agent found it in a readable source.
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// The agent's check of an action (`check_project_actions`): a suggestion, never applied by itself.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedCheck {
+    /// `done`, `in_progress`, `not_started` or `unknown`.
+    pub status: String,
+    #[serde(default)]
+    pub evidence: Option<String>,
+    /// An https link, or none.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// When the agent checked it (RFC 3339).
+    pub checked_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -193,6 +248,8 @@ pub struct SharedMeetingPreview {
     pub segments: usize,
     pub decisions: usize,
     pub actions: usize,
+    /// References of the summary.
+    pub refs: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -329,7 +386,7 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
         let name = format!("meetings/{id}.json");
         let raw = entry(&mut zip, &name, MAX_UNZIPPED_BYTES)?.ok_or_else(|| invalid(format!("réunion {id} absente")))?;
         let m: SharedMeeting = serde_json::from_slice(&raw).map_err(|e| unreadable(&name, e))?;
-        let m = checked_meeting(m)?;
+        let m = checked_meeting(m, now)?;
         if m.share_id != *id {
             return Err(invalid("identifiant de partage invalide".into()));
         }
@@ -388,8 +445,10 @@ fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
 }
 
 /// The meeting with every field checked, its single-line fields cleaned and its multi-line texts
-/// rid of control characters.
-fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
+/// rid of control characters. `now`: the reader's clock (an action's check may not be dated more
+/// than [`MAX_CLOCK_AHEAD`] after it).
+fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeting> {
+    count("refs", m.refs.len(), MAX_REFS)?;
     count("decisions", m.decisions.len(), MAX_ITEMS)?;
     count("actions", m.actions.len(), MAX_ITEMS)?;
     count("speakers", m.speakers.len(), MAX_PEOPLE)?;
@@ -403,6 +462,17 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
         }),
         None => None,
     };
+    let mut refs = vec![];
+    for r in m.refs {
+        refs.push(SharedRef {
+            kind: opt_line("refs.kind", r.kind, MAX_REF_KEY)?,
+            reference: opt_line("refs.ref", r.reference, MAX_REF_KEY)?,
+            title: opt_line("refs.title", r.title, MAX_REF_TITLE)?,
+            url: link("refs", &r.url)?,
+            verified: r.verified,
+            note: opt_line("refs.note", r.note, MAX_NOTE)?,
+        });
+    }
     let mut decisions = vec![];
     for d in m.decisions {
         let text = line("decision", &d.text, MAX_ITEM_TEXT)?;
@@ -421,6 +491,7 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
             text,
             due: opt_line("due", a.due, MAX_NAME)?,
             status: if a.status == "done" { "done".into() } else { "open".into() },
+            check: a.check.map(|c| checked_check(c, now)).transpose()?,
         });
     }
     let mut speakers = vec![];
@@ -466,12 +537,35 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
         ended_at: m.ended_at,
         call_app: opt_line("call_app", m.call_app, MAX_NAME)?,
         summary,
+        refs,
         decisions,
         actions,
         speakers,
         participants,
         segments,
     })
+}
+
+/// An action's check: a known status, its evidence on one line, an https link or none, and a time
+/// at most [`MAX_CLOCK_AHEAD`] after the reader's clock (kept as written).
+fn checked_check(c: SharedCheck, now: jiff::Timestamp) -> Result<SharedCheck> {
+    if !crate::action_check::STATUSES.contains(&c.status.as_str()) {
+        return Err(invalid("statut inconnu dans check".into()));
+    }
+    let at = inbound::date::rfc3339("check.checked_at", &c.checked_at).map_err(bad_field)?;
+    inbound::date::not_after("check.checked_at", at, now, MAX_CLOCK_AHEAD).map_err(bad_field)?;
+    Ok(SharedCheck {
+        status: c.status,
+        evidence: opt_line("check.evidence", c.evidence, MAX_NOTE)?,
+        url: c.url.map(|u| link("check", &u)).transpose()?,
+        checked_at: c.checked_at,
+    })
+}
+
+/// An https link of at most [`MAX_URL`] bytes, trimmed (`inbound::url::checked_url`); any other
+/// link is refused.
+fn link(field: &str, url: &str) -> Result<String> {
+    inbound::url::checked_url(url, MAX_URL, LINK_SCHEMES).ok_or_else(|| invalid(format!("lien invalide dans {field}")))
 }
 
 /// A share id: a UUID, written in its usual lowercase form.
@@ -512,6 +606,10 @@ fn opt_line(field: &str, s: Option<String>, max: usize) -> Result<Option<String>
 
 fn entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
     bounded(d, MAX_ENTRIES)
+}
+
+fn references<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    bounded(d, MAX_REFS)
 }
 
 fn items<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {

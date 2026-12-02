@@ -8,7 +8,7 @@ import type {
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
-  ImportOutcome, MeetingImport, Report, SharePreview,
+  ImportOutcome, MeetingImport, Report, ReportRef, SharePreview,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -698,8 +698,11 @@ export function createMockBackend(): Backend {
   type MockStenoFile = {
     format: 'steno-mock'; share_id: string; sender: string | null; exported_at: string; transcript: boolean;
     meeting: Meeting; report: Report | null; decisions: string[];
-    actions: Pick<Action, 'owner' | 'text' | 'due' | 'status'>[]; segments: Segment[];
+    actions: Pick<Action, 'owner' | 'text' | 'due' | 'status' | 'check'>[]; segments: Segment[];
+    /** The summary's https links (absent from files written before they were shared). */
+    refs?: ReportRef[];
   };
+  const isHttps = (url: string | null | undefined) => !!url && /^https:\/\/[^\s@/?#]+/i.test(url.trim());
   const shareIds = new Map<string, string>(); // meeting id → share id
   const importedAt = new Map<string, string>(); // imported meeting id → exported_at of its file
   const imports = new Map<string, MeetingImport>();
@@ -955,7 +958,11 @@ export function createMockBackend(): Backend {
         format: 'steno-mock', share_id: shareIds.get(s.meeting.id)!, sender: settings.profile.name.trim() || null,
         exported_at: new Date().toISOString(), transcript: !!a.transcript, meeting: clone(s.meeting),
         report: clone(s.reports.at(-1) ?? null), decisions: s.decisions.filter((d) => !d.replaced_in).map((d) => d.text),
-        actions: s.actions.map((x) => ({ owner: x.owner, text: x.text, due: x.due, status: x.status })),
+        actions: s.actions.map((x) => ({
+          owner: x.owner, text: x.text, due: x.due, status: x.status,
+          check: x.check && { ...x.check, url: isHttps(x.check.url) ? x.check.url : null },
+        })),
+        refs: clone(s.refs.filter((r) => isHttps(r.url))),
         segments: a.transcript ? s.segments.filter((x) => !x.private && !x.is_echo).map((x) => ({ ...x, speaker: s.speakers.find((p) => p.label === x.speaker)?.display_name ?? x.speaker })) : [],
       };
       return utf8Base64(JSON.stringify(file));
@@ -968,6 +975,7 @@ export function createMockBackend(): Backend {
         meetings: [{
           share_id: file.share_id, title: file.meeting.title ?? '', started_at: file.meeting.started_at, ended_at: file.meeting.ended_at,
           segments: file.segments.length, decisions: file.decisions.length, actions: file.actions.length,
+          refs: file.refs?.length ?? 0,
         }],
         existing: local ? {
           meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at,
@@ -984,6 +992,7 @@ export function createMockBackend(): Backend {
         if (!a.update || !newer) return { meeting_id: local, status: 'existing' } satisfies ImportOutcome;
         const s = find(local);
         if (file.report) s.reports.push({ ...file.report, meeting_id: local, version: s.reports.length + 1, generated_at: iso(new Date()), correlated: false });
+        s.refs = clone(file.refs ?? []);
         importedAt.set(local, file.exported_at);
         const previous = imports.get(local);
         if (previous) imports.set(local, { ...previous, from: file.sender, exported_at: file.exported_at });
@@ -998,7 +1007,7 @@ export function createMockBackend(): Backend {
         confidential: !!a.confidential || !!project?.confidential, agent_provider: null,
       };
       meetings.unshift({
-        meeting, speakers: [], notes: [], requests: [], refs: [], drafts: [],
+        meeting, speakers: [], notes: [], requests: [], refs: clone(file.refs ?? []), drafts: [],
         segments: file.segments.map((x, i) => ({ ...x, id: nextIds.seg(), meeting_id: id, seq: i + 1, channel: 'them' as const, private: false, is_echo: false, request_id: null })),
         reports: file.report ? [{ ...file.report, meeting_id: id, version: 1, correlated: false }] : [],
         decisions: file.decisions.map((text) => ({ id: nextIds.decision(), meeting_id: id, text, created_at: iso(new Date()) })),

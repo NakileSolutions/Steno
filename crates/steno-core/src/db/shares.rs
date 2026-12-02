@@ -3,10 +3,10 @@
 
 use super::Db;
 use super::meetings::new_meeting_id;
-use super::reports::save_report;
-use crate::model::MeetingImport;
+use super::reports::{replace_refs, save_report};
+use crate::model::{ActionCheck, MeetingImport, ReportRef};
 use crate::now_iso;
-use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, SharedMeeting};
+use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, SharedCheck, SharedMeeting};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -66,6 +66,11 @@ fn local_text(t: &str) -> String {
     steno_protocol::iso8601(&local(t))
 }
 
+/// The instant of an RFC 3339 time, `None` when it cannot be read (then older than any other).
+fn instant(t: &str) -> Option<jiff::Timestamp> {
+    steno_protocol::parse_rfc3339(t).map(|t| t.timestamp())
+}
+
 /// A new meeting with the file's content: done, titled by the user, in the chosen project (which
 /// must exist and not be archived), confidential if asked or if that project is. Its id is made
 /// as for a meeting listened to, from the local time of its start.
@@ -112,10 +117,28 @@ fn create(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<String> {
     Ok(id)
 }
 
+/// The check an imported action keeps: the file's (its time in the local zone), unless the
+/// meeting's own check of the same action is more recent. A file without a check leaves the
+/// meeting's.
+fn kept_check(file: Option<&SharedCheck>, local: Option<&ActionCheck>) -> Option<ActionCheck> {
+    match (file, local) {
+        (Some(f), Some(l)) if instant(&l.checked_at) > instant(&f.checked_at) => Some(l.clone()),
+        (Some(f), _) => Some(ActionCheck {
+            status: f.status.clone(),
+            evidence: f.evidence.clone().unwrap_or_default(),
+            url: f.url.clone(),
+            checked_at: local_text(&f.checked_at),
+        }),
+        (None, l) => l.cloned(),
+    }
+}
+
 /// Writes the file's content into `meeting_id`: its transcript when the file has one (sentences of
 /// the call, none private, none an echo), the speakers' names it gives, its participants, its
-/// summary as a new version, its decisions and its actions. An action stays done when the meeting
-/// already had it done (same text), as when a summary is written again.
+/// summary as a new version with its references (replacing the meeting's), its decisions and its
+/// actions with their checks. An action stays done when the meeting already had it done (same
+/// text), as when a summary is written again, and keeps its own check when it is more recent than
+/// the file's.
 fn write_content(t: &Transaction<'_>, meeting_id: &str, m: &ImportedMeeting<'_>) -> Result<()> {
     let s = m.meeting;
     if m.manifest.transcript {
@@ -145,9 +168,33 @@ fn write_content(t: &Transaction<'_>, meeting_id: &str, m: &ImportedMeeting<'_>)
     if let Some(summary) = &s.summary {
         save_report(t, meeting_id, &summary.markdown, summary.provider.as_deref(), summary.model.as_deref(), false)?;
     }
+    let refs: Vec<ReportRef> = s
+        .refs
+        .iter()
+        .map(|r| ReportRef {
+            id: 0,
+            kind: r.kind.clone().unwrap_or_default(),
+            reference: r.reference.clone().unwrap_or_default(),
+            title: r.title.clone(),
+            url: Some(r.url.clone()),
+            verified: r.verified,
+            note: r.note.clone(),
+        })
+        .collect();
+    replace_refs(t, meeting_id, &refs)?;
     let done: Vec<String> = {
         let mut st = t.prepare("SELECT COALESCE(text, '') FROM actions WHERE meeting_id=?1 AND status='done'")?;
         let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let checks: Vec<(String, ActionCheck)> = {
+        let mut st = t.prepare(
+            "SELECT COALESCE(text, ''), check_status, COALESCE(check_evidence, ''), check_url, COALESCE(checked_at, '') \
+             FROM actions WHERE meeting_id=?1 AND check_status IS NOT NULL",
+        )?;
+        let rows = st.query_map([meeting_id], |r| {
+            Ok((r.get(0)?, ActionCheck { status: r.get(1)?, evidence: r.get(2)?, url: r.get(3)?, checked_at: r.get(4)? }))
+        })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
     t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
@@ -158,9 +205,23 @@ fn write_content(t: &Transaction<'_>, meeting_id: &str, m: &ImportedMeeting<'_>)
     }
     for a in &s.actions {
         let status = if a.status == "done" || done.contains(&a.text) { "done" } else { "open" };
+        let local = checks.iter().filter(|(text, _)| *text == a.text).map(|(_, c)| c).max_by_key(|c| instant(&c.checked_at));
+        let check = kept_check(a.check.as_ref(), local);
+        let check = check.as_ref();
         t.execute(
-            "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
-            params![meeting_id, a.owner, a.text, a.due, status],
+            "INSERT INTO actions (meeting_id, owner, text, due, status, check_status, check_evidence, check_url, checked_at) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                meeting_id,
+                a.owner,
+                a.text,
+                a.due,
+                status,
+                check.map(|c| &c.status),
+                check.map(|c| &c.evidence),
+                check.and_then(|c| c.url.as_ref()),
+                check.map(|c| &c.checked_at)
+            ],
         )?;
     }
     Ok(())

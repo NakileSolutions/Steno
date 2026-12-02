@@ -13,7 +13,8 @@ use anyhow::{Context, Result, bail};
 pub(crate) const KIND: &str = "check_actions";
 /// At most this many open actions per check (the most recent ones): one agent run, one budget.
 const MAX_ACTIONS: usize = 30;
-const STATUSES: &[&str] = &["done", "in_progress", "not_started", "unknown"];
+/// Statuses of a check (`actions.check_status`).
+pub(crate) const STATUSES: &[&str] = &["done", "in_progress", "not_started", "unknown"];
 
 /// Why the project's actions cannot be checked (or `None`): same rules as the correlation,
 /// which reads the same sources.
