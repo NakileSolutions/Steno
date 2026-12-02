@@ -266,6 +266,21 @@ pub struct MeetingDetail {
     pub decisions: Vec<Decision>,
     pub actions: Vec<Action>,
     pub drafts: Vec<Draft>,
+    /// Where the meeting came from when it was imported from a `.steno` file; absent for the
+    /// user's own meetings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<MeetingImport>,
+}
+
+/// An imported meeting's origin (`.steno` file, see `crate::share`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MeetingImport {
+    /// Name of the person who shared it, when the file gives one.
+    pub from: Option<String>,
+    /// When it was imported (first time).
+    pub imported_at: String,
+    /// When the file it was last imported or updated from was written (RFC 3339, UTC).
+    pub exported_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

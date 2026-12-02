@@ -199,7 +199,9 @@ Migrations after `001_init.sql` (the schema above):
 | `015_project_source_rev.sql` | `projects.source_rev INTEGER DEFAULT 0`: raised each time one of its meetings may no longer be read (made confidential, deleted, moved out), so that a run started before saves nothing; `project_status.inputs TEXT`: the summaries the status was written from (`<count>:<sum of versions>`, `NULL` = written before this column). `requests.context_project INTEGER`, `requests.context_rev INTEGER`: project whose meetings an answer may quote, and its revision then. `jobs.claim TEXT`: the run a job was claimed by. Indexes `actions(meeting_id)` and `jobs(meeting_id)`. Also makes confidential the meetings of confidential projects, and forgets what nothing tells the origin of, when there ever was a project: statuses and proposals, action checks, agent sessions, and the replay of earlier answers. |
 | `016_repo_ids_never_reused.sql` | `repos.id INTEGER PRIMARY KEY AUTOINCREMENT` (table rebuilt, rows kept): the id of a removed repository is never given to another one, so a project allowlist can never come to name a repository the user did not choose for it. Also drops from `projects.repo_ids` the ids of repositories removed before (an allowlist left empty becomes `[]`: no repository). |
 
-The three tables of `003` and `005` are children of `meetings` with `ON DELETE CASCADE`.
+| `017_shared_meetings.sql` | `meeting_shares(meeting_id PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, share_id TEXT NOT NULL UNIQUE, imported_from, imported_at, exported_at)`: meetings shared as `.steno` files (§5, "`.steno` files"). `share_id`: a random UUID given to a meeting the first time it is exported, or the one of the file it was imported from. For an imported meeting: `imported_from` (sender's name, `NULL` when the file gives none), `imported_at` and `exported_at` (when the file was written: its revision); all three `NULL` for the user's own meeting. "Delete everything" empties it. |
+
+The three tables of `003` and `005`, and `meeting_shares` (`017`), are children of `meetings` with `ON DELETE CASCADE`.
 
 ---
 
@@ -684,7 +686,7 @@ answers a status from it.
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data,
-install an update, write a file or request a permission only answer the main window
+install an update, write a file, export or import a `.steno` file or request a permission only answer the main window
 (`main_window_only` in `app/src-tauri/src/commands.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
@@ -734,7 +736,16 @@ type ActionCheck = { status: "done" | "in_progress" | "not_started" | "unknown";
 type Draft = { id: number; kind: string; target: string | null; body: string; created_at: string };
 type MeetingDetail = { meeting: Meeting; speakers: Speaker[]; notes: Note[]; requests: Request[];
   report: Report | null; report_versions: ReportVersion[]; refs: ReportRef[];
-  decisions: Decision[]; actions: Action[]; drafts: Draft[] };
+  decisions: Decision[]; actions: Action[]; drafts: Draft[];
+  import?: MeetingImport | null /* imported from a `.steno` file; absent for the user's own meetings */ };
+type MeetingImport = { from: string | null /* sender's name, when the file gives one */; imported_at: string;
+  exported_at: string /* when the file was written (its revision), RFC 3339 UTC */ };
+// What a `.steno` file holds (`inspect_meeting_file`): nothing is written.
+type SharePreview = { kind: "meeting"; sender: string | null; exported_at: string; transcript: boolean;
+  meetings: { share_id: string; title: string; started_at: string; ended_at: string | null;
+              segments: number; decisions: number; actions: number }[];
+  existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */ } | null };
+type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
   kind: "segment" | "report"; snippet: string; ts: string | null };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
@@ -855,6 +866,9 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `correlate` | `id` | `null` |
 | `export_meeting` | `id, format?: "markdown" \| "txt" \| "srt" \| "vtt"` | `string` (markdown complet par défaut ; `txt`/`srt`/`vtt` : transcription seule) |
 | `save_export` | `id, format` | `string \| null` (app : fenêtre « Enregistrer sous… » puis écriture ; null si annulé ou hors app) |
+| `export_meeting_file` | `id, transcript?: boolean` (default `false`) | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below). Gives the meeting its share id the first time. Refused for a confidential meeting and for a planned or live one |
+| `inspect_meeting_file` | `data: string` (base64, 32 MB at most) | `SharePreview`: what the file holds and the local meeting it already is; nothing is written |
+| `import_meeting_file` | `data: string` (base64, 32 MB at most), `projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there: nothing written) or `updated` (with `update`, a newer export of a meeting imported before). Refused, writing nothing, for an unknown or archived project |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
 | `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
@@ -925,6 +939,58 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (phrase jamais dite retirée ; événement `steno://segment_deleted`) |
+
+### `.steno` files
+
+A meeting shared with another Sténo user (`crates/steno-core/src/share/`). Sténo writes and reads
+the file; the user passes it on as they like, nothing is sent anywhere. Version 1 is a zip archive
+(deflate) holding:
+
+- `manifest.json`: `{ "format": "steno", "version": 1, "kind": "meeting", "exported_at": "<RFC 3339 UTC>",
+  "app_version": "<version>", "sender": "<profile.name> | null", "transcript": bool, "meetings": ["<share_id>"] }`;
+- `meetings/<share_id>.json`, one per listed meeting (one in a `meeting` file): `{ share_id (UUID), title,
+  started_at, ended_at, call_app, summary: { markdown, provider, model } | null, decisions: [{ text }],
+  actions: [{ owner, text, due, status: "open" | "done" }], speakers: [{ label, display_name }],
+  participants: [{ name }], segments: [{ ts, t0, t1, speaker, text }] }`. `segments` only when
+  `transcript` is true.
+
+Unknown fields are ignored (a later version 1 may add some); a higher `version` is refused with « this
+file was made by a newer version of Sténo ».
+
+**Export** (`export_meeting_file`, `steno export <id> --format steno`): refused for a confidential
+meeting (a meeting of a confidential project is), also when it becomes confidential while the file is
+written, and for a `planned` or `live` one. The transcript has no private sentence and no echo. The
+user's own voice (speaker `Moi`, or channel `me` outside an in-person meeting) and the actions they own
+(`Moi` or `Me`, whatever the case) take `profile.name`, or « Expéditeur » / "Sender" without one.
+Renamed speakers take their name; the others keep their label (`Eux-3`), which the recipient's Sténo
+shows in its own language. `speakers` is therefore written empty; read from a file, its entries rename those labels. Only standing decisions are written (a
+decision replaced in a confidential meeting still stands). Never the audio, notes, questions, drafts,
+meeting context, documents, references or participants' emails. The meeting keeps its `share_id`
+(`meeting_shares`) from one export to the next; an imported meeting keeps the one of its file. The
+file is read back as the recipient will read it before it is returned.
+
+**Reading** (untrusted input): 32 MB at most (checked on the base64 before decoding), 1,000 zip entries
+at most, 128 MB decompressed at most over the entries read (1 MB for `manifest.json`), each entry read
+with a bound whatever size it declares; only the manifest and the meetings it lists are read. Not a zip,
+no manifest or another `format`: « this file is not a Sténo file »; another `kind`: « this kind of Sténo
+file is not supported yet ». Every listed meeting must be there; share ids are UUIDs, times RFC 3339.
+Limits: 200,000 segments, 5,000 decisions or actions, 1,000 speakers or participants; title 500
+characters, a name, owner, due date, provider, model or call app 200, a segment 20,000, a decision or an
+action 5,000, the summary 2 MB. Single-line fields (title, names, speaker, owner, due date, provider,
+model, call app, decisions, actions) lose their control characters and line breaks. An unknown action
+status is `open`; empty decisions, actions and participants are left out.
+
+**Import** (`import_meeting_file`, `steno import`), in one transaction, no AI call and no job. A
+`share_id` already known (the user's own meeting, or imported before) writes nothing (`existing`),
+unless the file is a newer export (`exported_at`) of an imported meeting and `update` is asked
+(`updated`): its transcript (when the file has one), speakers' names, participants, summary (a new
+version), decisions and actions are replaced; an action the meeting had done stays done (same text);
+its title, project and confidentiality stay the recipient's. Otherwise a new meeting (`created`): id
+`YYYY-MM-DD-HHMM-<slug>` from the local time of `started_at`, status `done`, `title_source = "user"`,
+times in the local zone, sentences on channel `them` (none private, none an echo), participants as
+`manual` without email, the summary as a version not correlated, actions with their status. It is
+confidential when asked, when its project is, or when its title has an excluded word (Settings →
+Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
 
 ### Événements (`listen`)
 

@@ -11,7 +11,7 @@ import type {
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
-  AgentCapabilities, LocalModelStatus,
+  AgentCapabilities, LocalModelStatus, ImportOutcome, SharePreview,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -304,6 +304,19 @@ export const api = {
   exportMeeting: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt' = 'markdown') =>
     call<string>('export_meeting', format === 'markdown' ? { id } : { id, format }),
   saveExport: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt') => call<string | null>('save_export', { id, format }),
+  /** The meeting as a `.steno` file (base64), with its transcript (never the asides) when asked. */
+  exportMeetingFile: (id: string, transcript = false) =>
+    call<string>('export_meeting_file', transcript ? { id, transcript } : { id }),
+  /** What a `.steno` file holds and the local meeting it already is; nothing is written. */
+  inspectMeetingFile: async (file: Blob) => call<SharePreview>('inspect_meeting_file', { data: await fileBase64(file) }),
+  /** Imports a `.steno` file; `update`: a newer export of a meeting imported before replaces its content. */
+  importMeetingFile: async (file: Blob, options: { projectId?: number | null; confidential?: boolean; update?: boolean } = {}) =>
+    call<ImportOutcome>('import_meeting_file', {
+      data: await fileBase64(file),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
   printWindow: () => call<null>('print_window'),
   pauseMeeting: () => call<null>('pause_meeting'),
   resumeMeeting: () => call<null>('resume_meeting'),

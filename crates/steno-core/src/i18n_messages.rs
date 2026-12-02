@@ -108,6 +108,28 @@ static TABLE: &[(&str, &str)] = &[
     ("action introuvable", "action not found"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
+    // ------------------------------------------------------------ share/, core/share.rs (.steno files)
+    ("ce fichier n'est pas un fichier Sténo", "this file is not a Sténo file"),
+    (
+        "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour",
+        "this file was made by a newer version of Sténo: update Sténo",
+    ),
+    ("ce type de fichier Sténo n'est pas encore pris en charge", "this kind of Sténo file is not supported yet"),
+    ("fichier Sténo trop volumineux (plus de {} Mo)", "Sténo file too large (over {} MB)"),
+    ("fichier Sténo trop complexe ({} fichiers internes)", "Sténo file too complex ({} internal files)"),
+    ("fichier Sténo trop volumineux une fois décompressé (plus de {} Mo)", "Sténo file too large once decompressed (over {} MB)"),
+    ("fichier Sténo invalide : {}", "invalid Sténo file: {}"),
+    ("un fichier de réunion contient une seule réunion", "a meeting file holds exactly one meeting"),
+    ("réunion {} absente", "meeting {} missing"),
+    ("contenu de {} illisible ({})", "unreadable content of {} ({})"),
+    ("identifiant de partage invalide", "invalid share identifier"),
+    ("date invalide dans {}", "invalid date in {}"),
+    ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
+    ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
+    ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),
+    ("écriture du fichier Sténo", "writing the Sténo file"),
+    ("réunion confidentielle : partage impossible", "confidential meeting: it cannot be shared"),
+    ("cette réunion n'a pas encore eu lieu", "this meeting has not taken place yet"),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),

@@ -116,6 +116,15 @@ Only the latest version of the main branch receives security fixes.
 - **Switching to confidential mid-meeting**: the meeting's pending jobs (summary, correlation,
   export, requests) are cancelled, running agent runs are stopped, and automatic export never
   writes a confidential meeting.
+- **Shared meetings (`.steno` files)**: Sténo only writes the file (`steno export <id> --format
+  steno`) and reads one you give it (`steno import`); nothing is sent anywhere, you pass the file
+  on yourself. A confidential meeting is never exported; the file holds no audio, notes, requests,
+  context, documents, asides, echoes or participants' emails, and the transcript only when asked.
+  A received file is untrusted input: its size (32 MB), number of entries (1,000) and what it
+  decompresses (128 MB, each entry read with a bound) are limited, every field is checked
+  (identifiers, dates, counts, lengths) and names lose their line breaks and control characters
+  before they can reach an agent prompt; nothing in it is run, and the import makes no AI call
+  and queues no job. Imported meetings keep the confidential flag you choose (or their project's).
 - **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the

@@ -35,6 +35,7 @@ pub(crate) mod prompts;
 pub mod quota;
 pub mod report;
 pub mod settings;
+pub mod share;
 pub mod sidecar;
 pub(crate) mod text;
 pub mod updates;

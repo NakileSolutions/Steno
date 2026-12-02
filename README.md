@@ -117,6 +117,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   meeting or project, and always under the same read-only policy.
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles.
+- **Share a meeting with another Sténo user** (command line for now): `steno export <id> --format
+  steno` writes a `.steno` file (summary, decisions, actions, participants' names and, with
+  `--transcript`, the transcript without asides); `steno import <file>.steno` adds it to their
+  Sténo, recognises a file already imported and updates it from a newer export with `--update`.
+  Never a confidential meeting; nothing is sent anywhere, you pass the file on yourself.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
   read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
   actions with their checks, standing decisions) and filters every tool by project.
@@ -325,7 +330,7 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings) |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Give your agent read-only access to your meetings: `steno skill install` (or Settings →
 Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and

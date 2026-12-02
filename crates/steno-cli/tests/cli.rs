@@ -118,6 +118,48 @@ fn export_markdown_sans_apartes() {
     assert!(!md.contains("entretien annuel"));
 }
 
+/// A meeting shared as a `.steno` file and imported on another install (another `STENO_HOME`): its
+/// summary and public transcript arrive, its asides never; importing it again changes nothing.
+#[test]
+fn steno_file_to_another_install() {
+    let h = home();
+    let id = meeting_id(h);
+    let dir = h.join("export-steno");
+    let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "nothing on the standard output");
+    let file = dir.join(format!("{id}.steno"));
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"), "a zip archive");
+
+    let other = std::env::temp_dir().join(format!("steno-cli-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).unwrap();
+    let out = steno(&other).args(["import", file.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.starts_with("Réunion importée : "), "{printed}");
+    let imported = printed.split_whitespace().last().unwrap().to_string();
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert_eq!(list.lines().count(), 1, "{list}");
+    assert!(list.contains("Daily ORION") && list.contains(&imported), "{list}");
+    let md = steno(&other).args(["export", &imported]).output().unwrap();
+    let md = String::from_utf8_lossy(&md.stdout);
+    assert!(md.contains("## Décisions"), "{md}");
+    assert!(md.contains("verrou de créneau"), "{md}");
+    assert!(!md.contains("entretien annuel"), "asides are never shared");
+
+    let again = steno(&other).args(["import", file.to_str().unwrap()]).output().unwrap();
+    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(String::from_utf8_lossy(&again.stdout).trim(), format!("Réunion déjà présente : {imported}"));
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert_eq!(list.lines().count(), 1, "{list}");
+    let _ = std::fs::remove_dir_all(&other);
+
+    // One meeting at a time, and `--transcript` only goes with `--format steno`.
+    assert!(!steno(h).args(["export", "--all", "--format", "steno"]).output().unwrap().status.success());
+    assert!(!steno(h).args(["export", &id, "--transcript"]).output().unwrap().status.success());
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();

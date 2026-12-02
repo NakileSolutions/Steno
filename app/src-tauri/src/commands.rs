@@ -388,6 +388,62 @@ pub(crate) async fn save_export(
     Ok(Some(path.display().to_string()))
 }
 
+/// The meeting as a `.steno` file, in base64 (written off the main thread). Gives the meeting its
+/// share id the first time: main window only.
+#[tauri::command]
+pub(crate) async fn export_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    transcript: Option<bool>,
+) -> R<String> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.export_meeting_file(&id, transcript.unwrap_or(false)).map(|b| steno_core::share::encode_base64(&b))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
+/// What a `.steno` file (base64) holds, read off the main thread; writes nothing.
+#[tauri::command]
+pub(crate) async fn inspect_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+) -> R<steno_core::share::SharePreview> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || steno_core::share::decode_base64(&data).and_then(|b| core.inspect_meeting_file(&b)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(er)
+}
+
+/// Imports a `.steno` file (base64), off the main thread.
+#[tauri::command]
+pub(crate) async fn import_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    project_id: Option<i64>,
+    confidential: Option<bool>,
+    update: Option<bool>,
+) -> R<steno_core::share::ImportOutcome> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    let options =
+        steno_core::share::ImportOptions { project_id, confidential: confidential.unwrap_or(false), update: update.unwrap_or(false) };
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::decode_base64(&data).and_then(|b| core.import_meeting_file(&b, &options))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
 /// Impression de la fenêtre principale (« Enregistrer au format PDF » dans la fenêtre système).
 #[tauri::command]
 pub(crate) fn print_window(window: tauri::WebviewWindow) -> R<()> {

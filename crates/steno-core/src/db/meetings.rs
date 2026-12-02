@@ -7,10 +7,30 @@ use crate::core::RunScope;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// Id of a new meeting that starts at `start` (in its zone): `YYYY-MM-DD-HHMM-<title slug>`
+/// (`reunion` without a title or for one with no letter or digit), followed by `-2`, `-3`… when
+/// it is taken.
+pub(super) fn new_meeting_id(c: &Connection, start: &jiff::ZonedDateTime, title: Option<&str>) -> rusqlite::Result<String> {
+    let slug = crate::text::slugify(title.unwrap_or("reunion"));
+    let base = format!("{}-{}", start.strftime("%Y-%m-%d-%H%M"), if slug.is_empty() { "reunion" } else { &slug });
+    let mut id = base.clone();
+    let mut n = 2;
+    while c.query_row("SELECT 1 FROM meetings WHERE id=?1", [&id], |_| Ok(())).optional()?.is_some() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(id)
+}
 
 impl Db {
     // ---------------------------------------------------------------- réunions
+
+    /// Id for a new meeting that starts at `start` (see [`new_meeting_id`]).
+    pub(crate) fn new_meeting_id(&self, start: &jiff::ZonedDateTime, title: Option<&str>) -> Result<String> {
+        self.with(|c| new_meeting_id(c, start, title))
+    }
 
     /// Inserts a meeting, confidential if it says so or if its project is.
     pub fn insert_meeting(&self, m: &Meeting) -> Result<()> {

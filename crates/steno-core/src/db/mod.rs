@@ -11,6 +11,7 @@ mod rows;
 mod runtime;
 mod search;
 mod segments;
+mod shares;
 mod sources;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ pub(crate) use reports::NewSummary;
 pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
+pub(crate) use shares::ImportedMeeting;
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -45,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/014_calendar_series.sql"),
     include_str!("migrations/015_project_source_rev.sql"),
     include_str!("migrations/016_repo_ids_never_reused.sql"),
+    include_str!("migrations/017_shared_meetings.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

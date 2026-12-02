@@ -140,7 +140,40 @@ export type MeetingDetail = {
   decisions: Decision[];
   actions: Action[];
   drafts: Draft[];
+  /** Origin of a meeting imported from a `.steno` file; absent for the user's own meetings. */
+  import?: MeetingImport | null;
 };
+
+export type MeetingImport = {
+  /** Name of the person who shared it, when the file gives one. */
+  from: string | null;
+  imported_at: string;
+  /** When the file was written (its revision), RFC 3339 UTC. */
+  exported_at: string;
+};
+
+/** What a `.steno` file holds (`inspect_meeting_file`); nothing is written. */
+export type SharePreview = {
+  kind: 'meeting';
+  sender: string | null;
+  exported_at: string;
+  transcript: boolean;
+  meetings: SharedMeetingPreview[];
+  /** The local meeting it already is (the user's own or one imported before). */
+  existing: { meeting_id: string; newer: boolean } | null;
+};
+
+export type SharedMeetingPreview = {
+  share_id: string;
+  title: string;
+  started_at: string;
+  ended_at: string | null;
+  segments: number;
+  decisions: number;
+  actions: number;
+};
+
+export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };
 
 export type SearchHit = {
   meeting_id: string;
