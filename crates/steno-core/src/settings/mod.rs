@@ -189,6 +189,12 @@ fn normalized_app_id(id: &str) -> String {
 
 /// Longest Jira key pattern kept: it is pasted into the agent's instructions.
 pub(crate) const JIRA_KEY_PATTERN_MAX: usize = 200;
+/// Custom summary templates kept (`report.templates`); the next ones are dropped.
+pub(crate) const MAX_TEMPLATES: usize = 50;
+/// Longest custom template name kept, on one line.
+pub(crate) const MAX_TEMPLATE_NAME: usize = 120;
+/// Longest custom template instructions kept (characters, cut beyond).
+pub(crate) const MAX_TEMPLATE_INSTRUCTIONS: usize = 4_000;
 
 const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy", "profile", "report", "updates"];
 
@@ -312,10 +318,12 @@ impl Settings {
         // Modèles perso : nom obligatoire, identifiant unique dérivé du nom, distinct des modèles intégrés.
         let mut ids: std::collections::HashSet<String> = crate::report::BUILTIN_TEMPLATES.iter().map(|t| t.id.to_string()).collect();
         let mut templates = vec![];
+        // Name and instructions reach the summary prompt, and may come from imported team
+        // settings: a bounded number, a name on one line, instructions without control characters.
         for mut t in std::mem::take(&mut self.report.templates) {
-            t.name = t.name.trim().to_string();
-            t.instructions = t.instructions.trim().to_string();
-            if t.name.is_empty() {
+            t.name = crate::prompts::sanitize_inline(&t.name, MAX_TEMPLATE_NAME);
+            t.instructions = crate::prompts::sanitize_block(&t.instructions, MAX_TEMPLATE_INSTRUCTIONS);
+            if t.name.is_empty() || templates.len() >= MAX_TEMPLATES {
                 continue;
             }
             let mut id = t.id.trim().to_string();
