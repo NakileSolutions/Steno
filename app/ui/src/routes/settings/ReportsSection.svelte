@@ -87,10 +87,10 @@
     {#each settings.report.templates as tp, i (i)}
       <div class="tpl">
         <div class="row">
-          <input class="input grow" bind:value={tp.name} placeholder={t('Nom (ex. Note COMEX)')} aria-label={t('Nom du format')} />
+          <input class="input grow" maxlength="120" bind:value={tp.name} placeholder={t('Nom (ex. Note COMEX)')} aria-label={t('Nom du format')} />
           <button class="btn ghost sm icon" onclick={() => remove(i)} title={t('Supprimer ce format')} aria-label={t('Supprimer le format {name}', { name: tp.name })}><Icon name="trash" size={14} /></button>
         </div>
-        <textarea class="input" rows="3" bind:value={tp.instructions} placeholder={t('Consignes : structure, sections, ton, longueur… Ex. « Trois puces au plus, ton exécutif, chiffres en gras ».')} aria-label={t('Consignes du format {name}', { name: tp.name })}></textarea>
+        <textarea class="input" rows="3" maxlength="4000" bind:value={tp.instructions} placeholder={t('Consignes : structure, sections, ton, longueur… Ex. « Trois puces au plus, ton exécutif, chiffres en gras ».')} aria-label={t('Consignes du format {name}', { name: tp.name })}></textarea>
       </div>
     {/each}
     {#if fromExample}

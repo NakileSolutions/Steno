@@ -417,6 +417,31 @@ fn formats_perso_identifiants_uniques() {
 }
 
 #[test]
+fn custom_templates_are_bounded_and_cleaned() {
+    let mut s = Settings::default();
+    let t = |name: &str, instructions: &str| CustomTemplate { id: String::new(), name: name.into(), instructions: instructions.into() };
+    let long = "y".repeat(MAX_TEMPLATE_INSTRUCTIONS + 500);
+    s.report.templates = vec![
+        t("Note\n## Comex\u{7}", "Trois puces.\r\nTon exécutif.\u{0}\u{1b}[31m\u{2028}Chiffres en gras."),
+        t(&"n".repeat(MAX_TEMPLATE_NAME + 30), &long),
+    ];
+    s.report.templates.extend((0..MAX_TEMPLATES).map(|i| t(&format!("Format {i}"), "x")));
+    let v = s.validated().unwrap();
+    assert_eq!(v.report.templates.len(), MAX_TEMPLATES);
+    assert_eq!(v.report.templates[0].name, "Note ## Comex");
+    assert_eq!(v.report.templates[0].instructions, "Trois puces.\nTon exécutif.[31m\nChiffres en gras.");
+    assert!(v.report.templates[1].name.chars().count() <= MAX_TEMPLATE_NAME + 1);
+    assert_eq!(v.report.templates[1].instructions.chars().count(), MAX_TEMPLATE_INSTRUCTIONS);
+    // Imported team settings go through the same checks before they are saved (`import_settings`).
+    let toml = format!(
+        "[report]\ndefault_template = \"perso-long\"\n[[report.templates]]\nid = \"perso-long\"\nname = \"Long\"\ninstructions = \"\"\"{long}\"\"\"\n"
+    );
+    let imported = Settings::default().merge_team_toml(&toml).unwrap().validated().unwrap();
+    assert_eq!(imported.report.default_template, "perso-long");
+    assert_eq!(imported.report.templates[0].instructions.chars().count(), MAX_TEMPLATE_INSTRUCTIONS);
+}
+
+#[test]
 fn langue_systeme() {
     assert_eq!(lang_from_code("fr-FR"), "fr");
     assert_eq!(lang_from_code("en-US"), "en");

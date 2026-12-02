@@ -610,6 +610,11 @@ written as shown to them. Structure (valeurs par défaut) :
   decisions are never carried into the project's other meetings, and none of theirs into its
   summary. Off, or without a local model: no summary at all (`regenerate_report` refused), as
   before. Personal (not in team exports).
+- `report.templates` (custom summary formats, saved or imported with team settings): at most 50
+  (the next ones are dropped), a name on one line of at most 120 characters, instructions of at
+  most 4,000 characters (cut beyond) without control characters other than line breaks and tabs.
+  In the summary prompt, the chosen format's instructions sit in a data block, introduced as a
+  description of the summary's form only.
 - `privacy.auto_export_dir`: after each summary of a non-confidential meeting, an `export` job
   writes `<dir>/<meeting id>.md` (full Markdown export). A meeting made confidential (directly, live,
   or through its project) or deleted (`delete_meeting`, `delete_project` with its meetings,
