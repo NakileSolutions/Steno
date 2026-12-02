@@ -1,7 +1,9 @@
 //! App de bureau Sténo (Tauri 2) : barre de menu, fenêtre principale, notifications,
 //! raccourcis globaux. Toute la logique est dans `steno-core`.
-
-#![forbid(unsafe_code)]
+//!
+//! `unsafe` is denied (workspace lint), except in `island::native::raise`, which turns the raw
+//! NSWindow pointer that Tauri hands out into a reference (`#[expect(unsafe_code)]`, with its
+//! safety proof).
 
 mod commands;
 mod island;

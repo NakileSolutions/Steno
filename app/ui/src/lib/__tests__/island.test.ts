@@ -91,6 +91,29 @@ describe('island', () => {
     expect(target.textContent).not.toContain('Synthetic second sentence');
   });
 
+  it('merges with the camera notch: the time and the waveform on either side of it', async () => {
+    await render();
+    const island = target.querySelector<HTMLElement>('.island')!;
+    expect(island.classList.contains('notched')).toBe(false);
+    expect(target.querySelector('.camera')).toBeNull();
+
+    await emit('steno://island', { expanded: false, notch: { width: 185, height: 32 } });
+    expect(island.classList.contains('notched')).toBe(true);
+    expect(island.style.getPropertyValue('--notch-w')).toBe('185px');
+    expect(island.style.getPropertyValue('--notch-h')).toBe('32px');
+    // Nothing is drawn under the camera: the dot and waveform on the left, the time on the right.
+    const bar = target.querySelector('.bar')!;
+    expect([...bar.children].map((c) => c.className.split(' ').filter((n) => !n.startsWith('svelte-')).join(' '))).toEqual([
+      'ear left',
+      'camera',
+      'ear right',
+    ]);
+
+    // A screen without a notch: back to the pill below the menu bar.
+    await emit('steno://island', { expanded: false, notch: null });
+    expect(island.classList.contains('notched')).toBe(false);
+  });
+
   it('shows no text during an aside or for a confidential meeting', async () => {
     await render({ aside: true });
     await emit('steno://island', { expanded: true });

@@ -45,7 +45,7 @@
 </div>
 {#if isMac}
   <div class="field">
-    <div class="field-label">{t('Île pendant l’écoute')}<span class="hint">{t('En haut au centre de l’écran, sous l’encoche de la caméra : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.')}</span></div>
+    <div class="field-label">{t('Île pendant l’écoute')}<span class="hint">{t('En haut au centre de l’écran, fondue dans l’encoche de la caméra (sinon juste sous la barre de menus) : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.')}</span></div>
     <div class="field-body">
       <label class="check toggle"><span>{t('Afficher l’île')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.audio.island} /></label>
     </div>

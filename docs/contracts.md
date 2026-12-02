@@ -580,8 +580,10 @@ written as shown to them. Structure (valeurs par défaut) :
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
   `audio.end_grace_s` : obsolète, ignoré.
 - `audio.island` (macOS, default `true`, personal): while a meeting is listened to or paused, a
-  small window at the top centre of the screen with the menu bar, just below it (it hangs from
-  the camera notch on Macs that have one): a small waveform and the elapsed time; on hover, the
+  small black island at the top centre of the screen with the menu bar. On a screen with a camera
+  notch it merges with the notch (window above the menu bar, the notch widened by a side on
+  each side of it); elsewhere it is a pill just below the menu bar. Collapsed: a small waveform
+  and the elapsed time; on hover, the
   last three public sentences, Stop and, unless the AI is local only or the meeting
   confidential, a field to ask about the live meeting. No text during an aside or for a
   confidential meeting. Hidden while the main window is in the foreground. The window is
@@ -690,8 +692,8 @@ meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeti
 `projectId` (picked in the panel, preselected with `suggest_project`). The island (macOS,
 `audio.island`, window `island`) calls `live_state`, `get_settings`, `agent_capabilities`,
 `get_transcript` (`include_private: false` only), `stop_meeting` and `ask` (live meeting only);
-it receives the `steno://island` event (`{ expanded: boolean }`) when the cursor enters or
-leaves it.
+it receives the `steno://island` event (`{ expanded: boolean, notch: { width, height } | null }`,
+points) when it is placed and when the cursor enters or leaves it.
 
 ### Types (TypeScript)
 

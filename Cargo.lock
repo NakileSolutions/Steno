@@ -4786,6 +4786,8 @@ dependencies = [
  "anyhow",
  "dirs 7.0.0",
  "mac-notification-sys",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "steno-core",

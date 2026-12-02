@@ -32,6 +32,8 @@
   });
 
   let expanded = $state(false);
+  /** Camera notch the island merges with (points), or none: a pill below the menu bar. */
+  let notch = $state<{ width: number; height: number } | null>(null);
   let segments = $state<Segment[]>([]);
   let query = $state('');
   let asked = $state<Request | null>(null);
@@ -65,7 +67,10 @@
 
   onMount(() => {
     const offs = [
-      onEvent('steno://island', ({ expanded: e }) => (expanded = e)),
+      onEvent('steno://island', (p) => {
+        expanded = p.expanded;
+        notch = p.notch ?? null;
+      }),
       onEvent('steno://segment', (seg) => {
         if (seg.meeting_id !== m?.id) return;
         segments = keep([...segments.filter((x) => x.id !== seg.id), seg]);
@@ -111,15 +116,22 @@
 <div
   class="island"
   class:expanded
+  class:notched={!!notch}
+  style:--notch-w={notch ? `${notch.width}px` : null}
+  style:--notch-h={notch ? `${notch.height}px` : null}
   role="status"
   aria-label={t('Sténo : {state}', { state: t(STATE_LABEL[s.state]) })}
   onmouseenter={() => hover(true)}
   onmouseleave={() => hover(false)}
 >
   <div class="bar">
-    <span class="dot" class:paused aria-hidden="true"></span>
-    <span class="wave"><Waveform me={s.levels.me} them={s.levels.them} active={!paused} bars={36} height={16} /></span>
-    <span class="time tnum">{paused ? t(STATE_LABEL.paused) : elapsed}</span>
+    <span class="ear left">
+      <span class="dot" class:paused aria-hidden="true"></span>
+      <span class="wave"><Waveform me={s.levels.me} them={s.levels.them} active={!paused} bars={notch ? 14 : 36} height={notch ? 14 : 16} /></span>
+    </span>
+    <!-- The camera sits here when the island merges with the notch: nothing is drawn under it. -->
+    {#if notch}<span class="camera" aria-hidden="true"></span>{/if}
+    <span class="ear right"><span class="time tnum">{paused ? t(STATE_LABEL.paused) : elapsed}</span></span>
   </div>
 
   {#if expanded}
@@ -179,12 +191,51 @@
     width: 400px;
     border-radius: 20px;
   }
+  /* Merged with the camera notch: flush with the top of the screen, the notch widened by two
+     ears of --ear (EAR in app/src-tauri/src/island.rs), as high as the notch. */
+  .island.notched {
+    --ear: 72px;
+    width: calc(var(--notch-w) + 2 * var(--ear));
+    min-height: var(--notch-h);
+    border-radius: 0 0 14px 14px;
+    box-shadow: none;
+  }
+  .island.notched.expanded {
+    width: 400px;
+    border-radius: 0 0 22px 22px;
+  }
   .bar {
     display: flex;
     align-items: center;
     gap: 8px;
     height: 32px;
     padding: 0 12px;
+  }
+  .ear {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ear.left {
+    flex: 1;
+  }
+  .notched .bar {
+    height: var(--notch-h);
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .notched .ear {
+    flex: 0 0 var(--ear);
+    padding: 0 10px;
+    box-sizing: border-box;
+  }
+  .notched .ear.right {
+    justify-content: flex-end;
+  }
+  .camera {
+    flex: 0 0 var(--notch-w);
   }
   .dot {
     width: 7px;

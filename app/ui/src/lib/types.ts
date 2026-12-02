@@ -639,7 +639,7 @@ export type EventMap = {
   'steno://navigate': { route: string };
   'steno://settings': Settings;
   'steno://local-model': LocalDownload;
-  /** Sent to the island window (macOS) when the cursor enters or leaves it. */
-  'steno://island': { expanded: boolean };
+  /** Sent to the island window (macOS): expanded or not, and the camera notch it merges with (points). */
+  'steno://island': { expanded: boolean; notch?: { width: number; height: number } | null };
 };
 export type EventName = keyof EventMap;

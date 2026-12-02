@@ -54,8 +54,8 @@ const en: Record<string, string> = {
   'Transcription': 'Transcription',
   'Fin de phrase': 'End of sentence',
   'Île pendant l’écoute': 'Island while listening',
-  'En haut au centre de l’écran, sous l’encoche de la caméra : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.':
-    'At the top centre of the screen, below the camera notch: listening in progress and its duration. On hover: the latest sentences, Stop and Ask Sténo. Hidden while the Sténo window is in front; no text during an aside or a confidential meeting.',
+  'En haut au centre de l’écran, fondue dans l’encoche de la caméra (sinon juste sous la barre de menus) : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.':
+    'At the top centre of the screen, merged with the camera notch (otherwise just below the menu bar): listening in progress and its duration. On hover: the latest sentences, Stop and Ask Sténo. Hidden while the Sténo window is in front; no text during an aside or a confidential meeting.',
   'Afficher l’île': 'Show the island',
   'Silence qui termine une phrase.': 'Silence that ends a sentence.',
   'Retranscription finale': 'Final re-transcription',

@@ -24,8 +24,9 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   autres (son de l'app de l'appel). Pause, micro coupé dans Sténo, suppression d'une phrase,
   filtre des phrases inventées sur du bruit. Votre vocabulaire (noms de services, d'équipe, de produits)
   corrige leur orthographe, et les sigles épelés sont écrits comme tels (« p d f » → « PDF », « plan b » → « plan B »).
-- **Île** (macOS) : pendant l'écoute, une petite île noire en haut au centre de l'écran, sous
-  l'encoche de la caméra, montre que Sténo écoute et depuis combien de temps. Au survol : les
+- **Île** (macOS) : pendant l'écoute, une petite île noire en haut au centre de l'écran, fondue
+  dans l'encoche de la caméra (une pastille sous la barre de menus sur les écrans sans encoche),
+  montre que Sténo écoute et depuis combien de temps. Au survol : les
   dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier
   plan, jamais de texte en aparté ni en réunion confidentielle ; désactivable dans Réglages → Audio.
 - **Réunions en présentiel** : tout passe par le micro de l'ordinateur, les intervenants sont distingués
