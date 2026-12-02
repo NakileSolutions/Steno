@@ -520,11 +520,11 @@ written as shown to them. Structure (valeurs par défaut) :
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
                "auto_export_dir": null, "excluded_titles": [],
-               "consent_reminder": true,   // rappel de consentement au lancement d'une réunion
+               "consent_reminder": true,   // consent reminder when a meeting starts
                "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
                "theme": "auto",       // auto | light | dark (thème natif de toutes les fenêtres)
-               "language": "auto" },  // auto | fr | en (langue de l'interface)
+               "language": "auto" },  // auto | fr | en (language of the interface and of the summaries)
   "report": { "default_template": "standard",   // format utilisé quand la réunion n'en choisit pas
               "ask_context_on_stop": false,      // fenêtre de contexte à l'arrêt (sinon arrêt en un clic)
               "context_delay_s": 60,             // délai avant la rédaction pour ajouter du contexte (0 = immédiat)
@@ -542,8 +542,8 @@ written as shown to them. Structure (valeurs par défaut) :
   défaut du CLI ; texte libre accepté) et `effort` (niveau de réflexion, vide = défaut du CLI ;
   valeurs proposées par l'agent, voir `AgentInfo.efforts`). `agent.models` est l'ancien format
   (modèle par niveau pour l'agent par défaut), encore lu si `tiers.*.model` est vide.
-- Bornes appliquées à l'enregistrement (valeurs hors bornes ramenées dedans) :
-  `agent.max_parallel` de 1 à 8, `audio.silence_ms` de 500 à 3000, `report.context_delay_s` au plus 600.
+- Ranges applied on save (values outside a range are brought back into it):
+  `agent.max_parallel` from 1 to 8, `audio.silence_ms` from 500 to 3000, `report.context_delay_s` at most 600.
 - `voice.feedback` : `none | system | headset`. `voice.feedback_device` : UID de la sortie où
   jouer le signal (`null` = sortie par défaut ; `headset` sans périphérique choisi = sortie par
   défaut si c'est un casque, sinon rien).
