@@ -80,7 +80,7 @@ impl Settings {
     /// by `validated`, as on every save.
     pub(crate) fn merge_team_toml(&self, input: &str) -> Result<Settings> {
         crate::inbound::bytes::check_size(input.as_bytes(), MAX_TEAM_TOML_BYTES as u64)
-            .map_err(|_| anyhow::anyhow!("réglages trop volumineux (plus de {} Mo)", MAX_TEAM_TOML_BYTES / 1024 / 1024))?;
+            .map_err(|_too_large| anyhow::anyhow!("réglages trop volumineux (plus de {} Mo)", MAX_TEAM_TOML_BYTES / 1024 / 1024))?;
         let mut incoming: toml::Table = toml::from_str(input).context("TOML invalide")?;
         crate::inbound::version::take_toml_version(&mut incoming, TEAM_TOML_FORMAT)?;
         remove_personal_fields(&mut incoming);
@@ -161,8 +161,8 @@ impl Settings {
             }
         }
         out.privacy.excluded_titles = excluded;
-        if out.correlation.mode == "auto" && self.correlation.mode != "auto" {
-            out.correlation.mode = self.correlation.mode.clone();
+        if out.correlation.mode == CorrelationMode::Auto && self.correlation.mode != CorrelationMode::Auto {
+            out.correlation.mode = self.correlation.mode;
         }
         let mut words = self.correlation.exclude_words.clone();
         for w in word_list(&out.correlation.exclude_words) {

@@ -3,7 +3,7 @@
 use crate::agents::ToolAccess;
 use crate::core::{AgentCall, Inner, RunOrigin, SourcesChanged};
 use crate::events::CoreEvent;
-use crate::model::{Meeting, Project, ReportRef, Tier};
+use crate::model::{CorrelationMode, JobKind, Meeting, Project, ReportRef, Tier};
 use crate::prompts::Sources;
 use anyhow::{Context, Result, bail};
 
@@ -14,8 +14,8 @@ pub(crate) const UNREADABLE: &str = "projet illisible";
 
 /// Correlation mode of a meeting: its project's when the project sets one, else the meeting's
 /// (copied from the settings when listening started). The settings' « off » still wins.
-fn meeting_mode(project: Option<&Project>, meeting: &Meeting) -> Option<String> {
-    project.and_then(|p| p.correlation.clone()).or_else(|| meeting.correlation.clone())
+fn meeting_mode(project: Option<&Project>, meeting: &Meeting) -> Option<CorrelationMode> {
+    project.and_then(|p| p.correlation).or(meeting.correlation)
 }
 
 /// The meeting's project; an unreadable or missing one is an error, never "no project".
@@ -46,7 +46,7 @@ fn blocked_by(inner: &Inner, meeting: &Meeting, project: Option<&Project>) -> Op
     if project.is_some_and(|p| p.confidential) {
         return Some("projet confidentiel : aucun appel IA");
     }
-    if s.correlation.mode == "off" || meeting_mode(project, meeting).as_deref() == Some("off") {
+    if s.correlation.mode == CorrelationMode::Off || meeting_mode(project, meeting) == Some(CorrelationMode::Off) {
         return Some(DISABLED);
     }
     if s.correlation.is_excluded(meeting.title.as_deref()) {
@@ -64,8 +64,8 @@ pub(crate) fn should_auto(inner: &Inner, meeting: &Meeting) -> bool {
             return false;
         }
     };
-    let mode = meeting_mode(project.as_ref(), meeting).unwrap_or_else(|| inner.settings().correlation.mode.clone());
-    mode == "auto" && blocked_by(inner, meeting, project.as_ref()).is_none()
+    let mode = meeting_mode(project.as_ref(), meeting).unwrap_or_else(|| inner.settings().correlation.mode);
+    mode == CorrelationMode::Auto && blocked_by(inner, meeting, project.as_ref()).is_none()
 }
 
 /// What a correlation of the meeting works with now: its agent and model, repositories and connectors.
@@ -88,7 +88,7 @@ fn origin_of(inner: &Inner, meeting: &Meeting, sources: &Sources) -> Result<RunO
 /// meeting changes project before its turn comes.
 pub(crate) fn enqueue(inner: &Inner, meeting: &Meeting) -> Result<()> {
     // Not queued if the meeting became confidential since `meeting` was read.
-    if inner.db.enqueue_meeting_job("correlate", &meeting.id, &serde_json::json!({ "origin": origin(inner, meeting)? }))? {
+    if inner.db.enqueue_meeting_job(JobKind::Correlate, &meeting.id, &serde_json::json!({ "origin": origin(inner, meeting)? }))? {
         inner.jobs_notify.notify_one();
     }
     Ok(())

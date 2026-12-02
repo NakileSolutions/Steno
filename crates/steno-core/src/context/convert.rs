@@ -79,7 +79,12 @@ pub(super) fn document_text(name: &str, bytes: &[u8]) -> Result<(String, bool)> 
         if matches!(extension(name).as_str(), "docx" | "odt") && !bytes.starts_with(b"PK") {
             return portable_document_text(name, bytes);
         }
-        textutil_text(name, bytes).map(|t| (t, false)).or_else(|e| portable_document_text(name, bytes).map_err(|_| e))
+        textutil_text(name, bytes).map(|t| (t, false)).or_else(|e| {
+            portable_document_text(name, bytes).map_err(|portable| {
+                tracing::debug!("document not readable without textutil either: {portable:#}");
+                e
+            })
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -10,7 +10,7 @@ use steno_core::core::Core;
 use steno_core::core::CoreOptions;
 use steno_core::db::Db;
 use steno_core::live::SidecarSpec;
-use steno_core::model::Request;
+use steno_core::model::{CorrelationMode, JobKind, Request};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -135,7 +135,7 @@ async fn replay_fixture(c: &Core) -> String {
     assert_eq!(m.title.as_deref(), Some("Daily ORION"), "titre repris de la fenêtre Teams");
     assert_eq!(m.call_app.as_deref(), Some("teams"));
     let id = m.id;
-    wait_until("segments reçus", 30, || c.db().segments(&id, true, true).unwrap().len() as i64 == n).await;
+    wait_until("segments reçus", 30, || i64::try_from(c.db().segments(&id, true, true).unwrap().len()).unwrap() == n).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     // La fin de l'appel Teams (dernier événement du fichier) n'arrête pas l'écoute.
     assert_eq!(c.db().get_meeting(&id).unwrap().unwrap().status, "live");
@@ -313,7 +313,7 @@ async fn daily_complete_compte_rendu_et_correlation() {
     assert!(actions.len() >= 2);
 
     // Corrélation « à la demande » (défaut) : aucune tâche sans clic.
-    assert!(!c.db().has_job("correlate", &id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Correlate, &id, &["pending", "running", "done", "error"]).unwrap());
     c.correlate(&id).unwrap();
     wait_until("corrélation", 60, || c.db().get_report(&id).unwrap().unwrap().version == 2).await;
     let r2 = c.db().get_report(&id).unwrap().unwrap();
@@ -324,7 +324,7 @@ async fn daily_complete_compte_rendu_et_correlation() {
 
     // Corrélation désactivée : refusée, aucune tâche.
     let mut s = c.settings();
-    s.correlation.mode = "off".into();
+    s.correlation.mode = CorrelationMode::Off;
     c.save_settings(s).unwrap();
     assert!(c.correlate(&id).is_err());
     c.shutdown();
@@ -365,7 +365,7 @@ async fn confidential_meeting_summary_is_local_only() {
     install_test_model();
     let c = core("confidential", None);
     let mut s = c.settings();
-    s.correlation.mode = "auto".into();
+    s.correlation.mode = CorrelationMode::Auto;
     s.privacy.auto_export_dir = Some(env().join("exports").display().to_string());
     c.save_settings(s).unwrap();
     assert_eq!(c.settings().agent.provider, "claude-code", "a cloud agent writes the other summaries");
@@ -380,7 +380,7 @@ async fn confidential_meeting_summary_is_local_only() {
     assert!(job.contains("budget confidentiel"), "written by the local AI");
     assert!(last_prompt_with("budget confidentiel").is_none(), "never sent to the cloud agent");
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!c.db().has_job("correlate", &m.id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Correlate, &m.id, &["pending", "running", "done", "error"]).unwrap());
     assert!(!env().join("exports").join(format!("{}.md", m.id)).exists(), "never exported");
     assert!(c.correlate(&m.id).is_err(), "no correlation");
 
@@ -497,7 +497,7 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     let c = core("local", Some(cat_sidecar()));
     let mut s = c.settings();
     s.agent.provider = "local".into();
-    s.correlation.mode = "auto".into();
+    s.correlation.mode = CorrelationMode::Auto;
     c.save_settings(s).unwrap();
     assert!(c.agent_capabilities().local_only);
 
@@ -528,7 +528,7 @@ async fn local_ai_writes_the_summary_and_nothing_else() {
     assert!(reqs.iter().any(|r| r.intent == "note" && r.status == "done"));
     // No correlation, even in automatic mode; questions and correlation refused by the core.
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!c.db().has_job("correlate", &id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Correlate, &id, &["pending", "running", "done", "error"]).unwrap());
     assert!(steno_core::core::LocalOnly::find(&c.correlate(&id).unwrap_err()));
     assert!(steno_core::core::LocalOnly::find(&c.ask("où en est APP-1234 ?", None, "text").unwrap_err()));
     assert!(steno_core::core::LocalOnly::find(&c.ask_history("qu'a-t-on décidé ?", "text").unwrap_err()));
@@ -542,7 +542,7 @@ async fn exclusions_et_confidentialite() {
     }
     let c = core("exclusions", None);
     let mut s = c.settings();
-    s.correlation.mode = "auto".into();
+    s.correlation.mode = CorrelationMode::Auto;
     c.save_settings(s).unwrap();
 
     // Réunion « 1:1 » : compte rendu oui, corrélation automatique non.
@@ -551,7 +551,7 @@ async fn exclusions_et_confidentialite() {
     c.stop_meeting().await.unwrap();
     wait_until("compte rendu 1:1", 60, || c.db().get_meeting(&m.id).unwrap().unwrap().status == "done").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!c.db().has_job("correlate", &m.id, &["pending", "running", "done", "error"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Correlate, &m.id, &["pending", "running", "done", "error"]).unwrap());
 
     // Réunion normale en mode auto : corrélation lancée après le compte rendu.
     let m2 = c.start_meeting(Some("Daily".into())).await.unwrap();
@@ -695,19 +695,19 @@ async fn switch_to_confidential_without_export_or_job() {
     // context delay, and an export queued for later.
     let m2 = c.start_meeting(Some("Point primes".into())).await.unwrap();
     c.stop_meeting().await.unwrap();
-    assert!(c.db().has_job("report", &m2.id, &["pending"]).unwrap(), "summary queued when listening stops");
-    c.db().enqueue_job_at("export", Some(&m2.id), &serde_json::json!({}), Some("2999-01-01T00:00:00Z")).unwrap();
-    assert!(c.db().has_job("export", &m2.id, &["pending"]).unwrap());
+    assert!(c.db().has_job(JobKind::Report, &m2.id, &["pending"]).unwrap(), "summary queued when listening stops");
+    c.db().enqueue_job_at(JobKind::Export, Some(&m2.id), &serde_json::json!({}), Some("2999-01-01T00:00:00Z")).unwrap();
+    assert!(c.db().has_job(JobKind::Export, &m2.id, &["pending"]).unwrap());
     c.set_confidential(&m2.id, true).unwrap();
-    assert!(!c.db().has_job("report", &m2.id, &["pending", "running"]).unwrap());
-    assert!(c.db().has_job("report", &m2.id, &["cancelled"]).unwrap());
-    assert!(!c.db().has_job("export", &m2.id, &["pending", "running"]).unwrap());
-    assert!(c.db().has_job("export", &m2.id, &["cancelled"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Report, &m2.id, &["pending", "running"]).unwrap());
+    assert!(c.db().has_job(JobKind::Report, &m2.id, &["cancelled"]).unwrap());
+    assert!(!c.db().has_job(JobKind::Export, &m2.id, &["pending", "running"]).unwrap());
+    assert!(c.db().has_job(JobKind::Export, &m2.id, &["cancelled"]).unwrap());
     // Export started anyway: nothing is written for a confidential meeting. It is the only job
     // that may write to the folder, and its file is in place before it is marked done.
-    c.db().enqueue_job("export", Some(&m2.id), &serde_json::json!({})).unwrap();
-    wait_until("export traité", 30, || !c.db().has_job("export", &m2.id, &["pending", "running"]).unwrap()).await;
-    assert!(c.db().has_job("export", &m2.id, &["done"]).unwrap(), "the export ran");
+    c.db().enqueue_job(JobKind::Export, Some(&m2.id), &serde_json::json!({})).unwrap();
+    wait_until("export traité", 30, || !c.db().has_job(JobKind::Export, &m2.id, &["pending", "running"]).unwrap()).await;
+    assert!(c.db().has_job(JobKind::Export, &m2.id, &["done"]).unwrap(), "the export ran");
     let written: Vec<_> = std::fs::read_dir(&out).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
     assert!(written.is_empty(), "export of a confidential meeting: {written:?}");
     assert!(c.db().get_report(&m.id).unwrap().is_none());
@@ -724,11 +724,11 @@ async fn switch_to_confidential_without_export_or_job() {
     // Misclick: switching back to non-confidential restarts the cancelled summary.
     let m4 = c.start_meeting(Some("Point planning".into())).await.unwrap();
     c.stop_meeting().await.unwrap();
-    wait_until("compte rendu planifié", 30, || c.db().has_job("report", &m4.id, &["pending"]).unwrap()).await;
+    wait_until("compte rendu planifié", 30, || c.db().has_job(JobKind::Report, &m4.id, &["pending"]).unwrap()).await;
     c.set_confidential(&m4.id, true).unwrap();
-    assert!(c.db().has_job("report", &m4.id, &["cancelled"]).unwrap());
+    assert!(c.db().has_job(JobKind::Report, &m4.id, &["cancelled"]).unwrap());
     c.set_confidential(&m4.id, false).unwrap();
-    assert!(c.db().has_job("report", &m4.id, &["pending", "running", "done", "error"]).unwrap(), "summary restarted");
+    assert!(c.db().has_job(JobKind::Report, &m4.id, &["pending", "running", "done", "error"]).unwrap(), "summary restarted");
     c.shutdown();
 }
 
@@ -1137,7 +1137,7 @@ async fn contexte_documents_et_format_du_compte_rendu() {
         confidential: false,
         agent_provider: None,
         agent_session_id: None,
-        correlation: Some("on_demand".into()),
+        correlation: Some(CorrelationMode::OnDemand),
         call_app: None,
         project_id: None,
     };
@@ -1217,7 +1217,7 @@ async fn delai_de_contexte_avant_la_redaction() {
         confidential: false,
         agent_provider: None,
         agent_session_id: None,
-        correlation: Some("on_demand".into()),
+        correlation: Some(CorrelationMode::OnDemand),
         call_app: None,
         project_id: None,
     };
@@ -1236,7 +1236,7 @@ async fn delai_de_contexte_avant_la_redaction() {
         })
         .unwrap();
     let start = steno_core::db::utc_in(20);
-    c.db().enqueue_job_at("report", Some(&m.id), &serde_json::json!({}), Some(&start)).unwrap();
+    c.db().enqueue_job_at(JobKind::Report, Some(&m.id), &serde_json::json!({}), Some(&start)).unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(c.db().get_report(&m.id).unwrap().is_none(), "la rédaction attend la fin du délai");
     assert_eq!(c.meeting_context(&m.id).unwrap().report_at.as_deref(), Some(start.as_str()));

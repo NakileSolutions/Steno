@@ -49,7 +49,7 @@ pub(crate) fn models_dir() -> PathBuf {
 }
 
 fn threads() -> i32 {
-    std::thread::available_parallelism().map(|n| n.get().clamp(1, 4) as i32).unwrap_or(2)
+    std::thread::available_parallelism().ok().and_then(|n| i32::try_from(n.get().min(4)).ok()).unwrap_or(2)
 }
 
 // MARK: - Téléchargement
@@ -284,7 +284,7 @@ impl SileroVad {
                 threshold: 0.5,
                 min_silence_duration: 0.1,
                 min_speech_duration: 0.05,
-                window_size: VAD_FRAME as i32,
+                window_size: i32::try_from(VAD_FRAME)?,
                 max_speech_duration: 600.0,
             },
             sample_rate: 16_000,

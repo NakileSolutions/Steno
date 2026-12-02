@@ -102,19 +102,19 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
         match c.get("cmd").and_then(|x| x.as_str()).unwrap_or("") {
             "start" => {
                 *capturing = true;
-                emit(&json!({"type": "state", "state": "listening"}))
+                emit(&json!({"type": "state", "state": "listening"}));
             }
             "stop" => {
                 *capturing = false;
-                emit(&json!({"type": "state", "state": "stopped"}))
+                emit(&json!({"type": "state", "state": "stopped"}));
             }
             "pause" => {
                 *capturing = false;
-                emit(&json!({"type": "state", "state": "paused"}))
+                emit(&json!({"type": "state", "state": "paused"}));
             }
             "resume" => {
                 *capturing = true;
-                emit(&json!({"type": "state", "state": "listening"}))
+                emit(&json!({"type": "state", "state": "listening"}));
             }
             "aside" => *aside = c.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
             // Liste des apps surveillées : le rejeu annonce les appels du fichier tels quels.
@@ -127,7 +127,7 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
             // Rejeu : pas d'audio, la transcription du fichier est gardée telle quelle.
             "retranscribe" => emit(&json!({"type": "retranscription", "meeting_id": c["meeting_id"], "items": []})),
             "calendar_events" => {
-                emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())))
+                emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())));
             }
             "permissions" | "request_permission" => emit(&permissions),
             "shutdown" => return false,

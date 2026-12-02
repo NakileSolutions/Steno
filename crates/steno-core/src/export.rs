@@ -56,7 +56,7 @@ pub(crate) fn file_name(db: &Db, id: &str, format: &str) -> Result<String> {
 
 /// Horodatage de sous-titre : `00:01:02,345` (SRT) ou `00:01:02.345` (WebVTT).
 fn stamp(t: f64, vtt: bool) -> String {
-    let ms = (t.max(0.0) * 1000.0).round() as u64;
+    let ms = crate::text::whole((t * 1000.0).round());
     let (h, m, s, ms) = (ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000);
     format!("{h:02}:{m:02}:{s:02}{}{ms:03}", if vtt { '.' } else { ',' })
 }

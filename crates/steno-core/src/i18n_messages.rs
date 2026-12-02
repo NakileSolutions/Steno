@@ -353,7 +353,6 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle invalide : {}", "invalid model: {}"),
     ("motif des clés Jira trop long ({} caractères au plus)", "Jira key pattern too long ({} characters at most)"),
     // ------------------------------------------------------------ jobs.rs
-    ("type de tâche inconnu : {}", "unknown job type: {}"),
     ("request_id manquant", "missing request_id"),
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
@@ -393,7 +392,7 @@ static TABLE: &[(&str, &str)] = &[
         "PDF protégé par chiffrement non pris en charge : enregistrez-en une copie sans protection",
         "encrypted PDF not supported: save an unprotected copy of it",
     ),
-    // ------------------------------------------------------------ api.rs, commands.rs
+    // ------------------------------------------------------------ api.rs, commands/
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
     ("version introuvable", "version not found"),
     ("statut inconnu", "unknown status"),
@@ -794,7 +793,7 @@ pub(crate) mod tests {
     /// a run was dropped.
     #[test]
     fn blocked_reasons_are_translated() {
-        use crate::model::{Meeting, ProjectSettings};
+        use crate::model::{CorrelationMode, Meeting, ProjectSettings};
         let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
         let project = core.create_project("Nova").unwrap().project.id;
         let m = Meeting {
@@ -819,10 +818,10 @@ pub(crate) mod tests {
             seen.push(fr);
         };
         check(&Meeting { confidential: true, ..m.clone() }, "confidential meeting: no AI calls");
-        check(&Meeting { correlation: Some("off".into()), ..m.clone() }, "correlation is disabled");
+        check(&Meeting { correlation: Some(CorrelationMode::Off), ..m.clone() }, "correlation is disabled");
         check(&Meeting { project_id: Some(9999), ..m.clone() }, "unreadable project");
         let mut s = core.settings();
-        s.correlation.mode = "on_demand".into();
+        s.correlation.mode = CorrelationMode::OnDemand;
         s.correlation.exclude_words = vec!["entretien".into()];
         core.save_settings(s).unwrap();
         check(&m, "the title contains an exclusion word");
@@ -836,7 +835,7 @@ pub(crate) mod tests {
             localize("en", &format!("Vérification des actions impossible : {reason}")),
             "Cannot check the actions: confidential project: no AI calls"
         );
-        let off = crate::model::Project { confidential: false, correlation: Some("off".into()), ..p };
+        let off = crate::model::Project { confidential: false, correlation: Some(CorrelationMode::Off), ..p };
         assert_translated(&crate::action_check::blocked_reason(&core.inner, &off).unwrap());
         assert_translated(&crate::core::SourcesChanged::default().to_string());
     }

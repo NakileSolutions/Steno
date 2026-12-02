@@ -4,6 +4,7 @@
 //! L'identifiant (`id`) est le nom du nœud PulseAudio (`alsa_input.usb-…`), stable d'un
 //! branchement à l'autre, comme l'UID Core Audio sur macOS.
 
+use crate::resample::samples;
 use crate::text::natural_cmp;
 use steno_protocol::AudioDevice;
 
@@ -92,8 +93,8 @@ pub(crate) fn detect_tone() -> Vec<f32> {
     let rate = TONE_RATE as f64;
     let mut out = vec![];
     for (freq, dur) in notes {
-        let n = (dur * rate).round() as usize;
-        let fade_n = ((0.008 * rate) as usize).min(n / 2).max(1);
+        let n = samples((dur * rate).round());
+        let fade_n = samples(0.008 * rate).min(n / 2).max(1);
         let w = 2.0 * std::f64::consts::PI * freq / rate;
         for i in 0..n {
             let mut env = 1.0;
@@ -103,6 +104,7 @@ pub(crate) fn detect_tone() -> Vec<f32> {
                 env = (n - i) as f64 / fade_n as f64;
             }
             let decay = (-6.0 * i as f64 / rate).exp();
+            #[expect(clippy::cast_possible_truncation, reason = "a sample within ±`gain`, played as f32")]
             out.push((gain * env * decay * (w * i as f64).sin()) as f32);
         }
     }
@@ -182,7 +184,7 @@ mod tests {
     #[test]
     fn signal() {
         let t = detect_tone();
-        assert_eq!(t.len(), (0.055f64 * 48_000.0).round() as usize + (0.065f64 * 48_000.0).round() as usize);
+        assert_eq!(t.len(), 2_640 + 3_120);
         let peak = t.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.1 && peak < 0.19);
         assert_eq!(t[0], 0.0);

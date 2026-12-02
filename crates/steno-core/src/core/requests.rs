@@ -43,24 +43,24 @@ impl Core {
 
     /// Question sur l'historique des réunions.
     pub fn ask_history(&self, query: &str, origin: &str) -> Result<Request> {
-        self.ask_history_in(query, origin, None)
+        self.ask_history_in(query, origin, RequestScope::AllMeetings)
     }
 
-    /// Question about the history of one project's meetings (`None`: all meetings). Refused for
-    /// a confidential project: no AI call.
-    pub fn ask_history_in(&self, query: &str, origin: &str, project_id: Option<i64>) -> Result<Request> {
+    /// Question about the history of the meetings in `scope`. Refused for a confidential project: no
+    /// AI call.
+    pub fn ask_history_in(&self, query: &str, origin: &str, scope: RequestScope) -> Result<Request> {
         // « arrête l'écoute », « annule » are commands, not questions about past meetings.
         if self.control_intent(query).is_some() {
             return self.ask(query, None, origin);
         }
         self.inner.require_agent_features()?;
-        if let Some(pid) = project_id {
+        if let RequestScope::Project(pid) = scope {
             let p = self.inner.db.get_project(pid)?.context("projet introuvable")?;
             if p.confidential {
                 bail!("projet confidentiel : aucun appel IA");
             }
         }
-        create_request_in(&self.inner, None, origin, Intent::History, query.trim(), None, &[], project_id)
+        create_request_in(&self.inner, None, origin, Intent::History, query.trim(), None, &[], scope)
     }
 
     pub fn cancel_request(&self, id: &str) -> Result<()> {
@@ -82,10 +82,10 @@ pub(crate) fn create_request(
     verb: Option<&str>,
     segment_ids: &[i64],
 ) -> Result<Request> {
-    create_request_in(inner, meeting_id, origin, intent, query, verb, segment_ids, None)
+    create_request_in(inner, meeting_id, origin, intent, query, verb, segment_ids, RequestScope::AllMeetings)
 }
 
-/// [`create_request`] about one project (a question on its meetings only).
+/// [`create_request`] that may only draw from the past meetings in `scope`.
 #[expect(clippy::too_many_arguments, reason = "the request's fields, passed through")]
 pub(crate) fn create_request_in(
     inner: &Inner,
@@ -95,7 +95,7 @@ pub(crate) fn create_request_in(
     query: &str,
     verb: Option<&str>,
     segment_ids: &[i64],
-    project_id: Option<i64>,
+    scope: RequestScope,
 ) -> Result<Request> {
     let meeting = match meeting_id {
         Some(id) => inner.db.get_meeting(id)?,
@@ -118,7 +118,7 @@ pub(crate) fn create_request_in(
         summary: None,
         answer_md: None,
         tools_used: vec![],
-        project_id,
+        project_id: scope.project_id(),
     };
     let finish = |r: &mut Request, status: &str, summary: String, answer: String| {
         r.status = status.into();
@@ -214,15 +214,15 @@ pub(crate) fn create_request_in(
     let aside = origin == "hotkey";
     if r.status == "queued" && matches!(intent, Intent::Cancel | Intent::Stop) {
         // Not an AI job: never waits behind `agent.max_parallel` (the search it cancels).
-        inner.db.enqueue_job("control", r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
+        inner.db.enqueue_job(JobKind::Control, r.meeting_id.as_deref(), &serde_json::json!({ "request_id": r.id }))?;
     } else if r.status == "queued" {
         // The project also in the job: without it, a question whose project was deleted would look
         // like a question about every meeting.
-        let payload = match r.project_id {
-            Some(p) => serde_json::json!({ "request_id": r.id, "project_id": p }),
-            None => serde_json::json!({ "request_id": r.id }),
+        let payload = match scope {
+            RequestScope::Project(p) => serde_json::json!({ "request_id": r.id, "project_id": p }),
+            RequestScope::AllMeetings => serde_json::json!({ "request_id": r.id }),
         };
-        inner.db.enqueue_job("request", r.meeting_id.as_deref(), &payload)?;
+        inner.db.enqueue_job(JobKind::Request, r.meeting_id.as_deref(), &payload)?;
         inner.jobs_notify.notify_one();
         inner.emit(CoreEvent::Notify {
             title: inner.tr("🔎 Je cherche…", "🔎 Searching…"),

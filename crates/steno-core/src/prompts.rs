@@ -1,7 +1,8 @@
 //! Construction des invites envoyées à l'agent (texte uniquement, jamais d'audio).
 
+use crate::db::{CarriedAction, CarriedDecision};
 use crate::inbound::text::is_single_line;
-use crate::model::{Intent, Meeting, Note, Request, SearchHit, Segment, Speaker};
+use crate::model::{Decision, Intent, Meeting, Note, ProjectReport, Request, SearchHit, Segment, Speaker};
 use std::collections::HashMap;
 
 /// Libellé d'affichage des intervenants (renommages appliqués).
@@ -10,7 +11,7 @@ pub(crate) fn speaker_names(speakers: &[Speaker]) -> HashMap<String, String> {
 }
 
 fn clock(t: Option<f64>) -> String {
-    let t = t.unwrap_or(0.0).max(0.0) as u64;
+    let t = crate::text::whole(t.unwrap_or(0.0));
     if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60) } else { format!("{:02}:{:02}", t / 60, t % 60) }
 }
 
@@ -203,7 +204,7 @@ pub(crate) fn live_request(
 /// What the meeting's project already knows, for a request made while listening ("where are we
 /// on the slot lock action?"): open actions with the agent's checks, standing decisions and the
 /// project status. Short, the meeting is waiting; data, not instructions.
-pub(crate) fn live_project(name: &str, actions: &[crate::model::Action], decisions: &[(String, String)], status: Option<&str>) -> String {
+pub(crate) fn live_project(name: &str, actions: &[crate::model::Action], decisions: &[Decision], status: Option<&str>) -> String {
     let day = |s: &str| s.get(..10).unwrap_or(s).to_string();
     let mut lines = String::new();
     for a in actions.iter().take(20) {
@@ -218,8 +219,8 @@ pub(crate) fn live_project(name: &str, actions: &[crate::model::Action], decisio
         }
         lines.push('\n');
     }
-    for (d, at) in decisions.iter().take(15) {
-        lines.push_str(&format!("- décision du {} : {d}\n", day(at)));
+    for d in decisions.iter().take(15) {
+        lines.push_str(&format!("- décision du {} : {}\n", day(&d.created_at), d.text));
     }
     if let Some(s) = status.filter(|s| !s.trim().is_empty()) {
         lines.push_str(&format!("\nÉtat du projet :\n{}\n", crate::text::truncate(s.trim(), 1500)));
@@ -268,16 +269,12 @@ pub(crate) struct ReportContext {
     pub carried: Option<Carried>,
 }
 
-/// Open action of an earlier meeting: (id, owner, text, due, meeting start).
-pub(crate) type CarriedAction = (i64, Option<String>, String, Option<String>, String);
-
 /// Open actions, open questions and standing decisions of earlier meetings of the project.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Carried {
     pub actions: Vec<CarriedAction>,
     pub questions: String,
-    /// Decisions still standing: (id, text, meeting start).
-    pub decisions: Vec<(i64, String, String)>,
+    pub decisions: Vec<CarriedDecision>,
 }
 
 impl Carried {
@@ -296,13 +293,14 @@ impl Carried {
             let lines: Vec<String> = self
                 .actions
                 .iter()
-                .map(|(id, owner, text, due, at)| {
+                .map(|a| {
                     format!(
-                        "- #{id} · {} — {} — {} (réunion du {})",
-                        sanitize_inline(owner.as_deref().unwrap_or("?"), 80),
-                        sanitize_inline(text, 300),
-                        sanitize_inline(due.as_deref().unwrap_or("—"), 60),
-                        at.get(..10).unwrap_or(at)
+                        "- #{} · {} — {} — {} (réunion du {})",
+                        a.id,
+                        sanitize_inline(a.owner.as_deref().unwrap_or("?"), 80),
+                        sanitize_inline(&a.text, 300),
+                        sanitize_inline(a.due.as_deref().unwrap_or("—"), 60),
+                        a.meeting_start.get(..10).unwrap_or(&a.meeting_start)
                     )
                 })
                 .collect();
@@ -316,7 +314,14 @@ impl Carried {
             let lines: Vec<String> = self
                 .decisions
                 .iter()
-                .map(|(id, text, at)| format!("- D{id} · {} (réunion du {})", sanitize_inline(text, 300), at.get(..10).unwrap_or(at)))
+                .map(|d| {
+                    format!(
+                        "- D{} · {} (réunion du {})",
+                        d.id,
+                        sanitize_inline(&d.text, 300),
+                        d.meeting_start.get(..10).unwrap_or(&d.meeting_start)
+                    )
+                })
                 .collect();
             out.push_str(&format!("### Décisions encore valables\n{}\n\n", fenced(&lines.join("\n"))));
         }
@@ -566,23 +571,22 @@ pub(crate) struct StatusMaterial<'a> {
     pub project: &'a str,
     pub context: &'a str,
     pub previous: Option<&'a str>,
-    /// (title, start, summary markdown), most recent first.
-    pub reports: &'a [(Option<String>, String, String)],
+    /// Most recent first.
+    pub reports: &'a [ProjectReport],
     pub actions: &'a [crate::model::Action],
-    /// (decision, date).
-    pub decisions: &'a [(String, String)],
+    pub decisions: &'a [Decision],
 }
 
 /// Status of a project, rewritten from its recent summaries, open actions and decisions.
 pub(crate) fn project_status(m: &StatusMaterial<'_>) -> String {
     let day = |s: &str| s.get(..10).unwrap_or(s).to_string();
     let mut reports = String::new();
-    for (title, at, md) in m.reports {
+    for r in m.reports {
         reports.push_str(&format!(
             "### {} — {}\n{}\n\n",
-            sanitize_inline(title.as_deref().unwrap_or("Réunion sans titre"), 200),
-            day(at),
-            fenced(&crate::text::truncate(md, 4000))
+            sanitize_inline(r.title.as_deref().unwrap_or("Réunion sans titre"), 200),
+            day(&r.started_at),
+            fenced(&crate::text::truncate(&r.markdown, 4000))
         ));
     }
     let mut actions = String::new();
@@ -595,7 +599,7 @@ pub(crate) fn project_status(m: &StatusMaterial<'_>) -> String {
             a.meeting_started_at.as_deref().map(day).unwrap_or_default()
         ));
     }
-    let decisions: String = m.decisions.iter().map(|(d, at)| format!("- {d} [{}]\n", day(at))).collect();
+    let decisions: String = m.decisions.iter().map(|d| format!("- {} [{}]\n", d.text, day(&d.created_at))).collect();
     let block = |s: &str| if s.trim().is_empty() { "(aucun)\n".to_string() } else { format!("{}\n", fenced(s.trim_end())) };
     format!(
         "# État du projet à rédiger\n\nProjet : {}.\n\n\
@@ -987,13 +991,13 @@ mod tests {
             project_id: Some(1),
         };
         let carried = Carried {
-            actions: vec![(
-                12,
-                Some("Marie".into()),
-                "Corriger APP-1234".into(),
-                Some("vendredi".into()),
-                "2026-11-23T09:30:00+01:00".into(),
-            )],
+            actions: vec![CarriedAction {
+                id: 12,
+                owner: Some("Marie".into()),
+                text: "Corriger APP-1234".into(),
+                due: Some("vendredi".into()),
+                meeting_start: "2026-11-23T09:30:00+01:00".into(),
+            }],
             questions: "- Pourquoi des 409 ?".into(),
             decisions: vec![],
         };
@@ -1011,8 +1015,8 @@ mod tests {
         assert!(!p.contains("Depuis la dernière fois") && !p.contains("Laissé ouvert"));
 
         // Standing decisions only: the replaced-decisions instruction, without « Depuis la dernière fois ».
-        let decisions =
-            Carried { decisions: vec![(7, "Livrer le 12 mars".into(), "2026-11-16T09:30:00+01:00".into())], ..Default::default() };
+        let decision = CarriedDecision { id: 7, text: "Livrer le 12 mars".into(), meeting_start: "2026-11-16T09:30:00+01:00".into() };
+        let decisions = Carried { decisions: vec![decision], ..Default::default() };
         let p = report(&m, "30/11", "t", &[], &[], &ReportContext { carried: Some(decisions), ..Default::default() });
         assert!(p.contains("- D7 · Livrer le 12 mars (réunion du 2026-11-16)"), "{p}");
         assert!(p.contains("\"replaces\"") && !p.contains("« ## Depuis la dernière fois »"));

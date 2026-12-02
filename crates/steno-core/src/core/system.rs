@@ -39,8 +39,9 @@ impl Core {
         }
         // Appelée hors du moteur asynchrone (commande synchrone), `tokio::spawn` paniquerait et
         // arrêterait l'app : on refuse proprement.
-        let rt = tokio::runtime::Handle::try_current()
-            .map_err(|_| anyhow::anyhow!("installation impossible hors du moteur asynchrone de l'app"))?;
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            bail!("installation impossible hors du moteur asynchrone de l'app");
+        };
         let inner = self.inner.clone();
         let tasks = inner.tasks.clone();
         tasks.spawn_on(

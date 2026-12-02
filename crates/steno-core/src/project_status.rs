@@ -5,11 +5,9 @@
 
 use crate::core::{AgentCall, Inner, SourcesChanged};
 use crate::events::CoreEvent;
-use crate::model::{Project, Tier};
+use crate::model::{Decision, JobKind, Project, ProjectReport, Tier};
 use anyhow::{Context, Result, bail};
 
-/// Job kind, payload `{"project_id": <id>}`.
-pub(crate) const KIND: &str = "project_status";
 /// Summaries sent: the most recent ones.
 const MAX_REPORTS: usize = 6;
 const MAX_DECISIONS: usize = 20;
@@ -23,7 +21,7 @@ pub(crate) fn blocked_reason(project: &Project) -> Option<String> {
 
 /// Queues a status update unless one is already pending or running (`false` then).
 pub(crate) fn enqueue(inner: &Inner, project_id: i64) -> Result<bool> {
-    let queued = inner.db.enqueue_project_job(KIND, project_id)?;
+    let queued = inner.db.enqueue_project_job(JobKind::ProjectStatus, project_id)?;
     if queued {
         inner.jobs_notify.notify_one();
     }
@@ -66,25 +64,25 @@ pub(crate) async fn run(inner: &Inner, project_id: i64) -> Result<()> {
     }
     // Read before anything else: what changes from here on makes the status stale, or refused.
     let inputs = inner.db.status_inputs(project_id)?.context("projet introuvable")?;
-    let reports: Vec<(Option<String>, String, String)> = inner
+    let reports: Vec<ProjectReport> = inner
         .db
         .project_reports(project_id)?
         .into_iter()
         .take(MAX_REPORTS)
-        .map(|r| (r.title, r.started_at, crate::report::remove_section(&r.markdown, crate::correlate::SECTION)))
+        .map(|r| ProjectReport { markdown: crate::report::remove_section(&r.markdown, crate::correlate::SECTION), ..r })
         .collect();
     // Asked while there was one: its meeting was withdrawn before its turn came.
     if reports.is_empty() {
         return Ok(());
     }
     let actions = crate::action_check::open_actions(inner, project_id)?;
-    let mut decisions = Vec::new();
+    let mut decisions: Vec<Decision> = Vec::new();
     for d in inner.db.list_decisions(None, Some(project_id))? {
         if decisions.len() == MAX_DECISIONS {
             break;
         }
         if d.replaced_in.is_none() && !inner.db.get_meeting(&d.meeting_id)?.map(|m| m.confidential).unwrap_or(true) {
-            decisions.push((d.text, d.created_at));
+            decisions.push(d);
         }
     }
     let previous = inner.db.project_status(project_id)?.map(|s| s.markdown);

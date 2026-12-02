@@ -161,7 +161,7 @@ impl AgentAdapter for OpenCode {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("OpenCode ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "OpenCode", bin: BIN })?;
+        let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "OpenCode", bin: BIN })?;
         let mut prompt = req.prompt.clone();
         if req.tools == ToolAccess::None {
             prompt.push_str("\n\nN'utilise aucun outil : réponds directement.");

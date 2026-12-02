@@ -184,6 +184,7 @@ fn delay_reset(message: &str, now: &ZonedDateTime) -> Option<Timestamp> {
     }
     // Whole seconds, rounded up. Bounded by `MAX_RESET_WAIT` in `quota_reset`; a huge delay
     // saturates instead of wrapping.
+    #[expect(clippy::cast_possible_truncation, reason = "a float-to-integer `as` saturates, and the value is capped at i64::MAX")]
     let secs = (ms / 1_000.0).ceil().min(i64::MAX as f64) as i64;
     now.timestamp().checked_add(SignedDuration::from_secs(secs)).ok()
 }

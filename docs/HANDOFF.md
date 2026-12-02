@@ -61,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
-  (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
+  (`app/src-tauri/src/commands/`, one file per domain) and `steno serve` (`steno_core::api::dispatch`) expose
   exactly the same commands (110 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.

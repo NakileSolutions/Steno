@@ -9,5 +9,5 @@ fn main() {
         let policy = args.get(2).map(std::path::PathBuf::from).unwrap_or_default();
         std::process::exit(steno_core::policy::hook_entry(&policy));
     }
-    steno_app_lib::run()
+    steno_app_lib::run();
 }

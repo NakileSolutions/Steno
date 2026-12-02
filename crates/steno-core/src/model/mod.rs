@@ -1,5 +1,9 @@
 //! Types de données partagés (base, app, CLI). Voir docs/contracts.md §5.
 
+mod domain;
+
+pub use domain::{CheckStatus, CorrelationMode, JobKind, RequestScope};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
@@ -85,7 +89,7 @@ pub struct Meeting {
     pub confidential: bool,
     pub agent_provider: Option<String>,
     pub agent_session_id: Option<String>,
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     /// App de visio de l'appel (teams, slack…), `room` pour une réunion en présentiel,
     /// `None` si l'écoute a démarré sans appel.
     #[serde(default)]
@@ -235,11 +239,26 @@ pub struct Action {
     pub check: Option<ActionCheck>,
 }
 
+/// Action about to be saved with its meeting's summary.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewAction {
+    pub owner: Option<String>,
+    pub text: String,
+    pub due: Option<String>,
+}
+
+/// Earlier decision that a meeting replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedDecision {
+    pub id: i64,
+    /// Text of the new decision.
+    pub by: String,
+}
+
 /// What the agent found about an open action in the project's readable sources.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActionCheck {
-    /// `done`, `in_progress`, `not_started` or `unknown`.
-    pub status: String,
+    pub status: CheckStatus,
     pub evidence: String,
     pub url: Option<String>,
     pub checked_at: String,
@@ -319,7 +338,7 @@ pub struct Connector {
 pub struct Job {
     pub id: i64,
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: JobKind,
     pub meeting_id: Option<String>,
     pub payload: serde_json::Value,
     pub status: String,
@@ -379,9 +398,9 @@ pub struct Project {
     /// Connectors (names), among those checked in Settings; `None` = all of them.
     #[serde(default)]
     pub connectors: Option<Vec<String>>,
-    /// Correlation of the project's meetings (`off | on_demand | auto`), `None` = the meeting's.
+    /// Correlation of the project's meetings, `None` = the meeting's.
     #[serde(default)]
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     /// Confidential project: its meetings are confidential (no AI call).
     #[serde(default)]
     pub confidential: bool,
@@ -405,7 +424,7 @@ pub struct ProjectSettings {
     #[serde(deserialize_with = "present")]
     pub connectors: Option<Vec<String>>,
     #[serde(deserialize_with = "present")]
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     pub confidential: bool,
     #[serde(deserialize_with = "present")]
     pub retention_days: Option<i64>,

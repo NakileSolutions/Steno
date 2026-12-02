@@ -1,9 +1,9 @@
 //! Compte rendu de fin de réunion : génération et analyse de la sortie de l'agent (PLAN §7.1).
 
 use crate::core::{AgentCall, Inner, RunOrigin, SourcesChanged};
-use crate::db::NewSummary;
+use crate::db::{ContinuedAction, NewSummary};
 use crate::events::CoreEvent;
-use crate::model::{ActionFilter, Meeting, Tier};
+use crate::model::{ActionFilter, JobKind, Meeting, NewAction, ReplacedDecision, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -142,15 +142,15 @@ impl ReplaceJson {
 
 /// Replaced decisions kept from the answer: only those listed in the request (`standing`), once
 /// each, with the new decision's text (empty: the replacement is not kept).
-pub(crate) fn replaced_decisions(replaces: &[ReplaceJson], standing: &[i64]) -> Vec<(i64, String)> {
-    let mut out: Vec<(i64, String)> = Vec::new();
+pub(crate) fn replaced_decisions(replaces: &[ReplaceJson], standing: &[i64]) -> Vec<ReplacedDecision> {
+    let mut out: Vec<ReplacedDecision> = Vec::new();
     for r in replaces {
         let by = crate::text::truncate(r.by.trim(), 500);
         if let Some(id) = r.decision_id().filter(|id| standing.contains(id))
             && !by.is_empty()
-            && !out.iter().any(|(x, _)| *x == id)
+            && !out.iter().any(|r| r.id == id)
         {
-            out.push((id, by));
+            out.push(ReplacedDecision { id, by });
         }
     }
     out
@@ -447,7 +447,7 @@ pub(crate) fn extract_summary(answer: &str) -> String {
             return crate::text::truncate(&s, 220);
         }
     }
-    let first: Vec<&str> = lines.iter().filter(|l| !l.starts_with('#')).take(2).cloned().collect();
+    let first: Vec<&str> = lines.iter().filter(|l| !l.starts_with('#')).take(2).copied().collect();
     crate::text::truncate(&strip_md(&first.join(" ")), 220)
 }
 
@@ -506,10 +506,10 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
 /// Une modification du contexte repousse une rédaction encore en attente (au moins 30 s).
 pub(crate) fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
     inner.db.touch_meeting_context(meeting_id)?;
-    if let Some(Some(at)) = inner.db.pending_job_start("report", meeting_id)? {
+    if let Some(Some(at)) = inner.db.pending_job_start(JobKind::Report, meeting_id)? {
         let min = crate::db::utc_in(CONTEXT_EDIT_MARGIN_S);
         if at < min {
-            inner.db.set_job_start("report", meeting_id, Some(&min))?;
+            inner.db.set_job_start(JobKind::Report, meeting_id, Some(&min))?;
         }
     }
     Ok(())
@@ -517,11 +517,11 @@ pub(crate) fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
 
 /// Heure de départ prévue de la rédaction si elle attend encore (pour le compte à rebours).
 pub(crate) fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
-    if let Some(start) = inner.db.pending_job_start("report", &m.id)? {
+    if let Some(start) = inner.db.pending_job_start(JobKind::Report, &m.id)? {
         return Ok(start.filter(|s| *s > crate::db::utc_in(0)));
     }
     // Retranscription et diarisation en cours : la rédaction suivra au plus tôt à cette heure.
-    if inner.db.has_job("diarize", &m.id, &["pending", "running"])?
+    if inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?
         && !inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).contains(&m.id)
     {
         let delay = inner.settings().report.context_delay_s as i64;
@@ -663,8 +663,8 @@ fn unchanged_items(inner: &Inner, meeting: &Meeting, sent: Option<&crate::prompt
     let actions = inner.db.list_actions(&ActionFilter { project_id: Some(pid), ..Default::default() })?;
     let decisions = inner.db.list_decisions(None, Some(pid))?;
     Ok((
-        sent.actions.iter().filter(|a| actions.iter().any(|n| n.id == a.0 && n.text == a.2)).map(|a| a.0).collect(),
-        sent.decisions.iter().filter(|d| decisions.iter().any(|n| n.id == d.0 && n.text == d.1)).map(|d| d.0).collect(),
+        sent.actions.iter().filter(|a| actions.iter().any(|n| n.id == a.id && n.text == a.text)).map(|a| a.id).collect(),
+        sent.decisions.iter().filter(|d| decisions.iter().any(|n| n.id == d.id && n.text == d.text)).map(|d| d.id).collect(),
     ))
 }
 
@@ -811,12 +811,13 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         a.owner = a.owner.as_deref().and_then(owner_name);
     }
     let (continued, new) = split_continued(&parsed.actions, &carried_ids);
-    let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.0 == id)).map(|a| a.2.clone());
-    let continued: Vec<(i64, String, String)> = continued
+    let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.id == id)).map(|a| a.text.clone());
+    let continued: Vec<ContinuedAction> = continued
         .iter()
         .filter_map(|a| {
             let due = a.due.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != "—")?;
-            Some((a.continues?, sent_text(a.continues?)?, due.to_string()))
+            let id = a.continues?;
+            Some(ContinuedAction { id, text: sent_text(id)?, due: due.to_string() })
         })
         .collect();
     #[cfg(test)]
@@ -836,7 +837,10 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             provider: Some(&origin.agent),
             model: res.model.as_deref(),
             decisions: &parsed.decisions,
-            actions: &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
+            actions: &new
+                .iter()
+                .map(|a| NewAction { owner: a.owner.clone(), text: a.text.clone(), due: a.due.clone() })
+                .collect::<Vec<_>>(),
             continued: &continued,
             // Decisions of earlier meetings that this one replaced (a new version first restores
             // those the previous version had marked).
@@ -949,7 +953,7 @@ mod tests {
         let parsed: ReportJson = serde_json::from_str(json).unwrap();
         assert_eq!(
             replaced_decisions(&parsed.replaces, &[7, 8, 9]),
-            vec![(7, "Livrer le 19 mars".to_string()), (8, "Garder Postgres".to_string())]
+            [ReplacedDecision { id: 7, by: "Livrer le 19 mars".into() }, ReplacedDecision { id: 8, by: "Garder Postgres".into() }]
         );
         assert!(replaced_decisions(&parsed.replaces, &[]).is_empty());
     }

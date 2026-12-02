@@ -17,6 +17,23 @@ fn listed_action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
     Ok(a)
 }
 
+/// Decision of an earlier meeting of the project that still stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CarriedDecision {
+    pub id: i64,
+    pub text: String,
+    pub meeting_start: String,
+}
+
+/// Earlier action restated with a due date. The row keeps its place; the date given again replaces
+/// the old one, only while the action is still the one that was sent (`text`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContinuedAction {
+    pub id: i64,
+    pub text: String,
+    pub due: String,
+}
+
 /// A summary about to be saved (see [`Db::save_summary`]).
 #[derive(Debug)]
 pub(crate) struct NewSummary<'a> {
@@ -26,13 +43,10 @@ pub(crate) struct NewSummary<'a> {
     pub provider: Option<&'a str>,
     pub model: Option<&'a str>,
     pub decisions: &'a [String],
-    /// (owner, text, due) of the meeting's own actions.
-    pub actions: &'a [(Option<String>, String, Option<String>)],
-    /// Earlier actions restated with a due date: (id, text, due). The row keeps its place; the date
-    /// given again replaces the old one.
-    pub continued: &'a [(i64, String, String)],
-    /// Earlier decisions replaced: (id, text of the new decision).
-    pub replaced: &'a [(i64, String)],
+    /// The meeting's own actions.
+    pub actions: &'a [NewAction],
+    pub continued: &'a [ContinuedAction],
+    pub replaced: &'a [ReplacedDecision],
 }
 
 pub(super) fn save_report(
@@ -72,12 +86,7 @@ pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[Report
     Ok(())
 }
 
-fn replace_decisions_actions(
-    t: &Transaction<'_>,
-    meeting_id: &str,
-    decisions: &[String],
-    actions: &[(Option<String>, String, Option<String>)],
-) -> rusqlite::Result<()> {
+fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> rusqlite::Result<()> {
     let now = now_iso();
     let done: Vec<String> = {
         let mut st = t.prepare("SELECT text FROM actions WHERE meeting_id=?1 AND status='done'")?;
@@ -89,7 +98,7 @@ fn replace_decisions_actions(
     for d in decisions {
         t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
     }
-    for (owner, text, due) in actions {
+    for NewAction { owner, text, due } in actions {
         let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
         t.execute(
             "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
@@ -99,10 +108,10 @@ fn replace_decisions_actions(
     Ok(())
 }
 
-fn set_replaced_decisions(t: &Transaction<'_>, meeting_id: &str, replaced: &[(i64, String)]) -> rusqlite::Result<()> {
+fn set_replaced_decisions(t: &Transaction<'_>, meeting_id: &str, replaced: &[ReplacedDecision]) -> rusqlite::Result<()> {
     let now = now_iso();
     t.execute("UPDATE decisions SET replaced_in=NULL, replaced_by=NULL, replaced_at=NULL WHERE replaced_in=?1", [meeting_id])?;
-    for (id, by) in replaced {
+    for ReplacedDecision { id, by } in replaced {
         t.execute(
             "UPDATE decisions SET replaced_in=?2, replaced_by=?3, replaced_at=?4 WHERE id=?1 AND meeting_id<>?2",
             params![id, meeting_id, by, now],
@@ -133,7 +142,7 @@ impl Db {
         self.try_tx(|t| {
             super::privacy::require_readable(t, s.scope)?;
             let version = save_report(t, s.meeting_id, s.markdown, s.provider, s.model, false)?;
-            for (id, text, due) in s.continued {
+            for ContinuedAction { id, text, due } in s.continued {
                 t.execute("UPDATE actions SET due=?3 WHERE id=?1 AND COALESCE(text, '')=?2 AND status='open'", params![id, text, due])?;
             }
             replace_decisions_actions(t, s.meeting_id, s.decisions, s.actions)?;
@@ -220,12 +229,7 @@ impl Db {
 
     /// Remplace décisions et actions d'une réunion en conservant l'état « fait »
     /// des actions dont le texte n'a pas changé.
-    pub fn replace_decisions_actions(
-        &self,
-        meeting_id: &str,
-        decisions: &[String],
-        actions: &[(Option<String>, String, Option<String>)],
-    ) -> Result<()> {
+    pub fn replace_decisions_actions(&self, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> Result<()> {
         self.tx(|t| replace_decisions_actions(t, meeting_id, decisions, actions))
     }
 
@@ -281,9 +285,8 @@ impl Db {
     }
 
     /// Standing decisions of the project's earlier meetings (not confidential, not replaced, or
-    /// replaced by `meeting_id` itself, whose summary is being written again), most recent first:
-    /// (id, text, meeting start).
-    pub(crate) fn standing_decisions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<(i64, String, String)>> {
+    /// replaced by `meeting_id` itself, whose summary is being written again), most recent first.
+    pub(crate) fn standing_decisions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<CarriedDecision>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT d.id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
@@ -292,14 +295,16 @@ impl Db {
                    AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
                  ORDER BY m.started_at DESC, d.id LIMIT 30",
             )?;
-            let rows = st.query_map(params![project_id, meeting_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = st.query_map(params![project_id, meeting_id], |r| {
+                Ok(CarriedDecision { id: r.get(0)?, text: r.get(1)?, meeting_start: r.get(2)? })
+            })?;
             rows.collect()
         })
     }
 
     /// Marks the decisions a meeting replaced, after first restoring those it had marked (its
-    /// summary is being written again). `replaced`: (decision id, text of the new decision).
-    pub fn set_replaced_decisions(&self, meeting_id: &str, replaced: &[(i64, String)]) -> Result<()> {
+    /// summary is being written again).
+    pub fn set_replaced_decisions(&self, meeting_id: &str, replaced: &[ReplacedDecision]) -> Result<()> {
         self.tx(|t| set_replaced_decisions(t, meeting_id, replaced))
     }
 
@@ -362,7 +367,7 @@ impl Db {
 
     /// Sets or clears the check of an action, whatever the agent was asked.
     #[cfg(test)]
-    pub(crate) fn set_action_check(&self, id: i64, check: Option<(&str, &str, Option<&str>)>) -> Result<bool> {
+    pub(crate) fn set_action_check(&self, id: i64, check: Option<(CheckStatus, &str, Option<&str>)>) -> Result<bool> {
         let Some((status, evidence, url)) = check else { return self.clear_action_check(id) };
         let n = self.with(|c| {
             c.execute(
@@ -389,7 +394,7 @@ impl Db {
                                    WHERE m.id=?6 AND m.confidential=0 AND p.id=?8 AND p.confidential=0)",
                     params![sent.id, c.status, c.evidence, c.url, now_iso(), sent.meeting_id, sent.text, project_id],
                 )?;
-                if n > 0 && c.status == "done" {
+                if n > 0 && c.status == CheckStatus::Done {
                     done += 1;
                 }
             }

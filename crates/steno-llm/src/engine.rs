@@ -251,10 +251,11 @@ pub(crate) fn generate(model_path: &Path, job: &Job) -> Result<String> {
     // Only the room the request needs: the cache of a 32k window takes gigabytes.
     let n_ctx = u32::try_from(needed.div_ceil(256) * 256)?.min(limit);
     let threads = if job.threads == 0 { default_threads() } else { job.threads };
+    let batch = u32::try_from(BATCH)?;
     let params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(n_ctx))
-        .with_n_batch(BATCH as u32)
-        .with_n_ubatch(BATCH as u32)
+        .with_n_batch(batch)
+        .with_n_ubatch(batch)
         .with_n_threads(i32::try_from(threads)?)
         .with_n_threads_batch(i32::try_from(threads)?);
     let ctx = model.new_context(&backend, params).map_err(|e| anyhow!("context: {e}"))?;

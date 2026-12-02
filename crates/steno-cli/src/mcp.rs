@@ -265,6 +265,7 @@ pub(crate) fn serve(db: Db) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use steno_core::model::{NewAction, ReplacedDecision};
 
     #[test]
     fn protocole_mcp() {
@@ -344,8 +345,12 @@ mod tests {
             })
             .unwrap();
             db.save_report(id, &format!("# {title}\n\nBrindille"), None, None, false).unwrap();
-            db.replace_decisions_actions(id, &[format!("décision {title}")], &[(Some("Marie".into()), format!("action {title}"), None)])
-                .unwrap();
+            db.replace_decisions_actions(
+                id,
+                &[format!("décision {title}")],
+                &[NewAction { owner: Some("Marie".into()), text: format!("action {title}"), ..Default::default() }],
+            )
+            .unwrap();
         }
         db.set_confidential("conf", true).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args);
@@ -403,10 +408,15 @@ mod tests {
             db.insert_meeting(&m).unwrap();
         }
         db.replace_decisions_actions("a", &["Livrer le 12 mars".into(), "Garder Postgres".into()], &[]).unwrap();
-        db.replace_decisions_actions("b", &["Livrer le 19 mars".into()], &[(None, "Prévenir Inès".into(), None)]).unwrap();
+        db.replace_decisions_actions(
+            "b",
+            &["Livrer le 19 mars".into()],
+            &[NewAction { text: "Prévenir Inès".into(), ..Default::default() }],
+        )
+        .unwrap();
         let ids: Vec<i64> = db.decisions("a").unwrap().iter().map(|d| d.id).collect();
-        db.set_replaced_decisions("b", &[(ids[0], "Livrer le 19 mars".into())]).unwrap();
-        db.set_replaced_decisions("c", &[(ids[1], "Passer à SQLite".into())]).unwrap();
+        db.set_replaced_decisions("b", &[ReplacedDecision { id: ids[0], by: "Livrer le 19 mars".into() }]).unwrap();
+        db.set_replaced_decisions("c", &[ReplacedDecision { id: ids[1], by: "Passer à SQLite".into() }]).unwrap();
         let mut next = meeting("next", "Point RH");
         (next.status, next.started_at, next.project_id) = ("planned".into(), "2026-12-01T10:30:00+01:00".into(), Some(p));
         db.insert_meeting(&next).unwrap();
@@ -474,7 +484,12 @@ mod tests {
                 core.set_meeting_project(id, Some(project)).unwrap();
             }
             db.save_report(id, &format!("# {title}\n\nBrindille"), None, None, false).unwrap();
-            db.replace_decisions_actions(id, &[format!("décision {title}")], &[(None, format!("action {title}"), None)]).unwrap();
+            db.replace_decisions_actions(
+                id,
+                &[format!("décision {title}")],
+                &[NewAction { text: format!("action {title}"), ..Default::default() }],
+            )
+            .unwrap();
         }
         core.set_project_settings(rh, &steno_core::model::ProjectSettings { confidential: true, ..Default::default() }).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args);

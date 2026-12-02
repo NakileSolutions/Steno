@@ -74,7 +74,7 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Resul
     if it.next().is_some() {
         return Err(());
     }
-    first.to_str().map(|s| Some(s.trim())).map_err(|_| ())
+    first.to_str().map(|s| Some(s.trim())).map_err(|_not_text| ())
 }
 
 /// Local `Host` header: `127.0.0.1`, `localhost` or `[::1]`, with no port or with the server's

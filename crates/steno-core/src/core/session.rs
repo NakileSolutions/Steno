@@ -5,7 +5,7 @@ use crate::events::LiveState;
 use crate::live::LiveCmd;
 use crate::model::*;
 use crate::now_iso;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 
 impl Core {
     pub fn live_state(&self) -> LiveState {
@@ -140,9 +140,9 @@ impl Core {
         if !self.inner.send_live(LiveCmd::WakeTest { seconds, reply: tx }) {
             bail!("la capture audio n'est pas disponible");
         }
-        let reply = tokio::time::timeout(std::time::Duration::from_secs(u64::from(seconds) + 30), rx)
-            .await
-            .map_err(|_| anyhow!("le micro n'a rien renvoyé à temps"))?;
+        let Ok(reply) = tokio::time::timeout(std::time::Duration::from_secs(u64::from(seconds) + 30), rx).await else {
+            bail!("le micro n'a rien renvoyé à temps");
+        };
         reply.context("session en direct arrêtée")?
     }
 }

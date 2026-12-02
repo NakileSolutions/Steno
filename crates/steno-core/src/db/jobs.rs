@@ -1,6 +1,7 @@
 //! Job queue.
 
 use super::Db;
+use super::domain::kind_list;
 use super::rows::{JOB_COLS, job_row, utc_now};
 use crate::model::*;
 use crate::now_iso;
@@ -14,7 +15,7 @@ fn end_claim(t: &Transaction<'_>, job: &Job, status: &str, error: Option<&str>) 
         "UPDATE jobs SET status=?3, finished_at=?4, error=?5 WHERE id=?1 AND claim=?2 AND status='running'",
         params![job.id, job.claim, status, now_iso(), error],
     )?;
-    if n > 0 && status == "error" && job.kind == "report" {
+    if n > 0 && status == "error" && job.kind == JobKind::Report {
         t.execute(
             "UPDATE meetings SET status=CASE WHEN confidential <> 0 THEN 'done' ELSE 'error' END \
              WHERE id=?1 AND status IN ('ended','processing')",
@@ -27,7 +28,7 @@ fn end_claim(t: &Transaction<'_>, job: &Job, status: &str, error: Option<&str>) 
 impl Db {
     // ---------------------------------------------------------------- tâches
 
-    pub fn enqueue_job(&self, kind: &str, meeting_id: Option<&str>, payload: &serde_json::Value) -> Result<i64> {
+    pub fn enqueue_job(&self, kind: JobKind, meeting_id: Option<&str>, payload: &serde_json::Value) -> Result<i64> {
         self.with(|c| {
             c.execute(
                 "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) VALUES (?1,?2,?3,'pending',0,?4)",
@@ -40,7 +41,7 @@ impl Db {
     /// Tâche qui ne démarrera pas avant `not_before` (UTC, RFC 3339).
     pub fn enqueue_job_at(
         &self,
-        kind: &str,
+        kind: JobKind,
         meeting_id: Option<&str>,
         payload: &serde_json::Value,
         not_before: Option<&str>,
@@ -57,7 +58,7 @@ impl Db {
 
     /// Heure de départ d'une tâche en attente de ce type pour la réunion : `Some(None)` = dès que
     /// possible, `None` = aucune tâche en attente.
-    pub(crate) fn pending_job_start(&self, kind: &str, meeting_id: &str) -> Result<Option<Option<String>>> {
+    pub(crate) fn pending_job_start(&self, kind: JobKind, meeting_id: &str) -> Result<Option<Option<String>>> {
         self.with(|c| {
             c.query_row(
                 "SELECT not_before FROM jobs WHERE type=?1 AND meeting_id=?2 AND status='pending' ORDER BY id LIMIT 1",
@@ -69,7 +70,7 @@ impl Db {
     }
 
     /// Change l'heure de départ des tâches en attente de ce type pour la réunion.
-    pub(crate) fn set_job_start(&self, kind: &str, meeting_id: &str, not_before: Option<&str>) -> Result<usize> {
+    pub(crate) fn set_job_start(&self, kind: JobKind, meeting_id: &str, not_before: Option<&str>) -> Result<usize> {
         self.with(|c| {
             c.execute(
                 "UPDATE jobs SET not_before=?3 WHERE type=?1 AND meeting_id=?2 AND status='pending'",
@@ -79,21 +80,20 @@ impl Db {
     }
 
     /// Réserve la plus ancienne tâche en attente parmi les types donnés (et dont l'heure est venue).
-    pub(crate) fn claim_job(&self, kinds: &[&str]) -> Result<Option<Job>> {
+    pub(crate) fn claim_job(&self, kinds: &[JobKind]) -> Result<Option<Job>> {
         if kinds.is_empty() {
             return Ok(None);
         }
-        let placeholders = kinds.iter().enumerate().map(|(i, _)| format!("?{}", i + 1)).collect::<Vec<_>>().join(",");
+        let kinds = kind_list(kinds.iter().copied());
         self.tx(|t| {
             let mut job = t
                 .query_row(
                     &format!(
                         "SELECT {JOB_COLS} FROM jobs \
-                         WHERE status='pending' AND type IN ({placeholders}) \
-                         AND (not_before IS NULL OR not_before <= ?{n}) ORDER BY id LIMIT 1",
-                        n = kinds.len() + 1
+                         WHERE status='pending' AND type IN ({kinds}) \
+                         AND (not_before IS NULL OR not_before <= ?1) ORDER BY id LIMIT 1"
                     ),
-                    rusqlite::params_from_iter(kinds.iter().map(|k| k.to_string()).chain(std::iter::once(utc_now()))),
+                    [utc_now()],
                     job_row,
                 )
                 .optional()?;
@@ -132,7 +132,7 @@ impl Db {
 
     /// Hands the meeting's `kind` job waiting for its agent's quota to `agent`, which runs it now.
     /// `false` when no such job waits.
-    pub(crate) fn hand_job_to(&self, kind: &str, meeting_id: &str, agent: &str) -> Result<bool> {
+    pub(crate) fn hand_job_to(&self, kind: JobKind, meeting_id: &str, agent: &str) -> Result<bool> {
         self.with(|c| {
             let n = c.execute(
                 "UPDATE jobs SET payload=json_set(payload, '$.agent', ?3), not_before=NULL \
@@ -145,11 +145,14 @@ impl Db {
 
     /// The meeting's summary or correlation waiting for its agent's quota, until a time still to come.
     pub(crate) fn quota_wait(&self, meeting_id: &str) -> Result<Option<crate::quota::QuotaWait>> {
+        let kinds = kind_list([JobKind::Report, JobKind::Correlate]);
         self.with(|c| {
             c.query_row(
-                "SELECT type, json_extract(payload, '$.quota.agent'), not_before FROM jobs \
-                 WHERE meeting_id=?1 AND status='pending' AND type IN ('report','correlate') \
-                 AND json_extract(payload, '$.quota') IS NOT NULL AND not_before > ?2 ORDER BY id LIMIT 1",
+                &format!(
+                    "SELECT type, json_extract(payload, '$.quota.agent'), not_before FROM jobs \
+                     WHERE meeting_id=?1 AND status='pending' AND type IN ({kinds}) \
+                     AND json_extract(payload, '$.quota') IS NOT NULL AND not_before > ?2 ORDER BY id LIMIT 1"
+                ),
                 params![meeting_id, utc_now()],
                 |r| {
                     Ok(crate::quota::QuotaWait {
@@ -197,16 +200,19 @@ impl Db {
             c.execute(
                 "UPDATE requests SET status='error', finished_at=?1, error=?2 \
                  WHERE status IN ('queued','running') AND id IN \
-                 (SELECT json_extract(payload, '$.request_id') FROM jobs WHERE type='request' AND status='error')",
-                [now_iso(), abandoned.to_string()],
+                 (SELECT json_extract(payload, '$.request_id') FROM jobs WHERE type=?3 AND status='error')",
+                params![now_iso(), abandoned, JobKind::Request],
             )?;
             c.execute("UPDATE jobs SET status='pending' WHERE status='running'", [])
         })
     }
 
+    /// Queued and running jobs, without those of a kind this version does not know: it never runs them.
     pub fn pending_jobs(&self) -> Result<Vec<Job>> {
+        let kinds = kind_list(JobKind::ALL);
         self.with(|c| {
-            let mut st = c.prepare(&format!("SELECT {JOB_COLS} FROM jobs WHERE status IN ('pending','running') ORDER BY id"))?;
+            let mut st =
+                c.prepare(&format!("SELECT {JOB_COLS} FROM jobs WHERE status IN ('pending','running') AND type IN ({kinds}) ORDER BY id"))?;
             let rows = st.query_map([], job_row)?;
             rows.collect()
         })
@@ -214,7 +220,7 @@ impl Db {
 
     /// Queues a job of this kind for a project (payload `project_id`) unless one is already
     /// pending or running (`false` then).
-    pub(crate) fn enqueue_project_job(&self, kind: &str, project_id: i64) -> Result<bool> {
+    pub(crate) fn enqueue_project_job(&self, kind: JobKind, project_id: i64) -> Result<bool> {
         let n = self.with(|c| {
             c.execute(
                 "INSERT INTO jobs (type, payload, status, attempts, created_at) SELECT ?1, json_object('project_id', ?2), 'pending', 0, ?3 \
@@ -229,7 +235,7 @@ impl Db {
     /// Queues a job of a meeting unless the meeting is confidential or gone (`false` then), in one
     /// statement: a switch to confidential, which cancels the meeting's queued jobs in its own
     /// transaction, either cancels this one or comes first and leaves nothing queued.
-    pub(crate) fn enqueue_meeting_job(&self, kind: &str, meeting_id: &str, payload: &serde_json::Value) -> Result<bool> {
+    pub(crate) fn enqueue_meeting_job(&self, kind: JobKind, meeting_id: &str, payload: &serde_json::Value) -> Result<bool> {
         let n = self.with(|c| {
             c.execute(
                 "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) \
@@ -240,7 +246,7 @@ impl Db {
         Ok(n > 0)
     }
 
-    pub fn has_job(&self, kind: &str, meeting_id: &str, statuses: &[&str]) -> Result<bool> {
+    pub fn has_job(&self, kind: JobKind, meeting_id: &str, statuses: &[&str]) -> Result<bool> {
         let st_list = statuses.iter().map(|s| format!("'{}'", s.replace('\'', ""))).collect::<Vec<_>>().join(",");
         self.with(|c| {
             c.query_row(

@@ -9,6 +9,15 @@ use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// An agent session recorded for a meeting ([`Db::agent_sessions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSession {
+    pub meeting_id: String,
+    /// Agent id (`agent_provider`).
+    pub agent: String,
+    pub session_id: String,
+}
+
 /// Id of a new meeting that starts at `start` (in its zone): `YYYY-MM-DD-HHMM-<title slug>`
 /// (`reunion` without a title or for one with no letter or digit), followed by `-2`, `-3`… when
 /// it is taken.
@@ -204,14 +213,14 @@ impl Db {
         })
     }
 
-    /// Agent sessions recorded for meetings: meeting id, agent id, session id.
-    pub(crate) fn agent_sessions(&self) -> Result<Vec<(String, String, String)>> {
+    /// Agent sessions recorded for meetings.
+    pub(crate) fn agent_sessions(&self) -> Result<Vec<AgentSession>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT id, agent_provider, agent_session_id FROM meetings \
                  WHERE agent_provider IS NOT NULL AND agent_session_id IS NOT NULL",
             )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = st.query_map([], |r| Ok(AgentSession { meeting_id: r.get(0)?, agent: r.get(1)?, session_id: r.get(2)? }))?;
             rows.collect()
         })
     }

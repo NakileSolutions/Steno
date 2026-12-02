@@ -3,6 +3,7 @@
 use crate::core::Inner;
 use crate::db::Db;
 use crate::events::CoreEvent;
+use crate::model::JobKind;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -360,8 +361,8 @@ fn clean_audio(inner: &Inner) -> Result<()> {
 /// Whether the meeting's processing is still to come: a `diarize` job (which retranscribes and
 /// diarizes from the recording) or a `report` job, pending or running.
 fn processing_pending(inner: &Inner, meeting_id: &str) -> Result<bool> {
-    Ok(inner.db.has_job("report", meeting_id, &["pending", "running"])?
-        || inner.db.has_job("diarize", meeting_id, &["pending", "running"])?)
+    Ok(inner.db.has_job(JobKind::Report, meeting_id, &["pending", "running"])?
+        || inner.db.has_job(JobKind::Diarize, meeting_id, &["pending", "running"])?)
 }
 
 /// With a 0-day audio retention, deletes the meeting's recording as soon as its processing is

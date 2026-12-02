@@ -2,6 +2,13 @@
 
 use unicode_normalization::UnicodeNormalization;
 
+/// `x` without its decimals; 0 for a negative number or NaN, and at most `u64::MAX`.
+pub(crate) fn whole(x: f64) -> u64 {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float-to-integer cast saturates, as documented above")]
+    let n = x as u64;
+    n
+}
+
 /// Minuscules, sans accents, ponctuation remplacée par des espaces, espaces fusionnés.
 pub(crate) fn normalize(s: &str) -> String {
     normalize_keep(s, "")

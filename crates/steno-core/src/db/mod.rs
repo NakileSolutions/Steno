@@ -1,5 +1,6 @@
 //! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
+mod domain;
 mod jobs;
 mod maintenance;
 mod meetings;
@@ -16,9 +17,10 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use meetings::AgentSession;
 pub(crate) use privacy::Withdrawn;
-pub(crate) use projects::NewProject;
-pub(crate) use reports::NewSummary;
+pub(crate) use projects::{CarriedAction, ExportedReport, NewProject, TitledMeeting};
+pub(crate) use reports::{CarriedDecision, ContinuedAction, NewSummary};
 pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
@@ -92,14 +94,15 @@ impl Db {
         let migs = migrations();
         if existed {
             let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if current > MIGRATIONS.len() as i64 {
+            let known = i64::try_from(MIGRATIONS.len())?;
+            if current > known {
                 anyhow::bail!(
                     "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
                     path.display(),
                     MIGRATIONS.len()
                 );
             }
-            if current > 0 && (current as usize) < MIGRATIONS.len() {
+            if current > 0 && current < known {
                 // Sauvegarde juste avant une migration.
                 let backup = crate::paths::backups_dir().join(format!(
                     "avant-migration-v{}-{}.db",

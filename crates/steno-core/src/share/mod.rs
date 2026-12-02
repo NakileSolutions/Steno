@@ -437,7 +437,8 @@ fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
     let exported = inbound::date::rfc3339("exported_at", &m.exported_at).map_err(bad_field)?;
     // An export dated in the future would look newer than every later export of the meeting, and
     // keep them from updating it. A day of margin for clocks that drift.
-    inbound::date::not_after("exported_at", exported, now, MAX_CLOCK_AHEAD).map_err(|_| invalid("date d'export dans le futur".into()))?;
+    inbound::date::not_after("exported_at", exported, now, MAX_CLOCK_AHEAD)
+        .map_err(|_too_late| invalid("date d'export dans le futur".into()))?;
     m.exported_at = exported.to_string();
     m.app_version = line("app_version", &m.app_version, MAX_NAME)?;
     m.sender = opt_line("sender", m.sender, MAX_NAME)?;
@@ -527,7 +528,7 @@ fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeti
     let ended = m.ended_at.as_deref().map(|t| inbound::date::rfc3339("ended_at", t)).transpose().map_err(bad_field)?;
     if let Some(end) = ended {
         inbound::date::not_after("started_at", started, end, jiff::SignedDuration::ZERO)
-            .map_err(|_| invalid("fin de réunion avant son début".into()))?;
+            .map_err(|_before_start| invalid("fin de réunion avant son début".into()))?;
     }
     Ok(SharedMeeting {
         share_id: share_id(&m.share_id)?,
@@ -549,7 +550,7 @@ fn checked_meeting(m: SharedMeeting, now: jiff::Timestamp) -> Result<SharedMeeti
 /// An action's check: a known status, its evidence on one line, an https link or none, and a time
 /// at most [`MAX_CLOCK_AHEAD`] after the reader's clock (kept as written).
 fn checked_check(c: SharedCheck, now: jiff::Timestamp) -> Result<SharedCheck> {
-    if !crate::action_check::STATUSES.contains(&c.status.as_str()) {
+    if crate::model::CheckStatus::parse(&c.status).is_none() {
         return Err(invalid("statut inconnu dans check".into()));
     }
     let at = inbound::date::rfc3339("check.checked_at", &c.checked_at).map_err(bad_field)?;
@@ -570,7 +571,7 @@ fn link(field: &str, url: &str) -> Result<String> {
 
 /// A share id: a UUID, written in its usual lowercase form.
 fn share_id(id: &str) -> Result<String> {
-    uuid::Uuid::parse_str(id).map(|u| u.hyphenated().to_string()).map_err(|_| invalid("identifiant de partage invalide".into()))
+    uuid::Uuid::parse_str(id).map(|u| u.hyphenated().to_string()).map_err(|_not_a_uuid| invalid("identifiant de partage invalide".into()))
 }
 
 /// An RFC 3339 time, kept as written.

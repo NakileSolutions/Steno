@@ -14,7 +14,7 @@ fn meeting(id: &str, title: &str) -> Meeting {
         confidential: false,
         agent_provider: None,
         agent_session_id: None,
-        correlation: Some("on_demand".into()),
+        correlation: Some(CorrelationMode::OnDemand),
         call_app: None,
         project_id: None,
     }
@@ -144,8 +144,8 @@ fn abandoned_request_jobs_fail_their_requests() {
     let db = Db::open_in_memory().unwrap();
     db.insert_request(&request("r1", "running")).unwrap();
     db.insert_request(&request("r2", "queued")).unwrap();
-    let j1 = db.enqueue_job("request", None, &serde_json::json!({ "request_id": "r1" })).unwrap();
-    let j2 = db.enqueue_job("request", None, &serde_json::json!({ "request_id": "r2" })).unwrap();
+    let j1 = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1" })).unwrap();
+    let j2 = db.enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r2" })).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=3 WHERE id=?1", [j1])).unwrap();
     db.with(|c| c.execute("UPDATE jobs SET status='running', attempts=1 WHERE id=?1", [j2])).unwrap();
     db.recover_jobs("given up").unwrap();
@@ -224,25 +224,25 @@ fn meeting_jobs_never_queued_for_a_confidential_meeting() {
     db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
     db.insert_meeting(&meeting("conf", "Point RH")).unwrap();
     db.set_confidential("conf", true).unwrap();
-    assert!(db.enqueue_meeting_job("export", "pub", &serde_json::json!({})).unwrap());
-    assert!(!db.enqueue_meeting_job("export", "conf", &serde_json::json!({})).unwrap());
-    assert!(!db.enqueue_meeting_job("correlate", "gone", &serde_json::json!({})).unwrap());
-    assert!(!db.has_job("export", "conf", &["pending", "running", "cancelled"]).unwrap());
+    assert!(db.enqueue_meeting_job(JobKind::Export, "pub", &serde_json::json!({})).unwrap());
+    assert!(!db.enqueue_meeting_job(JobKind::Export, "conf", &serde_json::json!({})).unwrap());
+    assert!(!db.enqueue_meeting_job(JobKind::Correlate, "gone", &serde_json::json!({})).unwrap());
+    assert!(!db.has_job(JobKind::Export, "conf", &["pending", "running", "cancelled"]).unwrap());
     db.set_confidential("pub", true).unwrap();
-    assert!(db.has_job("export", "pub", &["cancelled"]).unwrap());
-    assert!(!db.has_job("export", "pub", &["pending", "running"]).unwrap());
+    assert!(db.has_job(JobKind::Export, "pub", &["cancelled"]).unwrap());
+    assert!(!db.has_job(JobKind::Export, "pub", &["pending", "running"]).unwrap());
     assert!(db.pending_jobs().unwrap().is_empty());
 }
 
 #[test]
 fn file_de_taches() {
     let db = Db::open_in_memory().unwrap();
-    let id = db.enqueue_job("report", Some("m1"), &serde_json::json!({"a":1})).unwrap();
-    let j = db.claim_job(&["report"]).unwrap().unwrap();
+    let id = db.enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({"a":1})).unwrap();
+    let j = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     assert_eq!(j.id, id);
-    assert!(db.claim_job(&["report"]).unwrap().is_none());
+    assert!(db.claim_job(&[JobKind::Report]).unwrap().is_none());
     assert_eq!(db.recover_jobs("given up").unwrap(), 1);
-    let j = db.claim_job(&["report", "request"]).unwrap().unwrap();
+    let j = db.claim_job(&[JobKind::Report, JobKind::Request]).unwrap().unwrap();
     assert_eq!(j.attempts, 1);
     assert!(db.finish_job(&j, "done", None).unwrap());
     assert!(db.pending_jobs().unwrap().is_empty());
@@ -252,14 +252,21 @@ fn file_de_taches() {
 fn actions_conservent_leur_etat() {
     let db = Db::open_in_memory().unwrap();
     db.insert_meeting(&meeting("m1", "Daily")).unwrap();
-    db.replace_decisions_actions("m1", &["On garde le verrou".into()], &[(Some("Marie".into()), "Corriger APP-1234".into(), None)])
-        .unwrap();
+    db.replace_decisions_actions(
+        "m1",
+        &["On garde le verrou".into()],
+        &[NewAction { owner: Some("Marie".into()), text: "Corriger APP-1234".into(), ..Default::default() }],
+    )
+    .unwrap();
     let a = db.actions("m1").unwrap();
     db.set_action_status(a[0].id, "done").unwrap();
     db.replace_decisions_actions(
         "m1",
         &["On garde le verrou".into()],
-        &[(Some("Marie".into()), "Corriger APP-1234".into(), None), (None, "Autre".into(), None)],
+        &[
+            NewAction { owner: Some("Marie".into()), text: "Corriger APP-1234".into(), ..Default::default() },
+            NewAction { text: "Autre".into(), ..Default::default() },
+        ],
     )
     .unwrap();
     let a = db.actions("m1").unwrap();
@@ -317,7 +324,7 @@ fn ouverture_fichier_et_permissions() {
 fn newer_schema_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("steno.db");
-    let newer = MIGRATIONS.len() as i64 + 1;
+    let newer = i64::try_from(MIGRATIONS.len()).unwrap() + 1;
     Db::open(&p).unwrap().with(|c| c.pragma_update(None, "user_version", newer)).unwrap();
     let err = format!("{:#}", Db::open(&p).unwrap_err());
     assert!(err.contains("version plus récente de Sténo"), "{err}");
@@ -358,7 +365,8 @@ fn projects_filter_and_detach_meetings() {
         m.status = "done".into();
         m.project_id = project;
         db.insert_meeting(&m).unwrap();
-        db.replace_decisions_actions(id, &[format!("décision {id}")], &[(None, format!("action {id}"), None)]).unwrap();
+        db.replace_decisions_actions(id, &[format!("décision {id}")], &[NewAction { text: format!("action {id}"), ..Default::default() }])
+            .unwrap();
     }
     let ids = |f: MeetingFilter| db.list_meetings(&f).unwrap().into_iter().map(|m| m.meeting.id).collect::<Vec<_>>();
     let mut of_nova = ids(MeetingFilter { project_id: Some(nova), ..Default::default() });
@@ -433,11 +441,11 @@ fn action_checks_migration_and_round_trip() {
     let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
     let a = db.actions("m").unwrap().remove(0);
     assert!(a.check.is_none());
-    db.set_action_check(a.id, Some(("done", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42")))).unwrap();
+    db.set_action_check(a.id, Some((CheckStatus::Done, "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42")))).unwrap();
     let c = db.actions("m").unwrap().remove(0).check.unwrap();
     assert_eq!(
-        (c.status.as_str(), c.evidence.as_str(), c.url.as_deref()),
-        ("done", "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42"))
+        (c.status, c.evidence.as_str(), c.url.as_deref()),
+        (CheckStatus::Done, "Note publiée sur le wiki", Some("https://wiki.example.test/notes/42"))
     );
     assert!(!c.checked_at.is_empty());
     db.set_action_check(a.id, None).unwrap();
@@ -489,7 +497,7 @@ fn source_revision_migration() {
     assert_eq!(replayed("a"), [("q1".to_string(), false), ("n1".to_string(), true)]);
     assert_eq!(replayed("left"), [("q2".to_string(), false)]);
     assert!(db.get_request("q1").unwrap().unwrap().summary.is_some());
-    assert!(db.claim_job(&["export"]).unwrap().is_some_and(|j| j.claim.is_some()));
+    assert!(db.claim_job(&[JobKind::Export]).unwrap().is_some_and(|j| j.claim.is_some()));
 }
 
 /// Someone who never had a project loses no session and no answer.
@@ -838,4 +846,79 @@ fn no_swallowed_database_read() {
     assert!(swallowed.is_empty(), "a failed read is taken for an absent row:\n{}", swallowed.join("\n"));
     let counts: Vec<_> = DISPLAY_ONLY.iter().zip(&allowed).filter(|(_, n)| **n != 1).collect();
     assert!(counts.is_empty(), "no longer needed, or used for another call: {counts:?}");
+}
+
+/// Values written before they had a type, or by a newer version: nothing that could be read becomes an
+/// error, and nothing starts by itself.
+#[test]
+fn texts_of_another_version_are_still_read() {
+    let db = Db::open_in_memory().unwrap();
+    let project = db.insert_project("Nova").unwrap();
+    db.insert_meeting(&Meeting { project_id: Some(project), ..meeting("m", "Point Nova") }).unwrap();
+    db.add_action("m", None, "Publier la note", None).unwrap();
+    for (stored, read) in [
+        (Some("off"), Some(CorrelationMode::Off)),
+        (Some("on_demand"), Some(CorrelationMode::OnDemand)),
+        (Some("auto"), Some(CorrelationMode::Auto)),
+        (Some("souvent"), Some(CorrelationMode::OnDemand)),
+        (Some(""), Some(CorrelationMode::OnDemand)),
+        (None, None),
+    ] {
+        for table in ["meetings", "projects"] {
+            db.with(|c| c.execute(&format!("UPDATE {table} SET correlation=?1"), [stored])).unwrap();
+        }
+        assert_eq!(db.get_meeting("m").unwrap().unwrap().correlation, read, "{stored:?}");
+        assert_eq!(db.get_project(project).unwrap().unwrap().correlation, read, "{stored:?}");
+    }
+    for (stored, read) in [
+        ("done", CheckStatus::Done),
+        ("in_progress", CheckStatus::InProgress),
+        ("not_started", CheckStatus::NotStarted),
+        ("unknown", CheckStatus::Unknown),
+        ("bloquée", CheckStatus::Unknown),
+    ] {
+        db.with(|c| c.execute("UPDATE actions SET check_status=?1", [stored])).unwrap();
+        assert_eq!(db.actions("m").unwrap()[0].check.as_ref().unwrap().status, read, "{stored}");
+    }
+}
+
+/// What is written stays the text that older versions read.
+#[test]
+fn typed_values_are_stored_as_their_texts() {
+    let db = Db::open_in_memory().unwrap();
+    let column = |sql: &str| db.with(|c| c.query_row(sql, [], |r| r.get::<_, String>(0))).unwrap();
+    db.insert_meeting(&meeting("m", "Point Nova")).unwrap();
+    db.add_action("m", None, "Publier la note", None).unwrap();
+    let action = db.actions("m").unwrap()[0].id;
+    for status in CheckStatus::ALL {
+        db.set_action_check(action, Some((status, "", None))).unwrap();
+        assert_eq!(column("SELECT check_status FROM actions"), status.as_str());
+    }
+    for mode in CorrelationMode::ALL {
+        let _withdrawn = db.delete_meeting("m").unwrap();
+        db.insert_meeting(&Meeting { correlation: Some(mode), ..meeting("m", "Point Nova") }).unwrap();
+        assert_eq!(column("SELECT correlation FROM meetings"), mode.as_str());
+    }
+    for kind in JobKind::ALL {
+        let id = db.enqueue_job(kind, None, &serde_json::json!({})).unwrap();
+        assert_eq!(column(&format!("SELECT type FROM jobs WHERE id={id}")), kind.as_str());
+        assert_eq!(db.claim_job(&[kind]).unwrap().unwrap().kind, kind);
+    }
+    assert_eq!(serde_json::to_value(db.pending_jobs().unwrap().remove(3)).unwrap()["type"], "check_actions");
+}
+
+/// A job queued by a newer version stays where it is, and hides nothing.
+#[test]
+fn jobs_of_an_unknown_kind_are_left_alone() {
+    let db = Db::open_in_memory().unwrap();
+    db.with(|c| {
+        c.execute("INSERT INTO jobs (type, payload, status, attempts, created_at) VALUES ('traduire', '{}', 'pending', 0, 'x')", [])
+    })
+    .unwrap();
+    let known = db.enqueue_job(JobKind::Export, Some("m"), &serde_json::json!({})).unwrap();
+    assert_eq!(db.pending_jobs().unwrap().iter().map(|j| j.id).collect::<Vec<_>>(), [known]);
+    assert_eq!(db.claim_job(&JobKind::ALL).unwrap().unwrap().id, known);
+    assert!(db.claim_job(&JobKind::ALL).unwrap().is_none());
+    let status = db.with(|c| c.query_row("SELECT status FROM jobs WHERE type='traduire'", [], |r| r.get::<_, String>(0))).unwrap();
+    assert_eq!(status, "pending");
 }

@@ -243,7 +243,7 @@ impl AgentAdapter for Codex {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Codex ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Codex", bin: BIN })?;
+        let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Codex", bin: BIN })?;
         std::fs::create_dir_all(req.run_dir.join(".steno"))?;
         let last = req.run_dir.join(".steno").join(format!("last-{}.md", req.run_id));
         let mut prompt = req.prompt.clone();

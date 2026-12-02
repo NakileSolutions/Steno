@@ -137,7 +137,7 @@ async fn control_commands_from_another_process_are_forwarded() {
     let cancel = cli.ask_history("annule", "cli").unwrap();
     assert_eq!((cancel.intent.as_str(), cancel.status.as_str()), ("cancel", "queued"), "handed over to the app");
     assert!(!token.is_cancelled());
-    let job = app.db().claim_job(&["control"]).unwrap().expect("control job");
+    let job = app.db().claim_job(&[JobKind::Control]).unwrap().expect("control job");
     crate::jobs::execute(&app.inner, job).await;
     assert!(token.is_cancelled(), "the app cancelled its running agent");
     assert_eq!(app.db().get_request(&search.id).unwrap().unwrap().status, "cancelled");
@@ -174,9 +174,9 @@ async fn a_second_core_leaves_the_job_queue_to_the_heartbeat_owner() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
     let db = core.db();
-    let running = db.enqueue_job("export", Some("m-elsewhere"), &serde_json::json!({})).unwrap();
-    assert_eq!(db.claim_job(&["export"]).unwrap().map(|j| j.id), Some(running), "claimed by the app");
-    let pending = db.enqueue_job("export", Some("m-later"), &serde_json::json!({})).unwrap();
+    let running = db.enqueue_job(JobKind::Export, Some("m-elsewhere"), &serde_json::json!({})).unwrap();
+    assert_eq!(db.claim_job(&[JobKind::Export]).unwrap().map(|j| j.id), Some(running), "claimed by the app");
+    let pending = db.enqueue_job(JobKind::Export, Some("m-later"), &serde_json::json!({})).unwrap();
     db.set_runtime("app_heartbeat", "999999999").unwrap();
     core.start_background();
     tokio::time::sleep(Duration::from_millis(300)).await;

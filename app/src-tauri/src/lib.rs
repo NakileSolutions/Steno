@@ -21,6 +21,7 @@ use steno_core::live::SidecarSpec;
 use steno_core::settings::Settings;
 use tauri::{Emitter, Manager, WindowEvent};
 
+#[derive(Debug)]
 pub struct AppState {
     pub core: Core,
 }
