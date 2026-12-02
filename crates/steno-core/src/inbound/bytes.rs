@@ -4,6 +4,7 @@
 use super::Refusal;
 use anyhow::{Context, Result};
 use std::io::{self, Read};
+use std::path::Path;
 
 /// Reads `reader` to its end, keeping at most `max + 1` bytes: `None` when it holds more than `max`
 /// (nothing is read past that extra byte). The buffer grows with what is read, doubling, but never
@@ -40,6 +41,32 @@ fn read_up_to(reader: impl Read, max: u64) -> io::Result<Option<Vec<u8>>> {
 /// passed on as is.
 pub(crate) fn read_bounded(reader: impl Read, max: u64) -> Result<Vec<u8>> {
     read_up_to(reader, max)?.ok_or_else(|| Refusal::TooLarge { max }.into())
+}
+
+/// Reads the file at `path` to its end with a bound: at most `max` bytes are accepted, at most
+/// `max + 1` are read and held, whatever size the file system reports for it (a device or a pipe
+/// reports none). For the programs built on the core, such as the `steno` CLI, which read the
+/// files they are given with it.
+///
+/// # Errors
+///
+/// Fails when the file cannot be opened or read, and refuses a file of more than `max` bytes
+/// (« contenu trop volumineux »).
+pub fn read_bounded_file(path: &Path, max: u64) -> Result<Vec<u8>> {
+    read_bounded(std::fs::File::open(path)?, max)
+}
+
+/// Refuses data already in memory (a text sent through the API) of more than `max` bytes, as
+/// [`read_bounded`] refuses a reader.
+///
+/// # Errors
+///
+/// Refuses ([`Refusal::TooLarge`]) data of more than `max` bytes.
+pub(crate) fn check_size(data: &[u8], max: u64) -> Result<()> {
+    if data.len() as u64 > max {
+        return Err(Refusal::TooLarge { max }.into());
+    }
+    Ok(())
 }
 
 /// Reads `reader` to its end without keeping anything, `max + 1` bytes at most: the number of
@@ -132,6 +159,35 @@ mod tests {
         assert_eq!(measure(Endless.take(10), 10).unwrap(), 10);
         assert_eq!(refusal(&measure(Endless, 10).unwrap_err()), Some(Refusal::TooLarge { max: 10 }));
         assert_eq!(measure(&b""[..], 0).unwrap(), 0);
+    }
+
+    #[test]
+    fn data_in_memory_is_refused_one_byte_beyond_its_limit() {
+        assert!(check_size(b"abcd", 4).is_ok());
+        assert!(check_size(b"", 0).is_ok());
+        assert_eq!(refusal(&check_size(b"abcde", 4).unwrap_err()), Some(Refusal::TooLarge { max: 4 }));
+        assert_eq!(refusal(&check_size(b"a", 0).unwrap_err()), Some(Refusal::TooLarge { max: 0 }));
+    }
+
+    #[test]
+    fn a_file_is_read_up_to_its_limit_and_refused_beyond() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "[voice]\nwake_word = \"Greffier\"\n").unwrap();
+        assert_eq!(read_bounded_file(&path, 31).unwrap(), b"[voice]\nwake_word = \"Greffier\"\n");
+        assert_eq!(refusal(&read_bounded_file(&path, 30).unwrap_err()), Some(Refusal::TooLarge { max: 30 }));
+        // A missing file is a read error, not a refusal.
+        let missing = read_bounded_file(&dir.path().join("missing.toml"), 30).unwrap_err();
+        assert_eq!(refusal(&missing), None);
+        assert!(missing.downcast_ref::<io::Error>().is_some_and(|e| e.kind() == io::ErrorKind::NotFound));
+    }
+
+    /// A device that never ends and reports no size is read up to its bound, never to its end.
+    #[cfg(unix)]
+    #[test]
+    fn an_endless_device_is_refused_past_the_limit() {
+        let e = read_bounded_file(Path::new("/dev/zero"), 64 * 1024).unwrap_err();
+        assert_eq!(refusal(&e), Some(Refusal::TooLarge { max: 64 * 1024 }));
     }
 
     #[test]

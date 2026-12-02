@@ -89,7 +89,7 @@
   <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
   <div class="field-body">
     <div class="row">
-      <input id="wake" class="input lg wake" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
+      <input id="wake" class="input lg wake" maxlength="60" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
       <button class="btn" onclick={openTest} disabled={!!check?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>
     </div>
     <div class="checks" aria-live="polite">

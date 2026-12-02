@@ -279,3 +279,34 @@ async fn agent_test_refuses_invalid_model_and_reasoning_level() {
         assert_eq!(err.to_string(), "agent inconnu");
     }
 }
+
+/// A team settings import that is refused (too large, a newer format) changes nothing; an accepted
+/// one never stores the format version.
+#[test]
+fn a_refused_settings_import_changes_nothing() {
+    const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy", "profile", "report", "updates"];
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.voice.wake_word = "Greffier".into();
+    core.save_settings(s).unwrap();
+    let stored = |core: &Core| SECTIONS.map(|s| core.db().get_setting(s).unwrap());
+    let (before, rows) = (core.settings(), stored(&core));
+    let max = crate::settings::MAX_TEAM_TOML_BYTES;
+    let too_large = format!("[voice]\nwake_word = \"Jarvis\"\n#{}", "x".repeat(max));
+    assert_eq!(core.import_settings(&too_large).unwrap_err().to_string(), "réglages trop volumineux (plus de 1 Mo)");
+    let newer = "steno_format = 2\n[voice]\nwake_word = \"Jarvis\"\n";
+    assert_eq!(
+        core.import_settings(newer).unwrap_err().to_string(),
+        "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour"
+    );
+    assert_eq!((core.settings(), stored(&core)), (before, rows), "nothing changed");
+
+    // Accepted: without a version (an older export), and an export of this version.
+    assert_eq!(core.import_settings("[voice]\nwake_word = \"Jarvis\"\n").unwrap().voice.wake_word, "Jarvis");
+    let export = core.export_settings().unwrap();
+    assert!(export.contains("\nsteno_format = 1\n"), "{export}");
+    assert_eq!(core.import_settings(&export.replace("Jarvis", "Vigie")).unwrap().voice.wake_word, "Vigie");
+    for (section, row) in SECTIONS.iter().zip(stored(&core)) {
+        assert!(!row.unwrap_or_default().contains("steno_format"), "{section}: the format version is never stored");
+    }
+}

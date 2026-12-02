@@ -60,6 +60,7 @@ static TABLE: &[(&str, &str)] = &[
     ("identifiant de réunion invalide", "invalid meeting identifier"),
     ("projet introuvable", "project not found"),
     ("le nom du projet est vide", "the project name is empty"),
+    ("modèle de projet trop volumineux (plus de {} Ko)", "project template too large (over {} KB)"),
     ("ce projet est archivé", "this project is archived"),
     ("projet illisible", "unreadable project"),
     ("tâche illisible", "unreadable job"),
@@ -115,6 +116,7 @@ static TABLE: &[(&str, &str)] = &[
     ("archive trop complexe ({} fichiers internes)", "archive too complex ({} internal files)"),
     ("archive zip attendue", "zip archive expected"),
     ("date trop tardive dans {}", "date too late in {}"),
+    ("version de format invalide ({})", "invalid format version ({})"),
     // ------------------------------------------------------------ share/, core/share.rs (.steno files)
     ("ce fichier n'est pas un fichier Sténo", "this file is not a Sténo file"),
     (
@@ -346,6 +348,7 @@ static TABLE: &[(&str, &str)] = &[
     ("motif des clés Jira invalide", "invalid Jira key pattern"),
     ("TOML invalide", "invalid TOML"),
     ("réglages importés invalides", "invalid imported settings"),
+    ("réglages trop volumineux (plus de {} Mo)", "settings too large (over {} MB)"),
     ("niveau de réflexion invalide : {}", "invalid reasoning level: {}"),
     ("modèle invalide : {}", "invalid model: {}"),
     ("motif des clés Jira trop long ({} caractères au plus)", "Jira key pattern too long ({} characters at most)"),

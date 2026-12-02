@@ -43,6 +43,9 @@ pub mod updates;
 pub mod wake;
 
 pub(crate) use db::Db;
+/// Bounded file reads for the programs built on the core (the `steno` CLI): the same check as the
+/// core's own inputs (`docs/contracts.md` §9).
+pub use inbound::bytes::read_bounded_file;
 
 /// Horodatage courant au format ISO 8601 avec fuseau local.
 pub fn now_iso() -> String {

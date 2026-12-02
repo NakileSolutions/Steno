@@ -85,7 +85,7 @@
       <span class="aic" aria-hidden="true"><Icon name="plus" size={15} /></span>
       <div class="grow col">
         <div class="inputs">
-          <label class="col"><span class="small muted">{t('Nom')}</span><input class="input" bind:this={nameInput} bind:value={name} placeholder="Google Chat" oninput={() => (error = '')} /></label>
+          <label class="col"><span class="small muted">{t('Nom')}</span><input class="input" bind:this={nameInput} bind:value={name} maxlength="120" placeholder="Google Chat" oninput={() => (error = '')} /></label>
           <label class="col"><span class="small muted">{isLinux ? t('Programme ou identifiant Flatpak') : t('Identifiant de bundle')}</span><input class="input mono" bind:value={bundleText} placeholder={isLinux ? 'zoom, us.zoom.Zoom' : 'com.example.app'} spellcheck="false" autocapitalize="off" oninput={() => (error = '')} /></label>
         </div>
         <p class="tiny faint">
