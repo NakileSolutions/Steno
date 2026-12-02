@@ -27,6 +27,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   the others' (audio of the call app). Pause, mute the mic in Sténo, delete a sentence, filter
   out sentences hallucinated from noise. Your vocabulary fixes the spelling of service, team and
   product names, and spelled-out acronyms are written as such ("p d f" → "PDF", "plan b" → "plan B").
+- **Island** (macOS): while listening, a small black island at the top centre of the screen,
+  merged with the camera notch (a pill below the menu bar on screens without one), shows that
+  Sténo is listening and for how long. On hover: the latest
+  sentences, Stop and Ask Sténo. Hidden while the Sténo window is in front, never any text during
+  an aside or a confidential meeting; it can be turned off in Settings → Audio.
 - **In-person meetings**: everything goes through the computer's microphone; speakers are told
   apart at the end of the meeting.
 - **End-of-meeting re-transcription** with a more accurate model and a fixed language (the

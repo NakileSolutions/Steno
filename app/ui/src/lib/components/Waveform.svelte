@@ -3,7 +3,9 @@
   // (micro et visio, dBFS). Au repos, une onde calme. Sans animation si l'utilisateur la refuse.
   import { onMount } from 'svelte';
 
-  let { me, them, active = true, bars = 120 }: { me: number; them: number; active?: boolean; bars?: number } = $props();
+  /** `height`: in pixels (the island under the camera notch uses a small one). */
+  let { me, them, active = true, bars = 120, height = 44 }: { me: number; them: number; active?: boolean; bars?: number; height?: number } =
+    $props();
 
   const N = $derived(Math.max(12, bars));
   let els: HTMLSpanElement[] = $state([]);
@@ -68,7 +70,7 @@
   });
 </script>
 
-<div class="wave" class:active aria-hidden="true">
+<div class="wave" class:active aria-hidden="true" style:height="{height}px">
   {#each still as h, i (i)}
     <span bind:this={els[i]} style={reduced ? `transform: scaleY(${h})` : undefined}></span>
   {/each}

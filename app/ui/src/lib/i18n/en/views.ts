@@ -596,5 +596,12 @@ const en: Record<string, string> = {
   "Le compte rendu est rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi.": "The summary is written on this computer by the local AI, never by the chosen AI agent.",
   "Générer le compte rendu avec l’IA locale": "Write the summary with the local AI",
   "Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni corrélation, ni demande. Le compte rendu existant, déjà rédigé par votre agent IA, reste consultable ; une nouvelle version ne pourra l’être que par l’IA locale.": "No more calls to an AI that leaves the computer for this meeting: no correlation, no request. The existing summary, already written by your AI agent, stays available; a new version can only be written by the local AI.",
+  // Island (macOS, top centre of the screen while listening)
+  'Sténo : {state}': 'Sténo: {state}',
+  'Aparté : rien de ce qui est dit n’est affiché.': 'Aside: nothing that is said is shown.',
+  'Réunion confidentielle : rien de ce qui est dit n’est affiché.': 'Confidential meeting: nothing that is said is shown.',
+  'Dernières phrases': 'Latest sentences',
+  'Les dernières phrases s’afficheront ici.': 'The latest sentences will show here.',
+  'Sténo cherche…': 'Sténo is looking…',
 };
 export default en;

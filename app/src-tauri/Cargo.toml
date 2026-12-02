@@ -38,6 +38,11 @@ dirs.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # Clic sur une notification (le plugin de notification ne le gère pas sur macOS).
 mac-notification-sys = "0.6"
+# Island merged with the camera notch (#535): the notch size (NSScreen) and a window level above
+# the menu bar (NSWindow), which Tauri does not offer. Already built for Tauri's window layer
+# (tao), with the same versions and a subset of its features: no new crate.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSScreen", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry"] }
 
 [lints]
 workspace = true
