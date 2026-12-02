@@ -61,7 +61,7 @@ fn project_with_two_meetings_named(core: &Core, public: &str, withdrawn: &str) -
     for (id, day, text) in [(public, 16, "Publier la note"), (withdrawn, 18, SECRET)] {
         db.insert_meeting(&meeting(id, day, Some(p))).unwrap();
         db.save_report(id, &format!("# Comité\n\n## En bref\n{text}\n"), None, None, false).unwrap();
-        db.replace_decisions_actions(id, &[text.into()], &[(None, text.into(), None)]).unwrap();
+        db.replace_decisions_actions(id, &[text.into()], &[NewAction { text: text.into(), ..Default::default() }]).unwrap();
     }
     let dir = std::env::temp_dir().display().to_string();
     db.add_repo(&dir, "nova").unwrap();
@@ -128,7 +128,7 @@ async fn derived_status_is_forgotten_with_its_source() {
         ended(jobs).await;
         assert!(core.project_detail(p).unwrap().status.unwrap().markdown.contains("Note publiée"));
 
-        core.ask_history_in("Publier la note ou geler les salaires ?", "text", Some(p)).unwrap();
+        core.ask_history_in("Publier la note ou geler les salaires ?", "text", RequestScope::Project(p)).unwrap();
         let jobs = run_jobs(&core);
         let run = agent.run().await;
         assert!(run.req.prompt.contains("Publier la note") && !run.req.prompt.contains(SECRET), "{how}: {}", run.req.prompt);
@@ -230,13 +230,13 @@ async fn project_work_stops_with_the_project() {
         db.save_report("o", "# Comité Orion\n\nPublier la note d'Orion\n", None, None, false).unwrap();
 
         // Running: a question. Queued behind it: a check, a status, and another question.
-        let running = core.ask_history_in("Publier la note ?", "text", Some(p)).unwrap();
+        let running = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(p)).unwrap();
         let jobs = run_jobs(&core);
         let run = agent.run().await;
         assert!(run.req.prompt.contains(SECRET) || run.req.prompt.contains("Publier la note"));
         core.check_project_actions(p).unwrap();
         core.refresh_project_status(p).unwrap();
-        let queued = core.ask_history_in("Publier la note ?", "text", Some(p)).unwrap();
+        let queued = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(p)).unwrap();
         let mut events = core.subscribe();
         change(&core, p);
         run.answer("TL;DR: réponse tardive");
@@ -264,7 +264,7 @@ async fn question_about_a_lost_project_is_not_widened() {
     let mut agent = FakeAgent::install(&core);
     let db = core.db();
     let p = project_with_two_meetings(&core);
-    let r = core.ask_history_in("Publier la note ?", "text", Some(p)).unwrap();
+    let r = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(p)).unwrap();
     db.with(|c| c.execute("DELETE FROM projects WHERE id=?1", [p])).unwrap();
     assert_eq!(db.get_request(&r.id).unwrap().unwrap().project_id, None);
     ended(run_jobs(&core)).await;
@@ -454,7 +454,7 @@ async fn request_refused_before_its_run_ends() {
     let db = core.db();
     let p = project_with_two_meetings(&core);
     // Without the cancellation that comes with the settings: the check before the run decides.
-    let r = core.ask_history_in("Publier la note ?", "text", Some(p)).unwrap();
+    let r = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(p)).unwrap();
     db.with(|c| c.execute("UPDATE projects SET confidential=1 WHERE id=?1", [p])).unwrap();
     let other = core.create_project("Orion").unwrap().project.id;
     db.insert_meeting(&Meeting { status: "live".into(), ..meeting("now", 30, Some(other)) }).unwrap();
@@ -492,9 +492,9 @@ fn unreadable_project_settings_never_widen() {
         assert!(crate::jobs::live_project_block(&core.inner, &m).is_err());
         assert_eq!(crate::correlate::blocked_reason(&core.inner, &m).as_deref(), Some("projet illisible"));
         let mut s = core.settings();
-        s.correlation.mode = "auto".into();
+        s.correlation.mode = CorrelationMode::Auto;
         core.save_settings(s).unwrap();
-        assert!(!crate::correlate::should_auto(&core.inner, &Meeting { correlation: Some("auto".into()), ..m }));
+        assert!(!crate::correlate::should_auto(&core.inner, &Meeting { correlation: Some(CorrelationMode::Auto), ..m }));
         // Deletions still happen, and saving the settings again repairs it.
         db.with(|c| c.execute("UPDATE projects SET retention_days=7 WHERE id=?1", [p])).unwrap();
         assert_eq!(db.project_retentions().unwrap(), [(p, 7)]);
@@ -619,8 +619,8 @@ fn a_late_end_changes_nothing() {
     let core = core();
     let db = core.db();
     let p = project_with_two_meetings(&core);
-    let job = db.enqueue_job("report", Some("rh"), &serde_json::json!({})).unwrap();
-    let claimed = db.claim_job(&["report"]).unwrap().unwrap();
+    let job = db.enqueue_job(JobKind::Report, Some("rh"), &serde_json::json!({})).unwrap();
+    let claimed = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     assert_eq!(claimed.id, job);
     let r = core.ask("où en est-on ?", Some("rh"), "text").unwrap();
     assert!(db.set_request_running(&r.id).unwrap());
@@ -711,7 +711,7 @@ fn refused_merge_changes_nothing() {
     let db = core.db();
     let into = core.create_project("Orion").unwrap().project.id;
     let from = project_with_two_meetings(&core);
-    core.ask_history_in("Publier la note ?", "text", Some(from)).unwrap();
+    core.ask_history_in("Publier la note ?", "text", RequestScope::Project(from)).unwrap();
     db.link_series("daily-1", from, "Daily").unwrap();
     db.add_project_file(from, "cadrage.md", "texte", 12, "Taux de TVA", false).unwrap();
     db.save_project_status(into, "## État", Some("Contexte")).unwrap();
@@ -765,7 +765,7 @@ fn public_project_merges_into_a_confidential_one() {
     let from = project_with_two_meetings(&core);
     db.add_project_file(from, "cadrage.md", "texte", 12, "Taux de TVA", false).unwrap();
     db.link_series("daily-1", from, "Daily").unwrap();
-    let r = core.ask_history_in("Publier la note ?", "text", Some(from)).unwrap();
+    let r = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(from)).unwrap();
     core.refresh_project_status(from).unwrap();
     let d = core.merge_projects(from, secret).unwrap();
     assert_eq!((d.project.name.as_str(), d.files.len(), d.series.len()), ("RH", 1, 1));
@@ -858,7 +858,7 @@ async fn unreadable_action_check_fails() {
     let db = core.db();
     let p = project_with_two_meetings(&core);
     let a = db.actions("pub").unwrap()[0].id;
-    db.set_action_check(a, Some(("in_progress", "Branche ouverte", None))).unwrap();
+    db.set_action_check(a, Some((CheckStatus::InProgress, "Branche ouverte", None))).unwrap();
     core.check_project_actions(p).unwrap();
     let job = db.pending_jobs().unwrap()[0].id;
     let mut events = core.subscribe();
@@ -867,7 +867,7 @@ async fn unreadable_action_check_fails() {
     ended(jobs).await;
     let job = db.get_job(job).unwrap().unwrap();
     assert_eq!((job.status.as_str(), job.error.as_deref()), ("error", Some("l'agent n'a pas renvoyé de vérification lisible")));
-    assert_eq!(db.actions("pub").unwrap()[0].check.as_ref().unwrap().status, "in_progress");
+    assert_eq!(db.actions("pub").unwrap()[0].check.as_ref().unwrap().status, CheckStatus::InProgress);
     let notes: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
         .filter_map(|e| if let CoreEvent::Notify { title, route, .. } = e { Some((title, route)) } else { None })
         .collect();
@@ -888,7 +888,7 @@ async fn action_check_never_lands_on_another_action() {
     let mut events = core.subscribe();
     let jobs = run_jobs(&core);
     let run = agent.run().await;
-    db.replace_decisions_actions("rh", &[], &[(None, "Préparer la démo".into(), None)]).unwrap();
+    db.replace_decisions_actions("rh", &[], &[NewAction { text: "Préparer la démo".into(), ..Default::default() }]).unwrap();
     let reused = db.actions("rh").unwrap().remove(0);
     assert_eq!(reused.id, sent.id, "the id now names another action");
     run.answer(&format!(
@@ -903,7 +903,7 @@ async fn action_check_never_lands_on_another_action() {
     assert_eq!(body.as_deref(), Some("Nova : 1 action(s) sur 2 semblent faites"));
     // Not for an action that is not the project's, nor in a confidential meeting.
     let other = core.create_project("Orion").unwrap().project.id;
-    let done = crate::action_check::Check { id: kept.id, status: "done".into(), evidence: String::new(), url: None };
+    let done = crate::action_check::Check { id: kept.id, status: CheckStatus::Done, evidence: String::new(), url: None };
     let save = |project| db.save_action_checks(project, &RunScope::default(), &[(&kept, &done)]).unwrap();
     assert_eq!(save(p), 1);
     assert_eq!(save(other), 0);
@@ -954,7 +954,7 @@ async fn regenerated_summary_keeps_its_replacements() {
     }
     // Replaced by another meeting: no longer sent.
     db.insert_meeting(&meeting("w3", 24, Some(p))).unwrap();
-    db.set_replaced_decisions("w3", &[(id, "Annuler".into())]).unwrap();
+    db.set_replaced_decisions("w3", &[ReplacedDecision { id, by: "Annuler".into() }]).unwrap();
     assert!(db.standing_decisions_before(p, "w2").unwrap().is_empty());
 }
 
@@ -974,7 +974,12 @@ async fn carried_actions_are_recognized_by_their_text() {
     let jobs = run_jobs(&core);
     let run = agent.run().await;
     db.set_action_status(closed.id, "done").unwrap();
-    db.replace_decisions_actions("rh", &[], &[(None, "Préparer la démo".into(), Some("mardi".into()))]).unwrap();
+    db.replace_decisions_actions(
+        "rh",
+        &[],
+        &[NewAction { text: "Préparer la démo".into(), due: Some("mardi".into()), ..Default::default() }],
+    )
+    .unwrap();
     assert_eq!(db.actions("rh").unwrap()[0].id, reused.id);
     run.answer(&format!(
         "# Comité\n\n```json\n{{\"actions\": [{{\"text\": \"Publier la note\", \"continues\": {}}}, \
@@ -1004,7 +1009,7 @@ async fn summary_that_cannot_be_prepared_ends_in_error() {
 #[tokio::test]
 async fn panicking_project_job_notifies() {
     for (kind, title) in
-        [(crate::action_check::KIND, "⚠️ Vérification des actions en échec"), (crate::project_status::KIND, "⚠️ État du projet en échec")]
+        [(JobKind::CheckActions, "⚠️ Vérification des actions en échec"), (JobKind::ProjectStatus, "⚠️ État du projet en échec")]
     {
         let core = core();
         let job = core.db().enqueue_job(kind, None, &serde_json::json!({ "project_id": 7, "test_panic": true })).unwrap();
@@ -1268,14 +1273,14 @@ async fn correlation_never_restarts_with_wider_sources() {
             let dir = tempfile::tempdir().unwrap();
             let mut agent = FakeAgent::install_with(&core, Behaviour { deaf, resume: true });
             let mut s = core.settings();
-            s.correlation.mode = "on_demand".into();
+            s.correlation.mode = CorrelationMode::OnDemand;
             core.save_settings(s).unwrap();
             let p = core.create_project("Nova").unwrap().project.id;
             let kept = repo(&core, dir.path(), "front");
             repo(&core, dir.path(), "back");
-            let settings = ProjectSettings { repo_ids: Some(vec![kept]), correlation: Some("auto".into()), ..Default::default() };
+            let settings = ProjectSettings { repo_ids: Some(vec![kept]), correlation: Some(CorrelationMode::Auto), ..Default::default() };
             core.set_project_settings(p, &settings).unwrap();
-            core.db().insert_meeting(&Meeting { correlation: Some("on_demand".into()), ..meeting("pub", 16, Some(p)) }).unwrap();
+            core.db().insert_meeting(&Meeting { correlation: Some(CorrelationMode::OnDemand), ..meeting("pub", 16, Some(p)) }).unwrap();
             core.db().save_report("pub", "# Comité", None, None, false).unwrap();
             core.correlate("pub").unwrap();
             let job = core.db().pending_jobs().unwrap()[0].id;
@@ -1315,7 +1320,7 @@ async fn correlation_restarts_with_what_it_already_had() {
         let p = core.create_project("Nova").unwrap().project.id;
         let narrowed = |ids: Vec<i64>, agent: &str| ProjectSettings {
             repo_ids: Some(ids),
-            correlation: Some("auto".into()),
+            correlation: Some(CorrelationMode::Auto),
             agent: Some(crate::settings::TierChoices {
                 search: crate::settings::TierChoice { agent: agent.into(), ..Default::default() },
                 ..Default::default()
@@ -1327,7 +1332,7 @@ async fn correlation_restarts_with_what_it_already_had() {
         let ids = if case == "wider" { vec![front, infra] } else { vec![front] };
         let mut settings = narrowed(ids, search_agent);
         if case == "not automatic" {
-            settings.correlation = Some("on_demand".into());
+            settings.correlation = Some(CorrelationMode::OnDemand);
         }
         if case == "another model" {
             settings.agent.as_mut().unwrap().search.model = "anthropic/cloud".into();
@@ -1465,20 +1470,20 @@ fn a_restart_does_not_duplicate_queued_work() {
     let core = core();
     let db = core.db();
     let p = project_with_two_meetings(&core);
-    let queue = |kind: &str, m: Option<&str>, payload: serde_json::Value| db.enqueue_job(kind, m, &payload).unwrap();
-    let count = |kind: &str| db.pending_jobs().unwrap().iter().filter(|j| j.kind == kind).count();
-    queue("report", Some("pub"), serde_json::json!({}));
-    let report = db.claim_job(&["report"]).unwrap().unwrap();
-    queue("report", Some("rh"), serde_json::json!({}));
+    let queue = |kind: JobKind, m: Option<&str>, payload: serde_json::Value| db.enqueue_job(kind, m, &payload).unwrap();
+    let count = |kind: JobKind| db.pending_jobs().unwrap().iter().filter(|j| j.kind == kind).count();
+    queue(JobKind::Report, Some("pub"), serde_json::json!({}));
+    let report = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
+    queue(JobKind::Report, Some("rh"), serde_json::json!({}));
     assert!(db.restart_job(&report, &report.payload, "x").unwrap());
-    assert_eq!(count("report"), 2, "another meeting's summary does not count");
-    let report = db.claim_job(&["report"]).unwrap().unwrap();
+    assert_eq!(count(JobKind::Report), 2, "another meeting's summary does not count");
+    let report = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     assert_eq!(report.meeting_id.as_deref(), Some("rh"));
-    queue("report", Some("rh"), serde_json::json!({}));
+    queue(JobKind::Report, Some("rh"), serde_json::json!({}));
     assert!(db.restart_job(&report, &report.payload, "x").unwrap());
-    assert_eq!(count("report"), 2, "already queued");
+    assert_eq!(count(JobKind::Report), 2, "already queued");
 
-    let kind = crate::project_status::KIND;
+    let kind = JobKind::ProjectStatus;
     queue(kind, None, serde_json::json!({ "project_id": p }));
     let status = db.claim_job(&[kind]).unwrap().unwrap();
     queue(kind, None, serde_json::json!({ "project_id": p + 1 }));
@@ -1492,10 +1497,10 @@ fn a_late_end_never_touches_the_job_that_reused_its_id() {
     let core = core();
     let db = core.db();
     project_with_two_meetings(&core);
-    let gone = db.enqueue_job("report", Some("rh"), &serde_json::json!({})).unwrap();
-    let late = db.claim_job(&["report"]).unwrap().unwrap();
+    let gone = db.enqueue_job(JobKind::Report, Some("rh"), &serde_json::json!({})).unwrap();
+    let late = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     core.delete_meeting("rh").unwrap();
-    let reused = db.enqueue_job("report", Some("pub"), &serde_json::json!({})).unwrap();
+    let reused = db.enqueue_job(JobKind::Report, Some("pub"), &serde_json::json!({})).unwrap();
     assert_eq!(reused, gone, "SQLite gives the id again");
     let status = || db.get_job(reused).unwrap().unwrap().status;
     // Queued, then running under its own claim.
@@ -1506,14 +1511,14 @@ fn a_late_end_never_touches_the_job_that_reused_its_id() {
         assert!(!db.restart_job(&late, &late.payload, "trop tard").unwrap());
         assert_eq!(status(), expected);
         if expected == "pending" {
-            assert_eq!(db.claim_job(&["report"]).unwrap().unwrap().id, reused);
+            assert_eq!(db.claim_job(&[JobKind::Report]).unwrap().unwrap().id, reused);
         }
     }
     assert_eq!(db.pending_jobs().unwrap().len(), 1);
     // Interrupted, recovered and claimed again: the first run no longer speaks for it.
     let first = db.get_job(reused).unwrap().unwrap();
     db.recover_jobs("x").unwrap();
-    let second = db.claim_job(&["report"]).unwrap().unwrap();
+    let second = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     assert!(!db.finish_job(&first, "error", None).unwrap() && db.finish_job(&second, "done", None).unwrap());
 }
 
@@ -1659,7 +1664,7 @@ fn action_checks_are_forgotten_with_a_withdrawn_meeting() {
         let mut ids = vec![db.add_action("o", None, "Autre", None).unwrap()];
         ids.push(db.actions("pub").unwrap()[0].id);
         for id in ids {
-            db.set_action_check(id, Some(("done", SECRET, Some("https://wiki.example.test/1")))).unwrap();
+            db.set_action_check(id, Some((CheckStatus::Done, SECRET, Some("https://wiki.example.test/1")))).unwrap();
         }
         // A session too, in both the meeting and its project's others.
         for m in ["pub", "o"] {
@@ -1819,9 +1824,9 @@ async fn withdrawn_elsewhere_just_before_saving_is_not_saved() {
         core.add_note(id, "Point sur la note").unwrap();
         db.save_report(id, "# Avant", None, None, false).unwrap();
         if point == "summary" {
-            core.regenerate_report(id).unwrap()
+            core.regenerate_report(id).unwrap();
         } else {
-            core.correlate(id).unwrap()
+            core.correlate(id).unwrap();
         }
         let jobs = run_jobs(&core);
         let run = agent.run().await;
@@ -1860,7 +1865,7 @@ fn a_summary_is_saved_whole() {
     let db = core.db();
     project_with_two_meetings(&core);
     let before = db.decisions("pub").unwrap().remove(0);
-    let save = |scope: &RunScope, replaced: &[(i64, String)]| {
+    let save = |scope: &RunScope, replaced: &[ReplacedDecision]| {
         db.save_summary(&crate::db::NewSummary {
             meeting_id: "rh",
             scope,
@@ -1868,7 +1873,7 @@ fn a_summary_is_saved_whole() {
             provider: None,
             model: None,
             decisions: &["nouvelle".into()],
-            actions: &[(None, "nouvelle".into(), None)],
+            actions: &[NewAction { text: "nouvelle".into(), ..Default::default() }],
             continued: &[],
             replaced,
         })
@@ -1885,10 +1890,10 @@ fn a_summary_is_saved_whole() {
         c.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF replaced_in ON decisions BEGIN SELECT RAISE(ABORT, 'disque plein'); END;")
     })
     .unwrap();
-    assert!(save(&RunScope::default(), &[(before.id, "nouvelle".into())]).is_err());
+    assert!(save(&RunScope::default(), &[ReplacedDecision { id: before.id, by: "nouvelle".into() }]).is_err());
     assert_eq!(state(), first, "the last step failed: no version without it");
     db.with(|c| c.execute_batch("DROP TRIGGER full")).unwrap();
-    assert_eq!(save(&RunScope::default(), &[(before.id, "nouvelle".into())]).unwrap(), 2);
+    assert_eq!(save(&RunScope::default(), &[ReplacedDecision { id: before.id, by: "nouvelle".into() }]).unwrap(), 2);
     assert_eq!(state(), (2, "nouvelle".into(), "nouvelle".into()));
 }
 
@@ -1941,7 +1946,7 @@ fn merged_documents_are_counted_in_characters() {
     let file = db.project_files(from).unwrap()[0].id;
     db.delete_project_file(file).unwrap();
     db.add_project_file(from, "b.md", "texte", 1, &"é".repeat(10), false).unwrap();
-    assert_eq!(core.merge_projects(from, into).unwrap().doc_chars, max as i64);
+    assert_eq!(core.merge_projects(from, into).unwrap().doc_chars, i64::try_from(max).unwrap());
 }
 
 /// The error says which project cannot be read, in the user's language.
@@ -1981,7 +1986,7 @@ async fn request_ends_follow_the_language() {
         let r = db.get_request(&stopped.id).unwrap().unwrap();
         assert_eq!((r.status.as_str(), r.summary.as_deref(), r.error), ("cancelled", Some(cancelled), None));
 
-        let lost = core.ask_history_in("Publier la note ?", "text", Some(p)).unwrap();
+        let lost = core.ask_history_in("Publier la note ?", "text", RequestScope::Project(p)).unwrap();
         db.with(|c| c.execute("DELETE FROM projects WHERE id=?1", [p])).unwrap();
         let broken = core.ask("où en est-on ?", None, "text").unwrap();
         db.with(|c| {
@@ -2011,7 +2016,7 @@ async fn queued_correlation_never_reads_more() {
         let kept = repo(&core, dir.path(), "front");
         repo(&core, dir.path(), "back");
         core.set_project_settings(p, &ProjectSettings { repo_ids: Some(vec![kept]), ..Default::default() }).unwrap();
-        core.db().insert_meeting(&Meeting { correlation: Some("on_demand".into()), ..meeting("pub", 16, Some(p)) }).unwrap();
+        core.db().insert_meeting(&Meeting { correlation: Some(CorrelationMode::OnDemand), ..meeting("pub", 16, Some(p)) }).unwrap();
         core.db().save_report("pub", "# Comité", None, None, false).unwrap();
         core.correlate("pub").unwrap();
         change(&core, p);
@@ -2047,7 +2052,7 @@ async fn queued_correlation_follows_its_meeting_into_a_first_project() {
         let search = if case == "another agent" { other.id.clone() } else { String::new() };
         let settings = ProjectSettings {
             repo_ids: Some(vec![front]),
-            correlation: Some(if case == "off" { "off" } else { "on_demand" }.into()),
+            correlation: Some(if case == "off" { CorrelationMode::Off } else { CorrelationMode::OnDemand }),
             agent: Some(crate::settings::TierChoices {
                 search: crate::settings::TierChoice {
                     agent: search,
@@ -2082,7 +2087,7 @@ async fn summary_survives_a_correlation_that_cannot_be_queued() {
     let core = core();
     let mut agent = FakeAgent::install(&core);
     let mut s = core.settings();
-    s.correlation.mode = "auto".into();
+    s.correlation.mode = CorrelationMode::Auto;
     s.agent.tiers.search.agent = "disparu".into();
     core.save_settings(s).unwrap();
     let p = project_with_two_meetings(&core);
@@ -2106,8 +2111,8 @@ fn a_failed_summary_ends_with_its_meeting() {
     let db = core.db();
     project_with_two_meetings(&core);
     db.set_meeting_status("pub", "processing").unwrap();
-    db.enqueue_job("report", Some("pub"), &serde_json::json!({})).unwrap();
-    let job = db.claim_job(&["report"]).unwrap().unwrap();
+    db.enqueue_job(JobKind::Report, Some("pub"), &serde_json::json!({})).unwrap();
+    let job = db.claim_job(&[JobKind::Report]).unwrap().unwrap();
     db.with(|c| c.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF status ON meetings BEGIN SELECT RAISE(ABORT, 'disque plein'); END;"))
         .unwrap();
     assert!(db.finish_job(&job, "error", Some("x")).is_err());
@@ -2134,7 +2139,7 @@ async fn restarted_summary_keeps_its_agent_while_it_waits() {
     core.add_note("next", "Point sur la note").unwrap();
     core.regenerate_report("next").unwrap();
     // One run only: the job queued again waits.
-    let job = core.db().claim_job(&["report"]).unwrap().unwrap();
+    let job = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
     let inner = core.inner.clone();
     let run = tokio::spawn(async move { crate::jobs::execute(&inner, job).await });
     let _sent = chosen.run().await;
@@ -2181,7 +2186,7 @@ async fn a_cancelled_summary_does_not_end_its_replacement() {
     core.db().with(|c| c.execute("DELETE FROM reports WHERE meeting_id='pub'", [])).unwrap();
     core.add_note("pub", "Point sur la note").unwrap();
     core.regenerate_report("pub").unwrap();
-    let first = core.db().claim_job(&["report"]).unwrap().unwrap();
+    let first = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
     let inner = core.inner.clone();
     let late = tokio::spawn(async move { crate::jobs::execute(&inner, first).await });
     let sent = agent.run().await;
@@ -2237,9 +2242,9 @@ async fn joining_a_project_keeps_what_was_already_asked() {
             core.add_note(id, "Point sur la note").unwrap();
             db.save_report(id, "# Avant", None, None, false).unwrap();
             if id == "summary" {
-                core.regenerate_report(id).unwrap()
+                core.regenerate_report(id).unwrap();
             } else {
-                core.correlate(id).unwrap()
+                core.correlate(id).unwrap();
             }
             let jobs = run_jobs(&core);
             let run = agent.run().await;

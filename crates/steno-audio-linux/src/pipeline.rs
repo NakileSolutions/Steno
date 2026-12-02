@@ -16,6 +16,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use crate::filters::{VocabularyCorrector, hallucination, normalize_letters};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
+use crate::resample::samples;
 use crate::segmenter::{SAMPLE_RATE, SegmenterConfig, Utterance, UtteranceSegmenter};
 use crate::wav::WavWriter;
 use steno_protocol::{Channel, ErrorCode};
@@ -140,7 +141,7 @@ fn consume_chunks(
     let mut segmenter = UtteranceSegmenter::new(config);
     let mut pending: Vec<f32> = Vec::with_capacity(VAD_FRAME * 4);
     let rate = SAMPLE_RATE as f64;
-    let gap_threshold = (GAP_THRESHOLD_SECONDS * rate) as i64;
+    let gap_threshold = samples(GAP_THRESHOLD_SECONDS * rate);
     let mut wav_failed = false;
     let mut write_wav = |wav: &mut Option<WavWriter>, f: &mut dyn FnMut(&mut WavWriter) -> anyhow::Result<()>| {
         if let (Some(w), false) = (wav.as_mut(), wav_failed)
@@ -159,19 +160,19 @@ fn consume_chunks(
 
     for chunk in rx.iter() {
         // 1. Trou dans le flux ?
-        let expected_start = (chunk.at.duration_since(start).as_secs_f64() * rate).round() as i64 - chunk.samples.len() as i64;
-        let mut gap = expected_start - (segmenter.position + pending.len()) as i64;
-        if gap > gap_threshold {
-            let wav_gap = gap as usize;
+        let elapsed = samples((chunk.at.duration_since(start).as_secs_f64() * rate).round());
+        let wav_gap = elapsed.saturating_sub(segmenter.position + pending.len() + chunk.samples.len());
+        if wav_gap > gap_threshold {
+            let mut gap = wav_gap;
             if !pending.is_empty() {
                 let pad = VAD_FRAME - pending.len();
                 pending.resize(VAD_FRAME, 0.0);
-                gap -= pad as i64;
+                gap = gap.saturating_sub(pad);
                 process(&pending, &mut segmenter);
                 pending.clear();
             }
             crate::log::debug(&format!("canal {} : trou de {:.2} s", channel.as_str(), gap as f64 / rate));
-            if let Some(u) = segmenter.skip(gap.max(0) as usize) {
+            if let Some(u) = segmenter.skip(gap) {
                 let _ = out.send(u);
             }
             // The padded VAD frame consumes part of the gap, but none of its zeroes

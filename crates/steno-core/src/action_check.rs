@@ -6,15 +6,11 @@
 use crate::agents::ToolAccess;
 use crate::core::{AgentCall, Inner};
 use crate::events::CoreEvent;
-use crate::model::{Action, Project, Tier};
+use crate::model::{Action, CheckStatus, CorrelationMode, JobKind, Project, Tier};
 use anyhow::{Context, Result, bail};
 
-/// Job kind, payload `{"project_id": <id>}`.
-pub(crate) const KIND: &str = "check_actions";
 /// At most this many open actions per check (the most recent ones): one agent run, one budget.
 const MAX_ACTIONS: usize = 30;
-/// Statuses of a check (`actions.check_status`).
-pub(crate) const STATUSES: &[&str] = &["done", "in_progress", "not_started", "unknown"];
 
 /// Why the project's actions cannot be checked (or `None`): same rules as the correlation,
 /// which reads the same sources.
@@ -22,7 +18,7 @@ pub(crate) fn blocked_reason(inner: &Inner, project: &Project) -> Option<String>
     if project.confidential {
         return Some("projet confidentiel : aucun appel IA".into());
     }
-    if inner.settings().correlation.mode == "off" || project.correlation.as_deref() == Some("off") {
+    if inner.settings().correlation.mode == CorrelationMode::Off || project.correlation == Some(CorrelationMode::Off) {
         return Some(crate::correlate::DISABLED.into());
     }
     None
@@ -30,7 +26,7 @@ pub(crate) fn blocked_reason(inner: &Inner, project: &Project) -> Option<String>
 
 /// Queues a check unless one is already pending or running (`false` then).
 pub(crate) fn enqueue(inner: &Inner, project_id: i64) -> Result<bool> {
-    let queued = inner.db.enqueue_project_job(KIND, project_id)?;
+    let queued = inner.db.enqueue_project_job(JobKind::CheckActions, project_id)?;
     if queued {
         inner.jobs_notify.notify_one();
     }
@@ -92,7 +88,7 @@ pub(crate) fn remind_overdue(inner: &Inner, project_id: i64) -> Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Check {
     pub id: i64,
-    pub status: String,
+    pub status: CheckStatus,
     pub evidence: String,
     pub url: Option<String>,
 }
@@ -111,10 +107,10 @@ pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Option<Vec<Check>> {
         if !sent.contains(&id) || out.iter().any(|c| c.id == id) {
             continue;
         }
-        let status = it.get("status").and_then(|v| v.as_str()).map(str::trim).filter(|s| STATUSES.contains(s)).unwrap_or("unknown");
+        let status = it.get("status").and_then(|v| v.as_str()).map(str::trim).and_then(CheckStatus::parse).unwrap_or(CheckStatus::Unknown);
         let evidence = crate::text::truncate(it.get("evidence").and_then(|v| v.as_str()).unwrap_or("").trim(), 600);
         let url = it.get("url").and_then(|v| v.as_str()).and_then(|u| crate::inbound::url::checked_url(u, 500, &["http", "https"]));
-        out.push(Check { id, status: status.to_string(), evidence, url });
+        out.push(Check { id, status, evidence, url });
     }
     Some(out)
 }
@@ -190,11 +186,11 @@ mod tests {
             vec![
                 Check {
                     id: 3,
-                    status: "done".into(),
+                    status: CheckStatus::Done,
                     evidence: "Ticket NOVA-12 fermé".into(),
                     url: Some("https://tickets.example.test/NOVA-12".into())
                 },
-                Check { id: 4, status: "unknown".into(), evidence: String::new(), url: None },
+                Check { id: 4, status: CheckStatus::Unknown, evidence: String::new(), url: None },
             ]
         );
         // No readable answer is not an empty one.

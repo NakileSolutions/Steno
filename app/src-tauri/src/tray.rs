@@ -412,7 +412,7 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
 pub(crate) fn show_panel(app: &AppHandle) {
     let Some(w) = app.get_webview_window("tray") else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
-    let size = w.outer_size().unwrap_or(tauri::PhysicalSize::new((360.0 * scale) as u32, (540.0 * scale) as u32));
+    let size = w.outer_size().unwrap_or_else(|_| tauri::LogicalSize::new(360.0, 540.0).to_physical(scale));
     // Monitor under the pointer (the menu bar that was clicked), else the window's monitor.
     let monitor =
         w.cursor_position().ok().and_then(|p| w.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| w.current_monitor().ok().flatten());

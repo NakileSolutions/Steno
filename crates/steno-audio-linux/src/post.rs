@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 
+use crate::resample::samples;
 use steno_protocol::{RetranscribeItem, RetranscribedItem, Turn, round};
 
 // MARK: - Retranscription
@@ -30,9 +31,9 @@ pub(crate) fn bounds(t0: f64, t1: f64, length: usize) -> Option<Range<usize>> {
     if !(t0.is_finite() && t1.is_finite()) || t1 - t0 < MINIMUM_DURATION {
         return None;
     }
-    let a = (((t0 - MARGIN) * rate).floor().max(0.0)) as usize;
-    let b = (((t1 + MARGIN) * rate).ceil() as usize).min(length);
-    if b <= a || b - a < (MINIMUM_DURATION * rate) as usize {
+    let a = samples((t0 - MARGIN) * rate);
+    let b = samples(((t1 + MARGIN) * rate).ceil()).min(length);
+    if b <= a || b - a < samples(MINIMUM_DURATION * rate) {
         return None;
     }
     Some(a..b)
@@ -195,9 +196,9 @@ mod tests {
     fn extraits() {
         let n = 16_000 * 10;
         assert!(bounds(1.0, 1.2, n).is_none());
-        assert_eq!(bounds(1.0, 2.0, n).unwrap().len(), (1.3 * 16_000.0) as usize);
+        assert_eq!(bounds(1.0, 2.0, n).unwrap().len(), 20_800);
         assert!(bounds(20.0, 22.0, n).is_none());
-        assert_eq!(bounds(0.0, 1.0, n).unwrap().len(), (1.15 * 16_000.0) as usize);
+        assert_eq!(bounds(0.0, 1.0, n).unwrap().len(), 18_400);
         assert!(bounds(f64::NAN, 2.0, n).is_none());
         assert!(bounds(0.0, f64::INFINITY, n).is_none());
         assert_eq!(bounds(9.0, 12.0, n).map(|r| r.end), Some(n));

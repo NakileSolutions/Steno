@@ -107,7 +107,7 @@ fn is_regular(c: u8) -> bool {
 }
 
 fn hex_value(c: u8) -> Option<u8> {
-    (c as char).to_digit(16).map(|d| d as u8)
+    (c as char).to_digit(16).and_then(|d| u8::try_from(d).ok())
 }
 
 /// Whether the file holds the name `/target`, also when written with `#xx` escapes.

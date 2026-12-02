@@ -74,7 +74,7 @@ fn main() {
 
 #[cfg(target_os = "linux")]
 fn main() {
-    linux::main()
+    linux::main();
 }
 
 #[cfg(target_os = "linux")]

@@ -7,6 +7,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+/// A sample as 16-bit PCM: clipped to [-1, 1], silence when it is not a number.
+fn pcm16(sample: f32) -> i16 {
+    let clipped = if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 };
+    #[expect(clippy::cast_possible_truncation, reason = "within ±32767 once clipped")]
+    let pcm = (clipped * 32767.0) as i16;
+    pcm
+}
+
 pub(crate) struct WavWriter {
     pub path: PathBuf,
     sample_rate: u32,
@@ -65,8 +73,7 @@ impl WavWriter {
         }
         let mut data = Vec::with_capacity(samples.len() * 2);
         for s in samples {
-            let c = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
-            data.extend_from_slice(&((c * 32767.0) as i16).to_le_bytes());
+            data.extend_from_slice(&pcm16(*s).to_le_bytes());
         }
         self.write(&data)
     }
@@ -108,11 +115,10 @@ impl WavWriter {
 
     fn write(&mut self, data: &[u8]) -> Result<()> {
         // Limite du format WAV (4 Gio) : au-delà on arrête d'écrire plutôt que corrompre.
-        if self.data_bytes as u64 + data.len() as u64 >= (u32::MAX - 64) as u64 {
-            return Ok(());
-        }
+        let total = u32::try_from(data.len()).ok().and_then(|n| self.data_bytes.checked_add(n)).filter(|n| *n < u32::MAX - 64);
+        let Some(total) = total else { return Ok(()) };
         self.file.write_all(data)?;
-        self.data_bytes += data.len() as u32;
+        self.data_bytes = total;
         if self.data_bytes - self.header_bytes >= HEADER_REFRESH_SECONDS * self.sample_rate * 2 {
             self.refresh_header()?;
         }
@@ -350,7 +356,7 @@ fn parse_layout<R: Read + Seek>(r: &mut R, file_len: u64) -> Result<Layout> {
         match &[i0, i1, i2, i3] {
             b"fmt " => {
                 let mut body = [0u8; MAX_FMT_BYTES];
-                let len = u64::from(size).min(available).min(MAX_FMT_BYTES as u64) as usize;
+                let len = usize::try_from(u64::from(size).min(available)).map_or(MAX_FMT_BYTES, |n| n.min(MAX_FMT_BYTES));
                 r.read_exact(&mut body[..len])?;
                 format = Some(WavFormat::parse(&body[..len])?);
             }
@@ -543,7 +549,7 @@ mod tests {
 
     fn chunk(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut c = id.to_vec();
-        c.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        c.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
         c.extend_from_slice(body);
         if body.len() % 2 == 1 {
             c.push(0);
@@ -574,7 +580,7 @@ mod tests {
     fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
         let body: Vec<u8> = chunks.concat();
         let mut f = b"RIFF".to_vec();
-        f.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+        f.extend_from_slice(&(4 + u32::try_from(body.len()).unwrap()).to_le_bytes());
         f.extend_from_slice(b"WAVE");
         f.extend_from_slice(&body);
         f
@@ -675,7 +681,7 @@ mod tests {
             let mut file = Cursor::new(bytes.clone());
             let layout = parse_layout(&mut file, bytes.len() as u64).unwrap();
             assert_eq!(layout.frames, 1);
-            let offset = layout.data_offset as usize;
+            let offset = usize::try_from(layout.data_offset).unwrap();
             let frame = &bytes[offset..offset + layout.format.frame_bytes()];
             assert_eq!(layout.format.mono(frame), expected, "{:?}", layout.format);
         }

@@ -17,7 +17,7 @@ mod sessions;
 pub mod skill;
 
 use crate::policy::ReadOnlyPolicy;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -491,12 +491,19 @@ pub(crate) fn parse_model_list(out: &str) -> Vec<ModelInfo> {
     v
 }
 
+/// Full path of `bin`; why it was not found only goes to the log, the user is told its name.
+fn installed(bin: &str) -> Option<PathBuf> {
+    crate::paths::resolve_program(bin).inspect_err(|e| tracing::debug!("{bin}: {e}")).ok()
+}
+
 /// Lance `<bin> <args>` et renvoie la sortie standard (délai 60 s).
 pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
-    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(60), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
-        .await
-        .map_err(|_| anyhow::anyhow!("« {bin} {} » ne répond pas", args.join(" ")))??;
+    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
+    let run = crate::paths::async_command(path).args(args).kill_on_drop(true).output();
+    let Ok(o) = tokio::time::timeout(Duration::from_secs(60), run).await else {
+        anyhow::bail!("« {bin} {} » ne répond pas", args.join(" "));
+    };
+    let o = o?;
     if !o.status.success() {
         anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
     }
@@ -505,10 +512,12 @@ pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
 
 /// Lance `<bin> mcp list` et analyse la sortie.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
-    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(90), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
-        .await
-        .map_err(|_| anyhow::anyhow!("la liste des connecteurs ne répond pas (90 s)"))??;
+    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
+    let run = crate::paths::async_command(path).args(args).kill_on_drop(true).output();
+    let Ok(o) = tokio::time::timeout(Duration::from_secs(90), run).await else {
+        anyhow::bail!("la liste des connecteurs ne répond pas (90 s)");
+    };
+    let o = o?;
     let mut text = String::from_utf8_lossy(&o.stdout).to_string();
     text.push('\n');
     text.push_str(&String::from_utf8_lossy(&o.stderr));

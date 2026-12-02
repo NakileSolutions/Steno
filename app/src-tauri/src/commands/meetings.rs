@@ -1,0 +1,334 @@
+//! Meetings: transcript, notes, summary, context, planning, export, search, actions and decisions.
+
+use super::{R, e, er, main_window_only};
+use crate::AppState;
+use steno_core::model::*;
+use tauri::{AppHandle, State};
+
+#[tauri::command]
+pub(crate) fn list_meetings(st: State<'_, AppState>, filter: Option<MeetingFilter>) -> R<Vec<MeetingSummary>> {
+    st.core.db().list_meetings(&filter.unwrap_or_default()).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn get_meeting(st: State<'_, AppState>, id: String) -> R<MeetingDetail> {
+    st.core.db().meeting_detail(&id).map_err(er)?.ok_or_else(|| e("réunion introuvable"))
+}
+
+#[tauri::command]
+pub(crate) fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, include_private: bool) -> R<Vec<Segment>> {
+    if include_private {
+        main_window_only(&window)?;
+    }
+    st.core.db().segments(&id, include_private, true).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn delete_segment(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.delete_segment(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn get_report_version(st: State<'_, AppState>, id: String, version: i64) -> R<Report> {
+    st.core.db().get_report_version(&id, version).map_err(er)?.ok_or_else(|| e("version introuvable"))
+}
+
+#[tauri::command]
+pub(crate) fn rename_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, title: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.rename_meeting(&id, &title).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_confidential(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, on: bool) -> R<()> {
+    main_window_only(&window)?;
+    st.core.set_confidential(&id, on).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.delete_meeting(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn rename_speaker(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    meeting_id: String,
+    label: String,
+    display_name: String,
+) -> R<()> {
+    main_window_only(&window)?;
+    st.core.db().rename_speaker(&meeting_id, &label, &display_name).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn add_note(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: String, text: String) -> R<Note> {
+    main_window_only(&window)?;
+    st.core.add_note(&meeting_id, &text).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn update_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, text: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.db().update_note(id, &text).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn delete_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.db().delete_note(id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn regenerate_report(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.regenerate_report(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn report_now(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.report_now(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn get_meeting_context(st: State<'_, AppState>, id: String) -> R<steno_core::context::MeetingContext> {
+    st.core.meeting_context(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_meeting_context(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    text: String,
+    template: Option<String>,
+) -> R<steno_core::context::MeetingContext> {
+    main_window_only(&window)?;
+    st.core.set_meeting_context(&id, &text, template.as_deref()).map_err(er)
+}
+
+/// Extraction du texte (PDF, classeurs) hors du fil principal.
+#[tauri::command]
+pub(crate) async fn add_context_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    name: String,
+    data: String,
+) -> R<steno_core::context::ContextFile> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.add_context_file(&id, &name, &data)).await.map_err(|e| e.to_string())?.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn delete_context_file(window: tauri::WebviewWindow, st: State<'_, AppState>, file_id: i64) -> R<()> {
+    main_window_only(&window)?;
+    st.core.delete_context_file(file_id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn list_report_templates(st: State<'_, AppState>) -> Vec<steno_core::report::Template> {
+    st.core.report_templates()
+}
+
+#[tauri::command]
+pub(crate) async fn template_from_example(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    example: String,
+) -> R<steno_core::report::TemplateDraft> {
+    main_window_only(&window)?;
+    st.core.template_from_example(&example).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn upcoming(st: State<'_, AppState>, days: Option<i64>) -> R<steno_core::planning::Upcoming> {
+    st.core.upcoming(days.unwrap_or(7)).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn plan_meeting(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    title: String,
+    scheduled_at: String,
+    event_id: Option<String>,
+) -> R<Meeting> {
+    main_window_only(&window)?;
+    st.core.plan_meeting(&title, &scheduled_at, event_id.as_deref()).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn start_planned(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    in_person: Option<bool>,
+) -> R<Meeting> {
+    main_window_only(&window)?;
+    st.core.start_planned(&id, in_person.unwrap_or(false)).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn get_participants(st: State<'_, AppState>, id: String) -> R<Vec<steno_core::planning::Participant>> {
+    st.core.participants(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_participants(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    participants: Vec<steno_core::planning::Participant>,
+) -> R<Vec<steno_core::planning::Participant>> {
+    main_window_only(&window)?;
+    st.core.set_participants(&id, &participants).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_questions(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<Vec<String>> {
+    main_window_only(&window)?;
+    st.core.prepare_questions(&id).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_apply(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    answers: Vec<steno_core::planning::PrepAnswer>,
+) -> R<steno_core::context::MeetingContext> {
+    main_window_only(&window)?;
+    st.core.prepare_apply(&id, &answers).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn correlate(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.correlate(&id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) async fn retry_with_agent(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, agent: String) -> R<()> {
+    main_window_only(&window)?;
+    st.core.retry_with_agent(&id, &agent).await.map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn export_meeting(st: State<'_, AppState>, id: String, format: Option<String>) -> R<String> {
+    st.core.export_meeting_as(&id, format.as_deref().unwrap_or("markdown")).map_err(er)
+}
+
+/// Fenêtre « Enregistrer sous… » puis écriture de l'export ; chemin choisi, ou null si annulé.
+#[tauri::command]
+pub(crate) async fn save_export(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    st: State<'_, AppState>,
+    id: String,
+    format: String,
+) -> R<Option<String>> {
+    main_window_only(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+    let name = st.core.export_file_name(&id, &format).map_err(er)?;
+    let ext = steno_core::export::extension(&format).map_err(er)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let title = steno_core::i18n::tr(st.core.settings().lang(), "Enregistrer l'export", "Save export");
+    let mut dialog = app.dialog().file().set_title(title).set_file_name(name);
+    // Ouvert sur Téléchargements par défaut (dossier XDG sous Linux ; macOS retient ensuite le
+    // dernier dossier choisi).
+    if let Some(dl) = dirs::download_dir().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dl);
+    }
+    dialog.add_filter(ext.to_uppercase(), &[ext]).save_file(move |f| {
+        let _ = tx.send(f);
+    });
+    let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    st.core.write_export(&id, &format, &path).map_err(er)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// The meeting as a `.steno` file, in base64 (written off the main thread). Gives the meeting its
+/// share id the first time: main window only.
+#[tauri::command]
+pub(crate) async fn export_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: String,
+    transcript: Option<bool>,
+) -> R<String> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.export_meeting_file(&id, transcript.unwrap_or(false)).map(|b| steno_core::share::encode_base64(&b))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
+/// What a `.steno` file (base64) holds, read off the main thread; writes nothing.
+#[tauri::command]
+pub(crate) async fn inspect_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+) -> R<steno_core::share::SharePreview> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || steno_core::share::decode_base64(&data).and_then(|b| core.inspect_meeting_file(&b)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(er)
+}
+
+/// Imports a `.steno` file (base64), off the main thread.
+#[tauri::command]
+pub(crate) async fn import_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    project_id: Option<i64>,
+    confidential: Option<bool>,
+    update: Option<bool>,
+) -> R<steno_core::share::ImportOutcome> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    let options =
+        steno_core::share::ImportOptions { project_id, confidential: confidential.unwrap_or(false), update: update.unwrap_or(false) };
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::decode_base64(&data).and_then(|b| core.import_meeting_file(&b, &options))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn search(st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Vec<SearchHit>> {
+    st.core.db().search_in(&query, 100, project_id).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn list_actions(st: State<'_, AppState>, filter: Option<ActionFilter>) -> R<Vec<Action>> {
+    st.core.db().list_actions(&filter.unwrap_or_default()).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, status: String) -> R<()> {
+    main_window_only(&window)?;
+    if status != "open" && status != "done" {
+        return Err(e("statut inconnu"));
+    }
+    st.core.db().set_action_status(id, &status).map_err(er)
+}
+
+#[tauri::command]
+pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>, project_id: Option<i64>) -> R<Vec<Decision>> {
+    st.core.db().list_decisions(since.as_deref(), project_id).map_err(er)
+}

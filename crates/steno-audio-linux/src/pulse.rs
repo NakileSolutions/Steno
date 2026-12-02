@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use libpulse_binding as pa;
 use pa::callbacks::ListResult;
@@ -143,16 +143,27 @@ impl Pulse {
         (Pulse { tx, next_id: Default::default() }, ev_rx)
     }
 
-    pub(crate) fn devices(&self) -> Result<DeviceSnapshot> {
+    fn send(&self, req: Req) -> Result<()> {
+        if self.tx.send(req).is_err() {
+            bail!("thread PulseAudio arrêté");
+        }
+        Ok(())
+    }
+
+    /// Asks the PulseAudio thread, and waits for its answer.
+    fn ask<T>(&self, req: impl FnOnce(Sender<Result<T>>) -> Req) -> Result<T> {
         let (tx, rx) = bounded(1);
-        self.tx.send(Req::Devices(tx)).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
-        rx.recv_timeout(TIMEOUT).map_err(|_| anyhow!("serveur son injoignable"))?
+        self.send(req(tx))?;
+        let Ok(answer) = rx.recv_timeout(TIMEOUT) else { bail!("serveur son injoignable") };
+        answer
+    }
+
+    pub(crate) fn devices(&self) -> Result<DeviceSnapshot> {
+        self.ask(Req::Devices)
     }
 
     pub(crate) fn clients(&self) -> Result<Vec<AudioClient>> {
-        let (tx, rx) = bounded(1);
-        self.tx.send(Req::Clients(tx)).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
-        rx.recv_timeout(TIMEOUT).map_err(|_| anyhow!("serveur son injoignable"))?
+        self.ask(Req::Clients)
     }
 
     /// Ouvre un flux d'enregistrement ; renvoie son identifiant et le nom du périphérique réel.
@@ -163,17 +174,15 @@ impl Pulse {
     fn open_within(&self, source: RecordSource, data: DataSink, timeout: Duration) -> Result<(u64, String)> {
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let (tx, rx) = bounded(1);
-        self.tx.send(Req::Open { id, source, data, reply: tx }).map_err(|_| anyhow!("thread PulseAudio arrêté"))?;
-        let device = match rx.recv_timeout(timeout) {
-            Ok(device) => device?,
-            Err(_) => {
-                // The thread may still serve the request later (e.g. after a slow reconnection).
-                // Requests are served in order, so this close reaches it after the open: the
-                // stream is never left running with nobody holding its id.
-                self.close(id);
-                return Err(anyhow!("serveur son injoignable"));
-            }
+        self.send(Req::Open { id, source, data, reply: tx })?;
+        let Ok(device) = rx.recv_timeout(timeout) else {
+            // The thread may still serve the request later (e.g. after a slow reconnection).
+            // Requests are served in order, so this close reaches it after the open: the
+            // stream is never left running with nobody holding its id.
+            self.close(id);
+            bail!("serveur son injoignable");
         };
+        let device = device?;
         Ok((id, device))
     }
 

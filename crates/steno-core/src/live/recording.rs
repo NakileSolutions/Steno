@@ -74,7 +74,9 @@ pub(super) fn prepare_resume(dir: &Path, last_segment_end: f64, lang: &str) -> R
         tr(lang, "la durée dépasse les limites du format WAV PCM", "recording timeline exceeds PCM WAV limits")
     );
     let mut channels = [open_channel(&dir.join("me.wav"), lang)?, open_channel(&dir.join("them.wav"), lang)?];
-    let end = channels.iter().fold(samples as u32, |end, (_, count)| end.max(*count));
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rounded up, and within 0..=MAX_SAMPLES as checked above")]
+    let samples = samples as u32;
+    let end = channels.iter().fold(samples, |end, (_, count)| end.max(*count));
     for (file, count) in &mut channels {
         // Extending a regular file adds zero bytes without allocating the whole gap.
         if *count < end {

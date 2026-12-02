@@ -137,6 +137,12 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - **Policy reads fail closed**: a project, or its `repo_ids`, `connectors` or `agent`, that cannot be
   read is an error, never "no restriction"; an agent run is refused when its meeting or its project
   is confidential or missing.
+- **Texts of another version**: `jobs.type` is one of `request | report | correlate | check_actions |
+  project_status | diarize | control | export`; a job of any other type is neither run nor listed (it
+  is still recovered at startup, and deleted with its meeting). A `correlation` (of a meeting, a project
+  or the saved settings) other than `off | on_demand | auto` reads as `on_demand`, and is refused when it
+  is saved or imported (a project template drops it). A `check_status` other than `done | in_progress |
+  not_started | unknown` reads as `unknown`.
 - `jobs.status`: a `request` job abandoned after 3 attempts also moves its request to
   `error`. A request is only set `running` from `queued` or `running` (never after a
   cancellation), and an end never replaces a cancellation, for a request or a job; a job's end is
@@ -732,7 +738,7 @@ Errors: a command that fails rejects with a string in the interface language (`p
 `auto` follows the system). The core writes its messages with `tr(fr, en)`
 (`crates/steno-core/src/i18n.rs`) or in French translated on the way out by
 `i18n_messages::localize` (`steno_core::api::dispatch`, and `e()` in
-`app/src-tauri/src/commands.rs`). The text is for people: never match on it, in the interface
+`app/src-tauri/src/commands/mod.rs`). The text is for people: never match on it, in the interface
 or in a test. Behind the string, `dispatch` returns a typed `ApiError`: `UnknownCommand` (not
 a §5 command), `InvalidArgument` (missing or invalid argument) or `Failed` (the command ran and
 failed) or `Unavailable` (an agent feature that the settings leave unavailable: with the local AI
@@ -744,7 +750,7 @@ answers a status from it.
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data,
 install an update, write a file, export or import a `.steno` file or request a permission only answer the main window
-(`main_window_only` in `app/src-tauri/src/commands.rs`). Besides read-only commands, the menu
+(`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
 meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
@@ -1030,9 +1036,9 @@ shows in its own language. `speakers` is therefore written empty; read from a fi
 decision replaced in a confidential meeting still stands). The summary's references are written only
 when their link is an https link that passes the link check (`inbound::url`, 500 bytes): a reference
 without one is left out entirely, since it may name something only the sender can reach. An action's
-check is written when its status is one of `done`, `in_progress`, `not_started`, `unknown` and its
-`checked_at` is a readable time not more than 24 hours ahead of the clock; its link only when it is
-such an https link (`null` otherwise). Their texts are written on one line and cut to the reading
+check is written when its `checked_at` is a readable time not more than 24 hours ahead of the clock
+(a stored status other than `done`, `in_progress`, `not_started`, `unknown` is written as
+`unknown`); its link only when it is such an https link (`null` otherwise). Their texts are written on one line and cut to the reading
 limits below (`…` at the end); at most 500 references. Never the audio, notes, questions, drafts,
 meeting context, documents or participants' emails. The meeting keeps its `share_id`
 (`meeting_shares`) from one export to the next; an imported meeting keeps the one of its file. The

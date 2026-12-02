@@ -108,7 +108,7 @@ impl Core {
 mod tests {
     use super::LocalOnly;
     use crate::core::Core;
-    use crate::model::Tier;
+    use crate::model::{JobKind, Tier};
     use crate::settings::{Settings, TierChoice};
 
     fn core_with(f: impl FnOnce(&mut Settings)) -> Core {
@@ -158,7 +158,7 @@ mod tests {
             confidential: false,
             agent_provider: None,
             agent_session_id: None,
-            correlation: Some("auto".into()),
+            correlation: Some(crate::model::CorrelationMode::Auto),
             call_app: None,
             project_id: None,
         };
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(r.status, "refused");
         assert!(r.summary.as_deref().unwrap().contains("IA locale"), "{r:?}");
         assert!(r.error.as_deref().unwrap().contains("ne rédige que les comptes rendus"));
-        assert!(!core.db().has_job("request", &m.id, &["pending", "running"]).unwrap(), "nothing queued");
+        assert!(!core.db().has_job(JobKind::Request, &m.id, &["pending", "running"]).unwrap(), "nothing queued");
         let note =
             crate::core::create_request(&core.inner, Some(&m.id), "voice", crate::model::Intent::Note, "relire la MR", None, &[]).unwrap();
         assert_eq!(note.status, "done");

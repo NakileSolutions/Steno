@@ -3,7 +3,7 @@
 use super::*;
 use crate::core::Core;
 use crate::db::{Db, NewSegment};
-use crate::model::{ProjectSettings, ReportRef};
+use crate::model::{NewAction, ProjectSettings, ReplacedDecision, ReportRef};
 use crate::planning::Participant;
 use std::io::{Read as _, Write as _};
 
@@ -34,7 +34,7 @@ fn meeting(id: &str, title: &str, status: &str) -> Meeting {
         confidential: false,
         agent_provider: None,
         agent_session_id: None,
-        correlation: Some("on_demand".into()),
+        correlation: Some(crate::model::CorrelationMode::OnDemand),
         call_app: Some("teams".into()),
         project_id: None,
     }
@@ -43,7 +43,7 @@ fn meeting(id: &str, title: &str, status: &str) -> Meeting {
 fn say(db: &Db, id: &str, channel: &str, speaker: &str, t0: f64, text: &str) -> i64 {
     db.insert_segment(&NewSegment {
         meeting_id: id.into(),
-        ts: format!("2026-11-24T10:00:{:02}+01:00", t0 as u32),
+        ts: format!("2026-11-24T10:00:{:02}+01:00", t0.trunc()),
         t0: Some(t0),
         t1: Some(t0 + 2.0),
         channel: channel.into(),
@@ -76,8 +76,8 @@ fn sample(core: &Core) {
         ID,
         &["Garder PostgreSQL".into(), "Sortie le 15 décembre".into()],
         &[
-            (Some(" moi ".into()), "Préparer les tests de charge".into(), Some("2026-12-01".into())),
-            (Some("Inès".into()), "Publier la note de migration".into(), None),
+            NewAction { owner: Some(" moi ".into()), text: "Préparer les tests de charge".into(), due: Some("2026-12-01".into()) },
+            NewAction { owner: Some("Inès".into()), text: "Publier la note de migration".into(), ..Default::default() },
         ],
     )
     .unwrap();
@@ -96,7 +96,7 @@ fn sample(core: &Core) {
     later.started_at = "2026-11-26T10:00:00+01:00".into();
     db.insert_meeting(&later).unwrap();
     let replaced = db.decisions(ID).unwrap().into_iter().find(|d| d.text == "Garder PostgreSQL").unwrap();
-    db.set_replaced_decisions(&later.id, &[(replaced.id, "Passer à SQLite".into())]).unwrap();
+    db.set_replaced_decisions(&later.id, &[ReplacedDecision { id: replaced.id, by: "Passer à SQLite".into() }]).unwrap();
 }
 
 /// Every entry of a zip, as text.
@@ -443,7 +443,10 @@ fn same_file_twice_then_a_newer_export() {
         .replace_decisions_actions(
             ID,
             &["Sortie le 15 décembre".into(), "Tests de charge le 10 décembre".into()],
-            &[(Some("Inès".into()), "Publier la note de migration".into(), None), (None, "Réserver la salle".into(), None)],
+            &[
+                NewAction { owner: Some("Inès".into()), text: "Publier la note de migration".into(), ..Default::default() },
+                NewAction { text: "Réserver la salle".into(), ..Default::default() },
+            ],
         )
         .unwrap();
     say(sender.db(), ID, "them", "Eux-2", 20.0, "Je réserve la salle pour les tests.");
@@ -868,7 +871,8 @@ fn references_and_checks_round_trip() {
 
 /// What the recipient would refuse in the sender's own references and checks is cut or left out
 /// rather than making the export fail: texts over their limit, more references than a file holds,
-/// a check of an unknown status or dated too far ahead.
+/// a check dated too far ahead. A status of another version reads as `unknown`, as the interface
+/// shows it, and is shared as such.
 #[test]
 fn export_fits_references_and_checks_to_the_reader() {
     let core = core_of("Camille Durand");
@@ -895,7 +899,8 @@ fn export_fits_references_and_checks_to_the_reader() {
     let title = m.refs[0].title.as_deref().unwrap();
     assert_eq!((title.chars().count(), title.ends_with('…')), (MAX_REF_TITLE, true));
     assert_eq!(m.refs[0].note.as_deref().unwrap().chars().count(), MAX_NOTE);
-    assert!(m.actions.iter().all(|a| a.check.is_none()), "{:?}", m.actions);
+    let checks: Vec<_> = m.actions.iter().map(|a| (a.text.as_str(), a.check.as_ref().map(|c| c.status.as_str()))).collect();
+    assert_eq!(checks, [("Préparer les tests de charge", None), ("Publier la note de migration", Some("unknown"))]);
 }
 
 /// A reference or a check the reader cannot accept makes the whole file refused; the others are
@@ -1015,9 +1020,9 @@ fn update_replaces_references_and_keeps_more_recent_checks() {
         ID,
         &["Sortie le 15 décembre".into()],
         &[
-            (Some("Inès".into()), "Publier la note de migration".into(), None),
-            (None, "Préparer les tests de charge".into(), None),
-            (None, "Réserver la salle".into(), None),
+            NewAction { owner: Some("Inès".into()), text: "Publier la note de migration".into(), ..Default::default() },
+            NewAction { text: "Préparer les tests de charge".into(), ..Default::default() },
+            NewAction { text: "Réserver la salle".into(), ..Default::default() },
         ],
     )
     .unwrap();
@@ -1115,12 +1120,12 @@ fn older_files_without_references_or_checks_still_import() {
 fn zip_bomb_is_refused() {
     let valid = small_file();
     let entries = unzip(&valid);
-    let bomb = vec![b' '; MAX_UNZIPPED_BYTES as usize + 1];
+    let bomb = vec![b' '; usize::try_from(MAX_UNZIPPED_BYTES).unwrap() + 1];
     let file = zip_of(&[("manifest.json", entries[0].1.clone().into_bytes()), (entries[1].0.as_str(), bomb)]);
     assert!(file.len() < MAX_FILE_BYTES, "small once compressed: {}", file.len());
     assert_eq!(error(read(&file)), "fichier Sténo trop volumineux une fois décompressé (plus de 128 Mo)");
     // The manifest has its own, smaller, bound.
-    let large = zip_of(&[("manifest.json", vec![b' '; MAX_MANIFEST_BYTES as usize + 1])]);
+    let large = zip_of(&[("manifest.json", vec![b' '; usize::try_from(MAX_MANIFEST_BYTES).unwrap() + 1])]);
     assert_eq!(error(read(&large)), "fichier Sténo trop volumineux une fois décompressé (plus de 1 Mo)");
 }
 

@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn a_zip_bomb_is_refused_without_being_decompressed() {
         let limits = Limits { max_entries: 10, max_total_unzipped: MB, max_entry: MB };
-        let bomb = zip_of(&[("bomb", &vec![b' '; 8 * MB as usize])]);
+        let bomb = zip_of(&[("bomb", &vec![b' '; usize::try_from(8 * MB).unwrap()])]);
         assert!(bomb.len() < 64 * 1024, "small once compressed: {}", bomb.len());
         let mut zip = open(&bomb, limits, NotZip::Refuse).unwrap().unwrap();
         assert_eq!(refused(zip.entry("bomb", MB)), Some(Refusal::TooLarge { max: MB }));

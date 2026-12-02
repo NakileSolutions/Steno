@@ -5,6 +5,7 @@
 //! segmenteur indépendant par canal.
 
 use crate::levels::dbfs;
+use crate::resample::samples;
 
 pub(crate) const SAMPLE_RATE: usize = 16_000;
 
@@ -140,7 +141,7 @@ impl UtteranceSegmenter {
         self.config.sample_rate * self.config.post_roll_ms / 1000
     }
     fn max_samples(&self) -> usize {
-        (self.config.max_utterance_seconds * self.config.sample_rate as f64) as usize
+        samples(self.config.max_utterance_seconds * self.config.sample_rate as f64)
     }
 
     /// Pousse une trame et sa probabilité de parole ; renvoie les énoncés terminés.
@@ -247,7 +248,7 @@ impl UtteranceSegmenter {
     fn quietest_cut_point(&self) -> usize {
         let window = (self.config.sample_rate / 50).max(1); // 20 ms
         let n = self.buffer.len();
-        let search = (self.config.cut_search_seconds * self.config.sample_rate as f64) as usize;
+        let search = samples(self.config.cut_search_seconds * self.config.sample_rate as f64);
         let search_start = window.max(n.saturating_sub(search));
         let mut best = n;
         let mut best_energy = f32::MAX;

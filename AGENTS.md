@@ -91,7 +91,7 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   (`crates/steno-core/src/i18n.rs`). Every user-facing string needs both languages; ask for
   a French review if you are not confident in yours.
 - **API**: a command lives in four places that must stay in sync (contract, `api.rs`, Tauri's
-  `commands.rs`/`lib.rs`, `app/ui/src/lib/api.ts` + `mock.ts`). See the `api-command` skill.
+  `commands/` and `lib.rs`, `app/ui/src/lib/api.ts` + `mock.ts`). See the `api-command` skill.
 - **SQLite**: new numbered migration in `crates/steno-core/src/db/migrations/`; never edit a
   migration that has been merged. **Settings**: saved values survive default changes; keep
   reading the old format. See the `migration` skill.

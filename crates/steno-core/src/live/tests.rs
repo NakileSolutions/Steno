@@ -1,5 +1,6 @@
 use super::post_meeting::{assign_speakers_on, reconcile_with_live, retranscribe_items};
 use super::*;
+use crate::model::JobKind;
 
 fn test_meeting(id: &str) -> Meeting {
     Meeting {
@@ -142,7 +143,7 @@ async fn ended_confidential_meeting_deletes_its_audio() {
     }
     assert_eq!(core.db().get_meeting(&secret.id).unwrap().unwrap().status, "done");
     assert!(!dirs[0].exists(), "confidential meeting's audio kept");
-    assert!(core.db().has_job("report", &summarized.id, &["pending"]).unwrap());
+    assert!(core.db().has_job(JobKind::Report, &summarized.id, &["pending"]).unwrap());
     assert!(dirs[1].exists(), "the summary still has to come");
     std::fs::remove_dir_all(&dirs[1]).unwrap();
 }
@@ -372,14 +373,14 @@ async fn call_title_arriving_after_the_start_makes_an_excluded_meeting_confident
     session.on_event(SidecarEvent::Call { active: true, app: app.clone(), title: None }).await;
     let started = session.create_meeting(None, "inferred", Some(app.clone()), None).await.unwrap();
     assert!(!started.confidential);
-    core.db().enqueue_job("correlate", Some(&started.id), &serde_json::json!({})).unwrap();
+    core.db().enqueue_job(JobKind::Correlate, Some(&started.id), &serde_json::json!({})).unwrap();
 
     let mut events = core.subscribe();
     session.on_event(SidecarEvent::Call { active: true, app, title: Some("Point RH | Synthetic call".into()) }).await;
     let m = core.db().get_meeting(&started.id).unwrap().unwrap();
     assert_eq!(m.title.as_deref(), Some("Point RH | Synthetic call"));
     assert!(m.confidential);
-    assert!(core.db().has_job("correlate", &started.id, &["cancelled"]).unwrap());
+    assert!(core.db().has_job(JobKind::Correlate, &started.id, &["cancelled"]).unwrap());
     assert!(core.live_state().meeting.is_some_and(|m| m.confidential));
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CoreEvent::MeetingsChanged)));
 }
@@ -393,12 +394,12 @@ async fn renaming_a_meeting_to_an_excluded_title_makes_it_confidential() {
     (ended.status, ended.ended_at) = ("done".into(), Some(now_iso()));
     for m in [test_meeting("live"), ended] {
         core.db().insert_meeting(&m).unwrap();
-        core.db().enqueue_job("report", Some(&m.id), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some(&m.id), &serde_json::json!({})).unwrap();
         core.rename_meeting(&m.id, "Synthetic review").unwrap();
         assert!(!core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
         core.rename_meeting(&m.id, "Bilan Rh Nova").unwrap();
         assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
-        assert!(core.db().has_job("report", &m.id, &["cancelled"]).unwrap(), "{}", m.id);
+        assert!(core.db().has_job(JobKind::Report, &m.id, &["cancelled"]).unwrap(), "{}", m.id);
         core.rename_meeting(&m.id, "Synthetic review").unwrap();
         assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "never switched back: {}", m.id);
     }

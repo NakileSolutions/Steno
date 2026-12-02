@@ -266,7 +266,7 @@ fn cpu_supported() -> bool {
 pub(crate) fn machine() -> Machine {
     Machine {
         ram_gb: total_ram_gb(),
-        cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as u32,
+        cores: u32::try_from(std::thread::available_parallelism().map_or(1, |n| n.get())).unwrap_or(u32::MAX),
         apple_silicon: cfg!(all(target_os = "macos", target_arch = "aarch64")),
         cpu_supported: cpu_supported(),
     }
@@ -287,7 +287,13 @@ pub(crate) fn estimate_minutes(m: &CatalogModel, apple_silicon: bool, cores: u32
         (20.0 * c / scale, 3.0 * c.sqrt() / scale)
     };
     let seconds = read_tok / read_rate + written_tok / write_rate;
-    (seconds / 60.0).ceil() as u32
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "positive rates give a positive, finite estimate, and a float-to-integer `as` saturates"
+    )]
+    let minutes = (seconds / 60.0).ceil() as u32;
+    minutes
 }
 
 /// Whether this machine can run `m`: `ok`, `slow` (on the CPU, minutes per meeting) or

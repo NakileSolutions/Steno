@@ -18,7 +18,7 @@ pub(crate) use locale::system_lang;
 pub use voice::{Shortcuts, VoiceSettings};
 
 use crate::db::Db;
-use crate::model::{Intent, Tier};
+use crate::model::{CorrelationMode, Intent, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -85,7 +85,7 @@ impl Default for ReportSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CorrelationSettings {
-    pub mode: String,
+    pub mode: CorrelationMode,
     pub budget: u32,
     pub exclude_words: Vec<String>,
 }
@@ -93,7 +93,7 @@ pub struct CorrelationSettings {
 impl Default for CorrelationSettings {
     fn default() -> Self {
         CorrelationSettings {
-            mode: "on_demand".into(),
+            mode: CorrelationMode::OnDemand,
             budget: 30,
             exclude_words: vec!["1:1".into(), "RH".into(), "entretien".into(), "perso".into()],
         }
@@ -431,9 +431,6 @@ impl Settings {
             if lang == FINAL_TRANSCRIPTION_AUTO || FINAL_LANGUAGES.contains(&lang.as_str()) { lang } else { "off".into() };
         if !["none", "system", "headset"].contains(&self.voice.feedback.as_str()) {
             self.voice.feedback = "system".into();
-        }
-        if !["off", "on_demand", "auto"].contains(&self.correlation.mode.as_str()) {
-            anyhow::bail!("mode de corrélation inconnu : {}", self.correlation.mode);
         }
         // The Jira key pattern is repeated in the agent's instructions too: a single line.
         self.profile.jira_key_pattern = crate::prompts::sanitize_inline(&self.profile.jira_key_pattern, usize::MAX);

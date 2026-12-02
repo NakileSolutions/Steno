@@ -66,16 +66,13 @@ fn shared_ref(r: &ReportRef) -> Option<SharedRef> {
     })
 }
 
-/// An action's check, only with a known status and a time the recipient accepts (readable, not
-/// too far after `now`); its link only when it is https.
+/// An action's check, only with a time the recipient accepts (readable, not too far after `now`);
+/// its link only when it is https.
 fn shared_check(c: &ActionCheck, now: jiff::Timestamp) -> Option<SharedCheck> {
-    if !crate::action_check::STATUSES.contains(&c.status.as_str()) {
-        return None;
-    }
     let at = inbound::date::rfc3339("checked_at", &c.checked_at).ok()?;
     inbound::date::not_after("checked_at", at, now, share::MAX_CLOCK_AHEAD).ok()?;
     Some(SharedCheck {
-        status: c.status.clone(),
+        status: c.status.to_string(),
         evidence: line(&c.evidence, share::MAX_NOTE),
         url: c.url.as_deref().and_then(https),
         checked_at: c.checked_at.clone(),
@@ -251,7 +248,7 @@ impl Core {
             options,
             confidential: options.confidential || s.privacy.title_excluded(&meeting.title),
             fallback_title: &fallback_title,
-            correlation: &s.correlation.mode,
+            correlation: s.correlation.mode,
         })?;
         match outcome.status {
             ImportStatus::Existing => {}

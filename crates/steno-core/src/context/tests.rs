@@ -109,13 +109,13 @@ fn xlsb(cells: &[(u32, u32, i32)]) -> Vec<u8> {
     use std::io::Write;
     fn rec(out: &mut Vec<u8>, typ: u16, body: &[u8]) {
         if typ < 0x80 {
-            out.push(typ as u8);
+            out.push(u8::try_from(typ).unwrap());
         } else {
-            out.extend([(typ & 0x7F) as u8 | 0x80, (typ >> 7) as u8]);
+            out.extend([u8::try_from(typ & 0x7F).unwrap() | 0x80, u8::try_from(typ >> 7).unwrap()]);
         }
         let mut len = body.len();
         loop {
-            let b = (len & 0x7F) as u8;
+            let b = u8::try_from(len & 0x7F).unwrap();
             len >>= 7;
             if len == 0 {
                 out.push(b);
@@ -127,7 +127,7 @@ fn xlsb(cells: &[(u32, u32, i32)]) -> Vec<u8> {
     }
     fn wide(s: &str) -> Vec<u8> {
         let units: Vec<u16> = s.encode_utf16().collect();
-        let mut v = (units.len() as u32).to_le_bytes().to_vec();
+        let mut v = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
         units.iter().for_each(|u| v.extend(u.to_le_bytes()));
         v
     }

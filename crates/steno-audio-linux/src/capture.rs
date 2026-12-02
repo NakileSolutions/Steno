@@ -356,7 +356,10 @@ impl Session {
                         let f = lock(&flags);
                         f.aside.iter().any(|(s, e)| *s <= u.t1() && e.unwrap_or(f64::INFINITY) >= u.t0())
                     };
-                    let ts = iso8601(&start_wall.saturating_add(jiff::SignedDuration::from_millis((u.t1() * 1000.0) as i64)));
+                    // `t1` is a sample count over the rate, finite and positive; a value that is not
+                    // (NaN, infinite) stamps the start of the meeting rather than a time out of range.
+                    let end = jiff::SignedDuration::try_from_secs_f64(u.t1()).unwrap_or_default();
+                    let ts = iso8601(&start_wall.saturating_add(end));
                     log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
                 }),
                 on_error: Arc::new(move |code, msg, recoverable| {

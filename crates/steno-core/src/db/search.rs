@@ -61,13 +61,13 @@ impl Db {
     /// "At least one word" search for natural-language questions. The excerpts go to the AI
     /// agent: never a confidential meeting.
     pub fn search_relevant(&self, question: &str, limit: i64) -> Result<Vec<SearchHit>> {
-        self.search_relevant_in(question, limit, None)
+        self.search_relevant_in(question, limit, RequestScope::AllMeetings)
     }
 
-    /// [`Db::search_relevant`] limited to one project's meetings (`None`: all of them).
-    pub fn search_relevant_in(&self, question: &str, limit: i64, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
+    /// [`Db::search_relevant`] in the meetings the request may draw from.
+    pub fn search_relevant_in(&self, question: &str, limit: i64, scope: RequestScope) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query_any(question) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, false, project_id)
+        self.search_fts(&q, limit, false, scope.project_id())
     }
 
     fn search_fts(&self, q: &str, limit: i64, include_confidential: bool, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
@@ -124,7 +124,7 @@ impl Db {
         if ids.is_empty() {
             return Ok((0, 0));
         }
-        let n = ids.len() as i64;
+        let n = i64::try_from(ids.len())?;
         let count = self.with(|c| {
             let mut total = 0i64;
             let mut st = c.prepare(

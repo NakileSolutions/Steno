@@ -4,7 +4,7 @@
 use super::Db;
 use super::meetings::new_meeting_id;
 use super::reports::{replace_refs, save_report};
-use crate::model::{ActionCheck, MeetingImport, ReportRef};
+use crate::model::{ActionCheck, CheckStatus, CorrelationMode, MeetingImport, ReportRef};
 use crate::now_iso;
 use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, SharedCheck, SharedMeeting};
 use anyhow::{Context, Result, bail};
@@ -43,7 +43,7 @@ pub(crate) struct ImportedMeeting<'a> {
     /// Title of a new meeting whose file gives none.
     pub fallback_title: &'a str,
     /// Correlation mode of a new meeting (the settings').
-    pub correlation: &'a str,
+    pub correlation: CorrelationMode,
 }
 
 fn share_row(c: &Connection, share_id: &str) -> rusqlite::Result<Option<ShareRow>> {
@@ -121,10 +121,13 @@ fn create(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<String> {
 /// meeting's own check of the same action is more recent. A file without a check leaves the
 /// meeting's.
 fn kept_check(file: Option<&SharedCheck>, local: Option<&ActionCheck>) -> Option<ActionCheck> {
+    // The file's status was checked on reading (`share::checked_check`): one this version does not
+    // know is not kept.
+    let file = file.and_then(|f| CheckStatus::parse(&f.status).map(|status| (f, status)));
     match (file, local) {
-        (Some(f), Some(l)) if instant(&l.checked_at) > instant(&f.checked_at) => Some(l.clone()),
-        (Some(f), _) => Some(ActionCheck {
-            status: f.status.clone(),
+        (Some((f, _)), Some(l)) if instant(&l.checked_at) > instant(&f.checked_at) => Some(l.clone()),
+        (Some((f, status)), _) => Some(ActionCheck {
+            status,
             evidence: f.evidence.clone().unwrap_or_default(),
             url: f.url.clone(),
             checked_at: local_text(&f.checked_at),

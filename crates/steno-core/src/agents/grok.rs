@@ -149,7 +149,7 @@ impl AgentAdapter for Grok {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Grok ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
+        let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Grok Build", bin: BIN })?;
         let rules = std::fs::read_to_string(req.run_dir.join("AGENTS.md")).unwrap_or_default();
         let mut prompt = if rules.trim().is_empty() { req.prompt.clone() } else { format!("{rules}\n\n---\n\n{}", req.prompt) };
         if req.tools == ToolAccess::None {

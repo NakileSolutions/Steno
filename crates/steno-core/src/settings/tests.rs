@@ -236,7 +236,7 @@ fn team_toml_keeps_agents_and_exclusions() {
     assert_eq!(m.agent.tiers.summary.model, "", "another agent's model is never applied");
     assert_eq!(m.privacy.excluded_titles, ["Point RH", "Comité"], "exclusions added, never removed");
     assert!(m.privacy.consent_reminder);
-    assert_eq!(m.correlation.mode, "on_demand", "automatic correlation never turned on by an import");
+    assert_eq!(m.correlation.mode, CorrelationMode::OnDemand, "automatic correlation never turned on by an import");
     assert_eq!(m.profile.role, "", "the role is the user's own, never imported");
     assert_eq!(m.profile.team, "A B");
     let mut s = Settings::default();
@@ -245,8 +245,8 @@ fn team_toml_keeps_agents_and_exclusions() {
     let m = cur.merge_team_toml("[correlation]\nexclude_words = [\"budget\"]\n").unwrap();
     assert!(m.correlation.exclude_words.iter().any(|w| w == "RH") && m.correlation.exclude_words.iter().any(|w| w == "budget"));
     assert!(cur.merge_team_toml("[correlation]\nexclude_words = []\n").unwrap().correlation.exclude_words.contains(&"1:1".to_string()));
-    cur.correlation.mode = "auto".into();
-    assert_eq!(cur.merge_team_toml("[correlation]\nmode = \"off\"\n").unwrap().correlation.mode, "off");
+    cur.correlation.mode = CorrelationMode::Auto;
+    assert_eq!(cur.merge_team_toml("[correlation]\nmode = \"off\"\n").unwrap().correlation.mode, CorrelationMode::Off);
 }
 
 #[test]
@@ -882,6 +882,35 @@ fn saving_another_section_keeps_an_unreadable_one_as_stored() {
     assert_eq!(s.audio.vocabulary, ["Brindille", "Orion"]);
     assert_eq!(s.audio.silence_ms, AudioSettings::default().silence_ms);
     assert_eq!(db.get_setting("profile").unwrap().as_deref(), Some("{not json"), "still unchanged");
+}
+
+/// A saved correlation mode of another version reads as the default, and the other settings stay.
+#[test]
+fn unknown_saved_correlation_mode_keeps_the_other_settings() {
+    let db = Db::open_in_memory().unwrap();
+    let mut s = Settings::default();
+    s.voice.wake_word = "Greffier".into();
+    s.correlation.mode = CorrelationMode::Auto;
+    s.correlation.budget = 12;
+    s.save(&db).unwrap();
+    let saved = db.get_setting("correlation").unwrap().unwrap();
+    assert!(saved.contains(r#""mode":"auto""#), "{saved}");
+    assert_eq!(Settings::load(&db).unwrap(), s);
+    db.set_setting("correlation", &saved.replace("auto", "souvent")).unwrap();
+    s.correlation.mode = CorrelationMode::OnDemand;
+    assert_eq!(Settings::load(&db).unwrap(), s);
+}
+
+/// Anywhere else a mode comes from (interface, imported file), an unknown one is refused, as before.
+#[test]
+fn unknown_correlation_mode_is_refused() {
+    let err = Settings::default().merge_team_toml("[correlation]\nmode = \"souvent\"\n").unwrap_err();
+    assert_eq!(format!("{err:#}"), "réglages importés invalides: mode de corrélation inconnu : souvent");
+    assert_eq!(crate::i18n_messages::localize("en", &format!("{err:#}")), "invalid imported settings: unknown correlation mode: souvent");
+    let mut json = serde_json::to_value(Settings::default()).unwrap();
+    assert_eq!(json["correlation"]["mode"], "on_demand");
+    json["correlation"]["mode"] = "souvent".into();
+    assert!(serde_json::from_value::<Settings>(json).is_err());
 }
 
 /// The island (#535) is on for settings saved before it existed, and stays off once turned off.

@@ -112,10 +112,10 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
     if !inner.send_live(LiveCmd::Retranscribe { meeting_id: meeting_id.into(), language, items, reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let done = tokio::time::timeout(Duration::from_secs(3600), rx)
-        .await
-        .map_err(|_| anyhow!("retranscription : délai dépassé"))?
-        .context("retranscription interrompue")??;
+    let Ok(done) = tokio::time::timeout(Duration::from_secs(3600), rx).await else {
+        bail!("retranscription : délai dépassé");
+    };
+    let done = done.context("retranscription interrompue")??;
     let mut n = 0;
     for it in done {
         let Some(old) = segs.iter().find(|s| s.id == it.id) else { continue };
@@ -143,10 +143,10 @@ pub(crate) async fn diarize(inner: &Inner, meeting_id: &str) -> Result<()> {
     if !inner.send_live(LiveCmd::Diarize { meeting_id: meeting_id.into(), reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let turns = tokio::time::timeout(Duration::from_secs(900), rx)
-        .await
-        .map_err(|_| anyhow!("diarisation : délai dépassé"))?
-        .context("diarisation interrompue")??;
+    let Ok(turns) = tokio::time::timeout(Duration::from_secs(900), rx).await else {
+        bail!("diarisation : délai dépassé");
+    };
+    let turns = turns.context("diarisation interrompue")??;
     let segs = inner.db.segments(meeting_id, true, true)?;
     let assigned = reconcile_with_live(&segs, &assign_speakers_on(&segs, &turns, channel));
     let distinct: HashSet<&String> = assigned.iter().map(|(_, l)| l).collect();

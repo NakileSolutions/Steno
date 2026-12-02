@@ -2,6 +2,7 @@
 
 use super::post_meeting::diarize_file;
 use super::*;
+use crate::model::JobKind;
 
 impl Session {
     pub(super) async fn run(&mut self, mut cmds: mpsc::UnboundedReceiver<LiveCmd>) {
@@ -212,7 +213,7 @@ impl Session {
             confidential: self.next_confidential || self.title_excluded(title.as_deref()),
             agent_provider: None,
             agent_session_id: None,
-            correlation: Some(s.correlation.mode.clone()),
+            correlation: Some(s.correlation.mode),
             call_app,
             project_id,
         };
@@ -376,8 +377,11 @@ impl Session {
             }
         } else {
             let wav = crate::paths::cache_dir().join(&m.id).join(diarize_file(&fresh));
-            let kind = if wav.exists() && self.sidecar.is_some() { "diarize" } else { "report" };
-            let start = if kind == "report" { crate::report::scheduled_start(&self.inner, &fresh)? } else { None };
+            let (kind, start) = if wav.exists() && self.sidecar.is_some() {
+                (JobKind::Diarize, None)
+            } else {
+                (JobKind::Report, crate::report::scheduled_start(&self.inner, &fresh)?)
+            };
             self.inner.db.enqueue_job_at(kind, Some(&m.id), &serde_json::json!({}), start.as_deref())?;
             self.inner.jobs_notify.notify_one();
             let delay = self.inner.settings().report.context_delay_s;

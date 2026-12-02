@@ -5,23 +5,52 @@
 use crate::agents::{AgentError, RunResult, SessionMode, ToolAccess};
 use crate::core::{AgentCall, Inner, RunOrigin, RunScope, SourcesChanged};
 use crate::events::CoreEvent;
-use crate::model::{Intent, Job, Request, Tier};
+use crate::model::{Intent, Job, JobKind, Request, RequestScope, Tier};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-const AI_KINDS: &[&str] = &["request", "report", "correlate", crate::action_check::KIND, crate::project_status::KIND];
-/// A `diarize` job retranscribes the meeting with the final model, then diarizes it: both
-/// load large models in the audio sidecar and read the whole recording. Two meetings
-/// ending close together must not stack them in memory, so these jobs run one at a time.
-const DIARIZE_KINDS: &[&str] = &["diarize"];
-const MAX_PARALLEL_DIARIZE: usize = 1;
-const OTHER_KINDS: &[&str] = &["control", "export"];
-/// Control and export jobs are short and never wait behind AI or diarization jobs, but a burst
-/// of them must not spawn an unbounded number of tasks.
-const MAX_PARALLEL_OTHER: usize = 4;
+/// Jobs that share a limit on how many run at once. Each kind is in exactly one lane
+/// ([`lane`], an exhaustive match): a new kind does not build until it has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// Agent runs, within `agent.max_parallel`.
+    Ai,
+    /// A `diarize` job retranscribes the meeting with the final model, then diarizes it: both
+    /// load large models in the audio sidecar and read the whole recording. Two meetings
+    /// ending close together must not stack them in memory, so these jobs run one at a time.
+    Diarize,
+    /// Control and export jobs are short and never wait behind AI or diarization jobs, but a burst
+    /// of them must not spawn an unbounded number of tasks.
+    Short,
+}
+
+impl Lane {
+    const ALL: [Lane; 3] = [Lane::Ai, Lane::Diarize, Lane::Short];
+
+    fn kinds(self) -> Vec<JobKind> {
+        JobKind::ALL.into_iter().filter(|k| lane(*k) == self).collect()
+    }
+
+    fn max_parallel(self, settings: &crate::settings::Settings) -> usize {
+        match self {
+            Lane::Ai => usize::try_from(settings.agent.max_parallel.max(1)).unwrap_or(usize::MAX),
+            Lane::Diarize => 1,
+            Lane::Short => 4,
+        }
+    }
+}
+
+const fn lane(kind: JobKind) -> Lane {
+    match kind {
+        JobKind::Request | JobKind::Report | JobKind::Correlate | JobKind::CheckActions | JobKind::ProjectStatus => Lane::Ai,
+        JobKind::Diarize => Lane::Diarize,
+        JobKind::Control | JobKind::Export => Lane::Short,
+    }
+}
+
 /// Error recorded on a job (and on the request it answers) whose task panicked.
 const PANIC_ERROR: &str = "tâche interrompue par une erreur interne";
 /// Error of a request whose job was interrupted too many times.
@@ -33,9 +62,7 @@ pub(crate) const ABANDONED: &str = "abandonnée après 3 essais";
 pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
     let tasks = inner.tasks.clone();
     tasks.spawn(async move {
-        let running_ai = Arc::new(AtomicUsize::new(0));
-        let running_diarize = Arc::new(AtomicUsize::new(0));
-        let running_other = Arc::new(AtomicUsize::new(0));
+        let running = Lane::ALL.map(|lane| (lane, lane.kinds(), Arc::new(AtomicUsize::new(0))));
         let mut recovered = recovered;
         // Checked before every pass: `select!` may pick a wake-up over a shutdown that is also
         // ready, and no job may start once the shutdown is signalled.
@@ -46,11 +73,10 @@ pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
                     inner.recover_jobs();
                     recovered = true;
                 }
-                let max = inner.settings().agent.max_parallel.max(1) as usize;
-                // Tâches IA dans la limite de parallélisme.
-                spawn_bounded(&inner, AI_KINDS, &running_ai, max);
-                spawn_bounded(&inner, DIARIZE_KINDS, &running_diarize, MAX_PARALLEL_DIARIZE);
-                spawn_bounded(&inner, OTHER_KINDS, &running_other, MAX_PARALLEL_OTHER);
+                let settings = inner.settings();
+                for (lane, kinds, running) in &running {
+                    spawn_bounded(&inner, kinds, running, lane.max_parallel(&settings));
+                }
             }
             tokio::select! {
                 _ = inner.jobs_notify.notified() => {}
@@ -61,7 +87,7 @@ pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
     });
 }
 
-/// One running job of a kind family, counted in its `running` counter until the guard is
+/// One running job of a lane, counted in its `running` counter until the guard is
 /// dropped: when the job ends, panics, or its task is cancelled.
 #[must_use = "dropping a JobSlot frees its concurrency slot at once"]
 struct JobSlot(Arc<AtomicUsize>);
@@ -93,7 +119,7 @@ impl Drop for JobSlot {
 
 /// Claims pending jobs of `kinds` while one of the `max` slots of `running` is free, and runs
 /// each one in its own tracked task, which holds the slot until the job is over.
-fn spawn_bounded(inner: &Arc<Inner>, kinds: &[&str], running: &Arc<AtomicUsize>, max: usize) {
+fn spawn_bounded(inner: &Arc<Inner>, kinds: &[JobKind], running: &Arc<AtomicUsize>, max: usize) {
     while let Some(slot) = JobSlot::try_acquire(running, max) {
         match inner.db.claim_job(kinds) {
             Ok(Some(job)) => {
@@ -124,10 +150,7 @@ pub(crate) async fn drain(inner: Arc<Inner>) -> Result<usize> {
 pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -> bool) -> Result<usize> {
     let mut n = 0;
     while !inner.shutdown.is_cancelled() && keep_going(&inner) {
-        let mut kinds = AI_KINDS.to_vec();
-        kinds.extend_from_slice(DIARIZE_KINDS);
-        kinds.extend_from_slice(OTHER_KINDS);
-        let Some(job) = inner.db.claim_job(&kinds)? else { break };
+        let Some(job) = inner.db.claim_job(&JobKind::ALL)? else { break };
         execute_supervised(&inner, job).await;
         n += 1;
     }
@@ -163,7 +186,7 @@ fn request_error(inner: &Inner, msg: &str) -> String {
 
 /// A summary job whose meeting still waits for it: it ends with the job (`Db::finish_job`).
 fn awaits_summary(inner: &Inner, job: &Job) -> Result<bool> {
-    let Some(mid) = job.meeting_id.as_deref().filter(|_| job.kind == "report") else { return Ok(false) };
+    let Some(mid) = job.meeting_id.as_deref().filter(|_| job.kind == JobKind::Report) else { return Ok(false) };
     Ok(inner.db.get_meeting(mid)?.is_some_and(|m| matches!(m.status.as_str(), "ended" | "processing")))
 }
 
@@ -177,7 +200,7 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
         if inner.db.finish_request(rid, "error", None, None, &[], Some(&error))? {
             emit_request(inner, rid);
             // Same notification as a request whose agent fails (`run_request`).
-            if job.kind == "request" {
+            if job.kind == JobKind::Request {
                 inner.emit(CoreEvent::Notify {
                     title: inner.tr("⚠️ Demande en échec", "⚠️ Request failed"),
                     body: crate::text::truncate(&error, 200),
@@ -187,7 +210,7 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
         }
     }
     // As when diarization fails: the summary still follows.
-    if job.kind == "diarize"
+    if job.kind == JobKind::Diarize
         && let Some(mid) = job.meeting_id.as_deref()
         && inner.db.meeting_exists(mid)?
     {
@@ -206,12 +229,13 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
 /// Tells the user that a summary, a correlation, an action check or a project status failed;
 /// other jobs fail silently.
 fn notify_failure(inner: &Inner, job: &Job, msg: &str) {
-    let title = match job.kind.as_str() {
-        "report" => inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed"),
-        "correlate" => inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed"),
-        crate::action_check::KIND => inner.tr("⚠️ Vérification des actions en échec", "⚠️ Action check failed"),
-        crate::project_status::KIND => inner.tr("⚠️ État du projet en échec", "⚠️ Project status failed"),
-        _ => return,
+    let title = match job.kind {
+        JobKind::Report => inner.tr("⚠️ Compte rendu en échec", "⚠️ Summary failed"),
+        JobKind::Correlate => inner.tr("⚠️ Corrélation en échec", "⚠️ Correlation failed"),
+        JobKind::CheckActions => inner.tr("⚠️ Vérification des actions en échec", "⚠️ Action check failed"),
+        JobKind::ProjectStatus => inner.tr("⚠️ État du projet en échec", "⚠️ Project status failed"),
+        // A request tells the user itself (`run_request`); the other jobs fail silently.
+        JobKind::Request | JobKind::Diarize | JobKind::Control | JobKind::Export => return,
     };
     inner.emit(CoreEvent::Notify {
         title,
@@ -250,7 +274,7 @@ pub(crate) fn live_project_block(inner: &Inner, meeting: &crate::model::Meeting)
     let mut decisions = vec![];
     for d in inner.db.list_decisions(None, Some(p.id))? {
         if d.replaced_in.is_none() && !inner.db.get_meeting(&d.meeting_id)?.map(|m| m.confidential).unwrap_or(true) {
-            decisions.push((d.text, d.created_at));
+            decisions.push(d);
         }
     }
     let status = inner.db.project_status(p.id)?.map(|s| s.markdown);
@@ -264,11 +288,11 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     if job.payload.get("test_panic").is_some() {
         panic!("test-injected panic in job {id}");
     }
-    let kind = job.kind.clone();
+    let kind = job.kind;
     // A summary by the local AI waits for its turn outside the job queue: it never holds a slot
     // that a live question of the next meeting needs. The local AI is reserved here, before the
     // job runs, so two summaries due together never both start; then listening is checked.
-    let local = kind == "report"
+    let local = kind == JobKind::Report
         && match crate::quota::with_job_agent(&job, async { writes_locally(inner, &job) }).await {
             Ok(local) => local,
             // The job itself will report what cannot be read.
@@ -345,7 +369,7 @@ fn defer_local_summary(inner: &Inner, job: &Job) {
     let when = crate::db::utc_in(LOCAL_RETRY_S);
     match inner.db.defer_job(job, &payload, &when, job.error.as_deref().unwrap_or_default()) {
         Ok(true) if first => {
-            tracing::info!(job = job.id, "local summary deferred: a meeting is being listened to, or the local AI is busy")
+            tracing::info!(job = job.id, "local summary deferred: a meeting is being listened to, or the local AI is busy");
         }
         Ok(true) => {}
         Ok(false) => tracing::warn!(job = job.id, "local summary not deferred: the job changed meanwhile"),
@@ -358,28 +382,27 @@ async fn run(inner: &Inner, job: &Job) -> Result<()> {
     if job.payload.get("test_listening").is_some() {
         return Err(crate::local_summary::ListeningStarted.into());
     }
-    match job.kind.as_str() {
-        "request" => run_request(inner, job).await,
-        "control" => run_control(inner, job),
-        "report" => match queued_origin(inner, job) {
+    match job.kind {
+        JobKind::Request => run_request(inner, job).await,
+        JobKind::Control => run_control(inner, job),
+        JobKind::Report => match queued_origin(inner, job) {
             Ok(limit) => run_report(inner, job, limit.as_ref()).await,
             Err(e) => Err(e),
         },
-        "correlate" => match queued_origin(inner, job) {
+        JobKind::Correlate => match queued_origin(inner, job) {
             Ok(limit) => crate::correlate::run(inner, job.meeting_id.as_deref().unwrap_or_default(), limit.as_ref()).await,
             Err(e) => Err(e),
         },
-        crate::action_check::KIND => match project_id(job) {
+        JobKind::CheckActions => match project_id(job) {
             Some(pid) => crate::action_check::run(inner, pid).await,
             None => Err(anyhow::anyhow!("projet introuvable")),
         },
-        crate::project_status::KIND => match project_id(job) {
+        JobKind::ProjectStatus => match project_id(job) {
             Some(pid) => crate::project_status::run(inner, pid).await,
             None => Err(anyhow::anyhow!("projet introuvable")),
         },
-        "diarize" => run_diarize(inner, job).await,
-        "export" => run_export(inner, job),
-        other => Err(anyhow::anyhow!("type de tâche inconnu : {other}")),
+        JobKind::Diarize => run_diarize(inner, job).await,
+        JobKind::Export => run_export(inner, job),
     }
 }
 
@@ -395,7 +418,7 @@ fn release_audio(inner: &Inner, job: &Job) {
 
 fn end_done(inner: &Inner, job: &Job) -> Result<()> {
     inner.db.finish_job(job, "done", None)?;
-    if job.kind == crate::project_status::KIND
+    if job.kind == JobKind::ProjectStatus
         && let Some(pid) = project_id(job)
     {
         crate::project_status::after_update(inner, pid)?;
@@ -419,7 +442,7 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str
     let mut status = failed_status(err);
     // Out of quota: the job waits for it to come back instead of failing.
     if let Some((agent, resets_at)) = crate::quota::exhausted(err)
-        && crate::quota::DEFERRED_KINDS.contains(&job.kind.as_str())
+        && crate::quota::waits_for_quota(job.kind)
         && SourcesChanged::find(err).is_none()
     {
         if let Some(backup) = backup {
@@ -470,11 +493,11 @@ fn end_failed(inner: &Inner, job: &Job, err: &anyhow::Error, backup: Option<&str
     }
     // A withdrawn summary that does not start again, and that no other run replaces, never leaves
     // its meeting « en préparation ».
-    if job.kind == "report"
+    if job.kind == JobKind::Report
         && SourcesChanged::find(err).is_some()
         && let Some(m) = job.meeting_id.as_deref().map(|id| inner.db.get_meeting(id)).transpose()?.flatten()
         && m.status == "processing"
-        && !inner.db.has_job("report", &m.id, &["pending", "running"])?
+        && !inner.db.has_job(JobKind::Report, &m.id, &["pending", "running"])?
     {
         inner.db.set_meeting_status(&m.id, if m.confidential { "done" } else { "error" })?;
         inner.emit(CoreEvent::MeetingsChanged);
@@ -527,22 +550,24 @@ fn after_withdrawal(inner: &Inner, job: &Job, origin: Option<&RunOrigin>) -> Res
         if m.confidential {
             // D-001: its summary is the local AI's whatever its project now says; it starts over
             // from what it may still read. Nothing else runs for a confidential meeting.
-            return Ok(if job.kind == "report" && inner.confidential_local_summary() { Restart } else { Drop });
+            return Ok(if job.kind == JobKind::Report && inner.confidential_local_summary() { Restart } else { Drop });
         }
         let Some(origin) = origin else { return Ok(Drop) };
-        return Ok(match job.kind.as_str() {
-            "correlate" if crate::correlate::blocked_reason(inner, &m).is_some() => Drop,
+        return Ok(match job.kind {
+            JobKind::Correlate if crate::correlate::blocked_reason(inner, &m).is_some() => Drop,
             // Same project: what its settings say now is what the user wants.
-            "report" | "correlate" if m.project_id == origin.project => Restart,
-            "report" if crate::report::origin(inner, &m)?.same_agent(origin) => Restart,
-            "report" => Fail,
-            "correlate" => {
+            JobKind::Report | JobKind::Correlate if m.project_id == origin.project => Restart,
+            JobKind::Report if crate::report::origin(inner, &m)?.same_agent(origin) => Restart,
+            JobKind::Report => Fail,
+            JobKind::Correlate => {
                 let now = crate::correlate::origin(inner, &m)?;
                 // Joining a first project takes nothing back from what the user asked for.
                 let wanted = origin.project.is_none() || crate::correlate::should_auto(inner, &m);
                 if wanted && now.within(origin) { Restart } else { Fail }
             }
-            _ => Drop,
+            JobKind::Request | JobKind::CheckActions | JobKind::ProjectStatus | JobKind::Diarize | JobKind::Control | JobKind::Export => {
+                Drop
+            }
         });
     }
     let project = match project_id(job) {
@@ -550,15 +575,15 @@ fn after_withdrawal(inner: &Inner, job: &Job, origin: Option<&RunOrigin>) -> Res
         None => None,
     };
     let Some(project) = project else { return Ok(Drop) };
-    let readable = match job.kind.as_str() {
-        crate::action_check::KIND => {
+    let readable = match job.kind {
+        JobKind::CheckActions => {
             crate::action_check::blocked_reason(inner, &project).is_none()
                 && !crate::action_check::open_actions(inner, project.id)?.is_empty()
         }
-        crate::project_status::KIND => {
+        JobKind::ProjectStatus => {
             crate::project_status::blocked_reason(&project).is_none() && !inner.db.project_reports(project.id)?.is_empty()
         }
-        _ => false,
+        JobKind::Request | JobKind::Report | JobKind::Correlate | JobKind::Diarize | JobKind::Control | JobKind::Export => false,
     };
     Ok(if readable { Restart } else { Drop })
 }
@@ -699,12 +724,20 @@ async fn prepare_and_answer(inner: &Inner, job: &Job, req: &Request, cancel: &Ca
     answer
 }
 
+/// Past meetings a stored request may draw from. Deleting a project empties the request's
+/// `project_id`, which its job still holds: a question about a deleted project is an error, never a
+/// question about every meeting.
+fn stored_scope(req: &Request, job: &Job) -> Result<RequestScope> {
+    match (req.project_id, project_id(job)) {
+        (Some(project), _) => Ok(RequestScope::Project(project)),
+        (None, Some(_deleted)) => anyhow::bail!("projet introuvable"),
+        (None, None) => Ok(RequestScope::AllMeetings),
+    }
+}
+
 /// Prepares the request and asks the agent.
 async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &CancellationToken) -> Result<Answer> {
-    // A question about a project never becomes one about every meeting because the project is gone.
-    if project_id(job).is_some() && req.project_id.is_none() {
-        anyhow::bail!("projet introuvable");
-    }
+    let scope = stored_scope(req, job)?;
     let meeting = match &req.meeting_id {
         Some(id) => Some(inner.db.get_meeting(id)?.context("réunion introuvable")?),
         None => None,
@@ -723,7 +756,7 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
     let now = jiff::ZonedDateTime::now().strftime("%H:%M").to_string();
     // Read before what the project's meetings contributed to the prompt, or to the session it
     // resumes: a change since drops the answer.
-    let project = meeting.as_ref().and_then(|m| m.project_id).or(req.project_id);
+    let project = meeting.as_ref().and_then(|m| m.project_id).or(scope.project_id());
     let project_rev = project.map(|p| inner.db.project_source_rev(p)).transpose()?.flatten();
     if let (Some(_), Some(p), Some(rev)) = (&meeting, project, project_rev) {
         inner.db.set_request_context(&req.id, p, rev)?;
@@ -744,14 +777,14 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
         }
         Intent::History => {
             // A question about one project: its meetings only, its status and base context, its agent.
-            let project = match req.project_id {
-                Some(pid) => Some(inner.db.get_project(pid)?.context("projet introuvable")?),
-                None => None,
+            let project = match scope {
+                RequestScope::Project(pid) => Some(inner.db.get_project(pid)?.context("projet introuvable")?),
+                RequestScope::AllMeetings => None,
             };
             if project.as_ref().is_some_and(|p| p.confidential) {
                 anyhow::bail!("projet confidentiel : aucun appel IA");
             }
-            let hits = inner.db.search_relevant_in(&req.query, 20, req.project_id)?;
+            let hits = inner.db.search_relevant_in(&req.query, 20, scope)?;
             let mut ids: Vec<String> = vec![];
             for h in &hits {
                 if !ids.contains(&h.meeting_id) {
@@ -770,7 +803,7 @@ async fn answer_request(inner: &Inner, job: &Job, req: &Request, cancel: &Cancel
                 prompt.push_str(&crate::prompts::history_project(&p.name, &p.context, status.as_deref()));
             }
             prompt.push_str(crate::i18n::answer_language(inner.lang()));
-            AgentCall { project: req.project_id, project_rev, sources: ids, ..AgentCall::new(None, Tier::Search, prompt) }
+            AgentCall { project: scope.project_id(), project_rev, sources: ids, ..AgentCall::new(None, Tier::Search, prompt) }
         }
         _ => {
             let sources = inner.sources_for(true, meeting.as_ref())?;
@@ -875,19 +908,19 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
     if meeting.confidential {
         return Ok(());
     }
-    if crate::correlate::should_auto(inner, &meeting) && !inner.db.has_job("correlate", &mid, &["pending", "running"])? {
+    if crate::correlate::should_auto(inner, &meeting) && !inner.db.has_job(JobKind::Correlate, &mid, &["pending", "running"])? {
         // The summary is written: what comes after it does not make it fail.
         if let Err(e) = crate::correlate::enqueue(inner, &meeting) {
             let msg = format!("{e:#}");
             tracing::error!("correlation of meeting {mid} not queued: {msg}");
-            notify_failure(inner, &Job { kind: "correlate".into(), ..job.clone() }, &msg);
+            notify_failure(inner, &Job { kind: JobKind::Correlate, ..job.clone() }, &msg);
         }
     }
     if let Some(pid) = meeting.project_id {
         crate::project_status::after_report(inner, pid)?;
     }
     if inner.settings().privacy.auto_export_dir.as_deref().map(|d| !d.trim().is_empty()).unwrap_or(false) {
-        inner.db.enqueue_meeting_job("export", &mid, &serde_json::json!({}))?;
+        inner.db.enqueue_meeting_job(JobKind::Export, &mid, &serde_json::json!({}))?;
     }
     inner.jobs_notify.notify_one();
     Ok(())
@@ -917,14 +950,14 @@ async fn run_diarize(inner: &Inner, job: &Job) -> Result<()> {
 /// Queues the meeting's summary unless one is already pending or running. It starts after the
 /// delay left to add context and documents, which "Write now" skips.
 fn queue_report(inner: &Inner, mid: &str) -> Result<()> {
-    if inner.db.has_job("report", mid, &["pending", "running"])? {
+    if inner.db.has_job(JobKind::Report, mid, &["pending", "running"])? {
         return Ok(());
     }
     let start = match inner.db.get_meeting(mid)? {
         Some(m) => crate::report::scheduled_start(inner, &m)?,
         None => None,
     };
-    inner.db.enqueue_job_at("report", Some(mid), &serde_json::json!({}), start.as_deref())?;
+    inner.db.enqueue_job_at(JobKind::Report, Some(mid), &serde_json::json!({}), start.as_deref())?;
     inner.jobs_notify.notify_one();
     Ok(())
 }
@@ -954,18 +987,18 @@ mod tests {
     async fn diarizations_run_one_at_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
-        let first = core.db().enqueue_job("diarize", Some("m1"), &serde_json::json!({})).unwrap();
-        let second = core.db().enqueue_job("diarize", Some("m2"), &serde_json::json!({})).unwrap();
+        let first = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        let second = core.db().enqueue_job(JobKind::Diarize, Some("m2"), &serde_json::json!({})).unwrap();
         // Nothing awaits below, so the spawned job is claimed but never polled.
         let running = Arc::new(AtomicUsize::new(0));
-        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, Lane::Diarize.max_parallel(&core.settings()));
         assert_eq!(running.load(Ordering::SeqCst), 1);
         assert_eq!((status(&core, first).as_str(), status(&core, second).as_str()), ("running", "pending"));
         // Next pass of the runner while the first one still runs: the second keeps waiting.
-        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, Lane::Diarize.max_parallel(&core.settings()));
         assert_eq!(status(&core, second), "pending");
         // Control and export jobs never wait behind a diarization.
-        assert!(!OTHER_KINDS.contains(&"diarize"));
+        assert_eq!(Lane::Short.kinds(), [JobKind::Control, JobKind::Export]);
     }
 
     /// Waits for a job task to end (each one wakes the runner when it is over).
@@ -979,16 +1012,16 @@ mod tests {
     async fn panicking_job_fails_and_frees_its_slot() {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
-        let first = core.db().enqueue_job("diarize", Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
-        let second = core.db().enqueue_job("diarize", Some("m2"), &serde_json::json!({})).unwrap();
+        let first = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
+        let second = core.db().enqueue_job(JobKind::Diarize, Some("m2"), &serde_json::json!({})).unwrap();
         let running = Arc::new(AtomicUsize::new(0));
-        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, Lane::Diarize.max_parallel(&core.settings()));
         assert_eq!(status(&core, second), "pending");
         job_ended(&core).await;
         let failed = core.db().get_job(first).unwrap().unwrap();
         assert_eq!((failed.status.as_str(), failed.error.as_deref()), ("error", Some(PANIC_ERROR)));
         assert_eq!(running.load(Ordering::Acquire), 0, "the slot was freed");
-        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, Lane::Diarize.max_parallel(&core.settings()));
         assert_eq!(status(&core, second), "running");
         job_ended(&core).await;
         assert_eq!(status(&core, second), "done");
@@ -1002,7 +1035,7 @@ mod tests {
         let mut r = req("r1", "text", "Où en est Nova ?");
         (r.status, r.meeting_id) = ("queued".into(), None);
         core.db().insert_request(&r).unwrap();
-        let job = core.db().enqueue_job("request", None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
+        let job = core.db().enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
         core.inner.cancels.lock().unwrap().insert("r1".into(), CancellationToken::new());
         let mut events = core.subscribe();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
@@ -1051,7 +1084,7 @@ mod tests {
         insert_meeting(&core, "m2", "ended", true);
         insert_meeting(&core, "m3", "done", false);
         for m in ["m1", "m2", "m3"] {
-            core.db().enqueue_job("report", Some(m), &serde_json::json!({ "test_panic": true })).unwrap();
+            core.db().enqueue_job(JobKind::Report, Some(m), &serde_json::json!({ "test_panic": true })).unwrap();
         }
         let mut events = core.subscribe();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 3);
@@ -1077,12 +1110,12 @@ mod tests {
     async fn panicking_diarize_job_still_queues_the_report() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
         insert_meeting(&core, "m1", "ended", false);
-        let job = core.db().enqueue_job("diarize", Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
+        let job = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
         let running = Arc::new(AtomicUsize::new(0));
-        spawn_bounded(&core.inner, DIARIZE_KINDS, &running, MAX_PARALLEL_DIARIZE);
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, Lane::Diarize.max_parallel(&core.settings()));
         job_ended(&core).await;
         assert_eq!(status(&core, job), "error");
-        assert!(core.db().has_job("report", "m1", &["pending"]).unwrap());
+        assert!(core.db().has_job(JobKind::Report, "m1", &["pending"]).unwrap());
         assert_eq!(meeting_status(&core, "m1"), "ended");
     }
 
@@ -1103,10 +1136,10 @@ mod tests {
         insert_meeting(&core, "failed", "ended", false);
         insert_meeting(&core, "panicked", "ended", false);
         let dirs = [recording("written"), recording("failed"), recording("panicked")];
-        core.db().enqueue_job("report", Some("written"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("written"), &serde_json::json!({})).unwrap();
         // An unreadable job fails before any agent is asked.
-        core.db().enqueue_job("report", Some("failed"), &serde_json::json!({ "origin": 1 })).unwrap();
-        core.db().enqueue_job("report", Some("panicked"), &serde_json::json!({ "test_panic": true })).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("failed"), &serde_json::json!({ "origin": 1 })).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("panicked"), &serde_json::json!({ "test_panic": true })).unwrap();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 3);
         assert_eq!(
             [meeting_status(&core, "written"), meeting_status(&core, "failed"), meeting_status(&core, "panicked")],
@@ -1126,12 +1159,12 @@ mod tests {
         insert_meeting(&core, "diarizing", "ended", false);
         let (listening, diarizing) = (recording("listening"), recording("diarizing"));
         // Any job of a live meeting ends while it still records.
-        core.db().enqueue_job("export", Some("listening"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Export, Some("listening"), &serde_json::json!({})).unwrap();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
         assert!(listening.exists(), "the live meeting still records");
-        core.db().enqueue_job("diarize", Some("diarizing"), &serde_json::json!({})).unwrap();
-        core.db().enqueue_job("report", Some("diarizing"), &serde_json::json!({ "origin": 1 })).unwrap();
-        let report = core.db().claim_job(&["report"]).unwrap().unwrap();
+        core.db().enqueue_job(JobKind::Diarize, Some("diarizing"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("diarizing"), &serde_json::json!({ "origin": 1 })).unwrap();
+        let report = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         execute(&core.inner, report).await;
         assert_eq!(meeting_status(&core, "diarizing"), "error");
         assert!(diarizing.exists(), "the pending diarization still reads it");
@@ -1141,8 +1174,8 @@ mod tests {
         core.save_settings(s).unwrap();
         insert_meeting(&core, "retained", "ended", true);
         let retained = recording("retained");
-        core.db().enqueue_job("report", Some("retained"), &serde_json::json!({})).unwrap();
-        let report = core.db().claim_job(&["report"]).unwrap().unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("retained"), &serde_json::json!({})).unwrap();
+        let report = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         execute(&core.inner, report).await;
         assert_eq!(meeting_status(&core, "retained"), "done");
         assert!(retained.exists(), "kept for the retention chosen");
@@ -1159,11 +1192,11 @@ mod tests {
         insert_meeting(&core, "summary-waiting", "ended", false);
         insert_meeting(&core, "diarizing", "ended", false);
         let (waiting, diarizing) = (recording("summary-waiting"), recording("diarizing"));
-        core.db().enqueue_job("report", Some("summary-waiting"), &serde_json::json!({})).unwrap();
-        core.db().enqueue_job("diarize", Some("diarizing"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("summary-waiting"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Diarize, Some("diarizing"), &serde_json::json!({})).unwrap();
         core.set_confidential("summary-waiting", true).unwrap();
         core.set_confidential("diarizing", true).unwrap();
-        assert!(!core.db().has_job("report", "summary-waiting", &["pending", "running"]).unwrap());
+        assert!(!core.db().has_job(JobKind::Report, "summary-waiting", &["pending", "running"]).unwrap());
         assert!(!waiting.exists(), "nothing will process it any more");
         assert!(diarizing.exists(), "the diarization still reads it");
         std::fs::remove_dir_all(diarizing).unwrap();
@@ -1173,7 +1206,7 @@ mod tests {
     #[tokio::test]
     async fn drain_starts_no_job_after_shutdown() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        let job = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
         core.shutdown();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 0);
         assert_eq!(status(&core, job), "pending");
@@ -1189,7 +1222,7 @@ mod tests {
     #[tokio::test]
     async fn runner_starts_no_job_after_shutdown() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        let job = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
         core.shutdown();
         core.inner.jobs_notify.notify_one();
         core.inner.owns_heartbeat.store(true, Ordering::SeqCst);
@@ -1206,8 +1239,9 @@ mod tests {
         let mut r = req("r1", "text", "Où en est Nova ?");
         (r.status, r.meeting_id) = ("queued".into(), None);
         core.db().insert_request(&r).unwrap();
-        let answering = core.db().enqueue_job("request", None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
-        let behind = core.db().enqueue_job("export", Some("m1"), &serde_json::json!({})).unwrap();
+        let answering =
+            core.db().enqueue_job(JobKind::Request, None, &serde_json::json!({ "request_id": "r1", "test_panic": true })).unwrap();
+        let behind = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
         core.spawn_jobs_until_answered("r1");
         tracked_tasks_ended(&core).await;
         assert_eq!(status(&core, answering), "error");
@@ -1309,7 +1343,7 @@ mod tests {
         let mut agent = crate::agents::fake::FakeAgent::install(&core);
         insert_meeting(&core, "m1", "ended", false);
         core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
-        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
         let mut events = core.subscribe();
 
         let reset = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(2)).unwrap();
@@ -1367,7 +1401,7 @@ mod tests {
         s.profile.language = "en".into();
         core.save_settings(s).unwrap();
         let mut agent = crate::agents::fake::FakeAgent::install(&core);
-        let r = core.ask_history_in("Où en est Nova ?", "text", None).unwrap();
+        let r = core.ask_history_in("Où en est Nova ?", "text", RequestScope::AllMeetings).unwrap();
         let mut events = core.subscribe();
         let jobs = run_jobs(&core);
         agent.run().await.fail(AgentError::exited("Codex", Some(1), "You've hit your usage limit. Try again later.".into()));
@@ -1377,8 +1411,8 @@ mod tests {
         assert_eq!(r.error.as_deref(), Some("Codex quota exhausted. Try again later or pick another agent in Settings."));
         let told = notifications(&mut events);
         assert_eq!(told, [("⚠️ Request failed".to_string(), r.error.clone().unwrap())]);
-        assert!(crate::quota::DEFERRED_KINDS.contains(&"correlate"));
-        assert!(!crate::quota::DEFERRED_KINDS.contains(&"request"));
+        assert!(crate::quota::waits_for_quota(JobKind::Correlate));
+        assert!(!crate::quota::waits_for_quota(JobKind::Request));
     }
 
     fn quota(agent: &'static str) -> AgentError {
@@ -1400,12 +1434,12 @@ mod tests {
         core.save_settings(s).unwrap();
         meeting_with_note(&core, "m1");
         insert_meeting(&core, "live", "live", false);
-        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
-        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+        let claimed = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         execute(&core.inner, claimed).await;
         let waiting = core.db().get_job(job).unwrap().unwrap();
         assert_eq!(waiting.status, "pending", "deferred, not running");
-        let start = core.db().pending_job_start("report", "m1").unwrap().flatten();
+        let start = core.db().pending_job_start(JobKind::Report, "m1").unwrap().flatten();
         assert!(start.is_some_and(|t| t > crate::db::utc_in(5)), "tried again later");
         assert_eq!(meeting_status(&core, "m1"), "ended", "nothing read or started");
         // A cloud agent writes it at once: no wait.
@@ -1421,8 +1455,8 @@ mod tests {
     async fn a_withdrawn_confidential_summary_never_stays_in_preparation() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
         insert_meeting(&core, "secret", "processing", true);
-        core.db().enqueue_job("report", Some("secret"), &serde_json::json!({})).unwrap();
-        let job = core.db().claim_job(&["report"]).unwrap().unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("secret"), &serde_json::json!({})).unwrap();
+        let job = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         let err: anyhow::Error = SourcesChanged::default().into();
         assert_eq!(after_withdrawal(&core.inner, &job, None).unwrap(), AfterWithdrawal::Drop);
         end_failed(&core.inner, &job, &err, None).unwrap();
@@ -1437,17 +1471,17 @@ mod tests {
         insert_meeting(&core, "busy", "processing", false);
         let origin = crate::report::origin(&core.inner, &core.db().get_meeting("busy").unwrap().unwrap()).unwrap();
         let err: anyhow::Error = SourcesChanged { origin: Some(Box::new(origin)) }.into();
-        core.db().enqueue_job("report", Some("busy"), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some("busy"), &serde_json::json!({})).unwrap();
         // Each restart queues the job again, with one more restart counted.
         for n in 0..MAX_RESTARTS {
-            let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+            let claimed = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
             assert_eq!(restarts(&claimed), n);
             end_failed(&core.inner, &claimed, &err, None).unwrap();
         }
-        let last = core.db().claim_job(&["report"]).unwrap().unwrap();
+        let last = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         assert_eq!(restarts(&last), MAX_RESTARTS);
         end_failed(&core.inner, &last, &err, None).unwrap();
-        assert!(!core.db().has_job("report", "busy", &["pending", "running"]).unwrap(), "not queued again");
+        assert!(!core.db().has_job(JobKind::Report, "busy", &["pending", "running"]).unwrap(), "not queued again");
         let failed = core.db().get_job(last.id).unwrap().unwrap();
         assert_eq!(failed.status, "error");
         assert_eq!(failed.error.as_deref(), Some("sources modifiées pendant chaque rédaction : relancez-la"));
@@ -1460,12 +1494,12 @@ mod tests {
     async fn a_local_summary_interrupted_by_listening_is_deferred() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
         insert_meeting(&core, "m4", "processing", false);
-        let job = core.db().enqueue_job("report", Some("m4"), &serde_json::json!({ "test_listening": true })).unwrap();
-        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m4"), &serde_json::json!({ "test_listening": true })).unwrap();
+        let claimed = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         execute(&core.inner, claimed).await;
         let waiting = core.db().get_job(job).unwrap().unwrap();
         assert_eq!(waiting.status, "pending");
-        assert!(core.db().pending_job_start("report", "m4").unwrap().flatten().is_some_and(|t| t > crate::db::utc_in(5)));
+        assert!(core.db().pending_job_start(JobKind::Report, "m4").unwrap().flatten().is_some_and(|t| t > crate::db::utc_in(5)));
         assert_eq!(meeting_status(&core, "m4"), "processing");
     }
 
@@ -1480,8 +1514,8 @@ mod tests {
         meeting_with_note(&core, "m2");
         // The first summary holds the local AI (as `execute` does while it runs).
         let first = crate::agents::reserve_local().expect("free");
-        let job = core.db().enqueue_job("report", Some("m2"), &serde_json::json!({ "quota": { "agent": "Codex" } })).unwrap();
-        let claimed = core.db().claim_job(&["report"]).unwrap().unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m2"), &serde_json::json!({ "quota": { "agent": "Codex" } })).unwrap();
+        let claimed = core.db().claim_job(&[JobKind::Report]).unwrap().unwrap();
         tokio::time::timeout(Duration::from_secs(5), execute(&core.inner, claimed)).await.expect("never waits in a slot");
         let waiting = core.db().get_job(job).unwrap().unwrap();
         assert_eq!(waiting.status, "pending", "deferred");
@@ -1503,7 +1537,7 @@ mod tests {
         let mut main = FakeAgent::install(&core);
         let mut backup = FakeAgent::new(Behaviour { deaf: false, resume: true });
         meeting_with_note(&core, "m1");
-        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
 
         let jobs = run_jobs(&core);
         main.run().await.fail(quota("Claude Code"));
@@ -1542,7 +1576,7 @@ mod tests {
         s.agent.quota_backup = backup.id.clone();
         core.save_settings(s).unwrap();
         meeting_with_note(&core, "m1");
-        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
         let jobs = run_jobs(&core);
         main.run().await.fail(quota("Claude Code"));
         backup.run().await.fail(quota("Codex"));
@@ -1572,7 +1606,7 @@ mod tests {
         insert_meeting(&core, "open", "ended", false);
         insert_meeting(&core, "secret", "ended", true);
         let p = core.create_project("Nova").unwrap().project.id;
-        let job = |kind: &str, meeting: Option<&str>, payload: serde_json::Value| {
+        let job = |kind: JobKind, meeting: Option<&str>, payload: serde_json::Value| {
             let id = core.db().enqueue_job(kind, meeting, &payload).unwrap();
             core.db().get_job(id).unwrap().unwrap()
         };
@@ -1580,19 +1614,19 @@ mod tests {
             let inner = core.inner.clone();
             async move { crate::quota::backup_for(&inner, &job, failing).await }
         };
-        let open = job("report", Some("open"), serde_json::json!({}));
-        let status_job = job(crate::project_status::KIND, None, serde_json::json!({ "project_id": p }));
+        let open = job(JobKind::Report, Some("open"), serde_json::json!({}));
+        let status_job = job(JobKind::ProjectStatus, None, serde_json::json!({ "project_id": p }));
         assert_eq!(backup_for(open.clone(), "Claude Code").await, Some(backup.id.clone()));
         assert_eq!(backup_for(status_job.clone(), "Claude Code").await, Some(backup.id.clone()));
         assert_eq!(backup_for(open, "Fake").await, None, "the agent out of quota itself");
-        let handed = job("report", Some("open"), serde_json::json!({ "agent": "codex" }));
+        let handed = job(JobKind::Report, Some("open"), serde_json::json!({ "agent": "codex" }));
         assert_eq!(backup_for(handed, "Claude Code").await, None);
-        assert_eq!(backup_for(job("report", Some("secret"), serde_json::json!({})), "Claude Code").await, None);
+        assert_eq!(backup_for(job(JobKind::Report, Some("secret"), serde_json::json!({})), "Claude Code").await, None);
         core.set_project_settings(p, &crate::model::ProjectSettings { confidential: true, ..Default::default() }).unwrap();
         assert_eq!(backup_for(status_job, "Claude Code").await, None);
-        let gone = job(crate::project_status::KIND, None, serde_json::json!({ "project_id": 999 }));
+        let gone = job(JobKind::ProjectStatus, None, serde_json::json!({ "project_id": 999 }));
         assert_eq!(backup_for(gone, "Claude Code").await, None, "unreadable counts as confidential");
-        let request = job("request", None, serde_json::json!({ "request_id": "r1" }));
+        let request = job(JobKind::Request, None, serde_json::json!({ "request_id": "r1" }));
         assert_eq!(backup_for(request, "Claude Code").await, None, "a request is never handed over");
     }
 
@@ -1605,7 +1639,7 @@ mod tests {
         let mut main = FakeAgent::install(&core);
         let mut other = FakeAgent::new(Behaviour { deaf: false, resume: true });
         meeting_with_note(&core, "m1");
-        let job = core.db().enqueue_job("report", Some("m1"), &serde_json::json!({})).unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
         let jobs = run_jobs(&core);
         main.run().await.fail(quota("Claude Code"));
         ended(jobs).await;
@@ -1636,11 +1670,11 @@ mod tests {
     async fn a_waiting_correlation_is_never_handed_to_the_local_ai() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
         meeting_with_note(&core, "m3");
-        core.db().enqueue_job("correlate", Some("m3"), &serde_json::json!({})).unwrap();
-        let claimed = core.db().claim_job(&["correlate"]).unwrap().unwrap();
+        core.db().enqueue_job(JobKind::Correlate, Some("m3"), &serde_json::json!({})).unwrap();
+        let claimed = core.db().claim_job(&[JobKind::Correlate]).unwrap().unwrap();
         let quota = serde_json::json!({ "quota": { "agent": "Claude Code" } });
         assert!(core.db().defer_job(&claimed, &quota, &crate::db::utc_in(3600), "quota").unwrap());
-        assert_eq!(core.db().quota_wait("m3").unwrap().map(|w| w.kind).as_deref(), Some("correlate"));
+        assert_eq!(core.db().quota_wait("m3").unwrap().map(|w| w.kind), Some(JobKind::Correlate));
         let err = core.retry_with_agent("m3", "local").await.unwrap_err().to_string();
         assert_eq!(err, "agent indisponible : local");
         assert!(core.db().quota_wait("m3").unwrap().is_some(), "still waiting for its own agent");
@@ -1655,7 +1689,7 @@ mod tests {
         core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
         let since = crate::db::utc_in(-9 * 24 * 3600);
         let payload = serde_json::json!({ "quota": { "agent": "Claude Code", "tries": 40, "since": since } });
-        let job = core.db().enqueue_job("report", Some("m1"), &payload).unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &payload).unwrap();
         let jobs = run_jobs(&core);
         agent.run().await.fail(AgentError::QuotaExhausted { agent: "Claude Code", resets_at: None });
         ended(jobs).await;

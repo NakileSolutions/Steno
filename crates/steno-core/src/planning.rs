@@ -12,7 +12,7 @@
 use crate::core::{AgentCall, Inner};
 use crate::live::LiveCmd;
 use crate::model::{Meeting, Tier};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -128,10 +128,10 @@ pub(crate) async fn calendar_events(inner: &Inner, from: Option<String>, to: Opt
     if !inner.send_live(LiveCmd::Calendar { from, to, reply: tx }) {
         bail!("session en direct indisponible");
     }
-    tokio::time::timeout(Duration::from_secs(10), rx)
-        .await
-        .map_err(|_| anyhow!("calendrier : délai dépassé"))?
-        .context("calendrier interrompu")?
+    let Ok(events) = tokio::time::timeout(Duration::from_secs(10), rx).await else {
+        bail!("calendrier : délai dépassé");
+    };
+    events.context("calendrier interrompu")?
 }
 
 /// État de la permission Calendriers (dernier relevé du sidecar).
@@ -206,7 +206,7 @@ pub(crate) fn plan_meeting(inner: &Inner, title: &str, scheduled_at: &str, event
         confidential,
         agent_provider: None,
         agent_session_id: None,
-        correlation: Some(s.correlation.mode.clone()),
+        correlation: Some(s.correlation.mode),
         call_app: None,
         project_id: None,
     };

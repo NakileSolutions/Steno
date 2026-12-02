@@ -17,20 +17,20 @@ impl Core {
         self.inner.settle(&withdrawn);
         // Going back (misclick): the summary cancelled by the switch to confidential is restarted.
         if !on
-            && self.inner.db.has_job("report", id, &["cancelled"])?
+            && self.inner.db.has_job(JobKind::Report, id, &["cancelled"])?
             && self.inner.db.get_report(id)?.is_none()
-            && !self.inner.db.has_job("report", id, &["pending", "running"])?
+            && !self.inner.db.has_job(JobKind::Report, id, &["pending", "running"])?
         {
-            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+            self.inner.db.enqueue_job(JobKind::Report, Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         } else if !on
             && was_confidential
             && self.inner.settings().privacy.auto_export_dir.is_some_and(|d| !d.trim().is_empty())
             && self.inner.db.get_report(id)?.is_some()
-            && !self.inner.db.has_job("export", id, &["pending", "running"])?
+            && !self.inner.db.has_job(JobKind::Export, id, &["pending", "running"])?
         {
             // ...and its automatic export, removed by the switch, is written again.
-            self.inner.db.enqueue_job("export", Some(id), &serde_json::json!({}))?;
+            self.inner.db.enqueue_job(JobKind::Export, Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
         // Made confidential once ended, without a summary yet: the local AI writes it (D-001). One
@@ -40,10 +40,10 @@ impl Core {
             && let Some(m) = self.inner.db.get_meeting(id)?
             && matches!(m.status.as_str(), "ended" | "processing" | "done" | "error")
             && self.inner.db.get_report(id)?.is_none()
-            && !self.inner.db.has_job("report", id, &["pending", "running"])?
-            && !self.inner.db.has_job("diarize", id, &["pending", "running"])?
+            && !self.inner.db.has_job(JobKind::Report, id, &["pending", "running"])?
+            && !self.inner.db.has_job(JobKind::Diarize, id, &["pending", "running"])?
         {
-            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+            self.inner.db.enqueue_job(JobKind::Report, Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
@@ -93,7 +93,7 @@ impl Core {
     /// "Delete everything": removes what the agent CLIs kept of every run folder (meetings, and
     /// `_global` for questions about past meetings). `sessions`: those recorded, read before the
     /// meetings were deleted.
-    pub(super) fn forget_every_agent_session(sessions: Vec<(String, String, String)>) {
+    pub(super) fn forget_every_agent_session(sessions: Vec<crate::db::AgentSession>) {
         let root = crate::paths::runs_dir();
         let runs: Vec<_> = std::fs::read_dir(&root)
             .into_iter()
@@ -103,8 +103,8 @@ impl Core {
             .filter_map(|e| {
                 let id = e.file_name().into_string().ok()?;
                 let dir = crate::paths::meeting_subdir(&root, &id)?;
-                let s = sessions.iter().find(|(m, _, _)| *m == id);
-                Some(agents::RunTrace::new(dir, s.map(|(_, p, _)| p.as_str()), s.map(|(_, _, s)| s.as_str())))
+                let s = sessions.iter().find(|s| s.meeting_id == id);
+                Some(agents::RunTrace::new(dir, s.map(|s| s.agent.as_str()), s.map(|s| s.session_id.as_str())))
             })
             .collect();
         agents::forget_sessions(&runs);
@@ -138,10 +138,10 @@ impl Core {
             bail!("la réunion est encore en cours");
         }
         // A summary waiting for the agent's quota is tried again now rather than queued twice.
-        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "report") {
-            self.inner.db.set_job_start("report", id, None)?;
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == JobKind::Report) {
+            self.inner.db.set_job_start(JobKind::Report, id, None)?;
         } else {
-            self.inner.db.enqueue_job("report", Some(id), &serde_json::json!({}))?;
+            self.inner.db.enqueue_job(JobKind::Report, Some(id), &serde_json::json!({}))?;
         }
         self.inner.jobs_notify.notify_one();
         Ok(())
@@ -162,13 +162,13 @@ impl Core {
         }
         let wait = self.inner.db.quota_wait(id)?.context("rien n'attend le quota de l'agent")?;
         // The local AI only writes summaries, and only with its chosen model downloaded.
-        if !crate::quota::backup_takes(agent, &wait.kind) || (agent == crate::local_model::AGENT_ID && !self.inner.local_ready()) {
+        if !crate::quota::backup_takes(agent, wait.kind) || (agent == crate::local_model::AGENT_ID && !self.inner.local_ready()) {
             bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
         }
         if !crate::quota::usable_agent(agent, &wait.agent).await {
             bail!("agent indisponible : {}", crate::prompts::sanitize_inline(agent, 40));
         }
-        if !self.inner.db.hand_job_to(&wait.kind, id, agent)? {
+        if !self.inner.db.hand_job_to(wait.kind, id, agent)? {
             bail!("rien n'attend le quota de l'agent");
         }
         tracing::info!(meeting = id, kind = %wait.kind, agent, "waiting job handed to the agent the user chose");
@@ -184,7 +184,8 @@ impl Core {
         let mut c = self.inner.db.meeting_context(id)?;
         c.quota = self.inner.db.quota_wait(id)?;
         // Waiting for the quota is no delay left to add context.
-        c.report_at = if c.quota.as_ref().is_some_and(|q| q.kind == "report") { None } else { crate::report::report_at(&self.inner, &m)? };
+        c.report_at =
+            if c.quota.as_ref().is_some_and(|q| q.kind == JobKind::Report) { None } else { crate::report::report_at(&self.inner, &m)? };
         if c.template.is_none()
             && let Some((t, source)) = crate::report::inherited_template_source(&self.inner, &m)?
         {
@@ -232,9 +233,9 @@ impl Core {
     /// "Try again now": a summary or a correlation waiting for the agent's quota starts at once.
     pub fn report_now(&self, id: &str) -> Result<()> {
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
-        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == "correlate") {
-            self.inner.db.set_job_start("correlate", id, None)?;
-        } else if self.inner.db.set_job_start("report", id, None)? == 0 {
+        if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == JobKind::Correlate) {
+            self.inner.db.set_job_start(JobKind::Correlate, id, None)?;
+        } else if self.inner.db.set_job_start(JobKind::Report, id, None)? == 0 {
             self.inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
         }
         self.inner.jobs_notify.notify_one();
@@ -278,7 +279,7 @@ impl Core {
         if self.inner.db.get_report(id)?.is_none() {
             bail!("aucun compte rendu à corréler");
         }
-        if self.inner.db.has_job("correlate", id, &["pending", "running"])? {
+        if self.inner.db.has_job(JobKind::Correlate, id, &["pending", "running"])? {
             bail!("une corrélation est déjà en cours");
         }
         crate::correlate::enqueue(&self.inner, &m)
@@ -342,7 +343,7 @@ pub(super) fn decode_document(name: &str, data_base64: &str) -> Result<Document>
     let bytes = crate::inbound::bytes::decode_base64(data_base64, crate::context::MAX_FILE_BYTES)
         .map_err(|e| if matches!(crate::inbound::refusal(&e), Some(crate::inbound::Refusal::TooLarge { .. })) { too_large() } else { e })?;
     let (kind, text, truncated) = crate::context::extract(&name, &bytes)?;
-    Ok(Document { name, kind, size: bytes.len() as i64, text, truncated })
+    Ok(Document { name, kind, size: i64::try_from(bytes.len())?, text, truncated })
 }
 
 #[cfg(test)]
@@ -407,12 +408,12 @@ mod tests {
 
         // Going back (misclick) writes it again.
         core.set_confidential("m1", false).unwrap();
-        assert!(core.db().has_job("export", "m1", &["pending"]).unwrap());
+        assert!(core.db().has_job(JobKind::Export, "m1", &["pending"]).unwrap());
         core.run_pending_jobs().await.unwrap();
         assert_eq!(files(dir.path()), ["m1-copie.md", "m1.md", "m2.md", "notes.md"]);
         // A meeting that never was confidential is not exported again.
         core.set_confidential("m2", false).unwrap();
-        assert!(!core.db().has_job("export", "m2", &["pending"]).unwrap());
+        assert!(!core.db().has_job(JobKind::Export, "m2", &["pending"]).unwrap());
     }
 
     #[test]

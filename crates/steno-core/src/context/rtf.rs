@@ -114,13 +114,13 @@ pub(super) fn rtf_text(rtf: &str) -> String {
                         "rdblquote" => "”",
                         "bullet" => "•",
                         "uc" => {
-                            uc = param.unwrap_or(1).max(0) as usize;
+                            uc = usize::try_from(param.unwrap_or(1)).unwrap_or(0);
                             ""
                         }
                         "u" => {
                             if let Some(p) = param {
-                                let code = if p < 0 { p + 65536 } else { p } as u32;
-                                if let Some(ch) = char::from_u32(code) {
+                                let code = if p < 0 { p + 65536 } else { p };
+                                if let Some(ch) = u32::try_from(code).ok().and_then(char::from_u32) {
                                     out.push(ch);
                                 }
                                 pending_fallback = uc;

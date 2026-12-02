@@ -358,7 +358,7 @@ pub(crate) fn unique_trimmed(values: &[String]) -> Vec<String> {
 }
 
 pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
-    let value: Value = serde_json::from_str(line).map_err(|_| ParseError::InvalidJson)?;
+    let value: Value = serde_json::from_str(line).map_err(|_malformed| ParseError::InvalidJson)?;
     let obj = value.as_object().ok_or(ParseError::InvalidJson)?;
     let cmd = match obj.get("cmd") {
         None | Some(Value::Null) => return Err(ParseError::MissingCmd),
@@ -381,7 +381,10 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
             if let Some(ms) = f.number("silence_ms")?
                 && ms.is_finite()
             {
-                o.silence_ms = (ms.round() as i64).clamp(SILENCE_RANGE.0 as i64, SILENCE_RANGE.1 as i64) as u32;
+                let ms = ms.round().clamp(f64::from(SILENCE_RANGE.0), f64::from(SILENCE_RANGE.1));
+                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a whole number within SILENCE_RANGE")]
+                let ms = ms as u32;
+                o.silence_ms = ms;
             }
             o.keep_audio = f.boolean("keep_audio")?.unwrap_or(false);
             o.audio_dir = f.string("audio_dir")?.filter(|d| !d.is_empty());
@@ -472,7 +475,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
             let vocabulary = f.strings("vocabulary")?.unwrap_or_default();
             let items: Vec<RetranscribeItem> = match obj.get("items") {
                 None | Some(Value::Null) => vec![],
-                Some(v) => serde_json::from_value(v.clone()).map_err(|_| f.bad("items"))?,
+                Some(v) => serde_json::from_value(v.clone()).map_err(|_malformed| f.bad("items"))?,
             };
             if !items.iter().all(|i| AUDIO_FILES.contains(&i.file.as_str())) {
                 return Err(f.bad("items"));
