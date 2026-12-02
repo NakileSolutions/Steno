@@ -35,7 +35,7 @@ pub(crate) struct NewSummary<'a> {
     pub replaced: &'a [(i64, String)],
 }
 
-fn save_report(
+pub(super) fn save_report(
     t: &Transaction<'_>,
     meeting_id: &str,
     markdown: &str,
@@ -447,6 +447,7 @@ impl Db {
             decisions: self.decisions(id)?,
             actions: self.actions(id)?,
             drafts: self.drafts(id)?,
+            import: self.meeting_import(id)?,
             meeting,
         }))
     }

@@ -9,6 +9,7 @@ mod projects;
 mod requests;
 mod run_scope;
 mod session;
+mod share;
 mod system;
 #[cfg(test)]
 pub(crate) mod tests;

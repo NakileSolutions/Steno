@@ -37,7 +37,7 @@ Product rules added after the initial plan (applied everywhere):
 |---|---|---|
 | `crates/steno-core` | Rust lib: SQLite database, settings, job queue, live session, wake word, echo suppression, agent adapters, read-only policy, report, correlation, diagnostics, API dispatcher | ~8,700 lines |
 | `crates/steno-protocol` | Rust lib: wire types of the sidecar protocol, shared by `steno-core` and `steno-audio-linux` | ~500 lines, tests included |
-| `crates/steno-cli` | `steno` bin: ask, doctor, init, export, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
+| `crates/steno-cli` | `steno` bin: ask, doctor, init, export, import, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
 | `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command | ~800 lines |
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests | ~7,500 lines |
 | `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes | ~3,700 lines + 500 of tests |
@@ -105,6 +105,7 @@ AppIndicator icon, clicking on notifications.
 | Manual listening only; end of Teams call has no effect; voice stop | ✅ | `appel_teams_propose_sans_demarrer_et_arret_a_la_voix`, `daily_complete…` |
 | CLI (ask, export, mcp, settings, policy-hook, serve, simulate) | ✅ | `crates/steno-cli/tests/cli.rs` (binary as a subprocess) |
 | Read-only MCP server | ✅ | `cli::serveur_mcp_lecture_seule` |
+| `.steno` files, step 1 (issue #539): one meeting exported to a file and imported on another install (already imported recognised, newer export updates it), API, CLI (`steno export --format steno`, `steno import`); no screen yet | ✅ | `share::tests::*`, `db::tests::shared_meetings_migration`, `cli::steno_file_to_another_install` |
 | Search performance (500 meetings, 150,000 sentences) | ✅ 16 to 75 ms | `cargo test -p steno-core --release --test perf -- --ignored` |
 | Tauri app (commands, events, status bar, shortcuts) | 🟡 compiled and launched on Linux; native macOS menu never seen | command conformance test; manual run under Xvfb |
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |

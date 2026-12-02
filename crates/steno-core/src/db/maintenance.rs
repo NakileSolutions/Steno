@@ -31,6 +31,7 @@ impl Db {
                 "actions",
                 "drafts",
                 "jobs",
+                "meeting_shares",
                 "repos",
                 "connectors",
                 "meetings",

@@ -33,6 +33,9 @@ pub const COMMANDS: &[&str] = &[
     "regenerate_report",
     "correlate",
     "export_meeting",
+    "export_meeting_file",
+    "inspect_meeting_file",
+    "import_meeting_file",
     "search",
     "list_actions",
     "set_action_status",
@@ -309,6 +312,24 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "export_meeting" => {
             let format: Option<String> = a.opt("format")?;
             ok(core.export_meeting_as(&a.s("id")?, format.as_deref().unwrap_or("markdown")).map_err(e)?)
+        }
+        // `.steno` files travel in base64; zipping and reading them is blocking work.
+        "export_meeting_file" => {
+            let (c, id, transcript) = (core.clone(), a.s("id")?, a.opt("transcript")?.unwrap_or(false));
+            ok(blocking(move || c.export_meeting_file(&id, transcript).map(|b| crate::share::encode_base64(&b))).await?.map_err(e)?)
+        }
+        "inspect_meeting_file" => {
+            let (c, data) = (core.clone(), a.s("data")?);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(|b| c.inspect_meeting_file(&b))).await?.map_err(e)?)
+        }
+        "import_meeting_file" => {
+            let options = crate::share::ImportOptions {
+                project_id: a.opt("projectId")?,
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data) = (core.clone(), a.s("data")?);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(|b| c.import_meeting_file(&b, &options))).await?.map_err(e)?)
         }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).

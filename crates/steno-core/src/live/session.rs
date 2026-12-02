@@ -200,17 +200,7 @@ impl Session {
             tracing::info!("planned meeting {} resumed", m.id);
             return self.begin_created(m, call_title).await;
         }
-        let base = format!(
-            "{}-{}",
-            now.strftime("%Y-%m-%d-%H%M"),
-            crate::text::slugify(title.as_deref().unwrap_or("reunion")).if_empty("reunion")
-        );
-        let mut id = base.clone();
-        let mut n = 2;
-        while self.inner.db.meeting_exists(&id)? {
-            id = format!("{base}-{n}");
-            n += 1;
-        }
+        let id = self.inner.db.new_meeting_id(&now, title.as_deref())?;
         let m = Meeting {
             id,
             title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.strftime("%d/%m à %H:%M")))),
@@ -411,14 +401,5 @@ impl Session {
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
-    }
-}
-
-trait IfEmpty {
-    fn if_empty(self, d: &str) -> String;
-}
-impl IfEmpty for String {
-    fn if_empty(self, d: &str) -> String {
-        if self.is_empty() { d.to_string() } else { self }
     }
 }

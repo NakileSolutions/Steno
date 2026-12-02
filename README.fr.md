@@ -123,6 +123,12 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   lecture seule.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
   `.txt`, sous-titres `.srt` / `.vtt`.
+- **Partager une réunion avec un autre utilisateur de Sténo** (en ligne de commande pour
+  l'instant) : `steno export <id> --format steno` écrit un fichier `.steno` (compte rendu,
+  décisions, actions, noms des participants et, avec `--transcript`, la transcription sans les
+  apartés) ; `steno import <fichier>.steno` l'ajoute à son Sténo, reconnaît un fichier déjà
+  importé et le met à jour depuis un export plus récent avec `--update`. Jamais une réunion
+  confidentielle ; rien n'est envoyé nulle part, vous transmettez le fichier vous-même.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,
   et serveur MCP `steno mcp` (lecture seule) pour vos agents, qui expose aussi les projets (état,
   actions en attente avec leur vérification, décisions valables) et filtre chaque outil par projet.
@@ -338,7 +344,7 @@ message, puis se ferme. Le détail est dans `steno.log`, dans
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
-| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et

@@ -549,6 +549,37 @@ fn repo_ids_migration() {
     assert!(db.add_repo("/dev/back", "back").is_ok_and(|r| r.id == 2), "paths stay unique");
 }
 
+/// Meetings shared as `.steno` files (issue #539): the table is added to an existing database, a
+/// meeting gets its share id once, the row goes with its meeting, and « delete everything » empties it.
+#[test]
+fn shared_meetings_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 016: before `017_shared_meetings.sql`.
+    Migrations::new(MIGRATIONS[..16].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0)",
+        [],
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    assert!(db.meeting_detail("m").unwrap().unwrap().import.is_none());
+    let share_id = db.meeting_share_id("m").unwrap();
+    assert!(uuid::Uuid::parse_str(&share_id).is_ok());
+    assert_eq!(db.meeting_share_id("m").unwrap(), share_id, "given once");
+    let row = db.share_row(&share_id).unwrap().unwrap();
+    assert_eq!((row.meeting_id.as_str(), row.imported_at, row.exported_at), ("m", None, None));
+    assert!(db.meeting_import("m").unwrap().is_none(), "the user's own meeting");
+    let _withdrawn = db.delete_meeting("m").unwrap();
+    assert!(db.share_row(&share_id).unwrap().is_none(), "deleted with its meeting");
+    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.meeting_share_id("m2").unwrap();
+    db.delete_all().unwrap();
+    assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
 /// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
 /// be decoded is left as it is (it fails closed).
 #[test]

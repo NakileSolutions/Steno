@@ -1,4 +1,4 @@
-//! CLI `steno` : ask · doctor · init · export · mcp · skill, plus outils de développement
+//! CLI `steno` : ask · doctor · init · export · import · mcp · skill, plus outils de développement
 //! (replay, simulate, daemon) et le crochet `policy-hook` appelé par les agents.
 #![forbid(unsafe_code)]
 
@@ -24,7 +24,7 @@ mod serve;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -92,12 +92,31 @@ enum Cmd {
         id: Option<String>,
         #[arg(long)]
         all: bool,
-        /// md (or markdown), txt, srt, vtt.
+        /// md (or markdown), txt, srt, vtt, or steno: a `<id>.steno` file that another Sténo user
+        /// imports with `steno import` (one meeting, never to the standard output).
         #[arg(long, default_value = "md")]
         format: String,
-        /// Dossier de sortie (sinon : sortie standard pour une réunion).
+        /// With --format steno: include the transcript (private sentences and echoes are never in it).
+        #[arg(long)]
+        transcript: bool,
+        /// Dossier de sortie (sinon : sortie standard pour une réunion ; dossier courant pour
+        /// --format steno).
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Imports a `.steno` file (a meeting another Sténo user exported). A meeting already there is
+    /// left as it is, unless the file is a newer export of it and --update is given.
+    Import {
+        file: PathBuf,
+        /// Project the meeting joins (its id).
+        #[arg(long)]
+        project: Option<i64>,
+        /// The meeting is confidential (no AI call).
+        #[arg(long)]
+        confidential: bool,
+        /// A newer export of a meeting imported before replaces its content.
+        #[arg(long)]
+        update: bool,
     },
     /// Serveur MCP local en lecture seule (stdio).
     Mcp,
@@ -354,11 +373,53 @@ async fn run() -> Result<ExitCode> {
             let core = open_core(None)?;
             init::run(&core).await?;
         }
-        Cmd::Export { id, all, format, out } => {
+        Cmd::Export { id, all, format, transcript, out } if format == steno_core::share::EXTENSION => {
+            // A binary file: written to a folder (the current one by default), never to stdout.
+            if all {
+                bail!("--format steno exporte une seule réunion : précisez son identifiant");
+            }
+            let id = id.context("précisez un identifiant de réunion")?;
+            let core = open_core(None)?;
+            let bytes = core.export_meeting_file(&id, transcript)?;
+            let meeting = core.db().get_meeting(&id)?.context("réunion introuvable")?;
+            let dir = out.unwrap_or_else(|| PathBuf::from("."));
+            std::fs::create_dir_all(&dir).with_context(|| format!("impossible de créer {}", dir.display()))?;
+            let path = dir.join(steno_core::share::file_name(&meeting));
+            std::fs::write(&path, bytes).with_context(|| format!("écriture de {}", path.display()))?;
+            eprintln!("{}", path.display());
+        }
+        Cmd::Import { file, project, confidential, update } => {
+            // Read with a bound: the size a file declares says nothing of a device or a pipe.
+            let mut bytes = vec![];
+            std::fs::File::open(&file)
+                .and_then(|f| f.take(steno_core::share::MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+                .with_context(|| format!("impossible de lire {}", file.display()))?;
+            if bytes.len() > steno_core::share::MAX_FILE_BYTES {
+                bail!("fichier Sténo trop volumineux (plus de {} Mo)", steno_core::share::MAX_FILE_BYTES / 1024 / 1024);
+            }
+            let core = open_core(None)?;
+            let preview = core.inspect_meeting_file(&bytes)?;
+            let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
+            let done = core.import_meeting_file(&bytes, &options)?;
+            match done.status {
+                steno_core::share::ImportStatus::Created => outln!("Réunion importée : {}", done.meeting_id)?,
+                steno_core::share::ImportStatus::Updated => outln!("Réunion mise à jour : {}", done.meeting_id)?,
+                steno_core::share::ImportStatus::Existing => {
+                    outln!("Réunion déjà présente : {}", done.meeting_id)?;
+                    if !update && preview.existing.is_some_and(|e| e.newer) {
+                        eprintln!("Ce fichier en est un export plus récent : relancez avec --update pour remplacer son contenu.");
+                    }
+                }
+            }
+        }
+        Cmd::Export { id, all, format, transcript, out } => {
             // `md` stays the CLI default; the core names it `markdown`.
             let format = if format == "md" { "markdown".to_string() } else { format };
+            if transcript {
+                bail!("--transcript ne s'applique qu'au format steno");
+            }
             if !steno_core::export::FORMATS.contains(&format.as_str()) {
-                bail!("format non pris en charge : {format} (md, txt, srt ou vtt)");
+                bail!("format non pris en charge : {format} (md, txt, srt, vtt ou steno)");
             }
             let core = open_core(None)?;
             let ids: Vec<String> = if all {
