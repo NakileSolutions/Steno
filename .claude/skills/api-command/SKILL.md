@@ -17,7 +17,9 @@ Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app
 1. **Contract** — `docs/contracts.md` §5, "Commandes" table: one row
    `| \`my_command\` | arguments | return type |`. New type → §5 "Types (TypeScript)".
    New event → §5 "Événements".
-2. **Core** — the logic in `crates/steno-core/src/` (an `async` method on `Core`).
+2. **Core** — the logic in `crates/steno-core/src/` (an `async` method on `Core`). An argument
+   that brings data from outside (a file, a long text, a link) is checked with the helpers of
+   `crates/steno-core/src/inbound/`, and its contract goes in `docs/contracts.md` §9 (Inputs).
 3. **Dispatcher** — `crates/steno-core/src/api.rs`: add the name to `COMMANDS` and an arm in
    `dispatch` (**camelCase** argument names, as Tauri sends them: `a.opt("meetingId")`; `a.opt(…)`
    for optional ones). If the command has side

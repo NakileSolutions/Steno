@@ -112,12 +112,7 @@ pub(crate) fn parse_checks(answer: &str, sent: &[i64]) -> Option<Vec<Check>> {
         }
         let status = it.get("status").and_then(|v| v.as_str()).map(str::trim).filter(|s| STATUSES.contains(s)).unwrap_or("unknown");
         let evidence = crate::text::truncate(it.get("evidence").and_then(|v| v.as_str()).unwrap_or("").trim(), 600);
-        let url = it
-            .get("url")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() <= 500 && !u.contains(char::is_whitespace))
-            .map(str::to_string);
+        let url = it.get("url").and_then(|v| v.as_str()).and_then(|u| crate::inbound::url::checked_url(u, 500, &["http", "https"]));
         out.push(Check { id, status: status.to_string(), evidence, url });
     }
     Some(out)

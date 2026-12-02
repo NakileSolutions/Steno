@@ -321,8 +321,8 @@ impl Settings {
         // Name and instructions reach the summary prompt, and may come from imported team
         // settings: a bounded number, a name on one line, instructions without control characters.
         for mut t in std::mem::take(&mut self.report.templates) {
-            t.name = crate::prompts::sanitize_inline(&t.name, MAX_TEMPLATE_NAME);
-            t.instructions = crate::prompts::sanitize_block(&t.instructions, MAX_TEMPLATE_INSTRUCTIONS);
+            t.name = crate::inbound::text::single_line(&t.name, MAX_TEMPLATE_NAME);
+            t.instructions = crate::inbound::text::block(&t.instructions, MAX_TEMPLATE_INSTRUCTIONS);
             if t.name.is_empty() || templates.len() >= MAX_TEMPLATES {
                 continue;
             }

@@ -11,15 +11,20 @@
 //! what it decompresses, only reads the entries it needs, and checks every field (identifiers,
 //! dates, counts, lengths) before anything is written. Single-line fields lose their control
 //! characters and line breaks: they end up in agent prompts. Multi-line texts (summary, sentences)
-//! keep only `\n` and `\t`. The sender's name is free text: it is shown, never trusted.
+//! keep only `\n` and `\t`. The sender's name is free text: it is shown, never trusted. The checks
+//! come from `crate::inbound`, with the limits below.
 
 #[cfg(test)]
 mod tests;
 
+use crate::inbound::list::bounded;
+use crate::inbound::text::Max;
+use crate::inbound::zip::{Limits, NotZip};
+use crate::inbound::{self, Refusal};
 use crate::model::Meeting;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 
 /// `format` of every `.steno` manifest.
 pub const FORMAT: &str = "steno";
@@ -252,12 +257,15 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 ///
 /// Fails when the text is longer than the base64 of [`MAX_FILE_BYTES`] or is not base64.
 pub fn decode_base64(data: &str) -> Result<Vec<u8>> {
-    use base64::Engine;
-    let data = data.trim();
-    if data.len() > MAX_FILE_BYTES / 3 * 4 + 64 {
-        bail!("fichier Sténo trop volumineux (plus de {} Mo)", MAX_FILE_BYTES / 1024 / 1024);
-    }
-    base64::engine::general_purpose::STANDARD.decode(data).context("contenu du fichier illisible (base64 attendu)")
+    inbound::bytes::decode_base64(data, MAX_FILE_BYTES).map_err(|e| match inbound::refusal(&e) {
+        Some(Refusal::TooLarge { .. }) => too_large(),
+        _ => e,
+    })
+}
+
+/// The file is over [`MAX_FILE_BYTES`].
+fn too_large() -> anyhow::Error {
+    anyhow!("fichier Sténo trop volumineux (plus de {} Mo)", MAX_FILE_BYTES / 1024 / 1024)
 }
 
 /// Writes a `.steno` file: the manifest, then each meeting.
@@ -291,16 +299,13 @@ pub fn read(bytes: &[u8]) -> Result<SharedFile> {
 /// it is refused).
 pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> {
     if bytes.len() > MAX_FILE_BYTES {
-        bail!("fichier Sténo trop volumineux (plus de {} Mo)", MAX_FILE_BYTES / 1024 / 1024);
+        return Err(too_large());
     }
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+    let limits = Limits { max_entries: MAX_ENTRIES, max_total_unzipped: MAX_UNZIPPED_BYTES, max_entry: MAX_UNZIPPED_BYTES };
+    let Some(mut zip) = inbound::zip::open(bytes, limits, NotZip::Refuse).map_err(archive_refused)? else {
         bail!("ce fichier n'est pas un fichier Sténo");
     };
-    if zip.len() > MAX_ENTRIES {
-        bail!("fichier Sténo trop complexe ({} fichiers internes)", zip.len());
-    }
-    let mut budget = MAX_UNZIPPED_BYTES;
-    let Some(raw) = entry(&mut zip, "manifest.json", MAX_MANIFEST_BYTES, &mut budget)? else {
+    let Some(raw) = entry(&mut zip, "manifest.json", MAX_MANIFEST_BYTES)? else {
         bail!("ce fichier n'est pas un fichier Sténo");
     };
     // Format, version and kind first: another program's `manifest.json`, or a newer Sténo's,
@@ -311,11 +316,10 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
     if value.get("format").and_then(serde_json::Value::as_str) != Some(FORMAT) {
         bail!("ce fichier n'est pas un fichier Sténo");
     }
-    match value.get("version").and_then(serde_json::Value::as_u64) {
-        Some(v) if v > u64::from(VERSION) => bail!("ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour"),
-        Some(v) if v >= 1 => {}
-        _ => bail!("ce fichier n'est pas un fichier Sténo"),
-    }
+    let Some(version) = value.get("version").and_then(serde_json::Value::as_u64).filter(|v| *v >= 1) else {
+        bail!("ce fichier n'est pas un fichier Sténo");
+    };
+    inbound::version::check_format_version(version, VERSION)?;
     if value.get("kind").and_then(serde_json::Value::as_str) != Some(KIND_MEETING) {
         bail!("ce type de fichier Sténo n'est pas encore pris en charge");
     }
@@ -323,7 +327,7 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
     let mut meetings = vec![];
     for id in &manifest.meetings {
         let name = format!("meetings/{id}.json");
-        let raw = entry(&mut zip, &name, MAX_UNZIPPED_BYTES, &mut budget)?.ok_or_else(|| invalid(format!("réunion {id} absente")))?;
+        let raw = entry(&mut zip, &name, MAX_UNZIPPED_BYTES)?.ok_or_else(|| invalid(format!("réunion {id} absente")))?;
         let m: SharedMeeting = serde_json::from_slice(&raw).map_err(|e| unreadable(&name, e))?;
         let m = checked_meeting(m)?;
         if m.share_id != *id {
@@ -334,38 +338,37 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
     Ok(SharedFile { manifest, meetings })
 }
 
-/// Content of the entry `name`, decompressed up to `limit` bytes and within what is left of
-/// `budget` (bytes decompressed by the whole read); `None` when the archive has no such entry.
-fn entry(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str, limit: u64, budget: &mut u64) -> Result<Option<Vec<u8>>> {
-    let cap = limit.min(*budget);
-    let too_large = || anyhow!("fichier Sténo trop volumineux une fois décompressé (plus de {} Mo)", cap.div_ceil(1024 * 1024));
-    let file = match zip.by_name(name) {
-        Ok(f) => f,
-        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-        Err(e) => return Err(unreadable(name, e)),
-    };
-    // The size the archive declares is checked first; it may lie, so the reading is bounded too.
-    if file.size() > cap {
-        return Err(too_large());
+/// Content of the entry `name`, decompressed up to `limit` bytes within what is left of the bytes
+/// the whole read may decompress; `None` when the archive has no such entry.
+fn entry(zip: &mut inbound::zip::Archive<'_>, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+    zip.entry(name, limit).map_err(|e| if inbound::refusal(&e).is_some() { archive_refused(e) } else { unreadable(name, e) })
+}
+
+/// A refusal of the archive reader, worded for a `.steno` file.
+fn archive_refused(e: anyhow::Error) -> anyhow::Error {
+    match inbound::refusal(&e) {
+        Some(Refusal::NotZip) => anyhow!("ce fichier n'est pas un fichier Sténo"),
+        Some(Refusal::TooManyEntries { count }) => anyhow!("fichier Sténo trop complexe ({count} fichiers internes)"),
+        Some(Refusal::TooLarge { max }) => {
+            anyhow!("fichier Sténo trop volumineux une fois décompressé (plus de {} Mo)", max.div_ceil(1024 * 1024))
+        }
+        None => e,
     }
-    let mut out = Vec::new();
-    file.take(cap + 1).read_to_end(&mut out).map_err(|e| unreadable(name, e))?;
-    let read = out.len() as u64;
-    if read > cap {
-        return Err(too_large());
-    }
-    *budget -= read;
-    Ok(Some(out))
 }
 
 fn invalid(detail: String) -> anyhow::Error {
     anyhow!("fichier Sténo invalide : {detail}")
 }
 
+/// A field check's refusal (it names the field), as an invalid file.
+fn bad_field(e: anyhow::Error) -> anyhow::Error {
+    invalid(e.to_string())
+}
+
 /// The entry `name` cannot be read or decoded. The cause may quote the file (a value of the wrong
 /// type): it is cut short and kept on one line.
 fn unreadable(name: &str, cause: impl std::fmt::Display) -> anyhow::Error {
-    invalid(format!("contenu de {name} illisible ({})", crate::prompts::sanitize_inline(&cause.to_string(), 300)))
+    invalid(format!("contenu de {name} illisible ({})", inbound::text::single_line(&cause.to_string(), 300)))
 }
 
 fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
@@ -374,12 +377,10 @@ fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
     if m.meetings.len() != 1 {
         return Err(invalid("un fichier de réunion contient une seule réunion".into()));
     }
-    let exported = instant(&m.exported_at).ok_or_else(|| invalid("date invalide dans exported_at".into()))?;
+    let exported = inbound::date::rfc3339("exported_at", &m.exported_at).map_err(bad_field)?;
     // An export dated in the future would look newer than every later export of the meeting, and
     // keep them from updating it. A day of margin for clocks that drift.
-    if exported.duration_since(now) > MAX_CLOCK_AHEAD {
-        return Err(invalid("date d'export dans le futur".into()));
-    }
+    inbound::date::not_after("exported_at", exported, now, MAX_CLOCK_AHEAD).map_err(|_| invalid("date d'export dans le futur".into()))?;
     m.exported_at = exported.to_string();
     m.app_version = line("app_version", &m.app_version, MAX_NAME)?;
     m.sender = opt_line("sender", m.sender, MAX_NAME)?;
@@ -395,16 +396,11 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
     count("participants", m.participants.len(), MAX_PEOPLE)?;
     count("segments", m.segments.len(), MAX_SEGMENTS)?;
     let summary = match m.summary {
-        Some(s) => {
-            if s.markdown.len() > MAX_SUMMARY_BYTES {
-                return Err(invalid(format!("summary trop long (plus de {MAX_SUMMARY_BYTES} octets)")));
-            }
-            Some(SharedSummary {
-                markdown: multiline(&s.markdown),
-                provider: opt_line("provider", s.provider, MAX_NAME)?,
-                model: opt_line("model", s.model, MAX_NAME)?,
-            })
-        }
+        Some(s) => Some(SharedSummary {
+            markdown: inbound::text::checked_block("summary", &s.markdown, Max::Bytes(MAX_SUMMARY_BYTES)).map_err(bad_field)?,
+            provider: opt_line("provider", s.provider, MAX_NAME)?,
+            model: opt_line("model", s.model, MAX_NAME)?,
+        }),
         None => None,
     };
     let mut decisions = vec![];
@@ -444,9 +440,7 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
     }
     let mut segments = vec![];
     for s in m.segments {
-        if s.text.chars().count() > MAX_SEGMENT_TEXT {
-            return Err(invalid(format!("segment trop long (plus de {MAX_SEGMENT_TEXT} caractères)")));
-        }
+        let text = inbound::text::checked_block("segment", &s.text, Max::Chars(MAX_SEGMENT_TEXT)).map_err(bad_field)?;
         let speaker = line("speaker", &s.speaker, MAX_NAME)?;
         offsets(s.t0, s.t1)?;
         segments.push(SharedSegment {
@@ -455,21 +449,21 @@ fn checked_meeting(m: SharedMeeting) -> Result<SharedMeeting> {
             t1: s.t1,
             // Without a name: one of "them", as an unnamed voice of the call.
             speaker: if speaker.is_empty() { "Eux".into() } else { speaker },
-            text: multiline(&s.text),
+            text,
         });
     }
-    let started_at = date(&m.started_at, "started_at")?;
-    let ended_at = m.ended_at.map(|t| date(&t, "ended_at")).transpose()?;
-    if let (Some(end), Some(start)) = (ended_at.as_deref().and_then(instant), instant(&started_at))
-        && end < start
-    {
-        return Err(invalid("fin de réunion avant son début".into()));
+    let started = inbound::date::rfc3339("started_at", &m.started_at).map_err(bad_field)?;
+    let ended = m.ended_at.as_deref().map(|t| inbound::date::rfc3339("ended_at", t)).transpose().map_err(bad_field)?;
+    if let Some(end) = ended {
+        inbound::date::not_after("started_at", started, end, jiff::SignedDuration::ZERO)
+            .map_err(|_| invalid("fin de réunion avant son début".into()))?;
     }
     Ok(SharedMeeting {
         share_id: share_id(&m.share_id)?,
         title: line("title", &m.title, MAX_TITLE)?,
-        started_at,
-        ended_at,
+        // Kept as written.
+        started_at: m.started_at,
+        ended_at: m.ended_at,
         call_app: opt_line("call_app", m.call_app, MAX_NAME)?,
         summary,
         decisions,
@@ -487,15 +481,7 @@ fn share_id(id: &str) -> Result<String> {
 
 /// An RFC 3339 time, kept as written.
 fn date(t: &str, field: &str) -> Result<String> {
-    match steno_protocol::parse_rfc3339(t) {
-        Some(_) => Ok(t.to_string()),
-        None => Err(invalid(format!("date invalide dans {field}"))),
-    }
-}
-
-/// The instant of an RFC 3339 time.
-fn instant(t: &str) -> Option<jiff::Timestamp> {
-    steno_protocol::parse_rfc3339(t).map(|t| t.timestamp())
+    inbound::date::rfc3339(field, t).map(|_| t.to_string()).map_err(bad_field)
 }
 
 /// Offsets of a sentence in the recording (seconds): each one absent, or finite and not negative,
@@ -508,29 +494,13 @@ fn offsets(t0: Option<f64>, t1: Option<f64>) -> Result<()> {
     Ok(())
 }
 
-/// A multi-line text (summary, sentence): line breaks written `\n`, and no control character
-/// other than `\n` and `\t` (a terminal escape, a NUL…).
-fn multiline(s: &str) -> String {
-    s.replace("\r\n", "\n")
-        .chars()
-        .map(|c| if c == '\r' { '\n' } else { c })
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect()
-}
-
 fn count(field: &str, len: usize, max: usize) -> Result<()> {
-    if len > max {
-        return Err(invalid(format!("trop d'éléments dans {field} (plus de {max})")));
-    }
-    Ok(())
+    inbound::list::checked_len(field, len, max).map_err(bad_field)
 }
 
 /// A single-line field: at most `max` characters, on one line, without control characters, trimmed.
 fn line(field: &str, s: &str, max: usize) -> Result<String> {
-    if s.chars().count() > max {
-        return Err(invalid(format!("{field} trop long (plus de {max} caractères)")));
-    }
-    Ok(crate::prompts::sanitize_inline(s, max))
+    inbound::text::checked_line(field, s, max).map_err(bad_field)
 }
 
 /// [`line`] for an optional field; an empty one is left out.
@@ -538,30 +508,7 @@ fn opt_line(field: &str, s: Option<String>, max: usize) -> Result<Option<String>
     Ok(s.map(|s| line(field, &s, max)).transpose()?.filter(|s| !s.is_empty()))
 }
 
-/// A list of at most `limit` items is kept whole; a longer one is kept up to `limit + 1` items and
-/// the rest is skipped without being kept, then refused by the checks: a file cannot make the reader
-/// hold more than that, whatever it declares.
-fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D, limit: usize) -> Result<Vec<T>, D::Error> {
-    struct Bounded<T>(usize, std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Bounded<T> {
-        type Value = Vec<T>;
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a list")
-        }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
-            let mut out = Vec::new();
-            while out.len() <= self.0 {
-                match seq.next_element()? {
-                    Some(x) => out.push(x),
-                    None => return Ok(out),
-                }
-            }
-            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-            Ok(out)
-        }
-    }
-    d.deserialize_seq(Bounded(limit, std::marker::PhantomData))
-}
+// Bounded lists (`inbound::list::bounded`), each with its limit.
 
 fn entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
     bounded(d, MAX_ENTRIES)
