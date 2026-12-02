@@ -13,7 +13,9 @@ const dtf = (o: Intl.DateTimeFormatOptions) => {
 const O_TIME: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
 const O_TIME_S: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
 const O_DAY: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
+const O_DAY_Y: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
 const O_SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
+const O_SHORT_Y: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' };
 const O_FULL: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
 
 /** Formate une date ISO ; une valeur qui n'est pas une date (ex. « vendredi ») est rendue telle quelle. */
@@ -25,7 +27,11 @@ function safe(o: Intl.DateTimeFormatOptions, iso: string | null | undefined): st
 
 export const time = (iso: string | null | undefined) => safe(O_TIME, iso);
 export const timeS = (iso: string | null | undefined) => safe(O_TIME_S, iso);
-export const shortDate = (iso: string) => safe(O_SHORT, iso);
+export const shortDate = (iso: string) => {
+  const d = new Date(iso);
+  const opts = Number.isFinite(d.getTime()) && d.getFullYear() !== new Date().getFullYear() ? O_SHORT_Y : O_SHORT;
+  return safe(opts, iso);
+};
 export const fullDate = (iso: string) => cap(safe(O_FULL, iso));
 
 export function cap(s: string): string {
@@ -43,7 +49,8 @@ export function dayLabel(iso: string): string {
   const diff = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
   if (diff === 0) return t("Aujourd'hui");
   if (diff === 1) return t('Hier');
-  return cap(dtf(O_DAY).format(d));
+  const opts = d.getFullYear() !== new Date().getFullYear() ? O_DAY_Y : O_DAY;
+  return cap(dtf(opts).format(d));
 }
 
 export function relDay(iso: string): string {
