@@ -6,9 +6,10 @@ import { capabilities } from '../capabilities.svelte';
 import Island from '../../routes/Island.svelte';
 
 const bus = vi.hoisted(() => ({ handlers: new Map<string, (payload: unknown) => void>() }));
-const mocks = vi.hoisted(() => ({ getTranscript: vi.fn(), stopMeeting: vi.fn(), ask: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getTranscript: vi.fn(), stopMeeting: vi.fn(), ask: vi.fn(), openMain: vi.fn() }));
 vi.mock('../api', () => ({
   isTauri: true,
+  openMain: (...args: unknown[]) => mocks.openMain(...args),
   api: {
     getTranscript: (...args: unknown[]) => mocks.getTranscript(...args),
     stopMeeting: () => mocks.stopMeeting(),
@@ -56,6 +57,7 @@ beforeEach(() => {
   mocks.getTranscript.mockReset().mockResolvedValue([seg(1, 'Synthetic first sentence'), seg(2, 'Synthetic second sentence')]);
   mocks.stopMeeting.mockReset().mockResolvedValue(null);
   mocks.ask.mockReset();
+  mocks.openMain.mockReset().mockResolvedValue(undefined);
   capabilities.local_only = false;
 });
 afterEach(async () => {
@@ -89,6 +91,18 @@ describe('island', () => {
 
     await emit('steno://island', { expanded: false });
     expect(target.textContent).not.toContain('Synthetic second sentence');
+  });
+
+  it('opens the live transcript in the main window when the sentences are clicked', async () => {
+    await render();
+    await emit('steno://island', { expanded: true });
+    const open = target.querySelector<HTMLButtonElement>('button.open')!;
+    expect(open.textContent).toContain('Synthetic second sentence');
+    open.click();
+    expect(mocks.openMain).toHaveBeenCalledWith('/live');
+    // Stop does not open the app.
+    target.querySelector<HTMLButtonElement>('button.stop')!.click();
+    expect(mocks.openMain).toHaveBeenCalledTimes(1);
   });
 
   it('merges with the camera notch: the time and the waveform on either side of it', async () => {
