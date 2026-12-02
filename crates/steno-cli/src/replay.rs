@@ -58,9 +58,15 @@ fn calendar_reply(calendar: &[Value], from: Option<&str>, to: Option<&str>) -> V
     json!({"type": "calendar", "events": events})
 }
 
+/// Replay file read at most (bytes): about 190 times the 45-minute sample meeting
+/// (`fixtures/daily-45min.jsonl`, 87 KB), i.e. over 100 hours of meeting at the same pace.
+const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+
 /// `speed` : facteur d'accélération (0 = aussi vite que possible).
 pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
-    let text = std::fs::read_to_string(file).with_context(|| format!("lecture de {}", file.display()))?;
+    // Read with a bound: the size a file declares says nothing of a device or a pipe.
+    let bytes = steno_core::read_bounded_file(file, MAX_REPLAY_BYTES).with_context(|| format!("lecture de {}", file.display()))?;
+    let text = String::from_utf8(bytes).with_context(|| format!("{} n'est pas un fichier texte (UTF-8)", file.display()))?;
     let lines: Vec<Value> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
     // `calendar` lines are the simulated calendar: they answer `calendar_events` and are not
     // replayed as events. With none, there is no calendar source (`calendar: unknown`).

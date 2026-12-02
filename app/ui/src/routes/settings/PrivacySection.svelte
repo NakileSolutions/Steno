@@ -78,7 +78,7 @@
   <label class="field-label" for="consent-msg">{t('Prévenir les participants')}<span class="hint">{t('Le RGPD impose d’informer les personnes transcrites. Le message se copie depuis la vue En direct, pour le coller dans le chat de l’appel.')}</span></label>
   <div class="field-body">
     <label class="check toggle"><span>{t('Le rappeler au début de chaque écoute')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.consent_reminder} /></label>
-    <textarea id="consent-msg" class="input" rows="4" bind:value={settings.privacy.consent_message}></textarea>
+    <textarea id="consent-msg" class="input" rows="4" maxlength="2000" bind:value={settings.privacy.consent_message}></textarea>
     <button class="btn sm ghost" type="button" onclick={() => (settings.privacy.consent_message = defaultConsentMessage())}>{t('Revenir au message par défaut')}</button>
   </div>
 </div>

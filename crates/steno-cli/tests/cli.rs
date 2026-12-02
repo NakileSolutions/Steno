@@ -175,6 +175,51 @@ fn import_reads_a_bounded_amount() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// Runs `steno` with `args` in a data folder of its own and returns its standard error once it
+/// has failed. A command still running after `secs` seconds is stopped and the test fails: a read
+/// without a bound never ends on `/dev/zero`.
+#[cfg(unix)]
+fn fails_within(name: &str, args: &[&str], secs: u64) -> String {
+    let h = std::env::temp_dir().join(format!("steno-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let mut child = steno(&h).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(secs);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("`steno {}` still running after {secs} s", args.join(" "));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut err = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    let _ = std::fs::remove_dir_all(&h);
+    assert!(!status.success(), "`steno {}` succeeded: {err}", args.join(" "));
+    err
+}
+
+/// `steno settings import` reads a bounded amount, the core's limit for team settings: a device
+/// that never ends (size 0 for the file system) is refused once past the limit.
+#[cfg(unix)]
+#[test]
+fn settings_import_reads_a_bounded_amount() {
+    let err = fails_within("settings-bound", &["settings", "import", "/dev/zero"], 20);
+    assert!(err.contains("impossible de lire /dev/zero") && err.contains("contenu trop volumineux (plus de 1 Mo)"), "{err}");
+}
+
+/// `steno replay` reads its file with a bound too.
+#[cfg(unix)]
+#[test]
+fn replay_reads_a_bounded_amount() {
+    let err = fails_within("replay-bound", &["replay", "/dev/zero", "--speed", "0", "--exit"], 20);
+    assert!(err.contains("lecture de /dev/zero") && err.contains("contenu trop volumineux (plus de 16 Mo)"), "{err}");
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();

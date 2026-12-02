@@ -494,7 +494,13 @@ async fn run() -> Result<ExitCode> {
                     }
                 }
                 SettingsCmd::Import { file } => {
-                    core.import_settings(&std::fs::read_to_string(file)?)?;
+                    // Read with the core's bound: the size a file declares says nothing of a device or a pipe.
+                    let max = steno_core::settings::MAX_TEAM_TOML_BYTES as u64;
+                    let bytes =
+                        steno_core::read_bounded_file(&file, max).with_context(|| format!("impossible de lire {}", file.display()))?;
+                    let text =
+                        String::from_utf8(bytes).with_context(|| format!("{} n'est pas un fichier texte (UTF-8)", file.display()))?;
+                    core.import_settings(&text)?;
                     eprintln!("Réglages importés.");
                 }
                 SettingsCmd::Show => outln!("{}", serde_json::to_string_pretty(&core.settings())?)?,

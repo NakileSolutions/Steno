@@ -6,8 +6,8 @@
 //! Each input picks, and passes as parameters, its limits and what happens beyond them:
 //! - refused (the `checked_*` helpers, [`bytes`], [`zip`], [`date`], [`version`]): files and
 //!   protocol data, where a cut would change the meaning;
-//! - cleaned and cut ([`text::single_line`], [`text::block`]): texts that are shown or go into a
-//!   prompt.
+//! - cleaned and cut ([`text::single_line`], [`text::block`], [`list::single_lines`]): texts and
+//!   lists that are shown or go into a prompt, and those kept in the settings.
 //!
 //! The refusals of [`bytes`] and [`zip`] carry a [`Refusal`]: its message is generic, and a caller
 //! that names its input (a `.steno` file, a document) words its own from it with [`refusal`].

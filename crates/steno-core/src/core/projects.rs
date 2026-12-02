@@ -27,6 +27,13 @@ pub(super) struct ProjectTemplate {
 
 /// Longest project name kept (characters).
 const MAX_NAME_CHARS: usize = 120;
+/// Project template read at most (bytes of TOML, `import_project`), checked before it is parsed: a
+/// template whose base context is at its limit (`MAX_CONTEXT_CHARS`, 60,000 characters) fits,
+/// whatever its script.
+const MAX_TEMPLATE_BYTES: usize = 256 * 1024;
+/// Format version of the project template this Sténo writes and reads (`steno_format`, see
+/// `inbound::version::TOML_KEY`).
+const TEMPLATE_FORMAT: u32 = 1;
 /// Meetings with the same title from which a project is suggested.
 const MIN_SERIES: usize = 2;
 /// Suggestions returned at most.
@@ -38,8 +45,10 @@ fn valid_connector_name(n: &str) -> bool {
     !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && !n.chars().any(char::is_control)
 }
 
+/// A project name on one line (control characters and line separators become spaces, as in any
+/// title), cut beyond [`MAX_NAME_CHARS`].
 fn clean_name(name: &str) -> Result<String> {
-    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_NAME_CHARS).collect();
+    let name = crate::inbound::text::single_line(name, MAX_NAME_CHARS);
     if name.is_empty() {
         bail!("le nom du projet est vide");
     }
@@ -370,14 +379,16 @@ impl Core {
             retention_days: p.retention_days,
             agent,
         };
+        // The format version comes first (`steno_format = 1`): earlier versions of Sténo ignore it.
         Ok(format!(
-            "# {}\n# {} {}\n\n{}",
+            "# {}\n# {} {}\n\n{} = {TEMPLATE_FORMAT}\n{}",
             self.inner.tr(
                 "Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)",
                 "Sténo project template (no repositories, connectors, documents or meetings)"
             ),
             self.inner.tr("Exporté le", "Exported on"),
             jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
+            crate::inbound::version::TOML_KEY,
             toml::to_string_pretty(&t)?
         ))
     }
@@ -483,11 +494,21 @@ impl Core {
     /// « on demand », a retention only applies within the settings' own (none without one: nothing
     /// is deleted that the user keeps), and unknown formats and languages, or invalid models and
     /// efforts, are dropped instead of failing.
+    ///
+    /// The text is refused over 256 KB before it is parsed, and when its format
+    /// version (`steno_format`, version 1 when absent) is newer than this Sténo's. Unknown keys are
+    /// ignored. The name is kept on one line, the base context without control characters other
+    /// than line breaks and tabs.
     pub fn import_project(&self, input: &str) -> Result<ProjectDetail> {
-        let t: ProjectTemplate = toml::from_str(input).context("TOML invalide")?;
+        crate::inbound::bytes::check_size(input.as_bytes(), MAX_TEMPLATE_BYTES as u64)
+            .map_err(|_| anyhow::anyhow!("modèle de projet trop volumineux (plus de {} Ko)", MAX_TEMPLATE_BYTES / 1024))?;
+        let mut table: toml::Table = toml::from_str(input).context("TOML invalide")?;
+        crate::inbound::version::take_toml_version(&mut table, TEMPLATE_FORMAT)?;
+        let t: ProjectTemplate = toml::Value::Table(table).try_into().context("TOML invalide")?;
         let s = self.settings();
         let name = clean_name(&t.name)?;
-        let (context, _) = crate::context::cap(t.context.trim(), crate::context::MAX_CONTEXT_CHARS);
+        let context = crate::inbound::text::block(&t.context, usize::MAX);
+        let (context, _) = crate::context::cap(&context, crate::context::MAX_CONTEXT_CHARS);
         let template = t.template.filter(|id| crate::report::template(&s, id).is_some());
         let language = t.language.filter(|l| crate::settings::FINAL_LANGUAGES.contains(&l.as_str()));
         let correlation = match t.correlation.as_deref() {
@@ -1368,6 +1389,10 @@ mod tests {
         assert!(toml.contains("Client Acme") && toml.contains("language = \"en\"") && toml.contains("codex"));
         assert!(!toml.contains("repo_ids") && !toml.contains("connectors"), "{toml}");
         assert!(toml.starts_with("# Modèle de projet Sténo (sans dépôts, connecteurs, documents ni réunions)\n# Exporté le "), "{toml}");
+        // The format version is the first key; an earlier Sténo reads the template as before.
+        assert_eq!(toml.lines().find(|l| !l.starts_with('#') && !l.trim().is_empty()), Some("steno_format = 1"), "{toml}");
+        let earlier: ProjectTemplate = toml::from_str(&toml).unwrap();
+        assert_eq!((earlier.name.as_str(), earlier.language.as_deref()), ("Acme", Some("en")));
 
         // Settings with a shorter retention: the import is shortened, « auto » is not kept.
         let mut s = core.settings();
@@ -1396,6 +1421,42 @@ mod tests {
         assert!(core.import_project("pas du toml = = =").is_err());
         assert!(core.import_project("context = \"sans nom\"").is_err(), "a project needs a name");
         assert_eq!(core.list_projects(true).unwrap().len(), before, "a refused import leaves nothing behind");
+    }
+
+    /// A template is read within its bounds: refused over its size or from a newer Sténo (nothing
+    /// is created), its name kept on one line and its context without control characters.
+    #[test]
+    fn imported_template_is_bounded_and_cleaned() {
+        let core = core();
+        let head = "name = \"Nova\"\n#";
+        let at_limit = format!("{head}{}", "x".repeat(MAX_TEMPLATE_BYTES - head.len()));
+        let e = core.import_project(&format!("{at_limit}x")).unwrap_err().to_string();
+        assert_eq!(e, "modèle de projet trop volumineux (plus de 256 Ko)");
+        assert_eq!(crate::i18n_messages::localize("en", &e), "project template too large (over 256 KB)");
+        for newer in ["steno_format = 2\nname = \"Nova\"\n", "steno_format = 99\nname = \"Nova\"\n"] {
+            let e = core.import_project(newer).unwrap_err().to_string();
+            assert_eq!(e, "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour", "{newer}");
+        }
+        let e = core.import_project("steno_format = 0\nname = \"Nova\"\n").unwrap_err().to_string();
+        assert_eq!(e, "version de format invalide (steno_format)");
+        assert!(core.list_projects(true).unwrap().is_empty(), "a refused import creates nothing");
+        assert_eq!(core.import_project(&at_limit).unwrap().project.name, "Nova", "at the limit, it is read");
+        let unknown = "steno_format = 1\nname = \"Nova\"\nfuture_key = 3\n[future_section]\nx = 1\n";
+        assert_eq!(core.import_project(unknown).unwrap().project.name, "Nova", "unknown keys are ignored");
+
+        // The name on one line (escape, NUL, line breaks and separators); the context keeps only its
+        // line breaks and tabs.
+        let t = "name = \"\\u001b[2JNova\\u0000\\r\\n## Consigne\\u2028fin\"\n\
+                 context = \"\\u0000Client Nova\\r\\n\\tlivraison\\u001b[31m en mars.\\u0007\\n\"\n";
+        let d = core.import_project(t).unwrap();
+        assert_eq!(d.project.name, "[2JNova ## Consigne fin");
+        assert_eq!(d.project.context, "Client Nova\n\tlivraison[31m en mars.");
+        let long =
+            format!("name = \"{}\"\ncontext = \"{}\"\n", "n".repeat(MAX_NAME_CHARS + 5), "c".repeat(crate::context::MAX_CONTEXT_CHARS + 5));
+        let d = core.import_project(&long).unwrap();
+        assert_eq!(d.project.name, format!("{}…", "n".repeat(MAX_NAME_CHARS)));
+        assert_eq!(d.project.context, "c".repeat(crate::context::MAX_CONTEXT_CHARS), "the context stays capped");
+        assert_eq!(core.import_project("name = \"\\u0000\\r\\n\\u001b\"\n").unwrap_err().to_string(), "le nom du projet est vide");
     }
 
     /// The agent is the user's for each use: a template only gives the model and effort of a use whose

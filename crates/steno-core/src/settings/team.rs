@@ -35,14 +35,19 @@ fn remove_personal_fields(settings: &mut toml::Table) {
     }
 }
 
+/// Format version of the team TOML this Sténo writes and reads (`steno_format`, see
+/// `inbound::version::TOML_KEY`).
+const TEAM_TOML_FORMAT: u32 = 1;
+
 impl Settings {
-    /// Export TOML pour l'équipe : sans chemin ni donnée personnelle (`PERSONAL_FIELDS`).
+    /// Export TOML pour l'équipe : sans chemin ni donnée personnelle (`PERSONAL_FIELDS`). Its first
+    /// key is the format version (`steno_format = 1`), which earlier versions of Sténo ignore.
     pub(crate) fn to_team_toml(&self) -> Result<String> {
         let mut table = toml::Table::try_from(self)?;
         remove_personal_fields(&mut table);
         let body = toml::to_string_pretty(&table)?;
         Ok(format!(
-            "# {}\n# {} {}\n\n{}",
+            "# {}\n# {} {}\n\n{} = {TEAM_TOML_FORMAT}\n\n{}",
             crate::i18n::tr(
                 self.lang(),
                 "Réglages de départ Sténo (sans chemins ni données personnelles)",
@@ -50,6 +55,7 @@ impl Settings {
             ),
             crate::i18n::tr(self.lang(), "Exporté le", "Exported on"),
             jiff::ZonedDateTime::now().strftime("%Y-%m-%d"),
+            crate::inbound::version::TOML_KEY,
             body
         ))
     }
@@ -67,8 +73,16 @@ impl Settings {
     /// only be disabled, a new one comes disabled, and browser capture is never turned on by an
     /// import, whatever the file says of its apps (a browser is recognized from its bundles).
     /// A model that is not a valid identifier is left out.
+    ///
+    /// The text is refused over `MAX_TEAM_TOML_BYTES` before it is parsed, and when its format
+    /// version (`steno_format`, version 1 when absent) is newer than this Sténo's; the version is
+    /// never kept in the settings. Unknown keys are ignored. Texts and lists are cleaned and cut
+    /// by `validated`, as on every save.
     pub(crate) fn merge_team_toml(&self, input: &str) -> Result<Settings> {
+        crate::inbound::bytes::check_size(input.as_bytes(), MAX_TEAM_TOML_BYTES as u64)
+            .map_err(|_| anyhow::anyhow!("réglages trop volumineux (plus de {} Mo)", MAX_TEAM_TOML_BYTES / 1024 / 1024))?;
         let mut incoming: toml::Table = toml::from_str(input).context("TOML invalide")?;
+        crate::inbound::version::take_toml_version(&mut incoming, TEAM_TOML_FORMAT)?;
         remove_personal_fields(&mut incoming);
         let mut cur = serde_json::to_value(self)?;
         let inc = serde_json::to_value(incoming)?;
@@ -137,10 +151,13 @@ impl Settings {
                 }
             }
         }
+        // The lists below are added to the user's own: the file's entries are cleaned and cut
+        // first (`word_list`), so that they compare as they will be saved. The user's entries
+        // come first, and `validated` keeps the first `MAX_LIST_ENTRIES`.
         let mut excluded = self.privacy.excluded_titles.clone();
-        for t in &out.privacy.excluded_titles {
-            if !excluded.contains(t) {
-                excluded.push(t.clone());
+        for t in word_list(&out.privacy.excluded_titles) {
+            if !excluded.contains(&t) {
+                excluded.push(t);
             }
         }
         out.privacy.excluded_titles = excluded;
@@ -148,19 +165,19 @@ impl Settings {
             out.correlation.mode = self.correlation.mode.clone();
         }
         let mut words = self.correlation.exclude_words.clone();
-        for w in &out.correlation.exclude_words {
-            if !words.contains(w) {
-                words.push(w.clone());
+        for w in word_list(&out.correlation.exclude_words) {
+            if !words.contains(&w) {
+                words.push(w);
             }
         }
         out.correlation.exclude_words = words;
         // Vocabulary: the team's words are added to the user's own, none is removed. Same
         // word with another case kept once, in the user's spelling.
         let mut vocabulary = self.audio.vocabulary.clone();
-        for w in &out.audio.vocabulary {
-            let key = w.trim().to_lowercase();
-            if !key.is_empty() && !vocabulary.iter().any(|v| v.trim().to_lowercase() == key) {
-                vocabulary.push(w.trim().to_string());
+        for w in word_list(&out.audio.vocabulary) {
+            let key = w.to_lowercase();
+            if !vocabulary.iter().any(|v| v.trim().to_lowercase() == key) {
+                vocabulary.push(w);
             }
         }
         out.audio.vocabulary = vocabulary;

@@ -474,7 +474,16 @@ field), a section that is not valid JSON or not an object takes its defaults, an
 else keeps its stored value. Each case is logged as a warning naming the section and the fields,
 never their values. Saving leaves such a section's stored JSON untouched as long as the
 settings saved still hold what was loaded for it; once the user changes that section, it is
-written as shown to them. Structure (valeurs par défaut) :
+written as shown to them.
+
+**Settings file** (input contract, §9): the table `settings`, written by Sténo only
+(`save_settings`, `import_settings`), one JSON object per section. It has no format version:
+unknown fields are ignored, and a field it does not hold takes its default. Nothing stored is
+refused when the settings are loaded; the limits of the texts and lists (below, « Texts and lists
+of the settings ») apply when they are saved, so a value stored over a limit loads as it is and is
+cut, or dropped for a list entry, at the next save.
+
+Structure (valeurs par défaut) :
 
 ```json
 {
@@ -652,6 +661,47 @@ written as shown to them. Structure (valeurs par défaut) :
   names a known browser, or is a prefix of one such as `com.google`, makes a browser app
   whatever the file says), and bundle prefixes that match every app (`com.`, `org`, fewer than
   three characters) are dropped.
+- **Team settings import** (input contract, §9): a TOML text, from a file the user picks or pastes
+  (Settings → Import, `import_settings`) or a file given to `steno settings import <file>`.
+  Format version: the top-level key `steno_format`, which `export_settings` writes first
+  (`steno_format = 1`); a file without it is version 1 (exports made before it existed). Versions
+  of Sténo before it ignore the key like any key they do not know, so their import reads these
+  files. The key is never kept in the settings. Refused, nothing changed: a text over 1 MB
+  (1,048,576 bytes), checked before it is parsed (« settings too large (over 1 MB) »); invalid TOML
+  or a value of the wrong type; a version above 1 (« this file was made by a newer version of
+  Sténo: update Sténo »), or a `steno_format` that is not a whole number of at least 1 (« invalid
+  format version (steno_format) »); a value the save refuses (see the checks below). Unknown keys
+  and sections are ignored. Then the personal fields and the user's own choices above stay as
+  they are, and the imported texts and lists are cleaned and cut as on every save (« Texts and
+  lists of the settings »). In the merged lists (`privacy.excluded_titles`,
+  `correlation.exclude_words`, `audio.vocabulary`), the file's entries are cleaned before they are
+  compared with the user's, and are added after them: when the list reaches its limit, the
+  file's last entries are the ones left out.
+- **Texts and lists of the settings** (every save: `save_settings`, `import_settings`; checked by
+  `crates/steno-core/src/inbound/`, §9). A single line means: control characters and Unicode line
+  or paragraph separators become spaces, runs of white space one space, both ends trimmed. A list
+  entry longer than its limit once on a single line is dropped, never cut.
+  - Word lists, `audio.vocabulary`, `privacy.excluded_titles`, `correlation.exclude_words`,
+    `voice.prefixes`, `voice.variants` and each list of `voice.verbs`: at most 500 entries, each
+    on a single line of at most 100 characters; empty, repeated and longer entries are dropped,
+    then the entries after the 500th.
+  - `voice.verbs`: every key is kept, including keys this Sténo does not know (intents of a newer
+    version), within bounds: a key on a single line (no control character or line separator), not
+    blank, of at most 60 characters, else it is dropped with its list; at most 50 keys, the known
+    intents (`search`, `check`, `note`, `recap`, `cancel`, `stop`, `history`) always among them,
+    then the other keys in sorted order (by Unicode code point). Each list is a word list.
+  - `audio.call_apps`: at most 50 apps (the next ones are dropped), each with an `id` and a `name`
+    on a single line of at most 120 characters (cut beyond, ending with `…`), and at most 50
+    bundles, each on a single line of at most 255 characters (empty, repeated and longer bundles
+    dropped). An app without `id` or bundle is dropped, as is a second app with the same `id`.
+  - `voice.wake_word`: a single line, cut to 60 characters without a mark (and without a trailing
+    space); empty, the save is refused.
+  - `privacy.consent_message`: at most 2,000 characters, line breaks written `\n`, no control
+    character other than `\n` and `\t`, both ends trimmed; empty, the default message.
+  - `profile.team`: a single line of at most 120 characters (cut beyond, ending with `…`).
+    `report.templates`: see above; an `id` on several lines or over 200 characters is derived
+    from the template's name, as an empty one is. `profile.jira_key_pattern`,
+    `agent.tiers.*.model` and `.effort`: see below.
 - `agent.quota_backup` (« Agent de secours si le quota est épuisé », issue #506): an agent id
   (`codex`, `gemini`…), empty = off, the default. When the agent of a `report`, `correlate`,
   `check_actions` or `project_status` job is out of quota, the job goes at once to this agent (payload
@@ -928,14 +978,14 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `set_meeting_project` | `meetingId, projectId?: number \| null` | `null`: attaches the meeting to a project (`null` detaches it), live or finished; a report not written yet uses the new project's context and format. Refused towards an archived project. With a project, the report request carries « Contexte du projet » (text and documents, data blocks) before the meeting's context, which wins when they disagree, and what earlier, non-confidential meetings of the project left open: their open actions (30 at most, with their id) and the open questions of the latest earlier report. The summary then gets « ## Depuis la dernière fois » (« Since last time » in English), and an action of the meeting that restates one of those open actions carries `"continues": <id>` in the final JSON block: it is not created again, the earlier action stays open and takes the new due date if one is given |
 | `suggest_projects` | — | `ProjectSuggestion[]` `{key, name, project_id, meetings: [{id, title, started_at}]}`: finished meetings without a project whose titles were given (user, calendar, call window; not inferred) and match once dates and numbers are left out (normalized title `key`), 2 meetings at least, largest series first (20 at most). `name`: the most frequent spelling of the title without dates nor call app suffix; `project_id`: a non-archived project with the same name, which the meetings would join. Nothing is attached: the user reviews the meetings first. Dismissed series are left out |
 | `set_meetings_project` | `meetingIds: string[], projectId?: number \| null` | `number`: meetings whose project changed (same rules as `set_meeting_project`) |
-| `export_project` | `id: number` | `string`: project template as TOML (`name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`; the agent is named when the project sets one, or next to a model or an effort). Repositories, connectors, documents, meetings and dates are never in it |
+| `export_project` | `id: number` | `string`: project template as TOML (`steno_format = 1` first, then `name`, `context`, `template`, `language`, `correlation`, `confidential`, `retention_days`, `[agent.search\|summary\|quick]`; the agent is named when the project sets one, or next to a model or an effort). Repositories, connectors, documents, meetings and dates are never in it |
 | `agent_capabilities` | — | `AgentCapabilities`: what the agents of the settings can do. The interface greys out the agent features from `agent_features` (never from its own reading of the settings) |
 | `local_model_status` | — | `LocalModelStatus`: the catalogue of local models, the one chosen, which ones this machine can run, the download in progress |
 | `download_local_model` | `id: string` | `LocalModelStatus`: starts downloading a model of the catalogue (nothing if it is there; refused while another one downloads). Progress by `steno://local-model`; the SHA-256 is checked before the file is kept |
 | `delete_local_model` | `id: string` | `LocalModelStatus`: deletes the model's file, or stops its download |
 | `merge_projects` | `from: number, into: number` | `ProjectDetail` (`into`): the meetings of `from` move to `into` with their actions and decisions (confidential if `into` is), its documents and history questions follow, its base context is added after `into`'s, then `from` is deleted. `into` keeps its name and settings. Refused into itself, into an archived project, from a confidential project into one that is not, or when the base context would exceed 60,000 characters or the documents 100,000 (`doc_limit`). One transaction: a refused or failed merge changes nothing. The status of `into` is forgotten |
 | `export_project_markdown` | `id: number` | `string`: the whole project as one Markdown document, for the user (a local export, nothing sent anywhere; confidential meetings are left out, as from the automatic export: their summaries, actions and decisions, and a decision they replaced still stands): base context, status, pending actions with their checks, done actions, standing then replaced decisions, and every summary oldest first (headings moved down under `### <title> — <date>`) |
-| `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`; the `agent` of a use is never imported, and its `model` and `effort` are only kept when the template names the agent and it is the user's own for that use; a retention longer than the settings' is shortened to theirs, and left out when the settings keep everything; unknown formats and languages, invalid models and efforts are dropped; invalid TOML or a missing name is refused, and nothing is created |
+| `import_project` | `toml` | `ProjectDetail`: a new project from a template. As for team settings, an import never widens the user's choices: `correlation = "auto"` becomes `on_demand`; the `agent` of a use is never imported, and its `model` and `effort` are only kept when the template names the agent and it is the user's own for that use; a retention longer than the settings' is shortened to theirs, and left out when the settings keep everything; unknown formats and languages, invalid models and efforts are dropped; invalid TOML or a missing name is refused, and nothing is created. Size, format version, name and context: [Project template import](#project-template-import) (§9) |
 | `check_project_actions` | `id: number` | `null`: queues a `check_actions` job (see `jobs.type`); refused with the reason when it cannot run |
 | `dismiss_action_check` | `id: number` (action) | `null`: clears the agent's check of the action; the action is unchanged |
 | `refresh_project_status` | `id: number` | `null`: queues a `project_status` job; refused with the reason when it cannot run or one is pending |
@@ -1143,9 +1193,9 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | `.steno` files | a file the user receives (`inspect_meeting_file`, `import_meeting_file`, `steno import`) | [§5 `.steno` files](#steno-files) |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |
 | `report.templates` | settings saved by the user or imported with team settings | [§4 Réglages](#4-réglages), `report.templates` |
-| Team settings import | a TOML file (`import_settings`) | [§4 Réglages](#4-réglages), import/export TOML |
-| Project template import | a TOML text (`import_project`) | [§5 Commandes](#commandes), `import_project` |
-| Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages) |
+| Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |
+| Project template import | a TOML text the user picks (`import_project`) | [Project template import](#project-template-import) below, and [§5 Commandes](#commandes), `import_project` |
+| Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages), Settings file |
 | Agent outputs | the output of the agent CLIs, read by `crates/steno-core/src/agents/process.rs` | to be written (#541) |
 | Summary JSON block | the JSON block at the end of a summary written by an agent | to be written (#541) |
 | Sidecar JSON lines | the audio sidecar's standard output | [§2](#2-protocole-du-sidecar-steno-audio) |
@@ -1154,7 +1204,44 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Calendars | the calendar sources of the computer | to be written (#541) |
 | MCP requests | the MCP client of the user's agent (`steno mcp`) | to be written (#541) |
 | HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
-| CLI files | files given to the `steno` CLI | to be written (#541) |
+| CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
 | Update metadata | the description of a new version, read when checking for updates | to be written (#541) |
 | Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
 | Policy file | the read-only policy given to the agent's hook | to be written (#541) |
+
+### Project template import
+
+A project template, exported by `export_project` and read by `import_project` (Projects → Import,
+a file the user picks): a TOML text. Format version: the top-level key `steno_format`, which
+`export_project` writes first (`steno_format = 1`); a template without it is version 1 (exported
+before it existed). Versions of Sténo before it ignore the key like any key they do not know, so
+their import reads these templates.
+Refused, nothing created: a text over 256 KB (262,144 bytes), checked before it is parsed
+(« project template too large (over 256 KB) »), a size that holds a base context at its limit in
+any script; invalid TOML or a value of the wrong type; a version above 1 (« this file was made by a
+newer version of Sténo: update Sténo »), or a `steno_format` that is not a whole number of at
+least 1 (« invalid format version (steno_format) »); a name left empty once cleaned. Unknown keys
+and sections are ignored.
+Cleaned: `name` on a single line (control characters and Unicode line or paragraph separators
+become spaces, runs of white space one space, both ends trimmed) of at most 120 characters, cut
+with `…` beyond, as for a project created or renamed; `context` with its line breaks written
+`\n`, no control character other than `\n` and `\t`, both ends trimmed, at most 60,000 characters
+(cut beyond, at a line end when there is one in the second half). The other fields, which an
+import never uses to widen the user's choices: `import_project` in [§5](#commandes).
+
+### CLI files
+
+The files given to the `steno` CLI are read with a bound, whatever size the file system reports
+for them (a device or a pipe reports none): at most the bound and one byte are read.
+`steno settings import` and `steno replay` read through `steno_core::read_bounded_file`
+(`crates/steno-core/src/inbound/bytes.rs`).
+
+| Command | Bound | Then |
+|---|---|---|
+| `steno import <file>` | 32 MB | the `.steno` file contract ([§5](#steno-files)) |
+| `steno settings import <file>` | 1 MB, the team settings import's own | text (UTF-8), then the team settings import contract ([§4](#4-réglages)) |
+| `steno replay <file>` (and `steno simulate <file>`, which runs it) | 16 MB, about 190 times the 45-minute sample meeting (`fixtures/daily-45min.jsonl`, 87 KB) | text (UTF-8) in JSON lines ([§2](#2-protocole-du-sidecar-steno-audio)); a line that is not JSON is skipped |
+
+A file over its bound is refused with an error that gives the bound, and so is a file that cannot
+be read or, where text is expected, is not UTF-8: nothing is imported or replayed. The
+policy file of `steno policy-hook` is the « Policy file » input above.

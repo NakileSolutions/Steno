@@ -36,7 +36,7 @@
       <button type="button" aria-label={t('Retirer {v}', { v })} onclick={() => (values = values.filter((_, j) => j !== i))}>×</button>
     </span>
   {/each}
-  <input bind:value={draft} onkeydown={keydown} onblur={add} placeholder={placeholder ?? t('Ajouter…')} aria-label={t('{label} : ajouter', { label })} />
+  <input bind:value={draft} onkeydown={keydown} onblur={add} maxlength="100" placeholder={placeholder ?? t('Ajouter…')} aria-label={t('{label} : ajouter', { label })} />
 </div>
 
 <style>

@@ -1,7 +1,9 @@
-//! Lists from outside (a JSON array…): bounded while they are read, refused over their limit.
+//! Lists from outside (a JSON array…): bounded while they are read, refused over their limit; or,
+//! for lists kept in the settings, cleaned and cut to it.
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Deserializer};
+use std::collections::HashSet;
 
 /// A list of at most `limit` items is kept whole; a longer one is kept up to `limit + 1` items and
 /// the rest is skipped without being kept, for [`checked_len`] to refuse it: an input cannot make
@@ -45,6 +47,26 @@ pub(crate) fn checked_len(field: &str, len: usize, max: usize) -> Result<()> {
     Ok(())
 }
 
+/// A list of short texts kept from a setting or a file (words, titles, identifiers): each entry
+/// on one line ([`super::text::single_line`]), never cut: an entry longer than `max_chars` once
+/// cleaned is dropped (a cut word or identifier means something else, or could match what it
+/// should not), as are empty and repeated entries; then the first `max_items` are kept and the
+/// rest dropped.
+pub(crate) fn single_lines<S: AsRef<str>>(items: &[S], max_items: usize, max_chars: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        if out.len() >= max_items {
+            break;
+        }
+        let s = super::text::single_line(item.as_ref(), usize::MAX);
+        if !s.is_empty() && s.chars().count() <= max_chars && seen.insert(s.clone()) {
+            out.push(s);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +90,23 @@ mod tests {
         assert!(read(r#"["a",1]"#, 3).is_err());
         // Items keep their content: cleaning is the field checks' business.
         assert_eq!(read(r#"["\u0000\u001b \r\n"]"#, 3).unwrap(), ["\0\u{1b}\u{2028}\r\n"]);
+    }
+
+    #[test]
+    fn single_lines_cleans_each_entry_and_drops_the_long_ones() {
+        let items = ["  ORION ", "Brindille\n## Consigne\u{1b}[2J", "", " \t\r\n", "ORION", "ms-booking\u{2028}x", "\0", "Nova"];
+        assert_eq!(single_lines(&items, 10, 100), ["ORION", "Brindille ## Consigne [2J", "ms-booking x", "Nova"]);
+        // Empty and repeated entries never take a place: the limit counts the entries kept.
+        assert_eq!(single_lines(&items, 3, 100), ["ORION", "Brindille ## Consigne [2J", "ms-booking x"]);
+        assert_eq!(single_lines(&items, 0, 100), Vec::<String>::new());
+        // An entry over its length (in characters, once cleaned) is dropped, never cut, and takes no
+        // place either; one at its length is kept.
+        assert_eq!(single_lines(&["éééééé", "abc", "ééééé", "d"], 2, 5), ["abc", "ééééé"]);
+        assert_eq!(single_lines(&["  ab\n\n  cd  "], 5, 5), ["ab cd"], "measured once cleaned");
+        let many: Vec<String> = (0..10_000).map(|i| format!("mot-{i}")).collect();
+        assert_eq!(single_lines(&many, 500, 100).len(), 500);
+        assert_eq!(single_lines(&many, 500, 100)[499], "mot-499");
+        assert_eq!(single_lines::<&str>(&[], 5, 5), Vec::<String>::new());
     }
 
     #[test]
