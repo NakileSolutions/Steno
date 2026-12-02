@@ -190,7 +190,7 @@ request a permission are only accepted from the main window. Besides read-only c
 menu bar panel can start, pause and stop listening, mute the microphone, make the current
 meeting confidential, ask about the current meeting, cancel a request and open the main window
 (full list in `docs/contracts.md` §5). The island at the top centre of the screen (macOS) can only
-stop listening and ask about the current meeting; it reads the transcript without the private
+stop listening, ask about the current meeting and open the main window on the live transcript; it reads the transcript without the private
 sentences, shows no text during an aside or a confidential meeting, and is excluded from screen
 capture where macOS honours it.
 

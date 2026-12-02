@@ -600,7 +600,7 @@ const en: Record<string, string> = {
   'Sténo : {state}': 'Sténo: {state}',
   'Aparté : rien de ce qui est dit n’est affiché.': 'Aside: nothing that is said is shown.',
   'Réunion confidentielle : rien de ce qui est dit n’est affiché.': 'Confidential meeting: nothing that is said is shown.',
-  'Dernières phrases': 'Latest sentences',
+  'Ouvrir la transcription en direct': 'Open the live transcript',
   'Les dernières phrases s’afficheront ici.': 'The latest sentences will show here.',
   'Sténo cherche…': 'Sténo is looking…',
 };

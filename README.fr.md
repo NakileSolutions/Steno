@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 - **Île** (macOS) : pendant l'écoute, une petite île noire en haut au centre de l'écran, fondue
   dans l'encoche de la caméra (une pastille sous la barre de menus sur les écrans sans encoche),
   montre que Sténo écoute et depuis combien de temps. Au survol : les
-  dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier
+  dernières phrases (un clic ouvre la transcription en direct), Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier
   plan, jamais de texte en aparté ni en réunion confidentielle ; désactivable dans Réglages → Audio.
 - **Réunions en présentiel** : tout passe par le micro de l'ordinateur, les intervenants sont distingués
   en fin de réunion.

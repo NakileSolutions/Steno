@@ -584,8 +584,8 @@ written as shown to them. Structure (valeurs par défaut) :
   notch it merges with the notch (window above the menu bar, the notch widened by a side on
   each side of it); elsewhere it is a pill just below the menu bar. Collapsed: a small waveform
   and the elapsed time; on hover, the
-  last three public sentences, Stop and, unless the AI is local only or the meeting
-  confidential, a field to ask about the live meeting. No text during an aside or for a
+  last three public sentences (a click opens the live transcript in the main window), Stop and,
+  unless the AI is local only or the meeting confidential, a field to ask about the live meeting. No text during an aside or for a
   confidential meeting. Hidden while the main window is in the foreground. The window is
   excluded from screen capture where macOS honours it (`content_protected`).
 - `correlation.mode` : `off | on_demand | auto`.
@@ -691,7 +691,8 @@ bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
 `projectId` (picked in the panel, preselected with `suggest_project`). The island (macOS,
 `audio.island`, window `island`) calls `live_state`, `get_settings`, `agent_capabilities`,
-`get_transcript` (`include_private: false` only), `stop_meeting` and `ask` (live meeting only);
+`get_transcript` (`include_private: false` only), `stop_meeting`, `ask` (live meeting only) and
+`open_main` (`/live`, when its sentences are clicked);
 it receives the `steno://island` event (`{ expanded: boolean, notch: { width, height } | null }`,
 points) when it is placed and when the cursor enters or leaves it.
 

@@ -1,10 +1,11 @@
 <script lang="ts">
   // Island at the top centre of the screen while listening (macOS, #535): a small waveform and
   // the elapsed time; on hover (the app sends `steno://island`), the last sentences, Stop and
-  // Ask. No text during an aside or for a confidential meeting: the island is visible to anyone
-  // the screen is shared with.
+  // Ask. Clicking the sentences opens the live transcript in the main window. No text during an
+  // aside or for a confidential meeting: the island is visible to anyone the screen is shared
+  // with.
   import { onMount } from 'svelte';
-  import { api, isTauri, onEvent } from '../lib/api';
+  import { api, isTauri, onEvent, openMain } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
   import { clockDuration } from '../lib/format';
@@ -136,17 +137,18 @@
 
   {#if expanded}
     <div class="more">
-      {#if hidden}
-        <p class="note">{s.aside ? t('Aparté : rien de ce qui est dit n’est affiché.') : t('Réunion confidentielle : rien de ce qui est dit n’est affiché.')}</p>
-      {:else if lines.length}
-        <ul class="lines" aria-label={t('Dernières phrases')}>
+      <!-- The text opens the live transcript in the main window (which then hides the island). -->
+      <button class="open" type="button" title={t('Ouvrir la transcription en direct')} onclick={() => openMain('/live')}>
+        {#if hidden}
+          <span class="note">{s.aside ? t('Aparté : rien de ce qui est dit n’est affiché.') : t('Réunion confidentielle : rien de ce qui est dit n’est affiché.')}</span>
+        {:else if lines.length}
           {#each lines as seg (seg.id)}
-            <li><span class="who">{seg.speaker}</span> {seg.text}</li>
+            <span class="line"><span class="who">{seg.speaker}</span> {seg.text}</span>
           {/each}
-        </ul>
-      {:else}
-        <p class="note">{t('Les dernières phrases s’afficheront ici.')}</p>
-      {/if}
+        {:else}
+          <span class="note">{t('Les dernières phrases s’afficheront ici.')}</span>
+        {/if}
+      </button>
 
       {#if asked}
         <p class="answer" class:pending={asked.status !== 'done'}>
@@ -261,14 +263,23 @@
     display: grid;
     gap: 8px;
   }
-  .lines {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .open {
+    all: unset;
     display: grid;
     gap: 4px;
+    margin: -4px -6px;
+    padding: 4px 6px;
+    border-radius: 8px;
+    cursor: pointer;
   }
-  .lines li {
+  .open:hover {
+    background: #15171d;
+  }
+  .open:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 0;
+  }
+  .line {
     line-height: 1.35;
     display: -webkit-box;
     -webkit-line-clamp: 2;
