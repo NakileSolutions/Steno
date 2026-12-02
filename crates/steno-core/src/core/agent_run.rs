@@ -5,6 +5,7 @@ use crate::agents::{self, AgentError, AgentEvent, RunRequest, RunResult, Session
 use crate::model::*;
 use crate::policy::ReadOnlyPolicy;
 use crate::prompts::Sources;
+use crate::settings::Settings;
 use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -24,7 +25,7 @@ impl Inner {
         self.run_agent_with(call, CancellationToken::new()).await
     }
 
-    pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, cancel: CancellationToken) -> Result<RunResult> {
+    pub(crate) async fn run_agent_with(&self, call: AgentCall<'_>, parent_cancel: CancellationToken) -> Result<RunResult> {
         let scope = call.scope();
         let AgentCall { meeting, tier, mut tools, session, prompt, budget, repos, json_schema, agent, local_only, .. } = call;
         // Confidential: no AI call that leaves the computer. Only a summary by the local AI (D-001).
@@ -71,8 +72,10 @@ impl Inner {
         agents::prepare_run_dir(adapter.as_ref(), &run_dir, &instructions, &base_policy).await?;
 
         let uses_meeting_session = matches!(&session, SessionMode::New(id) if id.is_empty());
+        // Held until the end, retry included: no other run of the meeting resumes or saves its
+        // session meanwhile.
         let _guard;
-        let session = if uses_meeting_session {
+        let mut session = if uses_meeting_session {
             match meeting {
                 Some(m) if caps.resume_session => {
                     let lock = self.meeting_lock(&m.id);
@@ -95,8 +98,8 @@ impl Inner {
         let req = RunRequest {
             run_dir,
             prompt,
-            model: if local_only { crate::local_model::model(&s.agent.local_model).map(|m| m.id) } else { s.agent.model_for(tier) },
-            effort: if local_only { None } else { s.agent.effort_for(tier) },
+            model: run_model(&s, tier, local_only),
+            effort: run_effort(&s, tier, local_only),
             session: session.clone(),
             repos,
             exclude_globs,
@@ -104,42 +107,77 @@ impl Inner {
             max_tool_calls: budget,
             timeout,
             allow_api_key: s.agent.allow_api_key,
-            run_id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
+            run_id: new_run_id(),
             hook_exe: self.hook_exe.clone(),
             skills: s.agent.use_skills,
             json_schema,
         };
-        // Registered before the last check: a change in between either cancels the run or is seen
-        // by the check.
-        let cancel = cancel.child_token();
-        let run = self.register_run(scope.clone(), cancel.clone());
-        self.db.check_run(&scope)?;
-        let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
-        tokio::spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                if let AgentEvent::ToolCall { name } = ev {
-                    tracing::info!("outil appelé : {name}");
+        // Kept for a retry: only a resumed session can have been purged.
+        let resumed = matches!(session, SessionMode::Resume(_)).then(|| req.clone());
+        let first = self.run_attempt(adapter.as_ref(), &scope, req, &parent_cancel, local_only).await?;
+        let mut res = first.res;
+        let retry = match (&res, resumed) {
+            (Err(e), Some(req)) if matches!(AgentError::find(e), Some(AgentError::SessionNotFound { .. })) => Some((req, format!("{e:#}"))),
+            _ => None,
+        };
+        // The agent CLI purged the session: it is never resumed again, whatever happens next. A
+        // failure to forget it does not change how the request ends (a later run retries again).
+        if let (Some(_), Some(m)) = (&retry, meeting)
+            && let Err(e) = self.db.clear_agent_session(&m.id, adapter.id())
+        {
+            tracing::warn!(meeting = %m.id, "cannot forget the purged agent session: {e:#}");
+        }
+        // Read again before the answer is used, or the question asked again: what it was written
+        // from must still be readable.
+        if first.withdrawn {
+            return Err(SourcesChanged::default().into());
+        }
+        // Asked once more in a new session, so that nobody has to ask a live question again out
+        // loud. Only once: a second failure ends the request.
+        if let Some((mut req, lost)) = retry {
+            if parent_cancel.is_cancelled() || self.shutdown.is_cancelled() {
+                return Err(AgentError::Cancelled.into());
+            }
+            // A withdrawal committed elsewhere meanwhile ends it as one, before the settings are read.
+            self.db.check_run(&scope)?;
+            // A new agent process: the settings of now apply, as they did to the first one.
+            if tier != Tier::Summary && self.settings().agent.local_only() {
+                return Err(super::LocalOnly.into());
+            }
+            let now = self.settings_for_project(scope.project)?;
+            if now.agent.agent_for(tier) != requested {
+                return Err(SourcesChanged::default().into());
+            }
+            // The prompt names the sources of the first run: the retry may lose some, never gain any.
+            if !req.repos.is_empty() || matches!(req.tools, ToolAccess::ReadOnly { .. }) {
+                let current = self.sources_for(true, meeting)?;
+                let paths = current.repo_paths();
+                req.repos.retain(|p| paths.contains(p));
+                if let ToolAccess::ReadOnly { connectors } = &mut req.tools {
+                    connectors.retain(|c| current.connectors.contains(c));
                 }
             }
-        });
-        // Last check, on the adapter about to run: a local-only run reaches nothing but the local AI.
-        if local_only && !is_local(adapter.as_ref()) {
-            bail!("réunion confidentielle : aucun appel IA");
-        }
-        let mut res = adapter.run(req, tx, cancel).await;
-        // Read again before the answer is used: what it was written from must still be readable.
-        if run.withdrawn() {
-            return Err(SourcesChanged::default().into());
+            tracing::info!(agent = adapter.id(), "saved agent session not found ({lost}): retrying once with a new session");
+            session = SessionMode::New(uuid::Uuid::new_v4().to_string());
+            let req = RunRequest {
+                model: run_model(&now, tier, local_only),
+                effort: run_effort(&now, tier, local_only),
+                session: session.clone(),
+                exclude_globs: self.exclude_globs_for(&req.repos)?,
+                timeout: now.agent.timeout_for(tier),
+                allow_api_key: now.agent.allow_api_key,
+                run_id: new_run_id(),
+                skills: now.agent.use_skills,
+                ..req
+            };
+            let retry = self.run_attempt(adapter.as_ref(), &scope, req, &parent_cancel, local_only).await?;
+            if retry.withdrawn {
+                return Err(SourcesChanged::default().into());
+            }
+            res = retry.res;
         }
         if res.is_ok() {
             self.db.check_answer(&scope)?;
-        }
-        // Session perdue (purgée par le CLI) : on recommence une fois avec une nouvelle session.
-        if let (Err(e), SessionMode::Resume(_), Some(m)) = (&res, &session, meeting)
-            && matches!(AgentError::find(e), Some(AgentError::SessionNotFound { .. }))
-        {
-            self.db.clear_agent_session(&m.id, adapter.id())?;
-            bail!("la session de l'agent a expiré ; relancez la demande");
         }
         if let (Ok(r), Some(m)) = (&mut res, meeting)
             && uses_meeting_session
@@ -156,6 +194,57 @@ impl Inner {
         }
         res
     }
+
+    /// One run of the agent. It is registered before the last check of what it reads: a change in
+    /// between either cancels the run or is seen by the check.
+    async fn run_attempt(
+        &self,
+        adapter: &dyn agents::AgentAdapter,
+        scope: &RunScope,
+        req: RunRequest,
+        parent_cancel: &CancellationToken,
+        local_only: bool,
+    ) -> Result<Attempt> {
+        let cancel = parent_cancel.child_token();
+        let run = self.register_run(scope.clone(), cancel.clone());
+        self.db.check_run(scope)?;
+        let (tx, mut rx) = mpsc::channel::<AgentEvent>(256);
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if let AgentEvent::ToolCall { name } = ev {
+                    tracing::info!("outil appelé : {name}");
+                }
+            }
+        });
+        // Last check, on the adapter about to run: a local-only run reaches nothing but the local AI.
+        if local_only && !is_local(adapter) {
+            bail!("réunion confidentielle : aucun appel IA");
+        }
+        let res = adapter.run(req, tx, cancel).await;
+        Ok(Attempt { res, withdrawn: run.withdrawn() })
+    }
+}
+
+/// What one run of the agent gave.
+struct Attempt {
+    res: Result<RunResult>,
+    /// Something the run reads was withdrawn while it ran: its answer, or its failure, is dropped.
+    withdrawn: bool,
+}
+
+/// Model of a run: for a local-only run, the local AI's, whatever the settings choose for `tier`.
+fn run_model(s: &Settings, tier: Tier, local_only: bool) -> Option<String> {
+    if local_only { crate::local_model::model(&s.agent.local_model).map(|m| m.id) } else { s.agent.model_for(tier) }
+}
+
+/// Reasoning level of a run (`None` for a local-only run).
+fn run_effort(s: &Settings, tier: Tier, local_only: bool) -> Option<String> {
+    if local_only { None } else { s.agent.effort_for(tier) }
+}
+
+/// Identifier of one run of the agent (its temporary files).
+fn new_run_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
 }
 
 /// The adapter is the local AI (in tests, the fake installed in its place).
