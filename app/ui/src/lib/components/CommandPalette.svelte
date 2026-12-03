@@ -15,6 +15,7 @@
   import { buildGroups, filterItems, flatten, mergeById, moveIndex, type PaletteItem } from '../palette';
   import type { MeetingSummary } from '../types';
   import { pickable, projects } from '../projects.svelte';
+  import { pickStenoFile } from '../stenoFiles.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
 
@@ -156,6 +157,13 @@
         shortcut: s.id === 'agent' ? `${mod},` : undefined,
         run: () => go(`/settings?section=${s.id}`),
       })),
+      {
+        id: 'open-steno',
+        title: t('Ouvrir un fichier Sténo…'),
+        keywords: t('importer réunion reçue partagée steno'),
+        icon: 'file',
+        run: pickStenoFile,
+      },
       {
         id: 'sidebar',
         title: sidebarCollapsed ? t('Afficher la barre latérale') : t('Réduire la barre latérale'),

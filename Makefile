@@ -168,7 +168,7 @@ ifeq ($(UNAME),Darwin)
 else
 	# Linux: install into the user's home directory (no sudo). The app is launched from the
 	# "Sténo" desktop entry; the sidecar sits next to it (the app looks for it there).
-	mkdir -p $(LIB_DIR) $(BIN_DIR) $(DATA_DIR)/applications
+	mkdir -p $(LIB_DIR) $(BIN_DIR) $(DATA_DIR)/applications $(DATA_DIR)/mime/packages
 	install -m 755 target/release/steno-app $(LIB_DIR)/steno-app
 	install -m 755 $(SIDECAR) $(LIB_DIR)/steno-audio
 	install -m 755 $(LLM) $(LIB_DIR)/steno-llm
@@ -178,6 +178,9 @@ else
 	install -m 644 app/src-tauri/icons/128x128.png $(DATA_DIR)/icons/hicolor/128x128/apps/steno.png
 	install -m 644 app/src-tauri/icons/128x128@2x.png $(DATA_DIR)/icons/hicolor/256x256/apps/steno.png
 	sed -e 's|@EXEC@|$(LIB_DIR)/steno-app|g' packaging/linux/steno.desktop > $(DATA_DIR)/applications/steno.desktop
+	# `.steno` files (shared meetings): their MIME type, so that a double-click opens Sténo.
+	install -m 644 packaging/linux/steno-mime.xml $(DATA_DIR)/mime/packages/steno.xml
+	-command -v update-mime-database >/dev/null && update-mime-database $(DATA_DIR)/mime
 	-command -v update-desktop-database >/dev/null && update-desktop-database -q $(DATA_DIR)/applications
 	-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t $(DATA_DIR)/icons/hicolor
 endif

@@ -5,6 +5,7 @@
   import { time, shortDate } from '../../lib/format';
   import { copyText, slug, toast, toastError } from '../../lib/ui.svelte';
   import { copyRich, plainText, printDocument, reportHtml, saveExport, type ExportFormat } from '../../lib/exporting';
+  import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
   import { isEmptyBody, splitReport } from '../../lib/report';
@@ -115,6 +116,7 @@
     { label: t('Transcription en texte…'), icon: 'download', hint: '.txt', action: () => save('txt'), separatorBefore: true },
     { label: t('Sous-titres SRT…'), icon: 'download', hint: '.srt', action: () => save('srt') },
     { label: t('Sous-titres WebVTT…'), icon: 'download', hint: '.vtt', action: () => save('vtt') },
+    stenoShareItem(m),
   ]);
 
   async function toggleAction(id: number, done: boolean) {

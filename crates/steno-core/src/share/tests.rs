@@ -1179,3 +1179,126 @@ async fn api_round_trip() {
     let err = dispatch(&recipient, "inspect_meeting_file", json!({ "data": encode_base64(b"hello") })).await.unwrap_err();
     assert_eq!(err, crate::api::ApiError::Failed("ce fichier n'est pas un fichier Sténo".into()));
 }
+
+/// A file saved by the sender (`write_meeting_file`, the app's save window) and opened by the
+/// recipient from its path (`open_meeting_file`, a double-click): the preview is the one of
+/// `inspect_meeting_file`, and the content returned is exactly the file, ready to import.
+#[test]
+fn a_saved_file_is_opened_from_its_path_and_imported_as_previewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(file_name(&meeting(ID, "Revue Nova", "done")));
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    assert_eq!(sender.meeting_file_name(ID).unwrap(), format!("{ID}.steno"));
+    sender.write_meeting_file(ID, false, &path).unwrap();
+    let written = std::fs::read(&path).unwrap();
+    assert!(written.starts_with(b"PK"), "a zip archive");
+
+    let recipient = core_of("Hugo Petit");
+    let opened = recipient.open_meeting_file(&path).unwrap();
+    assert_eq!(decode_base64(&opened.data).unwrap(), written);
+    assert_eq!(opened.preview, recipient.inspect_meeting_file(&written).unwrap());
+    assert_eq!((opened.preview.sender.as_deref(), opened.preview.transcript), (Some("Camille Durand"), false));
+    assert_eq!(opened.preview.meetings[0].segments, 0, "saved without the transcript");
+    assert!(opened.preview.existing.is_none());
+    let done = recipient.import_meeting_file(&decode_base64(&opened.data).unwrap(), &ImportOptions::default()).unwrap();
+    assert_eq!(done.status, ImportStatus::Created);
+    // Opened again: the meeting it already is.
+    let again = recipient.open_meeting_file(&path).unwrap().preview.existing.unwrap();
+    assert_eq!((again.meeting_id, again.newer), (done.meeting_id, false));
+
+    // With its transcript, when the sender asks for it; an upper-case extension is still a `.steno` file.
+    let upper = dir.path().join("REVUE.STENO");
+    sender.write_meeting_file(ID, true, &upper).unwrap();
+    assert_eq!(recipient.open_meeting_file(&upper).unwrap().preview.meetings[0].segments, 4);
+}
+
+/// Saving refuses what exporting refuses, and writes nothing then.
+#[test]
+fn a_meeting_that_cannot_be_shared_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core_of("Camille Durand");
+    sample(&core);
+    core.set_confidential(ID, true).unwrap();
+    let path = dir.path().join("revue.steno");
+    assert_eq!(error(core.write_meeting_file(ID, true, &path)), "réunion confidentielle : partage impossible");
+    assert!(!path.exists());
+    core.db().insert_meeting(&meeting("2026-11-25-1000-live", "Live", "live")).unwrap();
+    assert_eq!(error(core.write_meeting_file("2026-11-25-1000-live", false, &path)), "la réunion est encore en cours");
+    assert!(!path.exists());
+    assert_eq!(error(core.meeting_file_name("unknown")), "réunion introuvable");
+}
+
+/// A path from the OS or the interface is untrusted: only a regular `*.steno` file is read, with
+/// the bound of every `.steno` file, and its content is then checked as any other.
+#[test]
+fn a_path_is_read_only_when_it_is_a_steno_file_within_the_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = core();
+    let not_steno = "ce fichier n'est pas un fichier Sténo";
+    // Another extension, even holding a valid file.
+    let zip = dir.path().join("revue.zip");
+    std::fs::write(&zip, small_file()).unwrap();
+    assert_eq!(error(core.open_meeting_file(&zip)), not_steno);
+    assert_eq!(error(core.open_meeting_file(&dir.path().join("revue"))), not_steno);
+    // A folder named like one.
+    let folder = dir.path().join("folder.steno");
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(error(core.open_meeting_file(&folder)), not_steno);
+    // Missing: a read error that names the path.
+    let missing = dir.path().join("missing.steno");
+    let e = error(core.open_meeting_file(&missing));
+    assert!(e.starts_with(&format!("impossible de lire {}", missing.display())), "{e}");
+    // Named `.steno` but not one.
+    let fake = dir.path().join("fake.steno");
+    std::fs::write(&fake, b"hello").unwrap();
+    assert_eq!(error(core.open_meeting_file(&fake)), not_steno);
+    // One byte over the bound: refused without being read whole (a sparse file).
+    let big = dir.path().join("big.steno");
+    std::fs::File::create(&big).unwrap().set_len(MAX_FILE_BYTES as u64 + 1).unwrap();
+    assert_eq!(error(read_file(&big)), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    assert_eq!(error(core.open_meeting_file(&big)), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    // At the bound: read, then refused by the format check.
+    std::fs::File::create(&big).unwrap().set_len(MAX_FILE_BYTES as u64).unwrap();
+    assert_eq!(read_file(&big).unwrap().len(), MAX_FILE_BYTES);
+    assert_eq!(error(core.open_meeting_file(&big)), not_steno);
+    assert_eq!(count(core.db(), "meetings"), 0, "nothing written");
+}
+
+/// A device that never ends, behind a `.steno` name, is refused before it is opened.
+#[cfg(unix)]
+#[test]
+fn a_device_named_steno_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("endless.steno");
+    std::os::unix::fs::symlink("/dev/zero", &link).unwrap();
+    assert_eq!(error(read_file(&link)), "ce fichier n'est pas un fichier Sténo");
+    // A link to a real file is followed.
+    let target = dir.path().join("target.steno");
+    std::fs::write(&target, small_file()).unwrap();
+    let alias = dir.path().join("alias.steno");
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    assert_eq!(core().open_meeting_file(&alias).unwrap().preview.meetings.len(), 1);
+}
+
+/// The commands of the app's file flow, through the dispatcher (`steno serve`): a path is opened
+/// like in the app; the save window and the files from the OS belong to the app only.
+#[tokio::test]
+async fn api_open_from_a_path() {
+    use crate::api::dispatch;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("revue.steno");
+    std::fs::write(&path, small_file()).unwrap();
+    let core = core_of("Hugo Petit");
+    let opened = dispatch(&core, "open_meeting_file", json!({ "path": path })).await.unwrap();
+    assert_eq!(opened["preview"]["sender"], "Camille Durand");
+    assert_eq!(opened["preview"]["existing"], json!(null));
+    let out = dispatch(&core, "import_meeting_file", json!({ "data": opened["data"] })).await.unwrap();
+    assert_eq!(out["status"], "created");
+    let err = dispatch(&core, "open_meeting_file", json!({ "path": dir.path().join("notes.txt") })).await.unwrap_err();
+    assert_eq!(err, crate::api::ApiError::Failed("ce fichier n'est pas un fichier Sténo".into()));
+    assert!(matches!(dispatch(&core, "open_meeting_file", json!({})).await, Err(crate::api::ApiError::InvalidArgument(_))));
+    assert_eq!(dispatch(&core, "take_opened_files", json!({})).await.unwrap(), json!([]));
+    assert_eq!(dispatch(&core, "save_meeting_file", json!({ "id": ID })).await.unwrap(), json!(null));
+}

@@ -7,10 +7,11 @@ use crate::events::CoreEvent;
 use crate::inbound;
 use crate::model::{ActionCheck, Meeting, ReportRef};
 use crate::share::{
-    self, ExistingMeeting, ImportOptions, ImportOutcome, ImportStatus, Manifest, SharePreview, SharedAction, SharedCheck, SharedDecision,
-    SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedRef, SharedSegment, SharedSummary,
+    self, ExistingMeeting, ImportOptions, ImportOutcome, ImportStatus, Manifest, OpenedFile, SharePreview, SharedAction, SharedCheck,
+    SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedRef, SharedSegment, SharedSummary,
 };
 use anyhow::{Context, Result, bail};
+use std::path::Path;
 
 /// A meeting is shared once it took place, and never when it is confidential (a meeting of a
 /// confidential project is).
@@ -181,6 +182,41 @@ impl Core {
         // Made confidential while the file was being written: not shared.
         shareable(&db.get_meeting(id)?.context("réunion introuvable")?)?;
         Ok(bytes)
+    }
+
+    /// Name proposed when the meeting is saved as a `.steno` file ([`share::file_name`]).
+    ///
+    /// # Errors
+    ///
+    /// Fails for an unknown meeting.
+    pub fn meeting_file_name(&self, id: &str) -> Result<String> {
+        Ok(share::file_name(&self.inner.db.get_meeting(id)?.context("réunion introuvable")?))
+    }
+
+    /// Writes the meeting as a `.steno` file at `path`, chosen by the user in the save window
+    /// (the app's `save_meeting_file`): the same file as [`Core::export_meeting_file`], with the
+    /// same refusals, checked once the user has chosen where to write it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Core::export_meeting_file`], and when the file cannot be written.
+    pub fn write_meeting_file(&self, id: &str, transcript: bool, path: &Path) -> Result<()> {
+        let bytes = self.export_meeting_file(id, transcript)?;
+        std::fs::write(path, bytes).with_context(|| format!("écriture de {}", path.display()))
+    }
+
+    /// Reads the `.steno` file at `path` (opened from the OS, or picked by the user): what it holds,
+    /// as [`Core::inspect_meeting_file`], and its content in base64, so that the import uses exactly
+    /// what was previewed. The path is untrusted: only a regular `*.steno` file is read, with a
+    /// bound ([`share::read_file`]). Writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read (see [`share::read_file`] and [`share::read`]).
+    pub fn open_meeting_file(&self, path: &Path) -> Result<OpenedFile> {
+        let bytes = share::read_file(path)?;
+        let preview = self.inspect_meeting_file(&bytes)?;
+        Ok(OpenedFile { data: share::encode_base64(&bytes), preview })
     }
 
     /// What a `.steno` file holds, and the local meeting it already is (the user's own or one

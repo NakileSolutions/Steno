@@ -8,6 +8,7 @@
 mod commands;
 mod island;
 mod notify;
+mod opened;
 mod shortcuts;
 mod tray;
 
@@ -348,6 +349,9 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
         // reste discrète dans la barre d'état.
         tray::show_main(app.handle(), None);
     }
+    // Launched to open `.steno` files (Linux: `steno-app <file>`, from the desktop entry).
+    let cwd = std::env::current_dir().unwrap_or_default();
+    opened::receive(app.handle(), opened::from_args(&args, &cwd));
     // Premier lancement par un raccourci du bureau (`steno-app --toggle`…) : l'action
     // demandée est faite aussi.
     if let Some(action) = action {
@@ -369,16 +373,25 @@ pub fn run() {
     let built = tauri::Builder::default()
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if app.try_state::<StartupFailed>().is_some() {
                 return;
             }
+            // `.steno` files given to the second launch (double-click on Linux): passed on to
+            // the main window, which asks before importing anything.
+            let files = opened::from_args(&args, std::path::Path::new(&cwd));
+            let has_files = !files.is_empty();
+            opened::receive(app, files);
             match (shortcuts::cli_action(&args), app.try_state::<AppState>()) {
                 (Some(action), Some(st)) => shortcuts::run_action(app, &st.core, action),
+                _ if has_files => {}
                 // Encore en démarrage (cœur pas prêt) ou sans action : on montre la fenêtre.
                 _ => tray::show_main(app, None),
             }
         }))
+        // Files received from the OS wait here until the interface takes them, also when they
+        // arrive before `setup` (macOS sends the files of a launch early).
+        .manage(opened::OpenedFiles::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -487,6 +500,9 @@ pub fn run() {
             commands::export_meeting_file,
             commands::inspect_meeting_file,
             commands::import_meeting_file,
+            commands::save_meeting_file,
+            commands::open_meeting_file,
+            commands::take_opened_files,
             commands::search,
             commands::list_actions,
             commands::set_action_status,
@@ -562,6 +578,13 @@ pub fn run() {
         // déjà (dans la barre de menu) : macOS envoie « reopen », pas un second lancement.
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } if app.try_state::<StartupFailed>().is_none() => tray::show_main(app, None),
+        // A `.steno` file double-clicked in the Finder, or "Open with Sténo": macOS sends its
+        // `file://` URL, at launch as well as while the app runs.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } if app.try_state::<StartupFailed>().is_none() => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            opened::receive(app, opened::steno_paths(urls.iter().map(tauri::Url::as_str), &cwd));
+        }
         _ => {}
     });
 }

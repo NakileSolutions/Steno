@@ -80,6 +80,20 @@
       "binaries/steno-llm"
     ],
     "resources": [],
+    "fileAssociations": [
+      {
+        "ext": ["steno"],
+        "name": "Sténo meeting",
+        "description": "Sténo meeting",
+        "role": "Viewer",
+        "rank": "Owner",
+        "mimeType": "application/x-steno",
+        "exportedType": {
+          "identifier": "app.getsteno.steno.meeting",
+          "conformsTo": ["public.data"]
+        }
+      }
+    ],
     "macOS": {
       "minimumSystemVersion": "14.2",
       "signingIdentity": "-",
@@ -96,7 +110,8 @@
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",
         "files": {
-          "/usr/bin/steno": "../../target/release/steno"
+          "/usr/bin/steno": "../../target/release/steno",
+          "/usr/share/mime/packages/steno.xml": "../../packaging/linux/steno-mime.xml"
         }
       }
     },

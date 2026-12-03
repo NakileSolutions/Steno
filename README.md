@@ -116,13 +116,17 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   is used up" (off by default) hands such jobs to the agent you pick. Never for a confidential
   meeting or project, and always under the same read-only policy.
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
-  `.srt` / `.vtt` subtitles.
-- **Share a meeting with another Sténo user** (command line for now): `steno export <id> --format
-  steno` writes a `.steno` file (summary with its https links to code and tools, decisions, actions
-  with their checks, participants' names and, with `--transcript`, the transcript without asides);
-  `steno import <file>.steno` adds it to their Sténo, recognises a file already imported and
-  updates it from a newer export with `--update`. Never a confidential meeting; nothing is sent
-  anywhere, you pass the file on yourself.
+  `.srt` / `.vtt` subtitles, and a `.steno` file for another Sténo user (below).
+- **Share a meeting with another Sténo user**: in a meeting's export menu, "Share as a Sténo
+  file…" asks whether the transcript goes in, then saves a `.steno` file (summary with its https
+  links to code and tools, decisions, actions with their checks, participants' names and, when
+  asked, the transcript without asides). The recipient double-clicks it (macOS and Linux, also
+  while Sténo is running) or uses Meetings → "Open a Sténo file…": a window shows what it holds
+  (title, date, sender's name as they typed it, counts, transcript or not) and asks for the project
+  and whether it is confidential; nothing is imported before "Import". A file already imported
+  opens its meeting; a newer export of it offers the update. Same from the command line: `steno
+  export <id> --format steno [--transcript]`, `steno import <file>.steno [--update]`. Never a
+  confidential meeting; nothing is sent anywhere, you pass the file on yourself.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
   read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
   actions with their checks, standing decisions) and filters every tool by project.

@@ -309,6 +309,73 @@ pub(crate) async fn import_meeting_file(
     .map_err(er)
 }
 
+/// "Save as…" window, then the meeting written as a `.steno` file by the core (the binary
+/// counterpart of `save_export`); the chosen path, or null if cancelled. The core refuses a
+/// confidential, planned or live meeting once the path is chosen, writing nothing.
+#[tauri::command]
+pub(crate) async fn save_meeting_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    st: State<'_, AppState>,
+    id: String,
+    transcript: Option<bool>,
+) -> R<Option<String>> {
+    main_window_only(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+    let name = st.core.meeting_file_name(&id).map_err(er)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let title = steno_core::i18n::tr(st.core.settings().lang(), "Partager en fichier Sténo", "Share as a Sténo file");
+    let mut dialog = app.dialog().file().set_title(title).set_file_name(name);
+    if let Some(dl) = dirs::download_dir().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dl);
+    }
+    dialog.add_filter("Sténo", &[steno_core::share::EXTENSION]).save_file(move |f| {
+        let _ = tx.send(f);
+    });
+    let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let core = st.core.clone();
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || core.write_meeting_file(&id, transcript.unwrap_or(false), &target))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(er)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// What the `.steno` file at `path` holds and its content (base64), read by the core off the main
+/// thread: only a regular `*.steno` file, with a bound. Writes nothing.
+#[tauri::command]
+pub(crate) async fn open_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    path: String,
+) -> R<steno_core::share::OpenedFile> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.open_meeting_file(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(er)
+}
+
+/// The `.steno` files the OS asked Sténo to open since the last call (`crate::opened`); the list
+/// is emptied. A path that is not valid UTF-8 cannot reach the interface and is left out.
+#[tauri::command]
+pub(crate) async fn take_opened_files(window: tauri::WebviewWindow, files: State<'_, crate::opened::OpenedFiles>) -> R<Vec<String>> {
+    main_window_only(&window)?;
+    Ok(files
+        .take()
+        .into_iter()
+        .filter_map(|p| {
+            let s = p.to_str().map(str::to_string);
+            if s.is_none() {
+                tracing::warn!("a .steno file whose path is not UTF-8 was left out");
+            }
+            s
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub(crate) fn search(st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Vec<SearchHit>> {
     st.core.db().search_in(&query, 100, project_id).map_err(er)

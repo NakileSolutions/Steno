@@ -3,7 +3,7 @@
   import { api, onEvent } from '../lib/api';
   import { router, navigate, setQuery, href } from '../lib/router.svelte';
   import type { MeetingDetail } from '../lib/types';
-  import { duration, fullDate, time, MEETING_STATUS } from '../lib/format';
+  import { duration, fullDate, longDate, time, MEETING_STATUS } from '../lib/format';
   import { confirmDialog, promptDialog, toast, toastError } from '../lib/ui.svelte';
   import { meetingCallChip } from '../lib/listening';
   import { prefs } from '../lib/prefs.svelte';
@@ -16,6 +16,7 @@
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects } from '../lib/projects.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
+  import { stenoFiles } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -123,6 +124,24 @@
     }
   }
 
+  // A newer export of this imported meeting, received from a `.steno` file: offered, never applied by itself.
+  const update = $derived(stenoFiles.update?.meetingId === id ? stenoFiles.update : null);
+  let updating = $state(false);
+  async function applyUpdate() {
+    if (!update) return;
+    updating = true;
+    try {
+      const out = await api.importMeetingFile(update.data, { update: true });
+      stenoFiles.update = null;
+      toast(out.status === 'updated' ? t('Réunion mise à jour.') : t('Cette réunion est déjà à jour.'));
+      await load();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      updating = false;
+    }
+  }
+
   async function remove() {
     if (!m) return;
     if (!(await confirmDialog({
@@ -186,6 +205,17 @@
           <button class="btn ghost icon" onclick={remove} title={t('Supprimer')} aria-label={t('Supprimer la réunion')}><Icon name="trash" /></button>
         </div>
       </div>
+      {#if detail.import}
+        <!-- The sender's name is what they typed: plain text, never trusted. -->
+        <p class="imported small muted">
+          <Icon name="file" size={13} />
+          {#if detail.import.from}
+            {t('Importée de {sender} le {date} (exportée le {exported})', { sender: detail.import.from, date: longDate(detail.import.imported_at), exported: longDate(detail.import.exported_at) })}
+          {:else}
+            {t('Importée le {date} (exportée le {exported})', { date: longDate(detail.import.imported_at), exported: longDate(detail.import.exported_at) })}
+          {/if}
+        </p>
+      {/if}
       <div class="row meta wrap">
         <span class="mi"><Icon name="calendar" size={13} />{fullDate(m.started_at)}</span>
         <span class="mi tnum"><Icon name="clock" size={13} />{time(m.started_at)}{#if m.ended_at}{' – '}{time(m.ended_at)}{/if}{#if m.status !== 'planned'}<span class="sep">·</span>{duration(m.started_at, m.ended_at)}{/if}</span>
@@ -216,6 +246,24 @@
         {#if m.confidential}<span class="badge warn"><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
         {#if detail.report?.correlated}<span class="badge accent"><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}
       </div>
+      {#if update}
+        <div class="update row" role="status">
+          <Icon name="refresh" size={15} />
+          <div class="grow">
+            <p class="small">
+              {#if update.preview.sender}{t('Une version plus récente de cette réunion a été reçue de {sender}.', { sender: update.preview.sender })}
+              {:else}{t('Une version plus récente de cette réunion a été reçue (expéditeur non indiqué).')}{/if}
+            </p>
+            <p class="faint small">
+              {#if update.preview.existing?.from}{t('Import précédent : {sender}.', { sender: update.preview.existing.from })}
+              {:else}{t('Import précédent : expéditeur non indiqué.')}{/if}
+              {t('Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.')}
+            </p>
+          </div>
+          <button class="btn sm primary" onclick={applyUpdate} disabled={updating}>{t('Mettre à jour')}</button>
+          <button class="btn sm" onclick={() => (stenoFiles.update = null)}>{t('Ignorer')}</button>
+        </div>
+      {/if}
       {#if m.status !== 'planned'}
       <div class="tabs" role="tablist" aria-label={t('Sections de la réunion')} tabindex="-1" onkeydown={tabKey}>
         {#each TABS as tb (tb.id)}
@@ -262,6 +310,11 @@
   .tools { gap: 2px; color: var(--text-2); }
   .btn.on { color: var(--warn); background: var(--warn-soft); }
   .meta { gap: 6px 14px; margin-top: 8px; color: var(--text-2); font-size: 12.5px; }
+  .imported { display: flex; align-items: center; gap: 6px; margin-top: 4px; overflow-wrap: anywhere; }
+  .imported :global(.icon) { color: var(--text-3); flex: none; }
+  .update { gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); }
+  .update p { margin: 0; overflow-wrap: anywhere; }
+  .update > :global(.icon) { color: var(--accent-text); flex: none; }
   .mi { display: inline-flex; align-items: center; gap: 6px; }
   .mi :global(.icon) { color: var(--text-3); }
   .projsel { border: 0; background: transparent; color: inherit; font: inherit; padding: 0 2px; margin: 0 -2px; border-radius: 5px; cursor: pointer; max-width: 220px; }

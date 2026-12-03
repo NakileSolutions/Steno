@@ -15,6 +15,7 @@ const O_TIME_S: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit
 const O_DAY: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
 const O_SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
 const O_FULL: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+const O_LONG: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
 /** Formate une date ISO ; une valeur qui n'est pas une date (ex. « vendredi ») est rendue telle quelle. */
 function safe(o: Intl.DateTimeFormatOptions, iso: string | null | undefined): string {
@@ -27,6 +28,8 @@ export const time = (iso: string | null | undefined) => safe(O_TIME, iso);
 export const timeS = (iso: string | null | undefined) => safe(O_TIME_S, iso);
 export const shortDate = (iso: string) => safe(O_SHORT, iso);
 export const fullDate = (iso: string) => cap(safe(O_FULL, iso));
+/** « 24 novembre 2026 », within a sentence. */
+export const longDate = (iso: string) => safe(O_LONG, iso);
 
 export function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
