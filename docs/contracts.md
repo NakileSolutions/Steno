@@ -238,7 +238,8 @@ inconnus (compatibilité ascendante).
 
 The Rust wire types (messages, payloads, codes, bounds) live in `crates/steno-protocol`, shared by
 the core and the Linux sidecar; round-trip tests in `crates/steno-audio-linux` check every
-command and every message against both sides.
+command and every message against both sides. How the core reads the sidecar's lines and log
+(limits, what is cleaned): [§9, Sidecar JSON lines](#sidecar-json-lines).
 
 ### Sidecar → cœur
 
@@ -1148,7 +1149,9 @@ l'interface sur la même origine. Open the address it prints at start,
   in the interface language (§5), and a status chosen from the `ApiError` variant
   (`crates/steno-cli/src/serve.rs`): `UnknownCommand` → 404, `InvalidArgument` and `Failed` →
   400, `Unavailable` (an agent feature the settings leave unavailable: the local AI is the main
-  engine, §4) → 409. A body that is not valid JSON is refused with 400 before the dispatcher.
+  engine, §4) → 409. A body that is not valid JSON is refused with 400 before the dispatcher. A body
+  of more than 48 MB (50,331,648 bytes), room for a `.steno` file of 32 MB in base64 inside its
+  arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
@@ -1195,8 +1198,10 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 - **One place for the checks**: `crates/steno-core/src/inbound/`. An input path uses its helpers,
   with the input's own limits as parameters, rather than a check of its own: bounded reads and
   base64 (`bytes`), zip archives (`zip`: number of entries, bytes decompressed by each entry and by
-  the whole read, every read bounded whatever size the archive declares), texts (`text`),
-  lists (`list`), RFC 3339 dates (`date`), format versions (`version`) and links (`url`).
+  the whole read, every read bounded whatever size the archive declares), lines of a stream
+  (`lines`: at most the limit of each line is kept, the rest of a longer one is read and dropped,
+  and the next line is read as usual), texts (`text`), lists (`list`), RFC 3339 dates (`date`),
+  format versions (`version`) and links (`url`).
 - **Refuse or clean**: files and protocol data are refused over a limit or when invalid, since a
   cut would change their meaning. Texts that are shown or sent in a prompt are cleaned and cut to
   their limit; their contract says how.
@@ -1220,15 +1225,16 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Project template import | a TOML text the user picks (`import_project`) | [Project template import](#project-template-import) below, and [§5 Commandes](#commandes), `import_project` |
 | Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages), Settings file |
 | Agent outputs | the output of the agent CLIs, read by `crates/steno-core/src/agents/process.rs` | to be written (#541) |
-| Summary JSON block | the JSON block at the end of a summary written by an agent | to be written (#541) |
-| Sidecar JSON lines | the audio sidecar's standard output | [§2](#2-protocole-du-sidecar-steno-audio) |
-| Transcripts | the sentences of a meeting | to be written (#541) |
-| Call-window titles | the titles of the call apps' windows | to be written (#541) |
+| Summary JSON block | the JSON block at the end of a summary written by an agent | [Summary JSON block](#summary-json-block) below |
+| Correlation references | the references block at the end of a correlation written by an agent | [Correlation references](#correlation-references) below |
+| Sidecar JSON lines | the audio sidecar's standard output, and its log on standard error | [Sidecar JSON lines](#sidecar-json-lines) below, and [§2](#2-protocole-du-sidecar-steno-audio) |
+| Transcripts | the sentences of a meeting | [Transcripts](#transcripts) below |
+| Call-window titles | the titles of the call apps' windows | [Call-window titles](#call-window-titles) below |
 | Calendars | the calendar sources of the computer | to be written (#541) |
-| MCP requests | the MCP client of the user's agent (`steno mcp`) | to be written (#541) |
+| MCP requests | the MCP client of the user's agent (`steno mcp`) | [MCP requests](#mcp-requests) below |
 | HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
 | CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
-| Update metadata | the description of a new version, read when checking for updates | to be written (#541) |
+| Update metadata | the description of a new version, read when checking for updates | [Update metadata](#update-metadata) below |
 | Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
 | Policy file | the read-only policy given to the agent's hook | to be written (#541) |
 
@@ -1268,3 +1274,100 @@ for them (a device or a pipe reports none): at most the bound and one byte are r
 A file over its bound is refused with an error that gives the bound, and so is a file that cannot
 be read or, where text is expected, is not UTF-8: nothing is imported or replayed. The
 policy file of `steno policy-hook` is the « Policy file » input above.
+
+### Sidecar JSON lines
+
+The audio sidecar's standard output, one JSON object per line in UTF-8
+([§2](#2-protocole-du-sidecar-steno-audio)), read by `crates/steno-core/src/sidecar.rs` with
+`inbound::lines`. A line of more than 1 MB (1,048,576 bytes), or one that is not UTF-8, is dropped
+and the next line is read: steno.log notes its length, never its content. A line that is not JSON,
+or whose fields do not decode, is skipped and logged with its shape only (field names and JSON
+kinds). Unknown fields and event types are ignored. Then, per event:
+
+- `segment`: `text` is a sentence ([Transcripts](#transcripts)). `ts` is kept as sent when it is an
+  RFC 3339 time of at most 64 bytes, and replaced by the core's own time otherwise. `speaker` gives
+  the label `Eux-N` only when it is a number, with or without an `S` before it (`S3` or `3` →
+  `Eux-3`), and the label at most 60 characters; anything else gives `Eux`.
+- `retranscription`: each item's `text` is a sentence ([Transcripts](#transcripts)).
+- `wake_test`: `text` is a sentence.
+- `call` and `teams_call`: `title` is a [call-window title](#call-window-titles); `app` on a single
+  line, at most 64 characters.
+- `error`: `code` on a single line, at most 64 characters; `message` on a single line, at most 300
+  characters, before it reaches steno.log, the live state or a notification.
+- `ready`: `version` and `asr` on a single line, at most 64 characters each.
+
+The sidecar's standard error is its log: each of its lines is copied to steno.log on a single line,
+at most 2,000 characters, bytes that are not UTF-8 replaced by U+FFFD; an empty line is left out.
+Single-line texts cut to their limit end with `…`.
+
+### Transcripts
+
+The sentences of a meeting come from the sidecar: live (`segment`) and, when the meeting ends, from
+its retranscription (`retranscription`, which replaces the text of a live sentence). Their text is
+read as a multi-line text (general rules above), both ends trimmed, and cut at 20,000 characters,
+the limit of a `.steno` file's sentences: a sentence is never refused for its length. A sentence
+empty once cleaned is not saved, and an empty retranscription keeps the live text. Speakers are the
+core's labels: `Moi`, `Salle`, `Eux`, and `Eux-N`, made from a number the sidecar recognized live
+([Sidecar JSON lines](#sidecar-json-lines)) or numbered in order from the speaker turns of the
+diarization; the speaker names of those turns are never saved. Checked in
+`crates/steno-core/src/sidecar.rs` (`checked`, `live_speaker_label`).
+
+### Call-window titles
+
+The title of a call app's window, sent by the sidecar in `call` and `teams_call` (`null` when it is
+unknown): on a single line, at most 200 characters (cut beyond, ending with `…`); a title empty once
+cleaned is unknown. It is then shown in the live state and in the notification of a detected call,
+replaces the title of the meeting of that call unless the user typed one
+(`title_source = "call_window"`), and makes that meeting confidential when it holds an excluded word
+(Settings → Privacy). Checked in `crates/steno-core/src/sidecar.rs`.
+
+### Summary JSON block
+
+The JSON block that ends a summary written by an agent (`report::ReportJson`, as the procedure
+`compte-rendu` and `report::summary_schema` describe it), or, without one, the decisions and actions
+read from the summary's Markdown sections. `report::read_answer` bounds it before anything is
+saved, and the summary is always saved: over a count, the first items are kept and the others
+dropped; a longer text is cut.
+
+| Field | Most items | Texts |
+|---|---|---|
+| `decisions` | 200 | 2,000 characters, single line |
+| `actions` | 200 | `text` 2,000 characters, `owner` 120, `due` 60, single lines; an empty `owner` or `due` is none |
+| `replaces` | 200 | `by` 500 characters, single line |
+| `speakers` | names proposed for the meeting's first 100 speakers `Eux…` the user did not name | `name` 120 characters, single line |
+| `drafts` | 20 | `kind` 60 characters and `target` 200, single lines; `body` 20,000 characters, multi-line |
+
+Single-line texts cut to their limit end with `…`; a draft's body is cut as a multi-line text. A
+proposed name is saved followed by « ? », for a label the meeting has.
+
+### Correlation references
+
+The `refs` of the JSON block that ends a correlation (`crates/steno-core/src/correlate.rs`), saved as
+the summary's references (`report_refs`): at most 200, the first ones. `kind` and `ref` on a single
+line, at most 200 characters, `title` 300 and `note` 600, the limits of a `.steno` file's references
+(cut beyond, ending with `…`; an empty `title` or `note` is none). `url` is kept when it is an http
+or https link that passes the link check (`inbound::url`: at most 500 bytes, a host, no user name or
+password, no white space, control character or backslash), and is `null` otherwise: the reference
+is saved without its link. Plain http is accepted, since a reference may point to a tool on the
+company network; a `.steno` export keeps https links only ([§5](#steno-files)). A block that does
+not decode gives no reference.
+
+### Update metadata
+
+The description of the latest release, read from GitHub's API when checking for updates
+(`crates/steno-core/src/updates/mod.rs`); only a strict `vX.Y.Z` tag is offered. What the interface
+is given (`UpdateStatus`): `url`, the release page, only when it is an https link of at most 500
+bytes that passes the link check and points to this repository's releases
+(`https://github.com/<repository>/releases/…`), `null` otherwise; `notes`, the release's body as a
+multi-line text cut at 20,000 characters (`null` when empty); `published_at` only when it is an RFC
+3339 time of at most 64 bytes, `null` otherwise.
+
+### MCP requests
+
+The JSON-RPC 2.0 messages of the MCP client of the user's agent, one per line on the standard input
+of `steno mcp` (`crates/steno-cli/src/mcp.rs`, read with `steno_core::read_bounded_line`). A line of
+more than 1 MB (1,048,576 bytes) is answered with the error `-32600` and `id` `null`, and the next
+line is read; a line that is not JSON in UTF-8 is answered with `-32700`. A batch holds at most 100
+messages: a larger one is answered with a single `-32600` error. Each string argument of a tool call
+is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
+on a single line (`steno_core::checked_line`). Unknown arguments are ignored.

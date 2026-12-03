@@ -4,7 +4,7 @@ use super::AgentError;
 use anyhow::{Context, Result};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -293,32 +293,10 @@ impl Drop for AgentGroup {
 }
 
 /// Reads the next line into `line` without its `\n` or `\r\n`, keeping at most `max` bytes; the
-/// rest of a longer line is read and dropped. Returns `None` at end of stream, otherwise whether
-/// the line was cut.
+/// rest of a longer line is read and dropped (`inbound::lines`). Returns `None` at end of stream,
+/// otherwise whether the line was cut.
 async fn read_line_bounded<R: AsyncBufRead + Unpin>(reader: &mut R, line: &mut Vec<u8>, max: usize) -> std::io::Result<Option<bool>> {
-    line.clear();
-    let mut read_any = false;
-    let mut cut = false;
-    loop {
-        let chunk = reader.fill_buf().await?;
-        if chunk.is_empty() {
-            return Ok(read_any.then_some(cut));
-        }
-        read_any = true;
-        let newline = chunk.iter().position(|&b| b == b'\n');
-        let content = &chunk[..newline.unwrap_or(chunk.len())];
-        let kept = content.len().min(max.saturating_sub(line.len()));
-        cut |= kept < content.len();
-        line.extend_from_slice(&content[..kept]);
-        let consumed = newline.map_or(chunk.len(), |i| i + 1);
-        reader.consume(consumed);
-        if newline.is_some() {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            return Ok(Some(cut));
-        }
-    }
+    Ok(crate::inbound::lines::next_line(reader, line, max).await?.map(|len| len > max))
 }
 
 /// Appends `chunk` to `tail`, keeping only the last `max` bytes (trimmed in batches).

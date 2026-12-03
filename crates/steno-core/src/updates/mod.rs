@@ -166,6 +166,32 @@ fn parse_release(json: &str) -> Result<Option<Release>> {
     Ok((!r.draft && !r.prerelease).then_some(r))
 }
 
+/// Longest release page link kept, in bytes.
+const MAX_RELEASE_URL_BYTES: usize = 500;
+/// Longest release notes kept, in characters.
+const MAX_RELEASE_NOTES_CHARS: usize = 20_000;
+/// Longest publication date kept, in bytes: an RFC 3339 time with nanoseconds and an offset holds 35.
+const MAX_RELEASE_DATE_BYTES: usize = 64;
+
+/// What the interface is given of a release (docs/contracts.md §9, Update metadata): its page
+/// only when it is an https link to this repository's releases on github.com, its notes with their
+/// line breaks written `\n` and cut to their limit, its date only when it is an RFC 3339 time.
+fn release_page(url: &str) -> Option<String> {
+    let url = crate::inbound::url::checked_url(url, MAX_RELEASE_URL_BYTES, &["https"])?;
+    let releases = format!("https://github.com/{REPO}/releases/");
+    url.get(..releases.len()).is_some_and(|start| start.eq_ignore_ascii_case(&releases)).then_some(url)
+}
+
+/// The release notes as they are shown (see [`release_page`]); `None` when empty.
+fn release_notes(body: &str) -> Option<String> {
+    Some(crate::inbound::text::block(body, MAX_RELEASE_NOTES_CHARS)).filter(|n| !n.is_empty())
+}
+
+/// The publication date as it is shown (see [`release_page`]).
+fn release_date(at: &str) -> Option<String> {
+    (at.len() <= MAX_RELEASE_DATE_BYTES && crate::inbound::date::rfc3339("published_at", at).is_ok()).then(|| at.to_string())
+}
+
 /// Dernière version publiée. `Ok(None)` : aucune version publiée.
 fn fetch_latest() -> Result<Option<Release>> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
@@ -261,9 +287,9 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
             inner.set_update(|u| {
                 u.latest = latest.clone();
                 u.available = available;
-                u.url = rel.as_ref().and_then(|r| r.html_url.clone());
-                u.notes = rel.as_ref().and_then(|r| r.body.clone());
-                u.published_at = rel.as_ref().and_then(|r| r.published_at.clone());
+                u.url = rel.as_ref().and_then(|r| r.html_url.as_deref()).and_then(release_page);
+                u.notes = rel.as_ref().and_then(|r| r.body.as_deref()).and_then(release_notes);
+                u.published_at = rel.as_ref().and_then(|r| r.published_at.as_deref()).and_then(release_date);
                 u.checked_at = Some(crate::now_iso());
                 // An install started during the check keeps its state and its message.
                 if u.state != "installing" {

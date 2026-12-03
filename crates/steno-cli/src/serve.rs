@@ -14,7 +14,8 @@
 //! gets 401. The token is printed with the interface's address at start.
 
 use anyhow::Result;
-use axum::extract::{Path, Request, State};
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -42,6 +43,10 @@ const TOKEN_ENV: &str = "STENO_SERVE_TOKEN";
 
 /// Shortest token accepted from `STENO_SERVE_TOKEN`.
 const MIN_TOKEN_LEN: usize = 32;
+
+/// Largest body of a command call, in bytes: a `.steno` file of 32 MB, the most an import reads,
+/// travels in base64 (a third larger) inside its JSON arguments.
+const MAX_INVOKE_BODY: usize = 48 * 1024 * 1024;
 
 /// API token of this server: `STENO_SERVE_TOKEN` when set, otherwise 244 random bits.
 pub(crate) fn api_token(from_env: Option<String>) -> Result<String> {
@@ -152,7 +157,18 @@ async fn guard(State(access): State<Access>, req: Request, next: Next) -> Respon
     next.run(req).await
 }
 
-async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: axum::body::Bytes) -> Response {
+async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: Result<axum::body::Bytes, BytesRejection>) -> Response {
+    let body = match body {
+        Ok(body) => body,
+        // Over `MAX_INVOKE_BODY`: 413, in the API's error format.
+        Err(rejection) => {
+            let msg = match rejection.status() {
+                StatusCode::PAYLOAD_TOO_LARGE => format!("requête trop volumineuse (plus de {} Mo)", MAX_INVOKE_BODY / (1024 * 1024)),
+                _ => "requête illisible".to_string(),
+            };
+            return (rejection.status(), Json(json!({ "error": msg }))).into_response();
+        }
+    };
     // Corps vide ou absent = aucun argument.
     let args = if body.iter().all(|b| b.is_ascii_whitespace()) {
         Value::Null
@@ -191,7 +207,7 @@ async fn events(State(core): State<Core>) -> Sse<impl Stream<Item = Result<Event
 pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16, token: &str) -> Router {
     let access = Access { port, token: Arc::from(token) };
     let api = Router::new()
-        .route("/api/invoke/{cmd}", post(invoke))
+        .route("/api/invoke/{cmd}", post(invoke).layer(DefaultBodyLimit::max(MAX_INVOKE_BODY)))
         .route("/api/events", get(events))
         .with_state(core)
         .route_layer(middleware::from_fn_with_state(access, guard));
@@ -315,5 +331,47 @@ mod tests {
         assert_eq!(with(("sec-fetch-site", "none")), None);
         assert_eq!(with(("sec-fetch-site", "cross-site")), Some(StatusCode::FORBIDDEN));
         assert_eq!(with(("sec-fetch-site", "same-site")), Some(StatusCode::FORBIDDEN));
+    }
+
+    /// Sends a command call of `body` to the server on `port`: its status and body.
+    async fn call(port: u16, token: &str, body: &[u8]) -> (u16, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST /api/invoke/live_state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+             X-Steno-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        s.write_all(body).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        let resp = String::from_utf8_lossy(&resp).to_string();
+        let status = resp[9..12].parse().unwrap();
+        (status, resp.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    }
+
+    /// A command call carries up to `MAX_INVOKE_BODY` bytes (a `.steno` file in base64); one byte
+    /// more gets 413, in the API's error format.
+    #[tokio::test]
+    async fn command_bodies_are_bounded() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = router(core, None, port, token);
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        // JSON arguments padded with white space to the limit, then one byte beyond it.
+        let mut body = b"{}".to_vec();
+        body.resize(MAX_INVOKE_BODY, b' ');
+        let (status, answer) = call(port, token, &body).await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer.contains("\"call\""), "{answer}");
+        body.push(b' ');
+        let (status, answer) = call(port, token, &body).await;
+        assert_eq!(status, 413);
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(error["error"], "requête trop volumineuse (plus de 48 Mo)");
+        server.abort();
     }
 }

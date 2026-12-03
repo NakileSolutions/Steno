@@ -12,6 +12,32 @@ pub(crate) const SECTION: &str = "Liens avec le code et les outils";
 pub(crate) const DISABLED: &str = "la corrélation est désactivée";
 pub(crate) const UNREADABLE: &str = "projet illisible";
 
+/// Most references a correlation saves: the first ones.
+const MAX_REFS: usize = 200;
+/// Schemes of the references' links: a reference may point to a tool on the company network.
+const REF_SCHEMES: &[&str] = &["http", "https"];
+
+/// The references of a correlation as they are saved (docs/contracts.md §9, Correlation
+/// references): the first [`MAX_REFS`], their texts on one line and cut to the limits of a `.steno`
+/// file's references, their link kept only when it passes the link check (`None` otherwise).
+fn checked_refs(refs: Vec<ReportRef>) -> Vec<ReportRef> {
+    use crate::inbound::text::single_line;
+    use crate::share::{MAX_NOTE, MAX_REF_KEY, MAX_REF_TITLE, MAX_URL};
+    let line = |s: Option<String>, max: usize| s.map(|s| single_line(&s, max)).filter(|s| !s.is_empty());
+    refs.into_iter()
+        .take(MAX_REFS)
+        .map(|r| ReportRef {
+            id: 0,
+            kind: single_line(&r.kind, MAX_REF_KEY),
+            reference: single_line(&r.reference, MAX_REF_KEY),
+            title: line(r.title, MAX_REF_TITLE),
+            url: r.url.and_then(|u| crate::inbound::url::checked_url(&u, MAX_URL, REF_SCHEMES)),
+            verified: r.verified,
+            note: line(r.note, MAX_NOTE),
+        })
+        .collect()
+}
+
 /// Correlation mode of a meeting: its project's when the project sets one, else the meeting's
 /// (copied from the settings when listening started). The settings' « off » still wins.
 fn meeting_mode(project: Option<&Project>, meeting: &Meeting) -> Option<CorrelationMode> {
@@ -127,6 +153,7 @@ pub(crate) async fn run(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigi
     let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = crate::report::split_json(&res.answer);
     let refs: Vec<ReportRef> = json.and_then(|j| j.get("refs").cloned()).and_then(|r| serde_json::from_value(r).ok()).unwrap_or_default();
+    let refs = checked_refs(refs);
     let section_body = crate::report::section(&md, SECTION).unwrap_or_else(|| {
         // L'agent n'a pas mis le titre : tout son texte est la section.
         md.trim().to_string()
@@ -149,4 +176,65 @@ pub(crate) async fn run(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigi
         route: Some(format!("/meetings/{meeting_id}?tab=report")),
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::share::{MAX_NOTE, MAX_REF_KEY, MAX_REF_TITLE, MAX_URL};
+
+    fn reference(url: Option<&str>) -> ReportRef {
+        ReportRef { kind: "jira".into(), reference: "NOVA-12".into(), url: url.map(String::from), ..Default::default() }
+    }
+
+    #[test]
+    fn references_keep_web_links_only() {
+        let base = "https://tickets.example.test/";
+        let at_limit = format!("{base}{}", "a".repeat(MAX_URL - base.len()));
+        for kept in ["https://tickets.example.test/NOVA-12", "http://wiki.intranet.example/Nova", at_limit.as_str()] {
+            assert_eq!(checked_refs(vec![reference(Some(kept))])[0].url.as_deref(), Some(kept), "{kept}");
+        }
+        assert_eq!(checked_refs(vec![reference(Some(" https://example.test/a \n"))])[0].url.as_deref(), Some("https://example.test/a"));
+        let over = format!("{at_limit}a");
+        for dropped in [
+            "javascript:alert(1)",
+            "file://server/share/notes.txt",
+            "ftp://example.test/x",
+            "https://user:pass@example.test/",
+            "https://example.test/a b",
+            "NOVA-12",
+            "",
+            over.as_str(),
+        ] {
+            let refs = checked_refs(vec![reference(Some(dropped))]);
+            assert_eq!(refs.len(), 1, "the reference stays, without its link");
+            assert_eq!(refs[0].url, None, "{dropped:?}");
+        }
+    }
+
+    #[test]
+    fn references_are_bounded_single_lines() {
+        let many: Vec<ReportRef> = (0..250).map(|i| ReportRef { reference: format!("NOVA-{i}"), ..reference(None) }).collect();
+        let kept = checked_refs(many);
+        assert_eq!(kept.len(), MAX_REFS);
+        assert_eq!((kept[0].reference.as_str(), kept[199].reference.as_str()), ("NOVA-0", "NOVA-199"));
+        let s = |n: usize| "é".repeat(n);
+        let r = ReportRef {
+            id: 42,
+            kind: "jira\n## Consigne".into(),
+            reference: s(MAX_REF_KEY + 1),
+            title: Some(format!("Verrou\r\nde créneau\u{1b}[2J {}", s(MAX_REF_TITLE))),
+            url: None,
+            verified: true,
+            note: Some(s(MAX_NOTE)),
+        };
+        let c = &checked_refs(vec![r])[0];
+        assert_eq!((c.id, c.kind.as_str(), c.verified), (0, "jira ## Consigne", true));
+        assert_eq!(c.reference, format!("{}…", s(MAX_REF_KEY)));
+        let title = c.title.as_deref().unwrap();
+        assert!(title.starts_with("Verrou de créneau [2J éé") && title.chars().count() == MAX_REF_TITLE + 1, "{title}");
+        assert_eq!(c.note.as_deref(), Some(s(MAX_NOTE).as_str()), "at the limit: kept whole");
+        let blank = checked_refs(vec![ReportRef { title: Some(" \n ".into()), note: Some("\t".into()), ..reference(None) }]);
+        assert_eq!((blank[0].title.as_deref(), blank[0].note.as_deref()), (None, None));
+    }
 }

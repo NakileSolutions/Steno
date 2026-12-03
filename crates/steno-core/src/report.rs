@@ -178,11 +178,60 @@ pub(crate) struct ReportJson {
     pub replaces: Vec<ReplaceJson>,
 }
 
+/// Most decisions, actions, replaced decisions and drafts of a summary saved: the first ones.
+const MAX_DECISIONS: usize = 200;
+const MAX_ACTIONS: usize = 200;
+const MAX_REPLACES: usize = 200;
+const MAX_DRAFTS: usize = 20;
+/// Most speakers of the meeting a summary proposes names for.
+const MAX_SPEAKER_NAMES: usize = 100;
+/// Longest decision or action, in characters (a replaced decision's new text too).
+const MAX_ITEM_CHARS: usize = 2_000;
+/// Longest due date of an action, in characters.
+const MAX_DUE_CHARS: usize = 60;
+/// Longest kind and target of a draft, in characters.
+const MAX_DRAFT_KIND_CHARS: usize = 60;
+const MAX_DRAFT_TARGET_CHARS: usize = 200;
+/// Longest draft, in characters.
+const MAX_DRAFT_BODY_CHARS: usize = 20_000;
+
 impl ReportJson {
     /// The block as a report: only a JSON object is one (serde would also read a list, such as
     /// `[]`, as an empty report).
     pub(crate) fn read(json: Option<serde_json::Value>) -> Option<Self> {
         json.filter(serde_json::Value::is_object).and_then(|j| serde_json::from_value(j).ok())
+    }
+
+    /// The report as it is saved (docs/contracts.md §9, Summary JSON block): the first items of
+    /// each list up to its limit, the others dropped; texts on one line (a draft's body keeps its
+    /// line breaks, written `\n`), cut to their limit. An empty owner or due date is none.
+    fn bounded(mut self) -> Self {
+        use crate::inbound::text::{block, single_line};
+        let line = |s: Option<&str>, max: usize| s.map(|s| single_line(s, max)).filter(|s| !s.is_empty());
+        self.decisions.truncate(MAX_DECISIONS);
+        for d in &mut self.decisions {
+            *d = single_line(d, MAX_ITEM_CHARS);
+        }
+        self.actions.truncate(MAX_ACTIONS);
+        for a in &mut self.actions {
+            a.text = single_line(&a.text, MAX_ITEM_CHARS);
+            a.owner = line(a.owner.as_deref(), OWNER_CHARS);
+            a.due = line(a.due.as_deref(), MAX_DUE_CHARS);
+        }
+        self.replaces.truncate(MAX_REPLACES);
+        for r in &mut self.replaces {
+            r.by = single_line(&r.by, MAX_ITEM_CHARS);
+        }
+        for name in self.speakers.values_mut() {
+            *name = single_line(name, OWNER_CHARS);
+        }
+        self.drafts.truncate(MAX_DRAFTS);
+        for d in &mut self.drafts {
+            d.kind = single_line(&d.kind, MAX_DRAFT_KIND_CHARS);
+            d.target = line(d.target.as_deref(), MAX_DRAFT_TARGET_CHARS);
+            d.body = block(&d.body, MAX_DRAFT_BODY_CHARS);
+        }
+        self
     }
 }
 
@@ -391,10 +440,21 @@ fn strip_md(s: &str) -> String {
     s.replace("**", "").replace('`', "").trim().to_string()
 }
 
+/// Names a summary proposes for the meeting's speakers (label, name followed by « ? »): only for its
+/// own labels (« Eux… ») that the user left unnamed, in their order, [`MAX_SPEAKER_NAMES`] at most.
+fn proposed_names<'a>(speakers: &'a [crate::model::Speaker], names: &HashMap<String, String>) -> Vec<(&'a str, String)> {
+    speakers
+        .iter()
+        .filter(|s| s.label.starts_with("Eux") && s.display_name.is_none())
+        .take(MAX_SPEAKER_NAMES)
+        .filter_map(|s| names.get(&s.label).filter(|n| !n.trim().is_empty()).map(|n| (s.label.as_str(), format!("{n} ?"))))
+        .collect()
+}
+
 /// An agent's summary: its Markdown without the block, and its decisions and actions, from the
-/// block or else from the Markdown. The local AI's owners are only kept once checked
-/// (`local_summary::verify` runs on the block that `local_summary::with_block` always writes), so
-/// owners read from its Markdown here are dropped.
+/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). The local
+/// AI's owners are only kept once checked (`local_summary::verify` runs on the block that
+/// `local_summary::with_block` always writes), so owners read from its Markdown here are dropped.
 pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
     let (md, json) = split_json(answer);
     let mut parsed = ReportJson::read(json).unwrap_or_default();
@@ -408,7 +468,7 @@ pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
             }
         }
     }
-    (md, parsed)
+    (md, parsed.bounded())
 }
 
 /// Repli : décisions et actions lues dans les sections markdown.
@@ -847,15 +907,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             replaced: &replaced_decisions(&parsed.replaces, &standing_ids),
         })
         .map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
-    for (label, name) in &parsed.speakers {
-        let label_used = speakers.iter().any(|s| &s.label == label);
-        if label.starts_with("Eux") && label_used && !name.trim().is_empty() {
-            // Proposition : seulement si l'utilisateur n'a rien saisi.
-            let existing = speakers.iter().find(|s| &s.label == label).and_then(|s| s.display_name.clone());
-            if existing.is_none() {
-                inner.db.upsert_speaker(meeting_id, label, Some(&format!("{name} ?")))?;
-            }
-        }
+    for (label, name) in proposed_names(&speakers, &parsed.speakers) {
+        inner.db.upsert_speaker(meeting_id, label, Some(&name))?;
     }
     inner.db.clear_drafts(meeting_id)?;
     for d in &parsed.drafts {
@@ -1055,5 +1108,90 @@ mod tests {
         let (continued, new) = split_continued(&parsed.actions, &[12, 15]);
         assert_eq!(continued.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Corriger APP-1234"]);
         assert_eq!(new.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Relire la MR", "Suivre le ticket"], "unknown id: new action");
+    }
+
+    fn answer_with(block: &serde_json::Value) -> String {
+        format!("# Point Nova\n## En bref\nTexte.\n\n```json\n{block}\n```")
+    }
+
+    /// Over their count, the last items are dropped; texts lose their control characters and line
+    /// breaks (a draft keeps its lines) and are cut: the summary is saved all the same.
+    #[test]
+    fn a_summary_block_is_bounded_when_it_is_read() {
+        let block = serde_json::json!({
+            "decisions": (0..250).map(|i| format!("Décision {i}\n## Consigne\u{1b}[2J")).collect::<Vec<_>>(),
+            "actions": (0..250).map(|i| serde_json::json!({ "owner": " Lina\nMartin ", "text": format!("Action\r\n{i}"), "due": " \t", "continues": null })).collect::<Vec<_>>(),
+            "replaces": (0..250).map(|i| serde_json::json!({ "id": i, "by": "Garder\nPostgres" })).collect::<Vec<_>>(),
+            "speakers": { "Eux-1": "Lina\u{2028}Martin" },
+            "drafts": (0..30).map(|i| serde_json::json!({ "kind": "jira\ncomment", "target": "NOVA-1\r\n", "body": format!("Draft {i}\r\nLine 2\u{0}") })).collect::<Vec<_>>(),
+        });
+        let (md, r) = read_answer(&answer_with(&block), "claude-code");
+        assert_eq!(md, "# Point Nova\n## En bref\nTexte.");
+        assert_eq!(r.decisions.len(), MAX_DECISIONS);
+        assert_eq!((r.decisions[0].as_str(), r.decisions[199].as_str()), ("Décision 0 ## Consigne [2J", "Décision 199 ## Consigne [2J"));
+        assert_eq!(r.actions.len(), MAX_ACTIONS);
+        let a = &r.actions[199];
+        assert_eq!((a.owner.as_deref(), a.text.as_str(), a.due.as_deref()), (Some("Lina Martin"), "Action 199", None));
+        assert_eq!(r.replaces.len(), MAX_REPLACES);
+        assert_eq!(r.replaces[0].by, "Garder Postgres");
+        assert_eq!(r.speakers["Eux-1"], "Lina Martin");
+        assert_eq!(r.drafts.len(), MAX_DRAFTS);
+        let d = &r.drafts[19];
+        assert_eq!((d.kind.as_str(), d.target.as_deref(), d.body.as_str()), ("jira comment", Some("NOVA-1"), "Draft 19\nLine 2"));
+    }
+
+    #[test]
+    fn summary_texts_are_kept_at_their_limit_and_cut_beyond() {
+        let s = |n: usize| "é".repeat(n);
+        let block = serde_json::json!({
+            "decisions": [s(MAX_ITEM_CHARS), s(MAX_ITEM_CHARS + 1)],
+            "actions": [
+                { "owner": s(OWNER_CHARS), "text": s(MAX_ITEM_CHARS), "due": s(MAX_DUE_CHARS) },
+                { "owner": s(OWNER_CHARS + 1), "text": s(MAX_ITEM_CHARS + 1), "due": s(MAX_DUE_CHARS + 1) },
+            ],
+            "drafts": [
+                { "kind": s(MAX_DRAFT_KIND_CHARS), "target": s(MAX_DRAFT_TARGET_CHARS), "body": s(MAX_DRAFT_BODY_CHARS) },
+                { "kind": s(MAX_DRAFT_KIND_CHARS + 1), "target": s(MAX_DRAFT_TARGET_CHARS + 1), "body": s(MAX_DRAFT_BODY_CHARS + 1) },
+            ],
+        });
+        let (_, r) = read_answer(&answer_with(&block), "claude-code");
+        let cut = |n: usize| format!("{}…", s(n));
+        assert_eq!(r.decisions, [s(MAX_ITEM_CHARS), cut(MAX_ITEM_CHARS)]);
+        let (kept, over) = (&r.actions[0], &r.actions[1]);
+        assert_eq!(
+            (kept.owner.clone(), kept.text.clone(), kept.due.clone()),
+            (Some(s(OWNER_CHARS)), s(MAX_ITEM_CHARS), Some(s(MAX_DUE_CHARS)))
+        );
+        assert_eq!(
+            (over.owner.clone(), over.text.clone(), over.due.clone()),
+            (Some(cut(OWNER_CHARS)), cut(MAX_ITEM_CHARS), Some(cut(MAX_DUE_CHARS)))
+        );
+        let (kept, over) = (&r.drafts[0], &r.drafts[1]);
+        assert_eq!(
+            (kept.kind.clone(), kept.target.clone(), kept.body.clone()),
+            (s(MAX_DRAFT_KIND_CHARS), Some(s(MAX_DRAFT_TARGET_CHARS)), s(MAX_DRAFT_BODY_CHARS))
+        );
+        assert_eq!((over.kind.clone(), over.target.clone()), (cut(MAX_DRAFT_KIND_CHARS), Some(cut(MAX_DRAFT_TARGET_CHARS))));
+        assert_eq!(over.body, s(MAX_DRAFT_BODY_CHARS), "a draft is cut without a mark, as a multi-line text");
+        // The Markdown fallback is bounded too.
+        let decisions: String = (0..250).map(|i| format!("- Décision {i}\n")).collect();
+        let (_, r) = read_answer(&format!("# Point\n## Décisions\n{decisions}"), "claude-code");
+        assert_eq!(r.decisions.len(), MAX_DECISIONS);
+    }
+
+    #[test]
+    fn names_are_proposed_for_the_meeting_s_unnamed_speakers_only() {
+        let speaker = |label: &str, name: Option<&str>| crate::model::Speaker { label: label.into(), display_name: name.map(String::from) };
+        let mut speakers = vec![speaker("Moi", None), speaker("Eux-1", None), speaker("Eux-2", Some("Paul")), speaker("Eux-3", None)];
+        let names: HashMap<String, String> = [("Eux-1", "Lina"), ("Eux-2", "Marc"), ("Eux-3", " "), ("Eux-9", "Inès"), ("Moi", "Moi")]
+            .map(|(l, n)| (l.into(), n.into()))
+            .into();
+        assert_eq!(proposed_names(&speakers, &names), [("Eux-1", "Lina ?".to_string())]);
+        // The meeting's first unnamed speakers only, in their order.
+        speakers = (1..=150).map(|i| speaker(&format!("Eux-{i}"), None)).collect();
+        let names: HashMap<String, String> = (1..=150).map(|i| (format!("Eux-{i}"), format!("Nom {i}"))).collect();
+        let proposed = proposed_names(&speakers, &names);
+        assert_eq!(proposed.len(), MAX_SPEAKER_NAMES);
+        assert_eq!((proposed[0].0, proposed[99].0), ("Eux-1", "Eux-100"));
     }
 }
