@@ -93,6 +93,7 @@ pub(crate) fn relabel(app: &AppHandle) {
     let _ = items.open.set_text(t.open);
     let _ = items.settings.set_text(t.settings);
     let _ = items.quit.set_text(t.quit);
+    crate::quit::relabel(app);
     // State-dependent labels (status, pause): force the menu to be rewritten.
     items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let core = app.state::<crate::AppState>().core.clone();
@@ -356,7 +357,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
                 "live" => show_main(app, Some("/live")),
                 "open" => show_main(app, None),
                 "settings" => show_main(app, Some("/settings")),
-                "quit" => crate::quit(app),
+                "quit" => crate::quit::request_quit(app),
                 _ => {}
             }
         })

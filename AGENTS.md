@@ -181,6 +181,10 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - `crates/steno-llm` builds llama.cpp with CMake (several minutes the first time). Without the
   `GGML_AVX2=ON …` variables that `make llm` sets on x86-64, ggml is built for plain SSE2 and is
   many times slower: fine for tests, not for measuring a model.
+- macOS quit: tao does not implement `applicationShouldTerminate:`, so AppKit's `terminate:`
+  (the default app menu's Quit, Dock → Quit, logout) exits without asking the app. ⌘Q asks
+  first during a meeting only because `quit.rs` replaces the app menu's Quit item by one of
+  ours; Dock → Quit and logout still only get `RunEvent::Exit` and a short grace.
 - Shell scripts run by macOS `/bin/sh` (bash 3.2) whatever the locale: a variable directly
   followed by a non-ASCII character (`"$TAG…"`) is read as part of the name and fails under
   `set -u`. Write `${TAG}…`.
