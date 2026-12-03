@@ -4,7 +4,8 @@
 //! `http://127.0.0.1:<port>/?backend=http&token=<jeton>`.
 //!
 //! - `POST /api/invoke/<commande>` : corps = arguments JSON (camelCase) → 200 + JSON, ou
-//!   4xx + `{"error": "…"}` ;
+//!   4xx + `{"error": "…"}` (plus `"code"` for the failures the interface tells apart:
+//!   `password_required`) ;
 //! - `GET /api/events` : flux SSE, `event:` = nom de l'événement, `data:` = charge JSON.
 //!
 //! Listens on 127.0.0.1 only. The `/api/*` routes only accept requests from the page served
@@ -187,8 +188,16 @@ async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: Result<
                 ApiError::InvalidArgument(_) | ApiError::Failed(_) => StatusCode::BAD_REQUEST,
                 // An agent feature the settings leave unavailable (local model): a state, not a bad request.
                 ApiError::Unavailable(_) => StatusCode::CONFLICT,
+                // A protected `.steno` file sent without its password: the request is understood,
+                // the file cannot be read as is.
+                ApiError::PasswordRequired(_) => StatusCode::UNPROCESSABLE_ENTITY,
             };
-            (status, Json(json!({ "error": err.to_string() }))).into_response()
+            // The code, for the failures the interface tells apart (never their text).
+            let body = match err.code() {
+                Some(code) => json!({ "error": err.to_string(), "code": code }),
+                None => json!({ "error": err.to_string() }),
+            };
+            (status, Json(body)).into_response()
         }
     }
 }
@@ -333,12 +342,12 @@ mod tests {
         assert_eq!(with(("sec-fetch-site", "same-site")), Some(StatusCode::FORBIDDEN));
     }
 
-    /// Sends a command call of `body` to the server on `port`: its status and body.
-    async fn call(port: u16, token: &str, body: &[u8]) -> (u16, String) {
+    /// Sends a call of `cmd` with `body` to the server on `port`: its status and body.
+    async fn call(port: u16, token: &str, cmd: &str, body: &[u8]) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let head = format!(
-            "POST /api/invoke/live_state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+            "POST /api/invoke/{cmd} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
              X-Steno-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
@@ -364,14 +373,44 @@ mod tests {
         // JSON arguments padded with white space to the limit, then one byte beyond it.
         let mut body = b"{}".to_vec();
         body.resize(MAX_INVOKE_BODY, b' ');
-        let (status, answer) = call(port, token, &body).await;
+        let (status, answer) = call(port, token, "live_state", &body).await;
         assert_eq!(status, 200, "{answer}");
         assert!(answer.contains("\"call\""), "{answer}");
         body.push(b' ');
-        let (status, answer) = call(port, token, &body).await;
+        let (status, answer) = call(port, token, "live_state", &body).await;
         assert_eq!(status, 413);
         let error: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(error["error"], "requête trop volumineuse (plus de 48 Mo)");
+        server.abort();
+    }
+
+    /// A protected `.steno` file sent without its password: 422, with the code the interface
+    /// recognises (`password_required`) next to the message; other failures carry no code.
+    #[tokio::test]
+    async fn a_protected_file_without_its_password_answers_its_code() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut settings = core.settings();
+        settings.profile.language = "fr".into();
+        core.save_settings(settings).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, router(core, None, port, token)).await });
+        // The password is asked for once the header is checked, before anything is decrypted.
+        let file = steno_core::share::protect(b"not even a zip", "synthetic password").unwrap();
+        let body = json!({ "data": steno_core::share::encode_base64(&file) }).to_string();
+        let (status, answer) = call(port, token, "inspect_meeting_file", body.as_bytes()).await;
+        assert_eq!(status, 422, "{answer}");
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(
+            (error["code"].as_str(), error["error"].as_str()),
+            (Some("password_required"), Some("ce fichier Sténo est protégé par un mot de passe"))
+        );
+        let body = json!({ "data": steno_core::share::encode_base64(b"hello") }).to_string();
+        let (status, answer) = call(port, token, "inspect_meeting_file", body.as_bytes()).await;
+        assert_eq!(status, 400, "{answer}");
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(error, json!({ "error": "ce fichier n'est pas un fichier Sténo" }));
         server.abort();
     }
 }

@@ -37,6 +37,27 @@ fn er(err: anyhow::Error) -> String {
     e(format!("{err:#}"))
 }
 
+/// Error of a command whose failures the interface tells apart: the message, as [`e`] gives it,
+/// and a stable code (`steno_core::api::ApiError::code`), never the text. Serialized
+/// `{ "message": "…", "code": "password_required" | null }`.
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct CodedError {
+    message: String,
+    code: Option<&'static str>,
+}
+
+impl From<String> for CodedError {
+    fn from(message: String) -> Self {
+        Self { message, code: None }
+    }
+}
+
+/// [`er`], with the code of a protected `.steno` file read without its password.
+fn coded(err: anyhow::Error) -> CodedError {
+    let code = steno_core::share::PasswordRequired::find(&err).then_some(steno_core::share::PasswordRequired::CODE);
+    CodedError { message: er(err), code }
+}
+
 /// Commands that change data, export, save or administer: reserved for the main window. The
 /// menu bar panel (`#/tray`) only reads the state and calls the listening commands, `ask` on
 /// the live meeting, `cancel_request`, `recent_requests` and `open_main`.

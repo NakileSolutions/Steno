@@ -1,6 +1,6 @@
 //! Meetings: transcript, notes, summary, context, planning, export, search, actions and decisions.
 
-use super::{R, e, er, main_window_only};
+use super::{CodedError, R, coded, e, er, main_window_only};
 use crate::AppState;
 use steno_core::model::*;
 use tauri::{AppHandle, State};
@@ -277,65 +277,78 @@ pub(crate) async fn save_export(
     Ok(Some(path.display().to_string()))
 }
 
-/// The meeting as a `.steno` file, in base64 (written off the main thread). Gives the meeting its
-/// share id the first time: main window only.
+/// The meeting as a `.steno` file, in base64 (written off the main thread), protected by
+/// `password` when there is one. Gives the meeting its share id the first time: main window only.
 #[tauri::command]
 pub(crate) async fn export_meeting_file(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     id: String,
     transcript: Option<bool>,
+    password: Option<String>,
 ) -> R<String> {
+    let password = password.map(steno_core::share::Password::new);
     main_window_only(&window)?;
     let core = st.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.export_meeting_file(&id, transcript.unwrap_or(false)).map(|b| steno_core::share::encode_base64(&b))
+        core.export_meeting_file(&id, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()))
+            .map(|b| steno_core::share::encode_base64(&b))
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(er)
 }
 
-/// What a `.steno` file (base64) holds, read off the main thread; writes nothing.
+/// What a `.steno` file (base64) holds, read off the main thread (decrypted with `password` when
+/// it is protected); writes nothing. A protected file without a password fails with the code
+/// `password_required`.
 #[tauri::command]
 pub(crate) async fn inspect_meeting_file(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     data: String,
-) -> R<steno_core::share::SharePreview> {
+    password: Option<String>,
+) -> Result<steno_core::share::SharePreview, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
     main_window_only(&window)?;
     let core = st.core.clone();
-    tauri::async_runtime::spawn_blocking(move || steno_core::share::decode_base64(&data).and_then(|b| core.inspect_meeting_file(&b)))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(er)
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::decode_base64(&data).and_then(|b| core.inspect_meeting_file(&b, password.as_ref().map(|p| p.as_str())))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(coded)
 }
 
-/// Imports a `.steno` file (base64), off the main thread.
+/// Imports a `.steno` file (base64), off the main thread (decrypted with `password` when it is
+/// protected).
 #[tauri::command]
 pub(crate) async fn import_meeting_file(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     data: String,
+    password: Option<String>,
     project_id: Option<i64>,
     confidential: Option<bool>,
     update: Option<bool>,
-) -> R<steno_core::share::ImportOutcome> {
+) -> Result<steno_core::share::ImportOutcome, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
     main_window_only(&window)?;
     let core = st.core.clone();
     let options =
         steno_core::share::ImportOptions { project_id, confidential: confidential.unwrap_or(false), update: update.unwrap_or(false) };
     tauri::async_runtime::spawn_blocking(move || {
-        steno_core::share::decode_base64(&data).and_then(|b| core.import_meeting_file(&b, &options))
+        steno_core::share::decode_base64(&data).and_then(|b| core.import_meeting_file(&b, password.as_ref().map(|p| p.as_str()), &options))
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(er)
+    .map_err(coded)
 }
 
 /// "Save as…" window, then the meeting written as a `.steno` file by the core (the binary
-/// counterpart of `save_export`); the chosen path, or null if cancelled. The core refuses a
-/// confidential, planned or live meeting once the path is chosen, writing nothing.
+/// counterpart of `save_export`), protected by `password` when there is one; the chosen path, or
+/// null if cancelled. The core refuses a confidential, planned or live meeting, and a password of
+/// fewer than 8 or more than 1,024 characters, once the path is chosen, writing nothing.
 #[tauri::command]
 pub(crate) async fn save_meeting_file(
     window: tauri::WebviewWindow,
@@ -343,10 +356,16 @@ pub(crate) async fn save_meeting_file(
     st: State<'_, AppState>,
     id: String,
     transcript: Option<bool>,
+    password: Option<String>,
 ) -> R<Option<String>> {
+    let password = password.map(steno_core::share::Password::new);
     main_window_only(&window)?;
     use tauri_plugin_dialog::DialogExt;
     let name = st.core.meeting_file_name(&id).map_err(er)?;
+    // A password the core would refuse: said before the save window opens.
+    if let Some(p) = &password {
+        steno_core::share::crypt::check_password(p).map_err(er)?;
+    }
     let (tx, rx) = tokio::sync::oneshot::channel();
     let title = steno_core::i18n::tr(st.core.settings().lang(), "Partager en fichier Sténo", "Share as a Sténo file");
     let mut dialog = app.dialog().file().set_title(title).set_file_name(name);
@@ -359,27 +378,33 @@ pub(crate) async fn save_meeting_file(
     let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let core = st.core.clone();
     let target = path.clone();
-    tauri::async_runtime::spawn_blocking(move || core.write_meeting_file(&id, transcript.unwrap_or(false), &target))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(er)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        core.write_meeting_file(&id, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()), &target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)?;
     Ok(Some(path.display().to_string()))
 }
 
-/// What the `.steno` file at `path` holds and its content (base64), read by the core off the main
-/// thread: only a regular `*.steno` file, with a bound. Writes nothing.
+/// What the `.steno` file at `path` holds and its content (base64, as read), read by the core off
+/// the main thread: only a regular `*.steno` file, with a bound, decrypted with `password` when it
+/// is protected. Writes nothing. A protected file without a password fails with the code
+/// `password_required`.
 #[tauri::command]
 pub(crate) async fn open_meeting_file(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
     path: String,
-) -> R<steno_core::share::OpenedFile> {
+    password: Option<String>,
+) -> Result<steno_core::share::OpenedFile, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
     main_window_only(&window)?;
     let core = st.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.open_meeting_file(std::path::Path::new(&path)))
+    tauri::async_runtime::spawn_blocking(move || core.open_meeting_file(std::path::Path::new(&path), password.as_ref().map(|p| p.as_str())))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(er)
+        .map_err(coded)
 }
 
 /// The `.steno` files the OS asked Sténo to open since the last call (`crate::opened`); the list

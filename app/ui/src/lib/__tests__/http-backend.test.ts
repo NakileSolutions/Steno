@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { httpBackend, httpErrorMessage, httpToken } from '../api';
+import { ApiError, PASSWORD_REQUIRED, apiError, errorCode } from '../errors';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -69,6 +70,16 @@ describe('httpBackend', () => {
   it('lève Error(message) en cas d’échec', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"Aucune réunion en cours."}', { status: 400 })));
     await expect(httpBackend().invoke('stop_meeting')).rejects.toThrow('Aucune réunion en cours.');
+    await expect(httpBackend().invoke('stop_meeting')).rejects.toMatchObject({ code: null });
+  });
+
+  it('keeps the code of a failure the interface tells apart', async () => {
+    const body = '{"error":"Ce fichier Sténo est protégé par un mot de passe.","code":"password_required"}';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 422 })));
+    const err = await httpBackend().invoke('inspect_meeting_file', { data: 'U1RFTk9FTkM=' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(errorCode(err)).toBe(PASSWORD_REQUIRED);
+    expect((err as Error).message).toBe('Ce fichier Sténo est protégé par un mot de passe.');
   });
 
   it('pick_folder renvoie null sans appeler le serveur', async () => {
@@ -109,5 +120,16 @@ describe('httpBackend', () => {
     un();
     sources[0].fire('steno://live', '{"state":"idle"}');
     expect(live).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('apiError', () => {
+  it('reads the failures of every backend: a string, an Error, or { message, code } (Tauri)', () => {
+    expect(apiError('Réunion introuvable.')).toMatchObject({ message: 'Réunion introuvable.', code: null });
+    expect(apiError(new Error('boum'))).toMatchObject({ message: 'boum', code: null });
+    const tauri = apiError({ message: 'Ce fichier Sténo est protégé par un mot de passe.', code: 'password_required' });
+    expect([tauri.message, errorCode(tauri)]).toEqual(['Ce fichier Sténo est protégé par un mot de passe.', PASSWORD_REQUIRED]);
+    expect(errorCode(apiError({ message: 'Commande refusée.', code: null }))).toBeNull();
+    expect(errorCode(new Error('sans code'))).toBeNull();
   });
 });

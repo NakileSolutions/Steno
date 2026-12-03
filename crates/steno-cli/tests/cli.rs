@@ -160,6 +160,77 @@ fn steno_file_to_another_install() {
     assert!(!steno(h).args(["export", &id, "--transcript"]).output().unwrap().status.success());
 }
 
+/// A `.steno` file protected by a password (`--password-file`: never on the command line), imported
+/// on another install: refused without the password file, with a missing one or with another
+/// password, imported with the right one.
+#[test]
+fn protected_steno_file_to_another_install() {
+    let h = home();
+    let id = meeting_id(h);
+    let dir = std::env::temp_dir().join(format!("steno-cli-protected-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let password = dir.join("password.txt");
+    std::fs::write(&password, "synthétique 42\nsecond line, not used\n").unwrap();
+    let out_dir = dir.join("out");
+    let out = steno(h)
+        .args(["export", &id, "--format", "steno", "--password-file", password.to_str().unwrap(), "--out", out_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let file = out_dir.join(format!("{id}.steno"));
+    let bytes = std::fs::read(&file).unwrap();
+    assert!(bytes.starts_with(b"STENOENC\x01"), "a protected file");
+    assert!(!bytes.windows(11).any(|w| w == b"Daily ORION"), "nothing readable");
+
+    let other = dir.join("other-home");
+    std::fs::create_dir_all(&other).unwrap();
+    let import = |args: &[&str]| steno(&other).args(["import", file.to_str().unwrap()]).args(args).output().unwrap();
+    let out = import(&[]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--password-file") && err.contains("ce fichier Sténo est protégé par un mot de passe"), "{err}");
+    let missing = dir.join("missing.txt");
+    let out = import(&["--password-file", missing.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(&format!("impossible de lire {}", missing.display())), "{err}");
+    let wrong = dir.join("wrong.txt");
+    std::fs::write(&wrong, "synthétique 43\n").unwrap();
+    let out = import(&["--password-file", wrong.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mot de passe incorrect ou fichier endommagé"));
+    assert!(steno(&other).args(["meetings"]).output().unwrap().stdout.is_empty(), "nothing imported");
+
+    let out = import(&["--password-file", password.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.starts_with("Réunion importée : "), "{printed}");
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert!(list.contains("Daily ORION"), "{list}");
+
+    // A missing password file is refused before anything is exported; a password file goes
+    // only with `--format steno`.
+    let out = steno(h)
+        .args([
+            "export",
+            &id,
+            "--format",
+            "steno",
+            "--password-file",
+            missing.to_str().unwrap(),
+            "--out",
+            dir.join("none").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("impossible de lire {}", missing.display())));
+    assert!(!dir.join("none").exists(), "nothing written");
+    assert!(!steno(h).args(["export", &id, "--password-file", password.to_str().unwrap()]).output().unwrap().status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `steno import` reads a bounded amount whatever size the file declares: a device that never ends
 /// (size 0 for the file system) is refused once past the limit.
 #[cfg(unix)]

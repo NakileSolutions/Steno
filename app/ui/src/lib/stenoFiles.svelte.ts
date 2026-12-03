@@ -4,19 +4,34 @@
 //  - already here, not newer: its meeting opens, no window;
 //  - a newer export of a meeting imported before: its meeting opens and offers the update;
 //  - new: the confirmation window shows what it holds; nothing is imported without a click.
+// A file protected by a password is first refused by the core with the code `password_required`:
+// the password window asks for it (the core's refusal of a wrong one is shown there, the user may
+// try again or cancel), then the flow above goes on. The password is never stored nor logged: it
+// stays with the file only until the confirmation window, or the update banner, is closed.
 
 import { api, fileBase64, isTauri, onEvent } from './api';
+import { PASSWORD_REQUIRED, apiError, errorCode } from './errors';
 import { navigate } from './router.svelte';
 import { downloadBase64, toastError } from './ui.svelte';
 import { t } from './i18n.svelte';
 import type { Meeting, SharePreview } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 
-/** Largest `.steno` file (the core's bound): a bigger one is refused before it is read. */
-export const MAX_FILE_BYTES = 32 * 1024 * 1024;
+/**
+ * Largest `.steno` file (the core's bound, `MAX_INPUT_BYTES`): 32 MiB, plus the 77 bytes a
+ * password adds (header and tag). A bigger one is refused before it is read.
+ */
+export const MAX_FILE_BYTES = 32 * 1024 * 1024 + 77;
 
-/** A file read and inspected: its content (base64), imported exactly as previewed. */
-export type ReceivedFile = { data: string; preview: SharePreview };
+/** Fewest and most characters of a password (the core's bounds). */
+export const MIN_PASSWORD_CHARS = 8;
+export const MAX_PASSWORD_CHARS = 1024;
+
+/**
+ * A file read and inspected: its content (base64, as read: still protected), imported exactly as
+ * previewed, with the password it was opened with, if it is protected.
+ */
+export type ReceivedFile = { data: string; preview: SharePreview; password?: string };
 
 export const stenoFiles = $state<{
   /** Meeting whose share window is open. */
@@ -25,7 +40,22 @@ export const stenoFiles = $state<{
   pending: ReceivedFile | null;
   /** Newer export of an imported meeting, offered on that meeting's page. */
   update: (ReceivedFile & { meetingId: string }) | null;
-}>({ share: null, pending: null, update: null });
+  /** A protected file waiting for its password (the password window is open): the core's last refusal. */
+  locked: { error: string | null } | null;
+}>({ share: null, pending: null, update: null, locked: null });
+
+/** Characters of a text, as the core counts them (Unicode scalar values). */
+export function chars(s: string): number {
+  return [...s].length;
+}
+
+/** Why the password typed in the share window cannot be used, or `null`. */
+export function passwordProblem(password: string, confirmation: string): string | null {
+  if (chars(password) < MIN_PASSWORD_CHARS) return t('Au moins 8 caractères.');
+  if (chars(password) > MAX_PASSWORD_CHARS) return t('Au plus 1024 caractères.');
+  if (password !== confirmation) return t('Les mots de passe ne correspondent pas.');
+  return null;
+}
 
 /** Why the meeting cannot be shared (the core refuses it too), or `null`. */
 export function shareBlocked(m: Pick<Meeting, 'confidential' | 'status'>): string | null {
@@ -55,12 +85,13 @@ export function stenoShareItem(m: Meeting): MenuItem {
 }
 
 /**
- * Saves the meeting as a `.steno` file. In the app: the "Save as…" window, then the core writes
- * the file (the path, or `null` if cancelled). Elsewhere: a download.
+ * Saves the meeting as a `.steno` file, protected by `password` when one is given. In the app: the
+ * "Save as…" window, then the core writes the file (the path, or `null` if cancelled). Elsewhere: a
+ * download.
  */
-export async function saveMeetingFile(m: Meeting, transcript: boolean): Promise<string | null> {
-  if (isTauri) return api.saveMeetingFile(m.id, transcript);
-  const data = await api.exportMeetingFile(m.id, transcript);
+export async function saveMeetingFile(m: Meeting, transcript: boolean, password?: string): Promise<string | null> {
+  if (isTauri) return password ? api.saveMeetingFile(m.id, transcript, password) : api.saveMeetingFile(m.id, transcript);
+  const data = password ? await api.exportMeetingFile(m.id, transcript, password) : await api.exportMeetingFile(m.id, transcript);
   const name = `${m.id}.steno`;
   downloadBase64(name, data, 'application/x-steno');
   return name;
@@ -97,18 +128,73 @@ export function closeImport(): void {
   done?.();
 }
 
+// The protected file waiting in the password window: how to read it with a password, and what
+// to do once it is read (`null`: cancelled).
+let unlocking: { read: (password: string) => Promise<ReceivedFile>; done: (file: ReceivedFile | null) => void } | null = null;
+
+/**
+ * Reads a file with `read`: first without a password; when the core answers that it is protected
+ * (`password_required`), asks for its password in the password window until it opens or the user
+ * cancels (`null`). Any other refusal is passed on.
+ */
+async function withPassword(read: (password?: string) => Promise<ReceivedFile>): Promise<ReceivedFile | null> {
+  try {
+    return await read();
+  } catch (e) {
+    if (errorCode(e) !== PASSWORD_REQUIRED) throw e;
+  }
+  return new Promise((done) => {
+    unlocking = { read, done };
+    stenoFiles.locked = { error: null };
+  });
+}
+
+/**
+ * The password typed in the password window: the file opens and its flow goes on, or the core's
+ * refusal (a wrong password or a damaged file) is shown in the window, where the user may try again.
+ */
+export async function submitPassword(password: string): Promise<void> {
+  const current = unlocking;
+  if (!current) return;
+  try {
+    const file = await current.read(password);
+    if (unlocking !== current) return;
+    unlocking = null;
+    stenoFiles.locked = null;
+    current.done(file);
+  } catch (e) {
+    if (unlocking === current) stenoFiles.locked = { error: apiError(e).message };
+  }
+}
+
+/** Cancel in the password window: the file is not opened. */
+export function cancelPassword(): void {
+  const current = unlocking;
+  unlocking = null;
+  stenoFiles.locked = null;
+  current?.done(null);
+}
+
 /** A file picked in the page (read here as base64, checked by the core). */
 export function openStenoBlob(file: Blob): Promise<void> {
   return enqueue(async () => {
     if (file.size > MAX_FILE_BYTES) throw new Error(t('Fichier Sténo trop volumineux (plus de 32 Mo).'));
     const data = await fileBase64(file);
-    await route({ data, preview: await api.inspectMeetingFile(data) });
+    const received = await withPassword(async (password) =>
+      password ? { data, preview: await api.inspectMeetingFile(data, password), password } : { data, preview: await api.inspectMeetingFile(data) },
+    );
+    if (received) await route(received);
   });
 }
 
 /** A file received from the OS: the core reads it from its path (bounded) and inspects it. */
 export function openStenoPath(path: string): Promise<void> {
-  return enqueue(async () => route(await api.openMeetingFile(path)));
+  return enqueue(async () => {
+    const received = await withPassword(async (password) =>
+      password ? { ...(await api.openMeetingFile(path, password)), password } : api.openMeetingFile(path),
+    );
+    if (received) await route(received);
+  });
 }
 
 /** "Open a Sténo file…": the file picker, filtered on `.steno`. */

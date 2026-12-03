@@ -149,7 +149,7 @@ fn small_file() -> Vec<u8> {
     let core = core_of("Camille Durand");
     core.db().insert_meeting(&meeting(ID, "Revue Nova", "done")).unwrap();
     say(core.db(), ID, "them", "Eux-1", 1.0, "Bonjour.");
-    core.export_meeting_file(ID, true).unwrap()
+    core.export_meeting_file(ID, true, None).unwrap()
 }
 
 fn error(r: Result<impl std::fmt::Debug>) -> String {
@@ -204,7 +204,7 @@ fn instant(t: &str) -> jiff::Timestamp {
 fn meeting_round_trip_between_two_installs() {
     let sender = core_of("Camille Durand");
     sample(&sender);
-    let bytes = sender.export_meeting_file(ID, true).unwrap();
+    let bytes = sender.export_meeting_file(ID, true, None).unwrap();
     assert!(bytes.starts_with(b"PK"), "a zip archive");
     let entries = unzip(&bytes);
     let manifest: Manifest = serde_json::from_str(&entries[0].1).unwrap();
@@ -223,18 +223,18 @@ fn meeting_round_trip_between_two_installs() {
     assert!(!all.contains('@') && !all.contains("example.test"), "{all}");
     assert!(!all.contains("Garder PostgreSQL"), "replaced decision left out");
     // The meeting keeps its share id: a second export is the same meeting.
-    let again = unzip(&sender.export_meeting_file(ID, true).unwrap());
+    let again = unzip(&sender.export_meeting_file(ID, true, None).unwrap());
     assert_eq!(serde_json::from_str::<Manifest>(&again[0].1).unwrap().meetings, std::slice::from_ref(&share_id));
     let own = sender.db().share_row(&share_id).unwrap().unwrap();
     assert_eq!((own.meeting_id.as_str(), own.imported_at.as_deref()), (ID, None));
 
     let recipient = core_of("Hugo Petit");
-    let preview = recipient.inspect_meeting_file(&bytes).unwrap();
+    let preview = recipient.inspect_meeting_file(&bytes, None).unwrap();
     assert_eq!((preview.sender.as_deref(), preview.transcript, preview.existing.as_ref()), (Some("Camille Durand"), true, None));
     assert_eq!((preview.meetings[0].segments, preview.meetings[0].decisions, preview.meetings[0].actions), (4, 1, 2));
     assert_eq!(count(recipient.db(), "meetings"), 0, "inspecting writes nothing");
     let mut events = recipient.subscribe();
-    let outcome = recipient.import_meeting_file(&bytes, &ImportOptions::default()).unwrap();
+    let outcome = recipient.import_meeting_file(&bytes, None, &ImportOptions::default()).unwrap();
     assert_eq!(outcome.status, ImportStatus::Created);
     assert!(matches!(events.try_recv(), Ok(crate::events::CoreEvent::MeetingsChanged)));
     let id = outcome.meeting_id;
@@ -301,14 +301,14 @@ fn meeting_round_trip_between_two_installs() {
 fn sender_without_a_name() {
     let sender = core_of("  ");
     sample(&sender);
-    let bytes = sender.export_meeting_file(ID, true).unwrap();
+    let bytes = sender.export_meeting_file(ID, true, None).unwrap();
     let file = read(&bytes).unwrap();
     assert_eq!(file.manifest.sender, None);
     let m = &file.meetings[0];
     assert_eq!(m.segments[0].speaker, "Expéditeur");
     assert_eq!(m.actions[0].owner.as_deref(), Some("Expéditeur"));
     let recipient = core();
-    let id = recipient.import_meeting_file(&bytes, &ImportOptions::default()).unwrap().meeting_id;
+    let id = recipient.import_meeting_file(&bytes, None, &ImportOptions::default()).unwrap().meeting_id;
     assert_eq!(recipient.db().meeting_detail(&id).unwrap().unwrap().import.unwrap().from, None);
 }
 
@@ -318,7 +318,7 @@ fn decision_replaced_in_a_confidential_meeting_still_stands() {
     let sender = core_of("Camille Durand");
     sample(&sender);
     sender.set_confidential("2026-11-26-1000-revue-nova", true).unwrap();
-    let file = read(&sender.export_meeting_file(ID, false).unwrap()).unwrap();
+    let file = read(&sender.export_meeting_file(ID, false, None).unwrap()).unwrap();
     let decisions: Vec<&str> = file.meetings[0].decisions.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(decisions, ["Garder PostgreSQL", "Sortie le 15 décembre"]);
 }
@@ -327,7 +327,7 @@ fn decision_replaced_in_a_confidential_meeting_still_stands() {
 fn export_without_transcript() {
     let sender = core_of("Camille Durand");
     sample(&sender);
-    let bytes = sender.export_meeting_file(ID, false).unwrap();
+    let bytes = sender.export_meeting_file(ID, false, None).unwrap();
     let entries = unzip(&bytes);
     let manifest: Manifest = serde_json::from_str(&entries[0].1).unwrap();
     assert!(!manifest.transcript);
@@ -335,7 +335,7 @@ fn export_without_transcript() {
     assert!(json.get("segments").is_none(), "{json}");
     assert!(!entries[1].1.contains("migration du catalogue est terminée"));
     let recipient = core();
-    let id = recipient.import_meeting_file(&bytes, &ImportOptions::default()).unwrap().meeting_id;
+    let id = recipient.import_meeting_file(&bytes, None, &ImportOptions::default()).unwrap().meeting_id;
     assert!(recipient.db().segments(&id, true, true).unwrap().is_empty());
     let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
     assert!(d.report.is_some());
@@ -347,26 +347,26 @@ fn confidential_planned_and_live_meetings_are_not_shared() {
     let core = core_of("Camille Durand");
     sample(&core);
     core.set_confidential(ID, true).unwrap();
-    assert_eq!(error(core.export_meeting_file(ID, true)), "réunion confidentielle : partage impossible");
+    assert_eq!(error(core.export_meeting_file(ID, true, None)), "réunion confidentielle : partage impossible");
     let mut live = meeting("2026-11-24-1100-daily", "Daily", "live");
     live.started_at = "2026-11-24T11:00:00+01:00".into();
     core.db().insert_meeting(&live).unwrap();
-    assert_eq!(error(core.export_meeting_file(&live.id, true)), "la réunion est encore en cours");
+    assert_eq!(error(core.export_meeting_file(&live.id, true, None)), "la réunion est encore en cours");
     let planned = meeting("2026-11-30-1000-atelier", "Atelier", "planned");
     core.db().insert_meeting(&planned).unwrap();
-    assert_eq!(error(core.export_meeting_file(&planned.id, true)), "cette réunion n'a pas encore eu lieu");
+    assert_eq!(error(core.export_meeting_file(&planned.id, true, None)), "cette réunion n'a pas encore eu lieu");
     // A meeting of a confidential project is confidential.
     let p = core.create_project("Ressources humaines").unwrap().project.id;
     core.set_project_settings(p, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
     let mut hr = meeting("2026-11-25-1000-point-rh", "Point RH", "done");
     hr.project_id = Some(p);
     core.db().insert_meeting(&hr).unwrap();
-    assert!(error(core.export_meeting_file(&hr.id, true)).contains("confidentielle"));
+    assert!(error(core.export_meeting_file(&hr.id, true, None)).contains("confidentielle"));
     assert_eq!(count(core.db(), "meeting_shares"), 0, "refused before any share id is given");
-    assert_eq!(error(core.export_meeting_file("absente", true)), "réunion introuvable");
+    assert_eq!(error(core.export_meeting_file("absente", true, None)), "réunion introuvable");
     // The message is translated.
     assert_eq!(
-        crate::i18n_messages::localize("en", &error(core.export_meeting_file(ID, true))),
+        crate::i18n_messages::localize("en", &error(core.export_meeting_file(ID, true, None))),
         "confidential meeting: it cannot be shared"
     );
 }
@@ -375,18 +375,18 @@ fn confidential_planned_and_live_meetings_are_not_shared() {
 fn import_into_a_project() {
     let sender = core_of("Camille Durand");
     sample(&sender);
-    let bytes = sender.export_meeting_file(ID, true).unwrap();
+    let bytes = sender.export_meeting_file(ID, true, None).unwrap();
 
     let recipient = core();
     let secret = recipient.create_project("Comité de direction").unwrap().project.id;
     recipient.set_project_settings(secret, &ProjectSettings { confidential: true, ..Default::default() }).unwrap();
-    let out = recipient.import_meeting_file(&bytes, &ImportOptions { project_id: Some(secret), ..Default::default() }).unwrap();
+    let out = recipient.import_meeting_file(&bytes, None, &ImportOptions { project_id: Some(secret), ..Default::default() }).unwrap();
     let m = recipient.db().get_meeting(&out.meeting_id).unwrap().unwrap();
     assert_eq!((m.project_id, m.confidential), (Some(secret), true));
 
     // Asked confidential, without a project.
     let other = core();
-    let out = other.import_meeting_file(&bytes, &ImportOptions { confidential: true, ..Default::default() }).unwrap();
+    let out = other.import_meeting_file(&bytes, None, &ImportOptions { confidential: true, ..Default::default() }).unwrap();
     assert!(other.db().get_meeting(&out.meeting_id).unwrap().unwrap().confidential);
 
     // A title with an excluded word (Settings → Privacy) is confidential too.
@@ -394,19 +394,19 @@ fn import_into_a_project() {
     let mut s = careful.settings();
     s.privacy.excluded_titles = vec!["nova".into()];
     careful.save_settings(s).unwrap();
-    let out = careful.import_meeting_file(&bytes, &ImportOptions::default()).unwrap();
+    let out = careful.import_meeting_file(&bytes, None, &ImportOptions::default()).unwrap();
     assert!(careful.db().get_meeting(&out.meeting_id).unwrap().unwrap().confidential);
 
     // An unknown or archived project: refused, nothing written.
     let strict = core_of("Hugo Petit");
     assert_eq!(
-        error(strict.import_meeting_file(&bytes, &ImportOptions { project_id: Some(42), ..Default::default() })),
+        error(strict.import_meeting_file(&bytes, None, &ImportOptions { project_id: Some(42), ..Default::default() })),
         "projet introuvable"
     );
     let old = strict.create_project("Ancien projet").unwrap().project.id;
     strict.set_project_archived(old, true).unwrap();
     assert_eq!(
-        error(strict.import_meeting_file(&bytes, &ImportOptions { project_id: Some(old), ..Default::default() })),
+        error(strict.import_meeting_file(&bytes, None, &ImportOptions { project_id: Some(old), ..Default::default() })),
         "ce projet est archivé"
     );
     for table in ["meetings", "segments", "reports", "decisions", "actions", "meeting_participants", "meeting_shares"] {
@@ -418,14 +418,14 @@ fn import_into_a_project() {
 fn same_file_twice_then_a_newer_export() {
     let sender = core_of("Camille Durand");
     sample(&sender);
-    let first = written_at(&sender.export_meeting_file(ID, true).unwrap(), "2020-01-01T12:00:00Z");
+    let first = written_at(&sender.export_meeting_file(ID, true, None).unwrap(), "2020-01-01T12:00:00Z");
     let recipient = core_of("Hugo Petit");
-    let id = recipient.import_meeting_file(&first, &ImportOptions::default()).unwrap().meeting_id;
-    let again = recipient.import_meeting_file(&first, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    let id = recipient.import_meeting_file(&first, None, &ImportOptions::default()).unwrap().meeting_id;
+    let again = recipient.import_meeting_file(&first, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((again.meeting_id.as_str(), again.status), (id.as_str(), ImportStatus::Existing));
     assert_eq!((count(recipient.db(), "meetings"), count(recipient.db(), "segments"), count(recipient.db(), "report_versions")), (1, 4, 1));
     assert_eq!(
-        recipient.inspect_meeting_file(&first).unwrap().existing,
+        recipient.inspect_meeting_file(&first, None).unwrap().existing,
         Some(ExistingMeeting { meeting_id: id.clone(), newer: false, from: Some("Camille Durand".into()) })
     );
 
@@ -452,20 +452,20 @@ fn same_file_twice_then_a_newer_export() {
     say(sender.db(), ID, "them", "Eux-2", 20.0, "Je réserve la salle pour les tests.");
     // Signed with another name: a name proves nothing, the preview shows both before the user
     // chooses to update.
-    let newer = edited(&written_at(&sender.export_meeting_file(ID, true).unwrap(), "2020-01-02T08:00:00.250Z"), |name, json| {
+    let newer = edited(&written_at(&sender.export_meeting_file(ID, true, None).unwrap(), "2020-01-02T08:00:00.250Z"), |name, json| {
         if name == "manifest.json" {
             json["sender"] = "C. Durand".into();
         }
     });
-    let preview = recipient.inspect_meeting_file(&newer).unwrap();
+    let preview = recipient.inspect_meeting_file(&newer, None).unwrap();
     assert_eq!(preview.sender.as_deref(), Some("C. Durand"));
     assert_eq!(preview.existing, Some(ExistingMeeting { meeting_id: id.clone(), newer: true, from: Some("Camille Durand".into()) }));
 
-    let kept = recipient.import_meeting_file(&newer, &ImportOptions::default()).unwrap();
+    let kept = recipient.import_meeting_file(&newer, None, &ImportOptions::default()).unwrap();
     assert_eq!(kept.status, ImportStatus::Existing, "not without `update`");
     assert_eq!(recipient.db().get_report(&id).unwrap().unwrap().version, 1);
 
-    let updated = recipient.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    let updated = recipient.import_meeting_file(&newer, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((updated.meeting_id.as_str(), updated.status), (id.as_str(), ImportStatus::Updated));
     let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
     assert_eq!((d.meeting.title.as_deref(), d.meeting.project_id, d.meeting.confidential), (Some("Revue Nova (reçue)"), Some(p), false));
@@ -482,23 +482,23 @@ fn same_file_twice_then_a_newer_export() {
     assert_eq!(segs.last().map(|s| s.text.as_str()), Some("Je réserve la salle pour les tests."));
     let import = d.import.unwrap();
     assert_eq!((import.exported_at.as_str(), import.from.as_deref()), ("2020-01-02T08:00:00.25Z", Some("C. Durand")));
-    assert_eq!(recipient.inspect_meeting_file(&newer).unwrap().existing.unwrap().from.as_deref(), Some("C. Durand"));
+    assert_eq!(recipient.inspect_meeting_file(&newer, None).unwrap().existing.unwrap().from.as_deref(), Some("C. Durand"));
     assert_eq!(count(recipient.db(), "meetings"), 1);
     // Imported again: nothing newer any more.
-    let last = recipient.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    let last = recipient.import_meeting_file(&newer, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!(last.status, ImportStatus::Existing);
     assert_eq!(recipient.db().get_report(&id).unwrap().unwrap().version, 2);
     // An older file never replaces a newer one.
-    assert!(!recipient.inspect_meeting_file(&first).unwrap().existing.unwrap().newer);
+    assert!(!recipient.inspect_meeting_file(&first, None).unwrap().existing.unwrap().newer);
 
     // The sender's own meeting is never replaced by a file of it.
-    let own = sender.inspect_meeting_file(&newer).unwrap().existing.unwrap();
+    let own = sender.inspect_meeting_file(&newer, None).unwrap().existing.unwrap();
     assert_eq!(own, ExistingMeeting { meeting_id: ID.into(), newer: false, from: None });
-    let back = sender.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    let back = sender.import_meeting_file(&newer, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((back.meeting_id.as_str(), back.status), (ID, ImportStatus::Existing));
 
     // An export of the imported meeting keeps the share id of the file it came from.
-    let forwarded = read(&recipient.export_meeting_file(&id, false).unwrap()).unwrap();
+    let forwarded = read(&recipient.export_meeting_file(&id, false, None).unwrap()).unwrap();
     assert_eq!(forwarded.manifest.meetings, read(&newer).unwrap().manifest.meetings);
 }
 
@@ -733,7 +733,7 @@ fn export_leaves_out_times_the_recipient_would_refuse() {
             })
             .unwrap();
     }
-    let file = read(&core.export_meeting_file(ID, true).unwrap()).unwrap();
+    let file = read(&core.export_meeting_file(ID, true, None).unwrap()).unwrap();
     let m = &file.meetings[0];
     assert_eq!(m.ended_at, None);
     let mut offsets: Vec<(Option<f64>, Option<f64>)> = m.segments.iter().map(|s| (s.t0, s.t1)).collect();
@@ -792,7 +792,7 @@ fn references_and_checks_round_trip() {
         "Préparer les tests de charge",
         ("done", "Rapport de charge publié", Some("http://ci.example.test/nova/42"), "2026-11-25T09:30:00+01:00"),
     );
-    let bytes = sender.export_meeting_file(ID, false).unwrap();
+    let bytes = sender.export_meeting_file(ID, false, None).unwrap();
     let all: String = unzip(&bytes).into_iter().map(|(_, t)| t).collect();
     assert!(!all.contains("http://") && !all.contains("notes-internes") && !all.contains("Notes internes"), "{all}");
     let file = read(&bytes).unwrap();
@@ -834,8 +834,8 @@ fn references_and_checks_round_trip() {
     );
 
     let recipient = core_of("Hugo Petit");
-    assert_eq!(recipient.inspect_meeting_file(&bytes).unwrap().meetings[0].refs, 1);
-    let id = recipient.import_meeting_file(&bytes, &ImportOptions::default()).unwrap().meeting_id;
+    assert_eq!(recipient.inspect_meeting_file(&bytes, None).unwrap().meetings[0].refs, 1);
+    let id = recipient.import_meeting_file(&bytes, None, &ImportOptions::default()).unwrap().meeting_id;
     let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
     let refs: Vec<_> = d
         .refs
@@ -892,7 +892,7 @@ fn export_fits_references_and_checks_to_the_reader() {
     }
     set_check(db, ID, "Publier la note de migration", ("maybe", "Peut-être", None, "2026-11-25T09:00:00+01:00"));
     set_check(db, ID, "Préparer les tests de charge", ("done", "Rapport", None, "2999-01-01T00:00:00Z"));
-    let file = read(&core.export_meeting_file(ID, false).unwrap()).unwrap();
+    let file = read(&core.export_meeting_file(ID, false, None).unwrap()).unwrap();
     let m = &file.meetings[0];
     assert_eq!(m.refs.len(), MAX_REFS);
     assert_eq!((m.refs[0].kind.as_deref(), m.refs[0].reference.as_deref()), (Some("ticket ouvert"), Some("NOVA-0")));
@@ -1028,9 +1028,9 @@ fn update_replaces_references_and_keeps_more_recent_checks() {
     .unwrap();
     add_ref(db, ID, &ticket("NOVA-12"));
     set_check(db, ID, "Publier la note de migration", ("in_progress", "Brouillon", None, "2026-11-25T09:00:00+01:00"));
-    let first = written_at(&sender.export_meeting_file(ID, false).unwrap(), "2020-01-01T12:00:00Z");
+    let first = written_at(&sender.export_meeting_file(ID, false, None).unwrap(), "2020-01-01T12:00:00Z");
     let recipient = core_of("Hugo Petit");
-    let id = recipient.import_meeting_file(&first, &ImportOptions::default()).unwrap().meeting_id;
+    let id = recipient.import_meeting_file(&first, None, &ImportOptions::default()).unwrap().meeting_id;
     let r = recipient.db();
     assert_eq!(r.refs(&id).unwrap().len(), 1);
     // The recipient's own checks: one newer than the sender's next one, one older, one the next
@@ -1053,8 +1053,8 @@ fn update_replaces_references_and_keeps_more_recent_checks() {
         "Préparer les tests de charge",
         ("done", "Rapport publié", Some("https://ci.example.test/nova/42"), "2026-11-26T12:00:00+01:00"),
     );
-    let newer = written_at(&sender.export_meeting_file(ID, false).unwrap(), "2020-01-02T12:00:00Z");
-    let out = recipient.import_meeting_file(&newer, &ImportOptions { update: true, ..Default::default() }).unwrap();
+    let newer = written_at(&sender.export_meeting_file(ID, false, None).unwrap(), "2020-01-02T12:00:00Z");
+    let out = recipient.import_meeting_file(&newer, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!(out.status, ImportStatus::Updated);
     let d = r.meeting_detail(&id).unwrap().unwrap();
     let refs: Vec<(&str, Option<&str>)> = d.refs.iter().map(|x| (x.reference.as_str(), x.url.as_deref())).collect();
@@ -1096,7 +1096,7 @@ fn older_files_without_references_or_checks_still_import() {
     sample(&sender);
     add_ref(sender.db(), ID, &ticket("NOVA-12"));
     set_check(sender.db(), ID, "Publier la note de migration", ("in_progress", "Brouillon", None, "2026-11-25T09:00:00+01:00"));
-    let older = edited(&sender.export_meeting_file(ID, true).unwrap(), |name, m| {
+    let older = edited(&sender.export_meeting_file(ID, true, None).unwrap(), |name, m| {
         if name.starts_with("meetings/") {
             m.as_object_mut().unwrap().remove("refs");
             for a in m["actions"].as_array_mut().unwrap() {
@@ -1107,8 +1107,8 @@ fn older_files_without_references_or_checks_still_import() {
     let json: serde_json::Value = serde_json::from_str(&unzip(&older)[1].1).unwrap();
     assert!(json.get("refs").is_none() && json["actions"][1].get("check").is_none(), "{json}");
     let recipient = core();
-    assert_eq!(recipient.inspect_meeting_file(&older).unwrap().meetings[0].refs, 0);
-    let id = recipient.import_meeting_file(&older, &ImportOptions::default()).unwrap().meeting_id;
+    assert_eq!(recipient.inspect_meeting_file(&older, None).unwrap().meetings[0].refs, 0);
+    let id = recipient.import_meeting_file(&older, None, &ImportOptions::default()).unwrap().meeting_id;
     let d = recipient.db().meeting_detail(&id).unwrap().unwrap();
     assert!(d.refs.is_empty());
     assert_eq!(d.actions.len(), 2);
@@ -1145,7 +1145,7 @@ fn base64_and_file_name() {
     let valid = small_file();
     assert_eq!(decode_base64(&format!(" {}\n", encode_base64(&valid))).unwrap(), valid);
     assert!(error(decode_base64("@@@")).starts_with("contenu du fichier illisible (base64 attendu)"));
-    assert_eq!(error(decode_base64(&"A".repeat(MAX_FILE_BYTES / 3 * 4 + 65))), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    assert_eq!(error(decode_base64(&"A".repeat(MAX_INPUT_BYTES / 3 * 4 + 65))), "fichier Sténo trop volumineux (plus de 32 Mo)");
     assert_eq!(file_name(&meeting(ID, "Revue Nova", "done")), "2026-11-24-1000-revue-nova.steno");
 }
 
@@ -1190,27 +1190,27 @@ fn a_saved_file_is_opened_from_its_path_and_imported_as_previewed() {
     let sender = core_of("Camille Durand");
     sample(&sender);
     assert_eq!(sender.meeting_file_name(ID).unwrap(), format!("{ID}.steno"));
-    sender.write_meeting_file(ID, false, &path).unwrap();
+    sender.write_meeting_file(ID, false, None, &path).unwrap();
     let written = std::fs::read(&path).unwrap();
     assert!(written.starts_with(b"PK"), "a zip archive");
 
     let recipient = core_of("Hugo Petit");
-    let opened = recipient.open_meeting_file(&path).unwrap();
+    let opened = recipient.open_meeting_file(&path, None).unwrap();
     assert_eq!(decode_base64(&opened.data).unwrap(), written);
-    assert_eq!(opened.preview, recipient.inspect_meeting_file(&written).unwrap());
+    assert_eq!(opened.preview, recipient.inspect_meeting_file(&written, None).unwrap());
     assert_eq!((opened.preview.sender.as_deref(), opened.preview.transcript), (Some("Camille Durand"), false));
     assert_eq!(opened.preview.meetings[0].segments, 0, "saved without the transcript");
     assert!(opened.preview.existing.is_none());
-    let done = recipient.import_meeting_file(&decode_base64(&opened.data).unwrap(), &ImportOptions::default()).unwrap();
+    let done = recipient.import_meeting_file(&decode_base64(&opened.data).unwrap(), None, &ImportOptions::default()).unwrap();
     assert_eq!(done.status, ImportStatus::Created);
     // Opened again: the meeting it already is.
-    let again = recipient.open_meeting_file(&path).unwrap().preview.existing.unwrap();
+    let again = recipient.open_meeting_file(&path, None).unwrap().preview.existing.unwrap();
     assert_eq!((again.meeting_id, again.newer), (done.meeting_id, false));
 
     // With its transcript, when the sender asks for it; an upper-case extension is still a `.steno` file.
     let upper = dir.path().join("REVUE.STENO");
-    sender.write_meeting_file(ID, true, &upper).unwrap();
-    assert_eq!(recipient.open_meeting_file(&upper).unwrap().preview.meetings[0].segments, 4);
+    sender.write_meeting_file(ID, true, None, &upper).unwrap();
+    assert_eq!(recipient.open_meeting_file(&upper, None).unwrap().preview.meetings[0].segments, 4);
 }
 
 /// Saving refuses what exporting refuses, and writes nothing then.
@@ -1221,10 +1221,10 @@ fn a_meeting_that_cannot_be_shared_is_not_saved() {
     sample(&core);
     core.set_confidential(ID, true).unwrap();
     let path = dir.path().join("revue.steno");
-    assert_eq!(error(core.write_meeting_file(ID, true, &path)), "réunion confidentielle : partage impossible");
+    assert_eq!(error(core.write_meeting_file(ID, true, None, &path)), "réunion confidentielle : partage impossible");
     assert!(!path.exists());
     core.db().insert_meeting(&meeting("2026-11-25-1000-live", "Live", "live")).unwrap();
-    assert_eq!(error(core.write_meeting_file("2026-11-25-1000-live", false, &path)), "la réunion est encore en cours");
+    assert_eq!(error(core.write_meeting_file("2026-11-25-1000-live", false, None, &path)), "la réunion est encore en cours");
     assert!(!path.exists());
     assert_eq!(error(core.meeting_file_name("unknown")), "réunion introuvable");
 }
@@ -1239,29 +1239,33 @@ fn a_path_is_read_only_when_it_is_a_steno_file_within_the_bound() {
     // Another extension, even holding a valid file.
     let zip = dir.path().join("revue.zip");
     std::fs::write(&zip, small_file()).unwrap();
-    assert_eq!(error(core.open_meeting_file(&zip)), not_steno);
-    assert_eq!(error(core.open_meeting_file(&dir.path().join("revue"))), not_steno);
+    assert_eq!(error(core.open_meeting_file(&zip, None)), not_steno);
+    assert_eq!(error(core.open_meeting_file(&dir.path().join("revue"), None)), not_steno);
     // A folder named like one.
     let folder = dir.path().join("folder.steno");
     std::fs::create_dir(&folder).unwrap();
-    assert_eq!(error(core.open_meeting_file(&folder)), not_steno);
+    assert_eq!(error(core.open_meeting_file(&folder, None)), not_steno);
     // Missing: a read error that names the path.
     let missing = dir.path().join("missing.steno");
-    let e = error(core.open_meeting_file(&missing));
+    let e = error(core.open_meeting_file(&missing, None));
     assert!(e.starts_with(&format!("impossible de lire {}", missing.display())), "{e}");
     // Named `.steno` but not one.
     let fake = dir.path().join("fake.steno");
     std::fs::write(&fake, b"hello").unwrap();
-    assert_eq!(error(core.open_meeting_file(&fake)), not_steno);
-    // One byte over the bound: refused without being read whole (a sparse file).
+    assert_eq!(error(core.open_meeting_file(&fake, None)), not_steno);
+    // One byte over the bound (a protected file's): refused without being read whole (a sparse file).
     let big = dir.path().join("big.steno");
-    std::fs::File::create(&big).unwrap().set_len(MAX_FILE_BYTES as u64 + 1).unwrap();
+    std::fs::File::create(&big).unwrap().set_len(MAX_INPUT_BYTES as u64 + 1).unwrap();
     assert_eq!(error(read_file(&big)), "fichier Sténo trop volumineux (plus de 32 Mo)");
-    assert_eq!(error(core.open_meeting_file(&big)), "fichier Sténo trop volumineux (plus de 32 Mo)");
-    // At the bound: read, then refused by the format check.
+    assert_eq!(error(core.open_meeting_file(&big, None)), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    // At the bound: read, then refused as a plain file over its own bound.
+    std::fs::File::create(&big).unwrap().set_len(MAX_INPUT_BYTES as u64).unwrap();
+    assert_eq!(read_file(&big).unwrap().len(), MAX_INPUT_BYTES);
+    assert_eq!(error(core.open_meeting_file(&big, None)), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    // At a plain file's bound: read, then refused by the format check.
     std::fs::File::create(&big).unwrap().set_len(MAX_FILE_BYTES as u64).unwrap();
     assert_eq!(read_file(&big).unwrap().len(), MAX_FILE_BYTES);
-    assert_eq!(error(core.open_meeting_file(&big)), not_steno);
+    assert_eq!(error(core.open_meeting_file(&big, None)), not_steno);
     assert_eq!(count(core.db(), "meetings"), 0, "nothing written");
 }
 
@@ -1278,7 +1282,7 @@ fn a_device_named_steno_is_not_read() {
     std::fs::write(&target, small_file()).unwrap();
     let alias = dir.path().join("alias.steno");
     std::os::unix::fs::symlink(&target, &alias).unwrap();
-    assert_eq!(core().open_meeting_file(&alias).unwrap().preview.meetings.len(), 1);
+    assert_eq!(core().open_meeting_file(&alias, None).unwrap().preview.meetings.len(), 1);
 }
 
 /// The commands of the app's file flow, through the dispatcher (`steno serve`): a path is opened
@@ -1301,4 +1305,302 @@ async fn api_open_from_a_path() {
     assert!(matches!(dispatch(&core, "open_meeting_file", json!({})).await, Err(crate::api::ApiError::InvalidArgument(_))));
     assert_eq!(dispatch(&core, "take_opened_files", json!({})).await.unwrap(), json!([]));
     assert_eq!(dispatch(&core, "save_meeting_file", json!({ "id": ID })).await.unwrap(), json!(null));
+}
+
+// ------------------------------------------------------------------ password-protected files
+
+/// A made-up password.
+const PASSWORD: &str = "synthétique-42";
+
+/// `plain` protected by `password` with the lowest costs a reader accepts (19 MiB, 2 iterations):
+/// the export's 64 MiB would slow the suite down. `api_protected_file_with_the_export_costs` uses
+/// the export's.
+fn protected(plain: &[u8], password: &str) -> Vec<u8> {
+    crypt::encrypt_with(plain, password, crypt::KdfParams::MIN).unwrap()
+}
+
+/// `bytes` (a protected file) with the costs of their header replaced.
+fn with_costs(bytes: &[u8], memory_kib: u32, iterations: u32, parallelism: u32) -> Vec<u8> {
+    let mut b = bytes.to_vec();
+    b[9..13].copy_from_slice(&memory_kib.to_le_bytes());
+    b[13..17].copy_from_slice(&iterations.to_le_bytes());
+    b[17..21].copy_from_slice(&parallelism.to_le_bytes());
+    b
+}
+
+/// A core with its texts in English.
+fn english(core: Core) -> Core {
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    core
+}
+
+/// A protected file with the export costs (64 MiB, 3 iterations, 1 lane), through the API as the
+/// interface calls it: its header says what it is and hides the meeting; without its password it
+/// is refused with a typed error (`password_required`), translated; with another password it is
+/// refused with the one message AEAD allows; with its own it is previewed and imported.
+#[tokio::test]
+async fn api_protected_file_with_the_export_costs() {
+    use crate::api::{ApiError, dispatch};
+    use serde_json::json;
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    let data = dispatch(&sender, "export_meeting_file", json!({ "id": ID, "transcript": true, "password": PASSWORD })).await.unwrap();
+    let data = data.as_str().unwrap().to_string();
+    let bytes = decode_base64(&data).unwrap();
+    assert_eq!(&bytes[..9], b"STENOENC\x01");
+    let costs: Vec<u8> = [64 * 1024u32, 3, 1].iter().flat_map(|c| c.to_le_bytes()).collect();
+    assert_eq!(&bytes[9..21], costs.as_slice(), "the export costs, little-endian");
+    assert!(!bytes.windows(10).any(|w| w == b"Revue Nova"), "nothing readable");
+    assert!(!bytes.starts_with(b"PK"), "not a zip");
+
+    let recipient = english(core_of("Hugo Petit"));
+    for cmd in ["inspect_meeting_file", "import_meeting_file"] {
+        let err = dispatch(&recipient, cmd, json!({ "data": data })).await.unwrap_err();
+        assert_eq!(err, ApiError::PasswordRequired("this Sténo file is protected by a password".into()), "{cmd}");
+        assert_eq!(err.code(), Some("password_required"));
+    }
+    let err = dispatch(&recipient, "inspect_meeting_file", json!({ "data": data, "password": "another password" })).await.unwrap_err();
+    assert_eq!(err, ApiError::Failed("wrong password or damaged file".into()));
+    assert_eq!(err.code(), None);
+    let err = dispatch(&recipient, "inspect_meeting_file", json!({ "data": data, "password": 12_345_678 })).await.unwrap_err();
+    assert!(matches!(&err, ApiError::InvalidArgument(m) if m == "invalid argument “password”: text expected"), "{err:?}");
+    assert_eq!(count(recipient.db(), "meetings"), 0, "nothing written");
+
+    let preview = dispatch(&recipient, "inspect_meeting_file", json!({ "data": data, "password": PASSWORD })).await.unwrap();
+    assert_eq!((preview["sender"].as_str(), preview["meetings"][0]["segments"].as_u64()), (Some("Camille Durand"), Some(4)));
+    let out = dispatch(&recipient, "import_meeting_file", json!({ "data": data, "password": PASSWORD })).await.unwrap();
+    assert_eq!(out["status"], "created");
+    assert_eq!(count(recipient.db(), "meetings"), 1);
+    // A password the export refuses: nothing exported.
+    let err = dispatch(&sender, "export_meeting_file", json!({ "id": ID, "password": "short" })).await.unwrap_err();
+    assert_eq!(err, ApiError::Failed("mot de passe trop court (au moins 8 caractères)".into()));
+}
+
+/// A protected file holds exactly the plain file: imported with its password, the meeting is the
+/// one the plain file gives. A plain file is read as before; a password given with it is not used.
+#[test]
+fn a_protected_file_holds_the_plain_file() {
+    let sender = core_of("Camille Durand");
+    sample(&sender);
+    let plain = sender.export_meeting_file(ID, true, None).unwrap();
+    assert!(plain.starts_with(b"PK"), "a plain file is still a zip archive");
+    let locked = protected(&plain, PASSWORD);
+    assert_eq!(locked.len(), plain.len() + crypt::OVERHEAD);
+    assert_eq!(unlock(&locked, Some(PASSWORD)).unwrap().as_ref(), plain.as_slice());
+    assert!(matches!(unlock(&plain, Some(PASSWORD)).unwrap(), Cow::Borrowed(_)), "a plain file is read as is");
+
+    let (from_plain, from_locked) = (core_of("Hugo Petit"), core_of("Hugo Petit"));
+    assert_eq!(
+        from_plain.inspect_meeting_file(&plain, Some("not used at all")).unwrap(),
+        from_plain.inspect_meeting_file(&plain, None).unwrap()
+    );
+    let a = from_plain.import_meeting_file(&plain, None, &ImportOptions::default()).unwrap();
+    let b = from_locked.import_meeting_file(&locked, Some(PASSWORD), &ImportOptions::default()).unwrap();
+    assert_eq!((a.status, b.status), (ImportStatus::Created, ImportStatus::Created));
+    assert_eq!(a.meeting_id, b.meeting_id);
+    let markdown = |core: &Core| core.export_meeting_as(&a.meeting_id, "markdown").unwrap();
+    assert_eq!(markdown(&from_plain), markdown(&from_locked));
+    assert!(markdown(&from_locked).contains("Migration du catalogue terminée."));
+}
+
+/// The content is XChaCha20-Poly1305 of the plain file, under the Argon2id key of the password and
+/// the header's salt and costs, with the whole header as associated data.
+#[test]
+fn the_header_is_the_associated_data() {
+    use chacha20poly1305::aead::{Aead, Payload};
+    use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+    let plain = small_file();
+    let locked = protected(&plain, PASSWORD);
+    let (header, sealed) = locked.split_at(crypt::HEADER_LEN);
+    assert_eq!(crypt::HEADER_LEN, 61);
+    let params = argon2::Params::new(19 * 1024, 2, 1, Some(32)).unwrap();
+    let mut key = [0u8; 32];
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(PASSWORD.as_bytes(), &header[21..37], &mut key)
+        .unwrap();
+    let cipher = XChaCha20Poly1305::new_from_slice(&key).unwrap();
+    let mut nonce = XNonce::default();
+    nonce.copy_from_slice(&header[37..61]);
+    assert_eq!(cipher.decrypt(&nonce, Payload { msg: sealed, aad: header }).unwrap(), plain);
+    assert!(cipher.decrypt(&nonce, Payload { msg: sealed, aad: b"" }).is_err(), "bound to its header");
+    // Protected again: another salt, another nonce.
+    let again = protected(&plain, PASSWORD);
+    assert_ne!(&again[21..61], &header[21..61]);
+}
+
+/// Without its password, with another one, or changed by a single bit (header, encrypted content,
+/// tag), a protected file is refused and nothing is written. Without a password the refusal is
+/// typed (`PasswordRequired`); a wrong password and a damaged file get the same message.
+#[test]
+fn a_protected_file_opens_only_with_its_password_and_unchanged() {
+    let core = core_of("Hugo Petit");
+    let locked = protected(&small_file(), PASSWORD);
+    let wrong = "mot de passe incorrect ou fichier endommagé";
+    let none = core.inspect_meeting_file(&locked, None).unwrap_err();
+    assert!(PasswordRequired::find(&none), "{none:#}");
+    assert_eq!(format!("{none:#}"), "ce fichier Sténo est protégé par un mot de passe");
+    assert!(PasswordRequired::find(&core.import_meeting_file(&locked, None, &ImportOptions::default()).unwrap_err()));
+    let other = core.import_meeting_file(&locked, Some("pas le bon mot"), &ImportOptions::default()).unwrap_err();
+    assert_eq!(format!("{other:#}"), wrong);
+    assert!(!PasswordRequired::find(&other));
+    for (place, at) in [
+        ("salt", 21),
+        ("nonce", 37),
+        // 2 → 3 iterations: still within the bounds, another key.
+        ("iterations", 13),
+        ("content", crypt::HEADER_LEN + 10),
+        ("tag", locked.len() - 1),
+    ] {
+        let mut damaged = locked.clone();
+        damaged[at] ^= 1;
+        assert_eq!(error(core.import_meeting_file(&damaged, Some(PASSWORD), &ImportOptions::default())), wrong, "{place}");
+    }
+    let mut magic = locked.clone();
+    magic[0] ^= 1;
+    assert_eq!(error(core.inspect_meeting_file(&magic, Some(PASSWORD))), "ce fichier n'est pas un fichier Sténo");
+    assert_eq!((count(core.db(), "meetings"), count(core.db(), "meeting_shares")), (0, 0), "nothing written");
+    let done = core.import_meeting_file(&locked, Some(PASSWORD), &ImportOptions::default()).unwrap();
+    assert_eq!(done.status, ImportStatus::Created, "the untouched file still opens");
+    let localize = |fr: &str| crate::i18n_messages::localize("en", fr);
+    assert_eq!(localize(wrong), "wrong password or damaged file");
+    assert_eq!(localize(&format!("{none:#}")), "this Sténo file is protected by a password");
+}
+
+/// The costs a header asks for are checked before anything is derived, and before the password
+/// is asked for: a crafted header can neither make the reader allocate (4 GiB of memory) nor
+/// compute for long.
+#[test]
+fn costs_outside_the_bounds_are_refused_before_any_derivation() {
+    let locked = protected(&small_file(), PASSWORD);
+    let refused = "fichier Sténo invalide : paramètres de chiffrement hors limites";
+    let started = std::time::Instant::now();
+    for (memory_kib, iterations, lanes) in [
+        (4 * 1024 * 1024, 3, 1),
+        (u32::MAX, 3, 1),
+        (256 * 1024 + 1, 3, 1),
+        (19 * 1024 - 1, 3, 1),
+        (0, 3, 1),
+        (64 * 1024, 11, 1),
+        (64 * 1024, u32::MAX, 1),
+        (64 * 1024, 1, 1),
+        (64 * 1024, 3, 5),
+        (64 * 1024, 3, 0),
+    ] {
+        let crafted = with_costs(&locked, memory_kib, iterations, lanes);
+        let costs = format!("{memory_kib} KiB, {iterations} iterations, {lanes} lanes");
+        assert_eq!(error(unlock(&crafted, Some(PASSWORD))), refused, "{costs}");
+        assert_eq!(error(unlock(&crafted, None)), refused, "{costs}: before the password is asked for");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing derived: {:?}", started.elapsed());
+    assert_eq!(crate::i18n_messages::localize("en", refused), "invalid Sténo file: encryption parameters out of bounds");
+    // The bounds themselves, and the export's costs, are accepted.
+    for p in [crypt::KdfParams::MIN, crypt::KdfParams::EXPORT, crypt::KdfParams::MAX] {
+        assert!(p.within_bounds(), "{p:?}");
+    }
+    assert_eq!(crypt::KdfParams::MIN, crypt::KdfParams { memory_kib: 19 * 1024, iterations: 2, parallelism: 1 });
+    assert_eq!(crypt::KdfParams::MAX, crypt::KdfParams { memory_kib: 256 * 1024, iterations: 10, parallelism: 4 });
+}
+
+/// The container's version is read first: an unknown one is refused with « update Sténo » (its
+/// header may differ), before the password is asked for. Version 0, a truncated file and an
+/// oversized one are refused too, and what a file decrypts to is never read as protected again.
+#[test]
+fn protected_file_versions_and_sizes() {
+    let update = "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour";
+    let newer = [&b"STENOENC\x02"[..], &[0; 100]].concat();
+    assert_eq!(error(unlock(&newer, Some(PASSWORD))), update);
+    assert_eq!(error(core().inspect_meeting_file(&newer, None)), update);
+    assert_eq!(error(unlock(b"STENOENC\xff", None)), update, "nothing after the version byte");
+    let zero = [&b"STENOENC\x00"[..], &[0; 100]].concat();
+    assert_eq!(error(unlock(&zero, Some(PASSWORD))), "ce fichier n'est pas un fichier Sténo");
+    let locked = protected(&small_file(), PASSWORD);
+    for len in [8, crypt::HEADER_LEN, crypt::OVERHEAD - 1] {
+        assert_eq!(error(unlock(&locked[..len], Some(PASSWORD))), "fichier Sténo invalide : fichier chiffré tronqué", "{len} bytes");
+    }
+    let mut big = locked.clone();
+    big.resize(MAX_INPUT_BYTES + 1, 0);
+    assert_eq!(error(unlock(&big, Some(PASSWORD))), "fichier Sténo trop volumineux (plus de 32 Mo)");
+    assert_eq!(MAX_INPUT_BYTES, MAX_FILE_BYTES + 77);
+    let twice = protected(&locked, PASSWORD);
+    assert_eq!(error(unlock(&twice, Some(PASSWORD))), "ce fichier n'est pas un fichier Sténo");
+}
+
+/// A password has 8 to 1,024 characters (not bytes), any Unicode, and is used as typed. At export,
+/// a refused password is refused first: the meeting gets no share id, no file is written.
+#[test]
+fn passwords_are_used_as_typed_within_their_length() {
+    assert!(crypt::check_password("12345678").is_ok());
+    assert_eq!(error(crypt::check_password("1234567")), "mot de passe trop court (au moins 8 caractères)");
+    assert!(crypt::check_password(&"é".repeat(8)).is_ok());
+    assert!(crypt::check_password(&"é".repeat(7)).is_err(), "14 bytes, 7 characters");
+    assert!(crypt::check_password(&"🔒".repeat(1024)).is_ok());
+    assert_eq!(error(crypt::check_password(&"a".repeat(1025))), "mot de passe trop long (plus de 1024 caractères)");
+    let localize = |fr: &str| crate::i18n_messages::localize("en", fr);
+    assert_eq!(localize("mot de passe trop court (au moins 8 caractères)"), "password too short (at least 8 characters)");
+    assert_eq!(localize("mot de passe trop long (plus de 1024 caractères)"), "password too long (over 1024 characters)");
+
+    let core = core_of("Camille Durand");
+    sample(&core);
+    for short in ["", "court", "1234567"] {
+        assert_eq!(error(core.export_meeting_file(ID, true, Some(short))), "mot de passe trop court (au moins 8 caractères)", "{short:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("revue.steno");
+    assert!(core.write_meeting_file(ID, true, Some(&"a".repeat(1025)), &path).is_err());
+    assert!(!path.exists());
+    assert_eq!(count(core.db(), "meeting_shares"), 0, "no share id given");
+
+    // Spaces around it are part of it; a reader refuses a password outside the bounds too.
+    let locked = protected(&small_file(), " espace autour ");
+    assert_eq!(error(unlock(&locked, Some("espace autour"))), "mot de passe incorrect ou fichier endommagé");
+    assert!(unlock(&locked, Some(" espace autour ")).is_ok());
+    assert_eq!(error(unlock(&locked, Some("court"))), "mot de passe trop court (au moins 8 caractères)");
+}
+
+/// A protected file opened from its path (the app, a double-click): without its password, the
+/// typed refusal; with it, the preview and the content as read, still protected, which the import
+/// reads with the same password.
+#[tokio::test]
+async fn a_protected_file_is_opened_from_its_path() {
+    use crate::api::dispatch;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("revue.steno");
+    let locked = protected(&small_file(), PASSWORD);
+    std::fs::write(&path, &locked).unwrap();
+    let core = core_of("Hugo Petit");
+    assert!(PasswordRequired::find(&core.open_meeting_file(&path, None).unwrap_err()));
+    let err = dispatch(&core, "open_meeting_file", json!({ "path": path })).await.unwrap_err();
+    assert_eq!(err.code(), Some("password_required"));
+    let opened = dispatch(&core, "open_meeting_file", json!({ "path": path, "password": PASSWORD })).await.unwrap();
+    assert_eq!(decode_base64(opened["data"].as_str().unwrap()).unwrap(), locked, "as read, still protected");
+    assert_eq!(opened["preview"]["sender"], "Camille Durand");
+    let out = dispatch(&core, "import_meeting_file", json!({ "data": opened["data"], "password": PASSWORD })).await.unwrap();
+    assert_eq!(out["status"], "created");
+}
+
+/// `--password-file`: the password is the file's first line, without its line break, as typed;
+/// the file is read with a bound and must be text.
+#[test]
+fn the_password_file_gives_its_first_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, content: &[u8]| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, content).unwrap();
+        p
+    };
+    let read = |p: &Path| crypt::read_password_file(p).map(|pw| pw.as_str().to_string());
+    assert_eq!(read(&file("unix", b"  mot de passe  \nsecond line\n")).unwrap(), "  mot de passe  ");
+    assert_eq!(read(&file("crlf", b"synthetique-42\r\n")).unwrap(), "synthetique-42");
+    assert_eq!(read(&file("no-break", "pâte à crêpes".as_bytes())).unwrap(), "pâte à crêpes");
+    assert_eq!(read(&file("empty", b"")).unwrap(), "");
+    assert_eq!(read(&file("max", &[b'a'; 4096])).unwrap().len(), 4096);
+    let big = file("big", &[b'a'; 4097]);
+    assert_eq!(error(read(&big)), format!("impossible de lire {}: contenu trop volumineux (plus de 4 Ko)", big.display()));
+    let missing = dir.path().join("missing");
+    assert!(error(read(&missing)).starts_with(&format!("impossible de lire {}", missing.display())));
+    let binary = file("binary", &[0xff, 0xfe, b'\n']);
+    assert_eq!(error(read(&binary)), format!("fichier de mot de passe illisible ({} n'est pas en UTF-8)", binary.display()));
 }

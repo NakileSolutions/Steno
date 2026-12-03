@@ -3,10 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meeting, MeetingDetail as Detail, ProjectSummary, SharePreview } from '../types';
 import { router } from '../router.svelte';
 import { projects } from '../projects.svelte';
-import { closeImport, initOpenedFiles, openStenoBlob, shareBlocked, stenoFiles, stenoShareItem } from '../stenoFiles.svelte';
+import {
+  MAX_FILE_BYTES, cancelPassword, closeImport, initOpenedFiles, openStenoBlob, shareBlocked, stenoFiles, stenoShareItem,
+} from '../stenoFiles.svelte';
+import { ApiError } from '../errors';
+import { toasts } from '../ui.svelte';
 import Menu from '../components/Menu.svelte';
 import ShareDialog from '../components/ShareDialog.svelte';
 import ImportDialog from '../components/ImportDialog.svelte';
+import PasswordDialog from '../components/PasswordDialog.svelte';
 import MeetingDetail from '../../routes/MeetingDetail.svelte';
 
 const env = vi.hoisted(() => ({ tauri: true }));
@@ -104,12 +109,15 @@ beforeEach(() => {
   stenoFiles.share = null;
   stenoFiles.pending = null;
   stenoFiles.update = null;
+  stenoFiles.locked = null;
   projects.list = [];
+  toasts.list = [];
 });
 
 afterEach(async () => {
   for (const c of components) await unmount(c);
   components = [];
+  cancelPassword();
   closeImport();
   target.remove();
   bus.handlers.clear();
@@ -262,8 +270,10 @@ describe('opening a .steno file', () => {
   });
 
   it('refuses a file over the bound before reading it', async () => {
+    // The core's bound: 32 MiB, plus what a password adds.
+    expect(MAX_FILE_BYTES).toBe(32 * 1024 * 1024 + 77);
     const big = new Blob(['x']);
-    Object.defineProperty(big, 'size', { value: 32 * 1024 * 1024 + 1 });
+    Object.defineProperty(big, 'size', { value: MAX_FILE_BYTES + 1 });
     await openStenoBlob(big);
     expect(mocks.inspectMeetingFile).not.toHaveBeenCalled();
     expect(stenoFiles.pending).toBeNull();
@@ -339,5 +349,201 @@ describe('an imported meeting', () => {
     expect(stenoFiles.update).toBeNull();
     expect(target.querySelector('.update')).toBeNull();
     expect(mocks.importMeetingFile).not.toHaveBeenCalled();
+  });
+
+  it('updates a protected newer export with the password it was opened with', async () => {
+    mocks.importMeetingFile.mockResolvedValue({ meeting_id: meeting.id, status: 'updated' });
+    stenoFiles.update = {
+      meetingId: meeting.id, data: 'bG9ja2Vk', password: 'synthétique-42',
+      preview: preview({ existing: { meeting_id: meeting.id, newer: true, from: null } }),
+    };
+    await showMeeting(detail());
+    button('Mettre à jour')!.click();
+    await settle();
+    expect(mocks.importMeetingFile).toHaveBeenCalledWith('bG9ja2Vk', { update: true, password: 'synthétique-42' });
+    expect(stenoFiles.update).toBeNull();
+  });
+});
+
+/** Types `value` in `input`, as the user would. */
+function type(input: HTMLInputElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+}
+
+describe('protecting a shared file with a password', () => {
+  const passwordFields = () => [...target.querySelectorAll<HTMLInputElement>('input[type=password]')];
+  const protect = () => target.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1];
+
+  it('asks for the password twice, refuses a short or mismatched one, and sends it only when ticked', async () => {
+    mocks.saveMeetingFile.mockResolvedValue('/synthetic/Downloads/review.steno');
+    keep(mount(ShareDialog, { target }));
+    stenoFiles.share = meeting;
+    flushSync();
+    expect(protect().checked).toBe(false);
+    expect(passwordFields()).toHaveLength(0);
+    protect().click();
+    flushSync();
+    const [password, confirmation] = passwordFields();
+    expect([password.autocomplete, confirmation.autocomplete]).toEqual(['new-password', 'new-password']);
+    expect(target.textContent).toContain('Le mot de passe ne peut pas être récupéré');
+    expect(target.textContent).toContain('par un autre moyen que le fichier');
+
+    // Too short: said, nothing saved.
+    type(password, 'court');
+    type(confirmation, 'court');
+    button('Enregistrer…')!.click();
+    await settle();
+    expect(target.querySelector('[role=alert]')?.textContent).toBe('Au moins 8 caractères.');
+    expect(mocks.saveMeetingFile).not.toHaveBeenCalled();
+    // Long enough, but the two differ.
+    type(password, 'synthétique-42');
+    type(confirmation, 'synthétique-43');
+    button('Enregistrer…')!.click();
+    await settle();
+    expect(target.querySelector('[role=alert]')?.textContent).toBe('Les mots de passe ne correspondent pas.');
+    expect(mocks.saveMeetingFile).not.toHaveBeenCalled();
+    // The same twice: saved with it.
+    type(confirmation, 'synthétique-42');
+    expect(target.querySelector('[role=alert]')).toBeNull();
+    button('Enregistrer…')!.click();
+    await settle();
+    expect(mocks.saveMeetingFile).toHaveBeenCalledWith(meeting.id, false, 'synthétique-42');
+    expect(stenoFiles.share).toBeNull();
+
+    // Reopened: unticked and empty. Typed, then unticked: the password is not sent.
+    stenoFiles.share = meeting;
+    flushSync();
+    expect(protect().checked).toBe(false);
+    protect().click();
+    flushSync();
+    expect(passwordFields().map((f) => f.value)).toEqual(['', '']);
+    type(passwordFields()[0], 'synthétique-42');
+    protect().click();
+    flushSync();
+    button('Enregistrer…')!.click();
+    await settle();
+    expect(mocks.saveMeetingFile).toHaveBeenLastCalledWith(meeting.id, false);
+  });
+
+  it('downloads a protected file outside the app', async () => {
+    env.tauri = false;
+    mocks.exportMeetingFile.mockResolvedValue(btoa('STENOENC synthetic'));
+    const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    Object.assign(URL, { createObjectURL: () => 'blob:synthetic', revokeObjectURL: () => {} });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      keep(mount(ShareDialog, { target }));
+      stenoFiles.share = meeting;
+      flushSync();
+      protect().click();
+      flushSync();
+      for (const field of passwordFields()) type(field, 'pâte à crêpes');
+      button('Télécharger')!.click();
+      await settle();
+      expect(mocks.exportMeetingFile).toHaveBeenCalledWith(meeting.id, false, 'pâte à crêpes');
+    } finally {
+      click.mockRestore();
+      Object.assign(URL, { createObjectURL: original.create, revokeObjectURL: original.revoke });
+    }
+  });
+});
+
+describe('opening a protected file', () => {
+  const PASSWORD = 'synthétique-42';
+  const required = () => new ApiError('Ce fichier Sténo est protégé par un mot de passe.', 'password_required');
+  const prompt = () => target.querySelector<HTMLDialogElement>('dialog[aria-labelledby=password-title]')!;
+  const promptButton = (text: string) => [...prompt().querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+
+  /** The core's answers: protected without a password, refused with another one. */
+  function protectedFile(read: ReturnType<typeof vi.fn>, answer: unknown) {
+    read.mockImplementation(async (_data: string, password?: string) => {
+      if (password === undefined) throw required();
+      if (password !== PASSWORD) throw new ApiError('Mot de passe incorrect ou fichier endommagé.');
+      return answer;
+    });
+  }
+
+  it('asks for the password, shows a refusal and lets the user try again, then imports with it', async () => {
+    protectedFile(mocks.inspectMeetingFile, preview());
+    keep(mount(PasswordDialog, { target }));
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['locked file']));
+    await settle();
+    expect(prompt().open).toBe(true);
+    expect(prompt().textContent).toContain('Fichier protégé par un mot de passe');
+    expect(stenoFiles.pending).toBeNull();
+    const field = prompt().querySelector<HTMLInputElement>('input[type=password]')!;
+    expect(promptButton('Ouvrir').disabled).toBe(true);
+
+    type(field, 'pas le bon');
+    promptButton('Ouvrir').click();
+    await settle();
+    expect(prompt().querySelector('[role=alert]')?.textContent).toBe('Mot de passe incorrect ou fichier endommagé.');
+    expect(prompt().open).toBe(true);
+    expect(stenoFiles.pending).toBeNull();
+
+    type(field, PASSWORD);
+    promptButton('Ouvrir').click();
+    await settle();
+    expect(prompt().open).toBe(false);
+    expect(stenoFiles.locked).toBeNull();
+    expect(mocks.inspectMeetingFile.mock.calls).toEqual([[btoa('locked file')], [btoa('locked file'), 'pas le bon'], [btoa('locked file'), PASSWORD]]);
+    expect(target.textContent).toContain('Envoyée par Camille Durand');
+    button('Importer')!.click();
+    await settle();
+    expect(mocks.importMeetingFile).toHaveBeenCalledWith(btoa('locked file'), { projectId: null, confidential: false, password: PASSWORD });
+    expect(stenoFiles.pending).toBeNull();
+  });
+
+  it('opens nothing when the user cancels, and the next file still opens', async () => {
+    protectedFile(mocks.inspectMeetingFile, preview());
+    keep(mount(PasswordDialog, { target }));
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['locked file']));
+    await settle();
+    expect(prompt().open).toBe(true);
+    promptButton('Annuler').click();
+    await settle();
+    expect(prompt().open).toBe(false);
+    expect(stenoFiles.locked).toBeNull();
+    expect(stenoFiles.pending).toBeNull();
+    expect(mocks.importMeetingFile).not.toHaveBeenCalled();
+    expect(mocks.inspectMeetingFile).toHaveBeenCalledTimes(1);
+
+    mocks.inspectMeetingFile.mockReset().mockResolvedValue(preview());
+    void openStenoBlob(new Blob(['plain file']));
+    await settle();
+    expect(stenoFiles.pending?.data).toBe(btoa('plain file'));
+    expect(stenoFiles.pending?.password).toBeUndefined();
+  });
+
+  it('asks for the password of a file received from the OS', async () => {
+    mocks.takeOpenedFiles.mockResolvedValueOnce(['/synthetic/locked.steno']).mockResolvedValue([]);
+    protectedFile(mocks.openMeetingFile, { data: 'bG9ja2Vk', preview: preview() });
+    keep(mount(PasswordDialog, { target }));
+    keep(mount(ImportDialog, { target }));
+    const un = initOpenedFiles();
+    await settle();
+    expect(prompt().open).toBe(true);
+    type(prompt().querySelector<HTMLInputElement>('input[type=password]')!, PASSWORD);
+    promptButton('Ouvrir').click();
+    await settle();
+    expect(mocks.openMeetingFile.mock.calls).toEqual([['/synthetic/locked.steno'], ['/synthetic/locked.steno', PASSWORD]]);
+    button('Importer')!.click();
+    await settle();
+    expect(mocks.importMeetingFile).toHaveBeenCalledWith('bG9ja2Vk', { projectId: null, confidential: false, password: PASSWORD });
+    un();
+  });
+
+  it('asks for no password when the file is refused for another reason', async () => {
+    mocks.inspectMeetingFile.mockRejectedValue(new ApiError('Ce fichier n’est pas un fichier Sténo.'));
+    keep(mount(PasswordDialog, { target }));
+    await openStenoBlob(new Blob(['not a steno file']));
+    flushSync();
+    expect(stenoFiles.locked).toBeNull();
+    expect(prompt().open).toBe(false);
+    expect(toasts.list.map((t) => t.text)).toContain('Ce fichier n’est pas un fichier Sténo.');
   });
 });

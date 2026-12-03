@@ -131,7 +131,7 @@
     if (!update) return;
     updating = true;
     try {
-      const out = await api.importMeetingFile(update.data, { update: true });
+      const out = await api.importMeetingFile(update.data, { update: true, ...(update.password ? { password: update.password } : {}) });
       stenoFiles.update = null;
       toast(out.status === 'updated' ? t('Réunion mise à jour.') : t('Cette réunion est déjà à jour.'));
       await load();

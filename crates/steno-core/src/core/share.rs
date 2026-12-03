@@ -87,13 +87,17 @@ impl Core {
     /// take that name, the others keep their label. Only the decisions that stand are kept. The
     /// summary's references and the actions' checks go with it, their links only when they are
     /// https (a reference without such a link is left out). Gives the meeting its share id the
-    /// first time.
+    /// first time. With a `password`, the file is protected by it ([`share::protect`]).
     ///
     /// # Errors
     ///
-    /// Refused for a confidential meeting (also when it becomes so while the file is written), and
-    /// for a planned meeting or one being listened to.
-    pub fn export_meeting_file(&self, id: &str, transcript: bool) -> Result<Vec<u8>> {
+    /// Refused for a confidential meeting (also when it becomes so while the file is written), for
+    /// a planned meeting or one being listened to, and for a password of fewer than 8 or more than
+    /// 1,024 characters (checked first: the meeting then gets no share id).
+    pub fn export_meeting_file(&self, id: &str, transcript: bool, password: Option<&str>) -> Result<Vec<u8>> {
+        if let Some(p) = password {
+            share::crypt::check_password(p)?;
+        }
         let db = &self.inner.db;
         let m = db.get_meeting(id)?.context("réunion introuvable")?;
         shareable(&m)?;
@@ -179,6 +183,10 @@ impl Core {
         let bytes = share::write(&manifest, &[meeting])?;
         // Read back as the recipient's Sténo will: what it would refuse is not shared.
         share::read(&bytes)?;
+        let bytes = match password {
+            Some(p) => share::protect(&bytes, p)?,
+            None => bytes,
+        };
         // Made confidential while the file was being written: not shared.
         shareable(&db.get_meeting(id)?.context("réunion introuvable")?)?;
         Ok(bytes)
@@ -195,38 +203,43 @@ impl Core {
 
     /// Writes the meeting as a `.steno` file at `path`, chosen by the user in the save window
     /// (the app's `save_meeting_file`): the same file as [`Core::export_meeting_file`], with the
-    /// same refusals, checked once the user has chosen where to write it.
+    /// same refusals, checked once the user has chosen where to write it (protected by `password`
+    /// when there is one).
     ///
     /// # Errors
     ///
     /// As [`Core::export_meeting_file`], and when the file cannot be written.
-    pub fn write_meeting_file(&self, id: &str, transcript: bool, path: &Path) -> Result<()> {
-        let bytes = self.export_meeting_file(id, transcript)?;
+    pub fn write_meeting_file(&self, id: &str, transcript: bool, password: Option<&str>, path: &Path) -> Result<()> {
+        let bytes = self.export_meeting_file(id, transcript, password)?;
         std::fs::write(path, bytes).with_context(|| format!("écriture de {}", path.display()))
     }
 
     /// Reads the `.steno` file at `path` (opened from the OS, or picked by the user): what it holds,
-    /// as [`Core::inspect_meeting_file`], and its content in base64, so that the import uses exactly
-    /// what was previewed. The path is untrusted: only a regular `*.steno` file is read, with a
-    /// bound ([`share::read_file`]). Writes nothing.
+    /// as [`Core::inspect_meeting_file`] (`password` for a protected file), and its content in base64
+    /// as read (still protected), so that the import uses exactly what was previewed. The path is
+    /// untrusted: only a regular `*.steno` file is read, with a bound ([`share::read_file`]). Writes
+    /// nothing.
     ///
     /// # Errors
     ///
-    /// Fails when the file cannot be read (see [`share::read_file`] and [`share::read`]).
-    pub fn open_meeting_file(&self, path: &Path) -> Result<OpenedFile> {
+    /// Fails when the file cannot be read (see [`share::read_file`], [`share::unlock`] and
+    /// [`share::read`]).
+    pub fn open_meeting_file(&self, path: &Path, password: Option<&str>) -> Result<OpenedFile> {
         let bytes = share::read_file(path)?;
-        let preview = self.inspect_meeting_file(&bytes)?;
+        let preview = self.inspect_meeting_file(&bytes, password)?;
         Ok(OpenedFile { data: share::encode_base64(&bytes), preview })
     }
 
     /// What a `.steno` file holds, and the local meeting it already is (the user's own or one
-    /// imported before). Writes nothing.
+    /// imported before). A protected file is decrypted with `password` first ([`share::unlock`]).
+    /// Writes nothing.
     ///
     /// # Errors
     ///
-    /// Fails when the file cannot be read (see [`share::read`]).
-    pub fn inspect_meeting_file(&self, bytes: &[u8]) -> Result<SharePreview> {
-        let file = share::read(bytes)?;
+    /// Fails when the file cannot be read (see [`share::unlock`] and [`share::read`]): a protected
+    /// file without a password with [`share::PasswordRequired`].
+    pub fn inspect_meeting_file(&self, bytes: &[u8], password: Option<&str>) -> Result<SharePreview> {
+        let file = share::read(&share::unlock(bytes, password)?)?;
         let mut existing = None;
         if let Some(m) = file.meetings.first()
             && let Some(row) = self.inner.db.share_row(&m.share_id)?
@@ -267,14 +280,15 @@ impl Core {
     /// is the user's own choice, made after [`Core::inspect_meeting_file`] showed them both files'
     /// senders. Otherwise a new meeting is created, done, in `project_id`, confidential
     /// when asked, when that project is, or when its title has an excluded word (Settings →
-    /// Privacy). No AI call, no job.
+    /// Privacy). No AI call, no job. A protected file is decrypted with `password` first.
     ///
     /// # Errors
     ///
-    /// Fails, writing nothing, when the file cannot be read (see [`share::read`]) or when the
+    /// Fails, writing nothing, when the file cannot be read (see [`share::unlock`] and
+    /// [`share::read`]: a protected file without a password, or with a wrong one) or when the
     /// project does not exist or is archived.
-    pub fn import_meeting_file(&self, bytes: &[u8], options: &ImportOptions) -> Result<ImportOutcome> {
-        let file = share::read(bytes)?;
+    pub fn import_meeting_file(&self, bytes: &[u8], password: Option<&str>, options: &ImportOptions) -> Result<ImportOutcome> {
+        let file = share::read(&share::unlock(bytes, password)?)?;
         let meeting = file.meetings.first().context("ce fichier n'est pas un fichier Sténo")?;
         let s = self.settings();
         let fallback_title = crate::i18n::tr(s.lang(), "Réunion importée", "Imported meeting");

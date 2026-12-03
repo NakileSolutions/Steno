@@ -762,14 +762,45 @@ export function createMockBackend(): Backend {
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   };
+  const utf8Text = (data: string) => new TextDecoder().decode(Uint8Array.from(atob(data.trim()), (c) => c.charCodeAt(0)));
   function readStenoFile(data: string): MockStenoFile {
     try {
-      const file = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(data.trim()), (c) => c.charCodeAt(0)))) as MockStenoFile;
+      const file = JSON.parse(utf8Text(data)) as MockStenoFile;
       if (file.format === 'steno-mock') return file;
     } catch {
       // Not base64 or not JSON: not a file of this fake backend.
     }
     throw 'Ce fichier n’est pas un fichier Sténo.';
+  }
+  // A file protected by a password: the fake backend keeps the inner file as is (base64) with the
+  // SHA-256 of the password, and answers like the core (the code `password_required` without a
+  // password, one message for a wrong password or a damaged file).
+  type MockLockedFile = { format: 'steno-mock-locked'; check: string; file: string };
+  const sha256 = async (text: string) =>
+    [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const checkPassword = (password: string) => {
+    if ([...password].length < 8) throw 'Mot de passe trop court (au moins 8 caractères).';
+    if ([...password].length > 1024) throw 'Mot de passe trop long (plus de 1024 caractères).';
+  };
+  async function lockStenoFile(data: string, password: string): Promise<string> {
+    checkPassword(password);
+    const locked: MockLockedFile = { format: 'steno-mock-locked', check: await sha256(password), file: data };
+    return utf8Base64(JSON.stringify(locked));
+  }
+  /** The plain file `data` holds: `data` itself, or the protected file opened with `password`. */
+  async function unlockStenoFile(data: string, password: unknown): Promise<string> {
+    let locked: MockLockedFile | null = null;
+    try {
+      const json = JSON.parse(utf8Text(data)) as Partial<MockLockedFile>;
+      if (json.format === 'steno-mock-locked') locked = json as MockLockedFile;
+    } catch {
+      // Not a protected file of this fake backend: read as a plain one.
+    }
+    if (!locked) return data;
+    if (typeof password !== 'string') throw { message: 'Ce fichier Sténo est protégé par un mot de passe.', code: 'password_required' };
+    checkPassword(password);
+    if ((await sha256(password)) !== locked.check) throw 'Mot de passe incorrect ou fichier endommagé.';
+    return locked.file;
   }
   /** Meeting (still there) that has this share id. */
   const localMeeting = (share: string) =>
@@ -1000,7 +1031,8 @@ export function createMockBackend(): Backend {
     },
     save_export: () => null,
     // `.steno` files: the fake backend writes JSON instead of a zip (only it reads them back).
-    export_meeting_file: (a) => {
+    export_meeting_file: async (a) => {
+      if (typeof a.password === 'string') checkPassword(a.password);
       const s = find(a.id as string);
       if (s.meeting.confidential) throw 'Réunion confidentielle : partage impossible.';
       if (s.meeting.status === 'planned') throw 'Cette réunion n’a pas encore eu lieu.';
@@ -1017,10 +1049,11 @@ export function createMockBackend(): Backend {
         refs: clone(s.refs.filter((r) => isHttps(r.url))),
         segments: a.transcript ? s.segments.filter((x) => !x.private && !x.is_echo).map((x) => ({ ...x, speaker: s.speakers.find((p) => p.label === x.speaker)?.display_name ?? x.speaker })) : [],
       };
-      return utf8Base64(JSON.stringify(file));
+      const data = utf8Base64(JSON.stringify(file));
+      return typeof a.password === 'string' ? lockStenoFile(data, a.password) : data;
     },
-    inspect_meeting_file: (a) => {
-      const file = readStenoFile(a.data as string);
+    inspect_meeting_file: async (a) => {
+      const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
       const local = localMeeting(file.share_id);
       const preview: SharePreview = {
         kind: 'meeting', sender: file.sender, exported_at: file.exported_at, transcript: file.transcript,
@@ -1036,8 +1069,8 @@ export function createMockBackend(): Backend {
       };
       return preview;
     },
-    import_meeting_file: (a) => {
-      const file = readStenoFile(a.data as string);
+    import_meeting_file: async (a) => {
+      const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
       const local = localMeeting(file.share_id);
       if (local) {
         const newer = (importedAt.get(local) ?? file.exported_at) < file.exported_at;

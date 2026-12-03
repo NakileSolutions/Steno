@@ -150,6 +150,9 @@ pub enum ApiError {
     /// The command needs an agent feature the settings leave unavailable (the local model is
     /// the main engine: it only writes summaries).
     Unavailable(String),
+    /// The `.steno` file is protected by a password and none was given: the interface asks for
+    /// it ([`ApiError::code`]: `password_required`).
+    PasswordRequired(String),
 }
 
 impl ApiError {
@@ -158,7 +161,18 @@ impl ApiError {
             ApiError::UnknownCommand { message, .. }
             | ApiError::InvalidArgument(message)
             | ApiError::Failed(message)
-            | ApiError::Unavailable(message) => message,
+            | ApiError::Unavailable(message)
+            | ApiError::PasswordRequired(message) => message,
+        }
+    }
+
+    /// Stable code of the failures the interface tells apart (the message is for people, never
+    /// matched): `password_required` ([`crate::share::PasswordRequired::CODE`]).
+    #[must_use]
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            ApiError::PasswordRequired(_) => Some(crate::share::PasswordRequired::CODE),
+            _ => None,
         }
     }
 
@@ -169,6 +183,7 @@ impl ApiError {
             ApiError::InvalidArgument(m) => ApiError::InvalidArgument(tr(&m)),
             ApiError::Failed(m) => ApiError::Failed(tr(&m)),
             ApiError::Unavailable(m) => ApiError::Unavailable(tr(&m)),
+            ApiError::PasswordRequired(m) => ApiError::PasswordRequired(tr(&m)),
         }
     }
 }
@@ -220,6 +235,16 @@ impl Args {
         let items: Vec<T> = crate::inbound::list::bounded(v, crate::core::MAX_BULK_IDS).map_err(|e| invalid(e.to_string()))?;
         check(&items).map_err(|e| invalid(e.to_string()))
     }
+
+    /// The optional password `k`, taken out of the arguments: the copy returned is the only one
+    /// left in them, and it is wiped once dropped ([`crate::share::Password`]).
+    fn password(&mut self, k: &str) -> Result<Option<crate::share::Password>, ApiError> {
+        match self.0.get_mut(k).map(Value::take) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(crate::share::Password::new(s))),
+            Some(_) => Err(ApiError::InvalidArgument(format!("argument « {k} » invalide : texte attendu"))),
+        }
+    }
 }
 
 fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
@@ -229,6 +254,9 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 fn e(err: anyhow::Error) -> ApiError {
     if crate::core::LocalOnly::find(&err) {
         return ApiError::Unavailable(format!("{err:#}"));
+    }
+    if crate::share::PasswordRequired::find(&err) {
+        return ApiError::PasswordRequired(format!("{err:#}"));
     }
     ApiError::Failed(format!("{err:#}"))
 }
@@ -245,14 +273,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 ///
 /// [`ApiError::UnknownCommand`] for a command outside [`COMMANDS`],
 /// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Unavailable`]
-/// for an agent feature the local model does not offer, [`ApiError::Failed`] when the command
-/// itself fails.
+/// for an agent feature the local model does not offer, [`ApiError::PasswordRequired`] for a
+/// protected `.steno` file read without a password, [`ApiError::Failed`] when the command itself
+/// fails.
 pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
     run(core, cmd, args).await.map_err(|err| err.localized(core.settings().lang()))
 }
 
 async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
-    let a = Args(if args.is_null() { json!({}) } else { args });
+    let mut a = Args(if args.is_null() { json!({}) } else { args });
     let db = core.db();
     match cmd {
         "live_state" => ok(core.live_state()),
@@ -338,14 +367,17 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             let format: Option<String> = a.opt("format")?;
             ok(core.export_meeting_as(&a.s("id")?, format.as_deref().unwrap_or("markdown")).map_err(e)?)
         }
-        // `.steno` files travel in base64; zipping and reading them is blocking work.
+        // `.steno` files travel in base64; zipping, encrypting and reading them is blocking work.
+        // A password is never logged, and is wiped once used (`share::Password`).
         "export_meeting_file" => {
-            let (c, id, transcript) = (core.clone(), a.s("id")?, a.opt("transcript")?.unwrap_or(false));
-            ok(blocking(move || c.export_meeting_file(&id, transcript).map(|b| crate::share::encode_base64(&b))).await?.map_err(e)?)
+            let (c, id, transcript, pw) = (core.clone(), a.s("id")?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_meeting_file(&id, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(|b| crate::share::encode_base64(&b))).await?.map_err(e)?)
         }
         "inspect_meeting_file" => {
-            let (c, data) = (core.clone(), a.s("data")?);
-            ok(blocking(move || crate::share::decode_base64(&data).and_then(|b| c.inspect_meeting_file(&b))).await?.map_err(e)?)
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let inspect = move |b: Vec<u8>| c.inspect_meeting_file(&b, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(inspect)).await?.map_err(e)?)
         }
         "import_meeting_file" => {
             let options = crate::share::ImportOptions {
@@ -353,12 +385,13 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
                 confidential: a.opt("confidential")?.unwrap_or(false),
                 update: a.opt("update")?.unwrap_or(false),
             };
-            let (c, data) = (core.clone(), a.s("data")?);
-            ok(blocking(move || crate::share::decode_base64(&data).and_then(|b| c.import_meeting_file(&b, &options))).await?.map_err(e)?)
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_meeting_file(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(import)).await?.map_err(e)?)
         }
         "open_meeting_file" => {
-            let (c, path) = (core.clone(), std::path::PathBuf::from(a.s("path")?));
-            ok(blocking(move || c.open_meeting_file(&path)).await?.map_err(e)?)
+            let (c, path, pw) = (core.clone(), std::path::PathBuf::from(a.s("path")?), a.password("password")?);
+            ok(blocking(move || c.open_meeting_file(&path, pw.as_ref().map(|p| p.as_str()))).await?.map_err(e)?)
         }
         // Files the OS asks the app to open: none outside the app.
         "take_opened_files" => ok(Vec::<String>::new()),

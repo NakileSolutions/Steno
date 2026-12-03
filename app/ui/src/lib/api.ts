@@ -14,6 +14,7 @@ import type {
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
+import { ApiError, apiError } from './errors';
 import { t } from './i18n.svelte';
 
 export type Unlisten = () => void;
@@ -34,6 +35,17 @@ export const isTauri: boolean = typeof window !== 'undefined' && '__TAURI_INTERN
 /** Mode backend HTTP (`?backend=http`) : tests e2e réels et développement sans Tauri. */
 export const isHttp: boolean =
   !isTauri && typeof location !== 'undefined' && new URLSearchParams(location.search).get('backend') === 'http';
+
+/** Code d'une réponse HTTP en échec (`{"error": "…", "code": "…"}`), s'il y en a un. */
+export function httpErrorCode(body: string): string | null {
+  try {
+    const j = JSON.parse(body) as unknown;
+    if (j && typeof j === 'object' && typeof (j as { code?: unknown }).code === 'string') return (j as { code: string }).code;
+  } catch {
+    // Corps non JSON.
+  }
+  return null;
+}
 
 /** Message d'erreur d'une réponse HTTP en échec : `{"error": "…"}`, sinon le texte brut ou le statut. */
 export function httpErrorMessage(status: number, body: string): string {
@@ -135,7 +147,7 @@ export function httpBackend(base = '', token = httpToken()): Backend {
         throw new Error(t('Serveur Sténo injoignable.'));
       }
       const text = await res.text();
-      if (!res.ok) throw new Error(httpErrorMessage(res.status, text));
+      if (!res.ok) throw new ApiError(httpErrorMessage(res.status, text), httpErrorCode(text));
       return (text ? JSON.parse(text) : null) as T;
     },
     async listen(name, cb) {
@@ -202,8 +214,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   try {
     return await b.invoke<T>(cmd, args);
   } catch (e) {
-    // Les erreurs du backend sont des chaînes en français.
-    throw new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
+    // Les erreurs du backend sont des chaînes dans la langue de l'interface ; certaines ont un code.
+    throw apiError(e);
   }
 }
 
@@ -308,22 +320,37 @@ export const api = {
   exportMeeting: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt' = 'markdown') =>
     call<string>('export_meeting', format === 'markdown' ? { id } : { id, format }),
   saveExport: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt') => call<string | null>('save_export', { id, format }),
-  /** The meeting as a `.steno` file (base64), with its transcript (never the asides) when asked. */
-  exportMeetingFile: (id: string, transcript = false) =>
-    call<string>('export_meeting_file', transcript ? { id, transcript } : { id }),
+  /**
+   * The meeting as a `.steno` file (base64), with its transcript (never the asides) when asked,
+   * protected by `password` when one is given.
+   */
+  exportMeetingFile: (id: string, transcript = false, password?: string) =>
+    call<string>('export_meeting_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
   /** App: "Save as…" window, then the `.steno` file written by the core; the path, or null if cancelled. */
-  saveMeetingFile: (id: string, transcript = false) =>
-    call<string | null>('save_meeting_file', transcript ? { id, transcript } : { id }),
-  /** What a `.steno` file (base64) holds and the local meeting it already is; nothing is written. */
-  inspectMeetingFile: (data: string) => call<SharePreview>('inspect_meeting_file', { data }),
+  saveMeetingFile: (id: string, transcript = false, password?: string) =>
+    call<string | null>('save_meeting_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * What a `.steno` file (base64) holds and the local meeting it already is; nothing is written. A
+   * protected file without its password fails with the code `password_required`.
+   */
+  inspectMeetingFile: (data: string, password?: string) =>
+    call<SharePreview>('inspect_meeting_file', password ? { data, password } : { data }),
   /** The `.steno` file at `path`, read by the core (bounded): its content and what it holds; nothing is written. */
-  openMeetingFile: (path: string) => call<OpenedMeetingFile>('open_meeting_file', { path }),
+  openMeetingFile: (path: string, password?: string) =>
+    call<OpenedMeetingFile>('open_meeting_file', password ? { path, password } : { path }),
   /** App: the `.steno` files the OS asked Sténo to open since the last call (taken once). */
   takeOpenedFiles: () => call<string[]>('take_opened_files'),
-  /** Imports a `.steno` file (base64); `update`: a newer export of a meeting imported before replaces its content. */
-  importMeetingFile: (data: string, options: { projectId?: number | null; confidential?: boolean; update?: boolean } = {}) =>
+  /**
+   * Imports a `.steno` file (base64), with its password when it is protected; `update`: a newer
+   * export of a meeting imported before replaces its content.
+   */
+  importMeetingFile: (
+    data: string,
+    options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {},
+  ) =>
     call<ImportOutcome>('import_meeting_file', {
       data,
+      ...(options.password ? { password: options.password } : {}),
       ...(options.projectId ? { projectId: options.projectId } : {}),
       ...(options.confidential ? { confidential: true } : {}),
       ...(options.update ? { update: true } : {}),
