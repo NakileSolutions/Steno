@@ -181,6 +181,13 @@ export type SharedMeetingPreview = {
 
 export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };
 
+/** A `.steno` file read from a path (`open_meeting_file`): its content, imported as previewed. */
+export type OpenedMeetingFile = {
+  /** The file as read, in base64: what `import_meeting_file` takes. */
+  data: string;
+  preview: SharePreview;
+};
+
 export type SearchHit = {
   meeting_id: string;
   title: string | null;
@@ -678,6 +685,8 @@ export type EventMap = {
   'steno://navigate': { route: string };
   'steno://settings': Settings;
   'steno://local-model': LocalDownload;
+  /** `.steno` files received from the OS wait for the main window (`take_opened_files`). */
+  'steno://opened-files': null;
   /** Sent to the island window (macOS): expanded or not, and the camera notch it merges with (points). */
   'steno://island': { expanded: boolean; notch?: { width: number; height: number } | null };
 };

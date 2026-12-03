@@ -136,14 +136,20 @@ propose un message à coller dans le chat de l'appel. Détails dans
   choisi. Jamais pour une réunion ou un projet confidentiel, et toujours avec la même politique en
   lecture seule.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
-  `.txt`, sous-titres `.srt` / `.vtt`.
-- **Partager une réunion avec un autre utilisateur de Sténo** (en ligne de commande pour
-  l'instant) : `steno export <id> --format steno` écrit un fichier `.steno` (compte rendu avec ses
-  liens https vers le code et les outils, décisions, actions avec leur vérification, noms des
-  participants et, avec `--transcript`, la transcription sans les apartés) ;
-  `steno import <fichier>.steno` l'ajoute à son Sténo, reconnaît un fichier déjà importé et le met
-  à jour depuis un export plus récent avec `--update`. Jamais une réunion confidentielle ; rien
-  n'est envoyé nulle part, vous transmettez le fichier vous-même.
+  `.txt`, sous-titres `.srt` / `.vtt`, et un fichier `.steno` pour un autre utilisateur de Sténo
+  (ci-dessous).
+- **Partager une réunion avec un autre utilisateur de Sténo** : dans le menu d'export d'une
+  réunion, « Partager en fichier Sténo… » demande si la transcription en fait partie, puis
+  enregistre un fichier `.steno` (compte rendu avec ses liens https vers le code et les outils,
+  décisions, actions avec leur vérification, noms des participants et, si demandé, la transcription
+  sans les apartés). La personne qui le reçoit double-clique dessus (macOS et Linux, aussi quand
+  Sténo est déjà lancé) ou passe par Réunions → « Ouvrir un fichier Sténo… » : une fenêtre montre
+  ce qu'il contient (titre, date, nom de l'expéditeur tel qu'il l'a saisi, nombres, transcription
+  ou non) et demande le projet et si la réunion est confidentielle ; rien n'est importé avant
+  « Importer ». Un fichier déjà importé ouvre sa réunion ; un export plus récent propose la mise à
+  jour. Même chose en ligne de commande : `steno export <id> --format steno [--transcript]`,
+  `steno import <fichier>.steno [--update]`. Jamais une réunion confidentielle ; rien n'est envoyé
+  nulle part, vous transmettez le fichier vous-même.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,
   et serveur MCP `steno mcp` (lecture seule) pour vos agents, qui expose aussi les projets (état,
   actions en attente avec leur vérification, décisions valables) et filtre chaque outil par projet.

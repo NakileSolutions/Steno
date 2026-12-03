@@ -7,6 +7,7 @@
   import { setQuery } from '../../lib/router.svelte';
   import { copyText, slug, toast, toastError } from '../../lib/ui.svelte';
   import { saveExport, type ExportFormat } from '../../lib/exporting';
+  import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
   import Icon from '../../lib/components/Icon.svelte';
@@ -71,6 +72,7 @@
     { label: t('Enregistrer en texte…'), icon: 'download', hint: '.txt', action: () => save('txt'), separatorBefore: true },
     { label: t('Sous-titres SRT…'), icon: 'download', hint: '.srt', action: () => save('srt') },
     { label: t('Sous-titres WebVTT…'), icon: 'download', hint: '.vtt', action: () => save('vtt') },
+    stenoShareItem(m),
   ]);
 
   /** Retire une phrase qui n'a pas été dite (erreur de transcription). */

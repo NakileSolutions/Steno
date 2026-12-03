@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MIME type of the meetings shared as `.steno` files (docs/contracts.md §5, ".steno files"):
+     installed in mime/packages/ (`make install`, the .deb), then `update-mime-database`. The
+     desktop entry declares `MimeType=application/x-steno;`, so a double-click opens Sténo. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-steno">
+    <comment>Sténo meeting</comment>
+    <comment xml:lang="fr">Réunion Sténo</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.steno"/>
+  </mime-type>
+</mime-info>

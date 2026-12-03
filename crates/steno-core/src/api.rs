@@ -36,6 +36,9 @@ pub const COMMANDS: &[&str] = &[
     "export_meeting_file",
     "inspect_meeting_file",
     "import_meeting_file",
+    "save_meeting_file",
+    "open_meeting_file",
+    "take_opened_files",
     "search",
     "list_actions",
     "set_action_status",
@@ -331,9 +334,15 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             let (c, data) = (core.clone(), a.s("data")?);
             ok(blocking(move || crate::share::decode_base64(&data).and_then(|b| c.import_meeting_file(&b, &options))).await?.map_err(e)?)
         }
+        "open_meeting_file" => {
+            let (c, path) = (core.clone(), std::path::PathBuf::from(a.s("path")?));
+            ok(blocking(move || c.open_meeting_file(&path)).await?.map_err(e)?)
+        }
+        // Files the OS asks the app to open: none outside the app.
+        "take_opened_files" => ok(Vec::<String>::new()),
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).
-        "save_export" | "print_window" | "open_main" => ok(Value::Null),
+        "save_export" | "save_meeting_file" | "print_window" | "open_main" => ok(Value::Null),
         "search" => ok(db.search_in(&a.s("query")?, 100, a.opt("projectId")?).map_err(e)?),
         "list_actions" => ok(db.list_actions(&a.opt::<ActionFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "set_action_status" => {

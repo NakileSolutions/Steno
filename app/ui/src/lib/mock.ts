@@ -1019,6 +1019,12 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return { meeting_id: id, status: 'created' } satisfies ImportOutcome;
     },
+    // App only: the save window and the files the OS opens (the page downloads and picks files itself).
+    save_meeting_file: () => null,
+    take_opened_files: () => [],
+    open_meeting_file: () => {
+      throw 'Ouvrir un fichier par son chemin : seulement dans l’app.';
+    },
     print_window: () => null,
     open_main: () => null,
     pause_meeting: () => {

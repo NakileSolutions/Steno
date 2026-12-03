@@ -1,0 +1,100 @@
+// `.steno` files against the fake backend (mock.ts, whose files hold JSON instead of a zip):
+// share a meeting (download), then open files with the file picker.
+import { expect, test, type Download, type Page } from '@playwright/test';
+
+const detail = (page: Page) => page.getByRole('region', { name: 'Détail de la réunion' });
+
+async function content(download: Download): Promise<Buffer> {
+  return (await download.createReadStream()).toArray().then((c) => Buffer.concat(c));
+}
+
+/** The fake backend's file, with `edit` applied to its JSON. */
+function edited(file: Buffer, edit: (json: Record<string, unknown>) => void): Buffer {
+  const json = JSON.parse(file.toString('utf8')) as Record<string, unknown>;
+  edit(json);
+  return Buffer.from(JSON.stringify(json), 'utf8');
+}
+
+/** « Ouvrir un fichier Sténo… » in the meeting list (shown next to the open meeting). */
+async function openFile(page: Page, buffer: Buffer, name = 'reunion.steno') {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Ouvrir un fichier Sténo…' }).click()]);
+  await chooser.setFiles({ name, mimeType: 'application/x-steno', buffer });
+}
+
+test.describe('fichiers .steno', () => {
+  test('partager une réunion, puis ouvrir des fichiers reçus', async ({ page }) => {
+    // A confidential meeting cannot be shared: the entry says why.
+    await page.goto('/#/meetings/one-on-one-thomas?tab=transcript');
+    await detail(page).getByRole('button', { name: /Exporter la transcription/ }).click();
+    const blocked = page.getByRole('menuitem', { name: /Partager en fichier Sténo/ });
+    await expect(blocked).toBeDisabled();
+    await expect(blocked).toHaveAttribute('title', 'Réunion confidentielle : partage impossible.');
+    await page.keyboard.press('Escape');
+
+    // Share: the transcript goes in only when asked.
+    await page.goto('/#/meetings/daily-orion');
+    await detail(page).getByRole('button', { name: 'Exporter', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Partager en fichier Sténo/ }).click();
+    const share = page.getByRole('dialog', { name: 'Partager en fichier Sténo' });
+    await expect(share.getByRole('checkbox', { name: /Inclure la transcription/ })).not.toBeChecked();
+    await share.getByRole('checkbox', { name: /Inclure la transcription/ }).check();
+    const [download] = await Promise.all([page.waitForEvent('download'), share.getByRole('button', { name: 'Télécharger' }).click()]);
+    expect(download.suggestedFilename()).toBe('daily-orion.steno');
+    await expect(share).toBeHidden();
+    const file = await content(download);
+    const json = JSON.parse(file.toString('utf8')) as { transcript: boolean; sender: string; segments: unknown[] };
+    expect(json.transcript).toBe(true);
+    expect(json.sender).toBe('Camille');
+    expect(json.segments.length).toBeGreaterThan(0);
+
+    // The user's own meeting: opened directly, no window.
+    await openFile(page, file);
+    await expect(page).toHaveURL(/#\/meetings\/daily-orion$/);
+    await expect(page.getByRole('dialog', { name: 'Importer une réunion' })).toBeHidden();
+
+    // A meeting received from someone else: the window shows what the file holds, nothing is
+    // imported before « Importer ».
+    const received = edited(file, (j) => {
+      j.share_id = 'share-synthetic-received';
+      j.sender = 'Inès Garnier';
+      (j.meeting as Record<string, unknown>).title = 'Revue reçue';
+    });
+    await openFile(page, received);
+    const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
+    await expect(dialog).toContainText('Revue reçue');
+    await expect(dialog).toContainText('Envoyée par Inès Garnier');
+    await expect(dialog).toContainText('Nom saisi par l’expéditeur, non vérifié.');
+    await expect(dialog).toContainText('Transcription incluse');
+    await expect(dialog.getByRole('checkbox', { name: /Confidentielle/ })).not.toBeChecked();
+    await expect(dialog.getByRole('combobox', { name: 'Projet de la réunion importée' })).toHaveValue('');
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('link', { name: /Revue reçue/ })).toHaveCount(0);
+
+    await openFile(page, received);
+    await dialog.getByRole('button', { name: 'Importer' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(detail(page).getByRole('heading', { name: 'Revue reçue' })).toBeVisible();
+    await expect(detail(page).getByText(/Importée de Inès Garnier le .* \(exportée le .*\)/)).toBeVisible();
+
+    // A newer export of it: its meeting opens and offers the update, with both senders.
+    const newer = edited(received, (j) => {
+      j.exported_at = new Date(Date.now() + 60_000).toISOString();
+      j.sender = 'Inès G.';
+    });
+    await openFile(page, newer);
+    await expect(detail(page).getByRole('heading', { name: 'Revue reçue' })).toBeVisible();
+    const banner = detail(page).getByRole('status').filter({ hasText: 'Une version plus récente' });
+    await expect(banner).toContainText('reçue de Inès G.');
+    await expect(banner).toContainText('Import précédent : Inès Garnier.');
+    await banner.getByRole('button', { name: 'Mettre à jour' }).click();
+    await expect(page.getByText('Réunion mise à jour.')).toBeVisible();
+    await expect(banner).toBeHidden();
+    await expect(detail(page).getByText(/Importée de Inès G\. le/)).toBeVisible();
+
+    // Not a Sténo file: the error, and no window.
+    await openFile(page, Buffer.from('not a steno file'), 'faux.steno');
+    await expect(page.getByText('Ce fichier n’est pas un fichier Sténo.')).toBeVisible();
+    await expect(dialog).toBeHidden();
+  });
+});

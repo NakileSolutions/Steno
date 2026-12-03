@@ -15,6 +15,7 @@
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
   import { pickable, projectName, projects } from '../lib/projects.svelte';
+  import { pickStenoFile } from '../lib/stenoFiles.svelte';
 
   let query = $state('');
   let period = $state<'all' | '7' | '30' | 'custom'>('all');
@@ -129,6 +130,7 @@
     <header class="lhead">
       <div class="row">
         <h1 class="grow">{t('Réunions')}</h1>
+        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion reçue en fichier Sténo (.steno)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
         <button class="btn ghost sm" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)} aria-expanded={showFilters} aria-controls="mfilters">
           {t('Filtres')}{#if activeFilters}{' · '}{activeFilters}{/if}
         </button>

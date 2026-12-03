@@ -16,6 +16,9 @@
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import CommandPalette from '../lib/components/CommandPalette.svelte';
+  import ShareDialog from '../lib/components/ShareDialog.svelte';
+  import ImportDialog from '../lib/components/ImportDialog.svelte';
+  import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
   import Search from './Search.svelte';
@@ -109,6 +112,9 @@
   onMount(() => {
     initRecent();
     initProjects();
+    // `.steno` files opened from the OS (double-click, "Open with"), also those received at
+    // launch, before this screen was ready.
+    return initOpenedFiles();
   });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
@@ -327,6 +333,8 @@
 </div>
 
 <CommandPalette bind:open={paletteOpen} sidebarCollapsed={collapsed} ontogglesidebar={toggle} />
+<ShareDialog />
+<ImportDialog />
 
 <style>
   .shell {

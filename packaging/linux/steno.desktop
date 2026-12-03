@@ -6,13 +6,14 @@ GenericName=Meeting assistant
 GenericName[fr]=Assistant de réunion
 Comment=Local meeting assistant: live transcription, minutes and voice searches
 Comment[fr]=Assistant de réunion local : transcription en direct, comptes rendus et recherches à la voix
-Exec=@EXEC@
+Exec=@EXEC@ %f
 Icon=steno
 Terminal=false
 Categories=Office;AudioVideo;Utility;
 Keywords=meeting;transcription;minutes;réunion;compte rendu;teams;slack;zoom;
 StartupNotify=true
 StartupWMClass=steno-app
+MimeType=application/x-steno;
 Actions=Toggle;Aside;Note;
 
 [Desktop Action Toggle]

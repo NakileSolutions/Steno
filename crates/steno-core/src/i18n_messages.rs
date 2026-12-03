@@ -145,6 +145,7 @@ static TABLE: &[(&str, &str)] = &[
     ("écriture du fichier Sténo", "writing the Sténo file"),
     ("réunion confidentielle : partage impossible", "confidential meeting: it cannot be shared"),
     ("cette réunion n'a pas encore eu lieu", "this meeting has not taken place yet"),
+    ("impossible de lire {}", "cannot read {}"),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),

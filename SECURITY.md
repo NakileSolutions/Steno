@@ -130,7 +130,10 @@ Only the latest version of the main branch receives security fixes.
   it is run, and the import makes no AI call and queues no job. Imported meetings keep the
   confidential flag you choose (or their project's). The sender's name in a file is free text and
   proves nothing and nothing depends on it: a newer file replaces a meeting imported before only
-  when you explicitly ask for it (`steno import --update`).
+  when you explicitly ask for it (`steno import --update`, "Update" in the app).
+  A file opened from the OS (double-click, "Open with") is checked like any `.steno` file: only a
+  regular `*.steno` file is read, with the same bound, and nothing is imported without a click in
+  the window that shows what it holds.
 - **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the

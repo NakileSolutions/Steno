@@ -25,6 +25,7 @@ use crate::model::Meeting;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::io::{Cursor, Write};
+use std::path::Path;
 
 /// `format` of every `.steno` manifest.
 pub const FORMAT: &str = "steno";
@@ -252,6 +253,15 @@ pub struct SharedMeetingPreview {
     pub refs: usize,
 }
 
+/// A `.steno` file read from a path (`open_meeting_file`): its content, so that the import uses
+/// exactly what was previewed, and what it holds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OpenedFile {
+    /// The file as read, in base64 (what `import_meeting_file` takes).
+    pub data: String,
+    pub preview: SharePreview,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExistingMeeting {
     pub meeting_id: String,
@@ -317,6 +327,40 @@ pub fn decode_base64(data: &str) -> Result<Vec<u8>> {
     inbound::bytes::decode_base64(data, MAX_FILE_BYTES).map_err(|e| match inbound::refusal(&e) {
         Some(Refusal::TooLarge { .. }) => too_large(),
         _ => e,
+    })
+}
+
+/// The path names a `.steno` file: its extension is `steno`, whatever the case.
+#[must_use]
+pub fn has_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// Reads the `.steno` file at `path` (a path the OS or the user gave: untrusted), with a bound
+/// whatever size the file system reports: only a regular file named `*.steno` is opened (a folder,
+/// a device or a pipe is refused before it is opened, so nothing blocks on it), at most
+/// [`MAX_FILE_BYTES`] are accepted and one more byte is read. Its content is not checked here:
+/// [`read`] does it.
+///
+/// # Errors
+///
+/// Fails for a path without the `.steno` extension, one that is not a regular file, a file that
+/// cannot be read, and a file over [`MAX_FILE_BYTES`].
+pub fn read_file(path: &Path) -> Result<Vec<u8>> {
+    if !has_extension(path) {
+        bail!("ce fichier n'est pas un fichier Sténo");
+    }
+    if !std::fs::metadata(path).with_context(|| format!("impossible de lire {}", path.display()))?.is_file() {
+        bail!("ce fichier n'est pas un fichier Sténo");
+    }
+    let file = std::fs::File::open(path).with_context(|| format!("impossible de lire {}", path.display()))?;
+    // Checked again on the opened file: the path may have been replaced in between.
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        bail!("ce fichier n'est pas un fichier Sténo");
+    }
+    inbound::bytes::read_bounded(file, MAX_FILE_BYTES as u64).map_err(|e| match inbound::refusal(&e) {
+        Some(Refusal::TooLarge { .. }) => too_large(),
+        _ => e.context(format!("impossible de lire {}", path.display())),
     })
 }
 

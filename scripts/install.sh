@@ -154,6 +154,11 @@ if [ "$OS" = Linux ]; then
     rm -rf "$HOME/.local/lib/steno"
     rm -f "$HOME/.local/bin/steno" "$HOME/.local/bin/steno-app" "$HOME/.local/share/applications/steno.desktop"
     for s in 32x32 128x128 256x256; do rm -f "$HOME/.local/share/icons/hicolor/$s/apps/steno.png"; done
+    # Its `.steno` MIME type: the package installs its own in /usr/share/mime.
+    if [ -e "$HOME/.local/share/mime/packages/steno.xml" ]; then
+      rm -f "$HOME/.local/share/mime/packages/steno.xml"
+      command -v update-mime-database >/dev/null && update-mime-database "$HOME/.local/share/mime" || true
+    fi
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
   fi
   say ""

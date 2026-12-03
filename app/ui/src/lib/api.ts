@@ -11,7 +11,7 @@ import type {
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
-  AgentCapabilities, LocalModelStatus, ImportOutcome, SharePreview,
+  AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -307,12 +307,19 @@ export const api = {
   /** The meeting as a `.steno` file (base64), with its transcript (never the asides) when asked. */
   exportMeetingFile: (id: string, transcript = false) =>
     call<string>('export_meeting_file', transcript ? { id, transcript } : { id }),
-  /** What a `.steno` file holds and the local meeting it already is; nothing is written. */
-  inspectMeetingFile: async (file: Blob) => call<SharePreview>('inspect_meeting_file', { data: await fileBase64(file) }),
-  /** Imports a `.steno` file; `update`: a newer export of a meeting imported before replaces its content. */
-  importMeetingFile: async (file: Blob, options: { projectId?: number | null; confidential?: boolean; update?: boolean } = {}) =>
+  /** App: "Save as…" window, then the `.steno` file written by the core; the path, or null if cancelled. */
+  saveMeetingFile: (id: string, transcript = false) =>
+    call<string | null>('save_meeting_file', transcript ? { id, transcript } : { id }),
+  /** What a `.steno` file (base64) holds and the local meeting it already is; nothing is written. */
+  inspectMeetingFile: (data: string) => call<SharePreview>('inspect_meeting_file', { data }),
+  /** The `.steno` file at `path`, read by the core (bounded): its content and what it holds; nothing is written. */
+  openMeetingFile: (path: string) => call<OpenedMeetingFile>('open_meeting_file', { path }),
+  /** App: the `.steno` files the OS asked Sténo to open since the last call (taken once). */
+  takeOpenedFiles: () => call<string[]>('take_opened_files'),
+  /** Imports a `.steno` file (base64); `update`: a newer export of a meeting imported before replaces its content. */
+  importMeetingFile: (data: string, options: { projectId?: number | null; confidential?: boolean; update?: boolean } = {}) =>
     call<ImportOutcome>('import_meeting_file', {
-      data: await fileBase64(file),
+      data,
       ...(options.projectId ? { projectId: options.projectId } : {}),
       ...(options.confidential ? { confidential: true } : {}),
       ...(options.update ? { update: true } : {}),

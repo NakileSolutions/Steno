@@ -829,6 +829,8 @@ type SharePreview = { kind: "meeting"; sender: string | null; exported_at: strin
   existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */;
               from: string | null /* sender named by the file it was imported from (informative only); null for the user's own meeting */ } | null };
 type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
+// A `.steno` file read from a path (`open_meeting_file`): imported as previewed.
+type OpenedMeetingFile = { data: string /* the file as read, in base64: what `import_meeting_file` takes */; preview: SharePreview };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
   kind: "segment" | "report"; snippet: string; ts: string | null };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
@@ -952,6 +954,9 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `export_meeting_file` | `id, transcript?: boolean` (default `false`) | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below). Gives the meeting its share id the first time. Refused for a confidential meeting and for a planned or live one |
 | `inspect_meeting_file` | `data: string` (base64, 32 MB at most) | `SharePreview`: what the file holds and the local meeting it already is; nothing is written |
 | `import_meeting_file` | `data: string` (base64, 32 MB at most), `projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there: nothing written) or `updated` (with `update`, a newer export of a meeting imported before). Refused, writing nothing, for an unknown or archived project |
+| `save_meeting_file` | `id, transcript?: boolean` (default `false`) | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
+| `open_meeting_file` | `path: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, and what it holds (as `inspect_meeting_file`); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most (see "`.steno` files", Opening a file) |
+| `take_opened_files` | — | `string[]` (app: paths of the `.steno` files the OS asked Sténo to open since the last call, oldest first, taken once; `[]` outside the app) |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
 | `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
@@ -1106,6 +1111,49 @@ references (`report_refs`), actions with their status and their check (`checked_
 zone). It is confidential when asked, when its project is, or when its title has an excluded word
 (Settings → Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
 
+**Sharing in the app.** A meeting's export menus (summary and transcript tabs) offer « Partager en
+fichier Sténo… », unavailable with the reason for a confidential, planned or live meeting. A window
+asks whether the transcript goes in (unticked by default; the summary, decisions, actions and their
+links always do), then `save_meeting_file` in the app, or `export_meeting_file` and a download of
+the decoded bytes elsewhere (web interface, fake backend).
+
+**Opening a file.** Every way in leads to the same flow: Meetings → « Ouvrir un fichier Sténo… »
+and the ⌘K palette (a file picker filtered on `.steno`; the interface reads the file in base64,
+refuses one over 32 MB before reading it, and calls `inspect_meeting_file`), or the OS (below:
+`open_meeting_file`). Then, from the preview: `existing` and not `newer` → that meeting opens, no
+window; `existing.newer` → that meeting opens with a banner naming the file's sender and
+`existing.from`, whose « Mettre à jour » calls `import_meeting_file` with `update: true` (« Ignorer »
+forgets it); otherwise a confirmation window shows the title, date, sender (with « Nom saisi par
+l'expéditeur, non vérifié »), the numbers of sentences, decisions, actions and links, and whether
+the transcript is in it, and asks for the project (none by default, or an existing non-archived one)
+and confidentiality (unticked by default). Nothing is imported before « Importer »; the core's
+errors are shown as they come; after the import the meeting opens. An imported meeting shows
+« Importée de <sender> le <date> (exportée le <date>) » under its title, the sender as plain text.
+Files are taken one at a time: the next waits until the window of the previous one is closed.
+
+**Opening from the OS.** The file association declares the extension `steno`: on macOS the
+exported type `app.getsteno.steno.meeting` (conforms to `public.data`, MIME type
+`application/x-steno`), Sténo being its owner and viewer (`bundle.fileAssociations` in
+`app/src-tauri/tauri.conf.json`); on Linux the MIME type `application/x-steno`
+(`packaging/linux/steno-mime.xml`, glob `*.steno`, a subclass of `application/zip`), installed in
+`mime/packages/` by `make install` (`~/.local/share`, then `update-mime-database`) and by the
+`.deb` (`/usr/share/mime/packages/steno.xml`), and declared by the desktop entries
+(`MimeType=application/x-steno;`, `Exec=… %f`). A double-click, « Open with Sténo » or
+`steno-app <file.steno>` reaches the app as a `file://` URL (macOS: `RunEvent::Opened`, at launch
+too) or as an argument (Linux: to the new process, or through `tauri-plugin-single-instance` to
+the one already running, which keeps the second launch's working folder for a relative path). The
+app (`app/src-tauri/src/opened.rs`) keeps only the paths of existing regular files named `*.steno`
+(16 at most per call, no repeats; options, other files, folders, devices and URLs of any other
+scheme than `file` are ignored), shows the main window and emits `steno://opened-files` (payload
+`null`) to it; the paths wait until the interface takes them with `take_opened_files`, which it
+calls when its main screen starts (files received at launch, before the page was ready) and on
+each `steno://opened-files`. It then opens each one with `open_meeting_file`: the core reads the
+path again, untrusted (regular `*.steno` file, refused over 32 MB without reading more than one
+byte past it, a folder, a device or a pipe refused before it is opened), checks the content like
+any `.steno` file, and returns it in base64 with its preview, so that the import uses exactly what
+was previewed. `save_meeting_file`, `open_meeting_file` and `take_opened_files` answer the main
+window only.
+
 ### Événements (`listen`)
 
 | Événement | Charge |
@@ -1219,6 +1267,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Input | Source | Contract |
 |---|---|---|
 | `.steno` files | a file the user receives (`inspect_meeting_file`, `import_meeting_file`, `steno import`) | [§5 `.steno` files](#steno-files) |
+| Paths from the OS | a `.steno` file the OS asks the app to open: double-click, « Open with », `steno-app <file>` (`take_opened_files`, `open_meeting_file`) | [§5 `.steno` files](#steno-files), Opening from the OS |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |
 | `report.templates` | settings saved by the user or imported with team settings | [§4 Réglages](#4-réglages), `report.templates` |
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |

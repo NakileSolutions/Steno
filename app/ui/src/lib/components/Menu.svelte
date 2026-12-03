@@ -3,7 +3,16 @@
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
 
-  export type MenuItem = { label: string; icon?: string; hint?: string; action: () => void | Promise<void>; separatorBefore?: boolean };
+  export type MenuItem = {
+    label: string;
+    icon?: string;
+    hint?: string;
+    action: () => void | Promise<void>;
+    separatorBefore?: boolean;
+    /** Shown but not available; `title` says why. */
+    disabled?: boolean;
+    title?: string;
+  };
 
   let { label, icon, items, title, children }: { label?: string; icon?: string; items: MenuItem[]; title?: string; children?: Snippet } = $props();
 
@@ -20,6 +29,7 @@
     }
   }
   async function run(it: MenuItem) {
+    if (it.disabled) return;
     open = false;
     await it.action();
   }
@@ -36,7 +46,7 @@
       {#each items as it (it.label)}
         {#if it.separatorBefore}<li class="sep" role="separator"></li>{/if}
         <li role="none">
-          <button role="menuitem" onclick={() => run(it)}>
+          <button role="menuitem" onclick={() => run(it)} disabled={it.disabled} title={it.title}>
             {#if it.icon}<Icon name={it.icon} size={14} />{/if}
             <span class="grow">{it.label}</span>
             {#if it.hint}<span class="hint">{it.hint}</span>{/if}
@@ -78,6 +88,7 @@
     cursor: pointer;
   }
   .pop button:hover, .pop button:focus-visible { background: var(--accent-soft); }
+  .pop button:disabled { opacity: 0.5; cursor: default; background: none; }
   /* `all: unset` above also resets the outline; restore the keyboard focus ring (WCAG 2.4.7). */
   .pop button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .hint { color: var(--text-3); font-size: var(--fs-micro); }
