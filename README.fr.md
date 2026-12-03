@@ -445,6 +445,33 @@ fixtures/            réunion synthétique de 45 min et faux CLI d'agent pour le
 docs/                contrats entre composants, adaptateurs d'agent, spikes
 ```
 
+## FAQ
+
+**Pourquoi l'installeur signe-t-il l'app sur mon Mac ?** Sténo n'a pas de compte développeur
+Apple : l'app n'est pas notariée et macOS bloquerait une copie téléchargée. L'installeur vérifie
+d'abord le paquet (`SHA256SUMS` signé, attestation GitHub), puis le signe sur votre Mac avec un
+certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »), pour que macOS garde
+les autorisations micro et audio système d'une mise à jour à l'autre. Voir
+[Installation](#installation) et [`SECURITY.md`](SECURITY.md).
+
+**Est-ce qu'il rejoint l'appel comme un robot ?** Non. Il écoute votre ordinateur : votre micro
+et le son de l'application d'appel. Personne dans l'appel ne le voit, c'est pourquoi Sténo
+propose un message pour prévenir les participants. Il ne capte que l'audio, jamais l'écran ni la
+vidéo.
+
+**Quels modèles de transcription ?** Parakeet v3 et Canary, exécutés sur votre ordinateur
+(FluidAudio, avec la détection de voix Silero, sur macOS ; sherpa-onnx sur Linux). Ils sont
+téléchargés une fois, à l'installation.
+
+**Combien ça coûte ?** Sténo est gratuit (MIT). Les comptes rendus et les questions utilisent
+l'abonnement de la CLI d'agent que vous avez déjà, ou l'IA locale, qui ne coûte rien. Sténo ne
+transmet pas les clés d'API de l'environnement à l'agent : il ne le fait jamais passer à la
+facturation à l'usage sans votre accord.
+
+**Windows ?** Non pris en charge : la capture du son des applications d'appel et l'exécution des
+modèles de transcription sont écrites pour chaque système (sidecar Swift sur macOS, PulseAudio /
+PipeWire sur Linux), et il n'en existe pas encore de version Windows.
+
 ## Développement
 
 ```bash

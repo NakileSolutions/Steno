@@ -439,6 +439,31 @@ Component interfaces are described in [`docs/contracts.md`](docs/contracts.md), 
 [`docs/adapters.md`](docs/adapters.md), the original plan in [`PLAN.md`](PLAN.md), the project
 status in [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
+## FAQ
+
+**Why does the installer sign the app on my Mac?** Sténo has no Apple developer account, so the
+app is not notarized and macOS would block a downloaded copy. The installer first checks the
+package (signed `SHA256SUMS`, GitHub artifact attestation), then signs it on your Mac with a
+certificate created once in your keychain ("Steno Local Signing 2"), so macOS keeps the
+microphone and system audio permissions across updates. See [Installation](#installation) and
+[`SECURITY.md`](SECURITY.md).
+
+**Does it join the call as a bot?** No. It listens to your computer: your microphone and the
+call app's audio. Nobody in the call sees it, which is why Sténo offers a message to tell the
+participants. It captures audio only, never the screen or video.
+
+**Which speech models does it use?** Parakeet v3 and Canary, run on your computer (FluidAudio,
+with Silero voice detection, on macOS; sherpa-onnx on Linux). They are downloaded once, at
+installation.
+
+**What does it cost?** Sténo is free (MIT). Summaries and questions use the subscription of the
+agent CLI you already have, or the local AI, which costs nothing. Sténo does not pass the
+environment's API keys to the agent, so it never switches it to API billing unless you allow it.
+
+**Windows?** Not supported: capturing a call app's audio and running the speech models are
+written for each system (a Swift sidecar on macOS, PulseAudio / PipeWire on Linux), and there is
+no Windows version of them yet.
+
 ## Contributing
 
 Contributions are welcome: open an issue to discuss before a large change, and run
