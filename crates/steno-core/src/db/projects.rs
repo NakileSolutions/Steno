@@ -286,6 +286,11 @@ impl Db {
         })
     }
 
+    /// Whether one of the project's meetings is being listened to (status `live`).
+    pub(crate) fn project_has_live_meeting(&self, id: i64) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM meetings WHERE project_id=?1 AND status='live')", [id], |r| r.get(0)))
+    }
+
     /// Finished meetings without a project whose title was given, not inferred, newest first.
     pub(crate) fn titled_meetings_without_project(&self) -> Result<Vec<TitledMeeting>> {
         self.with(|c| {

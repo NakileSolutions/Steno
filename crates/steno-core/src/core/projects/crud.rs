@@ -74,6 +74,15 @@ impl Core {
     /// Deletes a project. Its meetings are detached, or deleted with `delete_meetings`. Its queued
     /// and running work is cancelled.
     pub fn delete_project(&self, id: i64, delete_meetings: bool) -> Result<()> {
+        self.remove_project(id, delete_meetings)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
+    /// Deletes a project as [`Core::delete_project`] does, without telling the windows: the caller
+    /// emits `MeetingsChanged`, once for a bulk deletion. Returns how many meetings it had, deleted
+    /// with it or detached.
+    pub(in crate::core) fn remove_project(&self, id: i64, delete_meetings: bool) -> Result<usize> {
         let (ids, withdrawn) = self.inner.db.delete_project(id, delete_meetings)?;
         self.inner.settle(&withdrawn);
         if delete_meetings {
@@ -87,8 +96,7 @@ impl Core {
             }
         }
         self.sync_live_project(&ids, None);
-        self.inner.emit(CoreEvent::MeetingsChanged);
-        Ok(())
+        Ok(ids.len())
     }
 
     /// Adds a document to the project's base context (content in base64).

@@ -70,6 +70,15 @@ impl Core {
     }
 
     pub fn delete_meeting(&self, id: &str) -> Result<()> {
+        self.remove_meeting(id)?;
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
+    }
+
+    /// Deletes a meeting and what Sténo kept of it elsewhere (run and cache folders, the agent's
+    /// session, its automatic export; the backups are marked outdated), without telling the
+    /// windows: the caller emits `MeetingsChanged`, once for a bulk deletion.
+    pub(super) fn remove_meeting(&self, id: &str) -> Result<()> {
         // Id checked before any deletion: never a folder outside `runs`/`cache`.
         let (Some(run), Some(cache)) =
             (crate::paths::meeting_subdir(&crate::paths::runs_dir(), id), crate::paths::meeting_subdir(&crate::paths::cache_dir(), id))
@@ -84,7 +93,6 @@ impl Core {
         agents::forget_sessions(&[agents::RunTrace::new(run.clone(), provider.as_deref(), session_id.as_deref())]);
         let _ = std::fs::remove_dir_all(run);
         let _ = std::fs::remove_dir_all(cache);
-        self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())
     }
 

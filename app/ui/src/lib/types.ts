@@ -181,6 +181,28 @@ export type SharedMeetingPreview = {
 
 export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };
 
+/** Why an item of a bulk deletion is left out. */
+export type BulkSkipReason = 'live' | 'planned' | 'not_found' | 'failed';
+
+/** An item left out of a bulk deletion: never deleted, never silently. */
+export type BulkSkipped<Id> = {
+  id: Id;
+  /** The meeting's title or the project's name; `null` when there is none, or not found. */
+  title: string | null;
+  reason: BulkSkipReason;
+};
+
+/**
+ * Several meetings (`Id` = string) or projects (`Id` = number) deleted at once, or what would be
+ * (preview): `deleted` in the order given, `skipped` with the reason.
+ */
+export type BulkOutcome<Id> = {
+  deleted: Id[];
+  skipped: BulkSkipped<Id>[];
+  /** Projects only: meetings of the deleted projects, deleted with them or detached. */
+  meetings?: number;
+};
+
 /** A `.steno` file read from a path (`open_meeting_file`): its content, imported as previewed. */
 export type OpenedMeetingFile = {
   /** The file as read, in base64: what `import_meeting_file` takes. */

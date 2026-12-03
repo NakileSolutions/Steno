@@ -47,6 +47,33 @@ pub(crate) fn checked_len(field: &str, len: usize, max: usize) -> Result<()> {
     Ok(())
 }
 
+/// A list of identifiers from outside (the items an action applies to): refused over `max` items,
+/// counted as given, or when one of them is not `valid`, naming `field` (and the identifier, on one
+/// line and cut, never as given). Repeats are dropped, each identifier kept where it first appears.
+///
+/// # Errors
+///
+/// Fails when the list is longer than `max`, or when an item is not `valid`.
+pub(crate) fn checked_ids<T: Clone + Eq + std::hash::Hash + std::fmt::Display>(
+    field: &str,
+    items: &[T],
+    max: usize,
+    valid: impl Fn(&T) -> bool,
+) -> Result<Vec<T>> {
+    checked_len(field, items.len(), max)?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if !valid(item) {
+            return Err(anyhow!("identifiant invalide dans {field} : « {} »", super::text::single_line(&item.to_string(), 64)));
+        }
+        if seen.insert(item.clone()) {
+            out.push(item.clone());
+        }
+    }
+    Ok(out)
+}
+
 /// A list of short texts kept from a setting or a file (words, titles, identifiers): each entry
 /// on one line ([`super::text::single_line`]), never cut: an entry longer than `max_chars` once
 /// cleaned is dropped (a cut word or identifier means something else, or could match what it
@@ -107,6 +134,27 @@ mod tests {
         assert_eq!(single_lines(&many, 500, 100).len(), 500);
         assert_eq!(single_lines(&many, 500, 100)[499], "mot-499");
         assert_eq!(single_lines::<&str>(&[], 5, 5), Vec::<String>::new());
+    }
+
+    #[test]
+    fn ids_are_bounded_checked_and_kept_once_in_order() {
+        let valid = |id: &String| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        let ids: Vec<String> = ["b", "a", "b", "c", "a"].map(String::from).to_vec();
+        assert_eq!(checked_ids("ids", &ids, 5, valid).unwrap(), ["b", "a", "c"]);
+        assert_eq!(checked_ids::<String>("ids", &[], 5, valid).unwrap(), Vec::<String>::new());
+        // The limit counts the items as given: repeats do not get round it.
+        let e = checked_ids("ids", &ids, 4, valid).unwrap_err().to_string();
+        assert_eq!(e, "trop d'éléments dans ids (plus de 4)");
+        // One invalid item refuses the whole list, named on one line and cut.
+        let bad: Vec<String> = vec!["a".into(), "../x\nnext".into()];
+        let e = checked_ids("ids", &bad, 5, valid).unwrap_err().to_string();
+        assert_eq!(e, "identifiant invalide dans ids : « ../x next »");
+        assert_eq!(localize("en", &e), "invalid identifier in ids: “../x next”");
+        let long = vec!["é".repeat(100)];
+        let e = checked_ids("ids", &long, 5, valid).unwrap_err().to_string();
+        assert_eq!(e, format!("identifiant invalide dans ids : « {}… »", "é".repeat(64)));
+        assert!(checked_ids("ids", &[0_i64, 3], 5, |id| *id > 0).is_err());
+        assert_eq!(checked_ids("ids", &[3_i64, 3, 1], 5, |id| *id > 0).unwrap(), [3, 1]);
     }
 
     #[test]

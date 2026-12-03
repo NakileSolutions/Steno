@@ -269,6 +269,76 @@ fn closed_stdout_ends_the_command_quietly() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// Ids listed by `steno meetings` in the data folder `h`.
+fn listed(h: &Path) -> Vec<String> {
+    let out = steno(h).args(["meetings"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_whitespace().last().map(String::from)).collect()
+}
+
+/// `steno meetings delete`: the app's bulk deletion from the command line. It shows what it
+/// deletes and leaves out, refuses without --yes when nobody can confirm, and leaves out a meeting
+/// being listened to and an unknown id, naming them.
+#[test]
+fn meetings_delete_asks_for_yes_then_deletes() {
+    let h = std::env::temp_dir().join(format!("steno-cli-meetings-delete-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    {
+        let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+        for (id, status) in [("review-a", "done"), ("review-b", "done"), ("kept", "done"), ("listening", "live")] {
+            db.insert_meeting(&steno_core::model::Meeting {
+                id: id.into(),
+                title: Some(format!("Synthetic {id}")),
+                title_source: Some("user".into()),
+                started_at: "2026-11-24T10:00:00+01:00".into(),
+                ended_at: None,
+                status: status.into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: None,
+            })
+            .unwrap();
+        }
+    }
+    let delete = |args: &[&str]| steno(&h).args(["meetings", "delete"]).args(args).stdin(Stdio::null()).output().unwrap();
+
+    // No terminal to confirm on, no --yes: what would be deleted is shown, nothing is deleted.
+    let out = delete(&["review-a", "review-b"]);
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+    assert!(!out.status.success(), "{stdout}");
+    assert!(stdout.contains("Synthetic review-a") && stdout.contains("Synthetic review-b"), "{stdout}");
+    assert!(stderr.contains("--yes"), "{stderr}");
+    assert_eq!(listed(&h).len(), 4);
+
+    let out = delete(&["review-a", "review-b", "review-a", "--yes"]);
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let mut left = listed(&h);
+    left.sort();
+    assert_eq!(left, ["kept", "listening"]);
+
+    // Left out and named, never deleted: a meeting being listened to, an unknown id (exit code 1).
+    let out = delete(&["listening", "unknown-id", "kept", "--yes"]);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(!out.status.success(), "{stdout}");
+    assert!(stdout.contains("Synthetic listening") && stdout.contains("unknown-id"), "{stdout}");
+    assert_eq!(listed(&h), ["listening"]);
+
+    // An id that cannot be a meeting's refuses the whole list.
+    let out = delete(&["listening", "../steno", "--yes"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("../steno"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        !steno(&h).args(["meetings", "--query", "x", "delete", "listening"]).output().unwrap().status.success(),
+        "list options or a subcommand"
+    );
+    assert_eq!(listed(&h), ["listening"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();

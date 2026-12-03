@@ -615,5 +615,12 @@ const en: Record<string, string> = {
   'Import précédent : expéditeur non indiqué.': 'Earlier import: sender not given.',
   'Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.': 'Names typed by the senders, not verified. The title, project and confidentiality stay yours.',
   'Ignorer': 'Ignore',
+
+  // Selection of several meetings or projects in their list
+  '{n} réunion sélectionnée': '{n} meeting selected',
+  '{n} réunions sélectionnées': '{n} meetings selected',
+  '{n} projet sélectionné': '{n} project selected',
+  '{n} projets sélectionnés': '{n} projects selected',
+  'Sélectionner « {title} »': 'Select “{title}”',
 };
 export default en;

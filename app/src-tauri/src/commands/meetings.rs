@@ -52,6 +52,30 @@ pub(crate) fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppStat
     st.core.delete_meeting(&id).map_err(er)
 }
 
+/// What deleting these meetings would delete and leave out; nothing is deleted.
+#[tauri::command]
+pub(crate) async fn preview_delete_meetings(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    ids: Vec<String>,
+) -> R<steno_core::core::BulkOutcome<String>> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.preview_delete_meetings(&ids)).await.map_err(|e| e.to_string())?.map_err(er)
+}
+
+/// Deleting meetings removes their folders: off the main thread.
+#[tauri::command]
+pub(crate) async fn delete_meetings(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    ids: Vec<String>,
+) -> R<steno_core::core::BulkOutcome<String>> {
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.delete_meetings(&ids)).await.map_err(|e| e.to_string())?.map_err(er)
+}
+
 #[tauri::command]
 pub(crate) fn rename_speaker(
     window: tauri::WebviewWindow,

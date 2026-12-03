@@ -30,6 +30,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use steno_core::core::Core;
 use steno_core::core::CoreOptions;
+use steno_core::core::SkipReason;
 use steno_core::db::Db;
 use steno_core::events::CoreEvent;
 use steno_core::live::SidecarSpec;
@@ -127,7 +128,10 @@ enum Cmd {
         action: SkillCmd,
     },
     /// Liste les réunions.
+    #[command(args_conflicts_with_subcommands = true)]
     Meetings {
+        #[command(subcommand)]
+        action: Option<MeetingsCmd>,
         #[arg(long)]
         query: Option<String>,
         #[arg(long, default_value_t = 30)]
@@ -185,6 +189,21 @@ enum SkillCmd {
     Install,
     /// Affiche où le skill et le serveur MCP sont installés.
     Status,
+}
+
+#[derive(Subcommand)]
+enum MeetingsCmd {
+    /// Deletes meetings (transcript, summary, requests, notes). Prints what will be deleted and what
+    /// is left out (a meeting being listened to or planned, an unknown id), then asks for
+    /// confirmation; without a terminal on the standard input, --yes is required.
+    Delete {
+        /// Ids of the meetings (`steno meetings` lists them), 1,000 at most.
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Deletes without asking for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -470,7 +489,11 @@ async fn run() -> Result<ExitCode> {
                 outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
             }
         }
-        Cmd::Meetings { query, limit } => {
+        Cmd::Meetings { action: Some(MeetingsCmd::Delete { ids, yes }), .. } => {
+            let core = open_core(None)?;
+            code = delete_meetings(&core, &ids, yes)?;
+        }
+        Cmd::Meetings { action: None, query, limit } => {
             let core = open_core(None)?;
             for m in core.db().list_meetings(&MeetingFilter { query, limit: Some(limit), ..Default::default() })? {
                 outln!(
@@ -558,6 +581,84 @@ async fn run() -> Result<ExitCode> {
     }
     std::io::stdout().flush()?;
     Ok(code)
+}
+
+/// A meeting's title on one line: a control character in it cannot drive the terminal.
+fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// `steno meetings delete`: the core's bulk deletion (`Core::delete_meetings`, the one the app
+/// uses), once the user has seen what it deletes and what it leaves out, and confirmed on a
+/// terminal unless `yes`. Without a terminal and without `yes`, nothing is deleted. Exit code 1
+/// when a meeting was left out or the user said no.
+fn delete_meetings(core: &Core, ids: &[String], yes: bool) -> Result<ExitCode> {
+    use std::io::IsTerminal as _;
+    let lang = core.settings().lang();
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    let localized = |e: anyhow::Error| anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}")));
+    let print_skipped = |skipped: &[steno_core::core::Skipped<String>]| -> std::io::Result<()> {
+        if skipped.is_empty() {
+            return Ok(());
+        }
+        outln!("{}", tr("Laissées de côté :", "Left out:"))?;
+        for s in skipped {
+            let why = match s.reason {
+                SkipReason::Live => tr("en cours d'écoute", "being listened to"),
+                SkipReason::Planned => tr("prévue, pas encore eu lieu", "planned, not taken place yet"),
+                SkipReason::NotFound => tr("introuvable", "not found"),
+                SkipReason::Failed => tr("échec de la suppression (voir steno.log)", "deletion failed (see steno.log)"),
+            };
+            outln!("  {}  {}  ({why})", one_line(s.title.as_deref().unwrap_or("—")), s.id)?;
+        }
+        Ok(())
+    };
+
+    let preview = core.preview_delete_meetings(ids).map_err(localized)?;
+    if !preview.deleted.is_empty() {
+        outln!("{}", tr("À supprimer :", "To delete:"))?;
+        for id in &preview.deleted {
+            let m = core.db().get_meeting(id)?;
+            let started = m.as_ref().map(|m| m.started_at.get(..16).unwrap_or("").replace('T', " ")).unwrap_or_default();
+            let title = m.and_then(|m| m.title).unwrap_or_default();
+            outln!("  {started}  {}  {id}", one_line(&title))?;
+        }
+    }
+    print_skipped(&preview.skipped)?;
+    if preview.deleted.is_empty() {
+        eprintln!("{}", tr("Aucune réunion à supprimer.", "No meeting to delete."));
+        return Ok(ExitCode::FAILURE);
+    }
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            bail!(tr(
+                "pas de terminal pour confirmer : rien n'a été supprimé ; relancez avec --yes pour supprimer ces réunions",
+                "no terminal to confirm: nothing was deleted; run again with --yes to delete these meetings"
+            ));
+        }
+        let n = preview.deleted.len();
+        eprint!(
+            "{}",
+            if lang == "en" {
+                format!("Delete {n} meeting(s) for good (transcript, summary, requests, notes)? [y/N] ")
+            } else {
+                format!("Supprimer définitivement {n} réunion(s) (transcription, compte rendu, demandes, notes) ? [o/N] ")
+            }
+        );
+        std::io::stderr().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "o" | "oui" | "y" | "yes") {
+            eprintln!("{}", tr("Rien n'a été supprimé.", "Nothing was deleted."));
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    // Only what the user saw; each meeting is checked again just before its deletion.
+    let done = core.delete_meetings(&preview.deleted).map_err(localized)?;
+    let n = done.deleted.len();
+    outln!("{}", if lang == "en" { format!("{n} meeting(s) deleted.") } else { format!("{n} réunion(s) supprimée(s).") })?;
+    print_skipped(&done.skipped)?;
+    Ok(if preview.skipped.is_empty() && done.skipped.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 fn log_event(ev: &CoreEvent) -> std::io::Result<()> {

@@ -11,7 +11,7 @@ import type {
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
-  AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview,
+  AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { t } from './i18n.svelte';
@@ -275,6 +275,10 @@ export const api = {
   renameMeeting: (id: string, title: string) => call<null>('rename_meeting', { id, title }),
   setConfidential: (id: string, on: boolean) => call<null>('set_confidential', { id, on }),
   deleteMeeting: (id: string) => call<null>('delete_meeting', { id }),
+  /** What deleting these meetings would delete and leave out (live, planned…); nothing is deleted. */
+  previewDeleteMeetings: (ids: string[]) => call<BulkOutcome<string>>('preview_delete_meetings', { ids }),
+  /** Deletes these meetings; those that cannot be are left out, with the reason. */
+  deleteMeetings: (ids: string[]) => call<BulkOutcome<string>>('delete_meetings', { ids }),
   renameSpeaker: (meetingId: string, label: string, displayName: string) =>
     call<null>('rename_speaker', { meetingId, label, displayName }),
   addNote: (meetingId: string, text: string) => call<Note>('add_note', { meetingId, text }),
@@ -370,6 +374,11 @@ export const api = {
   projectBrief: (id: number, meetingId?: string) => call<ProjectBrief>('project_brief', meetingId ? { id, meetingId } : { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
+  /** What deleting these projects would delete and leave out, with their meetings' count; nothing is deleted. */
+  previewDeleteProjects: (ids: number[], deleteMeetings: boolean) =>
+    call<BulkOutcome<number>>('preview_delete_projects', { ids, deleteMeetings }),
+  /** Deletes these projects; their meetings are detached, or deleted with `deleteMeetings`. */
+  deleteProjects: (ids: number[], deleteMeetings: boolean) => call<BulkOutcome<number>>('delete_projects', { ids, deleteMeetings }),
   addProjectFile: async (id: number, file: File) =>
     call<ProjectFile>('add_project_file', { id, name: file.name, data: await fileBase64(file) }),
   deleteProjectFile: (fileId: number) => call<null>('delete_project_file', { fileId }),
