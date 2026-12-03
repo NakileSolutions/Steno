@@ -313,6 +313,49 @@ fn lecture_de_la_derniere_version() {
     assert!(parse_release("pas du json").is_err());
 }
 
+/// The interface only gets a release page that is an https link to this repository's releases.
+#[test]
+fn only_the_repository_s_release_pages_are_linked() {
+    let page = format!("https://github.com/{REPO}/releases/tag/v0.9.0");
+    assert_eq!(release_page(&page).as_deref(), Some(page.as_str()));
+    let upper = format!("HTTPS://GitHub.com/{REPO}/releases/tag/v0.9.0");
+    assert_eq!(release_page(&upper).as_deref(), Some(upper.as_str()));
+    let base = format!("https://github.com/{REPO}/releases/tag/");
+    let at_limit = format!("{base}{}", "9".repeat(MAX_RELEASE_URL_BYTES - base.len()));
+    assert_eq!(release_page(&at_limit).as_deref(), Some(at_limit.as_str()));
+    for bad in [
+        format!("{at_limit}9"),
+        format!("http://github.com/{REPO}/releases/tag/v0.9.0"),
+        format!("https://github.com.example.test/{REPO}/releases/tag/v0.9.0"),
+        format!("https://example.test/{REPO}/releases/tag/v0.9.0"),
+        format!("https://user@github.com/{REPO}/releases/tag/v0.9.0"),
+        format!("https://github.com:8443/{REPO}/releases/tag/v0.9.0"),
+        "https://github.com/someone/else/releases/tag/v0.9.0".to_string(),
+        format!("https://github.com/{REPO}/archive/v0.9.0.zip"),
+        format!("https://github.com/{REPO}/releases/tag/v0.9.0 x"),
+        format!("javascript://github.com/{REPO}/releases/%0Aalert(1)"),
+        String::new(),
+    ] {
+        assert_eq!(release_page(&bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn release_notes_and_date_are_checked_before_they_are_shown() {
+    assert_eq!(release_notes("## Nouveautés\r\n- Export\u{1b}[2J\u{0}\n\n").as_deref(), Some("## Nouveautés\n- Export[2J"));
+    assert_eq!(release_notes(" \r\n\t"), None);
+    let at = "é".repeat(MAX_RELEASE_NOTES_CHARS);
+    assert_eq!(release_notes(&at).as_deref(), Some(at.as_str()));
+    assert_eq!(release_notes(&format!("{at}é")).as_deref(), Some(at.as_str()), "cut, never refused");
+    for kept in ["2026-12-01T10:00:00Z", "2026-12-01T11:00:00+01:00"] {
+        assert_eq!(release_date(kept).as_deref(), Some(kept));
+    }
+    let long = format!("2026-12-01T10:00:00.{}Z", "1".repeat(MAX_RELEASE_DATE_BYTES));
+    for bad in ["", "hier", "2026-12-01", "2026-12-01T10:00:00", "2026-12-01T10:00:00Z\n<b>", long.as_str()] {
+        assert_eq!(release_date(bad), None, "{bad:?}");
+    }
+}
+
 #[test]
 fn sources_modifiees_ou_autre_branche() {
     let d = tempfile::tempdir().unwrap();

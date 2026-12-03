@@ -52,13 +52,14 @@ pub(crate) enum Max {
     Bytes(usize),
 }
 
-/// A single-line field: refused over `max` characters, then cleaned as [`single_line`] does (which
-/// then has nothing to cut).
+/// A single-line field: refused over `max` characters, then cleaned as `single_line` does (which
+/// then has nothing to cut): control characters and line separators become spaces, runs of white
+/// space a single space, both ends trimmed.
 ///
 /// # Errors
 ///
 /// Refuses a text of more than `max` characters, naming `field`.
-pub(crate) fn checked_line(field: &str, s: &str, max: usize) -> Result<String> {
+pub fn checked_line(field: &str, s: &str, max: usize) -> Result<String> {
     within(field, s, Max::Chars(max))?;
     Ok(single_line(s, max))
 }

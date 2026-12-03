@@ -6,6 +6,8 @@
 //! Each input picks, and passes as parameters, its limits and what happens beyond them:
 //! - refused (the `checked_*` helpers, [`bytes`], [`zip`], [`date`], [`version`]): files and
 //!   protocol data, where a cut would change the meaning;
+//! - dropped past their limit ([`lines`]): the lines of a stream, read one by one, whose next line
+//!   is read as usual;
 //! - cleaned and cut ([`text::single_line`], [`text::block`], [`list::single_lines`]): texts and
 //!   lists that are shown or go into a prompt, and those kept in the settings.
 //!
@@ -15,6 +17,7 @@
 
 pub(crate) mod bytes;
 pub(crate) mod date;
+pub(crate) mod lines;
 pub(crate) mod list;
 pub(crate) mod text;
 pub(crate) mod url;

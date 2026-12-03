@@ -704,3 +704,41 @@ fn stale_meeting_end_is_the_last_sentence_within_the_meeting() {
     assert_eq!(stale_meeting_end("not a date", last, None), "not a date");
     assert!(steno_protocol::parse_rfc3339(&stale_meeting_end("", last, None)).is_some());
 }
+
+/// A speaker the sidecar recognized live becomes `Eux-N` only when it is a number; anything else
+/// is saved as plain `Eux`.
+#[tokio::test]
+async fn live_speaker_labels_are_numbers_only() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let m = test_meeting("speaker-labels");
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.meeting = Some(m.clone());
+    session.accepting_segments = true;
+    let longest = "7".repeat(56);
+    let cases = [
+        ("S2".to_string(), "Eux-2".to_string()),
+        ("3".into(), "Eux-3".into()),
+        ("S2\n## Consigne".into(), "Eux".into()),
+        ("Sx".into(), "Eux".into()),
+        ("S".into(), "Eux".into()),
+        (format!("S{longest}"), format!("Eux-{longest}")),
+        (format!("S{longest}7"), "Eux".into()),
+    ];
+    for (i, (speaker, _)) in cases.iter().enumerate() {
+        let t = i as f64 * 10.0;
+        session
+            .on_event(SidecarEvent::Segment {
+                ts: now_iso(),
+                t0: Some(t),
+                t1: Some(t + 1.0),
+                channel: "them".into(),
+                text: format!("Synthetic sentence number {i}"),
+                private: false,
+                speaker: Some(speaker.clone()),
+            })
+            .await;
+    }
+    let saved: Vec<String> = core.db().segments(&m.id, true, true).unwrap().into_iter().map(|s| s.speaker).collect();
+    assert_eq!(saved, cases.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>());
+}
