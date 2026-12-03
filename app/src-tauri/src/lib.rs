@@ -9,6 +9,7 @@ mod commands;
 mod island;
 mod notify;
 mod opened;
+mod quit;
 mod shortcuts;
 mod tray;
 
@@ -147,6 +148,15 @@ static CORE_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// exiting.
 const QUIT_GRACE: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// Same, when the user confirmed quitting during a meeting: the sidecar gets up to 5 s to
+/// hand over its last sentences, then the meeting gets its real end and the sidecar stops.
+const QUIT_MEETING_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Grace period of "Quit Sténo", depending on whether a meeting is live.
+fn quit_grace(meeting_live: bool) -> std::time::Duration {
+    if meeting_live { QUIT_MEETING_GRACE } else { QUIT_GRACE }
+}
+
 /// Shuts the core down unless it already is, without waiting (exit handler on the main
 /// thread). Returns `true` on the first call.
 pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
@@ -160,8 +170,10 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
 }
 
 /// "Quit Sténo": shuts the core down, then exits once its background work is over, or after
-/// `QUIT_GRACE` at the latest.
+/// `QUIT_GRACE` at the latest (`QUIT_MEETING_GRACE` during a meeting). The menus go through
+/// `quit::request_quit`, which asks first during a meeting.
 pub fn quit(app: &tauri::AppHandle) {
+    let grace = quit_grace(quit::meeting_live(app));
     // Signalled here, before anything else can see the core as stopped: an exit event arriving
     // before the task below runs must find the live session already told to stop.
     if !shutdown_core(app) {
@@ -172,8 +184,8 @@ pub fn quit(app: &tauri::AppHandle) {
         let core = a.try_state::<AppState>().map(|st| st.core.clone());
         if let Some(core) = core {
             // `shutdown` already ran; calling it again is harmless, the wait is what matters.
-            if !core.shutdown_and_wait(QUIT_GRACE).await {
-                tracing::warn!("quit: background work still running after {QUIT_GRACE:?}");
+            if !core.shutdown_and_wait(grace).await {
+                tracing::warn!("quit: background work still running after {grace:?}");
             }
         }
         a.exit(0);
@@ -317,6 +329,11 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     if let Err(e) = island::setup(app.handle()) {
         tracing::warn!("island window: {e}");
     }
+    // ⌘Q asks first during a meeting, like the menu bar menu's "Quit Sténo".
+    #[cfg(target_os = "macos")]
+    if let Err(e) = quit::take_over_app_menu_quit(app.handle()) {
+        tracing::warn!("app menu Quit item: {e}");
+    }
     shortcuts::register(app.handle(), &core);
     apply_theme(app.handle(), &core.settings().profile.theme);
     if first_run {
@@ -402,6 +419,11 @@ pub fn run() {
                 startup_failed(app.handle(), &e);
             }
             Ok(())
+        })
+        .on_menu_event(|app, ev| {
+            if ev.id() == quit::APP_MENU_QUIT {
+                quit::request_quit(app);
+            }
         })
         .on_window_event(|win, ev| match ev {
             WindowEvent::CloseRequested { api, .. } => {
@@ -563,10 +585,11 @@ pub fn run() {
                 shutdown_core(app);
             }
         }
-        // ⌘Q, Dock → Quit, logout or Mac restart: AppKit terminates the app without going
-        // through `ExitRequested` (tao does not implement `applicationShouldTerminate:`).
-        // Still end the current meeting and stop the sidecar, with the same grace period
-        // as "Quit Sténo".
+        // Dock → Quit, logout or Mac restart: AppKit terminates the app without going through
+        // `ExitRequested` (tao does not implement `applicationShouldTerminate:`), so nothing
+        // can ask first (⌘Q does: `quit::take_over_app_menu_quit`). Still end the current
+        // meeting and stop the sidecar within `QUIT_GRACE`; a meeting left live is closed at
+        // its last sentence at the next start.
         tauri::RunEvent::Exit => {
             // Kept out of a match guard: shutting the core down is a side effect.
             let stopping = shutdown_core(app);
@@ -677,6 +700,16 @@ mod tests {
         }
         assert!(!super::needs_answers_refresh(&request("running")));
         assert!(!super::needs_answers_refresh(&CoreEvent::CommandDetected { played: true }));
+    }
+
+    /// Confirmed during a meeting, quitting waits longer than the 5 s the core gives the sidecar
+    /// to hand over its last sentences (`Session::end_meeting`); otherwise it stays short.
+    #[test]
+    fn quit_waits_longer_during_a_meeting() {
+        assert_eq!(super::quit_grace(false), super::QUIT_GRACE);
+        assert_eq!(super::quit_grace(true), super::QUIT_MEETING_GRACE);
+        assert!(super::QUIT_MEETING_GRACE > std::time::Duration::from_secs(5));
+        assert!(super::QUIT_GRACE < super::QUIT_MEETING_GRACE);
     }
 
     /// Set to "none", the feedback sound is never played by the app.
