@@ -4,18 +4,32 @@
 
 *English · [Français](README.fr.md)*
 
-**A 100 % local meeting assistant for Mac and Linux (Debian, Ubuntu).** Sténo transcribes
-your calls (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) and your in-person
-meetings, writes the summary, and answers your spoken questions by searching your code, Jira,
-Confluence or Datadog. It uses the AI agent you already have (Claude Code, Codex, Gemini CLI,
-OpenCode…), with your own subscription. No audio ever leaves your computer, and **Sténo never
-publishes anything**: it reads, you publish.
+**A meeting assistant that runs on your Mac or Linux computer (Debian, Ubuntu).** Sténo
+transcribes your calls (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) and your
+in-person meetings, writes the summary, and answers your spoken questions by searching your code,
+Jira, Confluence or Datadog. It uses the AI agent you already have (Claude Code, Codex, Gemini
+CLI, OpenCode…), with your own subscription, or a local model that works offline. Audio and
+transcription never leave your computer, and **Sténo never publishes anything**: it reads, you
+publish.
 
 *One-minute tour (captions in French):*
 
 https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ![Meeting summary](docs/screenshots/detail-compte-rendu-clair.png)
+
+## Where does my data go?
+
+| What | Where |
+|---|---|
+| Audio capture and transcription | On your computer, always. |
+| Meetings, summaries, search, backups | On your computer (SQLite). No Sténo server, no account, no telemetry. |
+| Summary, spoken questions, links with your code and tools | The AI agent you choose: your agent CLI (Claude Code, Codex, Gemini CLI…), which sends text to its vendor under its terms, or the **local AI**, which sends nothing. Only text, never audio. |
+| Confidential meetings and asides | Never sent to an AI that leaves your computer. |
+
+Recording a meeting may require the participants' consent, depending on your country: Sténo
+offers a message to paste into the call chat. Details in [Privacy](#privacy) and
+[`SECURITY.md`](SECURITY.md).
 
 ## Features
 

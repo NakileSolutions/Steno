@@ -4,16 +4,30 @@
 
 *[English](README.md) · Français*
 
-**Assistant de réunion 100 % local pour Mac et Linux (Debian, Ubuntu).** Sténo transcrit vos appels (Teams, Slack,
-Zoom, Webex, Discord, FaceTime, Google Meet…) et vos réunions en présentiel, rédige le compte
-rendu et répond à vos questions à la voix en cherchant dans votre code, Jira, Confluence ou
-Datadog. Il utilise l'agent IA que vous avez déjà (Claude Code, Codex, Gemini CLI, OpenCode…),
-avec votre abonnement. Aucun audio ne sort de votre ordinateur, et **Sténo ne publie jamais rien** : il
-lit, vous publiez.
+**Assistant de réunion qui tourne sur votre Mac ou votre ordinateur Linux (Debian, Ubuntu).**
+Sténo transcrit vos appels (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) et vos
+réunions en présentiel, rédige le compte rendu et répond à vos questions à la voix en cherchant
+dans votre code, Jira, Confluence ou Datadog. Il utilise l'agent IA que vous avez déjà (Claude
+Code, Codex, Gemini CLI, OpenCode…), avec votre abonnement, ou un modèle local qui fonctionne
+hors ligne. L'audio et la transcription ne sortent jamais de votre ordinateur, et **Sténo ne
+publie jamais rien** : il lit, vous publiez.
 
 https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ![Compte rendu](docs/screenshots/detail-compte-rendu-clair.png)
+
+## Où vont mes données ?
+
+| Quoi | Où |
+|---|---|
+| Capture de l'audio et transcription | Sur votre ordinateur, toujours. |
+| Réunions, comptes rendus, recherche, sauvegardes | Sur votre ordinateur (SQLite). Pas de serveur Sténo, pas de compte, pas de télémétrie. |
+| Compte rendu, questions à la voix, liens avec votre code et vos outils | L'agent IA que vous choisissez : votre CLI d'agent (Claude Code, Codex, Gemini CLI…), qui envoie du texte à son éditeur selon ses conditions, ou l'**IA locale**, qui n'envoie rien. Du texte seulement, jamais d'audio. |
+| Réunions confidentielles et apartés | Jamais envoyés à une IA qui sort de votre ordinateur. |
+
+Transcrire une réunion peut demander le consentement des participants selon votre pays : Sténo
+propose un message à coller dans le chat de l'appel. Détails dans
+[Confidentialité](#confidentialité) et [`SECURITY.md`](SECURITY.md).
 
 ## Fonctionnalités
 
