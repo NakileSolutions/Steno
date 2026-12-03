@@ -4,18 +4,32 @@
 
 *English · [Français](README.fr.md)*
 
-**A 100 % local meeting assistant for Mac and Linux (Debian, Ubuntu).** Sténo transcribes
-your calls (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) and your in-person
-meetings, writes the summary, and answers your spoken questions by searching your code, Jira,
-Confluence or Datadog. It uses the AI agent you already have (Claude Code, Codex, Gemini CLI,
-OpenCode…), with your own subscription. No audio ever leaves your computer, and **Sténo never
-publishes anything**: it reads, you publish.
+**A meeting assistant that runs on your Mac or Linux computer (Debian, Ubuntu).** Sténo
+transcribes your calls (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) and your
+in-person meetings, writes the summary, and answers your spoken questions by searching your code,
+Jira, Confluence or Datadog. It uses the AI agent you already have (Claude Code, Codex, Gemini
+CLI, OpenCode…), with your own subscription, or a local model that works offline. Audio and
+transcription never leave your computer, and **Sténo never publishes anything**: it reads, you
+publish.
 
 *One-minute tour (captions in French):*
 
 https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ![Meeting summary](docs/screenshots/detail-compte-rendu-clair.png)
+
+## Where does my data go?
+
+| What | Where |
+|---|---|
+| Audio capture and transcription | On your computer, always. |
+| Meetings, summaries, search, backups | On your computer (SQLite). No Sténo server, no account, no telemetry. |
+| Summary, spoken questions, links with your code and tools | The AI agent you choose: your agent CLI (Claude Code, Codex, Gemini CLI…), which sends text to its vendor under its terms, or the **local AI**, which sends nothing. Only text, never audio. |
+| Confidential meetings and asides | Never sent to an AI that leaves your computer. |
+
+Recording a meeting may require the participants' consent, depending on your country: Sténo
+offers a message to paste into the call chat. Details in [Privacy](#privacy) and
+[`SECURITY.md`](SECURITY.md).
 
 ## Features
 
@@ -424,6 +438,31 @@ cd app/ui && npm run dev   # the UI alone, with sample data
 Component interfaces are described in [`docs/contracts.md`](docs/contracts.md), agent CLIs in
 [`docs/adapters.md`](docs/adapters.md), the original plan in [`PLAN.md`](PLAN.md), the project
 status in [`docs/HANDOFF.md`](docs/HANDOFF.md).
+
+## FAQ
+
+**Why does the installer sign the app on my Mac?** Sténo has no Apple developer account, so the
+app is not notarized and macOS would block a downloaded copy. The installer first checks the
+package (signed `SHA256SUMS`, GitHub artifact attestation), then signs it on your Mac with a
+certificate created once in your keychain ("Steno Local Signing 2"), so macOS keeps the
+microphone and system audio permissions across updates. See [Installation](#installation) and
+[`SECURITY.md`](SECURITY.md).
+
+**Does it join the call as a bot?** No. It listens to your computer: your microphone and the
+call app's audio. Nobody in the call sees it, which is why Sténo offers a message to tell the
+participants. It captures audio only, never the screen or video.
+
+**Which speech models does it use?** Parakeet v3 and Canary, run on your computer (FluidAudio,
+with Silero voice detection, on macOS; sherpa-onnx on Linux). They are downloaded once, at
+installation.
+
+**What does it cost?** Sténo is free (MIT). Summaries and questions use the subscription of the
+agent CLI you already have, or the local AI, which costs nothing. Sténo does not pass the
+environment's API keys to the agent, so it never switches it to API billing unless you allow it.
+
+**Windows?** Not supported: capturing a call app's audio and running the speech models are
+written for each system (a Swift sidecar on macOS, PulseAudio / PipeWire on Linux), and there is
+no Windows version of them yet.
 
 ## Contributing
 
