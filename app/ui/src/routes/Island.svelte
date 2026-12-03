@@ -5,6 +5,8 @@
   // aside or for a confidential meeting: the island is visible to anyone the screen is shared
   // with.
   import { onMount } from 'svelte';
+  import { slide } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
   import { api, isTauri, onEvent, openMain } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
@@ -33,6 +35,13 @@
   });
 
   let expanded = $state(false);
+  /** The sentences and buttons unfold and fold back with a fade, unless the system asks for less motion. */
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function unfold(node: Element) {
+    if (reduceMotion) return { duration: 0 };
+    const s = slide(node, { duration: 220, easing: cubicOut });
+    return { ...s, css: (t: number, u: number) => `${s.css?.(t, u) ?? ''}opacity: ${t};` };
+  }
   /** Camera notch the island merges with (points), or none: a pill below the menu bar. */
   let notch = $state<{ width: number; height: number } | null>(null);
   let segments = $state<Segment[]>([]);
@@ -136,7 +145,7 @@
   </div>
 
   {#if expanded}
-    <div class="more">
+    <div class="more" transition:unfold>
       <!-- The text opens the live transcript in the main window (which then hides the island). -->
       <button class="open" type="button" title={t('Ouvrir la transcription en direct')} onclick={() => openMain('/live')}>
         {#if hidden}
