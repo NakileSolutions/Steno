@@ -105,6 +105,25 @@ describe('island', () => {
     expect(mocks.openMain).toHaveBeenCalledTimes(1);
   });
 
+  it('folds back instead of vanishing when the cursor leaves, unless the system asks for less motion', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    // jsdom has no Web Animations: an animation that never ends, so the folding state can be seen.
+    const animate = vi.fn(() => ({ cancel: () => {}, finish: () => {}, onfinish: null, currentTime: 0, finished: new Promise(() => {}) }));
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true, writable: true });
+    try {
+      await render();
+      await emit('steno://island', { expanded: true });
+      expect(target.querySelector('.more')).not.toBeNull();
+      animate.mockClear();
+      await emit('steno://island', { expanded: false });
+      // Still there while it folds back, animated, not removed at once.
+      expect(target.querySelector('.more')).not.toBeNull();
+      expect(animate).toHaveBeenCalled();
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+    }
+  });
+
   it('merges with the camera notch: the time and the waveform on either side of it', async () => {
     await render();
     const island = target.querySelector<HTMLElement>('.island')!;
