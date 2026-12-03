@@ -8,7 +8,7 @@ import type {
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
-  ImportOutcome, MeetingImport, Report, ReportRef, SharePreview,
+  ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -200,6 +200,56 @@ export function createMockBackend(): Backend {
     const m = meetings.find((x) => x.meeting.id === id);
     if (!m) throw 'Réunion introuvable.';
     return m;
+  };
+
+  // Bulk deletion, like the core: at most 1,000 ids, each one valid, repeats kept once; what
+  // cannot be deleted is left out with the reason; one `steno://meetings` at the end.
+  const bulkIds = <Id>(ids: unknown, valid: (id: unknown) => boolean): Id[] => {
+    if (!Array.isArray(ids)) throw 'Argument « ids » invalide.';
+    if (ids.length > 1000) throw 'Argument « ids » invalide : trop d’éléments dans ids (plus de 1000).';
+    const bad = ids.find((id) => !valid(id));
+    if (bad !== undefined) throw `Argument « ids » invalide : identifiant invalide dans ids : « ${String(bad)} ».`;
+    return [...new Set(ids as Id[])];
+  };
+  const bulkMeetings = (ids: unknown, remove: boolean): BulkOutcome<string> => {
+    const out: BulkOutcome<string> = { deleted: [], skipped: [] };
+    for (const id of bulkIds<string>(ids, (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(x))) {
+      const m = meetings.find((x) => x.meeting.id === id)?.meeting;
+      if (!m) out.skipped.push({ id, title: null, reason: 'not_found' });
+      else if (m.status === 'live' || m.status === 'planned') out.skipped.push({ id, title: m.title, reason: m.status });
+      else out.deleted.push(id);
+    }
+    if (remove && out.deleted.length) {
+      for (const id of out.deleted) withdrawn(find(id));
+      meetings = meetings.filter((m) => !out.deleted.includes(m.meeting.id));
+      emit('steno://meetings', null);
+      emitLive();
+    }
+    return out;
+  };
+  const bulkProjects = (ids: unknown, deleteMeetings: boolean, remove: boolean): BulkOutcome<number> => {
+    const out: BulkOutcome<number> = { deleted: [], skipped: [], meetings: 0 };
+    let count = 0;
+    for (const id of bulkIds<number>(ids, (x) => Number.isInteger(x) && Number(x) > 0)) {
+      const p = projects.find((x) => x.id === id);
+      const ms = meetings.filter((m) => m.meeting.project_id === id);
+      if (!p) out.skipped.push({ id, title: null, reason: 'not_found' });
+      else if (deleteMeetings && ms.some((m) => m.meeting.status === 'live')) out.skipped.push({ id, title: p.name, reason: 'live' });
+      else {
+        out.deleted.push(id);
+        count += ms.length;
+      }
+    }
+    out.meetings = count;
+    if (remove && out.deleted.length) {
+      const gone = (m: { meeting: Meeting }) => out.deleted.includes(m.meeting.project_id ?? 0);
+      if (deleteMeetings) meetings = meetings.filter((m) => !gone(m));
+      else for (const m of meetings.filter(gone)) m.meeting.project_id = null;
+      projects = projects.filter((p) => !out.deleted.includes(p.id));
+      emit('steno://meetings', null);
+      emitLive();
+    }
+    return out;
   };
 
   // L'écoute ne démarre jamais seule : un appel (Teams au départ) est simplement signalé.
@@ -870,6 +920,8 @@ export function createMockBackend(): Backend {
       emitLive();
       return null;
     },
+    preview_delete_meetings: (a) => bulkMeetings(a.ids, false),
+    delete_meetings: (a) => bulkMeetings(a.ids, true),
     rename_speaker: (a) => {
       const s = find(a.meetingId as string);
       const sp = s.speakers.find((x) => x.label === a.label);
@@ -1320,6 +1372,8 @@ export function createMockBackend(): Backend {
       emitLive();
       return null;
     },
+    preview_delete_projects: (a) => bulkProjects(a.ids, !!a.deleteMeetings, false),
+    delete_projects: (a) => bulkProjects(a.ids, !!a.deleteMeetings, true),
     add_project_file: (a) => {
       const p = findProject(a.id);
       const name = String(a.name);

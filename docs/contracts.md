@@ -766,8 +766,8 @@ refused, whatever calls them: app, menu bar panel, CLI, HTTP backend); the HTTP 
 answers a status from it.
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
-participants, confidentiality, report), actions, repositories or connectors, delete data,
-install an update, write a file, export or import a `.steno` file or request a permission only answer the main window
+participants, confidentiality, report), actions, repositories or connectors, delete data (and the
+previews of a bulk deletion), install an update, write a file, export or import a `.steno` file or request a permission only answer the main window
 (`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
@@ -829,6 +829,13 @@ type SharePreview = { kind: "meeting"; sender: string | null; exported_at: strin
   existing: { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */;
               from: string | null /* sender named by the file it was imported from (informative only); null for the user's own meeting */ } | null };
 type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
+// Several meetings (Id = string) or projects (Id = number) deleted at once, or what would be (preview).
+type BulkOutcome<Id> = { deleted: Id[] /* in the order given, each id once */;
+  skipped: BulkSkipped<Id>[] /* left out, in the order given: never deleted, never silent */;
+  meetings?: number /* projects only: meetings of the deleted projects (planned ones included), deleted with them or detached */ };
+type BulkSkipped<Id> = { id: Id; title: string | null /* meeting title or project name; null when none or not found */;
+  reason: "live" /* a meeting being listened to; a project with one, when its meetings would be deleted */
+    | "planned" /* a meeting that has not taken place yet */ | "not_found" | "failed" /* its deletion failed: cause in steno.log */ };
 // A `.steno` file read from a path (`open_meeting_file`): imported as previewed.
 type OpenedMeetingFile = { data: string /* the file as read, in base64: what `import_meeting_file` takes */; preview: SharePreview };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
@@ -922,6 +929,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `rename_meeting` | `id, title` | `null` |
 | `set_confidential` | `id, on: boolean` | `null` |
 | `delete_meeting` | `id` | `null` |
+| `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
+| `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
 | `rename_speaker` | `meetingId, label, displayName` | `null` |
 | `add_note` | `meetingId, text` | `Note` |
 | `update_note` | `id: number, text` | `null` |
@@ -1001,6 +1010,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `set_project_settings` | `id: number, settings: { repoIds: number[] \| null, connectors: string[] \| null, correlation: "off" \| "on_demand" \| "auto" \| null, confidential: boolean, retentionDays: number \| null, agent?: { search, summary, quick: { agent, model, effort } } \| null }` | `ProjectDetail`. `agent`: agent, model and reasoning effort per use for the project's meetings (all their runs: live requests, summary, correlation, recaps); a use whose agent is set takes the project's model and effort, a blank field keeps the settings'; unknown agents, invalid models and invalid efforts are refused, all blank = no project agent. Every field but `agent` is required (`null` when it sets nothing), and an unknown field is refused, in `agent` too. The connectors of the project's search agent apply, still only those whose write tools it can block. Settings that **narrow** the global ones for the project's meetings, never widen them: the readable repositories and connectors of their agent runs (live requests, correlation) are those checked in Settings **and** kept by the project (unknown ids and names are dropped, the names being those of the search agent these settings lead to, kept as they are while its connectors were never listed; `null` = all of them); the correlation mode replaces the meeting's (Settings → Correlation « off » still wins); a confidential project makes all its meetings confidential (at once, with its pending work cancelled), a meeting created in it or joining it too, and a meeting of a confidential project cannot be made non-confidential (unticking the project leaves its meetings confidential); transcript retention in days, refused when longer than `privacy.transcript_retention_days` |
 | `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
 | `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live); its jobs and questions, queued or running, are cancelled |
+| `preview_delete_projects` | `ids: number[], deleteMeetings?: boolean` | `BulkOutcome<number>`: what `delete_projects` would delete and leave out now, with `meetings`; nothing is deleted |
+| `delete_projects` | `ids: number[], deleteMeetings?: boolean` | `BulkOutcome<number>`: each project deleted as by `delete_project`, its meetings detached, or deleted with `deleteMeetings`; with `deleteMeetings`, a project with a meeting being listened to is left out (`live`); an unknown id is left out (`not_found`), and so is a project whose deletion fails (`failed`), the others still being deleted. `meetings`: meetings of the deleted projects. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9) |
 | `add_project_file` | `id: number, name, data` (base64, 20 MB max) | `ProjectFile`: document of the base context, text extracted as for `add_context_file`. With each report of the project's meetings, the meeting's own documents come first within the 150,000 characters of documents; the project's get what is left, up to `doc_limit` (100,000) |
 | `delete_project_file` | `fileId` | `null` |
 | `list_project_reports` | `id: number` | `ProjectReport[]`: current report of each of the project's meetings (confidential ones excluded), newest meeting first |
@@ -1282,6 +1293,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Calendars | the calendar sources of the computer | to be written (#541) |
 | MCP requests | the MCP client of the user's agent (`steno mcp`) | [MCP requests](#mcp-requests) below |
 | HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
+| Bulk deletion ids | the lists of meetings or projects to delete (`delete_meetings`, `delete_projects` and their previews; `steno meetings delete`) | [Bulk deletion ids](#bulk-deletion-ids) below |
 | CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
 | Update metadata | the description of a new version, read when checking for updates | [Update metadata](#update-metadata) below |
 | Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
@@ -1306,6 +1318,22 @@ with `…` beyond, as for a project created or renamed; `context` with its line 
 `\n`, no control character other than `\n` and `\t`, both ends trimmed, at most 60,000 characters
 (cut beyond, at a line end when there is one in the second half). The other fields, which an
 import never uses to widen the user's choices: `import_project` in [§5](#commandes).
+
+### Bulk deletion ids
+
+The `ids` of `delete_meetings`, `delete_projects`, `preview_delete_meetings` and
+`preview_delete_projects` (from the interface or a `steno serve` client), and the ids given to
+`steno meetings delete`. Checked by `crates/steno-core/src/core/bulk.rs` with `inbound::list`
+(`checked_ids`), in the core whatever calls it, and by the HTTP dispatcher as it reads the request
+(`inbound::list::bounded`: at most the limit and one more item kept).
+Refused as a whole, nothing read or deleted: a list of more than 1,000 ids, counted as given
+(« too many items in ids (over 1000) »); a meeting id that is not 1 to 128 characters among
+`A-Z a-z 0-9 _ -` (the characters a folder name takes), or a project id that is not a positive
+whole number (« invalid identifier in ids: “…” », the id on a single line, at most 64 characters);
+a value that is not a list of strings (meetings) or of whole numbers (projects). The HTTP API
+answers these as an invalid argument (400).
+Cleaned: a repeated id is kept once, where it first appears. An empty list deletes nothing.
+Then each id is looked up: an unknown one is left out (`not_found`), never an error.
 
 ### CLI files
 

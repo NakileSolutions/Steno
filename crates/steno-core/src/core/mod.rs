@@ -1,6 +1,7 @@
 //! Façade du cœur : état partagé (`Inner`) et API utilisée par l'app et la CLI.
 
 mod agent_run;
+mod bulk;
 mod capabilities;
 mod meetings;
 #[cfg(test)]
@@ -15,6 +16,8 @@ mod system;
 pub(crate) mod tests;
 
 pub(crate) use agent_run::AgentCall;
+pub use bulk::{BulkOutcome, MAX_BULK_IDS, SkipReason, Skipped};
+pub(crate) use bulk::{checked_meeting_ids, checked_project_ids};
 pub(crate) use capabilities::LOCAL_ONLY;
 pub use capabilities::{AgentCapabilities, LocalOnly};
 pub(crate) use projects::join_series_project;

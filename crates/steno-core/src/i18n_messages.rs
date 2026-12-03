@@ -140,6 +140,7 @@ static TABLE: &[(&str, &str)] = &[
     ("lien invalide dans {}", "invalid link in {}"),
     ("statut inconnu dans {}", "unknown status in {}"),
     ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
+    ("identifiant invalide dans {} : « {} »", "invalid identifier in {}: “{}”"),
     ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
     ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),
     ("écriture du fichier Sténo", "writing the Sténo file"),

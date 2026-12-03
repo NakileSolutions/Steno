@@ -1,6 +1,6 @@
 <script lang="ts">
   // Onglet Projets : liste à gauche, page du projet à droite (`#/projects/<id>?tab=…`).
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { router, href, navigate } from '../lib/router.svelte';
   import { api, onEvent } from '../lib/api';
   import type { ProjectSuggestion } from '../lib/types';
@@ -11,11 +11,32 @@
   import Icon from '../lib/components/Icon.svelte';
   import ProjectDetail from './ProjectDetail.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { createSelection, escapeClears } from '../lib/selection.svelte';
+  import SelectionBar from '../lib/components/SelectionBar.svelte';
+  import BulkDeleteDialog, { type BulkDeleteRequest } from '../lib/components/BulkDeleteDialog.svelte';
 
   let showArchived = $state(false);
   const selected = $derived(router.route.parts[1] ? Number(router.route.parts[1]) : null);
   const list = $derived(projects.list.filter((p) => showArchived || !p.archived || p.id === selected));
   const archivedCount = $derived(projects.list.filter((p) => p.archived).length);
+
+  // Selection of several projects (rows shown only), then an action on all of them.
+  const selection = createSelection<number>();
+  const shown = $derived(list.map((p) => p.id));
+  $effect(() => {
+    const rows = shown;
+    untrack(() => selection.keep(rows));
+  });
+  let bulk = $state<BulkDeleteRequest | null>(null);
+  function askDelete() {
+    const names = Object.fromEntries(list.filter((p) => selection.has(p.id)).map((p) => [String(p.id), p.name]));
+    bulk = { kind: 'projects', ids: [...selection.ids], names };
+  }
+  async function deleted(ids: (string | number)[]) {
+    selection.clear();
+    if (selected !== null && ids.includes(selected)) navigate('/projects');
+    await loadProjects();
+  }
 
   // Projets suggérés à partir de l'historique (titres récurrents, réunions sans projet).
   let suggestions = $state<ProjectSuggestion[]>([]);
@@ -87,6 +108,8 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => escapeClears(e, selection)} />
+
 <div class="split">
   <section class="listpane" aria-label={t('Liste des projets')}>
     <header class="lhead">
@@ -101,8 +124,19 @@
       {/if}
     </header>
 
+    {#if selection.size}
+      <SelectionBar
+        count={selection.size}
+        total={shown.length}
+        label={tn(selection.size, '{n} projet sélectionné', '{n} projets sélectionnés')}
+        onall={(on) => selection.all(shown, on)}
+        onclear={selection.clear}
+        ondelete={askDelete}
+      />
+    {/if}
+
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="plist scroll" onkeydown={listKeydown}>
+    <div class="plist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if suggestions.length}
         <section class="sugg" aria-label={t('Projets suggérés')}>
           <h2 class="label">{t('Suggérés d’après vos réunions')}</h2>
@@ -133,23 +167,33 @@
         </div>
       {/if}
       {#each list as p (p.id)}
-        <a class="pitem" class:sel={selected === p.id} href={href(`/projects/${p.id}`)} aria-current={selected === p.id ? 'true' : undefined}>
-          <div class="row top">
-            <span class="title grow ellipsis">{p.name}</span>
-            {#if p.last_meeting_at}<span class="when">{relDay(p.last_meeting_at)}</span>{/if}
-          </div>
-          <div class="row meta">
-            <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
-            {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
-            {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {relDay(p.next_meeting_at)}</span>{/if}
-            {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
-          </div>
-        </a>
+        <div class="prow">
+          <input
+            type="checkbox"
+            class="pick"
+            checked={selection.has(p.id)}
+            onchange={(e) => selection.toggle(p.id, e.currentTarget.checked)}
+            aria-label={t('Sélectionner « {title} »', { title: p.name })}
+          />
+          <a class="pitem" class:sel={selected === p.id} href={href(`/projects/${p.id}`)} aria-current={selected === p.id ? 'true' : undefined}>
+            <div class="row top">
+              <span class="title grow ellipsis">{p.name}</span>
+              {#if p.last_meeting_at}<span class="when">{relDay(p.last_meeting_at)}</span>{/if}
+            </div>
+            <div class="row meta">
+              <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
+              {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
+              {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {relDay(p.next_meeting_at)}</span>{/if}
+              {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
+            </div>
+          </a>
+        </div>
       {/each}
     </div>
   </section>
 
   <SuggestionDialog bind:suggestion={reviewing} ondone={loadSuggestions} />
+  <BulkDeleteDialog bind:request={bulk} ondone={deleted} />
 
   <section class="detailpane" aria-label={t('Détail du projet')}>
     {#if selected}
@@ -187,6 +231,11 @@
     transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
   .pitem:hover { background: var(--hover); }
+  /* Checkbox of a row: shown on hover or focus, and on every row while some are checked. */
+  .prow { position: relative; }
+  .prow .pitem { padding-left: 34px; }
+  .pick { position: absolute; left: 11px; top: 13px; z-index: 1; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+  .prow:hover .pick, .pick:focus-visible, .pick:checked, .selecting .pick { opacity: 1; }
   .pitem.sel { background: var(--surface); box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-md); }
   .pitem.sel::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
   .pitem:focus-visible { outline-offset: -2px; }

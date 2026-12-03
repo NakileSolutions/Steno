@@ -26,6 +26,8 @@ pub const COMMANDS: &[&str] = &[
     "rename_meeting",
     "set_confidential",
     "delete_meeting",
+    "preview_delete_meetings",
+    "delete_meetings",
     "rename_speaker",
     "add_note",
     "update_note",
@@ -105,6 +107,8 @@ pub const COMMANDS: &[&str] = &[
     "update_project",
     "set_project_archived",
     "delete_project",
+    "preview_delete_projects",
+    "delete_projects",
     "add_project_file",
     "delete_project_file",
     "list_project_reports",
@@ -207,6 +211,15 @@ impl Args {
     fn s(&self, k: &str) -> Result<String, ApiError> {
         self.get::<String>(k)
     }
+    /// The ids of a bulk deletion: a list read with a bound (`inbound::list::bounded`: at most
+    /// `MAX_BULK_IDS` and one more items kept), then refused by `check` over the limit or with an
+    /// invalid id, as an invalid argument.
+    fn ids<T: DeserializeOwned>(&self, k: &str, check: impl Fn(&[T]) -> anyhow::Result<Vec<T>>) -> Result<Vec<T>, ApiError> {
+        let invalid = |m: String| ApiError::InvalidArgument(format!("argument « {k} » invalide : {m}"));
+        let v = self.0.get(k).unwrap_or(&Value::Null);
+        let items: Vec<T> = crate::inbound::list::bounded(v, crate::core::MAX_BULK_IDS).map_err(|e| invalid(e.to_string()))?;
+        check(&items).map_err(|e| invalid(e.to_string()))
+    }
 }
 
 fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
@@ -263,6 +276,15 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "rename_meeting" => ok(core.rename_meeting(&a.s("id")?, &a.s("title")?).map_err(e)?),
         "set_confidential" => ok(core.set_confidential(&a.s("id")?, a.get("on")?).map_err(e)?),
         "delete_meeting" => ok(core.delete_meeting(&a.s("id")?).map_err(e)?),
+        // Bulk deletion: ids bounded and checked as they are read; removing folders is blocking work.
+        "preview_delete_meetings" => {
+            let (c, ids) = (core.clone(), a.ids("ids", crate::core::checked_meeting_ids)?);
+            ok(blocking(move || c.preview_delete_meetings(&ids)).await?.map_err(e)?)
+        }
+        "delete_meetings" => {
+            let (c, ids) = (core.clone(), a.ids("ids", crate::core::checked_meeting_ids)?);
+            ok(blocking(move || c.delete_meetings(&ids)).await?.map_err(e)?)
+        }
         "rename_speaker" => ok(db.rename_speaker(&a.s("meetingId")?, &a.s("label")?, &a.s("displayName")?).map_err(e)?),
         "add_note" => ok(core.add_note(&a.s("meetingId")?, &a.s("text")?).map_err(e)?),
         "update_note" => ok(db.update_note(a.get("id")?, &a.s("text")?).map_err(e)?),
@@ -364,6 +386,14 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "set_project_archived" => ok(core.set_project_archived(a.get("id")?, a.get("on")?).map_err(e)?),
         "delete_project" => ok(core.delete_project(a.get("id")?, a.opt("deleteMeetings")?.unwrap_or(false)).map_err(e)?),
+        "preview_delete_projects" => {
+            let (c, ids, with) = (core.clone(), a.ids("ids", crate::core::checked_project_ids)?, a.opt("deleteMeetings")?.unwrap_or(false));
+            ok(blocking(move || c.preview_delete_projects(&ids, with)).await?.map_err(e)?)
+        }
+        "delete_projects" => {
+            let (c, ids, with) = (core.clone(), a.ids("ids", crate::core::checked_project_ids)?, a.opt("deleteMeetings")?.unwrap_or(false));
+            ok(blocking(move || c.delete_projects(&ids, with)).await?.map_err(e)?)
+        }
         "add_project_file" => {
             let (c, id, name, data) = (core.clone(), a.get::<i64>("id")?, a.s("name")?, a.s("data")?);
             ok(blocking(move || c.add_project_file(id, &name, &data)).await?.map_err(e)?)
@@ -572,6 +602,71 @@ mod tests {
         let caps = dispatch(&core, "agent_capabilities", Value::Null).await.unwrap();
         assert_eq!((caps["local_only"].as_bool(), caps["local_summary"].as_bool()), (Some(false), Some(true)));
         assert!(dispatch(&core, "ask", json!({ "query": "où en est APP-12 ?" })).await.is_ok());
+    }
+
+    /// Bulk deletion through the API: the ids are bounded and checked as they are read (an invalid
+    /// argument, nothing deleted), the preview deletes nothing, `deleteMeetings` is read.
+    #[tokio::test]
+    async fn bulk_deletion_reads_bounded_ids() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        for (id, status) in [("m1", "done"), ("m2", "done"), ("live", "live")] {
+            core.db()
+                .insert_meeting(&crate::model::Meeting {
+                    id: id.into(),
+                    title: Some(format!("Revue {id}")),
+                    title_source: Some("user".into()),
+                    started_at: "2026-11-24T10:00:00+01:00".into(),
+                    ended_at: None,
+                    status: status.into(),
+                    confidential: false,
+                    agent_provider: None,
+                    agent_session_id: None,
+                    correlation: None,
+                    call_app: None,
+                    project_id: None,
+                })
+                .unwrap();
+        }
+        let too_many: Vec<String> = (0..=crate::core::MAX_BULK_IDS).map(|i| format!("m{i}")).collect();
+        for (cmd, args) in [
+            ("delete_meetings", json!({ "ids": too_many })),
+            ("delete_meetings", json!({ "ids": ["m1", "../m2"] })),
+            ("delete_meetings", json!({ "ids": "m1" })),
+            ("delete_meetings", json!({ "ids": ["m1", 2] })),
+            ("preview_delete_meetings", json!({ "ids": ["m1", ""] })),
+            ("delete_projects", json!({ "ids": [1, 0] })),
+            ("delete_projects", json!({ "ids": ["1"] })),
+        ] {
+            let err = dispatch(&core, cmd, args.clone()).await.unwrap_err();
+            assert!(matches!(err, ApiError::InvalidArgument(_)), "{cmd} {args}: {err:?}");
+        }
+        let err = dispatch(&core, "delete_meetings", json!({ "ids": ["m1", "../m2"] })).await.unwrap_err().to_string();
+        assert_eq!(err, "argument « ids » invalide : identifiant invalide dans ids : « ../m2 »");
+        assert!(core.db().get_meeting("m1").unwrap().is_some(), "nothing deleted");
+
+        let asked = json!({ "ids": ["m1", "live", "m2", "gone"] });
+        let preview = dispatch(&core, "preview_delete_meetings", asked.clone()).await.unwrap();
+        assert_eq!(preview["deleted"], json!(["m1", "m2"]));
+        assert_eq!(
+            preview["skipped"],
+            json!([
+                { "id": "live", "title": "Revue live", "reason": "live" },
+                { "id": "gone", "title": null, "reason": "not_found" },
+            ])
+        );
+        assert!(core.db().get_meeting("m1").unwrap().is_some(), "the preview deletes nothing");
+        assert_eq!(dispatch(&core, "delete_meetings", asked).await.unwrap(), preview);
+        assert!(core.db().get_meeting("m1").unwrap().is_none() && core.db().get_meeting("live").unwrap().is_some());
+
+        let p = core.create_project("Nova").unwrap().project.id;
+        core.set_meeting_project("live", Some(p)).unwrap();
+        let with = json!({ "ids": [p], "deleteMeetings": true });
+        let preview = dispatch(&core, "preview_delete_projects", with.clone()).await.unwrap();
+        assert_eq!(preview, json!({ "deleted": [], "skipped": [{ "id": p, "title": "Nova", "reason": "live" }], "meetings": 0 }));
+        assert_eq!(dispatch(&core, "delete_projects", with).await.unwrap(), preview);
+        let out = dispatch(&core, "delete_projects", json!({ "ids": [p] })).await.unwrap();
+        assert_eq!(out, json!({ "deleted": [p], "skipped": [], "meetings": 1 }), "detached by default");
+        assert_eq!(core.db().get_meeting("live").unwrap().unwrap().project_id, None);
     }
 
     #[tokio::test]
