@@ -100,6 +100,11 @@ enum Cmd {
         /// With --format steno: include the transcript (private sentences and echoes are never in it).
         #[arg(long)]
         transcript: bool,
+        /// With --format steno: protect the file with the password written on the first line of
+        /// this file (8 to 1,024 characters, used as typed). Never on the command line, where other
+        /// programs of the computer could read it.
+        #[arg(long, value_name = "FILE")]
+        password_file: Option<PathBuf>,
         /// Dossier de sortie (sinon : sortie standard pour une réunion ; dossier courant pour
         /// --format steno).
         #[arg(long)]
@@ -118,6 +123,9 @@ enum Cmd {
         /// A newer export of a meeting imported before replaces its content.
         #[arg(long)]
         update: bool,
+        /// For a file protected by a password: the password, on the first line of this file.
+        #[arg(long, value_name = "FILE")]
+        password_file: Option<PathBuf>,
     },
     /// Serveur MCP local en lecture seule (stdio).
     Mcp,
@@ -392,14 +400,15 @@ async fn run() -> Result<ExitCode> {
             let core = open_core(None)?;
             init::run(&core).await?;
         }
-        Cmd::Export { id, all, format, transcript, out } if format == steno_core::share::EXTENSION => {
+        Cmd::Export { id, all, format, transcript, password_file, out } if format == steno_core::share::EXTENSION => {
             // A binary file: written to a folder (the current one by default), never to stdout.
             if all {
                 bail!("--format steno exporte une seule réunion : précisez son identifiant");
             }
             let id = id.context("précisez un identifiant de réunion")?;
+            let password = password_file.as_deref().map(steno_core::share::crypt::read_password_file).transpose()?;
             let core = open_core(None)?;
-            let bytes = core.export_meeting_file(&id, transcript)?;
+            let bytes = core.export_meeting_file(&id, transcript, password.as_ref().map(|p| p.as_str()))?;
             let meeting = core.db().get_meeting(&id)?.context("réunion introuvable")?;
             let dir = out.unwrap_or_else(|| PathBuf::from("."));
             std::fs::create_dir_all(&dir).with_context(|| format!("impossible de créer {}", dir.display()))?;
@@ -407,19 +416,25 @@ async fn run() -> Result<ExitCode> {
             std::fs::write(&path, bytes).with_context(|| format!("écriture de {}", path.display()))?;
             eprintln!("{}", path.display());
         }
-        Cmd::Import { file, project, confidential, update } => {
+        Cmd::Import { file, project, confidential, update, password_file } => {
             // Read with a bound: the size a file declares says nothing of a device or a pipe.
             let mut bytes = vec![];
             std::fs::File::open(&file)
-                .and_then(|f| f.take(steno_core::share::MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+                .and_then(|f| f.take(steno_core::share::MAX_INPUT_BYTES as u64 + 1).read_to_end(&mut bytes))
                 .with_context(|| format!("impossible de lire {}", file.display()))?;
-            if bytes.len() > steno_core::share::MAX_FILE_BYTES {
+            if bytes.len() > steno_core::share::MAX_INPUT_BYTES {
                 bail!("fichier Sténo trop volumineux (plus de {} Mo)", steno_core::share::MAX_FILE_BYTES / 1024 / 1024);
             }
+            let password = password_file.as_deref().map(steno_core::share::crypt::read_password_file).transpose()?;
             let core = open_core(None)?;
-            let preview = core.inspect_meeting_file(&bytes)?;
+            // Decrypted once (a protected file): the preview and the import read the same plain file.
+            let plain = steno_core::share::unlock(&bytes, password.as_ref().map(|p| p.as_str())).map_err(|e| {
+                if steno_core::share::PasswordRequired::find(&e) { e.context("fichier protégé : précisez --password-file") } else { e }
+            })?;
+            drop(password);
+            let preview = core.inspect_meeting_file(&plain, None)?;
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
-            let done = core.import_meeting_file(&bytes, &options)?;
+            let done = core.import_meeting_file(&plain, None, &options)?;
             match done.status {
                 steno_core::share::ImportStatus::Created => outln!("Réunion importée : {}", done.meeting_id)?,
                 steno_core::share::ImportStatus::Updated => outln!("Réunion mise à jour : {}", done.meeting_id)?,
@@ -431,11 +446,14 @@ async fn run() -> Result<ExitCode> {
                 }
             }
         }
-        Cmd::Export { id, all, format, transcript, out } => {
+        Cmd::Export { id, all, format, transcript, password_file, out } => {
             // `md` stays the CLI default; the core names it `markdown`.
             let format = if format == "md" { "markdown".to_string() } else { format };
             if transcript {
                 bail!("--transcript ne s'applique qu'au format steno");
+            }
+            if password_file.is_some() {
+                bail!("--password-file ne s'applique qu'au format steno");
             }
             if !steno_core::export::FORMATS.contains(&format.as_str()) {
                 bail!("format non pris en charge : {format} (md, txt, srt, vtt ou steno)");

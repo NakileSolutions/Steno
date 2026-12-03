@@ -1,6 +1,7 @@
 // `.steno` files against the fake backend (mock.ts, whose files hold JSON instead of a zip):
 // share a meeting (download), then open files with the file picker.
 import { expect, test, type Download, type Page } from '@playwright/test';
+import crypto from 'node:crypto';
 
 const detail = (page: Page) => page.getByRole('region', { name: 'Détail de la réunion' });
 
@@ -96,5 +97,56 @@ test.describe('fichiers .steno', () => {
     await openFile(page, Buffer.from('not a steno file'), 'faux.steno');
     await expect(page.getByText('Ce fichier n’est pas un fichier Sténo.')).toBeVisible();
     await expect(dialog).toBeHidden();
+  });
+
+  test('protéger un fichier par un mot de passe, puis l’ouvrir avec', async ({ page }) => {
+    const password = 'synthétique-42';
+    await page.goto('/#/meetings/daily-orion');
+    await detail(page).getByRole('button', { name: 'Exporter', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Partager en fichier Sténo/ }).click();
+    const share = page.getByRole('dialog', { name: 'Partager en fichier Sténo' });
+    await share.getByRole('checkbox', { name: 'Protéger par un mot de passe' }).check();
+    await expect(share).toContainText('Le mot de passe ne peut pas être récupéré');
+    await share.getByLabel('Mot de passe', { exact: true }).fill(password);
+    await share.getByLabel('Confirmer le mot de passe').fill('autre chose');
+    await share.getByRole('button', { name: 'Télécharger' }).click();
+    await expect(share.getByRole('alert')).toHaveText('Les mots de passe ne correspondent pas.');
+    await share.getByLabel('Confirmer le mot de passe').fill(password);
+    const [download] = await Promise.all([page.waitForEvent('download'), share.getByRole('button', { name: 'Télécharger' }).click()]);
+    await expect(share).toBeHidden();
+    const locked = await content(download);
+    const outer = JSON.parse(locked.toString('utf8')) as { format: string; file: string };
+    expect(outer.format).toBe('steno-mock-locked');
+    expect(locked.toString('utf8')).not.toContain('Daily');
+
+    // Opened: the password window first. Cancel: nothing opens.
+    await openFile(page, locked);
+    const prompt = page.getByRole('dialog', { name: 'Fichier protégé par un mot de passe' });
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole('button', { name: 'Annuler' }).click();
+    await expect(prompt).toBeHidden();
+
+    // A meeting received from someone else, protected: a wrong password is said in the window,
+    // the right one leads to the usual confirmation window.
+    const received = edited(Buffer.from(outer.file, 'base64'), (j) => {
+      j.share_id = 'share-synthetic-protected';
+      j.sender = 'Inès Garnier';
+      (j.meeting as Record<string, unknown>).title = 'Revue protégée';
+    });
+    const check = crypto.createHash('sha256').update(password).digest('hex');
+    const protectedFile = Buffer.from(JSON.stringify({ format: 'steno-mock-locked', check, file: received.toString('base64') }), 'utf8');
+    await openFile(page, protectedFile);
+    await expect(prompt).toBeVisible();
+    await prompt.getByLabel('Mot de passe du fichier').fill('pas le bon mot');
+    await prompt.getByRole('button', { name: 'Ouvrir' }).click();
+    await expect(prompt.getByRole('alert')).toHaveText('Mot de passe incorrect ou fichier endommagé.');
+    await prompt.getByLabel('Mot de passe du fichier').fill(password);
+    await prompt.getByRole('button', { name: 'Ouvrir' }).click();
+    await expect(prompt).toBeHidden();
+    const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
+    await expect(dialog).toContainText('Revue protégée');
+    await dialog.getByRole('button', { name: 'Importer' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(detail(page).getByRole('heading', { name: 'Revue protégée' })).toBeVisible();
   });
 });

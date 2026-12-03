@@ -35,7 +35,12 @@
     busy = true;
     error = null;
     try {
-      const out = await api.importMeetingFile(file.data, { projectId: project ? Number(project) : null, confidential });
+      const out = await api.importMeetingFile(file.data, {
+        projectId: project ? Number(project) : null,
+        confidential,
+        // The password the file was opened with, if it is protected.
+        ...(file.password ? { password: file.password } : {}),
+      });
       closeImport();
       navigate(`/meetings/${out.meeting_id}`);
       if (out.status === 'created') toast(t('Réunion importée.'));

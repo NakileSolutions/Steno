@@ -13,7 +13,11 @@
 //! control characters and line breaks: they end up in agent prompts. Multi-line texts (summary,
 //! sentences) keep only `\n` and `\t`. Links are https only. The sender's name is free text: it is
 //! shown, never trusted. The checks come from `crate::inbound`, with the limits below.
+//!
+//! A file may be protected by a password ([`crypt`]): the zip above, encrypted. Such a file starts
+//! with [`crypt::MAGIC`]; [`unlock`] gives back the zip, which [`read`] then checks as any other.
 
+pub mod crypt;
 #[cfg(test)]
 mod tests;
 
@@ -24,8 +28,11 @@ use crate::inbound::{self, Refusal};
 use crate::model::Meeting;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
 use std::io::{Cursor, Write};
 use std::path::Path;
+
+pub use crypt::{Password, PasswordRequired};
 
 /// `format` of every `.steno` manifest.
 pub const FORMAT: &str = "steno";
@@ -36,8 +43,11 @@ pub const KIND_MEETING: &str = "meeting";
 /// Extension of the files.
 pub const EXTENSION: &str = "steno";
 
-/// Largest file read (bytes).
+/// Largest plain file read (bytes).
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// Largest file taken from outside (bytes): a plain file of [`MAX_FILE_BYTES`], or a protected one
+/// holding it ([`crypt::OVERHEAD`] more).
+pub const MAX_INPUT_BYTES: usize = MAX_FILE_BYTES + crypt::OVERHEAD;
 /// Entries of the zip archive.
 const MAX_ENTRIES: usize = 1_000;
 /// Bytes decompressed from all the entries read.
@@ -322,9 +332,9 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// Fails when the text is longer than the base64 of [`MAX_FILE_BYTES`] or is not base64.
+/// Fails when the text is longer than the base64 of [`MAX_INPUT_BYTES`] or is not base64.
 pub fn decode_base64(data: &str) -> Result<Vec<u8>> {
-    inbound::bytes::decode_base64(data, MAX_FILE_BYTES).map_err(|e| match inbound::refusal(&e) {
+    inbound::bytes::decode_base64(data, MAX_INPUT_BYTES).map_err(|e| match inbound::refusal(&e) {
         Some(Refusal::TooLarge { .. }) => too_large(),
         _ => e,
     })
@@ -339,13 +349,13 @@ pub fn has_extension(path: &Path) -> bool {
 /// Reads the `.steno` file at `path` (a path the OS or the user gave: untrusted), with a bound
 /// whatever size the file system reports: only a regular file named `*.steno` is opened (a folder,
 /// a device or a pipe is refused before it is opened, so nothing blocks on it), at most
-/// [`MAX_FILE_BYTES`] are accepted and one more byte is read. Its content is not checked here:
-/// [`read`] does it.
+/// [`MAX_INPUT_BYTES`] are accepted and one more byte is read. Its content is not checked here:
+/// [`unlock`] and [`read`] do it.
 ///
 /// # Errors
 ///
 /// Fails for a path without the `.steno` extension, one that is not a regular file, a file that
-/// cannot be read, and a file over [`MAX_FILE_BYTES`].
+/// cannot be read, and a file over [`MAX_INPUT_BYTES`].
 pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     if !has_extension(path) {
         bail!("ce fichier n'est pas un fichier Sténo");
@@ -358,15 +368,46 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         bail!("ce fichier n'est pas un fichier Sténo");
     }
-    inbound::bytes::read_bounded(file, MAX_FILE_BYTES as u64).map_err(|e| match inbound::refusal(&e) {
+    inbound::bytes::read_bounded(file, MAX_INPUT_BYTES as u64).map_err(|e| match inbound::refusal(&e) {
         Some(Refusal::TooLarge { .. }) => too_large(),
         _ => e.context(format!("impossible de lire {}", path.display())),
     })
 }
 
-/// The file is over [`MAX_FILE_BYTES`].
+/// The file is over [`MAX_FILE_BYTES`] (plain) or [`MAX_INPUT_BYTES`] (protected).
 fn too_large() -> anyhow::Error {
     anyhow!("fichier Sténo trop volumineux (plus de {} Mo)", MAX_FILE_BYTES / 1024 / 1024)
+}
+
+/// The plain file (the zip) that `bytes` hold: `bytes` themselves when the file is not protected
+/// (`password` is then not used), otherwise the file decrypted with `password` ([`crypt`]). What it
+/// gives back is never a protected file again: [`read`] checks it as any plain file.
+///
+/// # Errors
+///
+/// For a protected file: [`PasswordRequired`] without a password, « mot de passe incorrect ou
+/// fichier endommagé » when it does not open with this one, and the refusals of its header (size,
+/// version, costs) and of the password's length.
+pub fn unlock<'a>(bytes: &'a [u8], password: Option<&str>) -> Result<Cow<'a, [u8]>> {
+    if !crypt::is_protected(bytes) {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    let plain = crypt::decrypt(bytes, password)?;
+    if crypt::is_protected(&plain) {
+        bail!("ce fichier n'est pas un fichier Sténo");
+    }
+    Ok(Cow::Owned(plain))
+}
+
+/// The plain file `plain` protected by `password` ([`crypt`]: a key derived with Argon2id and
+/// [`crypt::KdfParams::EXPORT`], then XChaCha20-Poly1305).
+///
+/// # Errors
+///
+/// Fails for a password of fewer than [`crypt::MIN_PASSWORD_CHARS`] or more than
+/// [`crypt::MAX_PASSWORD_CHARS`] characters, and when the system's random generator fails.
+pub fn protect(plain: &[u8], password: &str) -> Result<Vec<u8>> {
+    crypt::encrypt(plain, password)
 }
 
 /// Writes a `.steno` file: the manifest, then each meeting.

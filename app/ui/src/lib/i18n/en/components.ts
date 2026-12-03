@@ -261,5 +261,17 @@ const en: Record<string, string> = {
   '{n} réunions ne seront pas supprimées :': '{n} meetings will not be deleted:',
   'Projets laissés de côté': 'Projects left out',
   'Réunions laissées de côté': 'Meetings left out',
+  // `.steno` files protected by a password.
+  'Protéger par un mot de passe': 'Protect with a password',
+  'Mot de passe': 'Password',
+  'Confirmer le mot de passe': 'Confirm the password',
+  'Au moins 8 caractères.': 'At least 8 characters.',
+  'Au plus 1024 caractères.': 'At most 1,024 characters.',
+  'Les mots de passe ne correspondent pas.': 'The passwords do not match.',
+  'Au moins 8 caractères. Le mot de passe ne peut pas être récupéré : sans lui, le fichier ne s’ouvre pas. Transmettez-le au destinataire par un autre moyen que le fichier.': 'At least 8 characters. The password cannot be recovered: without it, the file does not open. Give it to the recipient another way than the file.',
+  'Fichier protégé par un mot de passe': 'File protected by a password',
+  'Saisissez le mot de passe que l’expéditeur vous a communiqué.': 'Type the password the sender gave you.',
+  'Mot de passe du fichier': 'Password of the file',
+  'Ouvrir': 'Open',
 };
 export default en;

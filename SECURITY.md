@@ -134,6 +134,21 @@ Only the latest version of the main branch receives security fixes.
   A file opened from the OS (double-click, "Open with") is checked like any `.steno` file: only a
   regular `*.steno` file is read, with the same bound, and nothing is imported without a click in
   the window that shows what it holds.
+  **Optional password**: the sender may protect the file with a password (8 to 1,024 characters,
+  used as typed; `--password-file` in the CLI, never on the command line). The whole file is then
+  encrypted with XChaCha20-Poly1305 under a key derived with Argon2id (64 MiB, 3 iterations, a
+  random salt and nonce each time), its header authenticated with it (`docs/contracts.md` §5,
+  Protected files). What it protects: the file's content in transit, wherever the file goes before
+  the recipient opens it (email, chat, a shared folder, a lost USB stick). What it does not protect:
+  the recipient's copy once imported, which is stored like any other meeting in their database; the
+  sender's own meeting; the file's name (`<meeting id>.steno`, which holds the date and the title's
+  first words) and its approximate size; and the password itself if it travels with the file. There
+  is no recovery: a forgotten password leaves the file unreadable, and the sender must share it again.
+  A wrong password and a damaged file get the same answer. The costs written in a received file's
+  header are checked before anything is derived (at most 256 MiB, 10 iterations, 4 lanes), so a
+  crafted file can neither make Sténo allocate nor compute for long. The password is never stored or
+  logged; the derived key and the password buffers Sténo holds are wiped from memory once used (the
+  interface keeps the password only until the file is imported or its window closed).
 - **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the

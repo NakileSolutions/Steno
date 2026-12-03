@@ -762,8 +762,14 @@ a §5 command), `InvalidArgument` (missing or invalid argument) or `Failed` (the
 failed) or `Unavailable` (an agent feature that the settings leave unavailable: with the local AI
 as the main engine, `ask` with a question, `ask_history`, `correlate`, `check_project_actions`,
 `refresh_project_status`, `prepare_questions`, `prepare_apply` and `template_from_example` are
-refused, whatever calls them: app, menu bar panel, CLI, HTTP backend); the HTTP backend (§7)
-answers a status from it.
+refused, whatever calls them: app, menu bar panel, CLI, HTTP backend) or `PasswordRequired` (a
+`.steno` file protected by a password, read without one: `inspect_meeting_file`,
+`import_meeting_file`, `open_meeting_file`); the HTTP backend (§7) answers a status from it.
+The failures the interface tells apart carry a stable **code**, which it matches instead of the
+text: `password_required` (`ApiError::code`). The app's `inspect_meeting_file`,
+`import_meeting_file` and `open_meeting_file` reject with `{ message: string, code: string | null }`
+instead of a string, the HTTP backend adds `"code"` to its error body, and the interface reads
+both into an `ApiError` (`app/ui/src/lib/errors.ts`).
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data (and the
@@ -960,11 +966,11 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `correlate` | `id` | `null` |
 | `export_meeting` | `id, format?: "markdown" \| "txt" \| "srt" \| "vtt"` | `string` (markdown complet par défaut ; `txt`/`srt`/`vtt` : transcription seule) |
 | `save_export` | `id, format` | `string \| null` (app : fenêtre « Enregistrer sous… » puis écriture ; null si annulé ou hors app) |
-| `export_meeting_file` | `id, transcript?: boolean` (default `false`) | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below). Gives the meeting its share id the first time. Refused for a confidential meeting and for a planned or live one |
-| `inspect_meeting_file` | `data: string` (base64, 32 MB at most) | `SharePreview`: what the file holds and the local meeting it already is; nothing is written |
-| `import_meeting_file` | `data: string` (base64, 32 MB at most), `projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there: nothing written) or `updated` (with `update`, a newer export of a meeting imported before). Refused, writing nothing, for an unknown or archived project |
-| `save_meeting_file` | `id, transcript?: boolean` (default `false`) | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
-| `open_meeting_file` | `path: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, and what it holds (as `inspect_meeting_file`); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most (see "`.steno` files", Opening a file) |
+| `export_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below), protected by `password` when one is given ("Protected files" below). Gives the meeting its share id the first time. Refused for a confidential meeting, for a planned or live one, and for a password of fewer than 8 or more than 1,024 characters (checked first: no share id is given then) |
+| `inspect_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string` | `SharePreview`: what the file holds and the local meeting it already is; nothing is written. A protected file without `password`: `PasswordRequired` (code `password_required`); with a wrong one, or a damaged file: « mot de passe incorrect ou fichier endommagé » (`Failed`). A plain file ignores `password` |
+| `import_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there: nothing written) or `updated` (with `update`, a newer export of a meeting imported before). Refused, writing nothing, for an unknown or archived project, and for a protected file without its password or with a wrong one (as `inspect_meeting_file`) |
+| `save_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
+| `open_meeting_file` | `path: string, password?: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, and what it holds (as `inspect_meeting_file`, with the same `password` refusals); `data` is the file as read (still protected: the import takes the same password); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most, plus 77 bytes for a protected file (see "`.steno` files", Opening a file) |
 | `take_opened_files` | — | `string[]` (app: paths of the `.steno` files the OS asked Sténo to open since the last call, oldest first, taken once; `[]` outside the app) |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
@@ -1060,7 +1066,8 @@ Unknown fields are ignored (a later version 1 may add some); a higher `version` 
 file was made by a newer version of Sténo ». `refs` and `check` were added within version 1: a file
 without them has no references and no checks.
 
-**Export** (`export_meeting_file`, `steno export <id> --format steno`): refused for a confidential
+**Export** (`export_meeting_file`, `steno export <id> --format steno [--password-file <file>]`,
+protected by a password when one is given: "Protected files" below): refused for a confidential
 meeting (a meeting of a confidential project is), also when it becomes confidential while the file is
 written, and for a `planned` or `live` one. The transcript has no private sentence and no echo. The
 user's own voice (speaker `Moi`, or channel `me` outside an in-person meeting) and the actions they own
@@ -1101,13 +1108,54 @@ characters and line breaks. Multi-line texts (summary, sentences) have their lin
 and keep no control character other than `\n` and `\t`. An unknown action status is `open`; empty decisions, actions and participants are left
 out. These checks come from `crates/steno-core/src/inbound/` (§9).
 
+**Protected files** (`crates/steno-core/src/share/crypt.rs`). A file may be protected by a password
+chosen by the sender: same `.steno` extension, the plain file above (the whole zip) encrypted.
+Format, version 1 (integers little-endian):
+
+| Bytes | Field |
+|---|---|
+| 0–7 | magic `STENOENC` |
+| 8 | container version, `1` |
+| 9–12 | Argon2id memory in KiB (`u32`) |
+| 13–16 | Argon2id iterations (`u32`) |
+| 17–20 | Argon2id parallelism (`u32`) |
+| 21–36 | salt, 16 random bytes |
+| 37–60 | XChaCha20 nonce, 24 random bytes |
+| 61– | XChaCha20-Poly1305 of the plain file, ending with its 16-byte tag |
+
+The key is Argon2id (version 0x13) of the password's UTF-8 bytes and the salt, 32 bytes. The
+associated data of the encryption is the whole header (bytes 0–60): a header changed in any way
+(costs included) makes the file unreadable, like a changed ciphertext or tag. Written with 64 MiB,
+3 iterations and 1 lane, a new random salt and nonce each time (the OS's random generator); 77
+bytes are added to the plain file. A password has 8 to 1,024 characters (Unicode scalar values),
+any character, and is used **as typed**: neither trimmed nor normalized (a password typed with a
+decomposed accent is another password). The derived key and the password buffers Sténo owns are
+wiped from memory once used (`zeroize`); the password is never stored nor logged.
+Reading, in this order, nothing derived before the last step: a file starting with the magic is a
+protected file (detection by magic bytes; any other file is read as a plain one, as before, and a
+password given with it is not used); over 32 MB + 77 bytes: « Sténo file too large »; a container
+version above 1: « this file was made by a newer version of Sténo: update Sténo » (its header may
+differ), version 0: « this file is not a Sténo file »; shorter than the header and the tag: « invalid
+Sténo file: truncated encrypted file »; costs outside 19–256 MiB of memory, 2–10 iterations or 1–4
+lanes (each checked on its own): « invalid Sténo file: encryption parameters out of bounds » (a
+crafted header can neither make the reader allocate nor compute for long); no password:
+`PasswordRequired` (code `password_required`, « this Sténo file is protected by a password »); a
+password outside 8–1,024 characters: refused with its bound; then the key is derived and the file
+decrypted: a wrong password and a damaged file get the same « wrong password or damaged file »
+(AEAD cannot tell them apart). The decrypted file is then read as any plain file (above); a
+decrypted file that is itself protected is « not a Sténo file ». Nothing is written in any of these
+cases. The password protects the file's content in transit only: an imported meeting is stored like
+any other (`SECURITY.md`).
+
 **The sender is informative only.** `sender` is free text that anyone can write: it authenticates
 nothing, and nothing in an import or an update depends on it. `inspect_meeting_file` shows it next to
 `existing.from`, the sender of the file the meeting was imported from, so that the user sees both
 ("sent by X, earlier import: Y") before deciding; a newer export only replaces an imported meeting when
 the user explicitly asks for it (`update: true`) after that preview.
 
-**Import** (`import_meeting_file`, `steno import`), in one transaction, no AI call and no job. A
+**Import** (`import_meeting_file`, `steno import [--password-file <file>]`), in one transaction, no
+AI call and no job; a protected file is decrypted first (`steno import` decrypts it once, then
+previews and imports the plain file). A
 `share_id` already known (the user's own meeting, or imported before) writes nothing (`existing`),
 unless the file is a newer export (`exported_at`) of an imported meeting and `update` is asked
 (`updated`): its transcript (when the file has one), speakers' names, participants, summary (a new
@@ -1125,13 +1173,23 @@ zone). It is confidential when asked, when its project is, or when its title has
 **Sharing in the app.** A meeting's export menus (summary and transcript tabs) offer « Partager en
 fichier Sténo… », unavailable with the reason for a confidential, planned or live meeting. A window
 asks whether the transcript goes in (unticked by default; the summary, decisions, actions and their
-links always do), then `save_meeting_file` in the app, or `export_meeting_file` and a download of
-the decoded bytes elsewhere (web interface, fake backend).
+links always do) and offers « Protéger par un mot de passe » (unticked by default): ticked, it shows
+a password field and its confirmation (`type="password"`, `autocomplete="new-password"`), refuses
+fewer than 8 characters and two different texts before calling anything, and says that the password
+cannot be recovered and must reach the recipient another way than the file. The password is sent
+only when the box is ticked, and the fields are emptied when the window closes. Then
+`save_meeting_file` in the app, or `export_meeting_file` and a download of the decoded bytes
+elsewhere (web interface, fake backend).
 
 **Opening a file.** Every way in leads to the same flow: Meetings → « Ouvrir un fichier Sténo… »
 and the ⌘K palette (a file picker filtered on `.steno`; the interface reads the file in base64,
-refuses one over 32 MB before reading it, and calls `inspect_meeting_file`), or the OS (below:
-`open_meeting_file`). Then, from the preview: `existing` and not `newer` → that meeting opens, no
+refuses one over 32 MB + 77 bytes before reading it, and calls `inspect_meeting_file`), or the OS
+(below: `open_meeting_file`). A protected file is first refused with the code `password_required`:
+a password window (« Fichier protégé par un mot de passe ») asks for it and calls the same command
+again with `password`; a refusal (wrong password or damaged file) is shown in that window, where the
+user may try again; « Annuler » leaves the file unopened. The password then stays with the file, in
+memory only, for its import (`import_meeting_file` with `password`), until the confirmation window or
+the update banner is closed. Then, from the preview: `existing` and not `newer` → that meeting opens, no
 window; `existing.newer` → that meeting opens with a banner naming the file's sender and
 `existing.from`, whose « Mettre à jour » calls `import_meeting_file` with `update: true` (« Ignorer »
 forgets it); otherwise a confirmation window shows the title, date, sender (with « Nom saisi par
@@ -1208,7 +1266,9 @@ l'interface sur la même origine. Open the address it prints at start,
   in the interface language (§5), and a status chosen from the `ApiError` variant
   (`crates/steno-cli/src/serve.rs`): `UnknownCommand` → 404, `InvalidArgument` and `Failed` →
   400, `Unavailable` (an agent feature the settings leave unavailable: the local AI is the main
-  engine, §4) → 409. A body that is not valid JSON is refused with 400 before the dispatcher. A body
+  engine, §4) → 409, `PasswordRequired` (a protected `.steno` file without its password) → 422,
+  its body also carrying `"code": "password_required"` (the interface matches the code, never the
+  text). A body that is not valid JSON is refused with 400 before the dispatcher. A body
   of more than 48 MB (50,331,648 bytes), room for a `.steno` file of 32 MB in base64 inside its
   arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
@@ -1277,7 +1337,8 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 
 | Input | Source | Contract |
 |---|---|---|
-| `.steno` files | a file the user receives (`inspect_meeting_file`, `import_meeting_file`, `steno import`) | [§5 `.steno` files](#steno-files) |
+| `.steno` files | a file the user receives (`inspect_meeting_file`, `import_meeting_file`, `steno import`) | [§5 `.steno` files](#steno-files); protected by a password: Protected files there (magic, container version, bounded Argon2id costs checked before any derivation, size, AEAD over the whole header) |
+| Passwords of `.steno` files | typed by the user (`password` of the `.steno` commands) or read from `steno … --password-file` | [§5 `.steno` files](#steno-files), Protected files: 8 to 1,024 characters, used as typed; [CLI files](#cli-files) below |
 | Paths from the OS | a `.steno` file the OS asks the app to open: double-click, « Open with », `steno-app <file>` (`take_opened_files`, `open_meeting_file`) | [§5 `.steno` files](#steno-files), Opening from the OS |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |
 | `report.templates` | settings saved by the user or imported with team settings | [§4 Réglages](#4-réglages), `report.templates` |
@@ -1344,7 +1405,8 @@ for them (a device or a pipe reports none): at most the bound and one byte are r
 
 | Command | Bound | Then |
 |---|---|---|
-| `steno import <file>` | 32 MB | the `.steno` file contract ([§5](#steno-files)) |
+| `steno import <file>` | 32 MB, plus 77 bytes for a protected file | the `.steno` file contract ([§5](#steno-files)) |
+| `--password-file <file>` (`steno export --format steno`, `steno import`) | 4 KB (`share::crypt::read_password_file`) | text (UTF-8); its first line, without its line break (`\n` or `\r\n`), is the password, used as typed; the rest is not used. A password is never taken from the command line, where the other programs of the computer could read it |
 | `steno settings import <file>` | 1 MB, the team settings import's own | text (UTF-8), then the team settings import contract ([§4](#4-réglages)) |
 | `steno replay <file>` (and `steno simulate <file>`, which runs it) | 16 MB, about 190 times the 45-minute sample meeting (`fixtures/daily-45min.jsonl`, 87 KB) | text (UTF-8) in JSON lines ([§2](#2-protocole-du-sidecar-steno-audio)); a line that is not JSON is skipped |
 
