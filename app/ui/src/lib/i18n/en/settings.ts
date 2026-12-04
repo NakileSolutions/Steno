@@ -359,6 +359,11 @@ const en: Record<string, string> = {
   '{agent} a répondu : {error}': '{agent} answered: {error}',
   'déclaré': 'registered',
   'non déclaré': 'not registered',
+  'déclaré avec une autre commande': 'registered with another command',
+  'Il lance « {old} » au lieu de « {cmd} » : « Mettre à jour » le remplace.': 'It runs “{old}” instead of “{cmd}”: “Update” replaces it.',
+  'à ajouter à la main': 'to add by hand',
+  'Son CLI ne sait pas encore le déclarer pour Sténo : ajoutez un serveur MCP local qui lance « {cmd} » à sa configuration.':
+    'Sténo cannot register it through its CLI yet: add a local MCP server that runs “{cmd}” to its configuration.',
   'Mettre à jour': 'Update',
   'Installer': 'Install',
   'Collez ici un compte rendu dont vous aimez la forme : l’IA en déduit la structure, le ton et la longueur, sans reprendre son contenu.': 'Paste a summary whose layout you like: the AI infers its structure, tone and length, without reusing its content.',

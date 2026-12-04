@@ -40,7 +40,7 @@
     }
   });
   const skillInstalled = $derived(!!skill && skill.targets.length > 0 && skill.targets.every((x) => x.state === 'current') && skill.mcp.every((m) => m.registered));
-  const skillOutdated = $derived(!!skill && skill.targets.some((x) => x.state === 'outdated'));
+  const skillOutdated = $derived(!!skill && (skill.targets.some((x) => x.state === 'outdated') || skill.mcp.some((m) => !!m.stale)));
   async function installSkill() {
     installing = true;
     try {
@@ -198,7 +198,7 @@
   <div class="field-label">{t('Sténo dans votre agent')}<span class="hint">{t('Donne à votre agent (Claude Code, Codex…) un skill et un accès en lecture seule à vos réunions : « refais le compte rendu d’hier au format client », « quelles sont mes actions ouvertes ? ».')}</span></div>
   <div class="field-body">
     {#if skill}
-      {#if skill.targets.length === 0 && skill.mcp.length === 0}
+      {#if skill.targets.length === 0 && skill.mcp.length === 0 && skill.manual.length === 0}
         <p class="faint small">{t('Aucun agent compatible trouvé (Claude Code, Codex…).')}</p>
       {:else}
         <ul class="skill-list small">
@@ -207,8 +207,15 @@
           {/each}
           {#each skill.mcp as m (m.agent)}
             <li>
-              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : t('non déclaré')}
+              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : m.stale ? t('déclaré avec une autre commande') : t('non déclaré')}
+              {#if m.stale && !m.registered}<p class="warnline small" role="status">{t('Il lance « {old} » au lieu de « {cmd} » : « Mettre à jour » le remplace.', { old: m.stale, cmd: `${skill.cli ?? 'steno'} mcp` })}</p>{/if}
               {#if m.error}<p class="warnline small" role="status">{t('{agent} a répondu : {error}', { agent: m.agent, error: m.error })}</p>{/if}
+            </li>
+          {/each}
+          {#each skill.manual as agent (agent)}
+            <li>
+              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent })}</span> · {t('à ajouter à la main')}
+              <p class="faint small">{t('Son CLI ne sait pas encore le déclarer pour Sténo : ajoutez un serveur MCP local qui lance « {cmd} » à sa configuration.', { cmd: `${skill.cli ?? 'steno'} mcp` })}</p>
             </li>
           {/each}
         </ul>

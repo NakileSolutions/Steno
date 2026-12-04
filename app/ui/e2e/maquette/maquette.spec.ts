@@ -910,6 +910,16 @@ test('Sténo dans votre agent : la raison d’un échec de déclaration du serve
   await expect(page.getByText('à jour').first()).toBeVisible();
 });
 
+test('Sténo dans votre agent : un serveur MCP qui lance une ancienne CLI est réparé, OpenCode à la main', async ({ page }) => {
+  await page.goto('/?mcpStale#/settings?section=agent');
+  await expect(page.getByText('déclaré avec une autre commande')).toBeVisible();
+  await expect(page.getByText('Il lance « /opt/old/steno mcp » au lieu de « ~/.local/bin/steno mcp »')).toBeVisible();
+  await expect(page.getByText('à ajouter à la main')).toBeVisible();
+  await page.getByRole('button', { name: 'Mettre à jour', exact: true }).click();
+  await expect(page.getByText('déclaré avec une autre commande')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Installé', exact: true })).toBeDisabled();
+});
+
 test.describe('projets', () => {
   test('page du projet, création, contexte de base et filtres', async ({ page }) => {
     await open(page, '/projects');

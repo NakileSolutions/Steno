@@ -623,9 +623,27 @@ async fn run() -> Result<ExitCode> {
                 outln!("skill   {:<12} {} ({})", state, t.path, t.agents)?;
             }
             for m in &st.mcp {
-                outln!("mcp     {:<12} {}", if m.registered { "déclaré" } else { "absent" }, m.agent)?;
+                let state = match (&m.stale, m.registered) {
+                    (_, true) => "déclaré",
+                    (Some(_), false) => "à réparer",
+                    (None, false) => "absent",
+                };
+                outln!("mcp     {:<12} {}", state, m.agent)?;
+                if let Some(old) = &m.stale {
+                    outln!("        lance « {old} » au lieu de « {} mcp »", st.cli.as_deref().unwrap_or("steno"))?;
+                }
+                if let Some(e) = &m.error {
+                    outln!("        {} a répondu : {e}", m.agent)?;
+                }
             }
-            if st.targets.is_empty() && st.mcp.is_empty() {
+            for agent in &st.manual {
+                outln!(
+                    "mcp     {:<12} {agent} : ajoutez « {} mcp » à sa configuration",
+                    "à la main",
+                    st.cli.as_deref().unwrap_or("steno")
+                )?;
+            }
+            if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() {
                 outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
             }
         }

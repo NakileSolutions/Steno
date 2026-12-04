@@ -227,6 +227,30 @@ Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Varia
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
 `{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
 
+## Sténo in the user's agent (`steno skill install`)
+
+Outside the adapters, `steno skill install` (or Settings → Agent → "Sténo dans votre agent")
+copies the skill to `~/.claude/skills/steno` and `~/.agents/skills/steno`, and declares Sténo's
+own read-only MCP server, `<path of steno> mcp`, in the agent CLIs that can do it from the command
+line (`crates/steno-core/src/agents/skill.rs`). A registration that runs another command (a
+former install such as `~/.local/bin/steno` after moving to the `.deb`, a deleted binary) is
+removed, then declared again; one that runs the current CLI, through a link or the `PATH`
+included, is left alone.
+
+| Agent | Read the registration | Remove | Declare |
+|---|---|---|---|
+| Claude Code | `claude mcp get steno` (`Command:`, `Args:`) | `claude mcp remove steno` (whichever scope holds it) | `claude mcp add --scope user steno -- <steno> mcp` |
+| Codex | `codex mcp get steno` (`command:`, `args:`) | `codex mcp remove steno` | `codex mcp add steno -- <steno> mcp` |
+| Gemini CLI | no `mcp get`: `mcpServers.steno` in `~/.gemini/settings.json` (user scope) | `gemini mcp remove --scope user steno` | `gemini mcp add --scope user steno <steno> mcp` |
+| OpenCode | — | — | **by hand** (listed in `SkillStatus.manual`): add a local MCP server running `<steno> mcp` to its configuration |
+
+Gemini CLI's options were checked in its documentation and in version 0.72.0. OpenCode is left to
+the user for now: version 1.19.6 has a non-interactive `opencode mcp add steno -- <command>` that
+writes the global `opencode.json` (`mcp.steno`), but its current documentation describes a
+project-scoped command with `--global` and an `mcp.servers` section, and older versions ask
+questions. To do once its form settles: declare it with the documented command. Grok Build and
+Antigravity are not covered (no skill folder, registration command not checked).
+
 ## Quota exhausted
 
 When the user's plan or API quota is used up, every CLI fails with its own message. Sténo

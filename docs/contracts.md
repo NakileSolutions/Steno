@@ -1000,8 +1000,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `set_participants` | `id, participants` | `Participant[]` ; transmis au compte rendu (« Participants invités ») pour nommer les intervenants |
 | `prepare_questions` | `id` | `string[]` : 3 à 5 questions de l'agent pour préparer la réunion |
 | `prepare_apply` | `id, answers: [{question, answer}]` | `MeetingContext` : l'agent rédige le contexte à partir des réponses (ajouté au contexte existant) |
-| `steno_skill_status` | — | `SkillStatus` `{targets: [{agents, path, state: missing\|current\|outdated}], mcp: [{agent, registered, error?}], cli}` : skill « Sténo » et serveur MCP `steno` dans les agents de l'utilisateur |
-| `install_steno_skill` | — | `SkillStatus` : copie `SKILL.md` dans `~/.claude/skills/steno` et `~/.agents/skills/steno` (agents présents) et déclare `steno mcp` dans Claude Code et Codex s'il manque ; quand un CLI refuse, `mcp[].error` donne sa réponse (dernière ligne de sa sortie d'erreur) ou la raison (pas de réponse après 30 s, code de sortie) |
+| `steno_skill_status` | — | `SkillStatus` `{targets: [{agents, path, state: missing\|current\|outdated}], mcp: [{agent, registered, error?, stale?}], manual: [agent], cli}` : skill « Sténo » et serveur MCP `steno` dans les agents de l'utilisateur. `registered` only when the server runs the current CLI's `steno mcp` (the same file, through a link or the `PATH`); `stale` is the command it runs instead (a former install, a deleted binary). `manual`: agents present whose CLI cannot declare it without asking questions (OpenCode), where the user adds `<cli> mcp` by hand |
+| `install_steno_skill` | — | `SkillStatus` : copie `SKILL.md` dans `~/.claude/skills/steno` et `~/.agents/skills/steno` (agents présents) et déclare `steno mcp` dans Claude Code, Codex et Gemini CLI s'il manque, or removes and declares it again where it runs another command (`docs/adapters.md`, "Sténo in the user's agent") ; quand un CLI refuse, `mcp[].error` donne sa réponse (dernière ligne de sa sortie d'erreur) ou la raison (pas de réponse après 30 s, code de sortie) |
 | `template_from_example` | `example` | `TemplateDraft` `{name, instructions}` : format déduit par l'agent (niveau `quick`, sans outil) d'un compte rendu collé ; rien n'est enregistré |
 | `list_report_templates` | — | `Template[]` `{id, name, description, instructions, builtin}` : formats intégrés (`standard`, `daily`, `client`, `atelier`, `arbitrage`, `mail`, `slack`) puis formats perso (`report.templates`) |
 | `correlate` | `id` | `null` (refused while a correlation of the meeting is queued or running; one `steno://meetings`) |
@@ -1621,7 +1621,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |
 | Project template import | a TOML text the user picks (`import_project`) | [Project template import](#project-template-import) below, and [§5 Commandes](#commandes), `import_project` |
 | Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages), Settings file |
-| Agent outputs | the output of the agent CLIs: runs (answer, session id, tools, model, errors), `--version`, the lists of models and connectors, `mcp add` / `mcp get` | [Agent outputs](#agent-outputs) below |
+| Agent outputs | the output of the agent CLIs: runs (answer, session id, tools, model, errors), `--version`, the lists of models and connectors, `mcp add` / `mcp get` / `mcp remove`, Gemini CLI's user settings (`steno` MCP server) | [Agent outputs](#agent-outputs) below |
 | Summary JSON block | the JSON block at the end of a summary written by an agent | [Summary JSON block](#summary-json-block) below |
 | Correlation references | the references block at the end of a correlation written by an agent | [Correlation references](#correlation-references) below |
 | Sidecar JSON lines | the audio sidecar's standard output, and its log on standard error | [Sidecar JSON lines](#sidecar-json-lines) below, and [§2](#2-protocole-du-sidecar-steno-audio) |
@@ -1800,9 +1800,18 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
 - Connectors (`mcp list`): each name on a single line, never cut, since it selects the connector's
   tools: a name empty or longer than 200 characters once cleaned is left out, as is a repeated one;
   then the first 200.
-- `mcp add` and `mcp get`: only whether they succeeded is used; on a failure, the last line that
+- `mcp add`, `mcp remove` and `mcp get`: whether they succeeded; on a failure, the last line that
   is not empty of standard error (else of standard output), on a single line of at most 300
-  characters.
+  characters. Of a successful `mcp get`, only the registered command line is read: the first
+  `Command:` and `Args:` lines, whatever their case (Claude Code, Codex), the arguments split on
+  white space (`-` alone is no argument). Without a `Command:` line (a remote server, another
+  format) the registration is left as it is; the command line shown as `stale` is at most 300
+  characters on a single line.
+- Gemini CLI has no `mcp get`: `~/.gemini/settings.json` is read instead, at most 4 MiB, as JSON,
+  only `mcpServers.steno.command` (a string) and `args` (the first 100 strings, each on a single
+  line of at most 4,096 characters). A file that is missing, larger or not JSON (comments
+  included), or without that entry, counts as no registration; an entry without `command` is
+  left as it is.
 
 ### Summary JSON block
 
