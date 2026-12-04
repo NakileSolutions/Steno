@@ -1273,6 +1273,25 @@ test.describe('modèles de projet', () => {
     expect(md).not.toContain('pagination par 1 000');
   });
 
+  test('menu actions of a project, with the keyboard', async ({ page }) => {
+    await open(page, '/projects/1');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const trigger = detail.getByRole('button', { name: 'Actions du projet' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const items = page.getByRole('menuitem');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('menu')).toBeHidden();
+  });
+
   test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
     await open(page, '/projects/2');
     const detail = page.getByRole('region', { name: 'Détail du projet' });
