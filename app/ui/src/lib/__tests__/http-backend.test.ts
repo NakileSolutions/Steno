@@ -121,6 +121,108 @@ describe('httpBackend', () => {
     sources[0].fire('steno://live', '{"state":"idle"}');
     expect(live).toHaveBeenCalledTimes(1);
   });
+
+  describe('event stream reconnection', () => {
+    class FakeES {
+      static last: FakeES;
+      handlers = new Map<string, ((e: Event) => void)[]>();
+      constructor() {
+        FakeES.last = this;
+      }
+      addEventListener(name: string, fn: (e: Event) => void) {
+        this.handlers.set(name, [...(this.handlers.get(name) ?? []), fn]);
+      }
+      fire(name: string) {
+        this.handlers.get(name)?.forEach((fn) => fn(new Event(name)));
+      }
+    }
+    const STATE: Record<string, unknown> = {
+      live_state: { state: 'listening' },
+      get_settings: { language: 'fr' },
+      get_update_status: { state: 'idle' },
+    };
+    function setup() {
+      const fetch = vi.fn(async (url: string) => {
+        const cmd = url.split('/').pop() ?? '';
+        return new Response(JSON.stringify(STATE[cmd] ?? null), { status: 200 });
+      });
+      vi.stubGlobal('fetch', fetch);
+      vi.stubGlobal('EventSource', FakeES);
+      const commands = () => fetch.mock.calls.map(([url]) => String(url).split('/').pop());
+      return { fetch, commands };
+    }
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    it('does not reload anything on the first connection', async () => {
+      const { fetch } = setup();
+      const b = httpBackend();
+      const live = vi.fn();
+      const meetings = vi.fn();
+      const reconnected = vi.fn();
+      await b.listen('steno://live', live);
+      await b.listen('steno://meetings', meetings);
+      b.onReconnect?.(reconnected);
+      FakeES.last.fire('open');
+      await flush();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(live).not.toHaveBeenCalled();
+      expect(meetings).not.toHaveBeenCalled();
+      expect(reconnected).not.toHaveBeenCalled();
+    });
+
+    it('refreshes each state event that has a listener, once per reconnection', async () => {
+      const { commands } = setup();
+      const b = httpBackend();
+      const live = vi.fn();
+      const settings = vi.fn();
+      const update = vi.fn();
+      const meetings = vi.fn();
+      const reconnected = vi.fn();
+      await b.listen('steno://live', live);
+      await b.listen('steno://settings', settings);
+      await b.listen('steno://update', update);
+      await b.listen('steno://meetings', meetings);
+      b.onReconnect?.(reconnected);
+      FakeES.last.fire('open');
+      // The browser retries: one `error` per failed attempt, then `open` once it is back.
+      FakeES.last.fire('error');
+      FakeES.last.fire('error');
+      FakeES.last.fire('open');
+      await flush();
+      expect(commands().sort()).toEqual(['get_settings', 'get_update_status', 'live_state']);
+      expect(live).toHaveBeenCalledExactlyOnceWith({ state: 'listening' });
+      expect(settings).toHaveBeenCalledExactlyOnceWith({ language: 'fr' });
+      expect(update).toHaveBeenCalledExactlyOnceWith({ state: 'idle' });
+      expect(meetings).toHaveBeenCalledExactlyOnceWith(null);
+      expect(reconnected).toHaveBeenCalledOnce();
+
+      // A second drop resynchronises again.
+      FakeES.last.fire('error');
+      FakeES.last.fire('open');
+      await flush();
+      expect(live).toHaveBeenCalledTimes(2);
+      expect(reconnected).toHaveBeenCalledTimes(2);
+    });
+
+    it('only reads the state that someone listens to, and stops calling a removed hook', async () => {
+      const { commands } = setup();
+      const b = httpBackend();
+      const live = vi.fn();
+      const reconnected = vi.fn();
+      const unLive = await b.listen('steno://live', live);
+      const unSettings = await b.listen('steno://settings', vi.fn());
+      unSettings();
+      const off = b.onReconnect?.(reconnected);
+      off?.();
+      FakeES.last.fire('error');
+      FakeES.last.fire('open');
+      await flush();
+      expect(commands()).toEqual(['live_state']);
+      expect(live).toHaveBeenCalledOnce();
+      expect(reconnected).not.toHaveBeenCalled();
+      unLive();
+    });
+  });
 });
 
 describe('apiError', () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { api, onEvent } from '../../lib/api';
+  import { api, onEvent, onResync } from '../../lib/api';
   import type { MeetingDetail, Segment } from '../../lib/types';
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
@@ -47,6 +47,8 @@
       onEvent('steno://segment_deleted', ({ meeting_id, id }) => {
         if (meeting_id === m.id) segments = segments.filter((x) => x.id !== id);
       }),
+      // Sentences sent while the event stream was down were missed.
+      onResync(() => void load()),
     ];
     return () => uns.forEach((u) => u());
   });

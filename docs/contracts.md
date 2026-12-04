@@ -1535,6 +1535,14 @@ l'interface sur la même origine. Open the address it prints at start,
   of more than 48 MB (50,331,648 bytes), room for a `.steno` file (or an archive of them) of 32 MB in base64 inside its
   arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
+  The server keeps no backlog: events sent while the stream is down are lost. When the browser
+  reconnects (an `error`, then `open` again; never on the first connection), the interface
+  resynchronises: it reads `live_state`, `get_settings` and `get_update_status` again for the
+  events someone listens to and dispatches them as `steno://live`, `steno://settings` and
+  `steno://update`, dispatches `steno://meetings` so the lists reload, and the screens that
+  keep state fed by single events (the Live screen's transcript and requests, a meeting's
+  transcript, an open AI answer, the local model download) reload it (`onResync` in
+  `app/ui/src/lib/api.ts`).
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
   `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a `Sec-Fetch-Site` other than

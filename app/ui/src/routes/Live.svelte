@@ -1,7 +1,7 @@
 <script lang="ts">
   import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, tick } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, onResync } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
@@ -125,14 +125,17 @@
     }
   }
 
-  async function loadMeeting(id: string) {
+  /** `resync`: reload after the event stream came back, without moving the reader. */
+  async function loadMeeting(id: string, resync = false) {
     loadedFor = id;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
+      if (loadedFor !== id) return;
       segments = segs;
       speakers = d.speakers;
       requests = d.requests;
-      stick = true;
+      if (!resync) stick = true;
+      if (!stick) return;
       await tick();
       scrollBottom(false);
     } catch (e) {
@@ -171,6 +174,10 @@
         const i = requests.findIndex((x) => x.id === r.id);
         if (i >= 0) requests[i] = r;
         else requests.push(r);
+      }),
+      // Sentences and request updates sent while the event stream was down were missed.
+      onResync(() => {
+        if (meeting) loadMeeting(meeting.id, true);
       }),
     ];
     return () => uns.forEach((u) => u());
