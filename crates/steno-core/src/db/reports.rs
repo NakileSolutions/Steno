@@ -75,9 +75,24 @@ pub(super) fn save_report(
     Ok(version)
 }
 
+/// Texts of the rows of `table` (`decisions` or `actions`) that a merged `.steno` file added to the
+/// meeting (`merged_from`): they stay when its summary is written again.
+fn merged_items(t: &Transaction<'_>, table: &str, meeting_id: &str) -> rusqlite::Result<crate::share::merge::Items> {
+    let mut st = t.prepare(&format!("SELECT COALESCE(text, '') FROM {table} WHERE meeting_id=?1 AND merged_from IS NOT NULL"))?;
+    let texts = st.query_map([meeting_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(crate::share::merge::Items::new(texts.iter().map(String::as_str)))
+}
+
+/// Replaces the meeting's references, except those a merged `.steno` file added (`merged_from`):
+/// they stay, and a new one with the same link is left out.
 pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[ReportRef]) -> rusqlite::Result<()> {
-    t.execute("DELETE FROM report_refs WHERE meeting_id=?1", [meeting_id])?;
-    for r in refs {
+    let merged: std::collections::HashSet<String> = {
+        let mut st = t.prepare("SELECT url FROM report_refs WHERE meeting_id=?1 AND merged_from IS NOT NULL AND url IS NOT NULL")?;
+        let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    t.execute("DELETE FROM report_refs WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
+    for r in refs.iter().filter(|r| r.url.as_deref().is_none_or(|u| !merged.contains(u.trim()))) {
         t.execute(
             "INSERT INTO report_refs (meeting_id, kind, ref, title, url, verified, note) VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![meeting_id, r.kind, r.reference, r.title, r.url, r.verified as i64, r.note],
@@ -86,6 +101,9 @@ pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[Report
     Ok(())
 }
 
+/// Replaces the meeting's decisions and actions, except those a merged `.steno` file added
+/// (`merged_from`): they stay, and the new ones that are the same (`crate::share::merge::Items`) are
+/// left out.
 fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> rusqlite::Result<()> {
     let now = now_iso();
     let done: Vec<String> = {
@@ -93,12 +111,13 @@ fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &
         let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    t.execute("DELETE FROM decisions WHERE meeting_id=?1", [meeting_id])?;
-    t.execute("DELETE FROM actions WHERE meeting_id=?1", [meeting_id])?;
-    for d in decisions {
+    let (merged_decisions, merged_actions) = (merged_items(t, "decisions", meeting_id)?, merged_items(t, "actions", meeting_id)?);
+    t.execute("DELETE FROM decisions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
+    t.execute("DELETE FROM actions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
+    for d in decisions.iter().filter(|d| !merged_decisions.has(d)) {
         t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
     }
-    for NewAction { owner, text, due } in actions {
+    for NewAction { owner, text, due } in actions.iter().filter(|a| !merged_actions.has(&a.text)) {
         let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
         t.execute(
             "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",

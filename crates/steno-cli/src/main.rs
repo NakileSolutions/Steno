@@ -131,19 +131,26 @@ enum Cmd {
     /// Imports a `.steno` file (a meeting or a project another Sténo user exported). A meeting
     /// already there is left as it is, unless the file is a newer export of it and --update is given.
     /// A project file creates a new project from its template, or adds its meetings to the project
-    /// already imported from a file of the same project, or to --project.
+    /// already imported from a file of the same project, or to --project. With --merge-into, a
+    /// meeting file is merged into one of your meetings instead.
     Import {
         file: PathBuf,
         /// Project the meeting, or the meetings of a project file, join (its id).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "merge_into")]
         project: Option<i64>,
         /// The meeting is confidential (no AI call); for a project file, the new project and its
         /// new meetings.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "merge_into")]
         confidential: bool,
-        /// A newer export of a meeting imported before replaces its content.
-        #[arg(long)]
+        /// A newer export of a meeting imported before replaces its content (a meeting a file was
+        /// merged into gets that file's new content merged).
+        #[arg(long, conflicts_with = "merge_into")]
         update: bool,
+        /// Merge the meeting file into this meeting of yours (its id) instead of creating a new one:
+        /// the sentences, decisions, actions and links it does not have yet are added, then a new
+        /// summary is queued. Its title, project and confidentiality stay.
+        #[arg(long, value_name = "MEETING_ID")]
+        merge_into: Option<String>,
         /// For a file protected by a password: the password, on the first line of this file.
         #[arg(long, value_name = "FILE")]
         password_file: Option<PathBuf>,
@@ -463,7 +470,7 @@ async fn run() -> Result<ExitCode> {
             }
             eprintln!("{}", path.display());
         }
-        Cmd::Import { file, project, confidential, update, password_file } => {
+        Cmd::Import { file, project, confidential, update, merge_into, password_file } => {
             // Read with a bound: the size a file declares says nothing of a device or a pipe.
             let mut bytes = vec![];
             std::fs::File::open(&file)
@@ -479,6 +486,10 @@ async fn run() -> Result<ExitCode> {
                 if steno_core::share::PasswordRequired::find(&e) { e.context("fichier protégé : précisez --password-file") } else { e }
             })?;
             drop(password);
+            if let Some(target) = merge_into {
+                merge_meeting_file(&core, &plain, &target)?;
+                return Ok(code);
+            }
             let preview = core.inspect_meeting_file(&plain, None)?;
             if preview.project.is_some() {
                 import_project_file(&core, &plain, &preview, project, confidential, update)?;
@@ -655,6 +666,27 @@ async fn run() -> Result<ExitCode> {
 /// A meeting's title on one line: a control character in it cannot drive the terminal.
 fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// `steno import <file> --merge-into <meeting id>`: the meeting file (`plain`, decrypted) merged into
+/// `target` by the core, then what was added.
+fn merge_meeting_file(core: &Core, plain: &[u8], target: &str) -> Result<()> {
+    let lang = core.settings().lang();
+    let done = core.merge_meeting_file(plain, None, target)?;
+    let (added, skipped) = (done.sentences_added, done.sentences_skipped_as_duplicates);
+    let (actions, decisions, links) = (done.actions_added, done.decisions_added, done.refs_added);
+    if lang == "en" {
+        outln!("Meeting merged: {}", done.meeting_id)?;
+        outln!("Sentences: {added} added, {skipped} already there; {actions} action(s), {decisions} decision(s), {links} link(s) added")?;
+        outln!("{}", if done.summary_queued { "A new summary is queued." } else { "No new summary." })?;
+    } else {
+        outln!("Réunion fusionnée : {}", done.meeting_id)?;
+        outln!(
+            "Phrases : {added} ajoutée(s), {skipped} déjà présente(s) ; {actions} action(s), {decisions} décision(s), {links} lien(s) ajouté(s)"
+        )?;
+        outln!("{}", if done.summary_queued { "Un nouveau compte rendu est en file d'attente." } else { "Pas de nouveau compte rendu." })?;
+    }
+    Ok(())
 }
 
 /// `steno import` of a project file (`plain`, decrypted, previewed as `preview`): into `project`

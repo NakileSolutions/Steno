@@ -614,6 +614,14 @@ const en: Record<string, string> = {
   'Import précédent : {sender}.': 'Earlier import: {sender}.',
   'Import précédent : expéditeur non indiqué.': 'Earlier import: sender not given.',
   'Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.': 'Names typed by the senders, not verified. The title, project and confidentiality stay yours.',
+  'Une version plus récente du fichier fusionné dans cette réunion a été reçue de {sender}.':
+    'A newer version of the file merged into this meeting was received from {sender}.',
+  'Une version plus récente du fichier fusionné dans cette réunion a été reçue (expéditeur non indiqué).':
+    'A newer version of the file merged into this meeting was received (sender not given).',
+  'Fusion précédente : {sender}.': 'Earlier merge: {sender}.',
+  'Fusion précédente : expéditeur non indiqué.': 'Earlier merge: sender not given.',
+  'Noms saisis par les expéditeurs, non vérifiés. Seul son nouveau contenu est ajouté : rien de la réunion n’est retiré.':
+    'Names typed by the senders, not verified. Only its new content is added: nothing of the meeting is removed.',
   'Ignorer': 'Ignore',
 
   // Selection of several meetings or projects in their list

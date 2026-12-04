@@ -12,7 +12,7 @@ import type {
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
-  ProjectFilePreview, ProjectFileExport, ProjectImportOutcome,
+  ProjectFilePreview, ProjectFileExport, ProjectImportOutcome, MergeOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { ApiError, apiError } from './errors';
@@ -356,6 +356,12 @@ export const api = {
       ...(options.confidential ? { confidential: true } : {}),
       ...(options.update ? { update: true } : {}),
     }),
+  /**
+   * Merges a `.steno` meeting file (base64), with its password when it is protected, into the
+   * meeting `meetingId`: what it does not have yet is added, then a new summary is queued.
+   */
+  mergeMeetingFile: (data: string, meetingId: string, password?: string) =>
+    call<MergeOutcome>('merge_meeting_file', password ? { data, meetingId, password } : { data, meetingId }),
   printWindow: () => call<null>('print_window'),
   pauseMeeting: () => call<null>('pause_meeting'),
   resumeMeeting: () => call<null>('resume_meeting'),

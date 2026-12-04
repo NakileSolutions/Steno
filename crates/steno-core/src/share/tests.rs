@@ -426,7 +426,7 @@ fn same_file_twice_then_a_newer_export() {
     assert_eq!((count(recipient.db(), "meetings"), count(recipient.db(), "segments"), count(recipient.db(), "report_versions")), (1, 4, 1));
     assert_eq!(
         recipient.inspect_meeting_file(&first, None).unwrap().existing,
-        Some(ExistingMeeting { meeting_id: id.clone(), newer: false, from: Some("Camille Durand".into()) })
+        Some(ExistingMeeting { meeting_id: id.clone(), newer: false, from: Some("Camille Durand".into()), merged: false })
     );
 
     // The recipient renames it, puts it in a project and closes an action.
@@ -459,7 +459,10 @@ fn same_file_twice_then_a_newer_export() {
     });
     let preview = recipient.inspect_meeting_file(&newer, None).unwrap();
     assert_eq!(preview.sender.as_deref(), Some("C. Durand"));
-    assert_eq!(preview.existing, Some(ExistingMeeting { meeting_id: id.clone(), newer: true, from: Some("Camille Durand".into()) }));
+    assert_eq!(
+        preview.existing,
+        Some(ExistingMeeting { meeting_id: id.clone(), newer: true, from: Some("Camille Durand".into()), merged: false })
+    );
 
     let kept = recipient.import_meeting_file(&newer, None, &ImportOptions::default()).unwrap();
     assert_eq!(kept.status, ImportStatus::Existing, "not without `update`");
@@ -493,7 +496,7 @@ fn same_file_twice_then_a_newer_export() {
 
     // The sender's own meeting is never replaced by a file of it.
     let own = sender.inspect_meeting_file(&newer, None).unwrap().existing.unwrap();
-    assert_eq!(own, ExistingMeeting { meeting_id: ID.into(), newer: false, from: None });
+    assert_eq!(own, ExistingMeeting { meeting_id: ID.into(), newer: false, from: None, merged: false });
     let back = sender.import_meeting_file(&newer, None, &ImportOptions { update: true, ..Default::default() }).unwrap();
     assert_eq!((back.meeting_id.as_str(), back.status), (ID, ImportStatus::Existing));
 

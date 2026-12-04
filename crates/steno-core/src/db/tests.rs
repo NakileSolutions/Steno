@@ -689,6 +689,50 @@ fn shared_projects_migration() {
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM project_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
 }
 
+/// Meeting files merged into a meeting (issue #539): the table and the `merged_from` columns are added
+/// to an existing database (none of its decisions, actions or references is merged), the rows go with
+/// their meeting, and « delete everything » empties the table.
+#[test]
+fn meeting_merges_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 018: before `019_meeting_merges.sql`.
+    Migrations::new(MIGRATIONS[..18].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0);
+         INSERT INTO decisions (meeting_id, text) VALUES ('m', 'Garder PostgreSQL');
+         INSERT INTO actions (meeting_id, text, status) VALUES ('m', 'Relire la note', 'open');
+         INSERT INTO report_refs (meeting_id, kind, ref, url) VALUES ('m', 'ticket', 'NOVA-1', 'https://tickets.example.test/NOVA-1');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    for table in ["decisions", "actions", "report_refs"] {
+        let merged: i64 =
+            db.with(|c| c.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE merged_from IS NOT NULL"), [], |r| r.get(0))).unwrap();
+        assert_eq!(merged, 0, "{table}");
+    }
+    assert!(!db.has_merges("m").unwrap());
+    db.with(|c| {
+        c.execute(
+            "INSERT INTO meeting_merges (share_id, meeting_id, merged_at, exported_at) VALUES ('c0ffee00-0000-4000-8000-000000000001', 'm', 'x', 'y')",
+            [],
+        )
+    })
+    .unwrap();
+    assert!(db.has_merges("m").unwrap());
+    let row = db.share_row("c0ffee00-0000-4000-8000-000000000001").unwrap().unwrap();
+    assert_eq!((row.meeting_id.as_str(), row.merged), ("m", true));
+    let _withdrawn = db.delete_meeting("m").unwrap();
+    assert!(db.share_row("c0ffee00-0000-4000-8000-000000000001").unwrap().is_none(), "deleted with its meeting");
+    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.with(|c| c.execute("INSERT INTO meeting_merges (share_id, meeting_id, merged_at, exported_at) VALUES ('s', 'm2', 'x', 'y')", []))
+        .unwrap();
+    db.delete_all().unwrap();
+    assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_merges", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
 /// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
 /// be decoded is left as it is (it fails closed).
 #[test]

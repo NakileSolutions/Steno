@@ -4,6 +4,7 @@ mod domain;
 mod jobs;
 mod maintenance;
 mod meetings;
+mod merges;
 mod privacy;
 mod projects;
 mod reports;
@@ -19,6 +20,7 @@ mod tests;
 
 pub(crate) use jobs::AbandonedJob;
 pub(crate) use meetings::AgentSession;
+pub(crate) use merges::MergedMeeting;
 pub(crate) use privacy::Withdrawn;
 pub(crate) use projects::{CarriedAction, ExportedReport, NewProject, TitledMeeting};
 pub(crate) use reports::{CarriedDecision, ContinuedAction, NewSummary};
@@ -52,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/016_repo_ids_never_reused.sql"),
     include_str!("migrations/017_shared_meetings.sql"),
     include_str!("migrations/018_shared_projects.sql"),
+    include_str!("migrations/019_meeting_merges.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

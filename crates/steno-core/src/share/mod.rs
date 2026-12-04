@@ -20,8 +20,14 @@
 //!
 //! A file may be protected by a password ([`crypt`]): the zip above, encrypted. Such a file starts
 //! with [`crypt::MAGIC`]; [`unlock`] gives back the zip, which [`read`] then checks as any other.
+//!
+//! A `meeting` file may also be merged into one of the recipient's meetings instead of becoming a
+//! new one (`merge` holds the rules of what the meeting already has).
 
 pub mod crypt;
+pub(crate) mod merge;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod project_tests;
 #[cfg(test)]
@@ -281,6 +287,41 @@ pub struct SharePreview {
     /// A `project` file: its project, and the local project it already is; `None` for a `meeting`
     /// file.
     pub project: Option<SharedProjectPreview>,
+    /// A `meeting` file that is not here yet: the user's meetings that took place at the same time,
+    /// where it may be merged (the longest overlap first, at most 5). Empty otherwise.
+    #[serde(default)]
+    pub merge_candidates: Vec<MergeCandidate>,
+}
+
+/// A meeting of the user's that took place while the file's meeting did (`SharePreview::merge_candidates`):
+/// neither planned nor being listened to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MergeCandidate {
+    pub meeting_id: String,
+    pub title: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    /// Whole seconds both meetings lasted at the same time (more than 0).
+    pub overlap_seconds: u64,
+    pub confidential: bool,
+}
+
+/// A `meeting` file merged into one of the user's meetings (`merge_meeting_file`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MergeOutcome {
+    /// The meeting merged into: it keeps its id, title, project and confidentiality.
+    pub meeting_id: String,
+    /// Sentences of the file added to its transcript.
+    pub sentences_added: usize,
+    /// Sentences of the file it already had (left out: its own are kept).
+    pub sentences_skipped_as_duplicates: usize,
+    pub actions_added: usize,
+    pub decisions_added: usize,
+    /// Links of the summary added.
+    pub refs_added: usize,
+    /// A new summary was queued, as « Régénérer » queues one: only when sentences, actions or
+    /// decisions were added, and for a confidential meeting only when the local AI writes it.
+    pub summary_queued: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -328,13 +369,17 @@ pub struct OpenedFile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExistingMeeting {
     pub meeting_id: String,
-    /// The file is a newer export of a meeting imported before: importing it with `update`
-    /// replaces its content.
+    /// The file is a newer export of a meeting imported (or merged) before: importing it with
+    /// `update` replaces its content, or merges its new content when it was merged.
     pub newer: bool,
     /// Sender named by the file it was imported from (`None` for the user's own meeting or a file
     /// without one), to show next to the new file's before the user agrees to an update. A name is
     /// free text: it is informative only and proves nothing about who wrote either file.
     pub from: Option<String>,
+    /// The file was merged into this meeting (`merge_meeting_file`): an update merges the new
+    /// content of a newer export, never replaces anything.
+    #[serde(default)]
+    pub merged: bool,
 }
 
 /// How to import a `.steno` file (`import_meeting_file`).
@@ -357,7 +402,8 @@ pub enum ImportStatus {
     /// Already there (the user's own meeting, or imported before and not newer, or `update` not
     /// asked): nothing was written.
     Existing,
-    /// A meeting imported before got the content of this newer export.
+    /// A meeting imported before got the content of this newer export (or, when the file was merged
+    /// into it, or it took in a merge, the new content of this newer export was merged into it).
     Updated,
 }
 

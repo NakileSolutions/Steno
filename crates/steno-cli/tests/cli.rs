@@ -325,6 +325,97 @@ fn project_steno_file_to_another_install() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A meeting file merged into the recipient's own recording of the same meeting (`--merge-into`): the
+/// sentences it does not have join its transcript (the one on both sides once), a new summary is
+/// queued, and the same file is then that meeting; merged again, it adds nothing.
+#[test]
+fn steno_file_merged_into_a_meeting_of_another_install() {
+    let h = home();
+    let id = meeting_id(h);
+    let dir = std::env::temp_dir().join(format!("steno-cli-merge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let file = dir.join(format!("{id}.steno"));
+
+    // The recipient's own recording of the daily: a sentence the daily has too, and one of its own.
+    let other = dir.join("recipient");
+    std::fs::create_dir_all(&other).unwrap();
+    let target = "2026-11-26-1030-synthetic-daily";
+    {
+        let db = steno_core::db::Db::open(&other.join("steno.db")).unwrap();
+        db.insert_meeting(&steno_core::model::Meeting {
+            id: target.into(),
+            title: Some("Synthetic daily".into()),
+            title_source: Some("user".into()),
+            started_at: "2026-11-26T10:30:00+01:00".into(),
+            ended_at: Some("2026-11-26T11:15:00+01:00".into()),
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        })
+        .unwrap();
+        for (ts, t0, channel, text) in [
+            ("2026-11-26T10:30:34+01:00", 34.0, "them", "Bonjour à tous, on commence la daily ?"),
+            ("2026-11-26T10:30:52+01:00", 52.0, "me", "Je note les points de chacun dans le compte rendu partagé."),
+        ] {
+            db.insert_segment(&steno_core::db::NewSegment {
+                meeting_id: target.into(),
+                ts: ts.into(),
+                t0: Some(t0),
+                t1: Some(t0 + 3.0),
+                channel: channel.into(),
+                speaker: if channel == "me" { "Moi".into() } else { "Eux".into() },
+                text: text.into(),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        }
+    }
+    let import = |args: &[&str]| steno(&other).args(["import", file.to_str().unwrap()]).args(args).output().unwrap();
+    // With a project or as confidential: not for a merge.
+    assert!(!import(&["--merge-into", target, "--project", "1"]).status.success());
+    let out = import(&["--merge-into", "2026-11-26-0900-unknown"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("réunion introuvable"), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let out = import(&["--merge-into", target]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    let lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(lines.first().copied(), Some(format!("Réunion fusionnée : {target}").as_str()), "{printed}");
+    assert!(lines.get(1).is_some_and(|l| l.contains("ajoutée(s), 1 déjà présente(s)")), "{printed}");
+    assert_eq!(lines.get(2).copied(), Some("Un nouveau compte rendu est en file d'attente."), "{printed}");
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert_eq!(list.lines().count(), 1, "no new meeting: {list}");
+    assert!(list.contains("Synthetic daily"), "its title stays: {list}");
+    let txt = String::from_utf8_lossy(&steno(&other).args(["export", target, "--format", "txt"]).output().unwrap().stdout).to_string();
+    assert!(txt.contains("verrou de créneau") && txt.contains("Je note les points de chacun"), "{txt}");
+    assert_eq!(txt.matches("on commence la daily").count(), 1, "the sentence on both sides once: {txt}");
+    assert!(!txt.contains("entretien annuel"), "asides are never shared");
+    let db = rusqlite::Connection::open(other.join("steno.db")).unwrap();
+    let queued: i64 = db
+        .query_row("SELECT COUNT(*) FROM jobs WHERE type = 'report' AND meeting_id = ?1 AND status = 'pending'", [target], |r| r.get(0))
+        .unwrap();
+    assert_eq!(queued, 1, "a new summary is queued");
+
+    // The same file again: it is that meeting; merged again, nothing is added.
+    let out = import(&[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("Réunion déjà présente : {target}"));
+    let out = import(&["--merge-into", target]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.contains("Phrases : 0 ajoutée(s)") && printed.contains("Pas de nouveau compte rendu."), "{printed}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `steno import` reads a bounded amount whatever size the file declares: a device that never ends
 /// (size 0 for the file system) is refused once past the limit.
 #[cfg(unix)]

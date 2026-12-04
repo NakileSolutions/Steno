@@ -281,7 +281,7 @@ fn meetings_already_there_are_not_duplicated() {
     let preview = recipient.inspect_meeting_file(&bytes, None).unwrap();
     assert_eq!(
         preview.meetings[0].existing,
-        Some(ExistingMeeting { meeting_id: alone.clone(), newer: false, from: Some("Camille Durand".into()) })
+        Some(ExistingMeeting { meeting_id: alone.clone(), newer: false, from: Some("Camille Durand".into()), merged: false })
     );
     assert_eq!(preview.meetings[1].existing, None);
     let out = import_new(&recipient, &bytes);

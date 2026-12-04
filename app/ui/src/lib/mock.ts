@@ -9,7 +9,7 @@ import type {
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
   ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
-  LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome,
+  LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome, MergeCandidate, MergeOutcome,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -764,6 +764,8 @@ export function createMockBackend(): Backend {
   const projectShareIds = new Map<number, string>(); // project id → share id
   const importedAt = new Map<string, string>(); // imported meeting id → exported_at of its file
   const imports = new Map<string, MeetingImport>();
+  /** Files merged into a meeting: share id → that meeting, the newest file's date and sender. */
+  const merges = new Map<string, { meeting_id: string; exported_at: string; from: string | null }>();
   /** What a file holds of a meeting that can be shared (as the core writes it). */
   function mockMeetingFile(s: MeetingStore, transcript: boolean, exportedAt: string): MockStenoFile {
     if (!shareIds.has(s.meeting.id)) shareIds.set(s.meeting.id, `share-${s.meeting.id}`);
@@ -792,6 +794,12 @@ export function createMockBackend(): Backend {
   }
   /** Imports one meeting of a file (as the core does): an existing one is kept, or updated when asked and newer. */
   function importMockMeeting(file: MockStenoFile, projectId: number | null, confidential: boolean, update: boolean): ImportOutcome {
+    const merged = mergedMeeting(file.share_id);
+    if (merged) {
+      if (!update || !(merged.exported_at < file.exported_at)) return { meeting_id: merged.meeting_id, status: 'existing' };
+      mergeMockMeeting(file, find(merged.meeting_id));
+      return { meeting_id: merged.meeting_id, status: 'updated' };
+    }
     const local = localMeeting(file.share_id);
     if (local) {
       const newer = (importedAt.get(local) ?? file.exported_at) < file.exported_at;
@@ -872,6 +880,59 @@ export function createMockBackend(): Backend {
   /** Meeting (still there) that has this share id. */
   const localMeeting = (share: string) =>
     [...shareIds].find(([id, s]) => s === share && meetings.some((x) => x.meeting.id === id))?.[0];
+  /** Meeting (still there) the file with this share id was merged into. */
+  const mergedMeeting = (share: string) => {
+    const m = merges.get(share);
+    return m && meetings.some((x) => x.meeting.id === m.meeting_id) ? m : undefined;
+  };
+  /** Comparison key of a text (the core compares more finely: 4-grams, near sentences in time). */
+  const textKey = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  /** Adds to the meeting `s` what the file has that it does not (as the core does, more simply). */
+  function mergeMockMeeting(file: MockStenoFile, s: MeetingStore): MergeOutcome {
+    const said = new Set(s.segments.map((x) => textKey(x.text)));
+    let added = 0;
+    for (const x of file.segments) {
+      if (said.has(textKey(x.text))) continue;
+      said.add(textKey(x.text));
+      s.segments.push({ ...x, id: nextIds.seg(), meeting_id: s.meeting.id, seq: s.segments.length + 1, channel: 'them', private: false, is_echo: false, request_id: null });
+      added++;
+    }
+    s.segments.sort((x, y) => x.ts.localeCompare(y.ts));
+    const decided = new Set(s.decisions.map((d) => textKey(d.text)));
+    const decisions = file.decisions.filter((text) => !decided.has(textKey(text)));
+    for (const text of decisions) s.decisions.push({ id: nextIds.decision(), meeting_id: s.meeting.id, text, created_at: iso(new Date()) });
+    const todo = new Set(s.actions.map((x) => textKey(x.text)));
+    const actions = file.actions.filter((x) => !todo.has(textKey(x.text)));
+    for (const x of actions) s.actions.push({ ...x, id: nextIds.action(), meeting_id: s.meeting.id, status: x.status === 'done' ? 'done' : 'open' });
+    const urls = new Set(s.refs.map((r) => r.url));
+    const refs = (file.refs ?? []).filter((r) => !urls.has(r.url));
+    s.refs.push(...clone(refs));
+    const previous = merges.get(file.share_id);
+    if (!previous || previous.exported_at < file.exported_at) merges.set(file.share_id, { meeting_id: s.meeting.id, exported_at: file.exported_at, from: file.sender });
+    return {
+      meeting_id: s.meeting.id, sentences_added: added, sentences_skipped_as_duplicates: file.segments.length - added,
+      actions_added: actions.length, decisions_added: decisions.length, refs_added: refs.length,
+      summary_queued: added + actions.length + decisions.length > 0,
+    };
+  }
+  /** The meetings that took place while the file's meeting did, the longest overlap first (as the core chooses them). */
+  function mockMergeCandidates(file: MockStenoFile): MergeCandidate[] {
+    const span = (m: Meeting) => [Date.parse(m.started_at), Date.parse(m.ended_at ?? m.started_at)];
+    const [from, to] = span(file.meeting);
+    return meetings
+      .filter((x) => x.meeting.status !== 'live' && x.meeting.status !== 'planned')
+      .map((x) => {
+        const [start, end] = span(x.meeting);
+        return { x, overlap: Math.floor((Math.min(to, end) - Math.max(from, start)) / 1000) };
+      })
+      .filter((c) => c.overlap > 0)
+      .sort((p, q) => q.overlap - p.overlap)
+      .slice(0, 5)
+      .map(({ x, overlap }) => ({
+        meeting_id: x.meeting.id, title: x.meeting.title, started_at: x.meeting.started_at, ended_at: x.meeting.ended_at,
+        overlap_seconds: overlap, confidential: x.meeting.confidential,
+      }));
+  }
 
   // --- Commandes ---
   type Args = Record<string, unknown>;
@@ -1111,9 +1172,11 @@ export function createMockBackend(): Backend {
     inspect_meeting_file: async (a) => {
       const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
       const existing = (m: MockStenoFile) => {
+        const merged = mergedMeeting(m.share_id);
+        if (merged) return { meeting_id: merged.meeting_id, newer: merged.exported_at < file.exported_at, from: merged.from, merged: true };
         const local = localMeeting(m.share_id);
         if (!local) return null;
-        return { meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at, from: imports.get(local)?.from ?? null };
+        return { meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at, from: imports.get(local)?.from ?? null, merged: false };
       };
       const meetingPreview = (m: MockStenoFile) => ({
         share_id: m.share_id, title: m.meeting.title ?? '', started_at: m.meeting.started_at, ended_at: m.meeting.ended_at,
@@ -1130,9 +1193,10 @@ export function createMockBackend(): Backend {
         };
         return preview;
       }
+      const known = existing(file);
       const preview: SharePreview = {
         kind: 'meeting', sender: file.sender, exported_at: file.exported_at, transcript: file.transcript,
-        meetings: [meetingPreview(file)], existing: existing(file), project: null,
+        meetings: [meetingPreview(file)], existing: known, project: null, merge_candidates: known ? [] : mockMergeCandidates(file),
       };
       return preview;
     },
@@ -1141,6 +1205,21 @@ export function createMockBackend(): Backend {
       if (file.kind === 'project') throw 'Ce fichier Sténo contient un projet, pas une réunion.';
       const out = importMockMeeting(file, a.projectId ? Number(a.projectId) : null, !!a.confidential, !!a.update);
       if (out.status !== 'existing') emit('steno://meetings', null);
+      return out;
+    },
+    // Merged into one of the user's meetings (as the core does: what it does not have yet is added).
+    merge_meeting_file: async (a) => {
+      const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
+      if (file.kind === 'project') throw 'Ce fichier Sténo contient un projet, pas une réunion.';
+      const s = find(a.meetingId as string);
+      if (s.meeting.status === 'live') throw 'La réunion est encore en cours.';
+      if (s.meeting.status === 'planned') throw 'Cette réunion n’a pas encore eu lieu.';
+      const own = localMeeting(file.share_id);
+      if (own) throw own === s.meeting.id ? 'Ce fichier est déjà cette réunion.' : 'Ce fichier est déjà une autre réunion : ouvrez-la.';
+      const merged = mergedMeeting(file.share_id);
+      if (merged && merged.meeting_id !== s.meeting.id) throw 'Ce fichier a déjà été fusionné dans une autre réunion.';
+      const out = mergeMockMeeting(file, s);
+      emit('steno://meetings', null);
       return out;
     },
     // A project as a `.steno` file (the meetings each as a meeting file holds them).
@@ -1943,6 +2022,7 @@ export function createMockBackend(): Backend {
       shareIds.clear();
       importedAt.clear();
       imports.clear();
+      merges.clear();
       live.state = 'idle';
       live.meeting = null;
       emitLive();

@@ -38,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "export_meeting_file",
     "inspect_meeting_file",
     "import_meeting_file",
+    "merge_meeting_file",
     "save_meeting_file",
     "open_meeting_file",
     "take_opened_files",
@@ -392,6 +393,11 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
             let import = move |b: Vec<u8>| c.import_meeting_file(&b, pw.as_ref().map(|p| p.as_str()), &options);
             ok(blocking(move || crate::share::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
+        "merge_meeting_file" => {
+            let (c, data, pw, target) = (core.clone(), a.s("data")?, a.password("password")?, a.s("meetingId")?);
+            let merge = move |b: Vec<u8>| c.merge_meeting_file(&b, pw.as_ref().map(|p| p.as_str()), &target);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(merge)).await?.map_err(e)?)
         }
         "open_meeting_file" => {
             let (c, path, pw) = (core.clone(), std::path::PathBuf::from(a.s("path")?), a.password("password")?);

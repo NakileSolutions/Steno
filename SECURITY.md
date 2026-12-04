@@ -135,9 +135,15 @@ Only the latest version of the main branch receives security fixes.
   control characters before they can reach an agent prompt (longer texts keep only line breaks and
   tabs); nothing in
   it is run, and the import makes no AI call and queues no job. Imported meetings keep the
-  confidential flag you choose (or their project's). The sender's name in a file is free text and
-  proves nothing and nothing depends on it: a newer file replaces a meeting imported before only
-  when you explicitly ask for it (`steno import --update`, "Update" in the app).
+  confidential flag you choose (or their project's). A meeting file you merge into one of your
+  meetings instead (`steno import --merge-into`, "Merge with an existing meeting" in the app) only
+  adds to it (nothing of your meeting is removed, its confidentiality stays yours, and a file whose
+  title has one of your excluded words only goes into a confidential meeting); the merge itself makes
+  no AI call and then queues a new summary of that meeting exactly as "Regenerate" does: for a
+  confidential meeting, only the local AI writes it. The sender's name in a file is free text and
+  proves nothing and nothing depends on it: a newer file replaces a meeting imported before, or adds
+  its new content to the meeting it was merged into, only when you explicitly ask for it (`steno
+  import --update`, "Update" in the app).
   A file opened from the OS (double-click, "Open with") is checked like any `.steno` file: only a
   regular `*.steno` file is read, with the same bound, and nothing is imported without a click in
   the window that shows what it holds.

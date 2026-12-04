@@ -1,6 +1,6 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Meeting, MeetingDetail as Detail, ProjectSummary, SharePreview } from '../types';
+import type { Meeting, MeetingDetail as Detail, MeetingSummary, MergeCandidate, MergeOutcome, ProjectSummary, SharePreview } from '../types';
 import { router } from '../router.svelte';
 import { projects } from '../projects.svelte';
 import {
@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   openMeetingFile: vi.fn(),
   takeOpenedFiles: vi.fn(),
   importMeetingFile: vi.fn(),
+  mergeMeetingFile: vi.fn(),
+  listMeetings: vi.fn(),
   listProjects: vi.fn(),
   getMeeting: vi.fn(),
 }));
@@ -38,6 +40,8 @@ vi.mock('../api', () => ({
     openMeetingFile: (...a: unknown[]) => mocks.openMeetingFile(...a),
     takeOpenedFiles: () => mocks.takeOpenedFiles(),
     importMeetingFile: (...a: unknown[]) => mocks.importMeetingFile(...a),
+    mergeMeetingFile: (...a: unknown[]) => mocks.mergeMeetingFile(...a),
+    listMeetings: (...a: unknown[]) => mocks.listMeetings(...a),
     listProjects: (...a: unknown[]) => mocks.listProjects(...a),
     getMeeting: (...a: unknown[]) => mocks.getMeeting(...a),
     getMeetingContext: async () => ({ series: null }),
@@ -299,6 +303,145 @@ describe('opening a .steno file', () => {
   });
 });
 
+describe('merging a received meeting into an existing one', () => {
+  /** One of the user's meetings, as the meeting list gives it. */
+  const summary = (id: string, title: string, extra: Partial<MeetingSummary> = {}): MeetingSummary => ({
+    ...meeting, id, title, correlated: false, open_actions: 0, segment_count: 10, snippet: null, ...extra,
+  });
+  const candidate = (id: string, title: string, overlap: number, confidential = false): MergeCandidate => ({
+    meeting_id: id, title, started_at: meeting.started_at, ended_at: meeting.ended_at, overlap_seconds: overlap, confidential,
+  });
+  const merged: MergeOutcome = {
+    meeting_id: 'own-review', sentences_added: 2, sentences_skipped_as_duplicates: 40, actions_added: 1, decisions_added: 0,
+    refs_added: 1, summary_queued: true,
+  };
+  const radio = (name: string) =>
+    [...target.querySelectorAll<HTMLLabelElement>('label')].find((l) => l.textContent?.includes(name))?.querySelector<HTMLInputElement>('input[type=radio]');
+  const targets = () => [...target.querySelectorAll<HTMLInputElement>('input[name=merge-target]')];
+  const listed = () => targets().map((i) => i.closest('label')?.querySelector('.ttitle')?.textContent);
+
+  beforeEach(() => {
+    mocks.listMeetings.mockResolvedValue([
+      summary('own-review', 'Own review'),
+      summary('half-hour', 'Half-hour sync'),
+      summary('revision', 'Révision hebdomadaire'),
+      summary('secret', 'Entretien', { confidential: true }),
+      summary('live-call', 'Live call', { status: 'live' }),
+      summary('planned', 'Planned review', { status: 'planned' }),
+    ]);
+    mocks.mergeMeetingFile.mockResolvedValue(merged);
+  });
+
+  it('offers the meeting at the same time, preselected, and merges only on the click', async () => {
+    mocks.inspectMeetingFile.mockResolvedValue(preview({ merge_candidates: [candidate('own-review', 'Own review', 2700), candidate('half-hour', 'Half-hour sync', 1800)] }));
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['synthetic file']));
+    await settle();
+    // A new meeting by default, as before; the meeting at the same time is named next to the merge.
+    expect(radio('Nouvelle réunion')?.checked).toBe(true);
+    expect(target.textContent).toContain('« Own review » a eu lieu en même temps');
+    expect(mocks.listMeetings).not.toHaveBeenCalled();
+
+    radio('Fusionner avec une réunion existante')!.click();
+    await settle();
+    // The longest overlap preselected, then the others at the same time, then the recent meetings
+    // that may take a merge (never one being listened to or planned).
+    expect(targets().find((i) => i.checked)?.value).toBe('own-review');
+    expect(listed()).toEqual(['Own review', 'Half-hour sync', 'Révision hebdomadaire', 'Entretien']);
+    expect(target.textContent).toContain('45 min en même temps');
+    expect(target.textContent).toContain('Le titre, le projet et la confidentialité restent ceux de « Own review ».');
+    expect(target.querySelector('select')).toBeNull();
+    expect(mocks.mergeMeetingFile).not.toHaveBeenCalled();
+
+    button('Fusionner')!.click();
+    await settle();
+    expect(mocks.mergeMeetingFile).toHaveBeenCalledWith(btoa('synthetic file'), 'own-review');
+    expect(mocks.importMeetingFile).not.toHaveBeenCalled();
+    expect(stenoFiles.pending).toBeNull();
+    expect(location.hash).toBe('#/meetings/own-review');
+    expect(toasts.list.map((t) => t.text)).toContain(
+      'Réunion fusionnée : 2 phrases ajoutées (40 déjà présentes) ; 1 action, 0 décision et 1 lien ajoutés. Un nouveau compte rendu est en préparation.',
+    );
+  });
+
+  it('without a meeting at the same time, preselects none and searches the recent meetings by title', async () => {
+    mocks.inspectMeetingFile.mockResolvedValue(preview());
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['synthetic file']));
+    await settle();
+    expect(target.textContent).not.toContain('en même temps');
+    radio('Fusionner avec une réunion existante')!.click();
+    await settle();
+    expect(targets().some((i) => i.checked)).toBe(false);
+    expect(button('Fusionner')!.disabled).toBe(true);
+    // Case and accents do not matter.
+    const search = target.querySelector<HTMLInputElement>('input[type=search]')!;
+    type(search, 'REVISION');
+    expect(listed()).toEqual(['Révision hebdomadaire']);
+    type(search, 'nothing like it');
+    expect(listed()).toEqual([]);
+    expect(target.textContent).toContain('Aucune réunion trouvée.');
+    // A confidential meeting: said that it stays so.
+    type(search, '');
+    radio('Entretien')!.click();
+    flushSync();
+    expect(target.textContent).toContain('Réunion confidentielle : elle le reste, et son compte rendu n’est rédigé que par l’IA locale.');
+    radio('Révision hebdomadaire')!.click();
+    flushSync();
+    button('Fusionner')!.click();
+    await settle();
+    expect(mocks.mergeMeetingFile).toHaveBeenCalledWith(btoa('synthetic file'), 'revision');
+  });
+
+  it('goes back to a new meeting, and merges a protected file with its password', async () => {
+    mocks.inspectMeetingFile.mockResolvedValue(preview({ merge_candidates: [candidate('own-review', 'Own review', 2700)] }));
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['synthetic file']));
+    await settle();
+    radio('Fusionner avec une réunion existante')!.click();
+    await settle();
+    radio('Nouvelle réunion')!.click();
+    flushSync();
+    expect(target.querySelector('select')).not.toBeNull();
+    button('Importer')!.click();
+    await settle();
+    expect(mocks.importMeetingFile).toHaveBeenCalledWith(btoa('synthetic file'), { projectId: null, confidential: false });
+    expect(mocks.mergeMeetingFile).not.toHaveBeenCalled();
+
+    stenoFiles.pending = { data: 'bG9ja2Vk', password: 'synthétique-42', preview: preview({ merge_candidates: [candidate('own-review', 'Own review', 2700)] }) };
+    await settle();
+    radio('Fusionner avec une réunion existante')!.click();
+    await settle();
+    button('Fusionner')!.click();
+    await settle();
+    expect(mocks.mergeMeetingFile).toHaveBeenCalledWith('bG9ja2Vk', 'own-review', 'synthétique-42');
+  });
+
+  it('shows the core’s refusal of a merge and keeps the window open', async () => {
+    mocks.inspectMeetingFile.mockResolvedValue(preview({ merge_candidates: [candidate('own-review', 'Own review', 2700)] }));
+    mocks.mergeMeetingFile.mockRejectedValue(new Error('un compte rendu est déjà en cours de rédaction'));
+    keep(mount(ImportDialog, { target }));
+    void openStenoBlob(new Blob(['synthetic file']));
+    await settle();
+    radio('Fusionner avec une réunion existante')!.click();
+    await settle();
+    button('Fusionner')!.click();
+    await settle();
+    expect(target.querySelector('[role=alert]')?.textContent).toBe('un compte rendu est déjà en cours de rédaction');
+    expect(stenoFiles.pending).not.toBeNull();
+  });
+
+  it('opens the meeting a file was merged into, without a window', async () => {
+    mocks.inspectMeetingFile.mockResolvedValue(preview({ existing: { meeting_id: 'own-review', newer: false, from: 'Camille Durand', merged: true } }));
+    keep(mount(ImportDialog, { target }));
+    await openStenoBlob(new Blob(['synthetic file']));
+    flushSync();
+    expect(location.hash).toBe('#/meetings/own-review');
+    expect(target.querySelector('dialog[open]')).toBeNull();
+    expect(mocks.mergeMeetingFile).not.toHaveBeenCalled();
+  });
+});
+
 describe('an imported meeting', () => {
   async function showMeeting(d: Detail) {
     mocks.getMeeting.mockResolvedValue(d);
@@ -338,6 +481,31 @@ describe('an imported meeting', () => {
     expect(mocks.importMeetingFile).toHaveBeenCalledWith(btoa('newer file'), { update: true });
     expect(stenoFiles.update).toBeNull();
     expect(target.querySelector('.update')).toBeNull();
+  });
+
+  it('merges the new content of a newer export of a file merged into it, only on the click', async () => {
+    mocks.mergeMeetingFile.mockResolvedValue({
+      meeting_id: meeting.id, sentences_added: 1, sentences_skipped_as_duplicates: 4, actions_added: 0, decisions_added: 1,
+      refs_added: 0, summary_queued: true,
+    });
+    stenoFiles.update = {
+      meetingId: meeting.id, data: 'bmV3ZXI=',
+      preview: preview({ sender: 'Camille Durand', existing: { meeting_id: meeting.id, newer: true, from: 'C. Durand', merged: true } }),
+    };
+    await showMeeting(detail());
+    const banner = target.querySelector('.update')!;
+    expect(banner.textContent).toContain('Une version plus récente du fichier fusionné dans cette réunion a été reçue de Camille Durand.');
+    expect(banner.textContent).toContain('Fusion précédente : C. Durand.');
+    expect(banner.textContent).toContain('Seul son nouveau contenu est ajouté : rien de la réunion n’est retiré.');
+    expect(mocks.mergeMeetingFile).not.toHaveBeenCalled();
+    button('Mettre à jour')!.click();
+    await settle();
+    expect(mocks.mergeMeetingFile).toHaveBeenCalledWith('bmV3ZXI=', meeting.id);
+    expect(mocks.importMeetingFile).not.toHaveBeenCalled();
+    expect(stenoFiles.update).toBeNull();
+    expect(toasts.list.map((t) => t.text)).toContain(
+      'Réunion fusionnée : 1 phrase ajoutée (4 déjà présentes) ; 0 action, 1 décision et 0 lien ajoutés. Un nouveau compte rendu est en préparation.',
+    );
   });
 
   it('forgets the newer export when it is ignored', async () => {

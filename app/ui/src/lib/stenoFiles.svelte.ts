@@ -4,9 +4,11 @@
 // inspected, then
 //  - a project file: its confirmation window shows the project, its meetings (those already here
 //    marked) and where they go; nothing is imported without a click;
-//  - a meeting already here, not newer: its meeting opens, no window;
-//  - a newer export of a meeting imported before: its meeting opens and offers the update;
-//  - a new meeting: the confirmation window shows what it holds; nothing is imported without a click.
+//  - a meeting already here (or merged into one of the user's), not newer: its meeting opens, no window;
+//  - a newer export of a meeting imported (or merged) before: its meeting opens and offers the update
+//    (for a merged file, merging its new content);
+//  - a new meeting: the confirmation window shows what it holds, and offers a new meeting or a merge
+//    into an existing one (the meeting at the same time preselected); nothing is written without a click.
 // A file protected by a password is first refused by the core with the code `password_required`:
 // the password window asks for it (the core's refusal of a wrong one is shown there, the user may
 // try again or cancel), then the flow above goes on. The password is never stored nor logged: it
@@ -16,8 +18,8 @@ import { api, fileBase64, isTauri, onEvent } from './api';
 import { PASSWORD_REQUIRED, apiError, errorCode } from './errors';
 import { navigate } from './router.svelte';
 import { downloadBase64, toastError } from './ui.svelte';
-import { t } from './i18n.svelte';
-import type { Meeting, Project, SharePreview } from './types';
+import { t, tn } from './i18n.svelte';
+import type { Meeting, MergeOutcome, Project, SharePreview } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 
 /**
@@ -53,6 +55,18 @@ export const stenoFiles = $state<{
   /** A protected file waiting for its password (the password window is open): the core's last refusal. */
   locked: { error: string | null } | null;
 }>({ share: null, shareProject: null, pending: null, pendingProject: null, update: null, locked: null });
+
+/** What a merge added, as the core counts it, and whether a new summary is coming. */
+export function mergedMessage(out: MergeOutcome): string {
+  const text = t('Réunion fusionnée : {sentences} ({skipped}) ; {actions}, {decisions} et {links} ajoutés.', {
+    sentences: tn(out.sentences_added, '{n} phrase ajoutée', '{n} phrases ajoutées'),
+    skipped: tn(out.sentences_skipped_as_duplicates, '{n} déjà présente', '{n} déjà présentes'),
+    actions: tn(out.actions_added, '{n} action', '{n} actions'),
+    decisions: tn(out.decisions_added, '{n} décision', '{n} décisions'),
+    links: tn(out.refs_added, '{n} lien', '{n} liens'),
+  });
+  return out.summary_queued ? `${text} ${t('Un nouveau compte rendu est en préparation.')}` : text;
+}
 
 /** Characters of a text, as the core counts them (Unicode scalar values). */
 export function chars(s: string): number {

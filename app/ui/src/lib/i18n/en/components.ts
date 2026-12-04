@@ -233,6 +233,21 @@ const en: Record<string, string> = {
   'Choisir un projet…': 'Choose a project…',
   'Un fichier de ce projet a déjà été importé dans « {name} ».': 'A file of this project was already imported into “{name}”.',
   'Confidentiel': 'Confidential',
+  // A meeting file merged into an existing meeting.
+  'Où mettre la réunion': 'Where the meeting goes',
+  'Nouvelle réunion': 'New meeting',
+  'Fusionner avec une réunion existante': 'Merge with an existing meeting',
+  '« {title} » a eu lieu en même temps': '“{title}” took place at the same time',
+  'Rechercher par titre…': 'Search by title…',
+  'Rechercher une réunion par son titre': 'Search for a meeting by its title',
+  'Réunion où fusionner': 'Meeting to merge into',
+  '{d} en même temps': '{d} at the same time',
+  'Aucune réunion trouvée.': 'No meeting found.',
+  'Les phrases présentes des deux côtés ne sont gardées qu’une fois ; les actions, décisions et liens nouveaux sont ajoutés, puis un nouveau compte rendu est rédigé. Rien de votre réunion n’est retiré.':
+    'Sentences on both sides are kept once; new actions, decisions and links are added, then a new summary is written. Nothing of your meeting is removed.',
+  'Réunion confidentielle : elle le reste, et son compte rendu n’est rédigé que par l’IA locale.':
+    'Confidential meeting: it stays confidential, and only the local AI writes its summary.',
+  'Le titre, le projet et la confidentialité restent ceux de « {title} ».': 'The title, project and confidentiality stay those of “{title}”.',
   'Mettre à jour la réunion déjà importée avec cette version plus récente': 'Update the meeting imported before with this newer version',
   'Mettre à jour les {n} réunions déjà importées avec cette version plus récente': 'Update the {n} meetings imported before with this newer version',
   'Choisissez le projet où ajouter les réunions.': 'Choose the project to add the meetings to.',

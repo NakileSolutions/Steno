@@ -16,7 +16,7 @@
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects } from '../lib/projects.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
-  import { stenoFiles } from '../lib/stenoFiles.svelte';
+  import { mergedMessage, stenoFiles } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: string } = $props();
 
@@ -124,16 +124,24 @@
     }
   }
 
-  // A newer export of this imported meeting, received from a `.steno` file: offered, never applied by itself.
+  // A newer export of this imported meeting (or of a file merged into it), received from a `.steno`
+  // file: offered, never applied by itself. For a merged file, only its new content is merged.
   const update = $derived(stenoFiles.update?.meetingId === id ? stenoFiles.update : null);
+  const remerge = $derived(!!update?.preview.existing?.merged);
   let updating = $state(false);
   async function applyUpdate() {
     if (!update) return;
     updating = true;
     try {
-      const out = await api.importMeetingFile(update.data, { update: true, ...(update.password ? { password: update.password } : {}) });
-      stenoFiles.update = null;
-      toast(out.status === 'updated' ? t('Réunion mise à jour.') : t('Cette réunion est déjà à jour.'));
+      if (remerge) {
+        const out = update.password ? await api.mergeMeetingFile(update.data, id, update.password) : await api.mergeMeetingFile(update.data, id);
+        stenoFiles.update = null;
+        toast(mergedMessage(out));
+      } else {
+        const out = await api.importMeetingFile(update.data, { update: true, ...(update.password ? { password: update.password } : {}) });
+        stenoFiles.update = null;
+        toast(out.status === 'updated' ? t('Réunion mise à jour.') : t('Cette réunion est déjà à jour.'));
+      }
       await load();
     } catch (e) {
       toastError(e);
@@ -250,15 +258,27 @@
         <div class="update row" role="status">
           <Icon name="refresh" size={15} />
           <div class="grow">
-            <p class="small">
-              {#if update.preview.sender}{t('Une version plus récente de cette réunion a été reçue de {sender}.', { sender: update.preview.sender })}
-              {:else}{t('Une version plus récente de cette réunion a été reçue (expéditeur non indiqué).')}{/if}
-            </p>
-            <p class="faint small">
-              {#if update.preview.existing?.from}{t('Import précédent : {sender}.', { sender: update.preview.existing.from })}
-              {:else}{t('Import précédent : expéditeur non indiqué.')}{/if}
-              {t('Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.')}
-            </p>
+            {#if remerge}
+              <p class="small">
+                {#if update.preview.sender}{t('Une version plus récente du fichier fusionné dans cette réunion a été reçue de {sender}.', { sender: update.preview.sender })}
+                {:else}{t('Une version plus récente du fichier fusionné dans cette réunion a été reçue (expéditeur non indiqué).')}{/if}
+              </p>
+              <p class="faint small">
+                {#if update.preview.existing?.from}{t('Fusion précédente : {sender}.', { sender: update.preview.existing.from })}
+                {:else}{t('Fusion précédente : expéditeur non indiqué.')}{/if}
+                {t('Noms saisis par les expéditeurs, non vérifiés. Seul son nouveau contenu est ajouté : rien de la réunion n’est retiré.')}
+              </p>
+            {:else}
+              <p class="small">
+                {#if update.preview.sender}{t('Une version plus récente de cette réunion a été reçue de {sender}.', { sender: update.preview.sender })}
+                {:else}{t('Une version plus récente de cette réunion a été reçue (expéditeur non indiqué).')}{/if}
+              </p>
+              <p class="faint small">
+                {#if update.preview.existing?.from}{t('Import précédent : {sender}.', { sender: update.preview.existing.from })}
+                {:else}{t('Import précédent : expéditeur non indiqué.')}{/if}
+                {t('Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.')}
+              </p>
+            {/if}
           </div>
           <button class="btn sm primary" onclick={applyUpdate} disabled={updating}>{t('Mettre à jour')}</button>
           <button class="btn sm" onclick={() => (stenoFiles.update = null)}>{t('Ignorer')}</button>
