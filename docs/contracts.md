@@ -1796,7 +1796,10 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
 
 The JSON block that ends a summary written by an agent (`report::ReportJson`, as the procedure
 `compte-rendu` and `report::summary_schema` describe it), or, without one, the decisions and actions
-read from the summary's Markdown sections. `report::read_answer` bounds it before anything is
+read from the summary's Markdown sections. A block that has both `decisions` and `actions`, even
+empty, is used as it is: the Markdown is not read for them. In the Markdown, a bullet that only says
+there is nothing, in French or English (« Aucune décision. », « Rien à signaler », "None", "No
+decisions", "N/A", "—"…), is no decision or action. `report::read_answer` bounds it before anything is
 saved, and the summary is always saved: over a count, the first items are kept and the others
 dropped; a longer text is cut.
 
