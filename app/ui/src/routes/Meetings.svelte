@@ -86,10 +86,17 @@
   }
   onMount(() => {
     loadUpcoming();
-    return onEvent('steno://meetings', () => {
+    // Back from System Settings (or from the macOS prompt): calendar access may have changed.
+    window.addEventListener('focus', loadUpcoming);
+    const off = onEvent('steno://meetings', () => {
       load();
       loadUpcoming();
     });
+    return () => {
+      off();
+      window.removeEventListener('focus', loadUpcoming);
+      stopCalendarWatch();
+    };
   });
   const showUpcoming = $derived(!query.trim() && activeFilters === 0);
   const freeEvents = $derived((upcoming?.events ?? []).filter((e) => !e.meeting_id).slice(0, 8));
@@ -101,14 +108,40 @@
       toastError(err);
     }
   }
+  // `requestPermission` only forwards the request to the audio sidecar: macOS shows its prompt
+  // afterwards and the user may take a while to answer it. Check again every second, for up to a
+  // minute, until the calendar state changes.
+  let calendarWatch = 0;
+  let calendarTimer: ReturnType<typeof setTimeout> | undefined;
+  function stopCalendarWatch() {
+    calendarWatch++;
+    clearTimeout(calendarTimer);
+  }
+  function watchCalendar() {
+    stopCalendarWatch();
+    const my = calendarWatch;
+    const before = upcoming?.calendar;
+    let left = 60;
+    const next = () => {
+      calendarTimer = setTimeout(async () => {
+        await loadUpcoming();
+        if (my !== calendarWatch) return;
+        if ((!upcoming || upcoming.calendar === before) && --left > 0) next();
+      }, 1000);
+    };
+    next();
+  }
   async function connectCalendar() {
     try {
-      await api.requestPermission('calendar');
-      setTimeout(loadUpcoming, 1500);
+      // Once denied, macOS never asks again: only System Settings can turn access back on.
+      if (calendarDenied) await api.openPermissionSettings('calendar');
+      else await api.requestPermission('calendar');
+      watchCalendar();
     } catch (e) {
       toastError(e);
     }
   }
+  const calendarDenied = $derived(!isLinux && upcoming?.calendar === 'denied');
 
   const groups = $derived.by(() => {
     void i18n.lang;
@@ -274,7 +307,7 @@
             <p class="faint small upempty">{t('Aucune réunion à venir.')}</p>
           {/if}
           {#if upcoming && upcoming.calendar !== 'granted' && !(isLinux && upcoming.calendar === 'unavailable')}
-            <button class="btn ghost sm cal" onclick={connectCalendar}><Icon name="calendar" size={13} />{t('Afficher les réunions de mon calendrier')}</button>
+            <button class="btn ghost sm cal" onclick={connectCalendar}><Icon name="calendar" size={13} />{calendarDenied ? t('Autoriser l’accès au calendrier dans les Réglages Système') : t('Afficher les réunions de mon calendrier')}</button>
           {/if}
         </div>
       {/if}
