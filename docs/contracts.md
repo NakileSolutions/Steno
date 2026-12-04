@@ -335,6 +335,10 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
+- `calendar_events`: a sidecar answers each one with exactly one `calendar` event (an empty
+  list when there is no calendar source). The answer carries no request id and may come from
+  another thread, so the core sends the next `calendar_events` only once the previous one is
+  answered, or after 10 s without an answer.
 
 #### Sidecar Linux (`crates/steno-audio-linux`)
 
