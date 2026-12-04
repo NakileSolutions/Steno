@@ -400,6 +400,24 @@ identité de signature, donc ses autorisations aussi. Sous Linux, le script d'in
 l'ancienne version de `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, l'entrée du menu),
 pour que le menu n'affiche pas Sténo en double.
 
+**Lancement à l'ouverture de session** : l'assistant de premier lancement demande si Sténo
+s'ouvre à l'ouverture de session (coché par défaut) ; vous pouvez le changer à tout moment dans
+Réglages → Profil → Ouverture de session. Sténo démarre alors dans la barre des menus (barre
+d'état sous Linux), sans fenêtre, et n'écoute pas tant que vous ne démarrez pas l'écoute.
+L'entrée du système est `~/Library/LaunchAgents/Steno.plist` sur Mac et
+`~/.config/autostart/Steno.desktop` sous Linux.
+
+**Désinstaller** : décochez d'abord Réglages → Profil → Ouverture de session, ce qui retire cette
+entrée (supprimer l'app la laisse en place). Quittez ensuite Sténo et supprimez-le : sur Mac,
+`/Applications/Steno.app` et `~/.local/bin/steno` ; sous Linux, `sudo apt remove steno` pour le
+paquet précompilé, ou pour une version compilée `~/.local/lib/steno`, `~/.local/bin/steno`,
+`~/.local/bin/steno-app` et `~/.local/share/applications/steno.desktop`. Si l'app n'est déjà plus
+là, supprimez l'entrée à la main : `rm ~/Library/LaunchAgents/Steno.plist` (Mac) ou
+`rm ~/.config/autostart/Steno.desktop` (Linux). Vos réunions, vos réglages et les modèles de
+reconnaissance vocale restent dans `~/Library/Application Support/Steno/` et
+`~/.local/share/Steno/` (Mac) ou `~/.local/share/Steno/` (Linux) : supprimez-les aussi pour tout
+effacer.
+
 **Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
 version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
 message, puis se ferme. Le détail est dans `steno.log`, dans

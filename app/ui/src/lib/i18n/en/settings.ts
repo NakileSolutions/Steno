@@ -173,6 +173,12 @@ const en: Record<string, string> = {
   'Auto suit le réglage du système.': 'Auto follows the system setting.',
   'Clair': 'Light',
   'Sombre': 'Dark',
+  'Ouverture de session': 'At login',
+  'Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.':
+    'Sténo starts in the menu bar, without a window. It only listens when you start listening.',
+  'Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.':
+    'Sténo starts in the status bar, without a window. It only listens when you start listening.',
+  'Ouvrir Sténo à l’ouverture de session': 'Open Sténo at login',
   'Aide l’agent à rédiger les comptes rendus (« Moi » = vous). Le nom n’est jamais exporté.': 'Helps the agent write summaries (“Me” = you). Your name is never exported.',
   'Rôle': 'Role',
   'Ex. développeuse back-end': 'E.g. back-end developer',

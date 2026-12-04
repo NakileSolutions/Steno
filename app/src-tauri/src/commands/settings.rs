@@ -20,6 +20,7 @@ pub(crate) fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: St
     let s = st.core.save_settings(settings).map_err(er)?;
     crate::shortcuts::register(&app, &st.core);
     crate::apply_theme(&app, &s.profile.theme);
+    crate::autostart::apply(&app, s.profile.launch_at_login);
     Ok(s)
 }
 
@@ -35,6 +36,7 @@ pub(crate) fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: 
     let s = st.core.import_settings(&toml).map_err(er)?;
     crate::shortcuts::register(&app, &st.core);
     crate::apply_theme(&app, &s.profile.theme);
+    crate::autostart::apply(&app, s.profile.launch_at_login);
     Ok(s)
 }
 

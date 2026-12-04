@@ -641,6 +641,8 @@ test('assistant de premier lancement', async ({ page }) => {
   // Droit refusé : bouton vers la bonne page des Réglages Système ; pas encore demandé : « Autoriser ».
   await expect(perms.locator('li.denied').getByRole('button', { name: 'Ouvrir les Réglages Système' })).toBeVisible();
   await expect(perms.locator('li.unknown').getByRole('button', { name: 'Autoriser' })).toBeVisible();
+  // Launch at login is asked here, ticked by default (#406).
+  await expect(page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' })).toBeChecked();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Agent IA' })).toBeVisible();
   const agents = page.getByRole('radiogroup', { name: 'Agent IA' });
@@ -787,6 +789,19 @@ test('mises à jour : nouvelle version signalée, installée puis redémarrage',
   await restart.click();
   await expect(page.getByText('Version installée :')).toContainText('0.2.0');
   await expect(nav(page).getByText(/0\.2\.0/)).toHaveCount(0);
+});
+
+test('Settings → Profile: launch at login can be turned off', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const login = page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' });
+  await expect(login).toBeChecked();
+  await login.uncheck();
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+  // Read back from the backend.
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await open(page, '/settings?section=profile');
+  await expect(page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' })).not.toBeChecked();
 });
 
 test('interface en anglais : Réglages → Profil → Langue', async ({ page }) => {

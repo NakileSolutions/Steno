@@ -5,6 +5,7 @@
 //! NSWindow pointer that Tauri hands out into a reference (`#[expect(unsafe_code)]`, with its
 //! safety proof).
 
+mod autostart;
 mod commands;
 mod island;
 mod notify;
@@ -335,25 +336,9 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     }
     shortcuts::register(app.handle(), &core);
     apply_theme(app.handle(), &core.settings().profile.theme);
+    autostart::apply_at_start(app.handle(), &core, first_run);
     if first_run {
-        use tauri_plugin_autostart::ManagerExt;
-        if !app.autolaunch().is_enabled().unwrap_or(false) {
-            let _ = app.autolaunch().enable();
-        }
         tray::show_main(app.handle(), None);
-    } else {
-        // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
-        // lancement avec le chemin et les arguments actuels.
-        use tauri_plugin_autostart::ManagerExt;
-        match app.autolaunch().is_enabled() {
-            Ok(true) => {
-                if let Err(e) = app.autolaunch().enable() {
-                    tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
-                }
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
-        }
     }
     let args: Vec<String> = std::env::args().collect();
     let action = shortcuts::cli_action(&args);
