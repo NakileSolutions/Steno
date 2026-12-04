@@ -2,16 +2,23 @@
 
 import { t } from './i18n.svelte';
 
-export type Toast = { id: number; text: string; kind: 'info' | 'ok' | 'err' };
+/** A button in a toast (for example "Undo"); clicking it also closes the toast. */
+export type ToastAction = { label: string; run: () => void };
+export type Toast = { id: number; text: string; kind: 'info' | 'ok' | 'err'; action?: ToastAction };
 export const toasts = $state<{ list: Toast[] }>({ list: [] });
 let tid = 0;
 
-export function toast(text: string, kind: Toast['kind'] = 'info'): void {
+/** Shows a toast and returns its id (for `dismissToast`). */
+export function toast(text: string, kind: Toast['kind'] = 'info', opts: { action?: ToastAction; duration?: number } = {}): number {
   const id = ++tid;
-  toasts.list.push({ id, text, kind });
-  setTimeout(() => {
-    toasts.list = toasts.list.filter((t) => t.id !== id);
-  }, kind === 'err' ? 6000 : 3200);
+  toasts.list.push({ id, text, kind, action: opts.action });
+  setTimeout(() => dismissToast(id), opts.duration ?? (kind === 'err' ? 6000 : 3200));
+  return id;
+}
+
+/** Closes a toast before its delay; does nothing if it is already gone. */
+export function dismissToast(id: number): void {
+  toasts.list = toasts.list.filter((t) => t.id !== id);
 }
 
 export function toastError(e: unknown): void {
