@@ -51,3 +51,11 @@ export function insertChrono<T extends { t0: number | null }>(list: T[], item: T
   list.splice(i, 0, item);
   return i;
 }
+
+/** Replaces the item of `list` with the same id as `item`, or appends it; true when appended. */
+export function upsertById<T extends { id: number }>(list: T[], item: T): boolean {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i < 0) list.push(item);
+  else list[i] = item;
+  return i < 0;
+}

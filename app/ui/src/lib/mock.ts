@@ -1879,7 +1879,12 @@ export function createMockBackend(): Backend {
     list_repos: () => clone(repos),
     add_repo: (a) => {
       const path = String(a.path);
-      if (repos.some((r) => r.path === path)) throw 'Ce dossier est déjà dans la liste.';
+      // As in the core: a folder already listed answers its entry, renamed only by an explicit label.
+      const listed = repos.find((r) => r.path === path);
+      if (listed) {
+        if (typeof a.label === 'string' && a.label.trim()) listed.label = a.label;
+        return clone(listed);
+      }
       const r: Repo = { id: nextRepoId++, label: (a.label as string) || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
       repos.push(r);
       return clone(r);

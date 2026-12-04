@@ -1037,7 +1037,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `refresh_connectors` | — | `Connector[]` |
 | `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` |
 | `list_repos` | — | `Repo[]` |
-| `add_repo` | `path, label?` | `Repo` |
+| `add_repo` | `path, label?` | `Repo`. `path` must be a folder; it is stored canonicalized. A folder already listed answers its existing entry (same `id`), unchanged: its label stays unless a non-blank `label` is passed, which renames it. A new entry without `label` is named after its folder. |
 | `update_repo` | `repo: Repo` | `Repo` |
 | `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |

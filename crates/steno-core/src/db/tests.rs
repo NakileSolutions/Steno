@@ -654,6 +654,21 @@ fn repo_ids_migration() {
     assert!(db.add_repo("/dev/back", "back").is_ok_and(|r| r.id == 2), "paths stay unique");
 }
 
+/// Adding a folder that is already listed returns its entry as it is: the label the user gave it
+/// stays (issue #479). An explicit label still renames it.
+#[test]
+fn adding_a_listed_folder_keeps_its_label() {
+    let db = Db::open_in_memory().unwrap();
+    let first = db.add_repo_keeping_label("/dev/web", "web").unwrap();
+    assert_eq!(first.label, "web");
+    db.update_repo(&Repo { label: "Mon front".into(), use_live: false, ..first.clone() }).unwrap();
+    let again = db.add_repo_keeping_label("/dev/web", "web").unwrap();
+    assert_eq!((again.id, again.label.as_str(), again.use_live), (first.id, "Mon front", false));
+    assert_eq!(db.list_repos().unwrap().len(), 1);
+    let renamed = db.add_repo("/dev/web", "Portail").unwrap();
+    assert_eq!((renamed.id, renamed.label.as_str()), (first.id, "Portail"));
+}
+
 /// Meetings shared as `.steno` files (issue #539): the table is added to an existing database, a
 /// meeting gets its share id once, the row goes with its meeting, and « delete everything » empties it.
 #[test]
