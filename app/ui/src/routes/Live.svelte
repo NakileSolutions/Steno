@@ -20,6 +20,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
 
@@ -93,15 +94,8 @@
   );
   let busy = $state(false);
 
-  /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
-  async function removeSegment(seg: Segment) {
-    try {
-      await api.deleteSegment(seg.id);
-      segments = segments.filter((x) => x.id !== seg.id);
-    } catch (e) {
-      toastError(e);
-    }
-  }
+  /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
+  const deletes = new SegmentDeletes();
 
   /** Donne un nom à un intervenant reconnu à la voix (« Intervenant 3 » → « Marie »). */
   async function renameSpeaker(label: string) {
@@ -173,7 +167,10 @@
         else requests.push(r);
       }),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      uns.forEach((u) => u());
+      deletes.flush();
+    };
   });
 
   // Défilement automatique en cours : ses événements `scroll` ne détachent pas du direct.
@@ -190,7 +187,7 @@
     if (stick) unseen = 0;
   }
 
-  const visible = $derived(segments.filter((x) => !x.is_echo));
+  const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
   async function ask(e: SubmitEvent) {
@@ -435,7 +432,7 @@
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
                   </p>
                 </div>
-                <button class="del" onclick={() => removeSegment(seg)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+                <button class="del" onclick={() => deletes.remove(seg.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
               </li>
             {/each}
           </ol>

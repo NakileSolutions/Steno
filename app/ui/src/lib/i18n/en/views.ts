@@ -65,6 +65,9 @@ const en: Record<string, string> = {
   'Demande': 'Request',
   'Supprimer cette phrase (jamais dite)': 'Delete this sentence (never said)',
   'Supprimer cette phrase': 'Delete this sentence',
+  'Phrase supprimée.': 'Sentence deleted.',
+  // « Annuler » alone is already "Cancel": this key is the toast's undo button.
+  'Annuler la suppression': 'Undo',
   'Revenir au direct': 'Back to live',
   'Demandes à Sténo': 'Requests to Sténo',
   'Demander à Sténo': 'Ask Sténo',
