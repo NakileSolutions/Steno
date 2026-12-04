@@ -673,8 +673,7 @@ fn replace_section(md: &str, heading_prefix: &str, body: &str) -> String {
     for line in md.lines() {
         let t = line.trim_start();
         if t.starts_with("## ") || t.starts_with("# ") {
-            let h = crate::text::normalize(t.trim_start_matches('#').trim());
-            let hit = !done && t.starts_with("## ") && h.starts_with(&crate::text::normalize(heading_prefix));
+            let hit = !done && t.starts_with("## ") && crate::report::heading_is(t.trim_start_matches('#').trim(), heading_prefix);
             if skipping {
                 skipping = false;
             }
