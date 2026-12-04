@@ -1,10 +1,16 @@
 <script lang="ts">
-  import { toasts } from '../ui.svelte';
+  import { dismissToast, toasts } from '../ui.svelte';
 </script>
 
 <div class="toasts" aria-live="polite">
   {#each toasts.list as t (t.id)}
-    <div class="toast {t.kind}" role={t.kind === 'err' ? 'alert' : 'status'}><span class="ti" aria-hidden="true"></span>{t.text}</div>
+    <div class="toast {t.kind}" role={t.kind === 'err' ? 'alert' : 'status'}>
+      <span class="ti" aria-hidden="true"></span>{t.text}
+      {#if t.action}
+        {@const action = t.action}
+        <button class="act" onclick={() => { dismissToast(t.id); action.run(); }}>{action.label}</button>
+      {/if}
+    </div>
   {/each}
 </div>
 
@@ -38,6 +44,20 @@
     line-height: 1.4;
     animation: up 180ms cubic-bezier(0.2, 0, 0, 1);
   }
+  .act {
+    pointer-events: auto;
+    margin-left: 4px;
+    padding: 2px 8px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: #8fb4ff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .act:hover { background: rgba(255, 255, 255, 0.08); }
+  .act:focus-visible { outline: 2px solid #8fb4ff; outline-offset: 1px; }
   .ti {
     width: 18px;
     height: 18px;
