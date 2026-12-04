@@ -242,6 +242,9 @@ pub(crate) struct StartOptions {
     pub input_device: Option<DeviceSelection>,
     /// Réunion en présentiel : micro seul (ni capture des apps ni annulation d'écho).
     pub room: bool,
+    /// Spoken language of the meeting (ISO code, lowercase; `None`: not sent by the core). Only
+    /// the spelled-letters rule reads it (the live Parakeet takes no hint).
+    pub language: Option<String>,
 }
 
 impl Default for StartOptions {
@@ -254,6 +257,7 @@ impl Default for StartOptions {
             apps: vec![],
             input_device: None,
             room: false,
+            language: None,
         }
     }
 }
@@ -391,6 +395,7 @@ pub(crate) fn parse(line: &str) -> Result<Command, ParseError> {
             o.apps = unique_trimmed(&f.strings("apps")?.unwrap_or_default());
             o.input_device = f.selection("input_device")?;
             o.room = f.boolean("room")?.unwrap_or(false);
+            o.language = f.string("language")?.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty());
             Ok(Command::Start(o))
         }
         "set_input" => {
@@ -560,8 +565,10 @@ mod tests {
         assert_eq!(o.silence_ms, 1000);
         let Command::Start(o) = parse(r#"{"cmd":"start","input_device":"alsa_input.usb"}"#).unwrap() else { panic!() };
         assert_eq!(o.input_device, Some(Some("alsa_input.usb".into())));
-        // `language` (live hint for the macOS sidecar) is accepted and ignored.
-        assert_eq!(parse(r#"{"cmd":"start","language":"en"}"#).unwrap(), Command::Start(StartOptions::default()));
+        // `language` is kept for the spelled-letters rule; empty means not sent.
+        let Command::Start(o) = parse(r#"{"cmd":"start","language":" PT "}"#).unwrap() else { panic!() };
+        assert_eq!(o.language.as_deref(), Some("pt"));
+        assert_eq!(parse(r#"{"cmd":"start","language":""}"#).unwrap(), Command::Start(StartOptions::default()));
     }
 
     #[test]

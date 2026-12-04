@@ -205,6 +205,34 @@ impl Db {
         })
     }
 
+    /// The meeting's summary and correlation running or queued to start now (not waiting for a
+    /// later `not_before`: the delay to add context, the agent's quota, the local AI).
+    pub(crate) fn jobs_in_progress(&self, meeting_id: &str) -> Result<Vec<JobKind>> {
+        let kinds = kind_list([JobKind::Report, JobKind::Correlate]);
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT DISTINCT type FROM jobs WHERE meeting_id=?1 AND type IN ({kinds}) \
+                 AND (status='running' OR (status='pending' AND (not_before IS NULL OR not_before <= ?2))) ORDER BY type"
+            ))?;
+            let rows = st.query_map(params![meeting_id, utc_now()], |r| r.get(0))?;
+            rows.collect()
+        })
+    }
+
+    /// The meeting's last summary or correlation, with its error as recorded, when it failed.
+    pub(crate) fn last_job_failure(&self, meeting_id: &str) -> Result<Option<(JobKind, String)>> {
+        let kinds = kind_list([JobKind::Report, JobKind::Correlate]);
+        let last = self.with(|c| {
+            c.query_row(
+                &format!("SELECT type, status, error FROM jobs WHERE meeting_id=?1 AND type IN ({kinds}) ORDER BY id DESC LIMIT 1"),
+                [meeting_id],
+                |r| Ok((r.get::<_, JobKind>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)),
+            )
+            .optional()
+        })?;
+        Ok(last.filter(|(_, status, _)| status.as_deref() == Some("error")).map(|(kind, _, error)| (kind, error.unwrap_or_default())))
+    }
+
     /// Ends a claimed job as cancelled and queues it again with `payload`, in one step, unless the
     /// same work is already queued or running. `false`, and nothing queued, when this run of it is over (see
     /// [`Db::finish_job`]).

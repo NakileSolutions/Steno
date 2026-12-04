@@ -41,9 +41,10 @@ pub(crate) enum AgentError {
 
 impl AgentError {
     /// An error `agent` (display name) reported itself, a lost session and an exhausted quota
-    /// told apart.
+    /// told apart. The message is kept on a single line, cut at its limit
+    /// (`output::reported_message`): it reaches the log, the interface and the database.
     pub(crate) fn reported(agent: &'static str, message: String) -> AgentError {
-        AgentError::Reported { message }.classified(agent)
+        AgentError::Reported { message: super::output::reported_message(&message) }.classified(agent)
     }
 
     /// An exit with a failure, a lost session and an exhausted quota told apart.
@@ -388,6 +389,20 @@ mod tests {
         assert!(matches!(e, AgentError::QuotaExhausted { agent: "Claude Code", .. }));
         // A lost session stays a lost session.
         assert!(matches!(AgentError::reported("Codex", "session s-1 not found (rate limit)".into()), AgentError::SessionNotFound { .. }));
+    }
+
+    #[test]
+    fn a_reported_error_is_one_bounded_line() {
+        let e = AgentError::reported("Codex", format!("stream error:\n\u{1b}[2J{}\r\nend", "x".repeat(5_000)));
+        let AgentError::Reported { message } = &e else { panic!("a reported error: {e:?}") };
+        assert!(crate::inbound::text::is_single_line(message), "{message:?}");
+        assert!(message.starts_with("stream error: [2Jxxx") && message.ends_with('…'));
+        assert_eq!(message.chars().count(), super::super::output::MESSAGE_MAX_CHARS + 1);
+        // Still told apart once cleaned.
+        let e = AgentError::reported("Claude Code", "Claude AI usage limit reached|4102444800\n".into());
+        assert!(matches!(e, AgentError::QuotaExhausted { agent: "Claude Code", .. }));
+        let e = AgentError::reported("Codex", "session\nth-1 not found".into());
+        assert_eq!(e, AgentError::SessionNotFound { message: "session th-1 not found".into() });
     }
 
     #[test]

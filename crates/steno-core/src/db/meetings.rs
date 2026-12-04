@@ -293,6 +293,8 @@ impl Db {
                 series_title: None,
                 series_project_id: None,
                 quota: None,
+                in_progress: vec![],
+                failure: None,
             })
         })
     }

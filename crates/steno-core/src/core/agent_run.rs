@@ -83,7 +83,8 @@ impl Inner {
                     // Relire : une exécution précédente a pu enregistrer la session.
                     let fresh = self.db.get_meeting(&m.id)?.context("réunion introuvable")?;
                     match (&fresh.agent_session_id, &fresh.agent_provider) {
-                        (Some(id), Some(p)) if p == adapter.id() => SessionMode::Resume(id.clone()),
+                        // Only an id that cannot be read as an option on the agent's command line.
+                        (Some(id), Some(p)) if p == adapter.id() && agents::valid_session_id(id) => SessionMode::Resume(id.clone()),
                         _ => SessionMode::New(uuid::Uuid::new_v4().to_string()),
                     }
                 }
@@ -212,7 +213,7 @@ impl Inner {
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 if let AgentEvent::ToolCall { name } = ev {
-                    tracing::info!("outil appelé : {name}");
+                    tracing::info!("outil appelé : {}", agents::output::tool_name(&name));
                 }
             }
         });
@@ -220,7 +221,7 @@ impl Inner {
         if local_only && !is_local(adapter) {
             bail!("réunion confidentielle : aucun appel IA");
         }
-        let res = adapter.run(req, tx, cancel).await;
+        let res = adapter.run(req, tx, cancel).await.and_then(|r| agents::output::checked_result(adapter.display_name(), r));
         Ok(Attempt { res, withdrawn: run.withdrawn() })
     }
 }
@@ -382,7 +383,7 @@ impl Core {
     pub async fn list_models(&self, provider: &str) -> Result<Vec<agents::ModelInfo>> {
         let s = self.settings();
         let adapter = agents::adapter_for(provider, &s.agent.custom_command).context("agent inconnu")?;
-        adapter.list_models().await
+        Ok(agents::output::checked_models(adapter.list_models().await?))
     }
 
     /// Envoie une invite de test à un agent (modèle et niveau de réflexion facultatifs).
@@ -429,7 +430,8 @@ impl Core {
                 tx,
                 CancellationToken::new(),
             )
-            .await;
+            .await
+            .and_then(|r| agents::output::checked_result(adapter.display_name(), r));
         let ms = start.elapsed().as_millis();
         Ok(match r {
             Ok(r) => {
@@ -443,7 +445,7 @@ impl Core {
     /// Relit les connecteurs MCP de l'agent choisi.
     pub async fn refresh_connectors(&self) -> Result<Vec<Connector>> {
         let adapter = self.inner.adapter()?;
-        let servers = adapter.list_mcp().await?;
+        let servers = agents::output::checked_servers(adapter.list_mcp().await?);
         let list: Vec<(String, String)> = servers.into_iter().map(|s| (s.name, s.status)).collect();
         self.inner.db.sync_connectors(adapter.id(), &list, adapter.capabilities().tool_deny_list)?;
         self.inner.db.list_connectors(Some(adapter.id()))
