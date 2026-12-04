@@ -358,6 +358,9 @@ pub struct MeetingFilter {
     pub to: Option<String>,
     pub correlated: Option<bool>,
     pub open_actions: Option<bool>,
+    /// `false`: leaves out the planned meetings (status `planned`, `started_at` = the time
+    /// they are planned for); `true`: only them.
+    pub planned: Option<bool>,
     /// Meetings of this project only.
     pub project_id: Option<i64>,
     /// Meetings without a project only (ignored with `project_id`).
