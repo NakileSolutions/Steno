@@ -300,6 +300,23 @@ test.describe('écoute', () => {
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
   });
 
+  test('sidebar: listening, pending requests and the live meeting have text for screen readers (#269)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    // Visible-to-AT text inside the link, not an `aria-label` on a plain span (ignored by most screen readers).
+    const liveLink = nav(page).getByRole('link', { name: /^En direct.*Écoute en cours/ });
+    await expect(liveLink).toContainText('Écoute en cours');
+    await expect(
+      nav(page).getByRole('list', { name: 'Réunions récentes' }).getByRole('link', { name: /Réunion en cours/ }),
+    ).toHaveCount(1);
+    await live.getByLabel('Demander à Sténo').fill('Qu’a-t-on décidé pour la démo ?');
+    await live.getByRole('button', { name: 'Envoyer' }).click();
+    await expect(nav(page).getByRole('link', { name: /^En direct.*1 demande en cours/ })).toContainText('1 demande en cours');
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
   test('réunion en présentiel, pause, micro coupé et rappel aux participants', async ({ page }) => {
     await open(page, '/live');
     const live = main(page);
