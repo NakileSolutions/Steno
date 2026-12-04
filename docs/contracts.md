@@ -1786,6 +1786,11 @@ The JSON-RPC 2.0 messages of the MCP client of the user's agent, one per line on
 of `steno mcp` (`crates/steno-cli/src/mcp.rs`, read with `steno_core::read_bounded_line`). A line of
 more than 1 MB (1,048,576 bytes) is answered with the error `-32600` and `id` `null`, and the next
 line is read; a line that is not JSON in UTF-8 is answered with `-32700`. A batch holds at most 100
-messages: a larger one is answered with a single `-32600` error. Each string argument of a tool call
+messages: a larger one is answered with a single `-32600` error. An unknown method is answered with
+`-32601`. A `tools/call` whose `params` is missing or not an object, whose `name` is missing, not a
+string or not one of the tools of `tools/list`, or whose `arguments` is present and neither an object
+nor `null` (absent or `null`: no arguments) is answered with the JSON-RPC error `-32602` (invalid
+params), not a tool result. A failure inside a known tool (a missing or invalid argument, an unknown
+or confidential meeting) is a tool result with `isError: true`. Each string argument of a tool call
 is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored.
