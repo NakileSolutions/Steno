@@ -411,7 +411,7 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
 
 /// Panneau rapide (demande, 5 dernières réponses), en haut à droite de l'écran.
 pub(crate) fn show_panel(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("tray") else { return };
+    let Some((w, _)) = crate::windows::get_or_create(app, "tray", None) else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
     let size = w.outer_size().unwrap_or_else(|_| tauri::LogicalSize::new(360.0, 540.0).to_physical(scale));
     // Monitor under the pointer (the menu bar that was clicked), else the window's monitor.
@@ -435,11 +435,15 @@ fn panel_position(origin_x: f64, origin_y: f64, monitor_w: f64, panel_w: f64, sc
 pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    if let Some(w) = app.get_webview_window("main") {
+    // A window created now opens at `route`, or on the first-run wizard while it is not finished
+    // (the window may have been destroyed during it); one already loaded is told to go there.
+    let onboarded = app.try_state::<crate::AppState>().is_none_or(|s| s.core.onboarded().unwrap_or(true));
+    let initial = route.or(if onboarded { None } else { Some("/onboarding") });
+    if let Some((w, created)) = crate::windows::get_or_create(app, "main", initial) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        if let Some(r) = route {
+        if let (false, Some(r)) = (created, route) {
             let _ = app.emit_to("main", "steno://navigate", serde_json::json!({ "route": r }));
         }
     }

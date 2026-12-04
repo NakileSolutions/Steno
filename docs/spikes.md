@@ -11,6 +11,10 @@
 > has not been measured yet. The sections below keep the procedures, to run them again after a
 > change to capture, transcription or the agent adapters.
 
+> **Update (4 December 2026)**: S5 measured on a Mac. Version 0.9.0 missed the memory target
+> (174 MB at idle, 939 MB after a day of meetings) because hidden windows kept their WebKit
+> process; with windows created on demand and destroyed once left hidden, idle is 35 MB.
+
 ## Summary
 
 | Spike | Status | What was done in the Linux environment | What remains to do on the Mac |
@@ -19,7 +23,7 @@
 | S2 ASR | 🟡 mostly fine on a Mac | FluidAudio integration (Parakeet TDT v3, Silero VAD) behind a protocol; `--spike-transcribe` | Latency and French/English mixing are not right yet: measure both (latency against the < 1 s per sentence target); compare WhisperKit if needed |
 | S3 Agents | ✅ Claude Code · ⏳ Codex | `claude` 2.1.332 options checked (`--help`); read-only policy tested end to end with a fake `claude` that actually calls the hook | Codex: `codex exec --json`, `codex exec resume`, `-c mcp_servers={}`; then record the verified versions in `docs/adapters.md` |
 | S4 Workstation | ✅ passed on a Mac | `steno doctor` shows the permission state reported by the sidecar and the steps to follow | Nothing |
-| S5 Footprint | ⏳ to do | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure Steno.app idle RAM (target < 120 MB) |
+| S5 Footprint | ✅ passed on a Mac (after windows on demand) | Tauri app compiled and launched on Linux (Xvfb) with the real core | Measure again after a day of meetings; profile the WebKit growth, the sidecar and the core after a meeting (see S5) |
 
 ## S1 — Capture
 
@@ -78,14 +82,66 @@ If « Audio du système » ("System audio") is denied or missing from System Set
 
 ## S5 — Footprint
 
+Target: < 120 MB in total (app + WebKit + sidecar), CPU < 1%. At idle the sidecar only
+watches the call apps (one check every 2 s); models are only loaded on `start`.
+
+### Procedure
+
+Each webview is its own WebKit process (`com.apple.WebKit.WebContent`, plus one `GPU` and one
+`Networking`), started by launchd and not under `Steno.app`: a `ps` on `Steno.app/Contents/MacOS`
+misses them. `ps` RSS also counts shared pages in every process. Measure the physical footprint
+of every process started with the app instead:
+
 ```bash
-make install && open ~/Applications/Steno.app
-# window closed, no meeting, after 1 min:
-ps -o rss=,comm= -p $(pgrep -f Steno.app/Contents/MacOS) | awk '{s+=$1} END {print s/1024 " MB"}'
+open -g /Applications/Steno.app --args --autostart   # as at login: no window
+# after 1 min, no meeting: the app, the sidecar and the WebKit processes started with them
+footprint $(ps -axo pid=,etime=,comm= | grep -E 'steno-(app|audio)|WebKit' \
+  | awk '$2 ~ /^0[0-9]:/ {printf "-p %s ", $1}') | grep -E 'Footprint:'
+top -l 3 -s 10 -stats pid,command,cpu -pid <pid> …       # CPU
 ```
 
-Target: < 120 MB in total (app + WebKit + sidecar), CPU < 1%. At idle the sidecar only
-watches Teams (one check every 2 s); models are only loaded on `start`.
+The `etime` filter keeps processes started in the last ten minutes: check that the WebKit ones
+started with the app (other apps have their own). `footprint` sometimes leaves processes out when
+given many: run it again with the missing PIDs.
+
+### Results (4 December 2026, Apple M4 Max, macOS 26.6.1)
+
+**Version 0.9.0, just started** (window closed, no meeting, after 2 min): 174 MB, target missed.
+
+| Process | Footprint |
+|---|---|
+| WebKit, main window (hidden) | 64 MB |
+| `steno-app` (core) | 33 MB |
+| WebKit, menu bar panel (hidden) | 23 MB |
+| WebKit, island (hidden) | 22 MB |
+| WebKit GPU + Networking | 26 MB |
+| `steno-audio` (sidecar, idle) | 7 MB |
+
+CPU: 0.3% in total. Sténo's own processes take 40 MB; WebKit takes the other 77%.
+
+**Version 0.9.0 after 19 hours and several meetings** (no meeting live, sidecar stopped):
+939 MB. The hidden main window's webview held 387 MB, the panel's 192 MB (peak 518 MB), the
+sidecar 151 MB (peak 1.7 GB), the core 111 MB (peak 912 MB). Closing a window only hid it, and
+the panel and the island were created at startup even if never opened, so each webview kept a
+whole copy of the interface for as long as the app ran.
+
+**With windows on demand** (`app/src-tauri/src/windows.rs`): the main window and the panel are
+created when first shown, the island when it first shows, and a window hidden for 5 minutes is
+destroyed (a minimised one stays).
+
+| State | Footprint |
+|---|---|
+| Started at login (`--autostart`), after 1 min | 35 MB (core 30 MB, sidecar 5 MB, no WebKit process); CPU 0.2% |
+| Main window open | core 43 MB + its WebKit processes |
+| Main window closed, after 5 min | 52 MB (core 41 MB, sidecar 5 MB, WebKit Networking 6 MB): the window and its WebContent process are gone, the GPU process exits soon after |
+
+### Still to look at
+
+- Why a webview grows to 387 MB over a day (probably the interface keeping data or listeners;
+  take a Web Inspector heap snapshot of the main window after a meeting).
+- The sidecar keeps 151 MB after a meeting, and the core 111 MB: check that the models and the
+  meeting buffers are released when listening stops.
+- Measure again after a full day of meetings with this version.
 
 ## Done in this environment (Linux)
 

@@ -12,8 +12,10 @@
 //! The window is transparent and larger than the island: mouse events pass through it while the
 //! island is collapsed, and the cursor position is polled to expand it on hover (a window that
 //! ignores mouse events gets no hover events). It is hidden when listening is off, when
-//! `audio.island` is off, and while the main window is in the foreground. It is excluded from
-//! screen capture where macOS honours it; the transcript preview only shows on hover anyway.
+//! `audio.island` is off, and while the main window is in the foreground. The window is created
+//! when the island first shows, and destroyed once it has stayed hidden a while (`windows.rs`).
+//! It is excluded from screen capture where macOS honours it; the transcript preview only shows
+//! on hover anyway.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,13 +100,26 @@ fn hovered(cursor: (f64, f64), window: (f64, f64), scale: f64, expanded: bool, n
     cursor.0 >= left && cursor.0 <= left + w * scale && cursor.1 >= top && cursor.1 <= top + h * scale
 }
 
-/// Creates the hidden island window and starts following the cursor (macOS only). Runs on the
-/// main thread (Tauri `setup`).
-pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
+/// Starts following the cursor (macOS only); the window is created when the island first shows
+/// ([`refresh`]). Runs on the main thread (Tauri `setup`).
+pub(crate) fn setup(app: &AppHandle) {
     if !cfg!(target_os = "macos") {
-        return Ok(());
+        return;
     }
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#/island".into()))
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(POLL).await;
+            follow_cursor(&handle);
+        }
+    });
+}
+
+/// Creates the hidden island window. Main thread only. The notch goes in the page's address: an
+/// event sent while the page is still loading would be lost. Not fatal: Sténo works without the
+/// island.
+fn create(app: &AppHandle, notch: Option<Notch>) -> Option<tauri::WebviewWindow> {
+    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page(notch).into()))
         .title("Sténo")
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
@@ -120,18 +135,34 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .accept_first_mouse(true)
         // Left out of screenshots and screen sharing where macOS honours it.
         .content_protected(true)
-        .build()?;
+        .build();
+    let window = match built {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!("island window: {e}");
+            return None;
+        }
+    };
     let _ = window.set_ignore_cursor_events(true);
     #[cfg(target_os = "macos")]
     native::raise(&window);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(POLL).await;
-            follow_cursor(&handle);
-        }
-    });
-    Ok(())
+    Some(window)
+}
+
+/// The island's page, with the notch it merges with (`?notch=<width>x<height>`, points).
+fn page(notch: Option<Notch>) -> String {
+    match notch {
+        Some(n) => format!("index.html#/island?notch={}x{}", n.width, n.height),
+        None => "index.html#/island".into(),
+    }
+}
+
+/// Notch of the screen with the menu bar. Main thread only.
+fn menu_bar_notch() -> Option<Notch> {
+    #[cfg(target_os = "macos")]
+    return native::menu_bar_screen_notch();
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 fn current_notch() -> Option<Notch> {
@@ -169,7 +200,9 @@ fn emit_state(app: &AppHandle, expanded: bool) {
 /// Shows or hides the island for this live state (called on every `Live` event, on settings
 /// changes and when the main window gains or loses focus).
 pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
-    let Some(window) = app.get_webview_window(LABEL) else { return };
+    if !cfg!(target_os = "macos") {
+        return;
+    }
     let enabled = app.try_state::<crate::AppState>().map(|s| s.core.settings().audio.island).unwrap_or(false);
     let show = should_show(st, enabled, MAIN_FOCUSED.load(Ordering::SeqCst));
     if SHOWN.swap(show, Ordering::SeqCst) == show {
@@ -179,12 +212,15 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
         // Screens are read on the main thread (AppKit), then the window is placed and shown.
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if let Some(window) = handle.get_webview_window(LABEL) {
-                place(&handle, &window);
-                let _ = window.show();
-            }
+            let Some(window) = handle.get_webview_window(LABEL).or_else(|| create(&handle, menu_bar_notch())) else {
+                // Shown again at the next change.
+                SHOWN.store(false, Ordering::SeqCst);
+                return;
+            };
+            place(&handle, &window);
+            let _ = window.show();
         });
-    } else {
+    } else if let Some(window) = app.get_webview_window(LABEL) {
         set_expanded(app, &window, false);
         let _ = window.hide();
     }
@@ -201,10 +237,7 @@ pub(crate) fn main_focused(app: &AppHandle, focused: bool) {
 /// Puts the window at the top centre of the monitor with the menu bar, merged with its notch
 /// when it has one. Main thread only.
 fn place(app: &AppHandle, window: &tauri::WebviewWindow) {
-    #[cfg(target_os = "macos")]
-    let notch = native::menu_bar_screen_notch();
-    #[cfg(not(target_os = "macos"))]
-    let notch = None;
+    let notch = menu_bar_notch();
     *NOTCH.lock().unwrap_or_else(|e| e.into_inner()) = notch;
     let _ = window.set_size(LogicalSize::new(WIDTH, window_height(notch)));
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -289,6 +322,13 @@ mod tests {
         assert!(!should_show(&listening("listening"), true, true));
         assert!(!should_show(&listening("processing"), true, false));
         assert!(!should_show(&LiveState::default(), true, false));
+    }
+
+    #[test]
+    fn the_notch_goes_in_the_page_address() {
+        assert_eq!(page(Some(NOTCH_14)), "index.html#/island?notch=185x32");
+        assert_eq!(page(Some(Notch { width: 185.5, height: 37.0 })), "index.html#/island?notch=185.5x37");
+        assert_eq!(page(None), "index.html#/island");
     }
 
     #[test]
