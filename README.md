@@ -476,7 +476,7 @@ docs/                component contracts, agent adapters, spikes, handoff
 ```bash
 make test        # Rust (unit, acceptance, perf), Swift (macOS), Vitest, Playwright
 make serve       # UI + real core in the browser: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
-make simulate    # replays the sample meeting through the whole pipeline (fake agent)
+make simulate    # replays the sample meeting through the whole pipeline (fake agent, .dev-home folder)
 make dev         # app with hot reload, simulated sidecar, fake agent
 cd app/ui && npm run dev   # the UI alone, with sample data
 ```

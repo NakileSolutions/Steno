@@ -531,7 +531,7 @@ PipeWire sur Linux), et il n'en existe pas encore de version Windows.
 ```bash
 make test        # Rust (unitaires, acceptation, perf), Swift (macOS), Vitest, Playwright
 make serve       # interface + vrai cœur dans le navigateur : l'adresse affichée (http://127.0.0.1:4180/?backend=http&token=…)
-make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent)
+make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent, dossier .dev-home)
 make dev         # app avec rechargement à chaud, sidecar simulé, faux agent
 cd app/ui && npm run dev   # l'interface seule, avec des données d'exemple
 ```
