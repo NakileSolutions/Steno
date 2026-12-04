@@ -22,7 +22,8 @@ Local-first meeting assistant for macOS and Linux (Debian / Ubuntu). Read `READM
 - `docs/adapters.md`: the agent CLIs; `docs/HANDOFF.md`: status and detailed architecture;
   `PLAN.md`: the original requirements (the `PLAN §…` references in the code point there).
 - `docs/decisions.md`: decisions that changed those requirements or the rules below (read it
-  before relying on `PLAN.md`; add an entry when the maintainer takes such a decision).
+  before relying on `PLAN.md`; add an entry when the maintainer takes such a decision, see the
+  `decisions` skill).
 
 Many docs, comments and test names are still in French while they are being migrated;
 see *Language* below.
@@ -204,5 +205,6 @@ Step-by-step procedures in `.claude/skills/<name>/SKILL.md` (readable by any age
 | `prepare-pr` | before opening or updating a pull request |
 | `api-command` | adding or changing an API command (UI ↔ core) |
 | `migration` | changing the SQLite schema or a setting |
+| `decisions` | recording a maintainer decision that changes `PLAN.md` or the rules above (`docs/decisions.md`) |
 | `screenshots` | regenerating the documentation screenshots |
 | `release` | preparing a new version |
