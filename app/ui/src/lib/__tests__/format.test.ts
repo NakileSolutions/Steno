@@ -46,6 +46,15 @@ describe('dates', () => {
     expect(relDay('2026-11-01T09:05:00+01:00')).toBe('1 nov.');
   });
 
+  it("affiche l'année pour les dates d'une année antérieure", () => {
+    expect(dayLabel('2025-11-24T10:00:00+01:00')).toBe('Lundi 24 novembre 2025');
+    expect(shortDate('2025-11-24T10:00:00+01:00')).toBe('24 nov. 2025');
+    expect(relDay('2025-11-24T09:05:00+01:00')).toBe('24 nov. 2025');
+    // L'année en cours reste sans année.
+    expect(dayLabel('2026-11-23T09:00:00+01:00')).toBe('Lundi 23 novembre');
+    expect(shortDate('2026-11-26T10:30:06+01:00')).toBe('26 nov.');
+  });
+
   it('isoDate utilise la date locale', () => {
     expect(isoDate(new Date('2026-11-26T23:30:00+01:00'))).toBe('2026-11-26');
   });
