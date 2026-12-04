@@ -17,10 +17,23 @@ const O_SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
 const O_FULL: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
 const O_LONG: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
+/**
+ * A date-only `YYYY-MM-DD` (an action's due date) is a calendar day: built at local midnight,
+ * whereas `new Date()` reads it as UTC midnight, the day before west of UTC (#428). An
+ * impossible day gives an invalid date. Any other value is parsed by `new Date()`.
+ */
+export function calendarDate(s: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return new Date(s);
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const date = new Date(y, mo, d);
+  return date.getFullYear() === y && date.getMonth() === mo && date.getDate() === d ? date : new Date(NaN);
+}
+
 /** Formate une date ISO ; une valeur qui n'est pas une date (ex. « vendredi ») est rendue telle quelle. */
 function safe(o: Intl.DateTimeFormatOptions, iso: string | null | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const d = calendarDate(iso);
   return Number.isFinite(d.getTime()) ? dtf(o).format(d) : String(iso);
 }
 
