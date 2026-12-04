@@ -663,6 +663,64 @@ mod tests {
         assert_eq!(registered, contract);
     }
 
+    /// A command without `async` runs on the main thread: while it waits for the database (the
+    /// daily backup, a write from the CLI), every window, the menu and the shortcuts freeze.
+    /// Every command that calls the core is `async` (or `#[tauri::command(async)]`), except the
+    /// few that must run on the main thread, listed here with their reason.
+    #[test]
+    fn core_commands_run_off_the_main_thread() {
+        const MAIN_THREAD: &[&str] = &[
+            // `app.restart()` tears down the tray icon and the windows before relaunching.
+            "restart_app",
+            // Only a send on the live session's channel, and the order matters: holding the
+            // aside button sends on then off back to back, which the async runtime could swap.
+            "set_aside",
+            "set_mic_muted",
+        ];
+        let sources = [
+            include_str!("commands/live.rs"),
+            include_str!("commands/meetings.rs"),
+            include_str!("commands/projects.rs"),
+            include_str!("commands/settings.rs"),
+            include_str!("commands/system.rs"),
+        ];
+        let mut found = Vec::new();
+        let mut on_main_thread = Vec::new();
+        for src in sources {
+            for item in src.split("#[tauri::command").skip(1) {
+                let (attr, rest) = item.split_once(']').unwrap();
+                let fn_at = rest.find("fn ").unwrap();
+                let name = rest[fn_at + 3..].split(['(', '<']).next().unwrap().trim();
+                let is_async = attr.contains("async") || rest[..fn_at].contains("async");
+                // The body, braces matched from the first one after the signature.
+                let open = fn_at + rest[fn_at..].find('{').unwrap();
+                let mut depth = 0;
+                let close = rest[open..]
+                    .char_indices()
+                    .find_map(|(i, c)| {
+                        depth += match c {
+                            '{' => 1,
+                            '}' => -1,
+                            _ => 0,
+                        };
+                        (depth == 0).then_some(open + i)
+                    })
+                    .unwrap();
+                found.push(name);
+                if !is_async && rest[open..close].contains("st.core") {
+                    on_main_thread.push(name);
+                }
+            }
+        }
+        // Every module is scanned: the commands found are the commands registered.
+        let mut registered: Vec<&str> = steno_core::api::COMMANDS.to_vec();
+        registered.sort();
+        found.sort();
+        assert_eq!(found, registered);
+        on_main_thread.sort();
+        assert_eq!(on_main_thread, MAIN_THREAD, "commands calling the core on the main thread");
+    }
+
     /// The startup error dialog says what failed, in the settings' language, and where the log is.
     #[test]
     fn startup_error_message_has_cause_and_log() {
