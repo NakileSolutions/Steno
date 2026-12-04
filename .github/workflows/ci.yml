@@ -179,10 +179,15 @@ jobs:
         run: make deps
       - name: .deb package (app, sidecar, CLI)
         run: make deb
-      - name: Package installs and sidecar responds
+      - name: Package installs and its programs start
         run: |
           sudo apt-get install -y ./target/release/bundle/deb/*.deb
-          steno-audio --version && steno --help >/dev/null
+          # Every shared library the app and the sidecar link must be found. `steno-app
+          # --version` loads them all and exits before any window starts (no display needed).
+          if ldd /usr/bin/steno-app /usr/bin/steno-audio | grep 'not found'; then
+            echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
+          fi
+          steno-app --version && steno-audio --version && steno --help >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: steno-deb
