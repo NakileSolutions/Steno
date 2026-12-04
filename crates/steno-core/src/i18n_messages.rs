@@ -579,6 +579,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Accès au micro refusé : test impossible.", "Microphone access denied: cannot run the test."),
     ("Micro indisponible pour le test : {}", "Microphone unavailable for the test: {}"),
     ("Transcription du test impossible : {}", "Could not transcribe the test: {}"),
+    ("modèle de transcription indisponible", "transcription model unavailable"),
     ("Diarisation impossible : {}", "Diarization failed: {}"),
     ("Modèles de diarisation indisponibles : {}", "Diarization models unavailable: {}"),
     ("Retranscription impossible : {}", "Retranscription failed: {}"),
@@ -785,6 +786,10 @@ pub(crate) mod tests {
         assert_eq!(
             localize("en", "asr_failed : Diarisation impossible : Fichier audio introuvable : /a/b.wav"),
             "asr_failed: Diarization failed: Audio file not found: /a/b.wav"
+        );
+        assert_eq!(
+            localize("en", "wake_test_failed : Transcription du test impossible : modèle de transcription indisponible"),
+            "wake_test_failed: Could not transcribe the test: transcription model unavailable"
         );
     }
 

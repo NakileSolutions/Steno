@@ -390,8 +390,9 @@ Notable choices:
   (the first wins), `name` absent = `id`. A field of the wrong type yields `bad_command`.
 - The built-in catalog (`teams`, `slack`, `zoom`, `meet`) is only used by the command-line modes;
   in protocol mode, only the core's `watch` list counts.
-- `diarize` error codes: `bad_command` (them.wav missing), `model_missing` (diarization models
-  unavailable), `asr_failed` (processing failure).
+- A failed `diarize`, `retranscribe` or `wake_test` answers `diarize_failed`,
+  `retranscribe_failed` or `wake_test_failed` whatever the cause (audio file missing, models
+  unavailable, microphone denied, processing failure); `message` gives the cause.
 - `stop` waits for in-progress utterances to be transcribed (at most 15 s) before emitting
   `state stopped`.
 - Devices: `start.input_device` absent ≠ `null` (absent = last remembered choice). The microphone

@@ -139,6 +139,12 @@ pub enum ErrorCode {
     AsrFailed,
     ModelMissing,
     BadCommand,
+    /// A `diarize` command failed (audio file missing, models unavailable, processing error).
+    DiarizeFailed,
+    /// A `retranscribe` command failed (model unavailable or unsupported language).
+    RetranscribeFailed,
+    /// A `wake_test` command failed (microphone or recognizer unavailable, transcription error).
+    WakeTestFailed,
 }
 
 impl ErrorCode {
@@ -154,6 +160,9 @@ impl ErrorCode {
             ErrorCode::AsrFailed => "asr_failed",
             ErrorCode::ModelMissing => "model_missing",
             ErrorCode::BadCommand => "bad_command",
+            ErrorCode::DiarizeFailed => "diarize_failed",
+            ErrorCode::RetranscribeFailed => "retranscribe_failed",
+            ErrorCode::WakeTestFailed => "wake_test_failed",
         }
     }
 }
@@ -180,6 +189,9 @@ mod tests {
             ErrorCode::AsrFailed,
             ErrorCode::ModelMissing,
             ErrorCode::BadCommand,
+            ErrorCode::DiarizeFailed,
+            ErrorCode::RetranscribeFailed,
+            ErrorCode::WakeTestFailed,
         ] {
             assert_eq!(wire(c), c.as_str());
         }

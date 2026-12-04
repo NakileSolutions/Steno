@@ -283,6 +283,9 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
         ErrorCode::AsrFailed,
         ErrorCode::ModelMissing,
         ErrorCode::BadCommand,
+        ErrorCode::DiarizeFailed,
+        ErrorCode::RetranscribeFailed,
+        ErrorCode::WakeTestFailed,
     ] {
         v.push((
             Outgoing::Error { code, message: "Micro débranché.".into(), recoverable: true },

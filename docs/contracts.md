@@ -283,7 +283,16 @@ command and every message against both sides. How the core reads the sidecar's l
 - Code `device_missing` (récupérable) : le micro demandé est absent ; le sidecar utilise le
   micro par défaut et le dit dans `message`.
 - Codes d'erreur : `mic_denied`, `system_audio_denied`, `tap_failed`, `device_changed`, `device_missing`,
-  `asr_failed`, `model_missing`, `bad_command`.
+  `asr_failed`, `model_missing`, `bad_command`, `diarize_failed`, `retranscribe_failed`,
+  `wake_test_failed`.
+- The `error` event does not say which command it answers: a failed `diarize`, `retranscribe` or
+  `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
+  whatever the cause: audio file or model missing, unsupported language, microphone denied,
+  processing error), and `message` gives the cause for the log. The core ends the matching request
+  on that code, at once, whatever the message's language. Sidecars older than these codes sent
+  `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
+  message: for one release the core still recognises those by the words « retranscription »,
+  « diarisation » and « test » in the message, and only under these codes.
 
 ### Cœur → sidecar
 
@@ -362,7 +371,7 @@ Même protocole ; ce qui diffère :
   plain `http://` entry is ignored, with a warning in the log that names only its host, and does
   not count as a calendar source for `permissions`.
 - **`retranscribe`** : Canary 180M Flash, langues `fr`, `en`, `es`, `de` ; autre langue →
-  `model_missing` récupérable (le direct est gardé).
+  `retranscribe_failed` récupérable (le direct est gardé).
 - Annulation d'écho WebRTC sur le micro (sauf `room`), référence = son capté de l'app ; active
   seulement quand la sortie par défaut n'est pas un casque (`STENO_AEC=0|1` pour forcer).
 - `start.keep_audio` : si `true` (diarisation ou rétention > 0), le sidecar écrit

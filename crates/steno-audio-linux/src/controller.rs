@@ -503,7 +503,7 @@ fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
         Ok(r) => r,
         Err((msg, _)) => {
             log::send(&Outgoing::Error {
-                code: ErrorCode::ModelMissing,
+                code: ErrorCode::WakeTestFailed,
                 message: format!("Modèle de transcription indisponible : {msg}"),
                 recoverable: false,
             });
@@ -514,7 +514,7 @@ fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
     match recognizer.transcribe(&samples) {
         Ok(text) => log::send(&Outgoing::WakeTest { text: text.trim().to_string() }),
         Err(e) => log::send(&Outgoing::Error {
-            code: ErrorCode::AsrFailed,
+            code: ErrorCode::WakeTestFailed,
             message: format!("Transcription du test impossible : {e:#}"),
             recoverable: true,
         }),
@@ -533,7 +533,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
     let path = dir.join(&file);
     if !path.is_file() {
         log::send(&Outgoing::Error {
-            code: ErrorCode::BadCommand,
+            code: ErrorCode::DiarizeFailed,
             message: format!("Diarisation impossible : Fichier audio introuvable : {}", path.display()),
             recoverable: true,
         });
@@ -543,7 +543,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         Ok(s) => s,
         Err(e) => {
             log::send(&Outgoing::Error {
-                code: ErrorCode::BadCommand,
+                code: ErrorCode::DiarizeFailed,
                 message: format!("Diarisation impossible : {e:#}"),
                 recoverable: true,
             });
@@ -572,10 +572,12 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         Err(e) => {
             let msg = format!("{e:#}");
             log::error(&format!("diarisation : {msg}"));
-            let code =
-                if msg.contains("téléchargement") || msg.contains("chargement") { ErrorCode::ModelMissing } else { ErrorCode::AsrFailed };
-            let prefix = if code == ErrorCode::ModelMissing { "Modèles de diarisation indisponibles" } else { "Diarisation impossible" };
-            log::send(&Outgoing::Error { code, message: format!("{prefix} : {msg}"), recoverable: true });
+            let prefix = if msg.contains("téléchargement") || msg.contains("chargement") {
+                "Modèles de diarisation indisponibles"
+            } else {
+                "Diarisation impossible"
+            };
+            log::send(&Outgoing::Error { code: ErrorCode::DiarizeFailed, message: format!("{prefix} : {msg}"), recoverable: true });
         }
     }
 }
@@ -595,7 +597,7 @@ fn retranscribe(
         Err(e) => {
             log::error(&format!("modèle de retranscription : {e:#}"));
             log::send(&Outgoing::Error {
-                code: ErrorCode::ModelMissing,
+                code: ErrorCode::RetranscribeFailed,
                 message: format!("Retranscription impossible : {e:#}"),
                 recoverable: true,
             });

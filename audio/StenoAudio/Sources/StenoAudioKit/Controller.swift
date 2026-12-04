@@ -244,23 +244,29 @@ actor Controller {
         } else {
             let mic = await PermissionsTracker.requestMicrophoneIfNeeded()
             guard mic != .denied else {
-                output.send(.error(code: .micDenied, message: "Accès au micro refusé : test impossible.", recoverable: false))
+                output.send(.error(code: .wakeTestFailed, message: "Accès au micro refusé : test impossible.", recoverable: false))
                 return
             }
             do {
                 samples = try await MicRecorder.record(seconds: seconds, inputDevice: inputSelection.uid)
             } catch {
-                output.send(.error(code: .deviceChanged, message: "Micro indisponible pour le test : \(error)", recoverable: true))
+                output.send(.error(code: .wakeTestFailed, message: "Micro indisponible pour le test : \(error)", recoverable: true))
                 return
             }
         }
-        guard let recognizer = await models.recognizer() else { return } // model_missing déjà émis
+        guard let recognizer = await models.recognizer() else {
+            // `model_missing` is reported once per load failure; the test still needs its own answer.
+            output.send(.error(code: .wakeTestFailed,
+                               message: "Transcription du test impossible : modèle de transcription indisponible",
+                               recoverable: true))
+            return
+        }
         do {
             // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste).
             let text = try await recognizer.transcribe(samples)
             output.send(.wakeTest(text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch {
-            output.send(.error(code: .asrFailed, message: "Transcription du test impossible : \(error)", recoverable: true))
+            output.send(.error(code: .wakeTestFailed, message: "Transcription du test impossible : \(error)", recoverable: true))
         }
     }
 
@@ -273,7 +279,7 @@ actor Controller {
         do {
             url = try diarizationInput(audioDir: audioDir, file: file)
         } catch {
-            output.send(.error(code: .badCommand, message: "Diarisation impossible : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Diarisation impossible : \(error)", recoverable: true))
             return
         }
         let diarizer: SpeakerDiarizer
@@ -282,7 +288,7 @@ actor Controller {
             diarizer = try await models.diarizer(captureRunning: session != nil)
         } catch {
             Log.error("modèles de diarisation : \(error)")
-            output.send(.error(code: .modelMissing, message: "Modèles de diarisation indisponibles : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Modèles de diarisation indisponibles : \(error)", recoverable: true))
             return
         }
         do {
@@ -294,7 +300,7 @@ actor Controller {
             output.send(.diarization(meetingId: meetingId, turns: []))
         } catch {
             Log.error("diarisation : \(error)")
-            output.send(.error(code: .asrFailed, message: "Diarisation impossible : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Diarisation impossible : \(error)", recoverable: true))
         }
         // Whatever the outcome, failures included: the diarization models (~350 MB) must not
         // stay in memory until the next diarization.
@@ -314,7 +320,7 @@ actor Controller {
             recognizer = try await models.finalRecognizer(language: language, captureRunning: session != nil)
         } catch {
             Log.error("modèle de retranscription : \(error)")
-            output.send(.error(code: .modelMissing, message: "Retranscription impossible : \(error)", recoverable: true))
+            output.send(.error(code: .retranscribeFailed, message: "Retranscription impossible : \(error)", recoverable: true))
             return
         }
         let result = await Retranscriber.run(
