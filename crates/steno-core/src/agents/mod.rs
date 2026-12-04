@@ -359,7 +359,7 @@ pub(crate) fn cleanup_run(req: &RunRequest) {
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
 pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
-    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
+    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*…-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
         .expect("valid regex literal");
     let mut v = vec![];
     for line in out.lines() {
@@ -370,14 +370,15 @@ pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
         if let Some(c) = re.captures(l) {
             let status_raw = c["status"].to_string();
             let s = status_raw.to_lowercase();
-            let status = if s.contains("connected") && !s.contains("fail") && !s.contains("not") {
-                "connected"
+            // Negative forms first: "disconnected" contains "connected".
+            let status = if ["disconnected", "not connected", "fail", "error", "✗"].iter().any(|w| s.contains(w)) {
+                "failed"
             } else if s.contains("auth") {
                 "needs_auth"
-            } else if s.contains("pending") {
+            } else if s.contains("pending") || s.contains("connecting") {
                 "pending"
-            } else if s.contains("fail") || s.contains("error") || s.contains("✗") {
-                "failed"
+            } else if s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "connected") {
+                "connected"
             } else {
                 "unknown"
             };
@@ -711,6 +712,23 @@ mod tests {
         assert_eq!(v[0].status, "connected");
         assert_eq!(v[1].status, "failed");
         assert_eq!(v[2].status, "needs_auth");
+        // Gemini CLI marks each server with ✓, … or ✗; "Disconnected" contains "connected".
+        let gemini = "Configured MCP servers:\n\n✓ wiki: https://wiki.example.test/mcp (http) - Connected\n… tickets: npx tickets-mcp (stdio) - Connecting\n✗ tracker: npx tracker-mcp (stdio) - Disconnected\n";
+        let v = parse_mcp_list(gemini);
+        let got: Vec<_> = v.iter().map(|s| (s.name.as_str(), s.status.as_str())).collect();
+        assert_eq!(got, vec![("wiki", "connected"), ("tickets", "pending"), ("tracker", "failed")]);
+        for (status, expected) in [
+            ("Not connected", "failed"),
+            ("disconnected", "failed"),
+            ("Error: connection refused", "failed"),
+            ("⚠ Needs authentication", "needs_auth"),
+            ("Pending", "pending"),
+            ("✔ connected (3 tools)", "connected"),
+            ("Reconnecting", "pending"),
+        ] {
+            let v = parse_mcp_list(&format!("notes: npx notes-mcp - {status}"));
+            assert_eq!(v[0].status, expected, "{status}");
+        }
         let table = "Name      Command   Args\natlassian npx       -y mcp\ngitlab    glab      mcp\n";
         let v = parse_mcp_list(table);
         assert_eq!(v.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["atlassian", "gitlab"]);
