@@ -921,7 +921,14 @@ type ProjectFile = { id: number; project_id: number; name: string; kind: string;
 type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
   doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */;
   status?: ProjectStatus | null /* absent until the user first asks for it */;
-  series?: { series: string; title: string }[] /* calendar series whose occurrences join it */ };
+  series?: { series: string; title: string }[] /* calendar series whose occurrences join it */;
+  status_job?: ProjectJob | null /* last `project_status` job while it waits or runs, or when it failed */;
+  check_job?: ProjectJob | null /* last `check_actions` job, the same way */ };
+// A project's job, shown until a run of it ends well or is cancelled (then `null`). The core emits
+// `steno://meetings` each time a run of it ends, whatever the outcome, once the job is recorded.
+type ProjectJob = { state: "pending" | "running" | "error";
+  error: string | null /* why it failed, or why it waits (agent out of quota), in the user's language */;
+  finished_at: string | null /* when it failed */ };
 type ProjectBrief = { last_meeting: { id: string; title: string | null; started_at: string } | null;
   decisions: Decision[] /* standing ones */; questions: string /* markdown */; actions: Action[] };
 type ProjectStatus = { markdown: string; updated_at: string;

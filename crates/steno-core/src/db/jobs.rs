@@ -390,6 +390,28 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// The project's last `kind` job while it waits or runs, or when it failed; `None` when it
+    /// ended well, was cancelled, or there is none.
+    pub(crate) fn last_project_job(&self, kind: JobKind, project_id: i64) -> Result<Option<ProjectJob>> {
+        let last = self.with(|c| {
+            c.query_row(
+                "SELECT status, error, finished_at FROM jobs \
+                 WHERE type=?1 AND meeting_id IS NULL AND json_extract(payload, '$.project_id')=?2 \
+                 ORDER BY id DESC LIMIT 1",
+                params![kind, project_id],
+                |r| Ok(ProjectJob { state: r.get(0)?, error: r.get(1)?, finished_at: r.get(2)? }),
+            )
+            .optional()
+        })?;
+        Ok(last.and_then(|j| match j.state.as_str() {
+            "error" => Some(j),
+            // A job waiting for its agent's quota keeps why.
+            "pending" => Some(ProjectJob { finished_at: None, ..j }),
+            "running" => Some(ProjectJob { error: None, finished_at: None, ..j }),
+            _ => None,
+        }))
+    }
+
     /// Queues a job of a meeting unless the meeting is confidential or gone (`false` then), in one
     /// statement: a switch to confidential, which cancels the meeting's queued jobs in its own
     /// transaction, either cancels this one or comes first and leaves nothing queued.

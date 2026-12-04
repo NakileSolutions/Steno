@@ -1612,7 +1612,10 @@ export function createMockBackend(): Backend {
       if (settings.correlation.mode === 'off' || p.correlation === 'off') throw 'Vérification des actions impossible : la corrélation est désactivée.';
       const open = meetings.filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential).flatMap((m) => m.actions).filter((x) => x.status === 'open');
       if (!open.length) throw 'Aucune action en attente à vérifier.';
+      if (p.check_job && p.check_job.state !== 'error') throw 'Une vérification des actions est déjà en cours.';
+      p.check_job = { state: 'running', error: null, finished_at: null };
       setTimeout(() => {
+        p.check_job = null;
         open.forEach((x, k) => {
           x.check = k === 0
             ? { status: 'done', evidence: 'Fusionné dans `src/export.rs:12` (commit a1b2c3d).', url: 'https://code.example.test/nova/commit/a1b2c3d', checked_at: new Date().toISOString() }
@@ -1628,7 +1631,10 @@ export function createMockBackend(): Backend {
       if (p.confidential) throw 'État du projet impossible : projet confidentiel, aucun appel IA.';
       const ms = meetings.filter((m) => m.meeting.project_id === p.id && !m.meeting.confidential && m.reports.length);
       if (!ms.length) throw 'Aucun compte rendu dans ce projet.';
+      if (p.status_job && p.status_job.state !== 'error') throw 'L’état du projet est déjà en cours de mise à jour.';
+      p.status_job = { state: 'running', error: null, finished_at: null };
       setTimeout(() => {
+        p.status_job = null;
         p.status = {
           markdown: `## Où en est le projet\n- ${ms.length} réunion(s) suivie(s) ; dernière : ${ms[0].meeting.title ?? 'sans titre'}.\n\n## Points d’attention\n- Rien à signaler.\n\n## Prochaines étapes\n- Mise en production prévue mardi.\n`,
           updated_at: new Date().toISOString(),
