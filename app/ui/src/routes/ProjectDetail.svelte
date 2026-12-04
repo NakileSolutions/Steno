@@ -3,7 +3,7 @@
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
   import { onMount } from 'svelte';
-  import { api, onEvent, openExternal } from '../lib/api';
+  import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
@@ -119,6 +119,17 @@
     }
   }
 
+  async function refreshAnswer() {
+    const rid = answer?.id;
+    if (!rid) return;
+    try {
+      const r = (await api.recentRequests(200)).find((x) => x.id === rid);
+      if (r && answer?.id === rid) answer = r;
+    } catch {
+      // The next event or reconnection updates it.
+    }
+  }
+
   onMount(() => {
     load();
     const uns = [
@@ -127,6 +138,8 @@
       onEvent('steno://request', (r) => {
         if (answer && r.id === answer.id) answer = r;
       }),
+      // The answer may have arrived while the event stream was down.
+      onResync(() => void refreshAnswer()),
     ];
     return () => uns.forEach((u) => u());
   });

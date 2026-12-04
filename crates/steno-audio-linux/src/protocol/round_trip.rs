@@ -96,6 +96,7 @@ fn commands() -> Vec<(SidecarCommand, Command)> {
                 apps: strings(&["teams"]),
                 input_device: Some(Some("alsa_input.usb".into())),
                 room: false,
+                language: Some("fr".into()),
             }),
         ),
         (

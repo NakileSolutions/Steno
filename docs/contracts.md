@@ -326,7 +326,11 @@ command and every message against both sides. How the core reads the sidecar's l
   retranscription language (`audio.final_transcription`) when one is set (`auto`, the
   default, is the interface language), otherwise (`off`) the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
   script filter; `fr` also blocks English function words, so an English meeting must not get
-  it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
+  it); absent = `fr`, as before. The Linux sidecar's Parakeet takes no hint. Both sidecars
+  also give it, like `retranscribe.language`, to the spelled-letters rule, so that one-letter
+  words of the language stay words (Portuguese « o projeto e o prazo » is not turned into
+  « EO »): `a` and `y` in every language (and when absent), plus `e o u` in `es`, `e i o` in
+  `it`, `e o` in `pt` and `u` in `nl`.
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
@@ -1535,6 +1539,14 @@ l'interface sur la même origine. Open the address it prints at start,
   of more than 48 MB (50,331,648 bytes), room for a `.steno` file (or an archive of them) of 32 MB in base64 inside its
   arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
+  The server keeps no backlog: events sent while the stream is down are lost. When the browser
+  reconnects (an `error`, then `open` again; never on the first connection), the interface
+  resynchronises: it reads `live_state`, `get_settings` and `get_update_status` again for the
+  events someone listens to and dispatches them as `steno://live`, `steno://settings` and
+  `steno://update`, dispatches `steno://meetings` so the lists reload, and the screens that
+  keep state fed by single events (the Live screen's transcript and requests, a meeting's
+  transcript, an open AI answer, the local model download) reload it (`onResync` in
+  `app/ui/src/lib/api.ts`).
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
   `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a `Sec-Fetch-Site` other than
