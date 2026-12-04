@@ -321,7 +321,8 @@ actor Controller {
             items: items,
             audioDir: URL(fileURLWithPath: audioDir, isDirectory: true),
             recognizer: recognizer,
-            corrector: VocabularyCorrector(vocabulary: vocabulary)
+            corrector: VocabularyCorrector(vocabulary: vocabulary),
+            language: language
         )
         output.send(.retranscription(meetingId: meetingId, items: result))
     }

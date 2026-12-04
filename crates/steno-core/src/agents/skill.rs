@@ -3,10 +3,12 @@
 //! déclaré dans leur configuration. Rien n'est installé sans une action de l'utilisateur
 //! (`steno skill install` ou bouton des réglages).
 
+use crate::inbound::text::single_line;
 use anyhow::{Result, bail};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// Contenu du skill (intégré au binaire).
 pub(crate) const SKILL_MD: &str = include_str!("../../../../agent/skills/steno/SKILL.md");
@@ -89,18 +91,19 @@ async fn run_ok(bin: &Path, args: &[&str]) -> bool {
 }
 
 /// Runs an agent CLI: `Err` with what it said (last line of its error output, else of its
-/// output), or why it could not run.
+/// output, on a single line of at most 300 characters), or why it could not run. Its output is
+/// read as an agent's (`process::run_streaming`: bounded, the process group killed at the end).
 async fn run(bin: &Path, args: &[&str]) -> Result<(), String> {
-    let out = tokio::time::timeout(Duration::from_secs(30), crate::paths::async_command(bin).args(args).kill_on_drop(true).output()).await;
+    let mut cmd = crate::paths::async_command(bin);
+    cmd.args(args);
+    let out = super::process::run_streaming(cmd, None, Duration::from_secs(30), CancellationToken::new(), |_| {}).await;
     match out {
-        Err(_) => Err("pas de réponse après 30 s".into()),
-        Ok(Err(e)) => Err(e.to_string()),
-        Ok(Ok(o)) if o.status.success() => Ok(()),
-        Ok(Ok(o)) => {
-            let last = |b: &[u8]| String::from_utf8_lossy(b).lines().map(str::trim).rfind(|l| !l.is_empty()).map(str::to_string);
-            let msg =
-                last(&o.stderr).or_else(|| last(&o.stdout)).unwrap_or_else(|| format!("code de sortie {}", o.status.code().unwrap_or(-1)));
-            Err(crate::text::truncate(&msg, 300))
+        Err(e) => Err(single_line(&format!("{e:#}"), 300)),
+        Ok(o) if o.timed_out => Err("pas de réponse après 30 s".into()),
+        Ok(o) if o.success() => Ok(()),
+        Ok(o) => {
+            let last = |s: &str| s.lines().map(|l| single_line(l, 300)).rfind(|l| !l.is_empty());
+            Err(last(&o.stderr_tail).or_else(|| last(&o.stdout)).unwrap_or_else(|| format!("code de sortie {}", o.code.unwrap_or(-1))))
         }
     }
 }
