@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { api } from '../../lib/api';
   import type { MeetingDetail, Note } from '../../lib/types';
   import { time } from '../../lib/format';
-  import { confirmDialog, toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { modKey } from '../../lib/platform';
@@ -10,7 +11,9 @@
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
   let draft = $state('');
-  let saved = $state<Record<number, string>>({});
+  // What the user typed in a note and has not saved yet, by note id. The field shows it instead
+  // of the note's text, so a reload of the meeting (a new `detail`) never overwrites it.
+  let edits = $state<Record<number, string>>({});
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
@@ -25,11 +28,22 @@
     }
   }
 
-  async function save(n: Note) {
-    if (saved[n.id] === n.text) return;
+  /** Saves the user's text of note `id`, if it differs from the stored one. */
+  async function save(id: number) {
+    if (!(id in edits)) return;
+    const text = edits[id];
+    const n = detail.notes.find((x) => x.id === id);
+    if (n?.text === text) {
+      delete edits[id];
+      return;
+    }
     try {
-      await api.updateNote(n.id, n.text);
-      saved[n.id] = n.text;
+      await api.updateNote(id, text);
+      // The note may have been reloaded meanwhile: update the current object, and keep the edit
+      // if the user typed again while it was being saved.
+      const cur = detail.notes.find((x) => x.id === id);
+      if (cur) cur.text = text;
+      if (edits[id] === text) delete edits[id];
     } catch (err) {
       toastError(err);
     }
@@ -39,6 +53,7 @@
     if (!(await confirmDialog({ title: t('Supprimer cette note ?'), message: n.text.slice(0, 140), confirm: t('Supprimer'), danger: true }))) return;
     try {
       await api.deleteNote(n.id);
+      delete edits[n.id];
       detail.notes = detail.notes.filter((x) => x.id !== n.id);
     } catch (err) {
       toastError(err);
@@ -55,8 +70,22 @@
     return { destroy: () => el.removeEventListener('input', fit) };
   }
 
+  // A note deleted elsewhere (another window, an imported update) while the user was editing it:
+  // their text moves to the new note box instead of being lost or saved into a missing note.
   $effect(() => {
-    for (const n of detail.notes) if (!(n.id in saved)) saved[n.id] = n.text;
+    const ids = new Set(detail.notes.map((n) => n.id));
+    const orphans = Object.keys(edits).map(Number).filter((id) => !ids.has(id));
+    if (!orphans.length) return;
+    const texts = orphans.map((id) => edits[id].trim()).filter(Boolean);
+    for (const id of orphans) delete edits[id];
+    if (!texts.length) return;
+    draft = [draft.trim(), ...texts].filter(Boolean).join('\n\n');
+    toast(t('La note que vous modifiiez a été supprimée ailleurs. Votre texte est dans le champ « Ajouter une note », prêt à être ajouté.'));
+  });
+
+  // Leaving the tab or the meeting does not blur the field: save what is still unsaved.
+  onDestroy(() => {
+    for (const id of Object.keys(edits).map(Number)) void save(id);
   });
 </script>
 
@@ -69,7 +98,7 @@
           <span>{time(n.ts)}</span>
           {#if n.source === 'voice'}<span class="src" title={t('Dictée à Sténo')}><Icon name="mic" size={11} /></span>{/if}
         </div>
-        <textarea class="note" rows="1" bind:value={n.text} onblur={() => save(n)} use:grow aria-label={t('Note de {time}', { time: time(n.ts) })}></textarea>
+        <textarea class="note" rows="1" value={edits[n.id] ?? n.text} oninput={(e) => (edits[n.id] = e.currentTarget.value)} onblur={() => save(n.id)} use:grow aria-label={t('Note de {time}', { time: time(n.ts) })}></textarea>
         <button class="btn ghost sm icon del" onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}
