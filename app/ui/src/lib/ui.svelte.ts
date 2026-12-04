@@ -26,6 +26,9 @@ export type DialogReq = {
   input?: { value: string; placeholder?: string; label?: string };
   /** Texte à retaper pour confirmer (double confirmation). */
   typeToConfirm?: string;
+  /** Label of a third choice, apart from the other two (answers `false`). */
+  alternative?: string;
+  /** `true`: confirmed (or the text typed); `false`: the alternative; `null`: cancelled. */
   resolve: (v: string | boolean | null) => void;
 };
 
@@ -34,6 +37,16 @@ export const dialogs = $state<{ current: DialogReq | null }>({ current: null });
 export function confirmDialog(o: { title: string; message?: string; confirm?: string; danger?: boolean; typeToConfirm?: string }): Promise<boolean> {
   return new Promise((resolve) => {
     dialogs.current = { confirm: t('Confirmer'), ...o, resolve: (v) => resolve(v === true) };
+  });
+}
+
+/**
+ * Three-way question ("Save" / "Don't save" / "Cancel"): `'confirm'`, `'alternative'`, or `null`
+ * when cancelled.
+ */
+export function choiceDialog(o: { title: string; message?: string; confirm: string; alternative: string }): Promise<'confirm' | 'alternative' | null> {
+  return new Promise((resolve) => {
+    dialogs.current = { ...o, resolve: (v) => resolve(v === true ? 'confirm' : v === false ? 'alternative' : null) };
   });
 }
 
