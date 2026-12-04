@@ -628,6 +628,14 @@ static TABLE: &[(&str, &str)] = &[
         "language not supported by Canary 180M Flash: {} (fr, en, es, de)",
     ),
     ("chargement de Parakeet impossible (fichiers dans {})", "could not load Parakeet (files in {})"),
+    (
+        "La transcription a {} s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider.",
+        "Transcription is {} s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help.",
+    ),
+    (
+        "Transcription incomplète : {} s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion.",
+        "Incomplete transcription: {} s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting.",
+    ),
     ("chargement de Canary impossible (fichiers dans {})", "could not load Canary (files in {})"),
     ("chargement des modèles de diarisation impossible", "could not load the diarization models"),
     ("chargement de Silero VAD impossible", "could not load Silero VAD"),
@@ -800,6 +808,24 @@ pub(crate) mod tests {
         for m in ["something went wrong", "erreur : quelque chose", "a: b: c", "", "foo : "] {
             assert_eq!(localize("en", m), m);
         }
+    }
+
+    #[test]
+    fn linux_transcription_backlog_reports_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : La transcription a 42 s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider."
+            ),
+            "asr_failed: Transcription is 42 s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : Transcription incomplète : 12 s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion."
+            ),
+            "asr_failed: Incomplete transcription: 12 s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting."
+        );
     }
 
     #[test]

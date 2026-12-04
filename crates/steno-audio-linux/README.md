@@ -26,6 +26,14 @@ formatting, title heuristics, device sorting, sound cue.
 Measured performance (4 x86_64 cores): Parakeet transcribes about ten times faster than real
 time (5 s of audio in 0.4 s); model loaded in 2 s.
 
+When the computer cannot keep up (both channels share one recognizer, on a slow or busy CPU),
+utterances wait longer and longer before being transcribed (`backlog.rs`). Above 30 s of delay the
+core gets a recoverable `asr_failed` saying so; at most 120 s of speech waits per channel, beyond
+which the oldest utterances are dropped so the live transcript catches up, and the core is told how
+many seconds were skipped (at most one of these reports every 5 minutes). After `stop`, the backlog
+is transcribed for at most 4 s (the core waits 5 s for `stopped`); what is left is reported the same
+way before `stopped`, never dropped silently.
+
 ## Build
 
 ```sh
