@@ -272,7 +272,7 @@ pub(crate) fn forget_sessions_in(config: &Path, runs: &[RunTrace]) -> usize {
                 continue;
             }
             for (name, path) in sessions::entries(&dir, true) {
-                let Some(id) = name.strip_suffix(".jsonl").filter(|id| sessions::valid_session_id(id)) else { continue };
+                let Some(id) = name.strip_suffix(".jsonl").filter(|id| valid_session_id(id)) else { continue };
                 let ours = known == Some(id)
                     || sessions::first_json_lines(&path, 50)
                         .iter()
