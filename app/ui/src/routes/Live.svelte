@@ -17,6 +17,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
   import Waveform from '../lib/components/Waveform.svelte';
+  import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
@@ -313,6 +314,7 @@
   }
 </script>
 
+<LiveAnnouncer {micGone} />
 {#if meeting && s.state !== 'idle'}
   <div class="live">
     <header class="lbar hero-live" class:rec={s.state === 'listening'}>
