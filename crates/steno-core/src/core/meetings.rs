@@ -182,6 +182,11 @@ impl Core {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         let mut c = self.inner.db.meeting_context(id)?;
         c.quota = self.inner.db.quota_wait(id)?;
+        c.in_progress = self.inner.db.jobs_in_progress(id)?;
+        c.failure = self.inner.db.last_job_failure(id)?.map(|(kind, error)| crate::context::JobFailure {
+            kind,
+            error: crate::text::truncate(&crate::i18n_messages::localize(self.inner.lang(), &error), 500),
+        });
         // Waiting for the quota is no delay left to add context.
         c.report_at =
             if c.quota.as_ref().is_some_and(|q| q.kind == JobKind::Report) { None } else { crate::report::report_at(&self.inner, &m)? };
@@ -281,7 +286,10 @@ impl Core {
         if self.inner.db.has_job(JobKind::Correlate, id, &["pending", "running"])? {
             bail!("une corrélation est déjà en cours");
         }
-        crate::correlate::enqueue(&self.inner, &m)
+        crate::correlate::enqueue(&self.inner, &m)?;
+        // Every window showing the meeting sees it in progress (`MeetingContext.in_progress`).
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(())
     }
 
     /// Export au format demandé (`markdown`, `txt`, `srt`, `vtt`).

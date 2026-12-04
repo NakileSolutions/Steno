@@ -15,7 +15,7 @@
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
-  import type { AgentInfo, MeetingContext, QuotaWait } from '../../lib/types';
+  import type { AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
   import { capabilities } from '../../lib/capabilities.svelte';
 
@@ -24,16 +24,15 @@
   const m = $derived(detail.meeting);
   let version = $state<number | null>(null);
   let shown = $state<Report | null>(null);
-  let pending = $state<null | { op: 'correlate' | 'regenerate'; from: number }>(null);
+  // Asked here and not yet confirmed by the core: from then on, the core's job state says what runs.
+  let pending = $state<null | 'correlate' | 'regenerate'>(null);
+  // Read from the core (`MeetingContext`): it survives leaving the tab and ends with the job.
+  let inProgress = $state<('report' | 'correlate')[]>([]);
+  let failure = $state<JobFailure | null>(null);
+  const busy = $derived(pending ?? (inProgress.includes('report') ? 'regenerate' : inProgress.includes('correlate') ? 'correlate' : null));
 
   const current = $derived(detail.report);
   const report = $derived(version && shown && shown.version === version ? shown : current);
-
-  $effect(() => {
-    // Nouvelle version reçue : on revient sur la version courante.
-    const v = current?.version ?? 0;
-    if (pending && v > pending.from) pending = null;
-  });
 
   async function pickVersion(v: number) {
     if (!current || v === current.version) {
@@ -58,24 +57,28 @@
 
   async function correlate() {
     try {
-      pending = { op: 'correlate', from: current?.version ?? 0 };
+      pending = 'correlate';
       version = null;
       await api.correlate(m.id);
       toast(t('Corrélation lancée : le compte rendu passera en version suivante.'));
+      await refreshSchedule();
     } catch (e) {
-      pending = null;
       toastError(e);
+    } finally {
+      pending = null;
     }
   }
   async function regenerate() {
     try {
-      pending = { op: 'regenerate', from: current?.version ?? 0 };
+      pending = 'regenerate';
       version = null;
       await api.regenerateReport(m.id);
       toast(t('Régénération lancée.'));
+      await refreshSchedule();
     } catch (e) {
-      pending = null;
       toastError(e);
+    } finally {
+      pending = null;
     }
   }
   const docTitle = $derived(m.title ?? t('Réunion'));
@@ -154,6 +157,7 @@
       const c = await api.getMeetingContext(m.id);
       reportAt = c.report_at ? Date.parse(c.report_at) : null;
       quota = c.quota ?? null;
+      readJobs(c);
     } catch {
       reportAt = null;
     }
@@ -211,6 +215,10 @@
       toastError(e);
     }
   }
+  function readJobs(c: MeetingContext) {
+    inProgress = c.in_progress ?? [];
+    failure = c.failure ?? null;
+  }
   function onContext(c: MeetingContext, user = true) {
     ctx = c;
     if (user) {
@@ -223,6 +231,7 @@
       onContext(c, false);
       reportAt = c.report_at ? Date.parse(c.report_at) : null;
       quota = c.quota ?? null;
+      readJobs(c);
       nowMs = Date.now();
     }).catch(() => {});
   });
@@ -250,13 +259,13 @@
       <span class="grow"></span>
       <AgentGate align="end">
         {#snippet children(off)}
-          <button class="btn sm" onclick={correlate} disabled={off || !canCorrelate || !!pending} title={off ? undefined : correlateHint}>
-            {#if pending?.op === 'correlate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="link2" size={14} />{/if}{pending?.op === 'correlate' ? t('Corrélation…') : t('Corréler')}
+          <button class="btn sm" onclick={correlate} disabled={off || !canCorrelate || !!busy} title={off ? undefined : correlateHint}>
+            {#if busy === 'correlate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="link2" size={14} />{/if}{busy === 'correlate' ? t('Corrélation…') : t('Corréler')}
           </button>
         {/snippet}
       </AgentGate>
-      <button class="btn sm" onclick={regenerate} disabled={(m.confidential && !capabilities.confidential_summary) || !!pending} title={m.confidential ? t('Relancer le compte rendu avec l’IA locale (nouvelle version)') : t('Relancer le compte rendu (nouvelle version)')}>
-        {#if pending?.op === 'regenerate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={14} />{/if}{pending?.op === 'regenerate' ? t('Régénération…') : t('Régénérer')}
+      <button class="btn sm" onclick={regenerate} disabled={(m.confidential && !capabilities.confidential_summary) || !!busy} title={m.confidential ? t('Relancer le compte rendu avec l’IA locale (nouvelle version)') : t('Relancer le compte rendu (nouvelle version)')}>
+        {#if busy === 'regenerate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={14} />{/if}{busy === 'regenerate' ? t('Régénération…') : t('Régénérer')}
       </button>
       <span class="vsep" aria-hidden="true"></span>
       <button class="btn sm icon ghost" onclick={copy} title={t('Copier le compte rendu mis en forme (Teams, Slack, mail)')} aria-label={t('Copier le compte rendu')}><Icon name="copy" size={15} /></button>
@@ -275,7 +284,7 @@
           {#if ctxDirty}
             <div class="row redo">
               <p class="small muted grow">{t('Régénérez le compte rendu pour tenir compte de ces changements (l’ancienne version reste consultable).')}</p>
-              <button class="btn sm primary" onclick={() => { ctxDirty = false; regenerate(); }} disabled={!!pending}><Icon name="refresh" size={14} />{t('Régénérer')}</button>
+              <button class="btn sm primary" onclick={() => { ctxDirty = false; regenerate(); }} disabled={!!busy}><Icon name="refresh" size={14} />{t('Régénérer')}</button>
             </div>
           {/if}
         </div>
@@ -293,7 +302,17 @@
       </div>
     {/if}
 
-    <article class="report" class:stale={!!pending}>
+    {#if failure && !busy}
+      <div class="failed row" role="alert">
+        <Icon name="warn" size={15} />
+        <div class="grow">
+          <p class="small"><strong>{failure.kind === 'correlate' ? t('La dernière corrélation a échoué.') : t('La dernière régénération du compte rendu a échoué.')}</strong></p>
+          {#if failure.error}<p class="small why">{failure.error}</p>{/if}
+        </div>
+      </div>
+    {/if}
+
+    <article class="report" class:stale={!!busy}>
       {#if changes}
         <section class="rcard chg" aria-labelledby="rp-chg">
           <h2 class="rc-h" id="rp-chg"><span class="rc-ic"><Icon name="warn" size={14} stroke={1.8} /></span>{t('Changements importants')}</h2>
@@ -399,7 +418,7 @@
       {#if m.confidential && !capabilities.confidential_summary}
         <h2>{t('Réunion confidentielle')}</h2>
         <p>{t('Aucun compte rendu : aucun appel à une IA qui quitte l’ordinateur. L’IA locale peut le rédiger sur cet ordinateur (Réglages → Agent IA → IA locale, et Réglages → Confidentialité).')}</p>
-      {:else if m.confidential && m.status !== 'live' && m.status !== 'processing' && !pending}
+      {:else if m.confidential && m.status !== 'live' && m.status !== 'processing' && !busy && failure?.kind !== 'report'}
         <h2>{t('Réunion confidentielle')}</h2>
         <p>{t('Le compte rendu est rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi.')}</p>
         <button class="btn primary" onclick={regenerate}>{t('Générer le compte rendu avec l’IA locale')}</button>
@@ -422,9 +441,13 @@
         <h2>{t('Rédaction du compte rendu dans')} <span class="tnum">{countdown}</span></h2>
         <p>{t('Vous pouvez encore ajouter du contexte, des documents ou choisir le format ci-dessous. Chaque modification laisse au moins 30 s de plus.')}</p>
         <button class="btn primary" onclick={writeNow}>{t('Rédiger maintenant')}</button>
-      {:else if m.status === 'processing' || pending}
+      {:else if m.status === 'processing' || busy}
         <h2>{t('Compte rendu en préparation…')}</h2>
         <p>{t('Il apparaîtra ici dès qu’il sera prêt.')}</p>
+      {:else if failure?.kind === 'report'}
+        <h2>{t('Le compte rendu n’a pas pu être rédigé')}</h2>
+        {#if failure.error}<p class="why">{failure.error}</p>{/if}
+        <button class="btn primary" onclick={regenerate}>{t('Réessayer')}</button>
       {:else}
         <h2>{t('Pas encore de compte rendu')}</h2>
         <button class="btn primary" onclick={regenerate}>{t('Générer le compte rendu')}</button>
@@ -459,6 +482,9 @@
   .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
   .quota { flex-wrap: wrap; }
   .quota p { margin: 0; color: var(--text); }
+  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .failed p { margin: 0; color: var(--text); }
+  .why { white-space: pre-wrap; overflow-wrap: anywhere; }
   .alt { margin: 14px 0 6px; }
   .alts { gap: 6px; flex-wrap: wrap; justify-content: center; }
   .vsep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
