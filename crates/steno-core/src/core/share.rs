@@ -1,17 +1,17 @@
-//! Meetings and projects shared as `.steno` files: export, inspection and import (format in
-//! `crate::share`). No AI call and no job: an imported meeting arrives with the summary written by
-//! the sender.
+//! Meetings and projects shared as `.steno` files: export, inspection, import and merge (format in
+//! `crate::share`). No AI call: an imported meeting arrives with the summary written by the sender;
+//! a meeting a file is merged into gets a new summary through the usual summary job.
 
 use super::Core;
-use crate::db::{ImportedMeeting, ImportedProject, ProjectInto};
+use crate::db::{ImportedMeeting, ImportedProject, MergedMeeting, ProjectInto};
 use crate::events::CoreEvent;
 use crate::inbound;
 use crate::model::{ActionCheck, Meeting, Project, ReportRef};
 use crate::share::{
     self, ExistingMeeting, ExistingProject, ImportOptions, ImportOutcome, ImportStatus, LeftOutMeeting, LeftOutReason, Manifest,
-    OpenedFile, ProjectFileExport, ProjectFilePreview, ProjectImportOptions, ProjectImportOutcome, ProjectTarget, SharePreview,
-    SharedAction, SharedCheck, SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedProject, SharedProjectPreview,
-    SharedRef, SharedSegment, SharedSummary,
+    MergeOutcome, OpenedFile, ProjectFileExport, ProjectFilePreview, ProjectImportOptions, ProjectImportOutcome, ProjectTarget,
+    SharePreview, SharedAction, SharedCheck, SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedProject,
+    SharedProjectPreview, SharedRef, SharedSegment, SharedSummary,
 };
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -282,6 +282,7 @@ impl Core {
                 newer: row.older_than(&file.manifest.exported_at),
                 meeting_id: row.meeting_id,
                 from: row.imported_from,
+                merged: row.merged,
             });
             meetings.push(SharedMeetingPreview {
                 share_id: m.share_id.clone(),
@@ -310,6 +311,11 @@ impl Core {
             None => None,
         };
         let existing = if project.is_none() { meetings.first().and_then(|m| m.existing.clone()) } else { None };
+        // A meeting file not here yet: the meetings that took place at the same time.
+        let merge_candidates = match (&project, &existing, file.meetings.first().and_then(share::merge::file_span)) {
+            (None, None, Some(span)) => db.merge_candidates(span)?,
+            _ => vec![],
+        };
         Ok(SharePreview {
             meetings,
             kind: file.manifest.kind,
@@ -318,7 +324,63 @@ impl Core {
             transcript: file.manifest.transcript,
             existing,
             project,
+            merge_candidates,
         })
+    }
+
+    /// Merges a `meeting` file into the user's meeting `target` instead of importing it as a new
+    /// meeting, the data in one transaction (`share::merge` holds the rules): the file's sentences
+    /// that the meeting does not have yet join its transcript in the order of the wall clock (its own
+    /// are kept when a sentence is on both sides), on channel `them` with the names and labels of the
+    /// file (its labels never mix with the meeting's); its decisions, actions and links that the meeting
+    /// does not have are added, and stay when the summary is written again. Nothing of the meeting is
+    /// removed or changed: it keeps its id, title, project and confidentiality. The file's share id is
+    /// attached to it: the same file opened again opens it, and a newer export merges its new content
+    /// (here, or with `update` in [`Core::import_meeting_file`]). Then, when sentences, decisions or
+    /// actions were added, a new summary is queued exactly as « Régénérer » does (for a confidential
+    /// meeting, only when the local AI writes it: D-001); the merge itself makes no AI call. A
+    /// protected file is decrypted with `password` first.
+    ///
+    /// # Errors
+    ///
+    /// Fails, writing nothing, when the file cannot be read (as [`Core::import_meeting_file`]), when it
+    /// holds a project, when it already is one of the user's meetings or was merged into another one,
+    /// for an unknown meeting, one being listened to or planned, one whose summary is being written,
+    /// and for a meeting that is not confidential when the file's title has an excluded word (Settings
+    /// → Privacy: imported, it would be confidential).
+    pub fn merge_meeting_file(&self, bytes: &[u8], password: Option<&str>, target: &str) -> Result<MergeOutcome> {
+        let file = share::read(&share::unlock(bytes, password)?)?;
+        if file.project.is_some() {
+            bail!("ce fichier Sténo contient un projet, pas une réunion");
+        }
+        let meeting = file.meetings.first().context("ce fichier n'est pas un fichier Sténo")?;
+        let confidential = self.settings().privacy.title_excluded(&meeting.title);
+        let counts = self.inner.db.merge_shared_meeting(&MergedMeeting { manifest: &file.manifest, meeting, target, confidential })?;
+        tracing::info!("a .steno file was merged into meeting {target}");
+        self.inner.emit(CoreEvent::MeetingsChanged);
+        Ok(MergeOutcome {
+            meeting_id: target.to_string(),
+            sentences_added: counts.sentences_added,
+            sentences_skipped_as_duplicates: counts.sentences_skipped,
+            actions_added: counts.actions_added,
+            decisions_added: counts.decisions_added,
+            refs_added: counts.refs_added,
+            summary_queued: counts.changes_the_summary() && self.summary_after_merge(target),
+        })
+    }
+
+    /// A new summary of a meeting a file was merged into: queued exactly as « Régénérer » queues one
+    /// ([`Core::regenerate_report`]: the local AI only for a confidential meeting, when it is on and
+    /// ready). `false` when none is (a confidential meeting without the local AI, a summary being
+    /// written).
+    fn summary_after_merge(&self, id: &str) -> bool {
+        match self.regenerate_report(id) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::info!(meeting = id, "no summary after the merge: {e:#}");
+                false
+            }
+        }
     }
 
     /// Imports a `meeting` file, in one transaction. A meeting already there (the user's own, or
@@ -326,9 +388,12 @@ impl Core {
     /// and `update` is asked: its content is then replaced, its title, project and confidentiality
     /// stay the recipient's. Nothing ties the update to the sender (a name is free text): `update`
     /// is the user's own choice, made after [`Core::inspect_meeting_file`] showed them both files'
-    /// senders. Otherwise a new meeting is created, done, in `project_id`, confidential
-    /// when asked, when that project is, or when its title has an excluded word (Settings →
-    /// Privacy). No AI call, no job. A protected file is decrypted with `password` first.
+    /// senders. A file merged into one of the user's meetings ([`Core::merge_meeting_file`]) is that
+    /// meeting; with `update`, a newer export of it, or of a meeting that took in a merge, has its new
+    /// content merged (nothing replaced) and the summary queued again as after a merge. Otherwise a
+    /// new meeting is created, done, in `project_id`, confidential when asked, when that project is,
+    /// or when its title has an excluded word (Settings → Privacy). No AI call; no job but that
+    /// summary. A protected file is decrypted with `password` first.
     ///
     /// # Errors
     ///
@@ -361,9 +426,22 @@ impl Core {
             ImportStatus::Updated => {
                 tracing::info!("meeting {} updated from a newer .steno file", outcome.meeting_id);
                 self.inner.emit(CoreEvent::MeetingsChanged);
+                self.summary_after_remerge(&outcome.meeting_id);
             }
         }
         Ok(outcome)
+    }
+
+    /// A meeting updated from a newer file that took in a merge got that file's new content merged
+    /// (never replaced): its summary is written again, as after a merge.
+    fn summary_after_remerge(&self, id: &str) {
+        match self.inner.db.has_merges(id) {
+            Ok(true) => {
+                self.summary_after_merge(id);
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(meeting = id, "no summary after the update: {e:#}"),
+        }
     }
 
     // ------------------------------------------------------------------ projects
@@ -522,6 +600,9 @@ impl Core {
         if outcome.project_created || changed > 0 {
             tracing::info!("project {} imported from a .steno file ({changed} meetings created or updated)", outcome.project_id);
             self.inner.emit(CoreEvent::MeetingsChanged);
+        }
+        for m in outcome.meetings.iter().filter(|m| m.status == ImportStatus::Updated) {
+            self.summary_after_remerge(&m.meeting_id);
         }
         Ok(outcome)
     }

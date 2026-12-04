@@ -530,6 +530,7 @@ pub fn run() {
             commands::export_meeting_file,
             commands::inspect_meeting_file,
             commands::import_meeting_file,
+            commands::merge_meeting_file,
             commands::save_meeting_file,
             commands::open_meeting_file,
             commands::take_opened_files,

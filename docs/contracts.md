@@ -224,8 +224,9 @@ Migrations after `001_init.sql` (the schema above):
 | `016_repo_ids_never_reused.sql` | `repos.id INTEGER PRIMARY KEY AUTOINCREMENT` (table rebuilt, rows kept): the id of a removed repository is never given to another one, so a project allowlist can never come to name a repository the user did not choose for it. Also drops from `projects.repo_ids` the ids of repositories removed before (an allowlist left empty becomes `[]`: no repository). |
 | `017_shared_meetings.sql` | `meeting_shares(meeting_id PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, share_id TEXT NOT NULL UNIQUE, imported_from, imported_at, exported_at)`: meetings shared as `.steno` files (§5, "`.steno` files"). `share_id`: a random UUID given to a meeting the first time it is exported, or the one of the file it was imported from. For an imported meeting: `imported_from` (sender's name, `NULL` when the file gives none), `imported_at` and `exported_at` (when the file was written: its revision); all three `NULL` for the user's own meeting. "Delete everything" empties it. |
 | `018_shared_projects.sql` | `project_shares(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, share_id TEXT NOT NULL UNIQUE, imported_from, imported_at, exported_at)`: projects shared as `.steno` files (§5, "`.steno` files", Project files), as `meeting_shares` for meetings. `share_id`: a random UUID given to a project the first time it is exported, or the one of the file that created it, or of the first file whose meetings it took in when it had none; a later file of the same project is then recognised. For a project that came from a file: `imported_from`, `imported_at`, `exported_at` as in `meeting_shares`; all three `NULL` for the user's own project. "Delete everything" empties it. |
+| `019_meeting_merges.sql` | `meeting_merges(share_id PRIMARY KEY, meeting_id NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, merged_from, merged_at NOT NULL, exported_at NOT NULL, labels NOT NULL DEFAULT '{}')`, index `meeting_merges(meeting_id)`: meeting files merged into one of the user's meetings (§5, "`.steno` files", Merge). `share_id`: the file's meeting, merged into one meeting at most; `merged_from` (sender's name, `NULL` when the file gives none) and `exported_at` are those of the newest file merged; `labels`: JSON object from the file's speaker labels to the labels their sentences took. `decisions.merged_from TEXT`, `actions.merged_from TEXT`, `report_refs.merged_from TEXT`: the share id of the file a merge added the row from (`NULL` for every other row); a summary or a correlation written again keeps those rows. "Delete everything" empties it. |
 
-The three tables of `003` and `005`, and `meeting_shares` (`017`), are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
+The three tables of `003` and `005`, `meeting_shares` (`017`) and `meeting_merges` (`019`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
 
 ---
 
@@ -764,16 +765,16 @@ as the main engine, `ask` with a question, `ask_history`, `correlate`, `check_pr
 `refresh_project_status`, `prepare_questions`, `prepare_apply` and `template_from_example` are
 refused, whatever calls them: app, menu bar panel, CLI, HTTP backend) or `PasswordRequired` (a
 `.steno` file protected by a password, read without one: `inspect_meeting_file`,
-`import_meeting_file`, `import_project_file`, `open_meeting_file`); the HTTP backend (§7) answers a status from it.
+`import_meeting_file`, `merge_meeting_file`, `import_project_file`, `open_meeting_file`); the HTTP backend (§7) answers a status from it.
 The failures the interface tells apart carry a stable **code**, which it matches instead of the
 text: `password_required` (`ApiError::code`). The app's `inspect_meeting_file`,
-`import_meeting_file`, `import_project_file` and `open_meeting_file` reject with `{ message: string, code: string | null }`
+`import_meeting_file`, `merge_meeting_file`, `import_project_file` and `open_meeting_file` reject with `{ message: string, code: string | null }`
 instead of a string, the HTTP backend adds `"code"` to its error body, and the interface reads
 both into an `ApiError` (`app/ui/src/lib/errors.ts`).
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data (and the
-previews of a bulk deletion), install an update, write a file, export or import a `.steno` file or request a permission only answer the main window
+previews of a bulk deletion), install an update, write a file, export, import or merge a `.steno` file or request a permission only answer the main window
 (`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
@@ -835,10 +836,20 @@ type SharePreview = { kind: "meeting" | "project"; sender: string | null; export
               existing: ExistingMeeting | null /* the local meeting it already is */ }[];
   existing: ExistingMeeting | null /* a meeting file: the local meeting it already is; always null for a project file */;
   project: { share_id: string; name: string;
-             existing: { project_id: number; name: string; archived: boolean } | null /* the local project that has its share id */ } | null /* a project file only */ };
-type ExistingMeeting = { meeting_id: string; newer: boolean /* a newer export of a meeting imported before */;
-  from: string | null /* sender named by the file it was imported from (informative only); null for the user's own meeting */ };
+             existing: { project_id: number; name: string; archived: boolean } | null /* the local project that has its share id */ } | null /* a project file only */;
+  merge_candidates: MergeCandidate[] /* a meeting file not here yet: the user's meetings at the same time, where it may be merged; [] otherwise */ };
+type ExistingMeeting = { meeting_id: string; newer: boolean /* a newer export of a meeting imported (or merged) before */;
+  from: string | null /* sender named by the file it was imported (or merged) from (informative only); null for the user's own meeting */;
+  merged: boolean /* the file was merged into this meeting: an update merges its new content */ };
 type ImportOutcome = { meeting_id: string; status: "created" | "existing" | "updated" };
+// A meeting of the user's that took place while the file's meeting did (neither planned nor live), the longest overlap first, at most 5.
+type MergeCandidate = { meeting_id: string; title: string | null; started_at: string; ended_at: string | null;
+  overlap_seconds: number /* whole seconds both lasted at the same time, more than 0 */; confidential: boolean };
+// A meeting file merged into one of the user's meetings (`merge_meeting_file`).
+type MergeOutcome = { meeting_id: string /* the meeting merged into */; sentences_added: number;
+  sentences_skipped_as_duplicates: number /* the file's sentences it already had: its own kept */;
+  actions_added: number; decisions_added: number; refs_added: number;
+  summary_queued: boolean /* a new summary is queued, as « Régénérer » queues one */ };
 // A project's `.steno` file: the meetings left out of it (named before it is written), and the import of one.
 type LeftOutMeeting = { meeting_id: string; title: string | null; started_at: string; reason: "confidential" | "live" };
 type ProjectFilePreview = { meetings: number /* in the file */; left_out: LeftOutMeeting[] };
@@ -977,7 +988,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `save_export` | `id, format` | `string \| null` (app : fenêtre « Enregistrer sous… » puis écriture ; null si annulé ou hors app) |
 | `export_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below), protected by `password` when one is given ("Protected files" below). Gives the meeting its share id the first time. Refused for a confidential meeting, for a planned or live one, and for a password of fewer than 8 or more than 1,024 characters (checked first: no share id is given then) |
 | `inspect_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string` | `SharePreview`: what the file holds, of either kind (a meeting, or a project: "`.steno` files", Project files), and the local meetings (and project) it already is; nothing is written. A protected file without `password`: `PasswordRequired` (code `password_required`); with a wrong one, or a damaged file: « mot de passe incorrect ou fichier endommagé » (`Failed`). A plain file ignores `password` |
-| `import_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there: nothing written) or `updated` (with `update`, a newer export of a meeting imported before). Refused, writing nothing, for an unknown or archived project, for a project file (« ce fichier Sténo contient un projet, pas une réunion »: `import_project_file` imports it), and for a protected file without its password or with a wrong one (as `inspect_meeting_file`) |
+| `import_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ImportOutcome`: `created` (a new meeting), `existing` (already there, or merged into one of the user's meetings: nothing written) or `updated` (with `update`, a newer export of a meeting imported or merged before; see "`.steno` files", Merge). Refused, writing nothing, for an unknown or archived project, for a project file (« ce fichier Sténo contient un projet, pas une réunion »: `import_project_file` imports it), and for a protected file without its password or with a wrong one (as `inspect_meeting_file`) |
+| `merge_meeting_file` | `data: string` (base64, 32 MB at most, plus 77 bytes for a protected file), `meetingId: string`, `password?: string` | `MergeOutcome`: the meeting file merged into the user's meeting `meetingId` instead of becoming a new meeting ("`.steno` files", Merge): the data in one transaction, then a new summary queued as `regenerate_report` queues one. Refused, writing nothing, for a project file, for a file that already is one of the user's meetings (« ce fichier est déjà cette réunion », « ce fichier est déjà une autre réunion : ouvrez-la ») or was merged into another one, for an unknown meeting, a live or planned one, one whose summary is being written, a non-confidential meeting when the file's title has an excluded word, and for a protected file without its password or with a wrong one (as `inspect_meeting_file`). One `steno://meetings` |
 | `save_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
 | `open_meeting_file` | `path: string, password?: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, of either kind, and what it holds (as `inspect_meeting_file`, with the same `password` refusals); `data` is the file as read (still protected: the import takes the same password); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most, plus 77 bytes for a protected file (see "`.steno` files", Opening a file) |
 | `take_opened_files` | — | `string[]` (app: paths of the `.steno` files the OS asked Sténo to open since the last call, oldest first, taken once; `[]` outside the app) |
@@ -1169,7 +1181,7 @@ nothing, and nothing in an import or an update depends on it. `inspect_meeting_f
 the user explicitly asks for it (`update: true`) after that preview.
 
 **Import** (`import_meeting_file`, `steno import [--password-file <file>]`), in one transaction, no
-AI call and no job; a protected file is decrypted first (`steno import` decrypts it once, then
+AI call and no job (except the summary of a merged meeting updated, below); a protected file is decrypted first (`steno import` decrypts it once, then
 previews and imports the plain file). A
 `share_id` already known (the user's own meeting, or imported before) writes nothing (`existing`),
 unless the file is a newer export (`exported_at`) of an imported meeting and `update` is asked
@@ -1184,6 +1196,62 @@ echo), participants as `manual` without email, the summary as a version not corr
 references (`report_refs`), actions with their status and their check (`checked_at` in the local
 zone). It is confidential when asked, when its project is, or when its title has an excluded word
 (Settings → Privacy); its project must exist and not be archived. `get_meeting` then returns `import`.
+A file merged into one of the user's meetings (Merge, below) is that meeting: `existing` without
+`update`, and with `update` a newer export has its new content merged (`updated`; nothing is
+replaced). A meeting that took in a merged file is never replaced either: a newer export of its own
+file has its new content merged the same way. Either way its summary is then queued again, as after a
+merge.
+
+**Merge** (`merge_meeting_file`, `steno import <file> --merge-into <meeting id>`). A meeting file may
+go into one of the user's meetings instead of becoming a new one: typically the same meeting, listened
+to by both. Rules (`crates/steno-core/src/share/merge.rs`), the data in one transaction:
+
+- Target: an existing meeting that is neither `live` nor `planned` and whose summary is not being
+  written (« un compte rendu est déjà en cours de rédaction »). It keeps its id, title, project and
+  confidentiality: merging into a confidential meeting is allowed, and it stays confidential. A file
+  whose title has an excluded word (it would be imported as confidential) only goes into a
+  confidential meeting (« ce fichier serait confidentiel (mot exclu dans son titre) : fusionnez-le dans
+  une réunion confidentielle »). A file that already is one of the user's meetings (their own, or
+  imported) is refused, and so is a file merged into another meeting.
+- Transcript (when the file has one): both transcripts together in the order of the wall clock (each
+  side's `ts`). A sentence of the file is left out (`sentences_skipped_as_duplicates`) when the echo
+  filter's rules find it among the meeting's sentences (private ones included, echoes not) whose spans
+  by the wall clock are within 10 seconds of its own: more than 80 % similar to one of them, or, for a
+  sentence of at least 20 characters (normalized, without spaces), at least 60 % of its character
+  4-grams found in all of them together. The meeting's own sentence is then the one kept. The others
+  are added on channel `them`, neither private nor echoes, with the names the file gives (its
+  `speakers` entries rename their labels); a label of Sténo's (`Moi`, `Salle`, `Eux`, `Eux-<n>`)
+  becomes a new `Eux-<n>` of the meeting (a number none of its speakers has, the same one for all
+  the sentences of that label and for a newer file of the same meeting) so that the sender's speakers
+  never take the recipient's names, and is added to its speakers. Their `t0` is placed on the
+  meeting's recording clock: the file sentence's wall-clock time minus the offset (wall clock minus
+  `t0`) of the meeting's nearest sentence said before it (its first one when none was), or minus the
+  meeting's start when none of its sentences has a `t0`; `t1` keeps the file sentence's duration.
+- Decisions and actions: one of the file is left out when the meeting has one with the same text once
+  normalized (case, accents, punctuation), or, for a text of at least 20 characters, one that holds at
+  least 60 % of its character 4-grams; the others are added (an action with its owner, due date,
+  status and check), marked with the file's share id (`merged_from`). A summary written again keeps
+  them and leaves out its own decisions and actions that are the same by this rule.
+- Links: one of the file is left out when the meeting has the same URL; the others are added, marked
+  the same way; a correlation written again keeps them and leaves out a new link with the same URL.
+- The first 500 characters of a sentence, a decision or an action are compared. The file's summary,
+  participants, title and times are not taken. Nothing of the meeting is removed or changed.
+- The file's share id is recorded (`meeting_merges`, §1) with its sender and `exported_at`: opened
+  again, the file is that meeting (`SharePreview.existing`, `merged: true`); a newer export
+  (`existing.newer`) merges again, adding only what the meeting does not have yet by the same rules
+  (merged before, or new in it), with the labels given the first time; nothing of the meeting is
+  removed, whether it came from the user or from an earlier merge.
+- Then, when sentences, decisions or actions were added, a new summary is queued exactly as
+  `regenerate_report` queues one: for a confidential meeting only when the local AI writes it
+  (D-001), otherwise none (`summary_queued: false`). The merge itself makes no AI call.
+
+`SharePreview.merge_candidates` proposes the targets of a meeting file that is not here yet: the
+user's meetings, neither planned nor live, whose span (`started_at` to `ended_at`, or `started_at`
+alone) overlaps the file's (`started_at` to `ended_at`, or, without an end, to the end of its last
+sentence) by more than 0 whole seconds, the longest overlap first (then the closest start), at most 5.
+Project files are not merged meeting by meeting: they keep "new project" or "existing project"
+(Project files below); a meeting of a project file merged before from a meeting file is that
+meeting, as above.
 
 **Sharing in the app.** A meeting's export menus (summary and transcript tabs) offer « Partager en
 fichier Sténo… », unavailable with the reason for a confidential, planned or live meeting. A window
@@ -1205,13 +1273,25 @@ again with `password`; a refusal (wrong password or damaged file) is shown in th
 user may try again; « Annuler » leaves the file unopened. The password then stays with the file, in
 memory only, for its import (`import_meeting_file` with `password`), until the confirmation window or
 the update banner is closed. Then, from the preview: a project file (`kind: "project"`) → its own confirmation window (Project files below); `existing` and not `newer` → that meeting opens, no
-window; `existing.newer` → that meeting opens with a banner naming the file's sender and
-`existing.from`, whose « Mettre à jour » calls `import_meeting_file` with `update: true` (« Ignorer »
+window (also the meeting a file was merged into); `existing.newer` → that meeting opens with a banner naming the file's sender and
+`existing.from`, whose « Mettre à jour » calls `import_meeting_file` with `update: true`, or, for a
+merged file (`existing.merged`: « Une version plus récente du fichier fusionné dans cette réunion… »,
+« Fusion précédente : … »), `merge_meeting_file` into that meeting, then says what was added (« Ignorer »
 forgets it); otherwise a confirmation window shows the title, date, sender (with « Nom saisi par
 l'expéditeur, non vérifié »), the numbers of sentences, decisions, actions and links, and whether
-the transcript is in it, and asks for the project (none by default, or an existing non-archived one)
-and confidentiality (unticked by default). Nothing is imported before « Importer »; the core's
-errors are shown as they come; after the import the meeting opens. An imported meeting shows
+the transcript is in it, and offers « Nouvelle réunion » or « Fusionner avec une réunion
+existante » — the merge is the default when one of the user's meetings overlaps the file
+(`merge_candidates` not empty), a new meeting otherwise. A new meeting asks for the project (none by default, or an existing non-archived
+one) and confidentiality (unticked by default). A merge lists the meetings at the same time
+(`merge_candidates`, with how long they overlapped; the first one is named next to the choice and
+preselected), then the user's recent meetings that may take a merge (`list_meetings`, neither live
+nor planned), searchable by title (case and accents ignored); none is preselected without an
+overlap, and « Fusionner » waits for one. It says what a merge does, and for the chosen meeting
+that its title, project and confidentiality stay, or, for a confidential one, that it stays
+confidential and only the local AI writes its summary. Nothing is written before « Importer » or
+« Fusionner »; the core's errors are shown as they come; after the import the meeting opens, after a
+merge the meeting merged into opens with a message giving the numbers of sentences added and already
+there, of actions, decisions and links added, and whether a new summary is being prepared. An imported meeting shows
 « Importée de <sender> le <date> (exportée le <date>) » under its title, the sender as plain text.
 Files are taken one at a time: the next waits until the window of the previous one is closed.
 
@@ -1271,20 +1351,22 @@ yet ».
   one-hour meeting at 150 words a minute takes about 130 KB and 18 KB: about 1,000 such meetings
   fit with their transcripts, and 2,000 without them. A larger project is shared without its
   transcripts.
-- Import (`import_project_file`, `steno import`), in one transaction, no AI call and no job: into a new
+- Import (`import_project_file`, `steno import`), in one transaction, no AI call and no job (except the
+  summary of a merged meeting updated, as for a meeting file): into a new
   project made of the template, narrowed exactly as `import_project` narrows a TOML template (it never
   widens the recipient's choices: no automatic correlation, never the agent of a use, a retention only
   within the settings' own, unknown formats and languages dropped; confidential when asked or when the
   template says so), or into an existing project (`projectId`, not archived), whose settings stay as
   they are. Each meeting is then imported into it as a meeting file is (`import_meeting_file`): a
-  `share_id` already known (the user's own meeting, or imported before) is neither duplicated nor
-  moved (`existing`), and is updated only when the file is a newer export of an imported meeting and
-  `update` is asked (`updated`); a new meeting (`created`) joins the project, confidential when asked,
+  `share_id` already known (the user's own meeting, imported before, or merged into one of the user's
+  meetings) is neither duplicated nor moved (`existing`), and is updated only when the file is a newer export of an imported (or merged) meeting and
+  `update` is asked (`updated`, its new content merged for a merged one: Merge above); a new meeting (`created`) joins the project, confidential when asked,
   when the project is, or when its title has an excluded word. The project takes the file's
   `share_id` when neither has one yet (`project_shares`): a later file of the same project is then
   recognised (`SharePreview.project.existing`), and a new project asked anyway leaves the share id
   with the project it first went to. `steno import` without `--project` adds the meetings to that
-  recognised project when it is not archived, and otherwise creates a new one.
+  recognised project when it is not archived, and otherwise creates a new one. A project file is never
+  merged meeting by meeting into existing meetings: only a meeting file is (Merge above).
 - In the app. The project page's menu offers « Partager le projet (fichier Sténo)… », unavailable with
   the reason for a confidential project. Its window says what the file holds, lists the meetings left
   out with their reason (`preview_project_file`) before anything is written, or says that the file
@@ -1418,7 +1500,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 
 | Input | Source | Contract |
 |---|---|---|
-| `.steno` files | a file the user receives, a meeting or a project (`inspect_meeting_file`, `import_meeting_file`, `import_project_file`, `steno import`) | [§5 `.steno` files](#steno-files), and its Project files (`project.json`, 2,000 meetings at most, 2,100 zip entries); protected by a password: Protected files there (magic, container version, bounded Argon2id costs checked before any derivation, size, AEAD over the whole header) |
+| `.steno` files | a file the user receives, a meeting or a project (`inspect_meeting_file`, `import_meeting_file`, `merge_meeting_file`, `import_project_file`, `steno import`) | [§5 `.steno` files](#steno-files), and its Project files (`project.json`, 2,000 meetings at most, 2,100 zip entries); protected by a password: Protected files there (magic, container version, bounded Argon2id costs checked before any derivation, size, AEAD over the whole header) |
 | Passwords of `.steno` files | typed by the user (`password` of the `.steno` commands) or read from `steno … --password-file` | [§5 `.steno` files](#steno-files), Protected files: 8 to 1,024 characters, used as typed; [CLI files](#cli-files) below |
 | Paths from the OS | a `.steno` file the OS asks the app to open: double-click, « Open with », `steno-app <file>` (`take_opened_files`, `open_meeting_file`) | [§5 `.steno` files](#steno-files), Opening from the OS |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |

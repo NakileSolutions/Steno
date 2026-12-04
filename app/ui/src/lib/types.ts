@@ -163,14 +163,44 @@ export type SharePreview = {
   existing: ExistingMeeting | null;
   /** A project file: its project, and the local project that has its share id; `null` for a meeting file. */
   project?: SharedProjectPreview | null;
+  /**
+   * A meeting file not here yet: the user's meetings that took place at the same time, where it may
+   * be merged (the longest overlap first). Empty otherwise.
+   */
+  merge_candidates?: MergeCandidate[];
 };
 
 /**
- * The local meeting a shared one already is (the user's own or one imported before). `from`: sender
- * named by the file it was imported from (`null` for the user's own meeting). Names are free text,
- * informative only: show both before the user chooses to update.
+ * The local meeting a shared one already is (the user's own, one imported before, or the one it was
+ * merged into: `merged`). `from`: sender named by the file it was imported (or merged) from (`null`
+ * for the user's own meeting). Names are free text, informative only: show both before the user
+ * chooses to update.
  */
-export type ExistingMeeting = { meeting_id: string; newer: boolean; from: string | null };
+export type ExistingMeeting = { meeting_id: string; newer: boolean; from: string | null; merged?: boolean };
+
+/** A meeting of the user's that took place while the file's meeting did: where it may be merged. */
+export type MergeCandidate = {
+  meeting_id: string;
+  title: string | null;
+  started_at: string;
+  ended_at: string | null;
+  /** Whole seconds both meetings lasted at the same time. */
+  overlap_seconds: number;
+  confidential: boolean;
+};
+
+/** A meeting file merged into one of the user's meetings (`merge_meeting_file`). */
+export type MergeOutcome = {
+  meeting_id: string;
+  sentences_added: number;
+  /** Sentences of the file the meeting already had (its own kept). */
+  sentences_skipped_as_duplicates: number;
+  actions_added: number;
+  decisions_added: number;
+  refs_added: number;
+  /** A new summary is queued (as « Régénérer » does). */
+  summary_queued: boolean;
+};
 
 export type SharedMeetingPreview = {
   share_id: string;

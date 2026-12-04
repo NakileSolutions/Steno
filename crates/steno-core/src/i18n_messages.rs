@@ -168,6 +168,13 @@ static TABLE: &[(&str, &str)] = &[
     ),
     ("ce fichier Sténo contient un projet, pas une réunion", "this Sténo file holds a project, not a meeting"),
     ("ce fichier Sténo contient une réunion, pas un projet", "this Sténo file holds a meeting, not a project"),
+    ("ce fichier est déjà cette réunion", "this file already is this meeting"),
+    ("ce fichier est déjà une autre réunion : ouvrez-la", "this file already is another meeting: open it"),
+    ("ce fichier a déjà été fusionné dans une autre réunion", "this file was already merged into another meeting"),
+    (
+        "ce fichier serait confidentiel (mot exclu dans son titre) : fusionnez-le dans une réunion confidentielle",
+        "this file would be confidential (excluded word in its title): merge it into a confidential meeting",
+    ),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),

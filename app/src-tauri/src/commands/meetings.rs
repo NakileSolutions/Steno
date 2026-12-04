@@ -345,6 +345,28 @@ pub(crate) async fn import_meeting_file(
     .map_err(coded)
 }
 
+/// Merges a `.steno` meeting file (base64) into the meeting `meeting_id`, off the main thread
+/// (decrypted with `password` when it is protected); queues its new summary as « Régénérer » does.
+#[tauri::command]
+pub(crate) async fn merge_meeting_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    password: Option<String>,
+    meeting_id: String,
+) -> Result<steno_core::share::MergeOutcome, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::decode_base64(&data)
+            .and_then(|b| core.merge_meeting_file(&b, password.as_ref().map(|p| p.as_str()), &meeting_id))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(coded)
+}
+
 /// "Save as…" window, then the meeting written as a `.steno` file by the core (the binary
 /// counterpart of `save_export`), protected by `password` when there is one; the chosen path, or
 /// null if cancelled. The core refuses a confidential, planned or live meeting, and a password of

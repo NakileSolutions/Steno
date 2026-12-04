@@ -11,21 +11,24 @@ use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, Project
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-/// A meeting's row of `meeting_shares`.
+/// The meeting a share id already is: its row of `meeting_shares`, or of `meeting_merges` for a file
+/// merged into one of the user's meetings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRow {
     pub meeting_id: String,
-    /// When it was imported; `None` for the user's own meeting.
+    /// When it was imported (or merged); `None` for the user's own meeting.
     pub imported_at: Option<String>,
-    /// When the file it was imported from was written.
+    /// When the file it was imported from (or the newest file merged) was written.
     pub exported_at: Option<String>,
     /// Sender named by that file (informative only).
     pub imported_from: Option<String>,
+    /// The file was merged into the meeting (`meeting_merges`).
+    pub merged: bool,
 }
 
 impl ShareRow {
-    /// A file written at `exported_at` is a newer export of this imported meeting (never of one of
-    /// the user's own meetings).
+    /// A file written at `exported_at` is a newer export of this imported (or merged) meeting (never
+    /// of one of the user's own meetings).
     pub(crate) fn older_than(&self, exported_at: &str) -> bool {
         let time = |t: &str| steno_protocol::parse_rfc3339(t).map(|t| t.timestamp());
         self.imported_at.is_some() && self.exported_at.as_deref().and_then(time) < time(exported_at)
@@ -75,8 +78,16 @@ pub(crate) struct ImportedProject<'a> {
 }
 
 fn share_row(c: &Connection, share_id: &str) -> rusqlite::Result<Option<ShareRow>> {
-    c.query_row("SELECT meeting_id, imported_at, exported_at, imported_from FROM meeting_shares WHERE share_id=?1", [share_id], |r| {
-        Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)?, imported_from: r.get(3)? })
+    let own = c
+        .query_row("SELECT meeting_id, imported_at, exported_at, imported_from FROM meeting_shares WHERE share_id=?1", [share_id], |r| {
+            Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)?, imported_from: r.get(3)?, merged: false })
+        })
+        .optional()?;
+    if own.is_some() {
+        return Ok(own);
+    }
+    c.query_row("SELECT meeting_id, merged_at, exported_at, merged_from FROM meeting_merges WHERE share_id=?1", [share_id], |r| {
+        Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)?, imported_from: r.get(3)?, merged: true })
     })
     .optional()
 }
@@ -90,7 +101,7 @@ fn local(t: &str) -> jiff::ZonedDateTime {
 }
 
 /// [`local`], as text.
-fn local_text(t: &str) -> String {
+pub(super) fn local_text(t: &str) -> String {
     steno_protocol::iso8601(&local(t))
 }
 
@@ -152,7 +163,7 @@ fn create(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<String> {
 /// The check an imported action keeps: the file's (its time in the local zone), unless the
 /// meeting's own check of the same action is more recent. A file without a check leaves the
 /// meeting's.
-fn kept_check(file: Option<&SharedCheck>, local: Option<&ActionCheck>) -> Option<ActionCheck> {
+pub(super) fn kept_check(file: Option<&SharedCheck>, local: Option<&ActionCheck>) -> Option<ActionCheck> {
     // The file's status was checked on reading (`share::checked_check`): one this version does not
     // know is not kept.
     let file = file.and_then(|f| CheckStatus::parse(&f.status).map(|status| (f, status)));
@@ -371,13 +382,24 @@ impl Db {
     }
 }
 
-/// [`Db::import_shared_meeting`] within a transaction.
+/// [`Db::import_shared_meeting`] within a transaction. A newer export of a file merged into one of
+/// the user's meetings, or of a meeting that took in a merged file, is merged again (its new content
+/// added: `crate::share::merge`) rather than replacing anything.
 fn import_meeting(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<ImportOutcome> {
     if let Some(row) = share_row(t, &m.meeting.share_id)? {
         if !(m.options.update && row.older_than(&m.manifest.exported_at)) {
             return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Existing });
         }
-        write_content(t, &row.meeting_id, m)?;
+        if row.merged {
+            super::merges::merge_file(t, &row.meeting_id, m.manifest, m.meeting)?;
+            return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Updated });
+        }
+        if super::merges::has_merges(t, &row.meeting_id)? {
+            // Its own file, newer: its labels are those of the meeting already.
+            super::merges::merge_content(t, &row.meeting_id, m.manifest.transcript, m.meeting, &m.meeting.share_id, None)?;
+        } else {
+            write_content(t, &row.meeting_id, m)?;
+        }
         t.execute(
             "UPDATE meeting_shares SET imported_from=?2, exported_at=?3 WHERE meeting_id=?1",
             params![row.meeting_id, m.manifest.sender, m.manifest.exported_at],

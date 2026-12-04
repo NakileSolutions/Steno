@@ -66,6 +66,9 @@ test.describe('fichiers .steno', () => {
     await expect(dialog).toContainText('Envoyée par Inès Garnier');
     await expect(dialog).toContainText('Nom saisi par l’expéditeur, non vérifié.');
     await expect(dialog).toContainText('Transcription incluse');
+    // Its time overlaps a meeting of the mock, so the merge is offered first: this test imports it
+    // as a new meeting.
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await expect(dialog.getByRole('checkbox', { name: /Confidentielle/ })).not.toBeChecked();
     await expect(dialog.getByRole('combobox', { name: 'Projet de la réunion importée' })).toHaveValue('');
     await dialog.getByRole('button', { name: 'Annuler' }).click();
@@ -73,6 +76,7 @@ test.describe('fichiers .steno', () => {
     await expect(page.getByRole('link', { name: /Revue reçue/ })).toHaveCount(0);
 
     await openFile(page, received);
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await dialog.getByRole('button', { name: 'Importer' }).click();
     await expect(dialog).toBeHidden();
     await expect(detail(page).getByRole('heading', { name: 'Revue reçue' })).toBeVisible();
@@ -97,6 +101,49 @@ test.describe('fichiers .steno', () => {
     await openFile(page, Buffer.from('not a steno file'), 'faux.steno');
     await expect(page.getByText('Ce fichier n’est pas un fichier Sténo.')).toBeVisible();
     await expect(dialog).toBeHidden();
+  });
+
+  test('fusionner une réunion reçue avec celle du même moment', async ({ page }) => {
+    await page.goto('/#/meetings/daily-orion');
+    await detail(page).getByRole('button', { name: 'Exporter', exact: true }).click();
+    await page.getByRole('menuitem', { name: /Partager en fichier Sténo/ }).click();
+    const share = page.getByRole('dialog', { name: 'Partager en fichier Sténo' });
+    await share.getByRole('checkbox', { name: /Inclure la transcription/ }).check();
+    const [download] = await Promise.all([page.waitForEvent('download'), share.getByRole('button', { name: 'Télécharger' }).click()]);
+    const file = await content(download);
+
+    // Someone else's recording of the same daily: one sentence and one decision the user does not have.
+    const received = edited(file, (j) => {
+      j.share_id = 'share-synthetic-merge';
+      j.sender = 'Inès Garnier';
+      (j.meeting as Record<string, unknown>).title = 'Daily vue par Inès';
+      const segments = j.segments as Record<string, unknown>[];
+      segments.push({ ...segments[segments.length - 1], id: 990001, text: 'Phrase entendue seulement par Inès.' });
+      (j.decisions as string[]).push('Décision notée seulement par Inès');
+    });
+    await openFile(page, received);
+    const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
+    // A meeting at the same time: merging is the default.
+    await expect(dialog.getByRole('radio', { name: /Fusionner avec une réunion existante/ })).toBeChecked();
+    await expect(dialog).toContainText('« Daily ORION » a eu lieu en même temps');
+    // The meeting at the same time, preselected.
+    await expect(dialog.getByRole('radio', { name: /^Daily ORION/ })).toBeChecked();
+    await expect(dialog).toContainText('Le titre, le projet et la confidentialité restent ceux de « Daily ORION ».');
+    await expect(page.getByRole('link', { name: /Daily vue par Inès/ })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Fusionner' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/#\/meetings\/daily-orion$/);
+    await expect(page.getByText(/Réunion fusionnée : 1 phrase ajoutée \(\d+ déjà présentes\) ; 0 action, 1 décision et 0 lien ajoutés\./)).toBeVisible();
+    await expect(detail(page).getByRole('heading', { name: 'Daily ORION' })).toBeVisible();
+    await page.goto('/#/meetings/daily-orion?tab=transcript');
+    await expect(detail(page).getByText('Phrase entendue seulement par Inès.')).toBeVisible();
+
+    // The same file again: the merged meeting opens, no window, no new meeting.
+    await page.goto('/#/meetings');
+    await openFile(page, received);
+    await expect(page).toHaveURL(/#\/meetings\/daily-orion$/);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('link', { name: /Daily vue par Inès/ })).toHaveCount(0);
   });
 
   test('partager un projet, puis importer un projet reçu', async ({ page }) => {
@@ -204,6 +251,7 @@ test.describe('fichiers .steno', () => {
     await expect(prompt).toBeHidden();
     const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
     await expect(dialog).toContainText('Revue protégée');
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await dialog.getByRole('button', { name: 'Importer' }).click();
     await expect(dialog).toBeHidden();
     await expect(detail(page).getByRole('heading', { name: 'Revue protégée' })).toBeVisible();

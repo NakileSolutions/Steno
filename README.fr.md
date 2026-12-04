@@ -148,11 +148,19 @@ propose un message à coller dans le chat de l'appel. Détails dans
   Sténo est déjà lancé) ou passe par Réunions → « Ouvrir un fichier Sténo… » (et saisit le mot de
   passe d'un fichier protégé) : une fenêtre montre
   ce qu'il contient (titre, date, nom de l'expéditeur tel qu'il l'a saisi, nombres, transcription
-  ou non) et demande le projet et si la réunion est confidentielle ; rien n'est importé avant
-  « Importer ». Un fichier déjà importé ouvre sa réunion ; un export plus récent propose la mise à
-  jour. Même chose en ligne de commande : `steno export <id> --format steno [--transcript]
-  [--password-file <fichier>]`, `steno import <fichier>.steno [--update] [--password-file
-  <fichier>]` (le mot de passe sur la première ligne du fichier, jamais sur la ligne de commande).
+  ou non) et propose une nouvelle réunion (projet, confidentielle ou non) ou « Fusionner avec une
+  réunion existante » : votre réunion du même moment est présélectionnée, ou vous choisissez une de
+  vos réunions récentes (recherche par titre). Une fusion réunit les deux transcriptions dans l'ordre
+  du temps sans les phrases entendues des deux côtés (les vôtres sont gardées), ajoute les
+  décisions, actions et liens que vous n'avez pas encore, ne retire rien, garde le titre, le projet
+  et la confidentialité de votre réunion, puis rédige un nouveau compte rendu comme « Régénérer »
+  (seulement par l'IA locale pour une réunion confidentielle). Rien n'est écrit avant « Importer » ou
+  « Fusionner ». Un fichier déjà importé ou fusionné ouvre sa réunion ; un export plus récent
+  propose la mise à jour (pour un fichier fusionné : seul son nouveau contenu est ajouté). Même
+  chose en ligne de commande : `steno export <id> --format steno [--transcript]
+  [--password-file <fichier>]`, `steno import <fichier>.steno [--update] [--merge-into <id de
+  réunion>] [--password-file <fichier>]` (le mot de passe sur la première ligne du fichier, jamais
+  sur la ligne de commande).
   Jamais une réunion confidentielle ; rien n'est envoyé nulle part, vous transmettez le fichier
   vous-même.
 - **Partager tout un projet** : sur la page d'un projet, « Partager le projet (fichier Sténo)… »
@@ -165,7 +173,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   l'expéditeur, et propose de créer un nouveau projet (son modèle n'élargit jamais ses propres
   réglages) ou d'ajouter les réunions à un projet existant, confidentiel ou non. Une réunion déjà
   présente n'est pas dupliquée ; un export plus récent est proposé en mise à jour ; un second
-  fichier du même projet va dans le projet où est allé le premier. En ligne de commande :
+  fichier du même projet va dans le projet où est allé le premier. Un fichier de projet va dans un
+  projet nouveau ou existant ; ses réunions ne sont pas fusionnées une à une avec des réunions
+  existantes (seul un fichier de réunion l'est). En ligne de commande :
   `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]`, et
   `steno import` pour les deux sortes de fichiers.
 - **Sélectionner plusieurs réunions ou projets et les supprimer d'un coup** : une case à cocher
@@ -392,7 +402,7 @@ message, puis se ferme. Le détail est dans `steno.log`, dans
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
-| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et

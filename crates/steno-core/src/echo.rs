@@ -36,15 +36,22 @@ fn overlaps(a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
 
 /// Is the `me` segment (`t0`..`t1`, `text`) an echo of the `them` segments heard around it?
 fn is_echo_of(them: &VecDeque<Recent>, t0: f64, t1: f64, text: &str) -> bool {
-    let near: Vec<&Recent> = them.iter().filter(|r| overlaps(t0, t1, r.t0, r.t1)).collect();
-    if near.iter().any(|r| crate::text::similarity(&r.text, text) > SIMILARITY_THRESHOLD) {
+    let near: Vec<&str> = them.iter().filter(|r| overlaps(t0, t1, r.t0, r.t1)).map(|r| r.text.as_str()).collect();
+    heard_in(text, &near)
+}
+
+/// Is `text` found in `near`, the sentences said around it: more than 80 % similar to one of them,
+/// or, for a text of at least 20 characters, at least 60 % of its character 4-grams found in all of
+/// them together (the rules of the module's documentation). Also the rule that tells a sentence of
+/// a merged `.steno` file already in the meeting (`crate::share::merge`).
+pub(crate) fn heard_in(text: &str, near: &[&str]) -> bool {
+    if near.iter().any(|r| crate::text::similarity(r, text) > SIMILARITY_THRESHOLD) {
         return true;
     }
     if near.is_empty() || crate::text::normalize(text).replace(' ', "").chars().count() < CONTAINMENT_MIN_CHARS {
         return false;
     }
-    let heard = near.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
-    crate::text::containment(text, &heard) >= CONTAINMENT_THRESHOLD
+    crate::text::containment(text, &near.join(" ")) >= CONTAINMENT_THRESHOLD
 }
 
 impl EchoFilter {
