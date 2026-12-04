@@ -450,6 +450,59 @@ fn list_meetings_filters_planned() {
     assert_eq!(ids(MeetingFilter { planned: Some(true), ..Default::default() }), ["later", "soon", "overdue"]);
 }
 
+/// Inserts a planned meeting `id` at `started_at`.
+fn plan(db: &Db, id: &str, started_at: &str) {
+    let mut m = meeting(id, &format!("Point {id}"));
+    m.status = "planned".into();
+    m.started_at = started_at.into();
+    db.insert_meeting(&m).unwrap();
+}
+
+/// The planned meeting due now is found by instant, whatever offset its time was written with:
+/// planned at 15:00 in a `+01:00` zone, listening started at the same instant in London or New
+/// York (issue #222). A meeting whose text falls inside the window but whose instant does not is
+/// left out.
+#[test]
+fn due_planned_meeting_compares_instants_across_offsets() {
+    let due = |db: &Db, now: &str| {
+        let now = steno_protocol::parse_rfc3339(now).unwrap();
+        db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER).unwrap().map(|m| m.id)
+    };
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "review", "2026-12-03T15:00:00+01:00");
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T09:10:00-05:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T15:20:00+01:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T14:45:00+00:00"), None, "45 minutes late");
+
+    // 13:10Z: "14:10+01:00" sorts inside "13:35+00:00".."14:35+00:00", but is 55 minutes early.
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "early", "2026-12-03T14:10:00+01:00");
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00"), None);
+    // The nearest one by instant wins, not the nearest by text.
+    plan(&db, "standup", "2026-12-03T08:50:00-05:00"); // 13:50Z
+    plan(&db, "sync", "2026-12-03T14:25:00+00:00"); // 14:25Z
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00").as_deref(), Some("standup"));
+}
+
+/// Upcoming planned meetings are kept and sorted by instant, not by the text of their time.
+#[test]
+fn planned_meetings_sorted_by_instant_across_offsets() {
+    let at = |hours: i64, offset: i8| {
+        let t = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(hours)).unwrap();
+        steno_protocol::iso8601(&t.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(offset))))
+    };
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "first", &at(3, 5)); // reads 8 hours ahead
+    plan(&db, "second", &at(4, -5)); // reads 1 hour behind
+    // 20 hours ago, but its text reads 32 hours behind UTC.
+    plan(&db, "yesterday", &at(-20, -12));
+    // 30 hours ago, but its text reads 16 hours behind UTC: more than a day ago.
+    plan(&db, "stale", &at(-30, 14));
+    let ids: Vec<String> = db.planned_meetings().unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["yesterday", "first", "second"]);
+}
+
 /// Projects: filters on meetings, actions and decisions; deleting a project detaches its
 /// meetings; deleting everything removes the projects too.
 #[test]
