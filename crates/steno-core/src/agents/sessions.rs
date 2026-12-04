@@ -44,9 +44,12 @@ impl RunTrace {
     }
 }
 
-/// A session id that can only name a file: 1 to 128 characters among `A-Z a-z 0-9 _ -`.
+/// A session id that can only name a file, and never be read as an option once on an agent's
+/// command line: 1 to 128 characters among `A-Z a-z 0-9 _ -`, starting with a letter or a digit.
 pub(crate) fn valid_session_id(id: &str) -> bool {
-    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (1..=128).contains(&id.len())
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Removes `path` if it is a regular file (never a link). Returns whether it was removed.
@@ -104,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_session_id_never_names_a_path() {
-        for bad in ["", "..", "../x", "a/b", "a\\b", "x.jsonl", "a b", &"a".repeat(129)] {
+        for bad in ["", "..", "../x", "a/b", "a\\b", "x.jsonl", "a b", "-x", "--resume", "_x", &"a".repeat(129)] {
             assert!(!valid_session_id(bad), "{bad:?}");
         }
         assert!(valid_session_id("0b6f4c1e-9d2a-4f7e-8c3b-5a1d2e3f4a5b"));

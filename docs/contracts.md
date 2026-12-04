@@ -1608,7 +1608,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |
 | Project template import | a TOML text the user picks (`import_project`) | [Project template import](#project-template-import) below, and [§5 Commandes](#commandes), `import_project` |
 | Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages), Settings file |
-| Agent outputs | the output of the agent CLIs, read by `crates/steno-core/src/agents/process.rs` | to be written (#541) |
+| Agent outputs | the output of the agent CLIs: runs (answer, session id, tools, model, errors), `--version`, the lists of models and connectors, `mcp add` / `mcp get` | [Agent outputs](#agent-outputs) below |
 | Summary JSON block | the JSON block at the end of a summary written by an agent | [Summary JSON block](#summary-json-block) below |
 | Correlation references | the references block at the end of a correlation written by an agent | [Correlation references](#correlation-references) below |
 | Sidecar JSON lines | the audio sidecar's standard output, and its log on standard error | [Sidecar JSON lines](#sidecar-json-lines) below, and [§2](#2-protocole-du-sidecar-steno-audio) |
@@ -1738,6 +1738,58 @@ cleaned is unknown. It is then shown in the live state and in the notification o
 replaces the title of the meeting of that call unless the user typed one
 (`title_source = "call_window"`), and makes that meeting confidential when it holds an excluded word
 (Settings → Privacy). Checked in `crates/steno-core/src/sidecar.rs`.
+
+### Agent outputs
+
+What the agent CLIs write: the run of a request, a summary or any other job (each adapter parses
+its CLI's own format: stream-json events for Claude Code, JSON lines for Codex and OpenCode, one
+JSON object for Gemini CLI, Grok Build and Antigravity, plain text for the custom command and the
+local AI), and the short commands Sténo runs to describe the CLI (`--version`, the list of models,
+`mcp list`, `mcp add` and `mcp get`). Every one of them is started and read by
+`crates/steno-core/src/agents/process.rs` (`run_streaming`, lines read with `inbound::lines`); what
+Sténo keeps of it is checked in `crates/steno-core/src/agents/output.rs`, for every adapter, before
+it reaches the database, the interface, steno.log or a later prompt. The formats themselves are
+not versioned (each CLI's own, see [docs/adapters.md](adapters.md)): unknown fields and events are
+ignored, and a line that is not JSON is skipped where JSON is expected.
+
+Reading, whatever the CLI:
+- Standard output is read line by line. A line of more than 16 MiB (16,777,216 bytes), and the
+  lines past 128 MiB in all, are read and dropped; a line that is not UTF-8 is read with its
+  invalid bytes replaced by U+FFFD. At most 16 MiB of it is kept for an adapter that parses it
+  once the run is over; one that parses it event by event sees every line up to the 128 MiB.
+- An adapter that would parse an incomplete output (a line dropped, or more than the 16 MiB kept
+  when it parses after the run) fails the run (« Agent: output too large (over 16 MiB) »): the
+  missing part may be the answer, a tool call or a denial. A run that failed anyway (exit code,
+  timeout) reports that failure instead.
+- Only the last 16 KB of standard error are kept, and its last 4,000 characters read.
+- Codex's final message (`--output-last-message`, a file it writes in the run folder) is read with
+  the same 16 MiB bound, whatever size the file reports; over it, the run fails as output too
+  large; a file that is missing or not UTF-8 is not used (its streamed messages are).
+
+What is kept of a run:
+
+| Field | Rule |
+|---|---|
+| answer | a multi-line text (general rules above); over 16 MiB once parsed, the run fails as output too large. It then goes through the contract of what it is read as: [Summary JSON block](#summary-json-block), [Correlation references](#correlation-references)… |
+| session id | kept only when it is 1 to 128 characters among `A-Z a-z 0-9 _ -` starting with a letter or a digit, the rule that keeps it from being read as an option or a path when it goes back on the agent's command line (`--resume`, `--session`…) or into a session file name; otherwise it is dropped (steno.log notes its length) and the meeting keeps the id the run was started with, if any. A saved id that breaks this rule is never resumed: the next run starts a new session |
+| tools called | the first 1,000, each on a single line of at most 200 characters (cut beyond, ending with `…`); repeats are kept (each is a call). Each call is noted in steno.log with its name cleaned the same way |
+| model | on a single line, at most 200 characters (cut beyond, ending with `…`); none when empty |
+| error | the error the agent reports itself (an error result or event) on a single line, at most 600 characters, its start kept (cut beyond, ending with `…`); a failed exit gives the end of standard error (standard output when it is empty) on a single line, its last 600 characters, starting with `…` when cut. A lost session and a used-up quota are told apart from that text |
+
+The short commands, each with its own time limit (15 s for `--version`, 60 s for a list of models,
+90 s for `mcp list`, 30 s for `mcp add` and `mcp get`) and the same reading:
+- `--version`: the first line that is not empty, from standard output or else standard error, on
+  a single line of at most 200 characters (cut beyond, ending with `…`).
+- Models: a model whose id is not a valid model id (the rule of `agent.model`: 1 to 128 characters
+  among `A-Z a-z 0-9 . _ : / @ [ ] + -`, starting with a letter or a digit) is left out, as is a
+  repeated one; then the first 500. Name and note on a single line, at most 200 characters (cut
+  beyond, ending with `…`); a name empty once cleaned is the id.
+- Connectors (`mcp list`): each name on a single line, never cut, since it selects the connector's
+  tools: a name empty or longer than 200 characters once cleaned is left out, as is a repeated one;
+  then the first 200.
+- `mcp add` and `mcp get`: only whether they succeeded is used; on a failure, the last line that
+  is not empty of standard error (else of standard output), on a single line of at most 300
+  characters.
 
 ### Summary JSON block
 
