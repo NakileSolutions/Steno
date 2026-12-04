@@ -46,6 +46,13 @@ describe('detectWake', () => {
     expect(detectWake("Thomas s'est inscrit à la revue", voice()).detected).toBe(false);
   });
 
+  it('takes the bare wake word as the second word only after an interjection (#232)', () => {
+    expect(detectWake("La sténo note tout ce qu'on dit", voice()).detected).toBe(false);
+    expect(detectWake('Le sténo cherche les erreurs', voice()).detected).toBe(false);
+    expect(detectWake('Bon Sténo cherche les erreurs', voice())).toEqual({ detected: true, intent: 'search', query: 'les erreurs' });
+    expect(detectWake('Euh, Sténo, résume', voice()).intent).toBe('recap');
+  });
+
   it('exige un préfixe en mode strict', () => {
     const v = voice({ strict: true });
     expect(detectWake('Sténo, cherche APP-1234', v).detected).toBe(false);

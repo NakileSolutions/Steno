@@ -97,7 +97,7 @@
 </script>
 
 <div class="field">
-  <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
+  <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ou après une pause ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
   <div class="field-body">
     <div class="row">
       <input id="wake" class="input lg wake" maxlength="60" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
