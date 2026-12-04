@@ -61,6 +61,7 @@ final class CaptureSession {
     private let meter: LevelMeter
     private let levels: LevelEmitter
     private let errorLimiter = RateLimiter(interval: 30)
+    private let recordingReported = OnceFlag()
 
     private let meResampler = Resampler()
     private let themResampler = Resampler()
@@ -103,6 +104,8 @@ final class CaptureSession {
 
         var meWav: WavWriter?
         var themWav: WavWriter?
+        /// Message of the `recording_failed` error when the files cannot be created.
+        var notRecorded: String?
         if config.keepAudio {
             if let dir = config.audioDir {
                 do {
@@ -112,9 +115,14 @@ final class CaptureSession {
                     Log.info("audio conservé dans \(dir.path)")
                 } catch {
                     Log.error("impossible de créer les WAV dans \(dir.path) : \(error)")
+                    // No half recording: both files or none.
+                    meWav = nil
+                    themWav = nil
+                    notRecorded = WavWriter.notRecordedMessage("\(error)")
                 }
             } else {
                 Log.warn("keep_audio sans audio_dir : aucun fichier audio ne sera écrit")
+                notRecorded = WavWriter.notRecordedMessage("aucun dossier audio : audio_dir")
             }
         }
 
@@ -132,11 +140,25 @@ final class CaptureSession {
                 onSegment: { utterance, text, speaker in
                     self?.emitSegment(utterance, channel: channel, text: text, speaker: speaker)
                 },
-                onError: { code, message in self?.reportError(code, message, recoverable: true) }
+                onError: { code, message in
+                    if code == .recordingFailed {
+                        self?.reportRecordingFailed(message)
+                    } else {
+                        self?.reportError(code, message, recoverable: true)
+                    }
+                }
             )
         }
         mePipeline = makePipeline(.me, meWav)
         themPipeline = makePipeline(.them, themWav)
+        if let notRecorded { reportRecordingFailed(notRecorded) }
+    }
+
+    /// The two channels' files usually fail together (disk full): the user is told once per
+    /// session, and listening goes on.
+    private func reportRecordingFailed(_ message: String) {
+        guard recordingReported.claim() else { return }
+        output.send(.error(code: .recordingFailed, message: message, recoverable: true))
     }
 
     // MARK: Cycle de vie

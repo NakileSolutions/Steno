@@ -41,6 +41,9 @@ enum ErrorCode: String, Codable, Equatable {
     case deviceChanged = "device_changed"
     /// Micro demandé introuvable (ou débranché) : le micro par défaut est utilisé.
     case deviceMissing = "device_missing"
+    /// The meeting audio (`me.wav` / `them.wav`) cannot be created or written: listening goes on
+    /// without it. Sent at most once per capture session.
+    case recordingFailed = "recording_failed"
     case asrFailed = "asr_failed"
     case modelMissing = "model_missing"
     case badCommand = "bad_command"

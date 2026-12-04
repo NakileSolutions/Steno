@@ -608,6 +608,16 @@ static TABLE: &[(&str, &str)] = &[
     ("Capture du son de {} impossible ({}). Nouvel essai en cours.", "Could not capture audio from {} ({}). Retrying."),
     ("Micro « {} » introuvable : micro par défaut utilisé.", "Microphone “{}” not found: using the default microphone."),
     ("Fichier audio introuvable : {}", "Audio file not found: {}"),
+    (
+        "L'audio de la réunion n'est pas enregistré ({}) : la transcription en direct continue.",
+        "The meeting audio is not being recorded ({}): the live transcript continues.",
+    ),
+    (
+        "L'audio de la réunion n'est plus enregistré ({}) : la transcription en direct continue.",
+        "The meeting audio is no longer being recorded ({}): the live transcript continues.",
+    ),
+    ("aucun dossier audio", "no audio folder"),
+    ("limite de 4 Gio du format WAV atteinte", "4 GiB WAV size limit reached"),
     ("aucun micro disponible", "no microphone available"),
     ("redémarrage du micro impossible : {}", "could not restart the microphone: {}"),
     ("accès à l'audio système refusé (OSStatus {} « {} »)", "system audio access denied (OSStatus {} “{}”)"),
@@ -1216,5 +1226,25 @@ fn prod() { anyhow::bail!("erreur après {x}"); }
         }
         assert!(count >= 175, "trop peu de littéraux trouvés ({count}) : analyse cassée ?");
         assert!(missing.is_empty(), "messages sans traduction anglaise :\n{}", missing.join("\n"));
+    }
+
+    /// Both sidecars send these `recording_failed` messages; the cause in parentheses comes from
+    /// the system, except the WAV size limit.
+    #[test]
+    fn recording_failures_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "recording_failed : L'audio de la réunion n'est pas enregistré (aucun dossier audio : audio_dir) : la transcription en direct continue."
+            ),
+            "recording_failed: The meeting audio is not being recorded (no audio folder: audio_dir): the live transcript continues."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "L'audio de la réunion n'est plus enregistré (me.wav : limite de 4 Gio du format WAV atteinte) : la transcription en direct continue."
+            ),
+            "The meeting audio is no longer being recorded (me.wav: 4 GiB WAV size limit reached): the live transcript continues."
+        );
     }
 }

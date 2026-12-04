@@ -111,6 +111,7 @@ final class ProtocolTests: XCTestCase {
             .badCommand: "bad_command", .deviceMissing: "device_missing",
         ]
         for (code, raw) in expected { XCTAssertEqual(code.rawValue, raw) }
+        XCTAssertEqual(ErrorCode.recordingFailed.rawValue, "recording_failed")
     }
 
     func testDevicesEncoding() throws {

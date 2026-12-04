@@ -398,6 +398,9 @@ Notable choices:
   choice persists from one capture to the next. `device_missing` is emitted only once per absence
   of the microphone (no 30 s rate limiter, unlike other capture errors). Transport classification
   copies the `kAudioDeviceTransportType…` codes so that it stays a testable pure function.
+- With `keep_audio`, a `me.wav` / `them.wav` that cannot be created or written (disk full, folder
+  removed, 4 GiB WAV limit) is reported once per capture with a recoverable `recording_failed`;
+  that channel stops writing its file and the capture goes on.
 
 ## Points À VÉRIFIER (to verify) on the Mac
 

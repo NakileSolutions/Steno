@@ -816,3 +816,39 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(!core.live_state().aside);
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }
+
+/// The sidecar can no longer write the meeting audio (disk full, folder removed, 4 GiB limit):
+/// the user is told at once, in their language, and listening goes on.
+#[tokio::test]
+async fn failed_recording_notifies_the_user_and_listening_goes_on() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    let mut events = core.subscribe();
+    session
+        .on_event(SidecarEvent::Error {
+            code: "recording_failed".into(),
+            message: "L'audio de la réunion n'est plus enregistré (them.wav : limite de 4 Gio du format WAV atteinte) : la transcription en direct continue.".into(),
+            recoverable: true,
+        })
+        .await;
+    let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Notify { title, body, route } = e { Some((title, body, route)) } else { None })
+        .collect();
+    assert_eq!(
+        notified,
+        vec![(
+            "🎙 Meeting audio not recorded".to_string(),
+            "The meeting audio is no longer being recorded (them.wav: 4 GiB WAV size limit reached): the live transcript continues."
+                .to_string(),
+            Some("/live".to_string()),
+        )]
+    );
+    let live = core.live_state();
+    assert_eq!(live.meeting.map(|m| m.id), Some(m.id));
+    assert_ne!(live.sidecar, "error");
+    assert!(live.last_error.unwrap().contains("no longer being recorded"));
+}

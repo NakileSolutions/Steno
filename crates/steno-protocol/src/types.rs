@@ -136,6 +136,9 @@ pub enum ErrorCode {
     DeviceChanged,
     /// The requested microphone is missing (or was unplugged): the default one is used.
     DeviceMissing,
+    /// The meeting audio (`me.wav` / `them.wav`) cannot be created or written: listening goes
+    /// on without it. Sent at most once per capture session.
+    RecordingFailed,
     AsrFailed,
     ModelMissing,
     BadCommand,
@@ -151,6 +154,7 @@ impl ErrorCode {
             ErrorCode::TapFailed => "tap_failed",
             ErrorCode::DeviceChanged => "device_changed",
             ErrorCode::DeviceMissing => "device_missing",
+            ErrorCode::RecordingFailed => "recording_failed",
             ErrorCode::AsrFailed => "asr_failed",
             ErrorCode::ModelMissing => "model_missing",
             ErrorCode::BadCommand => "bad_command",
@@ -177,12 +181,14 @@ mod tests {
             ErrorCode::TapFailed,
             ErrorCode::DeviceChanged,
             ErrorCode::DeviceMissing,
+            ErrorCode::RecordingFailed,
             ErrorCode::AsrFailed,
             ErrorCode::ModelMissing,
             ErrorCode::BadCommand,
         ] {
             assert_eq!(wire(c), c.as_str());
         }
+        assert_eq!(ErrorCode::RecordingFailed.as_str(), "recording_failed");
         assert_eq!(wire(PermissionValue::Granted), "granted");
         assert_eq!(wire(CaptureState::Listening), "listening");
     }
