@@ -21,6 +21,7 @@ vi.mock('../api', () => ({
     events.set(name, cb);
     return () => events.delete(name);
   },
+  onResync: () => () => {},
 }));
 // The fake backend, seeded with made-up meetings: one every six hours, all older than its own two
 // weekly meetings (13 and 20 days ago), so the oldest meeting is the last one seeded.
