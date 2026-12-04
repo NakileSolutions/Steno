@@ -415,6 +415,15 @@ static TABLE: &[(&str, &str)] = &[
     ("réunion manquante", "missing meeting"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
     ("abandonnée après 3 essais", "given up after 3 attempts"),
+    // Summaries and answers of the requests the core refuses or cancels (`Inner::localized_request`).
+    ("Réunion confidentielle : aucune recherche.", "Confidential meeting: no search."),
+    ("Indisponible avec l'IA locale : elle ne rédige que les comptes rendus.", "Unavailable with the local AI: it only writes summaries."),
+    ("Je ne publie rien à l'extérieur.", "I never publish anything outside."),
+    (
+        "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même.",
+        "I never publish anything outside (Slack, Jira, Confluence, GitLab, Datadog…). Ask instead for “a draft of …”: you will publish it yourself.",
+    ),
+    ("Demande annulée.", "Request cancelled."),
     // ------------------------------------------------------------ context/
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",

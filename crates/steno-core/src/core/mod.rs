@@ -96,6 +96,10 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn emit(&self, e: CoreEvent) {
+        let e = match e {
+            CoreEvent::Request(r) => CoreEvent::Request(self.localized_request(r)),
+            e => e,
+        };
         let _ = self.events.send(e);
     }
 
@@ -325,6 +329,25 @@ impl Inner {
             st.last_error = Some(crate::i18n_messages::localize(self.lang(), e));
         }
         st
+    }
+
+    /// A request as the interface shows it: its error, and the summary and answer the core wrote
+    /// when it refused or cancelled it, in the language of the settings. Older versions stored
+    /// them in French, and a row keeps the language it was written in. The summary and answer of
+    /// any other request are the agent's (or the user's) words, left as they are.
+    pub(crate) fn localized_request(&self, mut r: Request) -> Request {
+        let lang = self.lang();
+        let localize = |t: &mut Option<String>| {
+            if let Some(m) = t.as_mut() {
+                *m = crate::i18n_messages::localize(lang, m);
+            }
+        };
+        localize(&mut r.error);
+        if matches!(r.status.as_str(), "refused" | "cancelled") {
+            localize(&mut r.summary);
+            localize(&mut r.answer_md);
+        }
+        r
     }
 
     pub(crate) fn send_live(&self, cmd: LiveCmd) -> bool {
