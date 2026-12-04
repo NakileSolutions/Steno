@@ -383,6 +383,8 @@ const en: Record<string, string> = {
 
   // Onglet Notes
   'Supprimer cette note ?': 'Delete this note?',
+  'La note que vous modifiiez a été supprimée ailleurs. Votre texte est dans le champ « Ajouter une note », prêt à être ajouté.':
+    'The note you were editing was deleted elsewhere. Your text is in the “Add a note” box, ready to add.',
   'Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.':
     'Your notes are merged into the summary (“My notes” section). Changes are saved when you leave the field.',
   'Dictée à Sténo': 'Dictated to Sténo',
