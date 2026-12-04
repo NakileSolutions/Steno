@@ -75,8 +75,9 @@ pub(crate) fn verify_tag(dir: &Path, tag: &str, signers: &str) -> Result<String>
 
 /// Acceptable version commit: `Cargo.toml` at this version, present on the official
 /// repository's `main`, and newer than the current sources (neither a downgrade nor a rebuild
-/// of the version already there).
-pub(super) fn check_release_commit(dir: &Path, version: &str, oid: &str) -> Result<()> {
+/// of the version already there). `unfinished`: a build of `oid` started and did not finish
+/// (failed or interrupted), so sources exactly on `oid` may be built again.
+pub(super) fn check_release_commit(dir: &Path, version: &str, oid: &str, unfinished: bool) -> Result<()> {
     let cargo = git(dir, &["show", &format!("{oid}:Cargo.toml")])?;
     let declared = toml::from_str::<toml::Value>(&cargo)
         .ok()
@@ -86,7 +87,8 @@ pub(super) fn check_release_commit(dir: &Path, version: &str, oid: &str) -> Resu
     }
     git(dir, &["merge-base", "--is-ancestor", oid, "refs/remotes/origin/main"])
         .with_context(|| format!("le tag v{version} n'est pas sur la branche main du dépôt officiel"))?;
-    if git(dir, &["merge-base", "--is-ancestor", oid, "HEAD"]).is_ok() {
+    let retry = unfinished && git(dir, &["rev-parse", "HEAD"]).is_ok_and(|head| head == oid);
+    if !retry && git(dir, &["merge-base", "--is-ancestor", oid, "HEAD"]).is_ok() {
         bail!("les sources contiennent déjà la version {} : lancez `make install` à la main si besoin", version);
     }
     Ok(())
