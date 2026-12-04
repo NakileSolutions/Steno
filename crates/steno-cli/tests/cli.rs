@@ -648,6 +648,41 @@ fn replay_reads_a_bounded_amount() {
     assert!(err.contains("lecture de /dev/zero") && err.contains("contenu trop volumineux (plus de 16 Mo)"), "{err}");
 }
 
+/// `steno simulate` without `STENO_HOME` (unset or empty) refuses before opening the user's data
+/// folder or starting their agent: the made-up meeting never lands in their real history.
+#[test]
+fn simulate_refuses_without_steno_home() {
+    for steno_home in [None, Some("")] {
+        // A stand-in for the user's own folders: nothing may be created in it.
+        let user = std::env::temp_dir().join(format!("steno-cli-simulate-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user);
+        std::fs::create_dir_all(&user).unwrap();
+        let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+        let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
+        c.env("HOME", &user)
+            .env("XDG_DATA_HOME", user.join("data"))
+            .env("XDG_CACHE_HOME", user.join("cache"))
+            .env("PATH", path)
+            .env("LANG", "fr_FR.UTF-8")
+            .env_remove("LANGUAGE")
+            .env_remove("LC_ALL")
+            .env_remove("LC_MESSAGES")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env("RUST_LOG", "warn");
+        match steno_home {
+            None => c.env_remove("STENO_HOME"),
+            Some(v) => c.env("STENO_HOME", v),
+        };
+        let out = c.args(["simulate", "x.jsonl", "--timeout", "5"]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{steno_home:?}: {err}");
+        assert!(err.contains("STENO_HOME") && err.contains("make simulate"), "{steno_home:?}: {err}");
+        let created: Vec<_> = std::fs::read_dir(&user).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(created.is_empty(), "{steno_home:?}: {created:?}");
+        let _ = std::fs::remove_dir_all(&user);
+    }
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();

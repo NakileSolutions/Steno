@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, openExternal } from '../lib/api';
+  import { api, onEvent, openExternal } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
-  import { withLocalizedConsent } from '../lib/listening';
+  import { normalizeSettings, withLocalizedConsent } from '../lib/listening';
+  import { mergeEdits } from '../lib/merge';
   import { router, setQuery } from '../lib/router.svelte';
   import { SETTINGS_SECTIONS } from '../lib/sections';
   import type { Settings } from '../lib/types';
@@ -29,11 +30,18 @@
   let settings = $state<Settings | null>(null);
   let saved = $state('');
   let saving = $state(false);
+  /** Settings changed elsewhere also changed a field being edited here (the user's value was kept). */
+  let conflict = $state(false);
+  /** Settings announced by the core while a save was in progress, handled once it ends. */
+  let pending: Settings | null = null;
 
   const section = $derived(SETTINGS_SECTIONS.find((s) => s.id === router.route.query.section) ?? SETTINGS_SECTIONS[0]);
   const dirty = $derived(!!settings && JSON.stringify(settings) !== saved);
   /** Sections enregistrées immédiatement (tables à part), sans bouton Enregistrer. */
   const immediate = $derived(section.id === 'repos' || section.id === 'connectors' || section.id === 'import' || section.id === 'permissions');
+  $effect(() => {
+    if (!dirty) conflict = false;
+  });
 
   onMount(async () => {
     try {
@@ -45,6 +53,32 @@
       toastError(e);
     }
   });
+  onMount(() => onEvent('steno://settings', external));
+
+  /**
+   * Settings applied by the core: this screen's own save, or settings changed elsewhere (another
+   * window, `steno settings import`) while this screen is open. Without edits, they are shown as
+   * they are. With edits, the fields the user did not touch take the new values and the edited
+   * fields keep the user's, so the next save neither loses the edits nor overwrites the outside
+   * change of the other fields; a field changed on both sides shows a notice.
+   */
+  function external(raw: Settings) {
+    if (saving) {
+      pending = raw;
+      return;
+    }
+    const s = withLocalizedConsent(normalizeSettings(raw));
+    const json = JSON.stringify(s);
+    if (!settings || json === saved) return;
+    if (!dirty) {
+      settings = s;
+    } else {
+      const m = mergeEdits(JSON.parse(saved) as Settings, $state.snapshot(settings) as Settings, s);
+      settings = m.value;
+      if (m.conflicts.length) conflict = true;
+    }
+    saved = json;
+  }
 
   async function save() {
     if (!settings) return;
@@ -60,6 +94,9 @@
       toastError(e);
     } finally {
       saving = false;
+      const p = pending;
+      pending = null;
+      if (p) external(p);
     }
   }
   function revert() {
@@ -97,6 +134,12 @@
       <button class="btn primary" onclick={save} disabled={!dirty || saving} title={t('Enregistrer ({k})', { k: `${modKey}S` })}>{saving ? t('Enregistrement…') : t('Enregistrer')}</button>
     {/if}
   </header>
+  {#if conflict}
+    <div class="conflict small row" role="status" data-settings-conflict>
+      <span class="grow">{t('Certains réglages que vous modifiez ont aussi changé ailleurs : enregistrer gardera vos valeurs.')}</span>
+      <button class="btn" onclick={revert} title={t('Abandonner vos modifications et afficher les réglages actuels')}>{t('Recharger')}</button>
+    </div>
+  {/if}
 
   <div class="sbody scroll">
     <div class="inner">
@@ -144,6 +187,7 @@
   .secsel { width: auto; height: 28px; font-size: 12.5px; display: none; }
   :global(.shell.collapsed) .secsel { display: block; }
   .unsaved { display: inline-flex; align-items: center; gap: 7px; color: var(--warn); font-weight: 500; animation: appear var(--t) var(--ease); }
+  .conflict { gap: 12px; padding: 8px 40px; border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--text-2); flex: none; }
   .udot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .sbody { flex: 1; min-height: 0; }
   .inner { max-width: 880px; padding: 4px 40px 64px; }

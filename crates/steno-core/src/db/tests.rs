@@ -424,6 +424,32 @@ fn read_only_open() {
     assert!(!dir.path().join("absente.db").exists());
 }
 
+/// `planned: false` leaves out the planned meetings, however many there are and even when their
+/// time has passed; `planned: true` keeps only them. Live meetings count as held.
+#[test]
+fn list_meetings_filters_planned() {
+    let db = Db::open_in_memory().unwrap();
+    let rows = [
+        ("held", "done", "2026-11-26T10:30:00+01:00"),
+        ("live", "live", "2026-11-27T09:00:00+01:00"),
+        ("overdue", "planned", "2026-11-25T14:00:00+01:00"),
+        ("soon", "planned", "2026-12-01T09:00:00+01:00"),
+        ("later", "planned", "2026-12-08T09:00:00+01:00"),
+    ];
+    for (id, status, started_at) in rows {
+        let mut m = meeting(id, &format!("Point {id}"));
+        m.status = status.into();
+        m.started_at = started_at.into();
+        db.insert_meeting(&m).unwrap();
+    }
+    let ids = |f: MeetingFilter| db.list_meetings(&f).unwrap().into_iter().map(|m| m.meeting.id).collect::<Vec<_>>();
+    assert_eq!(ids(MeetingFilter::default()), ["later", "soon", "live", "held", "overdue"]);
+    // As the UI sends it (`api.listMeetings({ planned: false, limit: 6 })`).
+    let held: MeetingFilter = serde_json::from_value(serde_json::json!({ "planned": false, "limit": 2 })).unwrap();
+    assert_eq!(ids(held), ["live", "held"]);
+    assert_eq!(ids(MeetingFilter { planned: Some(true), ..Default::default() }), ["later", "soon", "overdue"]);
+}
+
 /// Projects: filters on meetings, actions and decisions; deleting a project detaches its
 /// meetings; deleting everything removes the projects too.
 #[test]

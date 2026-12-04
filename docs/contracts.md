@@ -533,7 +533,8 @@ Structure (valeurs par défaut) :
     "wake_word": "Sténo",
     "strict": false,
     "prefixes": ["ok", "dis", "hey"],
-    "variants": [],
+    "variants": [],              // accepted forms of the wake word, whatever it is now: not tied to the word they were made for;
+                                 // after a wake word change, the Voice screen flags those closer to the previous word and removes them in one click
     "verbs": {
       "search": ["cherche", "recherche", "regarde", "trouve"],
       "check": ["vérifie", "confirme"],
@@ -964,7 +965,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `ask_history` | `query: string, projectId?: number` | `Request`. With `projectId`: only that project's meetings are searched, its base context and status are added, its agent answers (`Request.project_id`); refused for a confidential project |
 | `cancel_request` | `id: string` | `null` |
 | `recent_requests` | `limit: number` | `Request[]` |
-| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`noProject`: meetings without a project; ignored with `projectId`; `limit` defaults to 200, at most 5000) | `MeetingSummary[]`, newest first (`started_at`, then `id`, both descending), so pages asked with `offset` never overlap |
+| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, planned?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`planned: false`: leaves out the planned meetings, whatever their date, so the sidebar's « Récentes » lists the meetings held and the live one; `planned: true`: only them; `noProject`: meetings without a project; ignored with `projectId`; `limit` defaults to 200, at most 5000) | `MeetingSummary[]`, newest first (`started_at`, then `id`, both descending), so pages asked with `offset` never overlap |
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
@@ -984,9 +985,9 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
 | `retry_with_agent` | `id, agent` | `null`: « Utiliser Codex pour ce compte rendu ? », confirmed by the user: the summary (or else the correlation) waiting for the agent's quota runs now with `agent` (payload `agent`), this once; refused for a confidential meeting or project, an agent that is not installed, `custom`, or the one out of quota |
 | `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
-| `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error` |
+| `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error`. `installed` (waiting for a restart) lasts until Sténo restarts: later checks, failed ones included, keep it and its message (only `latest`, `available`, `url`, `notes`, `published_at`, `checked_at` are refreshed), and the automatic install does not run again |
 | `check_update` | — | `UpdateStatus` après lecture de la dernière version publiée (API GitHub publique, sans authentification) |
-| `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
+| `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
 | `restart_app` | — | (app uniquement) redémarre Sténo après une mise à jour ; refusé pendant une réunion |
 | `upcoming` | `days?` (défaut 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}` : réunions prévues (statut `planned`, `started_at` = heure prévue) et événements du calendrier (macOS, ou sidecar Linux : `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], meeting_id}`) ; `calendar` : `granted \| denied \| unknown \| unavailable` (sous Linux, `unavailable` tant que le sidecar n'annonce pas `granted`) |
 | `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion |
@@ -1497,7 +1498,7 @@ unzipped; the archive itself has no manifest.
 | `steno://meetings` | `null` (la liste a changé) |
 | `steno://update` | `UpdateStatus` (nouvelle version, installation en cours, terminée ou en échec) |
 | `steno://navigate` | `{ route: string }` (ex. `"/meetings/<id>?tab=requests&request=<rid>"`) |
-| `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts) |
+| `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts; an open Settings screen shows them, keeping the fields being edited) |
 | `steno://local-model` | `LocalDownload` (download of a local model: progress, checksum check, end) |
 
 ---

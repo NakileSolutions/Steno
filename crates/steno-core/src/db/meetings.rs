@@ -136,6 +136,9 @@ impl Db {
             if f.open_actions == Some(true) {
                 sql.push_str("AND EXISTS (SELECT 1 FROM actions a WHERE a.meeting_id=m.id AND a.status='open') ");
             }
+            if let Some(planned) = f.planned {
+                sql.push_str(if planned { "AND m.status = 'planned' " } else { "AND m.status <> 'planned' " });
+            }
             if let Some(p) = f.project_id {
                 sql.push_str(&format!("AND m.project_id = ?{} ", args.len() + 1));
                 args.push(p.into());
