@@ -1497,7 +1497,7 @@ unzipped; the archive itself has no manifest.
 | `steno://meetings` | `null` (la liste a changé) |
 | `steno://update` | `UpdateStatus` (nouvelle version, installation en cours, terminée ou en échec) |
 | `steno://navigate` | `{ route: string }` (ex. `"/meetings/<id>?tab=requests&request=<rid>"`) |
-| `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts) |
+| `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts; an open Settings screen shows them, keeping the fields being edited) |
 | `steno://local-model` | `LocalDownload` (download of a local model: progress, checksum check, end) |
 
 ---
