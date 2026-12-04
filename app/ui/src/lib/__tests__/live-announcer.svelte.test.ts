@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
   isTauri: false,
   api: new Proxy({}, { get: () => async () => null }),
   onEvent: () => () => {},
+  onResync: () => () => {},
 }));
 
 const MEETING = {
