@@ -264,6 +264,10 @@ impl Session {
         self.t_offset = 0.0;
         self.t_max = 0.0;
         self.end_at = None;
+        // A meeting always starts out of aside: the session's flag goes with the published one.
+        self.aside = false;
+        self.aside_flush_at = None;
+        self.aside_buf.clear();
         if let Err(error) = self.send_start().await {
             // No Start was sent. Release the failed meeting so a later Start can
             // retry after the recording directory becomes writable again.

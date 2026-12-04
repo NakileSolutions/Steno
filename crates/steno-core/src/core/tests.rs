@@ -418,6 +418,25 @@ async fn expired_meeting_session_saves_adapter_returned_session_id() {
     assert_eq!(saved_session(&core).as_deref(), Some("cli-new-thread-42"));
 }
 
+/// What a run gives goes through the agent output contract (docs/contracts.md §9) before it is
+/// saved: the answer loses its control characters, and a session id that could be read as an
+/// option on the agent's command line is neither saved nor resumed.
+#[tokio::test]
+async fn agent_output_is_checked_before_it_is_saved_or_resumed() {
+    let (core, mut agent) = core_with_expired_session(false);
+    core.db().set_agent_session("now", &RunScope::default(), "fake", "--dangerously-skip-permissions").unwrap();
+    let r = core.ask("où est le verrou de créneau ?", Some("now"), "voice").unwrap();
+    let jobs = run_jobs(&core);
+    let run = agent.run().await;
+    let SessionMode::New(new_id) = run.req.session.clone() else { panic!("never resumed: {:?}", run.req.session) };
+    run.answer_with_session("TL;DR: Le verrou\u{1b}[2J est dans lock.rs\r\n\0", "--resume\nx");
+    ended(jobs).await;
+    let r = core.db().get_request(&r.id).unwrap().unwrap();
+    assert_eq!(r.status, "done");
+    assert_eq!(r.answer_md.as_deref(), Some("TL;DR: Le verrou[2J est dans lock.rs\n"));
+    assert_eq!(saved_session(&core), Some(new_id), "the id the run was started with, not the one reported");
+}
+
 /// The retry fails too: the request fails, nothing is asked a third time, and the purged session
 /// is not resumed again.
 #[tokio::test]
