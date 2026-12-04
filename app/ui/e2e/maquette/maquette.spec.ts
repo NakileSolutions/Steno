@@ -361,6 +361,20 @@ test.describe('réglages', () => {
     await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
   });
 
+  test('voice: changing the wake word flags the old one’s variants and removes them in one click (#480)', async ({ page }) => {
+    await open(page, '/settings?section=voice');
+    const variants = page.getByRole('group', { name: 'Variantes' });
+    await expect(variants.getByRole('button', { name: 'Retirer stenau', exact: true })).toBeVisible();
+    const remove = page.getByRole('button', { name: 'Retirer les variantes de « Sténo »' });
+    await expect(remove).toHaveCount(0);
+
+    await page.locator('#wake').fill('Ada');
+    await expect(page.getByText('Ces variantes de « Sténo » déclenchent toujours les commandes : steno, stenau, stenot.')).toBeVisible();
+    await remove.click();
+    for (const v of ['steno', 'stenau', 'stenot']) await expect(variants.getByRole('button', { name: `Retirer ${v}`, exact: true })).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+  });
+
   test('audio : plus de démarrage ni d’arrêt automatiques', async ({ page }) => {
     await open(page, '/settings?section=audio');
     await expect(page.getByText('Proposer de démarrer l’écoute quand un appel commence')).toBeVisible();

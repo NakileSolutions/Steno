@@ -533,7 +533,8 @@ Structure (valeurs par défaut) :
     "wake_word": "Sténo",
     "strict": false,
     "prefixes": ["ok", "dis", "hey"],
-    "variants": [],
+    "variants": [],              // accepted forms of the wake word, whatever it is now: not tied to the word they were made for;
+                                 // after a wake word change, the Voice screen flags those closer to the previous word and removes them in one click
     "verbs": {
       "search": ["cherche", "recherche", "regarde", "trouve"],
       "check": ["vérifie", "confirme"],

@@ -37,6 +37,42 @@ export function detectWake(text: string, voice: Settings['voice']): WakeDetect {
   return { detected: true, intent: 'search', query: orig.slice(idx + 1).join(' ') || null };
 }
 
+// ---------- Variants left over from a previous wake word (#480) ----------
+
+/** Comparison form of a word, like the core's `normalize`: no case, accents or punctuation. */
+const comparable = (s: string) => fold(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function levenshtein(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[y.length];
+}
+
+/**
+ * Variants that belong to the previous wake word rather than the current one: once the wake
+ * word changes, they would still trigger commands. A variant is stale when it is closer
+ * (edit distance) to `previous` than to `current`, so a hand-added phonetic spelling of the old
+ * word is caught however far it is, and a variant written for the new word is kept. Empty while
+ * the wake word is unchanged (ignoring case and accents) or empty.
+ */
+export function staleVariants(variants: string[], previous: string, current: string): string[] {
+  const prev = comparable(previous);
+  const cur = comparable(current);
+  if (!prev || !cur || prev === cur) return [];
+  return variants.filter((v) => {
+    const c = comparable(v);
+    return !!c && levenshtein(c, prev) < levenshtein(c, cur);
+  });
+}
+
 // ---------- Wake word test (PLAN §6.4) ----------
 
 /**

@@ -8,6 +8,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import TagInput from '../../lib/components/TagInput.svelte';
   import WakeTest from './WakeTest.svelte';
+  import { staleVariants } from '../../lib/wake';
   import { t, tk, tn } from '../../lib/i18n.svelte';
 
   let { settings = $bindable(), ensureSaved }: { settings: Settings; ensureSaved: () => Promise<void> } = $props();
@@ -53,6 +54,16 @@
     } catch (e) {
       toastError(e);
     }
+  }
+
+  // The wake word when the section opened: once it changes, the variants made for it would
+  // still trigger commands (#480), so they are flagged with a button to remove them.
+  const previousWord = untrack(() => settings.voice.wake_word);
+  const stale = $derived(staleVariants(settings.voice.variants, previousWord, settings.voice.wake_word));
+
+  function removeStale() {
+    const drop = new Set(stale);
+    settings.voice.variants = settings.voice.variants.filter((v) => !drop.has(v));
   }
 
   async function onAddVariant(v: string): Promise<boolean> {
@@ -122,6 +133,14 @@
     <TagInput bind:values={settings.voice.variants} label={t('Variantes')} placeholder={t('Ajouter une variante…')} onadd={onAddVariant} />
     {#if rejectedNow}
       <p class="msg warn small"><Icon name="warn" size={13} />{t('« {variant} » refusée : {reason}', { variant: rejectedNow.variant, reason: rejectedNow.reason })}</p>
+    {/if}
+    {#if stale.length}
+      <div class="stale">
+        <p class="msg warn small">
+          <Icon name="warn" size={13} />{tn(stale.length, 'Cette variante de « {word} » déclenche toujours les commandes : {list}.', 'Ces variantes de « {word} » déclenchent toujours les commandes : {list}.', { word: previousWord, list: stale.join(', ') })}
+        </p>
+        <button class="btn sm" onclick={removeStale}><Icon name="x" size={13} />{t('Retirer les variantes de « {word} »', { word: previousWord })}</button>
+      </div>
     {/if}
     <div class="row">
       <button class="btn sm" onclick={generate}><Icon name="refresh" size={13} />{t('Générer les variantes')}</button>
@@ -202,6 +221,7 @@
   .msg.err { color: var(--err); }
   .msg.warn { color: var(--warn); }
   .msg.ok { color: var(--ok); }
+  .stale { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
   .rejected { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
   .rejected ul { list-style: none; margin: 6px 0 0; padding: 0; }
   .rejected li { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
