@@ -259,6 +259,18 @@ async fn sidecar_exit_fails_pending_requests() {
     core.shutdown();
 }
 
+/// `steno-app --toggle` on a cold start waits for the live session: it is not started until
+/// the background tasks give it a handle.
+#[tokio::test]
+async fn live_session_started_once_the_background_tasks_run() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    assert!(!core.live_session_started());
+    let h = crate::live::spawn(core.inner.clone(), false);
+    *core.inner.live.lock().unwrap() = Some(h);
+    assert!(core.live_session_started());
+    core.shutdown();
+}
+
 /// The model and the reasoning level of an agent test go to a command line: an invalid one is
 /// refused before any agent is looked up or started.
 #[tokio::test]

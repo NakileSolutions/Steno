@@ -19,6 +19,11 @@ impl Core {
         self.inner.localized_live(s)
     }
 
+    /// The live session takes commands (start, stop…): `start_background` has started it.
+    pub fn live_session_started(&self) -> bool {
+        self.inner.live.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     /// Démarre une réunion manuellement.
     pub async fn start_meeting(&self, title: Option<String>) -> Result<Meeting> {
         self.start_meeting_with(title, false).await

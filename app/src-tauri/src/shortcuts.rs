@@ -7,6 +7,7 @@
 //! Paramètres › Clavier › Raccourcis personnalisés). L'état des raccourcis globaux et la
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
+use crate::actions::Action;
 use steno_core::core::Core;
 use steno_core::permissions::AppShortcuts;
 use tauri::AppHandle;
@@ -36,15 +37,17 @@ pub(crate) fn cli_action(args: &[String]) -> Option<CliAction> {
     })
 }
 
-/// Démarre l'écoute si rien n'écoute, sinon l'arrête.
-pub(crate) fn toggle_listening(core: &Core) {
-    let c = core.clone();
+/// Starts listening if nothing is listening, otherwise stops it (menu, shortcut, desktop
+/// action). A failure is notified.
+pub(crate) fn toggle_listening(app: &AppHandle, core: &Core) {
+    let (app, c) = (app.clone(), core.clone());
     tauri::async_runtime::spawn(async move {
-        let live = c.live_state().meeting.is_some();
-        let r = if live { c.stop_meeting().await } else { c.start_meeting(None).await.map(|_| ()) };
-        if let Err(e) = r {
-            tracing::warn!("démarrer/arrêter : {e:#}");
-        }
+        let (action, r) = if c.live_state().meeting.is_some() {
+            (Action::Stop, c.stop_meeting().await)
+        } else {
+            (Action::Start, c.start_meeting(None).await.map(|_| ()))
+        };
+        crate::actions::finish(&app, action, r);
     });
 }
 
@@ -52,7 +55,7 @@ pub(crate) fn toggle_listening(core: &Core) {
 pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
     tracing::info!("action en ligne de commande : {action:?}");
     match action {
-        CliAction::Toggle => toggle_listening(core),
+        CliAction::Toggle => toggle_listening(app, core),
         CliAction::Aside => core.set_aside(!core.live_state().aside),
         CliAction::Note => crate::tray::show_panel(app),
         CliAction::Show => crate::tray::show_main(app, None),
@@ -109,9 +112,9 @@ pub(crate) fn register(app: &AppHandle, core: &Core) {
         tracing::warn!("raccourci d'aparté « {} » refusé : {err}", sc.aside);
     }
     let c = core.clone();
-    if let Err(err) = gs.on_shortcut(normalize(&sc.toggle).as_str(), move |_app, _s, ev| {
+    if let Err(err) = gs.on_shortcut(normalize(&sc.toggle).as_str(), move |app, _s, ev| {
         if ev.state() == ShortcutState::Pressed {
-            toggle_listening(&c);
+            toggle_listening(app, &c);
         }
     }) {
         ok = false;
