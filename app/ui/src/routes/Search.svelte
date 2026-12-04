@@ -21,9 +21,13 @@
   let aiReq = $state<Request | null>(null);
   let input: HTMLInputElement | undefined = $state();
 
+  // Each call to `run` takes a number: an answer (hits or error) is only shown if no newer
+  // search, other query or other project, started meanwhile. An older, slower one is dropped.
+  let seq = 0;
   async function run() {
     // Recherche différée arrivée après avoir quitté la page : ne pas toucher à l'URL.
     if (router.route.path !== '/search') return;
+    const my = ++seq;
     const q = query.trim();
     setQuery({ q: q || null, project: projectId || null });
     if (!q) {
@@ -32,10 +36,12 @@
       return;
     }
     try {
-      hits = await api.search(q, scope);
+      const h = await api.search(q, scope);
+      if (my !== seq) return;
+      hits = h;
       searched = q;
     } catch (e) {
-      toastError(e);
+      if (my === seq) toastError(e);
     }
   }
   const runSoon = debounce(run, 200);
