@@ -269,6 +269,11 @@ const en: Record<string, string> = {
   'Passer': 'Skip',
   'Terminer': 'Finish',
   'Suivant': 'Next',
+  'Impossible de lire les réglages': 'Couldn’t read the settings',
+  'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
+    'Try again, or skip the assistant: it won’t open again and nothing will be saved. Everything can be set later in Settings.',
+  'Réessayer': 'Try again',
+  'Passer l’assistant': 'Skip the assistant',
   '{n} connecteur masqué : l’agent ne sait pas bloquer leurs outils d’écriture.':
     '{n} connector hidden: the agent can’t block its write tools.',
   '{n} connecteurs masqués : l’agent ne sait pas bloquer leurs outils d’écriture.':
@@ -371,7 +376,6 @@ const en: Record<string, string> = {
   'La dernière corrélation a échoué.': 'The last correlation failed.',
   'La dernière régénération du compte rendu a échoué.': 'The last regeneration of the summary failed.',
   'Le compte rendu n’a pas pu être rédigé': 'The summary could not be written',
-  'Réessayer': 'Try again',
   'Ou, cette fois seulement, envoyer la transcription à un autre agent installé :': 'Or, this time only, send the transcript to another installed agent:',
   '{agent} rédige le compte rendu.': '{agent} is writing the summary.',
   'Corrélation en attente.': 'Correlation waiting.',
