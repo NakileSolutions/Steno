@@ -11,6 +11,7 @@ mod requests;
 mod run_scope;
 mod session;
 mod share;
+mod share_selection;
 mod system;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -25,6 +26,7 @@ pub(crate) use requests::{create_request, run_control};
 #[cfg(test)]
 pub(crate) use run_scope::pause;
 pub(crate) use run_scope::{RunOrigin, RunScope, SourcesChanged};
+pub(crate) use share_selection::{checked_archive_meeting_ids, checked_archive_project_ids};
 
 use crate::agents::{self, AgentAdapter};
 use crate::db::Db;

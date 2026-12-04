@@ -14,6 +14,7 @@
   import { createSelection, escapeClears } from '../lib/selection.svelte';
   import SelectionBar from '../lib/components/SelectionBar.svelte';
   import BulkDeleteDialog, { type BulkDeleteRequest } from '../lib/components/BulkDeleteDialog.svelte';
+  import { askShareSelection } from '../lib/stenoFiles.svelte';
 
   let showArchived = $state(false);
   const selected = $derived(router.route.parts[1] ? Number(router.route.parts[1]) : null);
@@ -28,9 +29,12 @@
     untrack(() => selection.keep(rows));
   });
   let bulk = $state<BulkDeleteRequest | null>(null);
+  const selectedNames = () => Object.fromEntries(list.filter((p) => selection.has(p.id)).map((p) => [String(p.id), p.name]));
   function askDelete() {
-    const names = Object.fromEntries(list.filter((p) => selection.has(p.id)).map((p) => [String(p.id), p.name]));
-    bulk = { kind: 'projects', ids: [...selection.ids], names };
+    bulk = { kind: 'projects', ids: [...selection.ids], names: selectedNames() };
+  }
+  function askShare() {
+    askShareSelection({ projectIds: [...selection.ids] }, selectedNames());
   }
   async function deleted(ids: (string | number)[]) {
     selection.clear();
@@ -131,6 +135,7 @@
         label={tn(selection.size, '{n} projet sélectionné', '{n} projets sélectionnés')}
         onall={(on) => selection.all(shown, on)}
         onclear={selection.clear}
+        onshare={askShare}
         ondelete={askDelete}
       />
     {/if}

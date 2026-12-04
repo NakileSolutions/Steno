@@ -10,6 +10,7 @@ import type {
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
   ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
   LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome, MergeCandidate, MergeOutcome,
+  ArchiveFileOutcome, ArchiveFilePreview, ArchiveImportOutcome, ArchivePreview, SelectionArchive, SelectionShare,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -915,6 +916,84 @@ export function createMockBackend(): Backend {
       summary_queued: added + actions.length + decisions.length > 0,
     };
   }
+  /** A project's file, its meetings each as a meeting file holds them (as the core writes it). */
+  function mockProjectFile(p: ProjectDetail, kept: MeetingStore[], transcript: boolean, exportedAt: string): MockProjectFile {
+    if (!projectShareIds.has(p.id)) projectShareIds.set(p.id, `share-project-${p.id}`);
+    return {
+      format: 'steno-mock', kind: 'project', share_id: projectShareIds.get(p.id)!, sender: settings.profile.name.trim() || null,
+      exported_at: exportedAt, transcript,
+      project: { name: p.name, context: p.context, template: p.template, language: p.language ?? null },
+      meetings: kept.map((s) => mockMeetingFile(s, transcript, exportedAt)),
+    };
+  }
+  // --- Archives of `.steno` files (JSON in base64 here, its files as this fake backend writes them;
+  // the core writes a zip of `.steno` files) ---
+  type MockArchive = { format: 'steno-mock-archive'; files: { name: string; data: string }[] };
+  /** What sharing these meetings or projects at once keeps and leaves out (as the core decides). */
+  function mockSelection(a: Args): { share: SelectionShare; kept: MeetingStore[]; keptProjects: ProjectDetail[] } {
+    const meetingIds = a.meetingIds as unknown[] | undefined;
+    const projectIds = a.projectIds as unknown[] | undefined;
+    if (!meetingIds === !projectIds) throw 'Précisez meetingIds ou projectIds, l’un des deux.';
+    for (const [key, list] of [['meetingIds', meetingIds], ['projectIds', projectIds]] as const) {
+      if (list && list.length > 500) throw `Argument « ${key} » invalide : trop d’éléments dans ${key} (plus de 500).`;
+    }
+    const share: SelectionShare = { files: 0, left_out: [], meetings_left_out: [] };
+    const kept: MeetingStore[] = [];
+    const keptProjects: ProjectDetail[] = [];
+    for (const id of meetingIds ? [...new Set(meetingIds as string[])] : []) {
+      const s = meetings.find((x) => x.meeting.id === id);
+      const m = s?.meeting;
+      const reason = !m ? 'not_found' : m.confidential ? 'confidential' : m.status === 'planned' ? 'planned' : m.status === 'live' ? 'live' : null;
+      if (reason) share.left_out.push({ id, title: m?.title ?? null, reason });
+      else kept.push(s!);
+    }
+    for (const id of projectIds ? [...new Set(projectIds as number[])] : []) {
+      const p = projects.find((x) => x.id === Number(id));
+      if (!p) share.left_out.push({ id, title: null, reason: 'not_found' });
+      else if (p.confidential) share.left_out.push({ id, title: p.name, reason: 'confidential' });
+      else {
+        share.meetings_left_out.push(...projectFileMeetings(p).leftOut);
+        keptProjects.push(p);
+      }
+    }
+    share.files = kept.length + keptProjects.length;
+    return { share, kept, keptProjects };
+  }
+  /** Name of a project's file, as the core names it: lowercase ASCII words joined by `-`. */
+  const mockProjectFileName = (p: ProjectDetail) => {
+    const slug = p.name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    return `${slug || `projet-${p.id}`}.steno`;
+  };
+  /** `name`, or `<stem>-2.<ext>`… when a file of the archive already has it (compared without case). */
+  function uniqueName(name: string, taken: Set<string>): string {
+    const dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    let candidate = name;
+    for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${ext}`;
+    taken.add(candidate.toLowerCase());
+    return candidate;
+  }
+  function readMockArchive(data: string): MockArchive {
+    let json: { format?: string } | null = null;
+    try {
+      json = JSON.parse(utf8Text(data)) as { format?: string };
+    } catch {
+      // Not base64 or not JSON: not an archive of this fake backend.
+    }
+    if (json?.format === 'steno-mock-archive') return json as MockArchive;
+    if (json?.format === 'steno-mock' || json?.format === 'steno-mock-locked') {
+      throw 'Ce fichier est un fichier Sténo, pas une archive : renommez-le en .steno pour l’ouvrir.';
+    }
+    throw 'Ce fichier n’est pas une archive de fichiers Sténo.';
+  }
+  const isLocked = (data: string) => {
+    try {
+      return (JSON.parse(utf8Text(data)) as { format?: string }).format === 'steno-mock-locked';
+    } catch {
+      return false;
+    }
+  };
+  const errorText = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : String((e as { message?: unknown }).message ?? e));
   /** The meetings that took place while the file's meeting did, the longest overlap first (as the core chooses them). */
   function mockMergeCandidates(file: MockStenoFile): MergeCandidate[] {
     const span = (m: Meeting) => [Date.parse(m.started_at), Date.parse(m.ended_at ?? m.started_at)];
@@ -1231,15 +1310,7 @@ export function createMockBackend(): Backend {
       if (typeof a.password === 'string') checkPassword(a.password);
       const p = findProject(a.id);
       const { kept, leftOut } = projectFileMeetings(p);
-      if (!projectShareIds.has(p.id)) projectShareIds.set(p.id, `share-project-${p.id}`);
-      const exportedAt = new Date().toISOString();
-      const file: MockProjectFile = {
-        format: 'steno-mock', kind: 'project', share_id: projectShareIds.get(p.id)!, sender: settings.profile.name.trim() || null,
-        exported_at: exportedAt, transcript: !!a.transcript,
-        project: { name: p.name, context: p.context, template: p.template, language: p.language ?? null },
-        meetings: kept.map((s) => mockMeetingFile(s, !!a.transcript, exportedAt)),
-      };
-      const plain = utf8Base64(JSON.stringify(file));
+      const plain = utf8Base64(JSON.stringify(mockProjectFile(p, kept, !!a.transcript, new Date().toISOString())));
       const data = typeof a.password === 'string' ? await lockStenoFile(plain, a.password) : plain;
       return { data, left_out: leftOut } satisfies ProjectFileExport;
     },
@@ -1272,6 +1343,72 @@ export function createMockBackend(): Backend {
     take_opened_files: () => [],
     open_meeting_file: () => {
       throw 'Ouvrir un fichier par son chemin : seulement dans l’app.';
+    },
+    // Several meetings or projects shared at once: one file each, in one archive (as the core does).
+    preview_share_selection: (a) => mockSelection(a).share,
+    export_selection_archive: async (a) => {
+      if (typeof a.password === 'string') checkPassword(a.password);
+      const { share, kept, keptProjects } = mockSelection(a);
+      if (!share.files) throw 'Aucun élément à partager.';
+      const exportedAt = new Date().toISOString();
+      const taken = new Set<string>();
+      const files: MockArchive['files'] = [];
+      const add = async (name: string, file: MockStenoFile | MockProjectFile) => {
+        const plain = utf8Base64(JSON.stringify(file));
+        files.push({ name: uniqueName(name, taken), data: typeof a.password === 'string' ? await lockStenoFile(plain, a.password) : plain });
+      };
+      for (const s of kept) await add(`${s.meeting.id}.steno`, mockMeetingFile(s, !!a.transcript, exportedAt));
+      for (const p of keptProjects) await add(mockProjectFileName(p), mockProjectFile(p, projectFileMeetings(p).kept, !!a.transcript, exportedAt));
+      const archive: MockArchive = { format: 'steno-mock-archive', files };
+      const name = `steno-${a.meetingIds ? 'reunions' : 'projets'}-${exportedAt.slice(0, 10)}.zip`;
+      return { ...share, data: utf8Base64(JSON.stringify(archive)), name } satisfies SelectionArchive;
+    },
+    // The save window: app only (the page downloads the archive).
+    save_selection_archive: () => null,
+    inspect_archive: async (a) => {
+      const archive = readMockArchive(a.data as string);
+      if (!archive.files.length) throw 'Aucun fichier Sténo dans cette archive.';
+      if (archive.files.some((f) => isLocked(f.data)) && typeof a.password !== 'string') {
+        throw { message: 'Ce fichier Sténo est protégé par un mot de passe.', code: 'password_required' };
+      }
+      // The password must open the first protected file; a later one it does not open is listed.
+      let unlocked = false;
+      const files: ArchiveFilePreview[] = [];
+      for (const f of archive.files) {
+        try {
+          const preview = (await handlers.inspect_meeting_file({ data: f.data, password: a.password })) as SharePreview;
+          files.push({ name: f.name, preview: { ...preview, merge_candidates: [] }, error: null });
+          unlocked ||= isLocked(f.data);
+        } catch (e) {
+          if (isLocked(f.data) && !unlocked && errorText(e) === 'Mot de passe incorrect ou fichier endommagé.') throw e;
+          files.push({ name: f.name, preview: null, error: errorText(e) });
+        }
+      }
+      return { files } satisfies ArchivePreview;
+    },
+    import_archive: async (a) => {
+      if (a.projectId && findProject(a.projectId).archived) throw 'Ce projet est archivé.';
+      const preview = (await handlers.inspect_archive(a)) as ArchivePreview;
+      const archive = readMockArchive(a.data as string);
+      const files: ArchiveFileOutcome[] = [];
+      for (const [i, f] of archive.files.entries()) {
+        const error = preview.files[i].error;
+        if (error) {
+          files.push({ name: f.name, meeting: null, project: null, error });
+          continue;
+        }
+        const file = readStenoFile(await unlockStenoFile(f.data, a.password));
+        if (file.kind === 'project') {
+          // Into the project already imported from it when it is not archived, otherwise a new one.
+          const known = [...projectShareIds].find(([id, s]) => s === file.share_id && projects.some((p) => p.id === id && !p.archived))?.[0];
+          const out = (await handlers.import_project_file({ data: f.data, password: a.password, projectId: known, confidential: a.confidential, update: a.update })) as ProjectImportOutcome;
+          files.push({ name: f.name, meeting: null, project: out, error: null });
+        } else {
+          files.push({ name: f.name, meeting: importMockMeeting(file, a.projectId ? Number(a.projectId) : null, !!a.confidential, !!a.update), project: null, error: null });
+        }
+      }
+      emit('steno://meetings', null);
+      return { files } satisfies ArchiveImportOutcome;
     },
     print_window: () => null,
     open_main: () => null,

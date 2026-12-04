@@ -165,14 +165,24 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   meetings are not merged one by one into existing meetings (only a meeting file is). Command line:
   `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]`, and `steno
   import` for both kinds of file.
-- **Select several meetings or projects and delete them at once**: a checkbox on each row of the
-  Meetings and Projects lists, "Select all" for the rows shown (after search and filters), Escape
-  to clear. One confirmation says how many will be deleted and names, with the reason, those left
-  out: a meeting being listened to or still to come; for projects, the same choice as for one
-  (keep their meetings, without a project, or delete them too: you then type how many meetings
-  will be deleted, as you type a project's name to delete it with its meetings), and a project
-  with a meeting being listened to is left out when its meetings would be deleted. Same from the
-  command line: `steno meetings delete <id>… [--yes]`.
+- **Select several meetings or projects to share or delete them at once**: a checkbox on each row
+  of the Meetings and Projects lists, "Select all" for the rows shown (after search and filters),
+  Escape to clear. "Share…" saves one `.steno` file per meeting (or per project, with its
+  meetings), all in one `.zip`: you choose once whether the transcripts go in, and may set one
+  password for all the files; confidential, planned or live meetings and confidential projects are
+  left out and named before the archive is written. The recipient opens the `.zip` with Meetings →
+  "Open a Sténo file…": one window lists every meeting or project it holds (those already there
+  marked) and imports the new ones in one click, the meetings into one project of their choice or
+  none, each project into a new one or the one it went to before. Merging stays a one-file action.
+  Double-clicking a `.zip` opens your system's archive tool; each `.steno` file it holds also opens
+  on its own. "Delete…": one confirmation says how many will be deleted and names, with the
+  reason, those left out: a meeting being listened to or still to come; for projects, the same
+  choice as for one (keep their meetings, without a project, or delete them too: you then type how
+  many meetings will be deleted, as you type a project's name to delete it with its meetings), and
+  a project with a meeting being listened to is left out when its meetings would be deleted. Same
+  from the command line: `steno export-selection --meetings <id>… | --projects <id>… --out <dir>
+  [--transcript] [--password-file <file>]`, `steno import <file>.zip`, `steno meetings delete <id>…
+  [--yes]`.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
   read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
   actions with their checks, standing decisions) and filters every tool by project.
@@ -381,7 +391,7 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings) |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Give your agent read-only access to your meetings: `steno skill install` (or Settings →
 Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and

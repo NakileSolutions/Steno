@@ -42,6 +42,11 @@ pub const COMMANDS: &[&str] = &[
     "save_meeting_file",
     "open_meeting_file",
     "take_opened_files",
+    "preview_share_selection",
+    "export_selection_archive",
+    "save_selection_archive",
+    "inspect_archive",
+    "import_archive",
     "search",
     "list_actions",
     "set_action_status",
@@ -231,14 +236,35 @@ impl Args {
     fn s(&self, k: &str) -> Result<String, ApiError> {
         self.get::<String>(k)
     }
-    /// The ids of a bulk deletion: a list read with a bound (`inbound::list::bounded`: at most
-    /// `MAX_BULK_IDS` and one more items kept), then refused by `check` over the limit or with an
-    /// invalid id, as an invalid argument.
+    /// The ids of a bulk action (deletion, sharing): a list read with a bound
+    /// (`inbound::list::bounded`: at most `MAX_BULK_IDS` and one more items kept), then refused by
+    /// `check` over its limit or with an invalid id, as an invalid argument.
     fn ids<T: DeserializeOwned>(&self, k: &str, check: impl Fn(&[T]) -> anyhow::Result<Vec<T>>) -> Result<Vec<T>, ApiError> {
         let invalid = |m: String| ApiError::InvalidArgument(format!("argument « {k} » invalide : {m}"));
         let v = self.0.get(k).unwrap_or(&Value::Null);
         let items: Vec<T> = crate::inbound::list::bounded(v, crate::core::MAX_BULK_IDS).map_err(|e| invalid(e.to_string()))?;
         check(&items).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// [`Args::ids`] for an optional list: `None` when `k` is absent or `null`.
+    fn opt_ids<T: DeserializeOwned>(&self, k: &str, check: impl Fn(&[T]) -> anyhow::Result<Vec<T>>) -> Result<Option<Vec<T>>, ApiError> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.ids(k, check).map(Some),
+        }
+    }
+
+    /// The items a share of several takes: `meetingIds` or `projectIds`, exactly one of them, each
+    /// list bounded and checked as it is read.
+    fn selection(&self) -> Result<crate::share::archive::Selection, ApiError> {
+        use crate::share::archive::Selection;
+        let meetings = self.opt_ids("meetingIds", crate::core::checked_archive_meeting_ids)?;
+        let projects = self.opt_ids("projectIds", crate::core::checked_archive_project_ids)?;
+        match (meetings, projects) {
+            (Some(ids), None) => Ok(Selection::Meetings(ids)),
+            (None, Some(ids)) => Ok(Selection::Projects(ids)),
+            _ => Err(ApiError::InvalidArgument("précisez meetingIds ou projectIds, l'un des deux".into())),
+        }
     }
 
     /// The optional password `k`, taken out of the arguments: the copy returned is the only one
@@ -405,9 +431,36 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         // Files the OS asks the app to open: none outside the app.
         "take_opened_files" => ok(Vec::<String>::new()),
+        // Several meetings or projects shared at once: a `.zip` of `.steno` files, in base64 (the
+        // same rules as one file: blocking work, a password wiped once used).
+        "preview_share_selection" => {
+            let (c, selection) = (core.clone(), a.selection()?);
+            ok(blocking(move || c.preview_share_selection(&selection)).await?.map_err(e)?)
+        }
+        "export_selection_archive" => {
+            let (c, selection, transcript, pw) =
+                (core.clone(), a.selection()?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_selection_archive(&selection, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(crate::share::archive::SelectionArchive::encoded)).await?.map_err(e)?)
+        }
+        "inspect_archive" => {
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let inspect = move |b: Vec<u8>| c.inspect_archive(&b, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || crate::share::archive::decode_base64(&data).and_then(inspect)).await?.map_err(e)?)
+        }
+        "import_archive" => {
+            let options = crate::share::ImportOptions {
+                project_id: a.opt("projectId")?,
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_archive(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::archive::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).
-        "save_export" | "save_meeting_file" | "print_window" | "open_main" => ok(Value::Null),
+        "save_export" | "save_meeting_file" | "save_selection_archive" | "print_window" | "open_main" => ok(Value::Null),
         "search" => ok(db.search_in(&a.s("query")?, 100, a.opt("projectId")?).map_err(e)?),
         "list_actions" => ok(db.list_actions(&a.opt::<ActionFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "set_action_status" => {

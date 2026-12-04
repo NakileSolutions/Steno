@@ -13,6 +13,7 @@ import type {
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
   ProjectFilePreview, ProjectFileExport, ProjectImportOutcome, MergeOutcome,
+  ShareSelection, SelectionShare, SelectionArchive, SavedSelectionArchive, ArchivePreview, ArchiveImportOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { ApiError, apiError } from './errors';
@@ -362,6 +363,34 @@ export const api = {
    */
   mergeMeetingFile: (data: string, meetingId: string, password?: string) =>
     call<MergeOutcome>('merge_meeting_file', password ? { data, meetingId, password } : { data, meetingId }),
+  /** What sharing these meetings (or projects) at once would do: how many `.steno` files, what is left out and why. */
+  previewShareSelection: (selection: ShareSelection) => call<SelectionShare>('preview_share_selection', { ...selection }),
+  /**
+   * These meetings (or projects) as a `.zip` of `.steno` files (base64), with the transcripts when
+   * asked, each file protected by `password` when one is given.
+   */
+  exportSelectionArchive: (selection: ShareSelection, transcript = false, password?: string) =>
+    call<SelectionArchive>('export_selection_archive', { ...selection, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the archive written by the core; where and what it holds, or null if cancelled. */
+  saveSelectionArchive: (selection: ShareSelection, transcript = false, password?: string) =>
+    call<SavedSelectionArchive | null>('save_selection_archive', { ...selection, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * What a `.zip` of `.steno` files (base64) holds, file by file; nothing is written. An archive
+   * holding a protected file, without its password, fails with the code `password_required`.
+   */
+  inspectArchive: (data: string, password?: string) => call<ArchivePreview>('inspect_archive', password ? { data, password } : { data }),
+  /**
+   * Imports the files of a `.zip` of `.steno` files (base64): the meetings into `projectId` (none:
+   * no project), each project into a new one or the one already imported from it.
+   */
+  importArchive: (data: string, options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {}) =>
+    call<ArchiveImportOutcome>('import_archive', {
+      data,
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
   printWindow: () => call<null>('print_window'),
   pauseMeeting: () => call<null>('pause_meeting'),
   resumeMeeting: () => call<null>('resume_meeting'),

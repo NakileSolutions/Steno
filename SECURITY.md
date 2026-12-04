@@ -147,6 +147,16 @@ Only the latest version of the main branch receives security fixes.
   A file opened from the OS (double-click, "Open with") is checked like any `.steno` file: only a
   regular `*.steno` file is read, with the same bound, and nothing is imported without a click in
   the window that shows what it holds.
+  **Several at once (`.zip`)**: sharing the meetings or projects checked in a list (`steno
+  export-selection`, "Share…" in the selection bar) writes one `.steno` file per meeting or project,
+  each exactly as when it is shared alone (same exclusions; the optional password protects each
+  file on its own), in one zip archive; what cannot be shared is left out and named before the
+  archive is written. A received archive is untrusted input too: its size (32 MB), its number of
+  entries (1,100) and of files (500), and what its entries and their files decompress (64 MB and
+  512 MB in all) are limited; only its `*.steno` entries are read (an archive inside it refuses
+  it), each one is checked like a file received alone, nothing is imported without a click, and it
+  is never merged into your meetings. With a password, the names of the files in the archive
+  (`<meeting id>.steno`, a project's name) stay readable without it, as a single file's name does.
   **Optional password**: the sender may protect the file with a password (8 to 1,024 characters,
   used as typed; `--password-file` in the CLI, never on the command line). The whole file is then
   encrypted with XChaCha20-Poly1305 under a key derived with Argon2id (64 MiB, 3 iterations, a

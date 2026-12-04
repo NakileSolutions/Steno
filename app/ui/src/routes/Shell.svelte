@@ -19,6 +19,7 @@
   import ShareDialog from '../lib/components/ShareDialog.svelte';
   import ImportDialog from '../lib/components/ImportDialog.svelte';
   import ProjectImportDialog from '../lib/components/ProjectImportDialog.svelte';
+  import ArchiveImportDialog from '../lib/components/ArchiveImportDialog.svelte';
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
   import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
@@ -338,6 +339,7 @@
 <ShareDialog />
 <ImportDialog />
 <ProjectImportDialog />
+<ArchiveImportDialog />
 <PasswordDialog />
 
 <style>

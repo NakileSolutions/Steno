@@ -175,6 +175,32 @@ static TABLE: &[(&str, &str)] = &[
         "ce fichier serait confidentiel (mot exclu dans son titre) : fusionnez-le dans une réunion confidentielle",
         "this file would be confidential (excluded word in its title): merge it into a confidential meeting",
     ),
+    // ------------------------------------------------------------ share/archive.rs, core/share_selection.rs (archives)
+    ("précisez meetingIds ou projectIds, l'un des deux", "give meetingIds or projectIds, one of them"),
+    ("aucun élément à partager", "nothing to share"),
+    ("écriture de l'archive", "writing the archive"),
+    (
+        "archive trop volumineuse (plus de {} Mo) : partagez moins d'éléments à la fois, ou sans les transcriptions",
+        "archive too large (over {} MB): share fewer items at a time, or without the transcripts",
+    ),
+    ("trop de fichiers Sténo dans l'archive (plus de {})", "too many Sténo files in the archive (over {})"),
+    ("archive trop volumineuse (plus de {} Mo)", "archive too large (over {} MB)"),
+    ("ce fichier n'est pas une archive de fichiers Sténo", "this file is not an archive of Sténo files"),
+    (
+        "archive dans l'archive : décompressez-la, puis ouvrez ses fichiers Sténo",
+        "archive inside the archive: unzip it, then open its Sténo files",
+    ),
+    (
+        "ce fichier est un fichier Sténo, pas une archive : renommez-le en .steno pour l'ouvrir",
+        "this file is a Sténo file, not an archive: rename it to .steno to open it",
+    ),
+    ("aucun fichier Sténo dans cette archive", "no Sténo file in this archive"),
+    ("fichier endommagé dans l'archive", "damaged file in the archive"),
+    ("archive trop volumineuse une fois décompressée (plus de {} Mo)", "archive too large once decompressed (over {} MB)"),
+    (
+        "fichiers de l'archive trop volumineux une fois décompressés (plus de {} Mo)",
+        "files of the archive too large once decompressed (over {} MB)",
+    ),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),

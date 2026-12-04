@@ -1,9 +1,9 @@
-//! Zip archives from outside (`.steno` files, xlsx, ods, docx, odt): number of entries and bytes
-//! decompressed bounded, whatever sizes the archive declares.
+//! Zip archives from outside (`.steno` files and archives of them, xlsx, ods, docx, odt): number of
+//! entries and bytes decompressed bounded, whatever sizes the archive declares.
 
 use super::{Refusal, bytes};
 use anyhow::Result;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 /// Bounds of an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,20 @@ pub(crate) fn open(bytes: &[u8], limits: Limits, not_zip: NotZip) -> Result<Opti
     Ok(Some(Archive { zip, limits, left: limits.max_total_unzipped }))
 }
 
+/// A reader that counts the bytes it gives.
+struct Counted<R> {
+    inner: R,
+    read: u64,
+}
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
 impl Archive<'_> {
     /// Content of the entry `name`, decompressed up to `limit` bytes (and `limits.max_entry`)
     /// within what is left of `limits.max_total_unzipped`; `None` when the archive has no such
@@ -65,18 +79,44 @@ impl Archive<'_> {
     /// Refuses ([`Refusal::TooLarge`], with the bound that applied) an entry larger than that
     /// bound; fails when the entry cannot be read or decompressed.
     pub(crate) fn entry(&mut self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        match self.zip.index_for_name(name) {
+            Some(index) => self.entry_at(index, limit).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Entries of the archive, those that are not read included.
+    pub(crate) fn len(&self) -> usize {
+        self.zip.len()
+    }
+
+    /// Name of the entry at `index` as the archive writes it (a path, `/` between folders); `None`
+    /// for an index past the last entry or a name that cannot be decoded. Nothing is decompressed.
+    pub(crate) fn name(&self, index: usize) -> Option<String> {
+        self.zip.name_for_index(index).and_then(Result::ok).map(|n| n.into_owned())
+    }
+
+    /// Bytes decompressed so far, by every read, those that failed included.
+    pub(crate) fn unzipped(&self) -> u64 {
+        self.limits.max_total_unzipped - self.left
+    }
+
+    /// [`Archive::entry`] for the entry at `index`. What a failed read decompressed counts too.
+    ///
+    /// # Errors
+    ///
+    /// As [`Archive::entry`], and for an index past the last entry.
+    pub(crate) fn entry_at(&mut self, index: usize, limit: u64) -> Result<Vec<u8>> {
         let cap = limit.min(self.limits.max_entry).min(self.left);
-        let file = match self.zip.by_name(name) {
-            Ok(f) => f,
-            Err(::zip::result::ZipError::FileNotFound) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
+        let file = self.zip.by_index(index)?;
         if file.size() > cap {
             return Err(Refusal::TooLarge { max: cap }.into());
         }
-        let out = bytes::read_bounded(file, cap)?;
-        self.left -= out.len() as u64;
-        Ok(Some(out))
+        let mut counted = Counted { inner: file, read: 0 };
+        let out = bytes::read_bounded(&mut counted, cap);
+        // At most `cap + 1` bytes are read, and `cap` is within what is left.
+        self.left -= counted.read.min(self.left);
+        out
     }
 
     /// Decompresses every entry without keeping anything, each within `limits.max_entry` and all
@@ -203,6 +243,33 @@ mod tests {
         let central = out.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
         out[central + 24..central + 28].copy_from_slice(&size.to_le_bytes());
         out
+    }
+
+    /// Entries are named and read by their index; what every read decompressed is counted, a read
+    /// that fails at the end of the entry (its checksum) included, so that a caller can bound what
+    /// many failed reads cost in all.
+    #[test]
+    fn entries_are_listed_by_index_and_failed_reads_are_counted() {
+        let data = zip_of(&[("a", b"hello"), ("dir/b.txt", &[b'y'; 20])]);
+        let mut zip = open(&data, LIMITS, NotZip::Refuse).unwrap().unwrap();
+        assert_eq!(zip.len(), 2);
+        assert_eq!((zip.name(0).as_deref(), zip.name(1).as_deref(), zip.name(2)), (Some("a"), Some("dir/b.txt"), None));
+        assert_eq!(zip.unzipped(), 0, "naming decompresses nothing");
+        assert_eq!(zip.entry_at(1, 60).unwrap().len(), 20);
+        assert_eq!(zip.unzipped(), 20);
+        assert!(zip.entry_at(2, 60).is_err(), "past the last entry");
+
+        // A stored entry whose content was changed: every byte is read, then its checksum fails.
+        let mut w = ::zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file("a", ::zip::write::SimpleFileOptions::default().compression_method(::zip::CompressionMethod::Stored)).unwrap();
+        w.write_all(&[b'x'; 50]).unwrap();
+        let mut damaged = w.finish().unwrap().into_inner();
+        // After the 30-byte local header and the one-byte name.
+        damaged[40] = b'z';
+        let mut zip = open(&damaged, LIMITS, NotZip::Refuse).unwrap().unwrap();
+        let e = zip.entry_at(0, 60).unwrap_err();
+        assert_eq!(refusal(&e), None, "{e:#}");
+        assert_eq!(zip.unzipped(), 50, "what the failed read decompressed counts");
     }
 
     #[test]

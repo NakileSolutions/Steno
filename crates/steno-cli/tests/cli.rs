@@ -416,6 +416,178 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The only file of `dir` whose name matches `prefix` and `suffix`.
+fn only_file(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
+    let files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix) && n.ends_with(suffix)))
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    files[0].clone()
+}
+
+/// Several meetings, then several projects, shared at once (`steno export-selection`: one `.zip` of
+/// `.steno` files) and imported on another install (`steno import <archive>.zip`): the confidential
+/// meeting is left out and named, what is already there is not imported twice, a password protects
+/// each file, a damaged file is named and the others are imported.
+#[test]
+fn selection_archive_to_another_install() {
+    let h = home();
+    let id = meeting_id(h);
+    let dir = std::env::temp_dir().join(format!("steno-cli-selection-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The sender: the daily (received as a meeting file), a confidential meeting and a project
+    // holding the daily.
+    let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sender = dir.join("sender");
+    std::fs::create_dir_all(&sender).unwrap();
+    let out = steno(&sender).args(["import", dir.join(format!("{id}.steno")).to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let daily = String::from_utf8_lossy(&out.stdout).split_whitespace().last().unwrap().to_string();
+    let secret = "2026-11-24-1500-synthetic-budget";
+    let retro = "2026-11-24-1600-synthetic-retro";
+    {
+        let db = steno_core::db::Db::open(&sender.join("steno.db")).unwrap();
+        for (id, title, confidential) in [(secret, "Synthetic budget review", true), (retro, "Synthetic retro", false)] {
+            db.insert_meeting(&steno_core::model::Meeting {
+                id: id.into(),
+                title: Some(title.into()),
+                title_source: Some("user".into()),
+                started_at: "2026-11-24T15:00:00+01:00".into(),
+                ended_at: Some("2026-11-24T15:30:00+01:00".into()),
+                status: "done".into(),
+                confidential,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: None,
+            })
+            .unwrap();
+        }
+        let c = rusqlite::Connection::open(sender.join("steno.db")).unwrap();
+        c.execute(
+            "INSERT INTO projects (id, name, context, created_at) VALUES (1, 'Synthetic project', '', '2026-11-24T09:00:00+01:00')",
+            [],
+        )
+        .unwrap();
+        c.execute("UPDATE meetings SET project_id = 1 WHERE id = ?1", [&daily]).unwrap();
+    }
+    // `--out` is required, and so is one list, not both.
+    assert!(!steno(&sender).args(["export-selection", "--meetings", &daily]).output().unwrap().status.success());
+    let both = steno(&sender).args(["export-selection", "--meetings", &daily, "--projects", "1", "--out", "x"]).output().unwrap();
+    assert!(!both.status.success());
+    assert!(!steno(&sender).args(["export-selection", "--out", "x"]).output().unwrap().status.success());
+
+    let meetings_dir = dir.join("meetings");
+    let out = steno(&sender)
+        .args(["export-selection", "--meetings", &daily, secret, "--transcript", "--out", meetings_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(out.stdout.is_empty(), "nothing on the standard output");
+    assert!(stderr.contains(secret) && stderr.contains("Synthetic budget review") && stderr.contains("confidentielle"), "named: {stderr}");
+    let archive = only_file(&meetings_dir, "steno-reunions-", ".zip");
+    assert!(stderr.contains(&archive.display().to_string()), "{stderr}");
+    let bytes = std::fs::read(&archive).unwrap();
+    assert!(bytes.starts_with(b"PK"), "a zip archive");
+    let inner = format!("{daily}.steno");
+    assert!(bytes.windows(inner.len()).any(|w| w == inner.as_bytes()), "one file named after the meeting");
+    assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()), "nothing of the confidential meeting");
+
+    let other = dir.join("recipient");
+    std::fs::create_dir_all(&other).unwrap();
+    let import = |file: &Path, args: &[&str]| steno(&other).args(["import", file.to_str().unwrap()]).args(args).output().unwrap();
+    assert!(!import(&archive, &["--merge-into", "2026-11-26-0900-anything"]).status.success(), "never merged");
+    let out = import(&archive, &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.starts_with("Réunion importée : ") && printed.contains(&format!("({inner})")), "{printed}");
+    assert!(printed.contains("1 fichier(s) importé(s) sur 1."), "{printed}");
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert_eq!(list.lines().count(), 1, "{list}");
+    assert!(list.contains("Daily ORION") && !list.contains("Synthetic budget"), "{list}");
+    let again = import(&archive, &[]);
+    assert!(again.status.success());
+    assert!(String::from_utf8_lossy(&again.stdout).starts_with("Réunion déjà présente : "), "not imported twice");
+
+    // Projects: one file per project, with its meetings.
+    let projects_dir = dir.join("projects");
+    let out =
+        steno(&sender).args(["export-selection", "--projects", "1", "404", "--out", projects_dir.to_str().unwrap()]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("404") && stderr.contains("introuvable"), "{stderr}");
+    let archive = only_file(&projects_dir, "steno-projets-", ".zip");
+    let fresh = dir.join("recipient-projects");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let out = steno(&fresh).args(["import", archive.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.starts_with("Projet importé : ") && printed.contains("(synthetic-project.steno) — 1 importée(s)"), "{printed}");
+
+    // A password protects each file: the archive is refused without it, imported with it.
+    let password = dir.join("password.txt");
+    std::fs::write(&password, "synthétique 42\n").unwrap();
+    let locked_dir = dir.join("locked");
+    let out = steno(&sender)
+        .args([
+            "export-selection",
+            "--meetings",
+            &daily,
+            "--password-file",
+            password.to_str().unwrap(),
+            "--out",
+            locked_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let locked = only_file(&locked_dir, "steno-reunions-", ".zip");
+    assert!(std::fs::read(&locked).unwrap().windows(9).any(|w| w == b"STENOENC\x01"), "the file inside is protected");
+    let third = dir.join("recipient-locked");
+    std::fs::create_dir_all(&third).unwrap();
+    let out = steno(&third).args(["import", locked.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--password-file") && err.contains("protégé par un mot de passe"), "{err}");
+    let out = steno(&third).args(["import", locked.to_str().unwrap(), "--password-file", password.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("Réunion importée : "));
+
+    // A damaged file (a byte of its stored content changed) is named, the other is imported; exit
+    // code 1.
+    let out = steno(&sender)
+        .args(["export-selection", "--meetings", retro, &daily, "--out", dir.join("two").to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let mut damaged = std::fs::read(only_file(&dir.join("two"), "steno-reunions-", ".zip")).unwrap();
+    // The first entry's local header: its name and extra field lengths, then its content.
+    assert!(damaged.starts_with(b"PK\x03\x04"));
+    let name_len = usize::from(u16::from_le_bytes([damaged[26], damaged[27]]));
+    let extra_len = usize::from(u16::from_le_bytes([damaged[28], damaged[29]]));
+    assert_eq!(&damaged[30..30 + name_len], format!("{retro}.steno").as_bytes());
+    damaged[30 + name_len + extra_len + 40] ^= 0xff;
+    let damaged_file = dir.join("damaged.zip");
+    std::fs::write(&damaged_file, &damaged).unwrap();
+    let fourth = dir.join("recipient-damaged");
+    std::fs::create_dir_all(&fourth).unwrap();
+    let out = steno(&fourth).args(["import", damaged_file.to_str().unwrap()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(printed.contains(&format!("Non importé : {retro}.steno — fichier endommagé dans l'archive")), "{printed}");
+    assert!(printed.contains(&format!("({inner})")) && printed.contains("1 fichier(s) importé(s) sur 2."), "{printed}");
+    let list = String::from_utf8_lossy(&steno(&fourth).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert!(list.contains("Daily ORION") && !list.contains("Synthetic retro"), "{list}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `steno import` reads a bounded amount whatever size the file declares: a device that never ends
 /// (size 0 for the file system) is refused once past the limit.
 #[cfg(unix)]

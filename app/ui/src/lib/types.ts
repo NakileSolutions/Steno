@@ -266,6 +266,50 @@ export type OpenedMeetingFile = {
   preview: SharePreview;
 };
 
+/** The items shared at once in one archive: meetings, or projects (with their meetings). */
+export type ShareSelection = { meetingIds: string[] } | { projectIds: number[] };
+
+/** A selected item left out of the archive, named before it is written. */
+export type SelectionLeftOut = {
+  /** The meeting's id, or the project's. */
+  id: string | number;
+  /** The meeting's title or the project's name; `null` when there is none, or not found. */
+  title: string | null;
+  reason: 'confidential' | 'planned' | 'live' | 'not_found';
+};
+
+/** What sharing a selection does (`preview_share_selection`: nothing written; or once written). */
+export type SelectionShare = {
+  /** `.steno` files in the archive: one per meeting, or per project. */
+  files: number;
+  left_out: SelectionLeftOut[];
+  /** Projects only: their meetings left out of their files. */
+  meetings_left_out: LeftOutMeeting[];
+};
+
+/** The archive of a selection (`export_selection_archive`), in base64, with its proposed name. */
+export type SelectionArchive = SelectionShare & { data: string; name: string };
+
+/** The archive of a selection saved by the app (`save_selection_archive`). */
+export type SavedSelectionArchive = SelectionShare & { path: string };
+
+/** A `.steno` file of an archive (`inspect_archive`): what it holds, or why it cannot be read. */
+export type ArchiveFilePreview = { name: string; preview: SharePreview | null; error: string | null };
+
+/** What an archive of `.steno` files holds, file by file, in its order. */
+export type ArchivePreview = { files: ArchiveFilePreview[] };
+
+/** What importing a file of an archive did: a meeting file, a project file, or why it was not imported. */
+export type ArchiveFileOutcome = {
+  name: string;
+  meeting: ImportOutcome | null;
+  project: ProjectImportOutcome | null;
+  error: string | null;
+};
+
+/** What importing an archive did (`import_archive`), file by file. */
+export type ArchiveImportOutcome = { files: ArchiveFileOutcome[] };
+
 export type SearchHit = {
   meeting_id: string;
   title: string | null;

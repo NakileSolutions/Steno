@@ -765,16 +765,16 @@ as the main engine, `ask` with a question, `ask_history`, `correlate`, `check_pr
 `refresh_project_status`, `prepare_questions`, `prepare_apply` and `template_from_example` are
 refused, whatever calls them: app, menu bar panel, CLI, HTTP backend) or `PasswordRequired` (a
 `.steno` file protected by a password, read without one: `inspect_meeting_file`,
-`import_meeting_file`, `merge_meeting_file`, `import_project_file`, `open_meeting_file`); the HTTP backend (§7) answers a status from it.
+`import_meeting_file`, `merge_meeting_file`, `import_project_file`, `open_meeting_file`, and an archive of `.steno` files holding a protected file: `inspect_archive`, `import_archive`); the HTTP backend (§7) answers a status from it.
 The failures the interface tells apart carry a stable **code**, which it matches instead of the
 text: `password_required` (`ApiError::code`). The app's `inspect_meeting_file`,
-`import_meeting_file`, `merge_meeting_file`, `import_project_file` and `open_meeting_file` reject with `{ message: string, code: string | null }`
+`import_meeting_file`, `merge_meeting_file`, `import_project_file`, `open_meeting_file`, `inspect_archive` and `import_archive` reject with `{ message: string, code: string | null }`
 instead of a string, the HTTP backend adds `"code"` to its error body, and the interface reads
 both into an `ApiError` (`app/ui/src/lib/errors.ts`).
 
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data (and the
-previews of a bulk deletion), install an update, write a file, export, import or merge a `.steno` file or request a permission only answer the main window
+previews of a bulk deletion), install an update, write a file, export, import or merge a `.steno` file (or an archive of them) or request a permission only answer the main window
 (`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
 bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
@@ -864,6 +864,22 @@ type BulkSkipped<Id> = { id: Id; title: string | null /* meeting title or projec
     | "planned" /* a meeting that has not taken place yet */ | "not_found" | "failed" /* its deletion failed: cause in steno.log */ };
 // A `.steno` file read from a path (`open_meeting_file`): imported as previewed.
 type OpenedMeetingFile = { data: string /* the file as read, in base64: what `import_meeting_file` takes */; preview: SharePreview };
+// Several meetings, or several projects, shared at once: a `.zip` of `.steno` files ("`.steno` files", Archives).
+type SelectionLeftOut = { id: string | number /* the meeting's id, or the project's */;
+  title: string | null /* meeting title or project name; null when none or not found */;
+  reason: "confidential" | "planned" | "live" | "not_found" };
+type SelectionShare = { files: number /* `.steno` files in the archive: one per meeting, or per project */;
+  left_out: SelectionLeftOut[] /* selected items left out, in the order given: never shared, never silent */;
+  meetings_left_out: LeftOutMeeting[] /* projects only: their meetings left out of their files */ };
+type SelectionArchive = SelectionShare & { data: string /* the archive, in base64 */; name: string /* proposed file name */ };
+type SavedSelectionArchive = SelectionShare & { path: string };
+// What an archive of `.steno` files holds (`inspect_archive`) and what its import did (`import_archive`), file by file, in its order.
+type ArchivePreview = { files: { name: string /* its file name in the archive */;
+  preview: SharePreview | null /* as `inspect_meeting_file` says it, without merge candidates; null when it cannot be read */;
+  error: string | null /* why it cannot be read */ }[] };
+type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | null /* a meeting file */;
+  project: ProjectImportOutcome | null /* a project file */;
+  error: string | null /* not imported (unreadable, or its import failed): nothing of it written */ }[] };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
   kind: "segment" | "report"; snippet: string; ts: string | null };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
@@ -993,6 +1009,11 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `save_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string \| null` (app: "Save as…" window — default name `<meeting id>.steno`, `.steno` filter — then the file written by the core, the same as `export_meeting_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app). The binary counterpart of `save_export` |
 | `open_meeting_file` | `path: string, password?: string` | `OpenedMeetingFile`: the `.steno` file at `path` read by the core, of either kind, and what it holds (as `inspect_meeting_file`, with the same `password` refusals); `data` is the file as read (still protected: the import takes the same password); nothing is written. Only a regular file named `*.steno` (any case) is read, 32 MB at most, plus 77 bytes for a protected file (see "`.steno` files", Opening a file) |
 | `take_opened_files` | — | `string[]` (app: paths of the `.steno` files the OS asked Sténo to open since the last call, oldest first, taken once; `[]` outside the app) |
+| `preview_share_selection` | `meetingIds?: string[], projectIds?: number[]` (exactly one of them) | `SelectionShare`: what sharing these meetings, or these projects, at once would do now ("`.steno` files", Archives): how many files, the items left out with their reason (a confidential, planned or live meeting, a confidential project, an unknown id) and, for projects, the meetings left out of their files. Nothing is written. Ids: [Selection ids](#selection-ids) (§9) |
+| `export_selection_archive` | `meetingIds?: string[], projectIds?: number[]` (exactly one), `transcript?: boolean` (default `false`), `password?: string` | `SelectionArchive`: the archive in base64, its proposed name, and what was left out (each item checked again as its file is written). Gives each item shared its share id the first time. Refused for a password of fewer than 8 or more than 1,024 characters (checked first: nothing gets a share id then), when nothing can be shared (« aucun élément à partager »), over the archive's limits, and as `export_meeting_file` / `export_project_file` refuse a file otherwise |
+| `save_selection_archive` | as `export_selection_archive` | `SavedSelectionArchive \| null` (app: "Save as…" window — default name `steno-reunions-<date>.zip` or `steno-projets-<date>.zip`, `.zip` filter — then the archive written by the core, the same as `export_selection_archive`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; where it was written and what it holds, or null if cancelled or outside the app) |
+| `inspect_archive` | `data: string` (base64, 32 MB at most), `password?: string` | `ArchivePreview`: each `.steno` file of the archive and what it holds, as `inspect_meeting_file` says it (the local meetings and project it already is), or why it cannot be read; nothing is written. An archive holding a protected file, without `password`: `PasswordRequired` (code `password_required`); a password that does not open its first protected file: « mot de passe incorrect ou fichier endommagé » (`Failed`) |
+| `import_archive` | `data: string` (base64, 32 MB at most), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ArchiveImportOutcome`: each file imported in its own transaction ("`.steno` files", Archives): a meeting file as by `import_meeting_file`, into `projectId` (none: no project); a project file as by `import_project_file`, into the project already imported from a file of the same project when it is not archived, otherwise into a new one; `confidential` and `update` as there. A file that cannot be read, or whose import fails, is listed with its reason and nothing of it is written; the others are imported. Never merged. One `steno://meetings` at the end, when something was written. Refused, writing nothing, for an unknown or archived `projectId`, and as `inspect_archive` refuses the archive |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
 | `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
@@ -1265,7 +1286,7 @@ only when the box is ticked, and the fields are emptied when the window closes. 
 elsewhere (web interface, fake backend).
 
 **Opening a file.** Every way in leads to the same flow: Meetings → « Ouvrir un fichier Sténo… »
-and the ⌘K palette (a file picker filtered on `.steno`; the interface reads the file in base64,
+and the ⌘K palette (a file picker filtered on `.steno` and `.zip`, an archive of them: Archives below; the interface reads the file in base64,
 refuses one over 32 MB + 77 bytes before reading it, and calls `inspect_meeting_file`), or the OS
 (below: `open_meeting_file`). A protected file is first refused with the code `password_required`:
 a password window (« Fichier protégé par un mot de passe ») asks for it and calls the same command
@@ -1386,6 +1407,84 @@ yet ».
   the import the project opens and a message says how many meetings were imported, already there or
   updated.
 
+**Archives** (`.zip`; `crates/steno-core/src/share/archive.rs`, `crates/steno-core/src/core/share_selection.rs`).
+Several meetings, or several projects with their meetings, shared at once: one `.steno` file per
+meeting, or per project, in one zip archive. Each file is exactly the one shared alone (same format,
+version, rules and optional password), so that each one also opens on its own once the archive is
+unzipped; the archive itself has no manifest.
+
+- Writing (`export_selection_archive`, `save_selection_archive`, `steno export-selection
+  --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]`): the
+  sender chooses once whether the transcripts go in, and may give one password, which protects each
+  file on its own (Protected files: a new salt and nonce for each, the export costs). Each meeting is
+  written as by `export_meeting_file`, each project as by `export_project_file`. A confidential,
+  planned or live meeting, a confidential project and an unknown id are left out
+  (`SelectionLeftOut`), and so are the meetings left out of each project's file
+  (`meetings_left_out`): all are named before the archive is written (`preview_share_selection`; the
+  CLI names them on the standard error). An item that becomes one of them while the archive is
+  written is left out then, and returned with the archive. The files are at the top of the archive,
+  stored as they are (compressed already, or encrypted), in the order given, named `<meeting
+  id>.steno` or after the project (as `save_project_file` names it); a name already given (compared
+  without case) becomes `<name>-2.steno`, `<name>-3.steno`… At most 500 files and 32 MB (« archive
+  too large (over 32 MB): share fewer items at a time, or without the transcripts »); nothing that can
+  be shared: « nothing to share ». Proposed name: `steno-reunions-<date>.zip` or
+  `steno-projets-<date>.zip` (`steno-meetings-…`, `steno-projects-…` in English), the local date.
+- Reading (untrusted input, `inbound::zip`): 32 MB at most (the base64 checked before decoding: the
+  size of a single file, so that an archive takes the same ways in), 1,100 zip entries at most (500
+  files, the copy of each one that macOS adds under `__MACOSX/` when it compresses them, and room for
+  folders and notes), every name read before anything is decompressed. Only the entries whose file
+  name ends with `.steno` (any case) are read, in any folder, except what macOS adds (`__MACOSX/`,
+  `._<name>`); the others are ignored. Refused as a whole: not a zip archive (« this file is not an
+  archive of Sténo files »); an entry named `*.zip` (« archive inside the archive: unzip it, then open
+  its Sténo files »); more than 500 `.steno` entries (« too many Sténo files in the archive (over
+  500) »); none (« no Sténo file in this archive »; a `.steno` file given as an archive: « this file
+  is a Sténo file, not an archive: rename it to .steno to open it »); entries that decompress to more
+  than 64 MB in all; files whose contents decompress to more than 512 MB in all (each file within its
+  own 128 MB: the reading stops at the first file past the bound). Each `.steno` entry is read with a
+  bound (32 MB + 77 bytes once decompressed) whatever size it declares, then checked exactly as a file
+  received alone (Reading, Protected files, Project files above). A file that cannot be read (too
+  large, damaged, not a Sténo file, invalid) is listed with its reason and never imported; the others
+  are still read.
+- Password: an archive holding a protected file needs it (`PasswordRequired`, code
+  `password_required`, before anything is decrypted), and it must open the first protected file in
+  the archive's order: otherwise the archive is refused with « wrong password or damaged file », and
+  the password window lets the user try again. Once a protected file opened with it, a protected file
+  it does not open is listed with that reason. The archive itself is not encrypted: the names of its
+  files (meeting ids, project names) are readable without the password, as a single file's name is.
+- Import (`import_archive`, `steno import <archive>.zip [--project <id>] [--confidential] [--update]
+  [--password-file <file>]`): each file in its own transaction, in the archive's order, exactly as
+  when it is received alone. A meeting file (`import_meeting_file`) goes into the one project chosen
+  for all (none by default; it must exist and not be archived, checked before anything is imported);
+  a project file (`import_project_file`) goes into the project already imported from a file of the
+  same project when it is not archived, otherwise into a new project made of its template.
+  `confidential` makes the new meetings and projects confidential, `update` updates the newer exports
+  of meetings imported before, as for a single file. Meetings and projects already here are neither
+  duplicated nor moved. A file that cannot be read, or whose import fails, is listed with its reason
+  (`error`) and nothing of it is written; the others are imported (the CLI exits with 1 when a file
+  was not imported). Never merged: a meeting file goes into one of the user's meetings only on its
+  own (Merge above). No AI call, no job (except the summary of a merged meeting updated, as for a
+  single file). One `steno://meetings` at the end, when something was written.
+- In the app. The selection bar of the meetings list and of the projects list offers « Partager… »
+  next to « Supprimer… ». Its window (« Partager N réunions », « Partager N projets ») says that each
+  meeting (each project, with its meetings) becomes a Sténo file and that they all go in one `.zip`,
+  lists what is left out with the reason before anything is written (`preview_share_selection`), or
+  says that nothing can be shared, asks once whether the transcripts go in (unticked by default) and
+  offers the password as for one file; then `save_selection_archive` in the app, or
+  `export_selection_archive` and a download elsewhere. An item left out while the archive was written
+  is named in a message. « Ouvrir un fichier Sténo… » and the ⌘K palette also take a `.zip`: the
+  interface refuses one over 32 MB before reading it, then calls `inspect_archive` (and the password
+  window for a protected one). Its confirmation window (« Importer une archive ») lists every file:
+  each meeting with its date, each project with its number of meetings, those already here marked
+  (« déjà présente », « version plus récente », « projet déjà importé »), those that cannot be read
+  with their reason, and whether the transcripts are in them. For the meetings, one project for all
+  (none by default, or an existing non-archived one); for the projects, a note that each one becomes a
+  new project or goes to the one already imported from it; « Confidentiel » (unticked by default);
+  and, when some meetings are newer exports of meetings imported before, « Mettre à jour » those
+  (unticked by default). Nothing is imported before « Importer »; then a message counts the meetings
+  and projects imported, those already there and updated, and names the files not imported.
+- The OS: Sténo does not declare `.zip` files, which stay with the system's archive tool; each
+  `.steno` file an archive holds opens on its own once unzipped (Opening from the OS above).
+
 ### Événements (`listen`)
 
 | Événement | Charge |
@@ -1432,7 +1531,7 @@ l'interface sur la même origine. Open the address it prints at start,
   engine, §4) → 409, `PasswordRequired` (a protected `.steno` file without its password) → 422,
   its body also carrying `"code": "password_required"` (the interface matches the code, never the
   text). A body that is not valid JSON is refused with 400 before the dispatcher. A body
-  of more than 48 MB (50,331,648 bytes), room for a `.steno` file of 32 MB in base64 inside its
+  of more than 48 MB (50,331,648 bytes), room for a `.steno` file (or an archive of them) of 32 MB in base64 inside its
   arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
@@ -1503,6 +1602,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | `.steno` files | a file the user receives, a meeting or a project (`inspect_meeting_file`, `import_meeting_file`, `merge_meeting_file`, `import_project_file`, `steno import`) | [§5 `.steno` files](#steno-files), and its Project files (`project.json`, 2,000 meetings at most, 2,100 zip entries); protected by a password: Protected files there (magic, container version, bounded Argon2id costs checked before any derivation, size, AEAD over the whole header) |
 | Passwords of `.steno` files | typed by the user (`password` of the `.steno` commands) or read from `steno … --password-file` | [§5 `.steno` files](#steno-files), Protected files: 8 to 1,024 characters, used as typed; [CLI files](#cli-files) below |
 | Paths from the OS | a `.steno` file the OS asks the app to open: double-click, « Open with », `steno-app <file>` (`take_opened_files`, `open_meeting_file`) | [§5 `.steno` files](#steno-files), Opening from the OS |
+| Archives of `.steno` files | a `.zip` the user receives (`inspect_archive`, `import_archive`, `steno import <file>.zip`) | [§5 `.steno` files](#steno-files), Archives: 32 MB, 1,100 zip entries, 500 `.steno` files, 64 MB decompressed from the entries and 512 MB from their files' contents in all; each file checked as one received alone |
 | Attached documents | the user's files added to a meeting or a project (`add_context_file`, `add_project_file`) | [§5 Commandes](#commandes), `add_context_file` |
 | `report.templates` | settings saved by the user or imported with team settings | [§4 Réglages](#4-réglages), `report.templates` |
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |
@@ -1518,6 +1618,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | MCP requests | the MCP client of the user's agent (`steno mcp`) | [MCP requests](#mcp-requests) below |
 | HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
 | Bulk deletion ids | the lists of meetings or projects to delete (`delete_meetings`, `delete_projects` and their previews; `steno meetings delete`) | [Bulk deletion ids](#bulk-deletion-ids) below |
+| Selection ids | the lists of meetings or projects to share at once (`preview_share_selection`, `export_selection_archive`, `save_selection_archive`; `steno export-selection`) | [Selection ids](#selection-ids) below |
 | CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
 | Update metadata | the description of a new version, read when checking for updates | [Update metadata](#update-metadata) below |
 | Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
@@ -1559,6 +1660,20 @@ answers these as an invalid argument (400).
 Cleaned: a repeated id is kept once, where it first appears. An empty list deletes nothing.
 Then each id is looked up: an unknown one is left out (`not_found`), never an error.
 
+### Selection ids
+
+The `meetingIds` or `projectIds` of `preview_share_selection`, `export_selection_archive` and
+`save_selection_archive` (from the interface or a `steno serve` client), and the ids given to
+`steno export-selection` (`--meetings` or `--projects`). Exactly one of the two lists (« give
+meetingIds or projectIds, one of them »). Checked by `crates/steno-core/src/core/share_selection.rs`
+with `inbound::list` (`checked_ids`), in the core whatever calls it, and by the HTTP dispatcher as it
+reads the request (`inbound::list::bounded`: at most 1,000 and one more items kept).
+Refused as a whole, nothing read or written: more than 500 ids, counted as given (« too many items in
+meetingIds (over 500) »: an archive holds at most 500 files); an id, or a value, refused as for
+[Bulk deletion ids](#bulk-deletion-ids) above. The HTTP API answers these as an invalid argument (400).
+Cleaned: a repeated id is kept once, where it first appears. Then each id is looked up: an unknown one
+is left out (`not_found`), never an error.
+
 ### CLI files
 
 The files given to the `steno` CLI are read with a bound, whatever size the file system reports
@@ -1569,7 +1684,8 @@ for them (a device or a pipe reports none): at most the bound and one byte are r
 | Command | Bound | Then |
 |---|---|---|
 | `steno import <file>` | 32 MB, plus 77 bytes for a protected file | the `.steno` file contract ([§5](#steno-files)) |
-| `--password-file <file>` (`steno export --format steno`, `steno export-project`, `steno import`) | 4 KB (`share::crypt::read_password_file`) | text (UTF-8); its first line, without its line break (`\n` or `\r\n`), is the password, used as typed; the rest is not used. A password is never taken from the command line, where the other programs of the computer could read it |
+| `steno import <file>.zip` | 32 MB (only a regular file is opened) | the archive contract ([§5](#steno-files), Archives) |
+| `--password-file <file>` (`steno export --format steno`, `steno export-project`, `steno export-selection`, `steno import`) | 4 KB (`share::crypt::read_password_file`) | text (UTF-8); its first line, without its line break (`\n` or `\r\n`), is the password, used as typed; the rest is not used. A password is never taken from the command line, where the other programs of the computer could read it |
 | `steno settings import <file>` | 1 MB, the team settings import's own | text (UTF-8), then the team settings import contract ([§4](#4-réglages)) |
 | `steno replay <file>` (and `steno simulate <file>`, which runs it) | 16 MB, about 190 times the 45-minute sample meeting (`fixtures/daily-45min.jsonl`, 87 KB) | text (UTF-8) in JSON lines ([§2](#2-protocole-du-sidecar-steno-audio)); a line that is not JSON is skipped |
 

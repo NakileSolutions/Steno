@@ -23,7 +23,13 @@
 //!
 //! A `meeting` file may also be merged into one of the recipient's meetings instead of becoming a
 //! new one (`merge` holds the rules of what the meeting already has).
+//!
+//! Several meetings or projects shared at once travel as a `.zip` of `.steno` files, one per
+//! meeting or project ([`archive`]).
 
+pub mod archive;
+#[cfg(test)]
+mod archive_tests;
 pub mod crypt;
 pub(crate) mod merge;
 #[cfg(test)]
@@ -45,7 +51,7 @@ use std::borrow::Cow;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
-pub use crypt::{Password, PasswordRequired};
+pub use crypt::{Password, PasswordRequired, WrongPassword};
 
 /// `format` of every `.steno` manifest.
 pub const FORMAT: &str = "steno";
@@ -631,14 +637,28 @@ pub fn read(bytes: &[u8]) -> Result<SharedFile> {
 /// [`read`], `now` being the current time (an export date further than [`MAX_CLOCK_AHEAD`] after
 /// it is refused).
 pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> {
+    read_counted(bytes, now).0
+}
+
+/// [`read_at`], and the bytes its reading decompressed, whether it succeeded or not: an archive of
+/// `.steno` files ([`archive`]) bounds what all of its files decompress.
+pub(crate) fn read_counted(bytes: &[u8], now: jiff::Timestamp) -> (Result<SharedFile>, u64) {
     if bytes.len() > MAX_FILE_BYTES {
-        return Err(too_large());
+        return (Err(too_large()), 0);
     }
     let limits = Limits { max_entries: MAX_ENTRIES, max_total_unzipped: MAX_UNZIPPED_BYTES, max_entry: MAX_UNZIPPED_BYTES };
-    let Some(mut zip) = inbound::zip::open(bytes, limits, NotZip::Refuse).map_err(archive_refused)? else {
-        bail!("ce fichier n'est pas un fichier Sténo");
+    let mut zip = match inbound::zip::open(bytes, limits, NotZip::Refuse) {
+        Ok(Some(zip)) => zip,
+        Ok(None) => return (Err(anyhow!("ce fichier n'est pas un fichier Sténo")), 0),
+        Err(e) => return (Err(archive_refused(e)), 0),
     };
-    let Some(raw) = entry(&mut zip, "manifest.json", MAX_MANIFEST_BYTES)? else {
+    let file = read_entries(&mut zip, now);
+    (file, zip.unzipped())
+}
+
+/// The content of a `.steno` file opened by [`read_counted`], checked.
+fn read_entries(zip: &mut inbound::zip::Archive<'_>, now: jiff::Timestamp) -> Result<SharedFile> {
+    let Some(raw) = entry(zip, "manifest.json", MAX_MANIFEST_BYTES)? else {
         bail!("ce fichier n'est pas un fichier Sténo");
     };
     // Format, version and kind first: another program's `manifest.json`, or a newer Sténo's,
@@ -658,7 +678,7 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
     }
     let manifest = checked_manifest(serde_json::from_value(value).map_err(|e| unreadable("manifest.json", e))?, now)?;
     let project = if manifest.kind == KIND_PROJECT {
-        let raw = entry(&mut zip, "project.json", MAX_PROJECT_BYTES)?.ok_or_else(|| invalid("project.json absent".into()))?;
+        let raw = entry(zip, "project.json", MAX_PROJECT_BYTES)?.ok_or_else(|| invalid("project.json absent".into()))?;
         let p: SharedProject = serde_json::from_slice(&raw).map_err(|e| unreadable("project.json", e))?;
         Some(checked_project(p)?)
     } else {
@@ -667,7 +687,7 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
     let mut meetings = vec![];
     for id in &manifest.meetings {
         let name = format!("meetings/{id}.json");
-        let raw = entry(&mut zip, &name, MAX_UNZIPPED_BYTES)?.ok_or_else(|| invalid(format!("réunion {id} absente")))?;
+        let raw = entry(zip, &name, MAX_UNZIPPED_BYTES)?.ok_or_else(|| invalid(format!("réunion {id} absente")))?;
         let m: SharedMeeting = serde_json::from_slice(&raw).map_err(|e| unreadable(&name, e))?;
         let m = checked_meeting(m, now)?;
         if m.share_id != *id {
