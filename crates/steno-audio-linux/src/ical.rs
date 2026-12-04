@@ -387,7 +387,19 @@ fn month_days(first: Date, rule: &RRule, default_day: i8) -> Vec<Date> {
     days
 }
 
+/// `UNTIL` as a wall-clock time in `zone`, the event's zone, where the expansion compares it.
+/// RFC 5545 (§3.3.10) writes it in UTC when `DTSTART` has a `TZID`: that is an instant, read in
+/// the event's zone (08:30 UTC is 09:30 in Paris). A floating or date-only `UNTIL` is already a
+/// wall-clock time.
+fn until_wall_clock(until: &IcalTime, zone: &TimeZone) -> DateTime {
+    if until.zone != Zone::Utc {
+        return until.naive;
+    }
+    TimeZone::UTC.to_zoned_datetime(until.naive).map(|t| t.with_time_zone(zone.clone()).datetime()).unwrap_or(until.naive)
+}
+
 /// Débuts des occurrences (heure locale du fuseau de l'événement), dans l'ordre, jusqu'à `until_naive`.
+/// `rule.until` is compared as a wall-clock time in that zone: `expand` converts a UTC one first.
 /// Expansion stops at the first step that would leave the range of `Date`.
 pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
     let time = start.time();
@@ -596,9 +608,18 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
             .collect();
         let recurring = get(ev, "RRULE").is_some();
         let starts: Vec<DateTime> = match get(ev, "RRULE").and_then(|r| parse_rrule(&r.value)) {
-            Some(rule) => {
+            Some(mut rule) => {
                 // Horizon dans l'heure du fuseau de l'événement (large d'un jour pour les décalages).
                 let horizon = to.datetime().checked_add(SignedDuration::from_hours(24)).unwrap_or(DateTime::MAX);
+                // A floating start is read in the system time zone (`localize`), so its UNTIL too.
+                let zone = match &dtstart.zone {
+                    Zone::Utc => TimeZone::UTC,
+                    Zone::Floating => TimeZone::system(),
+                    Zone::Tz(z) => z.clone(),
+                };
+                if let Some(until) = &mut rule.until {
+                    *until = IcalTime { naive: until_wall_clock(until, &zone), zone: dtstart.zone.clone(), date_only: until.date_only };
+                }
                 occurrences(dtstart.naive, &rule, horizon, 5_000)
             }
             None => vec![dtstart.naive],
@@ -718,6 +739,47 @@ mod tests {
         // Quotidien tous les 2 jours jusqu'à une date.
         let r = parse_rrule("FREQ=DAILY;INTERVAL=2;UNTIL=20260205T000000Z").unwrap();
         assert_eq!(occurrences(start, &r, horizon, 100).len(), 3);
+    }
+
+    /// Starts, as wall-clock times in `tz`, of the occurrences of a one-event calendar.
+    fn starts_in(dtstart: &str, rrule: &str, tz: &str) -> Vec<String> {
+        let ics = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:serie\r\nSUMMARY:Point Nova\r\nDTSTART;TZID={tz}:{dtstart}\r\nDURATION:PT30M\r\nRRULE:{rrule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let zone = resolve_tz(tz).unwrap();
+        let occ = expand(&vevents(&ics), &local("2026-10-01T00:00:00Z"), &local("2027-01-31T00:00:00Z"));
+        occ.iter().map(|o| o.start.with_time_zone(zone.clone()).strftime("%m-%d %H:%M").to_string()).collect()
+    }
+
+    #[test]
+    fn a_utc_until_is_an_instant_in_every_event_zone() {
+        // RFC 5545 §3.3.10: with a TZID, UNTIL is in UTC; here it is the last occurrence itself.
+        let weekly = ["11-03 09:30", "11-10 09:30", "11-17 09:30", "11-24 09:30"];
+        assert_eq!(starts_in("20261103T093000", "FREQ=WEEKLY;UNTIL=20261124T083000Z", "Europe/Paris"), weekly);
+        assert_eq!(starts_in("20261103T093000", "FREQ=WEEKLY;UNTIL=20261124T003000Z", "Asia/Tokyo"), weekly);
+        assert_eq!(starts_in("20261103T093000", "FREQ=WEEKLY;UNTIL=20261124T143000Z", "America/New_York"), weekly);
+        // West of UTC, a bound one hour before the 22:00 occurrence of 24 November excludes it.
+        assert_eq!(starts_in("20261122T220000", "FREQ=DAILY;UNTIL=20261125T020000Z", "America/New_York"), ["11-22 22:00", "11-23 22:00"]);
+        // Across a daylight saving change: 09:30 in Paris is 07:30 UTC in summer, 08:30 in winter.
+        assert_eq!(
+            starts_in("20261020T093000", "FREQ=WEEKLY;UNTIL=20261103T083000Z", "Europe/Paris"),
+            ["10-20 09:30", "10-27 09:30", "11-03 09:30"]
+        );
+    }
+
+    #[test]
+    fn until_wall_clock_reads_a_utc_bound_in_the_event_zone() {
+        let paris = resolve_tz("Europe/Paris").unwrap();
+        let new_york = resolve_tz("America/New_York").unwrap();
+        let utc = parse_time("20261124T083000Z", None).unwrap();
+        assert_eq!(until_wall_clock(&utc, &paris), at(2026, 11, 24, 9, 30));
+        assert_eq!(until_wall_clock(&utc, &new_york), at(2026, 11, 24, 3, 30));
+        assert_eq!(until_wall_clock(&utc, &TimeZone::UTC), at(2026, 11, 24, 8, 30));
+        // A floating or date-only bound is already a wall-clock time.
+        for floating in ["20261124T083000", "20261124"] {
+            let t = parse_time(floating, None).unwrap();
+            assert_eq!(until_wall_clock(&t, &paris), t.naive, "{floating}");
+        }
     }
 
     fn days_of(first: Date, rule: &str) -> Vec<i8> {

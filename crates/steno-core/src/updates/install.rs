@@ -128,18 +128,39 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
         other => bail!("les sources ne suivent pas le dépôt officiel ({}) : mettez à jour à la main", other.unwrap_or_default()),
     }
     git(dir, &["fetch", "--tags", "--force", "origin"])?;
-    let version = tag.strip_prefix('v').unwrap_or(tag);
     let oid =
         git(dir, &["rev-parse", "--verify", &format!("refs/tags/{tag}^{{commit}}")]).with_context(|| format!("tag {tag} introuvable"))?;
     let signature = verify_tag(dir, tag, RELEASE_SIGNERS)?;
     writeln!(f, "{signature}")?;
-    check_release_commit(dir, version, &oid)?;
+    build_release(dir, tag, &oid, &mut f, log)?;
+    writeln!(f, "=== terminé ===")?;
+    Ok(())
+}
+
+/// File in the clone's git folder naming the release commit whose build started and did not
+/// finish (failed or interrupted): a retry may build that commit again.
+const UNFINISHED_BUILD: &str = "steno-update-build";
+
+/// Moves the clone to the release commit `oid` of `tag` (signature already verified), then
+/// `make install`. The commit is written to [`UNFINISHED_BUILD`] before the clone moves and the
+/// file is removed once the build succeeded, so that after a failed build the clone, left on
+/// the release commit, is not refused as "already at this version" on the next attempt.
+pub(super) fn build_release(dir: &Path, tag: &str, oid: &str, f: &mut std::fs::File, log: &Path) -> Result<()> {
+    use std::io::Write;
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let unfinished = dir.join(git(dir, &["rev-parse", "--git-path", UNFINISHED_BUILD])?);
+    let retry = std::fs::read_to_string(&unfinished).is_ok_and(|c| c.trim() == oid);
+    check_release_commit(dir, version, oid, retry)?;
+    if retry && git(dir, &["rev-parse", "HEAD"])? == oid {
+        writeln!(f, "the previous build of {tag} did not finish: building it again")?;
+    }
+    std::fs::write(&unfinished, oid)?;
     match git(dir, &["symbolic-ref", "-q", "--short", "HEAD"]) {
         Ok(b) if b == "main" => {
-            git(dir, &["merge", "--ff-only", &oid]).context("les sources ont divergé de la version publiée")?;
+            git(dir, &["merge", "--ff-only", oid]).context("les sources ont divergé de la version publiée")?;
         }
         _ => {
-            git(dir, &["checkout", "-q", &oid])?;
+            git(dir, &["checkout", "-q", oid])?;
         }
     }
     // Build exactly the signed commit, unmodified.
@@ -158,7 +179,7 @@ fn run_install(dir: &Path, tag: &str, log: &Path) -> Result<()> {
     if !out.success() {
         bail!("`make install` a échoué (voir {})", log.display());
     }
-    writeln!(f, "=== terminé ===")?;
+    let _ = std::fs::remove_file(&unfinished);
     Ok(())
 }
 

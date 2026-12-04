@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { initRecent, recent } from '../meetings.svelte';
 
+// The fake backend's sample meetings are placed at fixed times of the current day (the daily at
+// 09:30), so before 09:30 they would lie in the future and sort above a meeting started now. The
+// clock is set to midday before the fake backend builds them (only `Date` is faked: its replies
+// still come after a real short delay).
+vi.hoisted(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+});
+
 // The sidebar's "Récentes" list, against the fake backend (`mock.ts`, which answers after a short delay).
 describe('initRecent', () => {
   it('lists the meetings held and the live one, never the planned ones, however many are planned', async () => {
