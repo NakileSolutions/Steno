@@ -89,7 +89,10 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `jobs.type = 'diarize'`: retranscription with the final model, then diarization, of a
   finished meeting. One runs at a time (both load large models in the audio sidecar and
   read the whole recording); the others stay `pending` until it ends. Not an AI job: it
-  never waits behind `agent.max_parallel`.
+  never waits behind `agent.max_parallel`. A core without a live session (`steno jobs --run`,
+  `steno ask` while the app is not running) never claims it: it stays `pending` for the app,
+  which alone reaches the sidecar (run without it, the summary would name nobody and delete the
+  recording). `steno jobs` marks it as waiting for the app.
 - `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
   before any other job (oldest first among them, then the other jobs oldest first), and may use one
   slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,

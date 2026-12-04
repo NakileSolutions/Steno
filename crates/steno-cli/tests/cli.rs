@@ -802,6 +802,43 @@ fn meetings_delete_asks_for_yes_then_deletes() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// `steno jobs --run` has no audio sidecar: a pending diarization stays pending for the app,
+/// which says so, instead of ending without speakers and queueing the summary.
+#[test]
+fn jobs_run_leaves_diarizations_to_the_app() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-diarize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    db.insert_meeting(&steno_core::model::Meeting {
+        id: "ended-call".into(),
+        title: Some("Synthetic ended call".into()),
+        title_source: Some("user".into()),
+        started_at: "2026-11-24T10:00:00+01:00".into(),
+        ended_at: Some("2026-11-24T10:30:00+01:00".into()),
+        status: "processing".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    })
+    .unwrap();
+    db.enqueue_job(steno_core::model::JobKind::Diarize, Some("ended-call"), &serde_json::json!({})).unwrap();
+
+    let out = steno(&h).args(["jobs", "--run"]).output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("diarize ended-call") && stdout.contains("attend l'app Sténo"), "{stdout}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)") && stderr.contains("1 tâche(s) laissée(s) à l'app Sténo"), "{stderr}");
+    let jobs = db.pending_jobs().unwrap();
+    assert_eq!(jobs.len(), 1, "no summary queued: {jobs:?}");
+    assert_eq!((jobs[0].kind, jobs[0].status.as_str()), (steno_core::model::JobKind::Diarize, "pending"));
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();
