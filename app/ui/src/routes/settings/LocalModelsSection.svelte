@@ -3,7 +3,7 @@
   // which ones this machine can run, download on demand (size shown first, progress, cancel,
   // checksum checked by the core), delete, and the one used for the summaries.
   import { onMount } from 'svelte';
-  import { api, onEvent } from '../../lib/api';
+  import { api, onEvent, onResync } from '../../lib/api';
   import type { LocalModelEntry, LocalModelStatus, Settings } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
   import { refreshCapabilities } from '../../lib/capabilities.svelte';
@@ -23,10 +23,15 @@
   }
   onMount(() => {
     void load();
-    return onEvent('steno://local-model', (d) => {
-      if (status) status.download = d;
-      if (d.state !== 'downloading' && d.state !== 'verifying') void load();
-    });
+    const uns = [
+      onEvent('steno://local-model', (d) => {
+        if (status) status.download = d;
+        if (d.state !== 'downloading' && d.state !== 'verifying') void load();
+      }),
+      // A download may have progressed or ended while the event stream was down.
+      onResync(() => void load()),
+    ];
+    return () => uns.forEach((u) => u());
   });
 
   const CLASS: Record<string, string> = { fast: tk('Rapide'), balanced: tk('Équilibré'), best: tk('Meilleure qualité') };
