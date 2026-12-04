@@ -19,6 +19,7 @@ vi.mock('../api', () => ({
   // route has left Settings, and shows its first section.
   api: new Proxy({}, { get: (_, k: string) => (k in mocks ? mocks[k as keyof typeof mocks] : async () => (/^(list|detect)/.test(k) ? [] : null)) }),
   onEvent: () => () => {},
+  onResync: () => () => {},
   openExternal: () => {},
 }));
 
