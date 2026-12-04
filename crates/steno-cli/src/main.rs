@@ -110,14 +110,35 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
-    /// Imports a `.steno` file (a meeting another Sténo user exported). A meeting already there is
-    /// left as it is, unless the file is a newer export of it and --update is given.
+    /// Exports a project as a `.steno` file that another Sténo user imports with `steno import`:
+    /// its template (no repositories, connectors, documents) and its meetings, confidential ones
+    /// left out (and named on the standard error).
+    ExportProject {
+        /// Id of the project.
+        id: i64,
+        /// Include the transcripts (private sentences and echoes are never in them).
+        #[arg(long)]
+        transcript: bool,
+        /// Protect the file with the password written on the first line of this file (8 to 1,024
+        /// characters, used as typed). Never on the command line, where other programs of the
+        /// computer could read it.
+        #[arg(long, value_name = "FILE")]
+        password_file: Option<PathBuf>,
+        /// Output folder (the current one by default).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Imports a `.steno` file (a meeting or a project another Sténo user exported). A meeting
+    /// already there is left as it is, unless the file is a newer export of it and --update is given.
+    /// A project file creates a new project from its template, or adds its meetings to the project
+    /// already imported from a file of the same project, or to --project.
     Import {
         file: PathBuf,
-        /// Project the meeting joins (its id).
+        /// Project the meeting, or the meetings of a project file, join (its id).
         #[arg(long)]
         project: Option<i64>,
-        /// The meeting is confidential (no AI call).
+        /// The meeting is confidential (no AI call); for a project file, the new project and its
+        /// new meetings.
         #[arg(long)]
         confidential: bool,
         /// A newer export of a meeting imported before replaces its content.
@@ -416,6 +437,32 @@ async fn run() -> Result<ExitCode> {
             std::fs::write(&path, bytes).with_context(|| format!("écriture de {}", path.display()))?;
             eprintln!("{}", path.display());
         }
+        Cmd::ExportProject { id, transcript, password_file, out } => {
+            // A binary file: written to a folder (the current one by default), never to stdout.
+            let password = password_file.as_deref().map(steno_core::share::crypt::read_password_file).transpose()?;
+            let core = open_core(None)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+            let file = core.export_project_file(id, transcript, password.as_ref().map(|p| p.as_str()))?;
+            drop(password);
+            let dir = out.unwrap_or_else(|| PathBuf::from("."));
+            std::fs::create_dir_all(&dir).with_context(|| format!("impossible de créer {}", dir.display()))?;
+            let path = dir.join(core.project_file_name(id)?);
+            std::fs::write(&path, file.bytes).with_context(|| format!("écriture de {}", path.display()))?;
+            for m in &file.left_out {
+                let why = match m.reason {
+                    steno_core::share::LeftOutReason::Confidential => tr("confidentielle", "confidential"),
+                    steno_core::share::LeftOutReason::Live => tr("en cours d'écoute", "being listened to"),
+                };
+                eprintln!(
+                    "{} {}  {}  ({why})",
+                    tr("Laissée de côté :", "Left out:"),
+                    one_line(m.title.as_deref().unwrap_or("—")),
+                    m.meeting_id
+                );
+            }
+            eprintln!("{}", path.display());
+        }
         Cmd::Import { file, project, confidential, update, password_file } => {
             // Read with a bound: the size a file declares says nothing of a device or a pipe.
             let mut bytes = vec![];
@@ -433,6 +480,10 @@ async fn run() -> Result<ExitCode> {
             })?;
             drop(password);
             let preview = core.inspect_meeting_file(&plain, None)?;
+            if preview.project.is_some() {
+                import_project_file(&core, &plain, &preview, project, confidential, update)?;
+                return Ok(code);
+            }
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
             let done = core.import_meeting_file(&plain, None, &options)?;
             match done.status {
@@ -604,6 +655,56 @@ async fn run() -> Result<ExitCode> {
 /// A meeting's title on one line: a control character in it cannot drive the terminal.
 fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// `steno import` of a project file (`plain`, decrypted, previewed as `preview`): into `project`
+/// when given, otherwise into the project already imported from a file of the same project (or
+/// the user's own, when it is not archived), otherwise into a new project made of its template.
+fn import_project_file(
+    core: &Core,
+    plain: &[u8],
+    preview: &steno_core::share::SharePreview,
+    project: Option<i64>,
+    confidential: bool,
+    update: bool,
+) -> Result<()> {
+    use steno_core::share::{ImportStatus, ProjectImportOptions, ProjectTarget};
+    let lang = core.settings().lang();
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    let known = preview.project.as_ref().and_then(|p| p.existing.as_ref()).filter(|e| !e.archived).map(|e| e.project_id);
+    let target = project.or(known).map_or(ProjectTarget::New, ProjectTarget::Existing);
+    let done = core.import_project_file(plain, None, &ProjectImportOptions { target, confidential, update })?;
+    let count = |status: ImportStatus| done.meetings.iter().filter(|m| m.status == status).count();
+    let (created, existing, updated) = (count(ImportStatus::Created), count(ImportStatus::Existing), count(ImportStatus::Updated));
+    if done.project_created {
+        outln!("{} {}", tr("Projet importé :", "Project imported:"), done.project_id)?;
+    } else {
+        outln!("{} {}", tr("Réunions ajoutées au projet :", "Meetings added to project:"), done.project_id)?;
+    }
+    outln!(
+        "{}",
+        if lang == "en" {
+            format!("Meetings: {created} imported, {existing} already there, {updated} updated")
+        } else {
+            format!("Réunions : {created} importée(s), {existing} déjà présente(s), {updated} mise(s) à jour")
+        }
+    )?;
+    let newer = preview.meetings.iter().filter(|m| m.existing.as_ref().is_some_and(|e| e.newer)).count();
+    if !update && newer > 0 {
+        eprintln!(
+            "{}",
+            if lang == "en" {
+                format!(
+                    "This file holds a newer export of {newer} meeting(s) imported before: run again with --update to replace their content."
+                )
+            } else {
+                format!(
+                    "Ce fichier contient un export plus récent de {newer} réunion(s) déjà importée(s) : relancez avec --update pour remplacer leur contenu."
+                )
+            }
+        );
+    }
+    Ok(())
 }
 
 /// `steno meetings delete`: the core's bulk deletion (`Core::delete_meetings`, the one the app

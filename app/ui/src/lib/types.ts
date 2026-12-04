@@ -152,20 +152,25 @@ export type MeetingImport = {
   exported_at: string;
 };
 
-/** What a `.steno` file holds (`inspect_meeting_file`); nothing is written. */
+/** What a `.steno` file holds, a meeting or a project (`inspect_meeting_file`); nothing is written. */
 export type SharePreview = {
-  kind: 'meeting';
+  kind: 'meeting' | 'project';
   sender: string | null;
   exported_at: string;
   transcript: boolean;
   meetings: SharedMeetingPreview[];
-  /**
-   * The local meeting it already is (the user's own or one imported before). `from`: sender named by
-   * the file it was imported from (`null` for the user's own meeting). Names are free text,
-   * informative only: show both before the user chooses to update.
-   */
-  existing: { meeting_id: string; newer: boolean; from: string | null } | null;
+  /** A meeting file: the local meeting it already is. Always `null` for a project file (each meeting says it). */
+  existing: ExistingMeeting | null;
+  /** A project file: its project, and the local project that has its share id; `null` for a meeting file. */
+  project?: SharedProjectPreview | null;
 };
+
+/**
+ * The local meeting a shared one already is (the user's own or one imported before). `from`: sender
+ * named by the file it was imported from (`null` for the user's own meeting). Names are free text,
+ * informative only: show both before the user chooses to update.
+ */
+export type ExistingMeeting = { meeting_id: string; newer: boolean; from: string | null };
 
 export type SharedMeetingPreview = {
   share_id: string;
@@ -177,9 +182,30 @@ export type SharedMeetingPreview = {
   actions: number;
   /** The summary's links to code and tools. */
   refs: number;
+  /** The local meeting it already is. */
+  existing?: ExistingMeeting | null;
+};
+
+/** The project of a `.steno` project file, and the local project that has its share id (where its meetings go by default). */
+export type SharedProjectPreview = {
+  share_id: string;
+  name: string;
+  existing: { project_id: number; name: string; archived: boolean } | null;
 };
 
 export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };
+
+/** A meeting of a project left out of its `.steno` file, named before the file is written. */
+export type LeftOutMeeting = { meeting_id: string; title: string | null; started_at: string; reason: 'confidential' | 'live' };
+
+/** What a project's `.steno` file would hold now (`preview_project_file`); nothing is written. */
+export type ProjectFilePreview = { meetings: number; left_out: LeftOutMeeting[] };
+
+/** A project's `.steno` file (`export_project_file`): the file in base64 and the meetings left out of it. */
+export type ProjectFileExport = { data: string; left_out: LeftOutMeeting[] };
+
+/** A project file imported: the project (`project_created`: made by this import) and each of its meetings. */
+export type ProjectImportOutcome = { project_id: number; project_created: boolean; meetings: ImportOutcome[] };
 
 /** Why an item of a bulk deletion is left out. */
 export type BulkSkipReason = 'live' | 'planned' | 'not_found' | 'failed';

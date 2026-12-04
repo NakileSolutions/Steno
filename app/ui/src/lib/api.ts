@@ -12,6 +12,7 @@ import type {
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
+  ProjectFilePreview, ProjectFileExport, ProjectImportOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
 import { ApiError, apiError } from './errors';
@@ -383,6 +384,33 @@ export const api = {
   mergeProjects: (from: number, into: number) => call<ProjectDetail>('merge_projects', { from, into }),
   /** Crée un projet à partir d'un modèle TOML. */
   importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
+  /** What the project's `.steno` file would hold now: how many meetings, and those left out. Nothing is written. */
+  previewProjectFile: (id: number) => call<ProjectFilePreview>('preview_project_file', { id }),
+  /**
+   * The project as a `.steno` file (base64) and the meetings left out of it, with the transcripts
+   * (never the asides) when asked, protected by `password` when one is given.
+   */
+  exportProjectFile: (id: number, transcript = false, password?: string) =>
+    call<ProjectFileExport>('export_project_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the project's `.steno` file written by the core; the path, or null if cancelled. */
+  saveProjectFile: (id: number, transcript = false, password?: string) =>
+    call<string | null>('save_project_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * Imports a `.steno` project file (base64), with its password when it is protected: into
+   * `projectId` (an existing project), or without it into a new project made of its template.
+   * `update`: newer exports of meetings imported before replace their content.
+   */
+  importProjectFile: (
+    data: string,
+    options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {},
+  ) =>
+    call<ProjectImportOutcome>('import_project_file', {
+      data,
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
   /** Fait vérifier les actions en attente du projet par l'agent (lecture seule, en tâche de fond). */
   checkProjectActions: (id: number) => call<null>('check_project_actions', { id }),
   /** Écarte la vérification proposée pour une action (l'action ne change pas). */

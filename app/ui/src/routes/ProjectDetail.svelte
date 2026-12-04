@@ -20,6 +20,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
+  import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
 
@@ -398,6 +399,7 @@
     { label: t('Exporter en Markdown'), icon: 'download', action: exportMarkdown },
     ...(mergeTargets.length ? [{ label: t('Fusionner dans un autre projet…'), icon: 'swap', action: () => { mergeInto = ''; } }] : []),
     { label: t('Exporter comme modèle'), icon: 'share', action: exportTemplate },
+    ...(project ? [projectShareItem(project)] : []),
     { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
     { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
   ]);

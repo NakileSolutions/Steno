@@ -1,12 +1,13 @@
-//! Meetings shared as `.steno` files (`crate::share`): share ids, origin of imported meetings, and
-//! what an import writes.
+//! Meetings and projects shared as `.steno` files (`crate::share`): share ids, origin of imported
+//! meetings, and what an import writes.
 
 use super::Db;
 use super::meetings::new_meeting_id;
+use super::projects::{NewProject, SettingsJson, insert_project};
 use super::reports::{replace_refs, save_report};
 use crate::model::{ActionCheck, CheckStatus, CorrelationMode, MeetingImport, ReportRef};
 use crate::now_iso;
-use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, SharedCheck, SharedMeeting};
+use crate::share::{ImportOptions, ImportOutcome, ImportStatus, Manifest, ProjectImportOutcome, SharedCheck, SharedMeeting, SharedProject};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -46,6 +47,33 @@ pub(crate) struct ImportedMeeting<'a> {
     pub correlation: CorrelationMode,
 }
 
+/// The project a `.steno` project file goes into ([`Db::import_shared_project`]).
+#[derive(Debug)]
+pub(crate) enum ProjectInto<'a> {
+    /// A new project, made of the file's template once narrowed.
+    New(NewProject<'a>),
+    /// An existing project, which must not be archived.
+    Existing(i64),
+}
+
+/// A `.steno` project file, read and checked by `share::read`, to import
+/// ([`Db::import_shared_project`]).
+#[derive(Debug)]
+pub(crate) struct ImportedProject<'a> {
+    pub manifest: &'a Manifest,
+    pub project: &'a SharedProject,
+    /// Each meeting of the file, in its order, and whether it is confidential if it is new (asked,
+    /// or its title has an excluded word; it also is in a confidential project).
+    pub meetings: Vec<(&'a SharedMeeting, bool)>,
+    pub into: ProjectInto<'a>,
+    /// A newer export of a meeting imported before replaces its content.
+    pub update: bool,
+    /// Title of a new meeting whose file gives none.
+    pub fallback_title: &'a str,
+    /// Correlation mode of a new meeting (the settings').
+    pub correlation: CorrelationMode,
+}
+
 fn share_row(c: &Connection, share_id: &str) -> rusqlite::Result<Option<ShareRow>> {
     c.query_row("SELECT meeting_id, imported_at, exported_at, imported_from FROM meeting_shares WHERE share_id=?1", [share_id], |r| {
         Ok(ShareRow { meeting_id: r.get(0)?, imported_at: r.get(1)?, exported_at: r.get(2)?, imported_from: r.get(3)? })
@@ -71,21 +99,25 @@ fn instant(t: &str) -> Option<jiff::Timestamp> {
     steno_protocol::parse_rfc3339(t).map(|t| t.timestamp())
 }
 
+/// Whether the project `id`, which an import puts meetings in, is confidential; refused when it does
+/// not exist or is archived.
+fn open_project(t: &Transaction<'_>, id: i64) -> Result<bool> {
+    let (confidential, archived): (bool, bool) = t
+        .query_row("SELECT confidential <> 0, archived <> 0 FROM projects WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .context("projet introuvable")?;
+    if archived {
+        bail!("ce projet est archivé");
+    }
+    Ok(confidential)
+}
+
 /// A new meeting with the file's content: done, titled by the user, in the chosen project (which
 /// must exist and not be archived), confidential if asked or if that project is. Its id is made
 /// as for a meeting listened to, from the local time of its start.
 fn create(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<String> {
     let project_confidential = match m.options.project_id {
-        Some(p) => {
-            let (confidential, archived): (bool, bool) = t
-                .query_row("SELECT confidential <> 0, archived <> 0 FROM projects WHERE id=?1", [p], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?
-                .context("projet introuvable")?;
-            if archived {
-                bail!("ce projet est archivé");
-            }
-            confidential
-        }
+        Some(p) => open_project(t, p)?,
         None => false,
     };
     let s = m.meeting;
@@ -271,19 +303,86 @@ impl Db {
     ///
     /// Fails, writing nothing, when the chosen project does not exist or is archived.
     pub(crate) fn import_shared_meeting(&self, m: &ImportedMeeting<'_>) -> Result<ImportOutcome> {
-        self.try_tx(|t| {
-            if let Some(row) = share_row(t, &m.meeting.share_id)? {
-                if !(m.options.update && row.older_than(&m.manifest.exported_at)) {
-                    return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Existing });
-                }
-                write_content(t, &row.meeting_id, m)?;
-                t.execute(
-                    "UPDATE meeting_shares SET imported_from=?2, exported_at=?3 WHERE meeting_id=?1",
-                    params![row.meeting_id, m.manifest.sender, m.manifest.exported_at],
-                )?;
-                return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Updated });
-            }
-            Ok(ImportOutcome { meeting_id: create(t, m)?, status: ImportStatus::Created })
+        self.try_tx(|t| import_meeting(t, m))
+    }
+
+    /// Project that has this share id (the user's own, or one a file of that project made or
+    /// filled first).
+    pub(crate) fn project_by_share_id(&self, share_id: &str) -> Result<Option<i64>> {
+        self.with(|c| c.query_row("SELECT project_id FROM project_shares WHERE share_id=?1", [share_id], |r| r.get(0)).optional())
+    }
+
+    /// Share id of a project, given (a random UUID) the first time it is exported; a project that
+    /// came from a file keeps the one of that file.
+    pub(crate) fn project_share_id(&self, project_id: i64) -> Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.tx(|t| {
+            t.execute(
+                "INSERT INTO project_shares (project_id, share_id) VALUES (?1,?2) ON CONFLICT(project_id) DO NOTHING",
+                params![project_id, id],
+            )?;
+            t.query_row("SELECT share_id FROM project_shares WHERE project_id=?1", [project_id], |r| r.get(0))
         })
     }
+
+    /// Imports a shared project, in one transaction: the project is created (or the existing one
+    /// checked: it must exist and not be archived), then each meeting is imported into it as
+    /// [`Db::import_shared_meeting`] does (a share id already known writes nothing, or updates a
+    /// newer export of an imported meeting when asked; the project of such a meeting stays the
+    /// recipient's). The project takes the file's share id when neither has one yet, so that a later
+    /// file of the same project is recognised; otherwise the share ids stay as they are.
+    ///
+    /// # Errors
+    ///
+    /// Fails, writing nothing, when the existing project does not exist or is archived.
+    pub(crate) fn import_shared_project(&self, p: &ImportedProject<'_>) -> Result<ProjectImportOutcome> {
+        self.try_tx(|t| {
+            let (project_id, project_created) = match &p.into {
+                ProjectInto::New(n) => (insert_project(t, n, &SettingsJson::new(n.settings)?)?, true),
+                ProjectInto::Existing(id) => {
+                    open_project(t, *id)?;
+                    (*id, false)
+                }
+            };
+            // A project that already has a share id, or a share id another project already has:
+            // nothing changes.
+            t.execute(
+                "INSERT INTO project_shares (project_id, share_id, imported_from, imported_at, exported_at) VALUES (?1,?2,?3,?4,?5) \
+                 ON CONFLICT DO NOTHING",
+                params![project_id, p.project.share_id, p.manifest.sender, now_iso(), p.manifest.exported_at],
+            )?;
+            let mut meetings = vec![];
+            for &(meeting, confidential) in &p.meetings {
+                let options = ImportOptions { project_id: Some(project_id), confidential, update: p.update };
+                meetings.push(import_meeting(
+                    t,
+                    &ImportedMeeting {
+                        manifest: p.manifest,
+                        meeting,
+                        options: &options,
+                        confidential,
+                        fallback_title: p.fallback_title,
+                        correlation: p.correlation,
+                    },
+                )?);
+            }
+            Ok(ProjectImportOutcome { project_id, project_created, meetings })
+        })
+    }
+}
+
+/// [`Db::import_shared_meeting`] within a transaction.
+fn import_meeting(t: &Transaction<'_>, m: &ImportedMeeting<'_>) -> Result<ImportOutcome> {
+    if let Some(row) = share_row(t, &m.meeting.share_id)? {
+        if !(m.options.update && row.older_than(&m.manifest.exported_at)) {
+            return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Existing });
+        }
+        write_content(t, &row.meeting_id, m)?;
+        t.execute(
+            "UPDATE meeting_shares SET imported_from=?2, exported_at=?3 WHERE meeting_id=?1",
+            params![row.meeting_id, m.manifest.sender, m.manifest.exported_at],
+        )?;
+        return Ok(ImportOutcome { meeting_id: row.meeting_id, status: ImportStatus::Updated });
+    }
+    Ok(ImportOutcome { meeting_id: create(t, m)?, status: ImportStatus::Created })
 }

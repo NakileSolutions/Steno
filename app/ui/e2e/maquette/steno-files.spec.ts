@@ -1,5 +1,5 @@
 // `.steno` files against the fake backend (mock.ts, whose files hold JSON instead of a zip):
-// share a meeting (download), then open files with the file picker.
+// share a meeting or a project (download), then open files with the file picker.
 import { expect, test, type Download, type Page } from '@playwright/test';
 import crypto from 'node:crypto';
 
@@ -97,6 +97,65 @@ test.describe('fichiers .steno', () => {
     await openFile(page, Buffer.from('not a steno file'), 'faux.steno');
     await expect(page.getByText('Ce fichier n’est pas un fichier Sténo.')).toBeVisible();
     await expect(dialog).toBeHidden();
+  });
+
+  test('partager un projet, puis importer un projet reçu', async ({ page }) => {
+    // The confidential meeting joins ORION: it will be left out of the file, and named first.
+    await page.goto('/#/meetings/one-on-one-thomas');
+    await detail(page).getByLabel('Projet de la réunion').selectOption({ label: 'ORION' });
+    await expect(detail(page).getByLabel('Projet de la réunion')).toHaveValue('1');
+
+    await page.goto('/#/projects/1');
+    const project = page.getByRole('region', { name: 'Détail du projet' });
+    await project.getByRole('button', { name: 'Actions du projet' }).click();
+    await page.getByRole('menuitem', { name: 'Partager le projet (fichier Sténo)…' }).click();
+    const share = page.getByRole('dialog', { name: 'Partager le projet en fichier Sténo' });
+    await expect(share).toContainText('1 réunion dans le fichier');
+    const leftOut = share.getByRole('note', { name: 'Réunions laissées de côté' });
+    await expect(leftOut).toContainText('1 réunion laissée de côté');
+    await expect(leftOut).toContainText('confidentielle');
+    await share.getByRole('checkbox', { name: /Inclure les transcriptions/ }).check();
+    const [download] = await Promise.all([page.waitForEvent('download'), share.getByRole('button', { name: 'Télécharger' }).click()]);
+    expect(download.suggestedFilename()).toBe('orion.steno');
+    await expect(share).toBeHidden();
+    const file = await content(download);
+    const json = JSON.parse(file.toString('utf8')) as { kind: string; project: { name: string }; meetings: { meeting: { id: string }; segments: unknown[] }[] };
+    expect(json.kind).toBe('project');
+    expect(json.project.name).toBe('ORION');
+    expect(json.meetings.map((m) => m.meeting.id)).toEqual(['daily-orion']);
+    expect(json.meetings[0].segments.length).toBeGreaterThan(0);
+    expect(file.toString('utf8')).not.toContain('one-on-one-thomas');
+
+    // The user's own project: its window marks the meeting already here and adds to ORION by default.
+    await page.goto('/#/meetings');
+    await openFile(page, file, 'orion.steno');
+    const dialog = page.getByRole('dialog', { name: 'Importer un projet' });
+    await expect(dialog).toContainText('1 déjà présente');
+    await expect(dialog.getByRole('radio', { name: 'Ajouter les réunions à un projet existant' })).toBeChecked();
+    await expect(dialog.getByRole('combobox', { name: 'Projet où ajouter les réunions' })).toHaveValue('1');
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialog).toBeHidden();
+
+    // A project received from someone else: a new project by default; nothing before « Importer ».
+    const received = edited(file, (j) => {
+      j.share_id = 'share-synthetic-project';
+      j.sender = 'Inès Garnier';
+      (j.project as Record<string, unknown>).name = 'Projet reçu';
+      const m = (j.meetings as Record<string, unknown>[])[0];
+      m.share_id = 'share-synthetic-project-meeting';
+      (m.meeting as Record<string, unknown>).title = 'Daily reçue';
+    });
+    await openFile(page, received, 'projet-recu.steno');
+    await expect(dialog).toContainText('Projet reçu');
+    await expect(dialog).toContainText('Envoyé par Inès Garnier');
+    await expect(dialog).toContainText('Transcriptions incluses');
+    await expect(dialog.getByRole('radio', { name: /Créer un nouveau projet/ })).toBeChecked();
+    await expect(page.getByRole('link', { name: /Daily reçue/ })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Importer' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(project.getByRole('heading', { name: 'Projet reçu', exact: true })).toBeVisible();
+    await expect(project.getByRole('link', { name: /Daily reçue/ })).toBeVisible();
+    await expect(page.getByText('Projet importé : 1 réunion importée.')).toBeVisible();
   });
 
   test('protéger un fichier par un mot de passe, puis l’ouvrir avec', async ({ page }) => {

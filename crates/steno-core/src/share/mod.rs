@@ -1,23 +1,29 @@
-//! `.steno` files: a meeting shared with another Sténo user (issue #539). Sténo only writes and
-//! reads the file; the user passes it on as they like, nothing is sent anywhere.
+//! `.steno` files: a meeting, or a whole project, shared with another Sténo user (issue #539).
+//! Sténo only writes and reads the file; the user passes it on as they like, nothing is sent
+//! anywhere.
 //!
 //! Format, version 1: a zip archive (deflate) holding
-//! - `manifest.json`: a [`Manifest`];
+//! - `manifest.json`: a [`Manifest`], whose `kind` is [`KIND_MEETING`] or [`KIND_PROJECT`];
+//! - `project.json` (a `project` file only): a [`SharedProject`], the project's share id and its
+//!   template (the fields of `export_project`);
 //! - `meetings/<share_id>.json`: one [`SharedMeeting`] per meeting the manifest lists (one for a
-//!   `meeting` file).
+//!   `meeting` file, up to [`MAX_PROJECT_MEETINGS`] for a `project` file).
 //!
 //! Unknown fields are ignored, so a later writer of version 1 may add some; a higher `version` is
-//! refused. The file comes from someone else: [`read`] bounds its size, its number of entries and
-//! what it decompresses, only reads the entries it needs, and checks every field (identifiers,
-//! dates, counts, lengths, links) before anything is written. Single-line fields lose their
-//! control characters and line breaks: they end up in agent prompts. Multi-line texts (summary,
-//! sentences) keep only `\n` and `\t`. Links are https only. The sender's name is free text: it is
-//! shown, never trusted. The checks come from `crate::inbound`, with the limits below.
+//! refused, and so is an unknown `kind`. The file comes from someone else: [`read`] bounds its
+//! size, its number of entries and what it decompresses, only reads the entries it needs, and
+//! checks every field (identifiers, dates, counts, lengths, links) before anything is written.
+//! Single-line fields lose their control characters and line breaks: they end up in agent
+//! prompts. Multi-line texts (summary, sentences, a project's base context) keep only `\n` and
+//! `\t`. Links are https only. The sender's name is free text: it is shown, never trusted. The
+//! checks come from `crate::inbound`, with the limits below.
 //!
 //! A file may be protected by a password ([`crypt`]): the zip above, encrypted. Such a file starts
 //! with [`crypt::MAGIC`]; [`unlock`] gives back the zip, which [`read`] then checks as any other.
 
 pub mod crypt;
+#[cfg(test)]
+mod project_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,7 +31,8 @@ use crate::inbound::list::bounded;
 use crate::inbound::text::Max;
 use crate::inbound::zip::{Limits, NotZip};
 use crate::inbound::{self, Refusal};
-use crate::model::Meeting;
+use crate::model::{Meeting, Project, ProjectTemplate};
+use crate::settings::{TierChoice, TierChoices};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
@@ -40,6 +47,8 @@ pub const FORMAT: &str = "steno";
 pub const VERSION: u32 = 1;
 /// `kind` of a file holding one meeting.
 pub const KIND_MEETING: &str = "meeting";
+/// `kind` of a file holding a project: its template and its meetings.
+pub const KIND_PROJECT: &str = "project";
 /// Extension of the files.
 pub const EXTENSION: &str = "steno";
 
@@ -48,12 +57,19 @@ pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// Largest file taken from outside (bytes): a plain file of [`MAX_FILE_BYTES`], or a protected one
 /// holding it ([`crypt::OVERHEAD`] more).
 pub const MAX_INPUT_BYTES: usize = MAX_FILE_BYTES + crypt::OVERHEAD;
-/// Entries of the zip archive.
-const MAX_ENTRIES: usize = 1_000;
+/// Meetings of a `project` file: a weekly meeting for 38 years, a daily one for 8.
+pub const MAX_PROJECT_MEETINGS: usize = 2_000;
+/// Entries of the zip archive: those of the largest `project` file (the manifest, `project.json`
+/// and [`MAX_PROJECT_MEETINGS`] meetings), with room for a few more (entries the manifest does not
+/// name are never read).
+const MAX_ENTRIES: usize = MAX_PROJECT_MEETINGS + 100;
 /// Bytes decompressed from all the entries read.
 const MAX_UNZIPPED_BYTES: u64 = 128 * 1024 * 1024;
 /// Bytes decompressed from `manifest.json`.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+/// Bytes decompressed from `project.json`: a base context at its limit (60,000 characters) fits,
+/// whatever its script, written as JSON.
+const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
 const MAX_SEGMENTS: usize = 200_000;
 /// Decisions, actions.
 const MAX_ITEMS: usize = 5_000;
@@ -90,7 +106,7 @@ pub struct Manifest {
     /// Always [`FORMAT`].
     pub format: String,
     pub version: u32,
-    /// [`KIND_MEETING`] (other kinds come later).
+    /// [`KIND_MEETING`] or [`KIND_PROJECT`].
     pub kind: String,
     /// When the file was written (RFC 3339, UTC): the revision of what it holds.
     pub exported_at: String,
@@ -103,9 +119,19 @@ pub struct Manifest {
     /// The meetings come with their transcript.
     #[serde(default)]
     pub transcript: bool,
-    /// Share ids of the meetings, one `meetings/<share_id>.json` each.
-    #[serde(default, deserialize_with = "entries")]
+    /// Share ids of the meetings, one `meetings/<share_id>.json` each, each listed once.
+    #[serde(default, deserialize_with = "listed_meetings")]
     pub meetings: Vec<String>,
+}
+
+/// `project.json` of a `project` file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedProject {
+    /// Random UUID that stays the same from one export of the project to the next.
+    pub share_id: String,
+    /// The fields of `export_project`: never repositories, connectors, documents, meetings or dates.
+    /// Read from a file, they are narrowed when a project is made of them, as `import_project` does.
+    pub template: ProjectTemplate,
 }
 
 /// `meetings/<share_id>.json`: what is shared of a meeting. Never its audio, notes, questions,
@@ -234,20 +260,27 @@ pub struct SharedSegment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SharedFile {
     pub manifest: Manifest,
+    /// The project of a `project` file; `None` for a `meeting` file.
+    pub project: Option<SharedProject>,
     /// In the order of the manifest.
     pub meetings: Vec<SharedMeeting>,
 }
 
-/// What a `.steno` file holds (`inspect_meeting_file`): nothing is written.
+/// What a `.steno` file holds (`inspect_meeting_file`), of either kind: nothing is written.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SharePreview {
+    /// [`KIND_MEETING`] or [`KIND_PROJECT`].
     pub kind: String,
     pub sender: Option<String>,
     pub exported_at: String,
     pub transcript: bool,
     pub meetings: Vec<SharedMeetingPreview>,
-    /// The local meeting it already is (the user's own or one imported before), if any.
+    /// A `meeting` file: the local meeting it already is (the user's own or one imported before),
+    /// if any. Always `None` for a `project` file (each meeting says it).
     pub existing: Option<ExistingMeeting>,
+    /// A `project` file: its project, and the local project it already is; `None` for a `meeting`
+    /// file.
+    pub project: Option<SharedProjectPreview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -261,6 +294,26 @@ pub struct SharedMeetingPreview {
     pub actions: usize,
     /// References of the summary.
     pub refs: usize,
+    /// The local meeting it already is (the user's own or one imported before), if any.
+    pub existing: Option<ExistingMeeting>,
+}
+
+/// The project of a `project` file, as previewed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SharedProjectPreview {
+    pub share_id: String,
+    pub name: String,
+    /// The local project that has this share id (imported before from a file of the same project,
+    /// or the user's own), if any: where the meetings go by default.
+    pub existing: Option<ExistingProject>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExistingProject {
+    pub project_id: i64,
+    pub name: String,
+    /// An archived project takes no meeting: the import then needs another target.
+    pub archived: bool,
 }
 
 /// A `.steno` file read from a path (`open_meeting_file`): its content, so that the import uses
@@ -314,10 +367,98 @@ pub struct ImportOutcome {
     pub status: ImportStatus,
 }
 
+/// Where the meetings of a `project` file go (`import_project_file`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProjectTarget {
+    /// A new project, made of the file's template once narrowed (as `import_project` does).
+    #[default]
+    New,
+    /// An existing project (refused when it does not exist or is archived), whose settings stay as
+    /// they are: the file's template is not used.
+    Existing(i64),
+}
+
+/// How to import a `project` file (`import_project_file`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectImportOptions {
+    pub target: ProjectTarget,
+    /// The new project (with [`ProjectTarget::New`]) and the new meetings are confidential.
+    pub confidential: bool,
+    /// A newer export of a meeting imported before replaces its content, as for a `meeting` file.
+    pub update: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectImportOutcome {
+    pub project_id: i64,
+    /// The project was created by this import ([`ProjectTarget::New`]).
+    pub project_created: bool,
+    /// Each meeting of the file, in its order.
+    pub meetings: Vec<ImportOutcome>,
+}
+
+/// Why a meeting of a project is left out of its file.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftOutReason {
+    /// A confidential meeting is never shared.
+    Confidential,
+    /// A meeting being listened to has not ended.
+    Live,
+}
+
+/// A meeting of a project left out of its file, named to the sender before the file is written.
+/// Planned meetings have not taken place: they are neither in the file nor listed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LeftOutMeeting {
+    pub meeting_id: String,
+    pub title: Option<String>,
+    pub started_at: String,
+    pub reason: LeftOutReason,
+}
+
+/// What a project's file would hold now (`preview_project_file`): nothing is written.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectFilePreview {
+    /// Meetings that would be in the file.
+    pub meetings: usize,
+    pub left_out: Vec<LeftOutMeeting>,
+}
+
+/// A project's `.steno` file (`export_project_file`) and the meetings left out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFileExport {
+    pub bytes: Vec<u8>,
+    pub left_out: Vec<LeftOutMeeting>,
+}
+
+/// [`ProjectFileExport`] as the API answers it: the file in base64.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EncodedProjectFile {
+    pub data: String,
+    pub left_out: Vec<LeftOutMeeting>,
+}
+
+impl ProjectFileExport {
+    /// The file in base64 ([`encode_base64`]).
+    #[must_use]
+    pub fn encoded(self) -> EncodedProjectFile {
+        EncodedProjectFile { data: encode_base64(&self.bytes), left_out: self.left_out }
+    }
+}
+
 /// Name proposed for a meeting's file: `<meeting id>.steno`.
 #[must_use]
 pub fn file_name(meeting: &Meeting) -> String {
     format!("{}.{EXTENSION}", meeting.id)
+}
+
+/// Name proposed for a project's file: its name in lowercase ASCII words joined by `-`
+/// (`refonte-du-site.steno`), `projet-<id>.steno` for a name without a letter or a digit.
+#[must_use]
+pub fn project_file_name(project: &Project) -> String {
+    let slug = crate::text::slugify(&project.name);
+    if slug.is_empty() { format!("projet-{}.{EXTENSION}", project.id) } else { format!("{slug}.{EXTENSION}") }
 }
 
 /// The file's content in base64 (API answer).
@@ -410,8 +551,8 @@ pub fn protect(plain: &[u8], password: &str) -> Result<Vec<u8>> {
     crypt::encrypt(plain, password)
 }
 
-/// Writes a `.steno` file: the manifest, then each meeting.
-pub(crate) fn write(manifest: &Manifest, meetings: &[SharedMeeting]) -> Result<Vec<u8>> {
+/// Writes a `.steno` file: the manifest, the project of a `project` file, then each meeting.
+pub(crate) fn write(manifest: &Manifest, project: Option<&SharedProject>, meetings: &[SharedMeeting]) -> Result<Vec<u8>> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut add = |name: String, json: Vec<u8>| -> Result<()> {
@@ -420,6 +561,9 @@ pub(crate) fn write(manifest: &Manifest, meetings: &[SharedMeeting]) -> Result<V
         Ok(())
     };
     add("manifest.json".into(), serde_json::to_vec_pretty(manifest)?).context("écriture du fichier Sténo")?;
+    if let Some(p) = project {
+        add("project.json".into(), serde_json::to_vec_pretty(p)?).context("écriture du fichier Sténo")?;
+    }
     for m in meetings {
         add(format!("meetings/{}.json", m.share_id), serde_json::to_vec(m)?).context("écriture du fichier Sténo")?;
     }
@@ -432,7 +576,8 @@ pub(crate) fn write(manifest: &Manifest, meetings: &[SharedMeeting]) -> Result<V
 ///
 /// Fails when the bytes are not a Sténo file, when it comes from a newer version of Sténo or holds
 /// another kind of content, when it is too large (as is or once decompressed) or has too many
-/// entries, and when a meeting it lists is missing or one of its fields is invalid.
+/// entries, when a meeting it lists is missing or listed twice, when a `project` file has no
+/// `project.json`, and when one of the fields is invalid.
 pub fn read(bytes: &[u8]) -> Result<SharedFile> {
     read_at(bytes, jiff::Timestamp::now())
 }
@@ -462,10 +607,17 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
         bail!("ce fichier n'est pas un fichier Sténo");
     };
     inbound::version::check_format_version(version, VERSION)?;
-    if value.get("kind").and_then(serde_json::Value::as_str) != Some(KIND_MEETING) {
+    if !matches!(value.get("kind").and_then(serde_json::Value::as_str), Some(KIND_MEETING | KIND_PROJECT)) {
         bail!("ce type de fichier Sténo n'est pas encore pris en charge");
     }
     let manifest = checked_manifest(serde_json::from_value(value).map_err(|e| unreadable("manifest.json", e))?, now)?;
+    let project = if manifest.kind == KIND_PROJECT {
+        let raw = entry(&mut zip, "project.json", MAX_PROJECT_BYTES)?.ok_or_else(|| invalid("project.json absent".into()))?;
+        let p: SharedProject = serde_json::from_slice(&raw).map_err(|e| unreadable("project.json", e))?;
+        Some(checked_project(p)?)
+    } else {
+        None
+    };
     let mut meetings = vec![];
     for id in &manifest.meetings {
         let name = format!("meetings/{id}.json");
@@ -477,7 +629,7 @@ pub(crate) fn read_at(bytes: &[u8], now: jiff::Timestamp) -> Result<SharedFile> 
         }
         meetings.push(m);
     }
-    Ok(SharedFile { manifest, meetings })
+    Ok(SharedFile { manifest, project, meetings })
 }
 
 /// Content of the entry `name`, decompressed up to `limit` bytes within what is left of the bytes
@@ -513,11 +665,18 @@ fn unreadable(name: &str, cause: impl std::fmt::Display) -> anyhow::Error {
     invalid(format!("contenu de {name} illisible ({})", inbound::text::single_line(&cause.to_string(), 300)))
 }
 
+/// The manifest with its fields checked: a `meeting` file lists exactly one meeting, a `project`
+/// file at most [`MAX_PROJECT_MEETINGS`] (none is valid: a project shared with its template only),
+/// each one once.
 fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
-    count("meetings", m.meetings.len(), MAX_ENTRIES)?;
+    count("meetings", m.meetings.len(), MAX_PROJECT_MEETINGS)?;
     m.meetings = m.meetings.iter().map(|id| share_id(id)).collect::<Result<_>>()?;
-    if m.meetings.len() != 1 {
+    if m.kind == KIND_MEETING && m.meetings.len() != 1 {
         return Err(invalid("un fichier de réunion contient une seule réunion".into()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(twice) = m.meetings.iter().find(|id| !seen.insert(id.as_str())) {
+        return Err(invalid(format!("réunion {twice} listée deux fois")));
     }
     let exported = inbound::date::rfc3339("exported_at", &m.exported_at).map_err(bad_field)?;
     // An export dated in the future would look newer than every later export of the meeting, and
@@ -528,6 +687,45 @@ fn checked_manifest(mut m: Manifest, now: jiff::Timestamp) -> Result<Manifest> {
     m.app_version = line("app_version", &m.app_version, MAX_NAME)?;
     m.sender = opt_line("sender", m.sender, MAX_NAME)?;
     Ok(m)
+}
+
+/// `project.json` with every field checked: a UUID share id, a name on one line of at most 120
+/// characters (as a project created by hand) and not empty, a base context of at most 60,000
+/// characters (its limit) rid of control characters, the other texts on one line of at most 200
+/// characters. What they mean (format, language, correlation, retention, agent) is narrowed when a
+/// project is made of them, never trusted here.
+fn checked_project(p: SharedProject) -> Result<SharedProject> {
+    let share_id = share_id(&p.share_id)?;
+    let t = p.template;
+    let name = line("name", &t.name, crate::core::MAX_PROJECT_NAME_CHARS)?;
+    if name.is_empty() {
+        return Err(invalid("nom du projet vide".into()));
+    }
+    let choice = |c: TierChoice| -> Result<TierChoice> {
+        Ok(TierChoice {
+            agent: line("agent", &c.agent, MAX_NAME)?,
+            model: line("model", &c.model, MAX_NAME)?,
+            effort: line("effort", &c.effort, MAX_NAME)?,
+        })
+    };
+    let agent = match t.agent {
+        Some(a) => Some(TierChoices { search: choice(a.search)?, summary: choice(a.summary)?, quick: choice(a.quick)? }),
+        None => None,
+    };
+    Ok(SharedProject {
+        share_id,
+        template: ProjectTemplate {
+            name,
+            context: inbound::text::checked_block("context", &t.context, Max::Chars(crate::context::MAX_CONTEXT_CHARS))
+                .map_err(bad_field)?,
+            template: opt_line("template", t.template, MAX_NAME)?,
+            language: opt_line("language", t.language, MAX_NAME)?,
+            correlation: opt_line("correlation", t.correlation, MAX_NAME)?,
+            confidential: t.confidential,
+            retention_days: t.retention_days,
+            agent,
+        },
+    })
 }
 
 /// The meeting with every field checked, its single-line fields cleaned and its multi-line texts
@@ -690,8 +888,8 @@ fn opt_line(field: &str, s: Option<String>, max: usize) -> Result<Option<String>
 
 // Bounded lists (`inbound::list::bounded`), each with its limit.
 
-fn entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
-    bounded(d, MAX_ENTRIES)
+fn listed_meetings<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    bounded(d, MAX_PROJECT_MEETINGS)
 }
 
 fn references<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {

@@ -153,7 +153,7 @@
     <header class="lhead">
       <div class="row">
         <h1 class="grow">{t('Réunions')}</h1>
-        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion reçue en fichier Sténo (.steno)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
+        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion ou un projet reçu en fichier Sténo (.steno)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
         <button class="btn ghost sm" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)} aria-expanded={showFilters} aria-controls="mfilters">
           {t('Filtres')}{#if activeFilters}{' · '}{activeFilters}{/if}
         </button>

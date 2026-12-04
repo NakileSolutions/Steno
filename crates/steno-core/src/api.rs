@@ -120,6 +120,10 @@ pub const COMMANDS: &[&str] = &[
     "set_project_settings",
     "export_project",
     "import_project",
+    "preview_project_file",
+    "export_project_file",
+    "save_project_file",
+    "import_project_file",
     "check_project_actions",
     "dismiss_action_check",
     "refresh_project_status",
@@ -445,6 +449,28 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "export_project" => ok(core.export_project(a.get("id")?).map_err(e)?),
         "import_project" => ok(core.import_project(&a.s("toml")?).map_err(e)?),
+        // A project as a `.steno` file: the same rules as a meeting's (base64, blocking work, a
+        // password wiped once used); its file is opened with `inspect_meeting_file` /
+        // `open_meeting_file`, whatever its kind.
+        "preview_project_file" => ok(core.preview_project_file(a.get("id")?).map_err(e)?),
+        "export_project_file" => {
+            let (c, id, transcript, pw) =
+                (core.clone(), a.get::<i64>("id")?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_project_file(id, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(crate::share::ProjectFileExport::encoded)).await?.map_err(e)?)
+        }
+        // The save window: app only (the web UI downloads the file).
+        "save_project_file" => ok(Value::Null),
+        "import_project_file" => {
+            let options = crate::share::ProjectImportOptions {
+                target: a.opt("projectId")?.map_or(crate::share::ProjectTarget::New, crate::share::ProjectTarget::Existing),
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_project_file(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
         "check_project_actions" => ok(core.check_project_actions(a.get("id")?).map_err(e)?),
         "dismiss_action_check" => ok(core.dismiss_action_check(a.get("id")?).map_err(e)?),
         "refresh_project_status" => ok(core.refresh_project_status(a.get("id")?).map_err(e)?),
