@@ -7,7 +7,7 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 | Adaptateur | Statut | Version vérifiée | Bloque les MCP en écriture ? | Reprise de session |
 |---|---|---|---|---|
 | `claude-code` | supporté (référence) | 2.1.332 (`--help` vérifié) | **oui** (crochet `PreToolUse`) | oui (`--session-id` / `--resume`) |
-| `codex` | supporté | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`codex exec resume`) |
+| `codex` | expérimental (until S3) | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`codex exec resume`) |
 | `antigravity` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`--conversation`) |
 | `grok` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`-s <uuid>`) |
 | `gemini` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | non (résumé rejoué) |
@@ -177,7 +177,15 @@ Forme de la sortie JSON non documentée (lecture souple : `result`/`response`/`t
 `session_id`). Syntaxe de `--disallowed-tools` à vérifier (S3). Doc :
 https://docs.x.ai/build/cli/reference
 
-## `codex`
+## `codex` (expérimental)
+
+Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`): the options below,
+`-c mcp_servers={}` included, come from the documentation and are only exercised against the
+fake CLI (`fixtures/fake-bin/codex`). The acceptance test
+`codex_agent_runs_read_only_with_its_model_and_effort` covers PLAN §5.6 on that fake: answer,
+follow-up through `exec resume <thread>` (thread id from `thread.started`, stored on the
+meeting), local refusal, summary. To mark it "supported" (`Support::Supported` in
+`crates/steno-core/src/agents/codex.rs`), run S3 and record the verified version above.
 
 ```
 codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only

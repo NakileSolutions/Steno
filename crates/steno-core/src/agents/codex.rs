@@ -226,7 +226,9 @@ impl AgentAdapter for Codex {
         "Codex"
     }
     fn support(&self) -> Support {
-        Support::Supported
+        // Experimental until spike S3 is run with the real CLI (`-c mcp_servers={}`, `exec resume`,
+        // `-c model_reasoning_effort`): PLAN §5.6 reserves "supported" for verified adapters.
+        Support::Experimental
     }
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
@@ -372,6 +374,13 @@ mod tests {
         // A thread id that could name a path is never used.
         assert_eq!(forget_sessions_in(&codex, &[RunTrace::new(home.path().join("x"), Some("codex"), Some("../t-own"))]), 0);
         assert!(own.exists());
+    }
+
+    #[test]
+    fn codex_is_experimental_until_checked_against_the_real_cli() {
+        // PLAN §5.6: "supported" requires the acceptance criteria on the real CLI; spike S3 has
+        // not been run with Codex yet (docs/spikes.md).
+        assert_eq!(Codex.support(), Support::Experimental);
     }
 
     #[test]
