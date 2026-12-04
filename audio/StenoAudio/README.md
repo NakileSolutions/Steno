@@ -165,6 +165,10 @@ Practical consequences:
 
 - when launched from a terminal (spikes, `cargo tauri dev`), **the terminal** (Terminal, iTerm…)
   receives the requests and must be authorized;
+- `start` never waits for the user to answer the microphone prompt: while it is open, the capture
+  runs without the microphone (`me` channel), every command (`stop`, `pause`, `aside`,
+  `shutdown`…) is handled as usual, and the microphone starts with the answer (`mic_denied` if
+  refused). An answer that comes after `stop` starts nothing;
 - accessibility (call title) is granted to Steno.app in Réglages Système ›
   Confidentialité et sécurité › Accessibilité (System Settings › Privacy & Security › Accessibility);
 - **to verify in spike S1**: that the authorization granted to Steno.app does cover the sidecar.
