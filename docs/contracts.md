@@ -326,7 +326,11 @@ command and every message against both sides. How the core reads the sidecar's l
   retranscription language (`audio.final_transcription`) when one is set (`auto`, the
   default, is the interface language), otherwise (`off`) the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
   script filter; `fr` also blocks English function words, so an English meeting must not get
-  it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
+  it); absent = `fr`, as before. The Linux sidecar's Parakeet takes no hint. Both sidecars
+  also give it, like `retranscribe.language`, to the spelled-letters rule, so that one-letter
+  words of the language stay words (Portuguese « o projeto e o prazo » is not turned into
+  « EO »): `a` and `y` in every language (and when absent), plus `e o u` in `es`, `e i o` in
+  `it`, `e o` in `pt` and `u` in `nl`.
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
@@ -979,7 +983,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`) |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (sans le texte des documents ; `report_at` : heure UTC de départ de la rédaction si elle attend encore ; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota` (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template` : identifiant d'un format, `null` = format par défaut des réglages) |
 | `add_context_file` | `id, name, data` (contenu en base64, 20 Mo max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}` : texte extrait à l'ajout (PDF — an encrypted one is refused: its size once decompressed cannot be checked —, xlsx/ods (read cell by cell) — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html lus en Rust — `textutil` d'abord sur macOS —, doc via `antiword` ou `catdoc` sous Linux, md/txt/json…), 60 000 caractères gardés. Bounded memory: a document that would decompress to more than 200 MB (zip archive, or all the streams of a PDF) is refused, and text beyond 16 MB before tidying is cut (`truncated`) |
 | `delete_context_file` | `fileId` | `null` (comme toute modification du contexte : repousse d'au moins 30 s une rédaction en attente) |
@@ -1000,7 +1004,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `install_steno_skill` | — | `SkillStatus` : copie `SKILL.md` dans `~/.claude/skills/steno` et `~/.agents/skills/steno` (agents présents) et déclare `steno mcp` dans Claude Code et Codex s'il manque ; quand un CLI refuse, `mcp[].error` donne sa réponse (dernière ligne de sa sortie d'erreur) ou la raison (pas de réponse après 30 s, code de sortie) |
 | `template_from_example` | `example` | `TemplateDraft` `{name, instructions}` : format déduit par l'agent (niveau `quick`, sans outil) d'un compte rendu collé ; rien n'est enregistré |
 | `list_report_templates` | — | `Template[]` `{id, name, description, instructions, builtin}` : formats intégrés (`standard`, `daily`, `client`, `atelier`, `arbitrage`, `mail`, `slack`) puis formats perso (`report.templates`) |
-| `correlate` | `id` | `null` |
+| `correlate` | `id` | `null` (refused while a correlation of the meeting is queued or running; one `steno://meetings`) |
 | `export_meeting` | `id, format?: "markdown" \| "txt" \| "srt" \| "vtt"` | `string` (markdown complet par défaut ; `txt`/`srt`/`vtt` : transcription seule) |
 | `save_export` | `id, format` | `string \| null` (app : fenêtre « Enregistrer sous… » puis écriture ; null si annulé ou hors app) |
 | `export_meeting_file` | `id, transcript?: boolean` (default `false`), `password?: string` | `string`: the meeting as a `.steno` file, in base64 (see "`.steno` files" below), protected by `password` when one is given ("Protected files" below). Gives the meeting its share id the first time. Refused for a confidential meeting, for a planned or live one, and for a password of fewer than 8 or more than 1,024 characters (checked first: no share id is given then) |
@@ -1535,6 +1539,14 @@ l'interface sur la même origine. Open the address it prints at start,
   of more than 48 MB (50,331,648 bytes), room for a `.steno` file (or an archive of them) of 32 MB in base64 inside its
   arguments, is refused with 413 and `{"error": "…"}` before the dispatcher.
 - `GET /api/events` : flux SSE ; `event:` = nom de l'événement du §5, `data:` = charge JSON.
+  The server keeps no backlog: events sent while the stream is down are lost. When the browser
+  reconnects (an `error`, then `open` again; never on the first connection), the interface
+  resynchronises: it reads `live_state`, `get_settings` and `get_update_status` again for the
+  events someone listens to and dispatches them as `steno://live`, `steno://settings` and
+  `steno://update`, dispatches `steno://meetings` so the lists reload, and the screens that
+  keep state fed by single events (the Live screen's transcript and requests, a meeting's
+  transcript, an open AI answer, the local model download) reload it (`onResync` in
+  `app/ui/src/lib/api.ts`).
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
   `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a `Sec-Fetch-Site` other than
