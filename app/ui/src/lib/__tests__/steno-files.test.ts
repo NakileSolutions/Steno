@@ -337,12 +337,10 @@ describe('merging a received meeting into an existing one', () => {
     keep(mount(ImportDialog, { target }));
     void openStenoBlob(new Blob(['synthetic file']));
     await settle();
-    // A new meeting by default, as before; the meeting at the same time is named next to the merge.
-    expect(radio('Nouvelle réunion')?.checked).toBe(true);
+    // A meeting at the same time: merging is the default, the meeting is named next to the choice.
+    expect(radio('Fusionner avec une réunion existante')?.checked).toBe(true);
+    expect(radio('Nouvelle réunion')?.checked).toBe(false);
     expect(target.textContent).toContain('« Own review » a eu lieu en même temps');
-    expect(mocks.listMeetings).not.toHaveBeenCalled();
-
-    radio('Fusionner avec une réunion existante')!.click();
     await settle();
     // The longest overlap preselected, then the others at the same time, then the recent meetings
     // that may take a merge (never one being listened to or planned).
@@ -370,6 +368,8 @@ describe('merging a received meeting into an existing one', () => {
     void openStenoBlob(new Blob(['synthetic file']));
     await settle();
     expect(target.textContent).not.toContain('en même temps');
+    // No meeting at the same time: a new meeting by default.
+    expect(radio('Nouvelle réunion')?.checked).toBe(true);
     radio('Fusionner avec une réunion existante')!.click();
     await settle();
     expect(targets().some((i) => i.checked)).toBe(false);
@@ -398,8 +398,7 @@ describe('merging a received meeting into an existing one', () => {
     keep(mount(ImportDialog, { target }));
     void openStenoBlob(new Blob(['synthetic file']));
     await settle();
-    radio('Fusionner avec une réunion existante')!.click();
-    await settle();
+    expect(radio('Fusionner avec une réunion existante')?.checked).toBe(true);
     radio('Nouvelle réunion')!.click();
     flushSync();
     expect(target.querySelector('select')).not.toBeNull();

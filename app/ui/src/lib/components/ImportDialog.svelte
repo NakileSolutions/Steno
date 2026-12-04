@@ -37,13 +37,16 @@
 
   $effect(() => {
     if (file && el && !el.open) {
-      mode = 'new';
+      // A meeting of the user's at the same time is most likely the same meeting: merging into it
+      // is the default (the maintainer's choice); otherwise a new meeting.
       target = file.preview.merge_candidates?.[0]?.meeting_id ?? '';
       project = '';
       confidential = false;
       query = '';
       recent = null;
       error = null;
+      mode = target ? 'merge' : 'new';
+      if (mode === 'merge') void loadRecent();
       void loadProjects();
       el.showModal();
     } else if (!file && el?.open) el.close();

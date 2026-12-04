@@ -66,6 +66,9 @@ test.describe('fichiers .steno', () => {
     await expect(dialog).toContainText('Envoyée par Inès Garnier');
     await expect(dialog).toContainText('Nom saisi par l’expéditeur, non vérifié.');
     await expect(dialog).toContainText('Transcription incluse');
+    // Its time overlaps a meeting of the mock, so the merge is offered first: this test imports it
+    // as a new meeting.
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await expect(dialog.getByRole('checkbox', { name: /Confidentielle/ })).not.toBeChecked();
     await expect(dialog.getByRole('combobox', { name: 'Projet de la réunion importée' })).toHaveValue('');
     await dialog.getByRole('button', { name: 'Annuler' }).click();
@@ -73,6 +76,7 @@ test.describe('fichiers .steno', () => {
     await expect(page.getByRole('link', { name: /Revue reçue/ })).toHaveCount(0);
 
     await openFile(page, received);
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await dialog.getByRole('button', { name: 'Importer' }).click();
     await expect(dialog).toBeHidden();
     await expect(detail(page).getByRole('heading', { name: 'Revue reçue' })).toBeVisible();
@@ -119,9 +123,9 @@ test.describe('fichiers .steno', () => {
     });
     await openFile(page, received);
     const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
-    await expect(dialog.getByRole('radio', { name: 'Nouvelle réunion' })).toBeChecked();
+    // A meeting at the same time: merging is the default.
+    await expect(dialog.getByRole('radio', { name: /Fusionner avec une réunion existante/ })).toBeChecked();
     await expect(dialog).toContainText('« Daily ORION » a eu lieu en même temps');
-    await dialog.getByRole('radio', { name: /Fusionner avec une réunion existante/ }).check();
     // The meeting at the same time, preselected.
     await expect(dialog.getByRole('radio', { name: /^Daily ORION/ })).toBeChecked();
     await expect(dialog).toContainText('Le titre, le projet et la confidentialité restent ceux de « Daily ORION ».');
@@ -247,6 +251,7 @@ test.describe('fichiers .steno', () => {
     await expect(prompt).toBeHidden();
     const dialog = page.getByRole('dialog', { name: 'Importer une réunion' });
     await expect(dialog).toContainText('Revue protégée');
+    await dialog.getByRole('radio', { name: 'Nouvelle réunion' }).check();
     await dialog.getByRole('button', { name: 'Importer' }).click();
     await expect(dialog).toBeHidden();
     await expect(detail(page).getByRole('heading', { name: 'Revue protégée' })).toBeVisible();

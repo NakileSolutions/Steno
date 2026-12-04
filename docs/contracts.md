@@ -1279,8 +1279,9 @@ merged file (`existing.merged`: « Une version plus récente du fichier fusionn�
 « Fusion précédente : … »), `merge_meeting_file` into that meeting, then says what was added (« Ignorer »
 forgets it); otherwise a confirmation window shows the title, date, sender (with « Nom saisi par
 l'expéditeur, non vérifié »), the numbers of sentences, decisions, actions and links, and whether
-the transcript is in it, and offers « Nouvelle réunion » (the default) or « Fusionner avec une
-réunion existante ». A new meeting asks for the project (none by default, or an existing non-archived
+the transcript is in it, and offers « Nouvelle réunion » or « Fusionner avec une réunion
+existante » — the merge is the default when one of the user's meetings overlaps the file
+(`merge_candidates` not empty), a new meeting otherwise. A new meeting asks for the project (none by default, or an existing non-archived
 one) and confidentiality (unticked by default). A merge lists the meetings at the same time
 (`merge_candidates`, with how long they overlapped; the first one is named next to the choice and
 preselected), then the user's recent meetings that may take a merge (`list_meetings`, neither live
