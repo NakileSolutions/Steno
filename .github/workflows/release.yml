@@ -29,6 +29,12 @@ on:
 permissions:
   contents: read
 
+# A re-run and a second push of the same tag never upload to the same draft at the same time:
+# the second one waits for the first to end.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Create the release
