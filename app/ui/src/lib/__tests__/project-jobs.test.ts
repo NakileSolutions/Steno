@@ -33,6 +33,7 @@ vi.mock('../api', () => ({
     mocks.handlers.set(name, set);
     return () => set.delete(f);
   },
+  onResync: () => () => {},
 }));
 
 const running: ProjectJob = { state: 'running', error: null, finished_at: null };
