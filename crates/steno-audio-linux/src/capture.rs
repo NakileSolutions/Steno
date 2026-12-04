@@ -34,6 +34,8 @@ pub(crate) struct SessionConfig {
     pub input_device: Option<String>,
     /// Réunion en présentiel : micro seul, sans capture des apps ni annulation d'écho.
     pub room: bool,
+    /// Spoken language of the meeting (`start.language`), for the spelled-letters rule.
+    pub language: Option<String>,
 }
 
 /// Ce qu'il faut capter sur le canal « them ».
@@ -348,6 +350,7 @@ impl Session {
                 session_start: start_instant,
                 silence_ms: cfg.silence_ms,
                 vocabulary: cfg.vocabulary.clone(),
+                language: cfg.language.clone(),
                 models: models.clone(),
                 wav,
                 meter: meter.clone(),
