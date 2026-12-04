@@ -300,31 +300,33 @@
   }
 
   // Aparté : maintenir le bouton (souris ou Espace).
-  // A plain activation with no press on this button before it (screen reader, Voice Control,
-  // Switch Control, dwell click) toggles the aside instead (#266). A latched aside is not held,
-  // so blur and pointer events leave it on.
+  // A plain activation with no pointer behind it (screen reader, Voice Control, Switch Control,
+  // keyboard-only assistive tools) toggles the aside instead (#266): such a click has
+  // `detail === 0`. A real pointer click (`detail >= 1`) always comes after a pointerdown and
+  // pointerup, already handled as a (short) hold, so it is ignored. Space and Enter are handled
+  // as a hold and their default click is prevented. A latched aside is not held, so blur and
+  // pointer events leave it on.
   let holding = false;
-  // Set by a pointer or key press on this button: the click that follows it is not a toggle.
-  // Cleared after the release too, since Enter (default prevented) is followed by no click.
-  let pressed = false;
+  // Calls are sent one after the other: a quick press sends "on" then "off" a few milliseconds
+  // apart, and two calls in flight can be answered out of order (the aside would stay on).
+  let asideQueue: Promise<unknown> = Promise.resolve();
+  function sendAside(on: () => boolean) {
+    asideQueue = asideQueue.then(() => api.setAside(on()).catch(toastError));
+  }
   function asideOn() {
-    pressed = true;
     if (holding) return;
     holding = true;
-    api.setAside(true).catch(toastError);
+    sendAside(() => true);
   }
   function asideOff() {
     if (!holding) return;
     holding = false;
-    setTimeout(() => (pressed = false));
-    api.setAside(false).catch(toastError);
+    sendAside(() => false);
   }
-  function asideClick() {
-    if (pressed) {
-      pressed = false;
-      return;
-    }
-    api.setAside(!s.aside).catch(toastError);
+  function asideClick(e: MouseEvent) {
+    if (e.detail > 0) return;
+    const on = !s.aside;
+    sendAside(() => on);
   }
 </script>
 
