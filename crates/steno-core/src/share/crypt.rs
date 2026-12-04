@@ -86,6 +86,27 @@ impl fmt::Display for PasswordRequired {
 
 impl std::error::Error for PasswordRequired {}
 
+/// A protected file that does not open with the password given: a wrong password or a damaged
+/// file, which AEAD cannot tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrongPassword;
+
+impl WrongPassword {
+    /// The refusal behind `err`, if any.
+    #[must_use]
+    pub fn find(err: &anyhow::Error) -> bool {
+        err.chain().any(|cause| cause.downcast_ref::<Self>().is_some())
+    }
+}
+
+impl fmt::Display for WrongPassword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("mot de passe incorrect ou fichier endommagé")
+    }
+}
+
+impl std::error::Error for WrongPassword {}
+
 /// Argon2id costs, as the header writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KdfParams {
@@ -234,9 +255,7 @@ pub(crate) fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>> {
     check_password(password)?;
     let cipher = cipher(password, &h.salt, h.params)?;
     let (aad, sealed) = bytes.split_at(HEADER_LEN);
-    cipher
-        .decrypt(&h.nonce, Payload { msg: sealed, aad })
-        .map_err(|_wrong_or_damaged| anyhow!("mot de passe incorrect ou fichier endommagé"))
+    cipher.decrypt(&h.nonce, Payload { msg: sealed, aad }).map_err(|_wrong_or_damaged| WrongPassword.into())
 }
 
 /// XChaCha20-Poly1305 under the key Argon2id derives from `password` and `salt` with `params`.

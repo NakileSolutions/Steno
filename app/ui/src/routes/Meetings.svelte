@@ -15,7 +15,7 @@
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
   import { pickable, projectName, projects } from '../lib/projects.svelte';
-  import { pickStenoFile } from '../lib/stenoFiles.svelte';
+  import { askShareSelection, pickStenoFile } from '../lib/stenoFiles.svelte';
   import { createSelection, escapeClears } from '../lib/selection.svelte';
   import SelectionBar from '../lib/components/SelectionBar.svelte';
   import BulkDeleteDialog, { type BulkDeleteRequest } from '../lib/components/BulkDeleteDialog.svelte';
@@ -123,9 +123,12 @@
     untrack(() => selection.keep(rows));
   });
   let bulk = $state<BulkDeleteRequest | null>(null);
+  const selectedNames = () => Object.fromEntries(list.filter((m) => selection.has(m.id)).map((m) => [m.id, m.title ?? t('Réunion sans titre')]));
   function askDelete() {
-    const names = Object.fromEntries(list.filter((m) => selection.has(m.id)).map((m) => [m.id, m.title ?? t('Réunion sans titre')]));
-    bulk = { kind: 'meetings', ids: [...selection.ids], names };
+    bulk = { kind: 'meetings', ids: [...selection.ids], names: selectedNames() };
+  }
+  function askShare() {
+    askShareSelection({ meetingIds: [...selection.ids] }, selectedNames());
   }
   function deleted(ids: (string | number)[]) {
     selection.clear();
@@ -153,7 +156,7 @@
     <header class="lhead">
       <div class="row">
         <h1 class="grow">{t('Réunions')}</h1>
-        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion ou un projet reçu en fichier Sténo (.steno)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
+        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion, un projet ou une archive reçus en fichiers Sténo (.steno, .zip)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
         <button class="btn ghost sm" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)} aria-expanded={showFilters} aria-controls="mfilters">
           {t('Filtres')}{#if activeFilters}{' · '}{activeFilters}{/if}
         </button>
@@ -219,6 +222,7 @@
         label={tn(selection.size, '{n} réunion sélectionnée', '{n} réunions sélectionnées')}
         onall={(on) => selection.all(shown, on)}
         onclear={selection.clear}
+        onshare={askShare}
         ondelete={askDelete}
       />
     {/if}

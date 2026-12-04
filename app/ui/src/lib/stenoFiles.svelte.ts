@@ -13,13 +13,18 @@
 // the password window asks for it (the core's refusal of a wrong one is shown there, the user may
 // try again or cancel), then the flow above goes on. The password is never stored nor logged: it
 // stays with the file only until the confirmation window, or the update banner, is closed.
+//
+// Several meetings or projects shared at once travel as a `.zip` of `.steno` files: the selection
+// bar of the lists opens the share window for them, and a `.zip` picked in "Open a Sténo file…"
+// always leads to its own confirmation window (every file it holds, imported in one click; never
+// merged). The OS never hands Sténo a `.zip`: the system's archive tool keeps them.
 
 import { api, fileBase64, isTauri, onEvent } from './api';
 import { PASSWORD_REQUIRED, apiError, errorCode } from './errors';
 import { navigate } from './router.svelte';
 import { downloadBase64, toastError } from './ui.svelte';
 import { t, tn } from './i18n.svelte';
-import type { Meeting, MergeOutcome, Project, SharePreview } from './types';
+import type { ArchivePreview, Meeting, MergeOutcome, Project, SelectionShare, ShareSelection, SharePreview } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 
 /**
@@ -27,6 +32,9 @@ import type { MenuItem } from './components/Menu.svelte';
  * password adds (header and tag). A bigger one is refused before it is read.
  */
 export const MAX_FILE_BYTES = 32 * 1024 * 1024 + 77;
+
+/** Largest archive of `.steno` files (the core's bound, `MAX_ARCHIVE_BYTES`): 32 MiB. */
+export const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
 /** Fewest and most characters of a password (the core's bounds). */
 export const MIN_PASSWORD_CHARS = 8;
@@ -41,20 +49,32 @@ export type ReceivedFile = { data: string; preview: SharePreview; password?: str
 /** What the project share window needs of a project. */
 export type SharedProjectRef = Pick<Project, 'id' | 'name' | 'confidential'>;
 
+/** An archive read and inspected: its content (base64, as read), imported as previewed, with its password. */
+export type ReceivedArchive = { data: string; preview: ArchivePreview; password?: string };
+
+/** Meetings or projects checked in their list, to share at once; `names`: by id, for the window. */
+export type SelectionShareRequest = { selection: ShareSelection; names: Record<string, string> };
+
 export const stenoFiles = $state<{
   /** Meeting whose share window is open. */
   share: Meeting | null;
   /** Project whose share window is open. */
   shareProject: SharedProjectRef | null;
+  /** Meetings or projects whose share window is open (one archive for all). */
+  shareSelection: SelectionShareRequest | null;
   /** New meeting waiting for the confirmation window. */
   pending: ReceivedFile | null;
   /** Project file waiting for its confirmation window. */
   pendingProject: ReceivedFile | null;
+  /** Archive of `.steno` files waiting for its confirmation window. */
+  pendingArchive: ReceivedArchive | null;
   /** Newer export of an imported meeting, offered on that meeting's page. */
   update: (ReceivedFile & { meetingId: string }) | null;
   /** A protected file waiting for its password (the password window is open): the core's last refusal. */
   locked: { error: string | null } | null;
-}>({ share: null, shareProject: null, pending: null, pendingProject: null, update: null, locked: null });
+}>({
+  share: null, shareProject: null, shareSelection: null, pending: null, pendingProject: null, pendingArchive: null, update: null, locked: null,
+});
 
 /** What a merge added, as the core counts it, and whether a new summary is coming. */
 export function mergedMessage(out: MergeOutcome): string {
@@ -163,6 +183,36 @@ export async function saveProjectFile(p: SharedProjectRef, transcript: boolean, 
   return name;
 }
 
+/** Opens the share window for meetings (or projects) checked in their list: one archive for all. */
+export function askShareSelection(selection: ShareSelection, names: Record<string, string>): void {
+  const count = 'meetingIds' in selection ? selection.meetingIds.length : selection.projectIds.length;
+  if (count) stenoFiles.shareSelection = { selection, names };
+}
+
+/**
+ * Saves the archive of a selection: one `.steno` file per meeting (or per project), each protected
+ * by `password` when one is given. In the app: the "Save as…" window, then the core writes it
+ * (where, and what it holds; `null` if cancelled). Elsewhere: a download.
+ */
+export async function saveSelectionArchive(
+  selection: ShareSelection,
+  transcript: boolean,
+  password?: string,
+): Promise<{ where: string; share: SelectionShare } | null> {
+  if (isTauri) {
+    const saved = password ? await api.saveSelectionArchive(selection, transcript, password) : await api.saveSelectionArchive(selection, transcript);
+    return saved && { where: saved.path, share: saved };
+  }
+  const archive = password ? await api.exportSelectionArchive(selection, transcript, password) : await api.exportSelectionArchive(selection, transcript);
+  downloadBase64(archive.name, archive.data, 'application/zip');
+  return { where: archive.name, share: archive };
+}
+
+/** The file is an archive of `.steno` files, by its name. */
+export function isArchiveName(name: string): boolean {
+  return /\.zip$/i.test(name);
+}
+
 // One file at a time: the next one waits until the confirmation window of the previous is closed.
 let chain: Promise<void> = Promise.resolve();
 let closed: (() => void) | null = null;
@@ -188,32 +238,41 @@ async function route(file: ReceivedFile): Promise<void> {
   });
 }
 
+/** An archive once inspected: its confirmation window, always. Resolves when it is closed. */
+function routeArchive(archive: ReceivedArchive): Promise<void> {
+  return new Promise<void>((resolve) => {
+    closed = resolve;
+    stenoFiles.pendingArchive = archive;
+  });
+}
+
 /** Closes the confirmation window (imported or cancelled); the next file, if any, follows. */
 export function closeImport(): void {
   stenoFiles.pending = null;
   stenoFiles.pendingProject = null;
+  stenoFiles.pendingArchive = null;
   const done = closed;
   closed = null;
   done?.();
 }
 
-// The protected file waiting in the password window: how to read it with a password, and what
-// to do once it is read (`null`: cancelled).
-let unlocking: { read: (password: string) => Promise<ReceivedFile>; done: (file: ReceivedFile | null) => void } | null = null;
+// The protected file (or archive) waiting in the password window: how to read it with a password,
+// and what to do once it is read (`null`: cancelled).
+let unlocking: { read: (password: string) => Promise<unknown>; done: (file: unknown) => void } | null = null;
 
 /**
  * Reads a file with `read`: first without a password; when the core answers that it is protected
  * (`password_required`), asks for its password in the password window until it opens or the user
  * cancels (`null`). Any other refusal is passed on.
  */
-async function withPassword(read: (password?: string) => Promise<ReceivedFile>): Promise<ReceivedFile | null> {
+async function withPassword<T>(read: (password?: string) => Promise<T>): Promise<T | null> {
   try {
     return await read();
   } catch (e) {
     if (errorCode(e) !== PASSWORD_REQUIRED) throw e;
   }
-  return new Promise((done) => {
-    unlocking = { read, done };
+  return new Promise<T | null>((done) => {
+    unlocking = { read, done: (file) => done(file as T | null) };
     stenoFiles.locked = { error: null };
   });
 }
@@ -244,8 +303,12 @@ export function cancelPassword(): void {
   current?.done(null);
 }
 
-/** A file picked in the page (read here as base64, checked by the core). */
+/**
+ * A file picked in the page (read here as base64, checked by the core): a `.steno` file, or an
+ * archive of them (`.zip`, by its name).
+ */
 export function openStenoBlob(file: Blob): Promise<void> {
+  if (file instanceof File && isArchiveName(file.name)) return openArchiveBlob(file);
   return enqueue(async () => {
     if (file.size > MAX_FILE_BYTES) throw new Error(t('Fichier Sténo trop volumineux (plus de 32 Mo).'));
     const data = await fileBase64(file);
@@ -253,6 +316,18 @@ export function openStenoBlob(file: Blob): Promise<void> {
       password ? { data, preview: await api.inspectMeetingFile(data, password), password } : { data, preview: await api.inspectMeetingFile(data) },
     );
     if (received) await route(received);
+  });
+}
+
+/** An archive of `.steno` files picked in the page: what it holds, then its confirmation window. */
+function openArchiveBlob(file: Blob): Promise<void> {
+  return enqueue(async () => {
+    if (file.size > MAX_ARCHIVE_BYTES) throw new Error(t('Archive trop volumineuse (plus de 32 Mo).'));
+    const data = await fileBase64(file);
+    const received = await withPassword<ReceivedArchive>(async (password) =>
+      password ? { data, preview: await api.inspectArchive(data, password), password } : { data, preview: await api.inspectArchive(data) },
+    );
+    if (received) await routeArchive(received);
   });
 }
 
@@ -266,11 +341,11 @@ export function openStenoPath(path: string): Promise<void> {
   });
 }
 
-/** "Open a Sténo file…": the file picker, filtered on `.steno`. */
+/** "Open a Sténo file…": the file picker, filtered on `.steno` and archives of them (`.zip`). */
 export function pickStenoFile(): void {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = '.steno';
+  input.accept = '.steno,.zip';
   input.hidden = true;
   input.addEventListener('change', () => {
     const file = input.files?.[0];

@@ -447,6 +447,145 @@ pub(crate) async fn take_opened_files(window: tauri::WebviewWindow, files: State
         .collect())
 }
 
+/// The items of a share of several: the meeting ids or the project ids, exactly one of them (the
+/// core checks each list: its length, each id).
+fn selection(meeting_ids: Option<Vec<String>>, project_ids: Option<Vec<i64>>) -> R<steno_core::share::archive::Selection> {
+    use steno_core::share::archive::Selection;
+    match (meeting_ids, project_ids) {
+        (Some(ids), None) => Ok(Selection::Meetings(ids)),
+        (None, Some(ids)) => Ok(Selection::Projects(ids)),
+        _ => Err(e("précisez meetingIds ou projectIds, l'un des deux")),
+    }
+}
+
+/// What sharing these meetings (or projects) at once would do: how many `.steno` files, what is
+/// left out and why. Read-only, off the main thread.
+#[tauri::command]
+pub(crate) async fn preview_share_selection(
+    st: State<'_, AppState>,
+    meeting_ids: Option<Vec<String>>,
+    project_ids: Option<Vec<i64>>,
+) -> R<steno_core::share::archive::SelectionShare> {
+    let selection = selection(meeting_ids, project_ids)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.preview_share_selection(&selection)).await.map_err(|e| e.to_string())?.map_err(er)
+}
+
+/// These meetings (or projects) as a `.zip` of `.steno` files, in base64 (written off the main
+/// thread), each file protected by `password` when there is one. Gives them their share id the
+/// first time: main window only.
+#[tauri::command]
+pub(crate) async fn export_selection_archive(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    meeting_ids: Option<Vec<String>>,
+    project_ids: Option<Vec<i64>>,
+    transcript: Option<bool>,
+    password: Option<String>,
+) -> R<steno_core::share::archive::EncodedSelectionArchive> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let selection = selection(meeting_ids, project_ids)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.export_selection_archive(&selection, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()))
+            .map(steno_core::share::archive::SelectionArchive::encoded)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
+/// "Save as…" window, then the archive of these meetings (or projects) written by the core, each
+/// file protected by `password` when there is one; where it was written and what it holds, or null
+/// if cancelled. The core leaves out what cannot be shared, once the path is chosen; a password of
+/// fewer than 8 or more than 1,024 characters is refused before the window opens.
+#[tauri::command]
+pub(crate) async fn save_selection_archive(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    st: State<'_, AppState>,
+    meeting_ids: Option<Vec<String>>,
+    project_ids: Option<Vec<i64>>,
+    transcript: Option<bool>,
+    password: Option<String>,
+) -> R<Option<steno_core::share::archive::SavedSelectionArchive>> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+    let selection = selection(meeting_ids, project_ids)?;
+    if let Some(p) = &password {
+        steno_core::share::crypt::check_password(p).map_err(er)?;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let title =
+        steno_core::i18n::tr(st.core.settings().lang(), "Partager la sélection en fichiers Sténo", "Share the selection as Sténo files");
+    let mut dialog = app.dialog().file().set_title(title).set_file_name(st.core.selection_archive_name(&selection));
+    if let Some(dl) = dirs::download_dir().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dl);
+    }
+    dialog.add_filter("Zip", &[steno_core::share::archive::ARCHIVE_EXTENSION]).save_file(move |f| {
+        let _ = tx.send(f);
+    });
+    let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let core = st.core.clone();
+    let target = path.clone();
+    let share = tauri::async_runtime::spawn_blocking(move || {
+        core.write_selection_archive(&selection, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()), &target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)?;
+    Ok(Some(steno_core::share::archive::SavedSelectionArchive { path: path.display().to_string(), share }))
+}
+
+/// What a `.zip` of `.steno` files (base64) holds, read off the main thread (its protected files
+/// decrypted with `password`); writes nothing. An archive holding a protected file, without a
+/// password, fails with the code `password_required`.
+#[tauri::command]
+pub(crate) async fn inspect_archive(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    password: Option<String>,
+) -> Result<steno_core::share::archive::ArchivePreview, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::archive::decode_base64(&data).and_then(|b| core.inspect_archive(&b, password.as_ref().map(|p| p.as_str())))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(coded)
+}
+
+/// Imports the files of a `.zip` of `.steno` files (base64), off the main thread: the meetings into
+/// `project_id` (or none), each project into a new one or the one already imported from it.
+#[tauri::command]
+pub(crate) async fn import_archive(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    password: Option<String>,
+    project_id: Option<i64>,
+    confidential: Option<bool>,
+    update: Option<bool>,
+) -> Result<steno_core::share::archive::ArchiveImportOutcome, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    let options =
+        steno_core::share::ImportOptions { project_id, confidential: confidential.unwrap_or(false), update: update.unwrap_or(false) };
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::archive::decode_base64(&data)
+            .and_then(|b| core.import_archive(&b, password.as_ref().map(|p| p.as_str()), &options))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(coded)
+}
+
 #[tauri::command]
 pub(crate) fn search(st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Vec<SearchHit>> {
     st.core.db().search_in(&query, 100, project_id).map_err(er)

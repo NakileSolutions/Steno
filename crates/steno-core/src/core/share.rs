@@ -275,6 +275,12 @@ impl Core {
     /// file without a password with [`share::PasswordRequired`].
     pub fn inspect_meeting_file(&self, bytes: &[u8], password: Option<&str>) -> Result<SharePreview> {
         let file = share::read(&share::unlock(bytes, password)?)?;
+        self.share_preview(file, true)
+    }
+
+    /// What the file `file`, read and checked, holds (see [`Core::inspect_meeting_file`]); with
+    /// `merge`, a meeting file not here yet gets the meetings it may be merged into. Writes nothing.
+    pub(super) fn share_preview(&self, file: share::SharedFile, merge: bool) -> Result<SharePreview> {
         let db = &self.inner.db;
         let mut meetings = vec![];
         for m in &file.meetings {
@@ -313,7 +319,7 @@ impl Core {
         let existing = if project.is_none() { meetings.first().and_then(|m| m.existing.clone()) } else { None };
         // A meeting file not here yet: the meetings that took place at the same time.
         let merge_candidates = match (&project, &existing, file.meetings.first().and_then(share::merge::file_span)) {
-            (None, None, Some(span)) => db.merge_candidates(span)?,
+            (None, None, Some(span)) if merge => db.merge_candidates(span)?,
             _ => vec![],
         };
         Ok(SharePreview {
@@ -403,6 +409,16 @@ impl Core {
     /// archived.
     pub fn import_meeting_file(&self, bytes: &[u8], password: Option<&str>, options: &ImportOptions) -> Result<ImportOutcome> {
         let file = share::read(&share::unlock(bytes, password)?)?;
+        let outcome = self.import_read_meeting(&file, options)?;
+        if outcome.status != ImportStatus::Existing {
+            self.inner.emit(CoreEvent::MeetingsChanged);
+        }
+        Ok(outcome)
+    }
+
+    /// [`Core::import_meeting_file`] of a file already read and checked, the windows not told (the
+    /// caller tells them once).
+    pub(super) fn import_read_meeting(&self, file: &share::SharedFile, options: &ImportOptions) -> Result<ImportOutcome> {
         if file.project.is_some() {
             bail!("ce fichier Sténo contient un projet, pas une réunion");
         }
@@ -419,13 +435,9 @@ impl Core {
         })?;
         match outcome.status {
             ImportStatus::Existing => {}
-            ImportStatus::Created => {
-                tracing::info!("meeting {} imported from a .steno file", outcome.meeting_id);
-                self.inner.emit(CoreEvent::MeetingsChanged);
-            }
+            ImportStatus::Created => tracing::info!("meeting {} imported from a .steno file", outcome.meeting_id),
             ImportStatus::Updated => {
                 tracing::info!("meeting {} updated from a newer .steno file", outcome.meeting_id);
-                self.inner.emit(CoreEvent::MeetingsChanged);
                 self.summary_after_remerge(&outcome.meeting_id);
             }
         }
@@ -458,7 +470,7 @@ impl Core {
 
     /// The project's meetings that go in its file (oldest first), and those left out: confidential
     /// ones, and one being listened to. Planned meetings have not taken place: neither.
-    fn project_file_meetings(&self, id: i64) -> Result<(Vec<Meeting>, Vec<LeftOutMeeting>)> {
+    pub(super) fn project_file_meetings(&self, id: i64) -> Result<(Vec<Meeting>, Vec<LeftOutMeeting>)> {
         let db = &self.inner.db;
         let (mut kept, mut left_out) = (vec![], vec![]);
         for mid in db.project_meeting_ids(id)? {
@@ -572,6 +584,16 @@ impl Core {
         options: &ProjectImportOptions,
     ) -> Result<ProjectImportOutcome> {
         let file = share::read(&share::unlock(bytes, password)?)?;
+        let outcome = self.import_read_project(&file, options)?;
+        if project_import_changed(&outcome) {
+            self.inner.emit(CoreEvent::MeetingsChanged);
+        }
+        Ok(outcome)
+    }
+
+    /// [`Core::import_project_file`] of a file already read and checked, the windows not told (the
+    /// caller tells them once).
+    pub(super) fn import_read_project(&self, file: &share::SharedFile, options: &ProjectImportOptions) -> Result<ProjectImportOutcome> {
         let Some(project) = &file.project else {
             bail!("ce fichier Sténo contient une réunion, pas un projet");
         };
@@ -596,14 +618,18 @@ impl Core {
             fallback_title: &fallback_title,
             correlation: s.correlation.mode,
         })?;
-        let changed = outcome.meetings.iter().filter(|m| m.status != ImportStatus::Existing).count();
-        if outcome.project_created || changed > 0 {
+        if project_import_changed(&outcome) {
+            let changed = outcome.meetings.iter().filter(|m| m.status != ImportStatus::Existing).count();
             tracing::info!("project {} imported from a .steno file ({changed} meetings created or updated)", outcome.project_id);
-            self.inner.emit(CoreEvent::MeetingsChanged);
         }
         for m in outcome.meetings.iter().filter(|m| m.status == ImportStatus::Updated) {
             self.summary_after_remerge(&m.meeting_id);
         }
         Ok(outcome)
     }
+}
+
+/// The import of a project file wrote something: a new project, or a meeting created or updated.
+pub(super) fn project_import_changed(outcome: &ProjectImportOutcome) -> bool {
+    outcome.project_created || outcome.meetings.iter().any(|m| m.status != ImportStatus::Existing)
 }
