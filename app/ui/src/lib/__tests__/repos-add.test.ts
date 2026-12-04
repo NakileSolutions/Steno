@@ -23,6 +23,7 @@ vi.mock('../api', () => ({
   isTauri: false,
   api: new Proxy({}, { get: (_, k: string) => (k in mocks ? mocks[k as keyof typeof mocks] : async () => null) }),
   onEvent: () => () => {},
+  onResync: () => () => {},
 }));
 
 const settings = await createMockBackend().invoke<Settings>('get_settings');
