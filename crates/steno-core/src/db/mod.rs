@@ -25,7 +25,7 @@ pub(crate) use reports::{CarriedDecision, ContinuedAction, NewSummary};
 pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
-pub(crate) use shares::ImportedMeeting;
+pub(crate) use shares::{ImportedMeeting, ImportedProject, ProjectInto};
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -51,6 +51,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/015_project_source_rev.sql"),
     include_str!("migrations/016_repo_ids_never_reused.sql"),
     include_str!("migrations/017_shared_meetings.sql"),
+    include_str!("migrations/018_shared_projects.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

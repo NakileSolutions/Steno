@@ -157,6 +157,17 @@ static TABLE: &[(&str, &str)] = &[
     ("chiffrement du fichier Sténo impossible", "cannot encrypt the Sténo file"),
     ("dérivation de la clé impossible : {}", "cannot derive the key: {}"),
     ("fichier de mot de passe illisible ({} n'est pas en UTF-8)", "unreadable password file ({} is not UTF-8)"),
+    ("réunion {} listée deux fois", "meeting {} listed twice"),
+    ("project.json absent", "project.json missing"),
+    ("nom du projet vide", "empty project name"),
+    ("projet confidentiel : partage impossible", "confidential project: it cannot be shared"),
+    ("trop de réunions pour un seul fichier Sténo (plus de {})", "too many meetings for one Sténo file (over {})"),
+    (
+        "une réunion du projet est devenue confidentielle pendant l'écriture du fichier : recommencez",
+        "a meeting of the project became confidential while the file was being written: try again",
+    ),
+    ("ce fichier Sténo contient un projet, pas une réunion", "this Sténo file holds a project, not a meeting"),
+    ("ce fichier Sténo contient une réunion, pas un projet", "this Sténo file holds a meeting, not a project"),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),

@@ -659,6 +659,36 @@ fn shared_meetings_migration() {
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
 }
 
+/// Projects shared as `.steno` files (issue #539): the table is added to an existing database, a
+/// project gets its share id once, the row goes with its project, and « delete everything »
+/// empties it.
+#[test]
+fn shared_projects_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 017: before `018_shared_projects.sql`.
+    Migrations::new(MIGRATIONS[..17].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute("INSERT INTO projects (id, name, created_at) VALUES (7, 'Nova', '2026-11-02T09:30:00+01:00')", []).unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    assert_eq!(db.project_by_share_id("c0ffee00-0000-4000-8000-000000000001").unwrap(), None);
+    let share_id = db.project_share_id(7).unwrap();
+    assert!(uuid::Uuid::parse_str(&share_id).is_ok());
+    assert_eq!(db.project_share_id(7).unwrap(), share_id, "given once");
+    assert_eq!(db.project_by_share_id(&share_id).unwrap(), Some(7));
+    let own: (Option<String>, Option<String>) = db
+        .with(|c| c.query_row("SELECT imported_at, exported_at FROM project_shares WHERE project_id=7", [], |r| Ok((r.get(0)?, r.get(1)?))))
+        .unwrap();
+    assert_eq!(own, (None, None), "the user's own project");
+    db.with(|c| c.execute("DELETE FROM projects WHERE id=7", [])).unwrap();
+    assert_eq!(db.project_by_share_id(&share_id).unwrap(), None, "deleted with its project");
+    let p = db.insert_project("Orion").unwrap();
+    db.project_share_id(p).unwrap();
+    db.delete_all().unwrap();
+    assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM project_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
 /// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
 /// be decoded is left as it is (it fails closed).
 #[test]

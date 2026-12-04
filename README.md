@@ -145,6 +145,17 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   export <id> --format steno [--transcript] [--password-file <file>]`, `steno import <file>.steno
   [--update] [--password-file <file>]` (the password on the file's first line, never on the command
   line). Never a confidential meeting; nothing is sent anywhere, you pass the file on yourself.
+- **Share a whole project**: on a project's page, "Share the project (Sténo file)…" saves one
+  `.steno` file with the project's template (base context, format, language, settings; no
+  repositories, connectors or documents) and its meetings as above, transcripts included when
+  asked, optionally protected by a password. Confidential meetings are left out and named before
+  the file is written; a confidential project cannot be shared. The recipient opens it like a
+  meeting file: a window shows the project, its meetings (those already there marked), the sender,
+  and lets them create a new project (its template never widens their own settings) or add the
+  meetings to an existing one, confidential or not. A meeting already there is not duplicated; a
+  newer export of it is offered as an update; a second file of the same project goes to the
+  project it went to the first time. Command line: `steno export-project <id> [--transcript]
+  [--password-file <file>] [--out <dir>]`, and `steno import` for both kinds of file.
 - **Select several meetings or projects and delete them at once**: a checkbox on each row of the
   Meetings and Projects lists, "Select all" for the rows shown (after search and filters), Escape
   to clear. One confirmation says how many will be deleted and names, with the reason, those left
@@ -361,7 +372,7 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings) |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Give your agent read-only access to your meetings: `steno skill install` (or Settings →
 Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and

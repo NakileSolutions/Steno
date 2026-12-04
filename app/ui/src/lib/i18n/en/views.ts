@@ -604,7 +604,7 @@ const en: Record<string, string> = {
   'Les dernières phrases s’afficheront ici.': 'The latest sentences will show here.',
   'Sténo cherche…': 'Sténo is looking…',
   // Meetings received as `.steno` files.
-  'Ouvrir une réunion reçue en fichier Sténo (.steno)': 'Open a meeting received as a Sténo file (.steno)',
+  'Ouvrir une réunion ou un projet reçu en fichier Sténo (.steno)': 'Open a meeting or a project received as a Sténo file (.steno)',
   'Réunion mise à jour.': 'Meeting updated.',
   'Cette réunion est déjà à jour.': 'This meeting is already up to date.',
   'Importée de {sender} le {date} (exportée le {exported})': 'Imported from {sender} on {date} (exported on {exported})',

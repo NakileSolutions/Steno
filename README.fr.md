@@ -155,6 +155,19 @@ propose un message à coller dans le chat de l'appel. Détails dans
   <fichier>]` (le mot de passe sur la première ligne du fichier, jamais sur la ligne de commande).
   Jamais une réunion confidentielle ; rien n'est envoyé nulle part, vous transmettez le fichier
   vous-même.
+- **Partager tout un projet** : sur la page d'un projet, « Partager le projet (fichier Sténo)… »
+  enregistre un seul fichier `.steno` avec le modèle du projet (contexte de base, format, langue,
+  réglages ; ni dépôts, ni connecteurs, ni documents) et ses réunions comme ci-dessus,
+  transcriptions comprises si demandé, protégé par un mot de passe en option. Les réunions
+  confidentielles sont laissées de côté et nommées avant l'écriture du fichier ; un projet
+  confidentiel ne peut pas être partagé. La personne qui le reçoit l'ouvre comme un fichier de
+  réunion : une fenêtre montre le projet, ses réunions (celles déjà présentes signalées),
+  l'expéditeur, et propose de créer un nouveau projet (son modèle n'élargit jamais ses propres
+  réglages) ou d'ajouter les réunions à un projet existant, confidentiel ou non. Une réunion déjà
+  présente n'est pas dupliquée ; un export plus récent est proposé en mise à jour ; un second
+  fichier du même projet va dans le projet où est allé le premier. En ligne de commande :
+  `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]`, et
+  `steno import` pour les deux sortes de fichiers.
 - **Sélectionner plusieurs réunions ou projets et les supprimer d'un coup** : une case à cocher
   sur chaque ligne des listes Réunions et Projets, « Tout sélectionner » pour les lignes affichées
   (après recherche et filtres), Échap pour tout désélectionner. Une seule confirmation dit combien
@@ -379,7 +392,7 @@ message, puis se ferme. Le détail est dans `steno.log`, dans
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
-| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et

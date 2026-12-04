@@ -1,6 +1,6 @@
 use super::MAX_NAME_CHARS;
 use super::join_series_project;
-use super::template::{MAX_TEMPLATE_BYTES, ProjectTemplate};
+use super::template::MAX_TEMPLATE_BYTES;
 use crate::Db;
 use crate::core::Core;
 use crate::events::CoreEvent;

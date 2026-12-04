@@ -160,29 +160,35 @@ impl Db {
     /// Creates a project with its context, format, language and settings, all at once.
     pub(crate) fn insert_project_with(&self, p: &NewProject<'_>) -> Result<i64> {
         let json = SettingsJson::new(p.settings)?;
-        let s = p.settings;
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO projects (name, context, template, language, repo_ids, connectors, correlation, confidential, \
-                 retention_days, agent, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
-                params![
-                    p.name,
-                    p.context,
-                    p.template,
-                    p.language,
-                    json.repo_ids,
-                    json.connectors,
-                    s.correlation,
-                    s.confidential,
-                    s.retention_days,
-                    json.agent,
-                    now_iso()
-                ],
-            )?;
-            Ok(c.last_insert_rowid())
-        })
+        self.with(|c| insert_project(c, p, &json))
     }
+}
 
+/// [`Db::insert_project_with`] on a connection (a transaction that writes more with it); `json`:
+/// the JSON columns of `p.settings`.
+pub(super) fn insert_project(c: &rusqlite::Connection, p: &NewProject<'_>, json: &SettingsJson) -> rusqlite::Result<i64> {
+    let s = p.settings;
+    c.execute(
+        "INSERT INTO projects (name, context, template, language, repo_ids, connectors, correlation, confidential, \
+         retention_days, agent, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+        params![
+            p.name,
+            p.context,
+            p.template,
+            p.language,
+            json.repo_ids,
+            json.connectors,
+            s.correlation,
+            s.confidential,
+            s.retention_days,
+            json.agent,
+            now_iso()
+        ],
+    )?;
+    Ok(c.last_insert_rowid())
+}
+
+impl Db {
     pub fn get_project(&self, id: i64) -> Result<Option<Project>> {
         self.with(|c| c.query_row(&format!("SELECT {PROJECT_COLS} FROM projects p WHERE p.id=?1"), [id], project_row).optional())
             .map_err(name_unreadable)

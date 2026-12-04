@@ -1,9 +1,9 @@
 //! Projects.
 
-use super::{R, er, main_window_only};
+use super::{CodedError, R, coded, e, er, main_window_only};
 use crate::AppState;
 use steno_core::model::*;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 #[tauri::command]
 pub(crate) fn list_projects(st: State<'_, AppState>, include_archived: Option<bool>) -> R<Vec<ProjectSummary>> {
@@ -157,6 +157,105 @@ pub(crate) fn export_project_markdown(st: State<'_, AppState>, id: i64) -> R<Str
 pub(crate) fn import_project(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<ProjectDetail> {
     main_window_only(&window)?;
     st.core.import_project(&toml).map_err(er)
+}
+
+/// What the project's `.steno` file would hold now (how many meetings, those left out). Read-only.
+#[tauri::command]
+pub(crate) fn preview_project_file(st: State<'_, AppState>, id: i64) -> R<steno_core::share::ProjectFilePreview> {
+    st.core.preview_project_file(id).map_err(er)
+}
+
+/// The project as a `.steno` file, in base64 (written off the main thread), with the meetings left
+/// out of it; protected by `password` when there is one. Gives the project and its meetings their
+/// share id the first time: main window only.
+#[tauri::command]
+pub(crate) async fn export_project_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    id: i64,
+    transcript: Option<bool>,
+    password: Option<String>,
+) -> R<steno_core::share::EncodedProjectFile> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.export_project_file(id, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()))
+            .map(steno_core::share::ProjectFileExport::encoded)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)
+}
+
+/// "Save as…" window, then the project written as a `.steno` file by the core, protected by
+/// `password` when there is one; the chosen path, or null if cancelled. The core refuses a
+/// confidential project, and a password of fewer than 8 or more than 1,024 characters, once the path
+/// is chosen, writing nothing.
+#[tauri::command]
+pub(crate) async fn save_project_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    st: State<'_, AppState>,
+    id: i64,
+    transcript: Option<bool>,
+    password: Option<String>,
+) -> R<Option<String>> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    use tauri_plugin_dialog::DialogExt;
+    let name = st.core.project_file_name(id).map_err(er)?;
+    // A password the core would refuse: said before the save window opens.
+    if let Some(p) = &password {
+        steno_core::share::crypt::check_password(p).map_err(er)?;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let title = steno_core::i18n::tr(st.core.settings().lang(), "Partager le projet en fichier Sténo", "Share the project as a Sténo file");
+    let mut dialog = app.dialog().file().set_title(title).set_file_name(name);
+    if let Some(dl) = dirs::download_dir().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dl);
+    }
+    dialog.add_filter("Sténo", &[steno_core::share::EXTENSION]).save_file(move |f| {
+        let _ = tx.send(f);
+    });
+    let Some(path) = rx.await.map_err(e)?.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let core = st.core.clone();
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.write_project_file(id, transcript.unwrap_or(false), password.as_ref().map(|p| p.as_str()), &target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(er)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Imports a `.steno` project file (base64), off the main thread (decrypted with `password` when it
+/// is protected): into an existing project (`project_id`) or a new one made of its template.
+#[tauri::command]
+pub(crate) async fn import_project_file(
+    window: tauri::WebviewWindow,
+    st: State<'_, AppState>,
+    data: String,
+    password: Option<String>,
+    project_id: Option<i64>,
+    confidential: Option<bool>,
+    update: Option<bool>,
+) -> Result<steno_core::share::ProjectImportOutcome, CodedError> {
+    let password = password.map(steno_core::share::Password::new);
+    main_window_only(&window)?;
+    let core = st.core.clone();
+    let options = steno_core::share::ProjectImportOptions {
+        target: project_id.map_or(steno_core::share::ProjectTarget::New, steno_core::share::ProjectTarget::Existing),
+        confidential: confidential.unwrap_or(false),
+        update: update.unwrap_or(false),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        steno_core::share::decode_base64(&data).and_then(|b| core.import_project_file(&b, password.as_ref().map(|p| p.as_str()), &options))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(coded)
 }
 
 #[tauri::command]

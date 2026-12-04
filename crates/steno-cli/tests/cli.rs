@@ -231,6 +231,100 @@ fn protected_steno_file_to_another_install() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A project shared as a `.steno` file (`steno export-project`) and imported on another install:
+/// its template and its meetings arrive, its confidential meeting never (named to the sender);
+/// imported again, its meetings go to the project it made, without being duplicated.
+#[test]
+fn project_steno_file_to_another_install() {
+    let h = home();
+    let id = meeting_id(h);
+    let dir = std::env::temp_dir().join(format!("steno-cli-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The sender: the daily (received as a meeting file) and a confidential meeting, in a project.
+    let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let sender = dir.join("sender");
+    std::fs::create_dir_all(&sender).unwrap();
+    let out = steno(&sender).args(["import", dir.join(format!("{id}.steno")).to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let secret = "2026-11-24-1500-synthetic-budget";
+    {
+        let db = steno_core::db::Db::open(&sender.join("steno.db")).unwrap();
+        db.insert_meeting(&steno_core::model::Meeting {
+            id: secret.into(),
+            title: Some("Synthetic budget review".into()),
+            title_source: Some("user".into()),
+            started_at: "2026-11-24T15:00:00+01:00".into(),
+            ended_at: Some("2026-11-24T15:30:00+01:00".into()),
+            status: "done".into(),
+            confidential: true,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        })
+        .unwrap();
+        // The CLI makes no project: one written as the app would.
+        let c = rusqlite::Connection::open(sender.join("steno.db")).unwrap();
+        c.execute(
+            "INSERT INTO projects (id, name, context, correlation, created_at) \
+             VALUES (1, 'Synthetic project', 'Base context of the synthetic project.', 'auto', '2026-11-24T09:00:00+01:00')",
+            [],
+        )
+        .unwrap();
+        c.execute("UPDATE meetings SET project_id = 1", []).unwrap();
+    }
+    let out_dir = dir.join("out");
+    let out = steno(&sender).args(["export-project", "1", "--transcript", "--out", out_dir.to_str().unwrap()]).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(out.stdout.is_empty(), "nothing on the standard output");
+    assert!(stderr.contains(secret) && stderr.contains("Synthetic budget review"), "the meeting left out is named: {stderr}");
+    let file = out_dir.join("synthetic-project.steno");
+    assert!(stderr.contains(&file.display().to_string()), "{stderr}");
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"), "a zip archive");
+
+    let other = dir.join("recipient");
+    std::fs::create_dir_all(&other).unwrap();
+    let import = |args: &[&str]| steno(&other).args(["import", file.to_str().unwrap()]).args(args).output().unwrap();
+    // An unknown project: refused, nothing written.
+    let out = import(&["--project", "4242"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("projet introuvable"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(steno(&other).args(["meetings"]).output().unwrap().stdout.is_empty(), "nothing imported");
+
+    let out = import(&[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    let project = printed.lines().next().and_then(|l| l.split_whitespace().last()).unwrap().to_string();
+    let list = String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).to_string();
+    assert_eq!(list.lines().count(), 1, "{list}");
+    assert!(list.contains("Daily ORION") && !list.contains("Synthetic budget"), "{list}");
+    let imported = list.split_whitespace().last().unwrap().to_string();
+    let md = String::from_utf8_lossy(&steno(&other).args(["export", &imported]).output().unwrap().stdout).to_string();
+    assert!(md.contains("verrou de créneau") && !md.contains("entretien annuel"), "transcript without the asides: {md}");
+    let db = rusqlite::Connection::open(other.join("steno.db")).unwrap();
+    let (name, context, correlation): (String, String, Option<String>) = db
+        .query_row("SELECT name, context, correlation FROM projects WHERE id = ?1", [&project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    assert_eq!((name.as_str(), context.as_str()), ("Synthetic project", "Base context of the synthetic project."));
+    assert_eq!(correlation.as_deref(), Some("on_demand"), "automatic correlation is never imported");
+    let in_project: i64 = db.query_row("SELECT COUNT(*) FROM meetings WHERE project_id = ?1", [&project], |r| r.get(0)).unwrap();
+    assert_eq!(in_project, 1);
+
+    // Again: recognised, into the project it made; nothing duplicated.
+    let out = import(&[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let printed = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(printed.lines().next().and_then(|l| l.split_whitespace().last()), Some(project.as_str()), "{printed}");
+    let projects: i64 = db.query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0)).unwrap();
+    assert_eq!(projects, 1);
+    assert_eq!(String::from_utf8_lossy(&steno(&other).args(["meetings"]).output().unwrap().stdout).lines().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `steno import` reads a bounded amount whatever size the file declares: a device that never ends
 /// (size 0 for the file system) is refused once past the limit.
 #[cfg(unix)]

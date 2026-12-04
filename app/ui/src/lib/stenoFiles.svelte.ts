@@ -1,9 +1,12 @@
-// `.steno` files (docs/contracts.md §5, ".steno files"): sharing a meeting (the save window in
-// the app, a download elsewhere) and opening a file (picked in the page, or received from the OS:
-// double-click, "Open with"). Every way in leads to the same flow: the file is inspected, then
-//  - already here, not newer: its meeting opens, no window;
+// `.steno` files (docs/contracts.md §5, ".steno files"): sharing a meeting or a whole project (the
+// save window in the app, a download elsewhere) and opening a file (picked in the page, or received
+// from the OS: double-click, "Open with"). Every way in leads to the same flow: the file is
+// inspected, then
+//  - a project file: its confirmation window shows the project, its meetings (those already here
+//    marked) and where they go; nothing is imported without a click;
+//  - a meeting already here, not newer: its meeting opens, no window;
 //  - a newer export of a meeting imported before: its meeting opens and offers the update;
-//  - new: the confirmation window shows what it holds; nothing is imported without a click.
+//  - a new meeting: the confirmation window shows what it holds; nothing is imported without a click.
 // A file protected by a password is first refused by the core with the code `password_required`:
 // the password window asks for it (the core's refusal of a wrong one is shown there, the user may
 // try again or cancel), then the flow above goes on. The password is never stored nor logged: it
@@ -14,7 +17,7 @@ import { PASSWORD_REQUIRED, apiError, errorCode } from './errors';
 import { navigate } from './router.svelte';
 import { downloadBase64, toastError } from './ui.svelte';
 import { t } from './i18n.svelte';
-import type { Meeting, SharePreview } from './types';
+import type { Meeting, Project, SharePreview } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 
 /**
@@ -33,16 +36,23 @@ export const MAX_PASSWORD_CHARS = 1024;
  */
 export type ReceivedFile = { data: string; preview: SharePreview; password?: string };
 
+/** What the project share window needs of a project. */
+export type SharedProjectRef = Pick<Project, 'id' | 'name' | 'confidential'>;
+
 export const stenoFiles = $state<{
   /** Meeting whose share window is open. */
   share: Meeting | null;
+  /** Project whose share window is open. */
+  shareProject: SharedProjectRef | null;
   /** New meeting waiting for the confirmation window. */
   pending: ReceivedFile | null;
+  /** Project file waiting for its confirmation window. */
+  pendingProject: ReceivedFile | null;
   /** Newer export of an imported meeting, offered on that meeting's page. */
   update: (ReceivedFile & { meetingId: string }) | null;
   /** A protected file waiting for its password (the password window is open): the core's last refusal. */
   locked: { error: string | null } | null;
-}>({ share: null, pending: null, update: null, locked: null });
+}>({ share: null, shareProject: null, pending: null, pendingProject: null, update: null, locked: null });
 
 /** Characters of a text, as the core counts them (Unicode scalar values). */
 export function chars(s: string): number {
@@ -97,6 +107,48 @@ export async function saveMeetingFile(m: Meeting, transcript: boolean, password?
   return name;
 }
 
+/** Why the project cannot be shared (the core refuses it too), or `null`. */
+export function projectShareBlocked(p: Pick<Project, 'confidential'>): string | null {
+  return p.confidential ? t('Projet confidentiel : partage impossible.') : null;
+}
+
+/** Opens the project share window for a project that can be shared. */
+export function askShareProject(p: SharedProjectRef): void {
+  if (!projectShareBlocked(p)) stenoFiles.shareProject = { id: p.id, name: p.name, confidential: p.confidential };
+}
+
+/** The "Share the project" entry of the project's menu: unavailable, with the reason, for a confidential project. */
+export function projectShareItem(p: SharedProjectRef): MenuItem {
+  const blocked = projectShareBlocked(p);
+  return {
+    label: t('Partager le projet (fichier Sténo)…'),
+    icon: 'share',
+    action: () => askShareProject(p),
+    disabled: !!blocked,
+    title: blocked ?? t('Pour une personne qui utilise Sténo : elle retrouve le projet et ses réunions non confidentielles.'),
+  };
+}
+
+/** Name of a project's downloaded file, as the core names it: lowercase ASCII words joined by `-`. */
+export function projectFileName(p: Pick<Project, 'id' | 'name'>): string {
+  const slug = p.name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, 40).replace(/-+$/, '');
+  return `${slug || `projet-${p.id}`}.steno`;
+}
+
+/**
+ * Saves the project as a `.steno` file, protected by `password` when one is given. In the app: the
+ * "Save as…" window, then the core writes the file (the path, or `null` if cancelled). Elsewhere: a
+ * download.
+ */
+export async function saveProjectFile(p: SharedProjectRef, transcript: boolean, password?: string): Promise<string | null> {
+  if (isTauri) return password ? api.saveProjectFile(p.id, transcript, password) : api.saveProjectFile(p.id, transcript);
+  const file = password ? await api.exportProjectFile(p.id, transcript, password) : await api.exportProjectFile(p.id, transcript);
+  const name = projectFileName(p);
+  downloadBase64(name, file.data, 'application/x-steno');
+  return name;
+}
+
 // One file at a time: the next one waits until the confirmation window of the previous is closed.
 let chain: Promise<void> = Promise.resolve();
 let closed: (() => void) | null = null;
@@ -108,7 +160,8 @@ function enqueue(step: () => Promise<void>): Promise<void> {
 
 /** The flow of a file once inspected. Resolves when its confirmation window, if any, is closed. */
 async function route(file: ReceivedFile): Promise<void> {
-  const existing = file.preview.existing;
+  const project = file.preview.kind === 'project';
+  const existing = project ? null : file.preview.existing;
   if (existing) {
     if (existing.newer) stenoFiles.update = { ...file, meetingId: existing.meeting_id };
     navigate(`/meetings/${existing.meeting_id}`);
@@ -116,13 +169,15 @@ async function route(file: ReceivedFile): Promise<void> {
   }
   await new Promise<void>((resolve) => {
     closed = resolve;
-    stenoFiles.pending = file;
+    if (project) stenoFiles.pendingProject = file;
+    else stenoFiles.pending = file;
   });
 }
 
 /** Closes the confirmation window (imported or cancelled); the next file, if any, follows. */
 export function closeImport(): void {
   stenoFiles.pending = null;
+  stenoFiles.pendingProject = null;
   const done = closed;
   closed = null;
   done?.();

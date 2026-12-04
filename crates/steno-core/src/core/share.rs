@@ -1,14 +1,17 @@
-//! Meetings shared as `.steno` files: export, inspection and import (format in `crate::share`).
-//! No AI call and no job: an imported meeting arrives with the summary written by the sender.
+//! Meetings and projects shared as `.steno` files: export, inspection and import (format in
+//! `crate::share`). No AI call and no job: an imported meeting arrives with the summary written by
+//! the sender.
 
 use super::Core;
-use crate::db::ImportedMeeting;
+use crate::db::{ImportedMeeting, ImportedProject, ProjectInto};
 use crate::events::CoreEvent;
 use crate::inbound;
-use crate::model::{ActionCheck, Meeting, ReportRef};
+use crate::model::{ActionCheck, Meeting, Project, ReportRef};
 use crate::share::{
-    self, ExistingMeeting, ImportOptions, ImportOutcome, ImportStatus, Manifest, OpenedFile, SharePreview, SharedAction, SharedCheck,
-    SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedRef, SharedSegment, SharedSummary,
+    self, ExistingMeeting, ExistingProject, ImportOptions, ImportOutcome, ImportStatus, LeftOutMeeting, LeftOutReason, Manifest,
+    OpenedFile, ProjectFileExport, ProjectFilePreview, ProjectImportOptions, ProjectImportOutcome, ProjectTarget, SharePreview,
+    SharedAction, SharedCheck, SharedDecision, SharedMeeting, SharedMeetingPreview, SharedParticipant, SharedProject, SharedProjectPreview,
+    SharedRef, SharedSegment, SharedSummary,
 };
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -23,6 +26,37 @@ fn shareable(m: &Meeting) -> Result<()> {
         "planned" => bail!("cette réunion n'a pas encore eu lieu"),
         "live" => bail!("la réunion est encore en cours"),
         _ => Ok(()),
+    }
+}
+
+/// Who writes a file: the name the file gives (`profile.name`, if any) and the name the user's own
+/// voice and actions take in it (that name, or « Expéditeur » / "Sender").
+struct Sender {
+    name: Option<String>,
+    me: String,
+}
+
+/// The manifest of a file of `kind` written now.
+fn manifest(kind: &str, sender: &Sender, transcript: bool, meetings: Vec<String>, now: jiff::Timestamp) -> Result<Manifest> {
+    Ok(Manifest {
+        format: share::FORMAT.into(),
+        version: share::VERSION,
+        kind: kind.into(),
+        exported_at: now.round(jiff::Unit::Millisecond)?.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        sender: sender.name.clone(),
+        transcript,
+        meetings,
+    })
+}
+
+/// The file written (`plain`), read back as the recipient's Sténo will (what it would refuse is not
+/// shared), then protected by `password` when there is one.
+fn finished(plain: Vec<u8>, password: Option<&str>) -> Result<Vec<u8>> {
+    share::read(&plain)?;
+    match password {
+        Some(p) => share::protect(&plain, p),
+        None => Ok(plain),
     }
 }
 
@@ -101,9 +135,30 @@ impl Core {
         let db = &self.inner.db;
         let m = db.get_meeting(id)?.context("réunion introuvable")?;
         shareable(&m)?;
+        let sender = self.share_sender();
+        let now = jiff::Timestamp::now();
+        let meeting = self.shared_meeting(&m, transcript, &sender, now)?;
+        let manifest = manifest(share::KIND_MEETING, &sender, transcript, vec![meeting.share_id.clone()], now)?;
+        let bytes = finished(share::write(&manifest, None, &[meeting])?, password)?;
+        // Made confidential while the file was being written: not shared.
+        shareable(&db.get_meeting(id)?.context("réunion introuvable")?)?;
+        Ok(bytes)
+    }
+
+    /// The sender of the files this Sténo writes: the user's name, if they gave one.
+    fn share_sender(&self) -> Sender {
+        let name = Some(self.settings().profile.name.trim().to_string()).filter(|n| !n.is_empty());
+        let me = name.clone().unwrap_or_else(|| crate::i18n::tr(self.inner.lang(), "Expéditeur", "Sender"));
+        Sender { name, me }
+    }
+
+    /// What a file holds of the meeting `m` (see [`Core::export_meeting_file`]), which must be
+    /// shareable. Gives it its share id the first time.
+    fn shared_meeting(&self, m: &Meeting, transcript: bool, sender: &Sender, now: jiff::Timestamp) -> Result<SharedMeeting> {
+        let db = &self.inner.db;
+        let id = m.id.as_str();
         let lang = self.inner.lang();
-        let sender = Some(self.settings().profile.name.trim().to_string()).filter(|n| !n.is_empty());
-        let me = sender.clone().unwrap_or_else(|| crate::i18n::tr(lang, "Expéditeur", "Sender"));
+        let me = &sender.me;
         let share_id = db.meeting_share_id(id)?;
         let names = crate::prompts::speaker_names(&db.speakers(id)?);
         // In person, every voice goes through the microphone: only `Moi` is the user there.
@@ -144,7 +199,6 @@ impl Core {
                 decisions.push(SharedDecision { text: d.text });
             }
         }
-        let now = jiff::Timestamp::now();
         let actions = db
             .actions(id)?
             .into_iter()
@@ -156,8 +210,8 @@ impl Core {
                 status: a.status,
             })
             .collect();
-        let meeting = SharedMeeting {
-            share_id: share_id.clone(),
+        Ok(SharedMeeting {
+            share_id,
             title: m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting")),
             started_at: m.started_at.clone(),
             ended_at,
@@ -169,27 +223,7 @@ impl Core {
             speakers: vec![],
             participants: db.participants(id)?.into_iter().map(|p| SharedParticipant { name: p.name }).collect(),
             segments,
-        };
-        let manifest = Manifest {
-            format: share::FORMAT.into(),
-            version: share::VERSION,
-            kind: share::KIND_MEETING.into(),
-            exported_at: now.round(jiff::Unit::Millisecond)?.to_string(),
-            app_version: env!("CARGO_PKG_VERSION").into(),
-            sender,
-            transcript,
-            meetings: vec![share_id],
-        };
-        let bytes = share::write(&manifest, &[meeting])?;
-        // Read back as the recipient's Sténo will: what it would refuse is not shared.
-        share::read(&bytes)?;
-        let bytes = match password {
-            Some(p) => share::protect(&bytes, p)?,
-            None => bytes,
-        };
-        // Made confidential while the file was being written: not shared.
-        shareable(&db.get_meeting(id)?.context("réunion introuvable")?)?;
-        Ok(bytes)
+        })
     }
 
     /// Name proposed when the meeting is saved as a `.steno` file ([`share::file_name`]).
@@ -230,9 +264,10 @@ impl Core {
         Ok(OpenedFile { data: share::encode_base64(&bytes), preview })
     }
 
-    /// What a `.steno` file holds, and the local meeting it already is (the user's own or one
-    /// imported before). A protected file is decrypted with `password` first ([`share::unlock`]).
-    /// Writes nothing.
+    /// What a `.steno` file holds, of either kind: each meeting and the local meeting it already is
+    /// (the user's own or one imported before), and for a `project` file its project and the local
+    /// project that has its share id. A protected file is decrypted with `password` first
+    /// ([`share::unlock`]). Writes nothing.
     ///
     /// # Errors
     ///
@@ -240,40 +275,53 @@ impl Core {
     /// file without a password with [`share::PasswordRequired`].
     pub fn inspect_meeting_file(&self, bytes: &[u8], password: Option<&str>) -> Result<SharePreview> {
         let file = share::read(&share::unlock(bytes, password)?)?;
-        let mut existing = None;
-        if let Some(m) = file.meetings.first()
-            && let Some(row) = self.inner.db.share_row(&m.share_id)?
-        {
-            existing = Some(ExistingMeeting {
+        let db = &self.inner.db;
+        let mut meetings = vec![];
+        for m in &file.meetings {
+            let existing = db.share_row(&m.share_id)?.map(|row| ExistingMeeting {
                 newer: row.older_than(&file.manifest.exported_at),
                 meeting_id: row.meeting_id,
                 from: row.imported_from,
             });
+            meetings.push(SharedMeetingPreview {
+                share_id: m.share_id.clone(),
+                title: m.title.clone(),
+                started_at: m.started_at.clone(),
+                ended_at: m.ended_at.clone(),
+                segments: m.segments.len(),
+                decisions: m.decisions.len(),
+                actions: m.actions.len(),
+                refs: m.refs.len(),
+                existing,
+            });
         }
-        Ok(SharePreview {
-            meetings: file
-                .meetings
-                .iter()
-                .map(|m| SharedMeetingPreview {
-                    share_id: m.share_id.clone(),
-                    title: m.title.clone(),
-                    started_at: m.started_at.clone(),
-                    ended_at: m.ended_at.clone(),
-                    segments: m.segments.len(),
-                    decisions: m.decisions.len(),
-                    actions: m.actions.len(),
-                    refs: m.refs.len(),
+        let project = match &file.project {
+            Some(p) => {
+                let local = match db.project_by_share_id(&p.share_id)? {
+                    Some(id) => db.get_project(id)?,
+                    None => None,
+                };
+                Some(SharedProjectPreview {
+                    share_id: p.share_id.clone(),
+                    name: p.template.name.clone(),
+                    existing: local.map(|l| ExistingProject { project_id: l.id, name: l.name, archived: l.archived }),
                 })
-                .collect(),
+            }
+            None => None,
+        };
+        let existing = if project.is_none() { meetings.first().and_then(|m| m.existing.clone()) } else { None };
+        Ok(SharePreview {
+            meetings,
             kind: file.manifest.kind,
             sender: file.manifest.sender,
             exported_at: file.manifest.exported_at,
             transcript: file.manifest.transcript,
             existing,
+            project,
         })
     }
 
-    /// Imports a `.steno` file, in one transaction. A meeting already there (the user's own, or
+    /// Imports a `meeting` file, in one transaction. A meeting already there (the user's own, or
     /// imported before) is left as it is, unless the file is a newer export of an imported meeting
     /// and `update` is asked: its content is then replaced, its title, project and confidentiality
     /// stay the recipient's. Nothing ties the update to the sender (a name is free text): `update`
@@ -285,10 +333,14 @@ impl Core {
     /// # Errors
     ///
     /// Fails, writing nothing, when the file cannot be read (see [`share::unlock`] and
-    /// [`share::read`]: a protected file without a password, or with a wrong one) or when the
-    /// project does not exist or is archived.
+    /// [`share::read`]: a protected file without a password, or with a wrong one), when it holds a
+    /// project ([`Core::import_project_file`] imports it) or when the project does not exist or is
+    /// archived.
     pub fn import_meeting_file(&self, bytes: &[u8], password: Option<&str>, options: &ImportOptions) -> Result<ImportOutcome> {
         let file = share::read(&share::unlock(bytes, password)?)?;
+        if file.project.is_some() {
+            bail!("ce fichier Sténo contient un projet, pas une réunion");
+        }
         let meeting = file.meetings.first().context("ce fichier n'est pas un fichier Sténo")?;
         let s = self.settings();
         let fallback_title = crate::i18n::tr(s.lang(), "Réunion importée", "Imported meeting");
@@ -310,6 +362,166 @@ impl Core {
                 tracing::info!("meeting {} updated from a newer .steno file", outcome.meeting_id);
                 self.inner.emit(CoreEvent::MeetingsChanged);
             }
+        }
+        Ok(outcome)
+    }
+
+    // ------------------------------------------------------------------ projects
+
+    /// The project, which must exist and not be confidential (a confidential project is never
+    /// shared: all its meetings are confidential).
+    fn shareable_project(&self, id: i64) -> Result<Project> {
+        let p = self.inner.db.get_project(id)?.context("projet introuvable")?;
+        if p.confidential {
+            bail!("projet confidentiel : partage impossible");
+        }
+        Ok(p)
+    }
+
+    /// The project's meetings that go in its file (oldest first), and those left out: confidential
+    /// ones, and one being listened to. Planned meetings have not taken place: neither.
+    fn project_file_meetings(&self, id: i64) -> Result<(Vec<Meeting>, Vec<LeftOutMeeting>)> {
+        let db = &self.inner.db;
+        let (mut kept, mut left_out) = (vec![], vec![]);
+        for mid in db.project_meeting_ids(id)? {
+            let Some(m) = db.get_meeting(&mid)? else { continue };
+            let reason = match m.status.as_str() {
+                "planned" => continue,
+                _ if m.confidential => LeftOutReason::Confidential,
+                "live" => LeftOutReason::Live,
+                _ => {
+                    kept.push(m);
+                    continue;
+                }
+            };
+            left_out.push(LeftOutMeeting { meeting_id: m.id, title: m.title, started_at: m.started_at, reason });
+        }
+        if kept.len() > share::MAX_PROJECT_MEETINGS {
+            bail!("trop de réunions pour un seul fichier Sténo (plus de {})", share::MAX_PROJECT_MEETINGS);
+        }
+        Ok((kept, left_out))
+    }
+
+    /// What the project's `.steno` file would hold now: how many meetings, and those left out
+    /// (named to the user before the file is written). Writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refused for an unknown or a confidential project, and for one with more meetings than a
+    /// file holds ([`share::MAX_PROJECT_MEETINGS`]).
+    pub fn preview_project_file(&self, id: i64) -> Result<ProjectFilePreview> {
+        self.shareable_project(id)?;
+        let (kept, left_out) = self.project_file_meetings(id)?;
+        Ok(ProjectFilePreview { meetings: kept.len(), left_out })
+    }
+
+    /// The project as a `.steno` file: its template (the fields of `export_project`) and each of its
+    /// meetings that took place, as [`Core::export_meeting_file`] writes it (with its transcript
+    /// when `transcript` is true), oldest first. Confidential meetings and one being listened to are
+    /// left out and returned with the file. Gives the project, and each meeting in the file, its
+    /// share id the first time. With a `password`, the file is protected by it.
+    ///
+    /// # Errors
+    ///
+    /// Refused for an unknown or a confidential project (also when it becomes so while the file is
+    /// written), when one of its meetings becomes confidential while the file is written, for more
+    /// meetings than a file holds, for a file the recipient would refuse (over the size limits), and
+    /// for a password of fewer than 8 or more than 1,024 characters (checked first).
+    pub fn export_project_file(&self, id: i64, transcript: bool, password: Option<&str>) -> Result<ProjectFileExport> {
+        if let Some(p) = password {
+            share::crypt::check_password(p)?;
+        }
+        let db = &self.inner.db;
+        self.shareable_project(id)?;
+        let (kept, left_out) = self.project_file_meetings(id)?;
+        let template = self.project_template(id)?;
+        let sender = self.share_sender();
+        let now = jiff::Timestamp::now();
+        let project = SharedProject { share_id: db.project_share_id(id)?, template };
+        let meetings = kept.iter().map(|m| self.shared_meeting(m, transcript, &sender, now)).collect::<Result<Vec<_>>>()?;
+        let manifest = manifest(share::KIND_PROJECT, &sender, transcript, meetings.iter().map(|m| m.share_id.clone()).collect(), now)?;
+        let bytes = finished(share::write(&manifest, Some(&project), &meetings)?, password)?;
+        // Made confidential while the file was being written: not shared.
+        self.shareable_project(id)?;
+        for m in &kept {
+            if db.get_meeting(&m.id)?.is_some_and(|now| now.confidential) {
+                bail!("une réunion du projet est devenue confidentielle pendant l'écriture du fichier : recommencez");
+            }
+        }
+        Ok(ProjectFileExport { bytes, left_out })
+    }
+
+    /// Name proposed when the project is saved as a `.steno` file ([`share::project_file_name`]).
+    ///
+    /// # Errors
+    ///
+    /// Fails for an unknown project.
+    pub fn project_file_name(&self, id: i64) -> Result<String> {
+        Ok(share::project_file_name(&self.inner.db.get_project(id)?.context("projet introuvable")?))
+    }
+
+    /// Writes the project as a `.steno` file at `path`, chosen by the user in the save window (the
+    /// app's `save_project_file`): the same file as [`Core::export_project_file`], with the same
+    /// refusals. Returns the meetings left out of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Core::export_project_file`], and when the file cannot be written.
+    pub fn write_project_file(&self, id: i64, transcript: bool, password: Option<&str>, path: &Path) -> Result<Vec<LeftOutMeeting>> {
+        let file = self.export_project_file(id, transcript, password)?;
+        std::fs::write(path, file.bytes).with_context(|| format!("écriture de {}", path.display()))?;
+        Ok(file.left_out)
+    }
+
+    /// Imports a `project` file, in one transaction: into a new project made of the file's template
+    /// (narrowed as `import_project` does: it never widens the user's choices; confidential when
+    /// asked), or into an existing project (its settings stay as they are). Each meeting is then
+    /// imported into it as [`Core::import_meeting_file`] does: one already there (the user's own,
+    /// or imported before) is neither duplicated nor moved, and is updated only when the file is a
+    /// newer export of it and `update` is asked; a new one is confidential when asked, when the
+    /// project is, or when its title has an excluded word. The project takes the file's share id
+    /// when neither has one, so that a later file of the same project is recognised
+    /// ([`Core::inspect_meeting_file`]: `project.existing`). No AI call, no job.
+    ///
+    /// # Errors
+    ///
+    /// Fails, writing nothing, when the file cannot be read (as [`Core::import_meeting_file`]),
+    /// when it holds a single meeting, and when the existing project does not exist or is archived.
+    pub fn import_project_file(
+        &self,
+        bytes: &[u8],
+        password: Option<&str>,
+        options: &ProjectImportOptions,
+    ) -> Result<ProjectImportOutcome> {
+        let file = share::read(&share::unlock(bytes, password)?)?;
+        let Some(project) = &file.project else {
+            bail!("ce fichier Sténo contient une réunion, pas un projet");
+        };
+        let s = self.settings();
+        let narrowed;
+        let into = match options.target {
+            ProjectTarget::New => {
+                let mut template = project.template.clone();
+                template.confidential |= options.confidential;
+                narrowed = self.narrowed_project(template)?;
+                ProjectInto::New(narrowed.new_project())
+            }
+            ProjectTarget::Existing(id) => ProjectInto::Existing(id),
+        };
+        let fallback_title = crate::i18n::tr(s.lang(), "Réunion importée", "Imported meeting");
+        let outcome = self.inner.db.import_shared_project(&ImportedProject {
+            manifest: &file.manifest,
+            project,
+            meetings: file.meetings.iter().map(|m| (m, options.confidential || s.privacy.title_excluded(&m.title))).collect(),
+            into,
+            update: options.update,
+            fallback_title: &fallback_title,
+            correlation: s.correlation.mode,
+        })?;
+        let changed = outcome.meetings.iter().filter(|m| m.status != ImportStatus::Existing).count();
+        if outcome.project_created || changed > 0 {
+            tracing::info!("project {} imported from a .steno file ({changed} meetings created or updated)", outcome.project_id);
+            self.inner.emit(CoreEvent::MeetingsChanged);
         }
         Ok(outcome)
     }

@@ -18,6 +18,7 @@
   import CommandPalette from '../lib/components/CommandPalette.svelte';
   import ShareDialog from '../lib/components/ShareDialog.svelte';
   import ImportDialog from '../lib/components/ImportDialog.svelte';
+  import ProjectImportDialog from '../lib/components/ProjectImportDialog.svelte';
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
   import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
@@ -336,6 +337,7 @@
 <CommandPalette bind:open={paletteOpen} sidebarCollapsed={collapsed} ontogglesidebar={toggle} />
 <ShareDialog />
 <ImportDialog />
+<ProjectImportDialog />
 <PasswordDialog />
 
 <style>

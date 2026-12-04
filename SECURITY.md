@@ -122,8 +122,15 @@ Only the latest version of the main branch receives security fixes.
   context, documents, asides, echoes or participants' emails, and the transcript only when asked.
   The summary's links to code and tools and the actions' checks are in it with https links only: a
   link to code or a tool without one is left out.
-  A received file is untrusted input: its size (32 MB), number of entries (1,000) and what it
-  decompresses (128 MB, each entry read with a bound) are limited, every field is checked
+  A whole project may be shared the same way (`steno export-project`, "Share the project" in the
+  app): its template (never repositories, connectors or documents) and its non-confidential
+  meetings, written as above; its confidential meetings are left out and named to you before the
+  file is written, and a confidential project is never exported. On import, a project's template
+  never widens your own settings (no automatic correlation, never the template's agent, a retention
+  only within yours), exactly as a TOML project template.
+  A received file is untrusted input: its size (32 MB), number of entries (2,100) and of meetings
+  (one, or 2,000 for a project) and what it decompresses (128 MB, each entry read with a bound) are
+  limited, every field is checked
   (identifiers, dates, counts, lengths, links: https only) and names lose their line breaks and
   control characters before they can reach an agent prompt (longer texts keep only line breaks and
   tabs); nothing in
@@ -142,7 +149,8 @@ Only the latest version of the main branch receives security fixes.
   the recipient opens it (email, chat, a shared folder, a lost USB stick). What it does not protect:
   the recipient's copy once imported, which is stored like any other meeting in their database; the
   sender's own meeting; the file's name (`<meeting id>.steno`, which holds the date and the title's
-  first words) and its approximate size; and the password itself if it travels with the file. There
+  first words; a project's name for a project file) and its approximate size; and the password
+  itself if it travels with the file. There
   is no recovery: a forgotten password leaves the file unreadable, and the sender must share it again.
   A wrong password and a damaged file get the same answer. The costs written in a received file's
   header are checked before anything is derived (at most 256 MiB, 10 iterations, 4 lanes), so a

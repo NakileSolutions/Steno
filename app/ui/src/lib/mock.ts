@@ -9,6 +9,7 @@ import type {
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
   ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
+  LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome,
 } from './types';
 import {
   LIVE_SCRIPT, TEAMS_TITLE, defaultSettings, iso, nextIds, seedAgents, seedAudioDevices, seedConnectors,
@@ -746,16 +747,82 @@ export function createMockBackend(): Backend {
 
   // --- `.steno` files (JSON in base64 here; the core writes a zip) ---
   type MockStenoFile = {
-    format: 'steno-mock'; share_id: string; sender: string | null; exported_at: string; transcript: boolean;
+    format: 'steno-mock'; kind?: 'meeting'; share_id: string; sender: string | null; exported_at: string; transcript: boolean;
     meeting: Meeting; report: Report | null; decisions: string[];
     actions: Pick<Action, 'owner' | 'text' | 'due' | 'status' | 'check'>[]; segments: Segment[];
     /** The summary's https links (absent from files written before they were shared). */
     refs?: ReportRef[];
   };
+  /** A project file: its template and its meetings, each one as a meeting file holds it. */
+  type MockProjectFile = {
+    format: 'steno-mock'; kind: 'project'; share_id: string; sender: string | null; exported_at: string; transcript: boolean;
+    project: { name: string; context: string; template: string | null; language: string | null };
+    meetings: MockStenoFile[];
+  };
   const isHttps = (url: string | null | undefined) => !!url && /^https:\/\/[^\s@/?#]+/i.test(url.trim());
   const shareIds = new Map<string, string>(); // meeting id → share id
+  const projectShareIds = new Map<number, string>(); // project id → share id
   const importedAt = new Map<string, string>(); // imported meeting id → exported_at of its file
   const imports = new Map<string, MeetingImport>();
+  /** What a file holds of a meeting that can be shared (as the core writes it). */
+  function mockMeetingFile(s: MeetingStore, transcript: boolean, exportedAt: string): MockStenoFile {
+    if (!shareIds.has(s.meeting.id)) shareIds.set(s.meeting.id, `share-${s.meeting.id}`);
+    return {
+      format: 'steno-mock', share_id: shareIds.get(s.meeting.id)!, sender: settings.profile.name.trim() || null,
+      exported_at: exportedAt, transcript, meeting: clone(s.meeting),
+      report: clone(s.reports.at(-1) ?? null), decisions: s.decisions.filter((d) => !d.replaced_in).map((d) => d.text),
+      actions: s.actions.map((x) => ({
+        owner: x.owner, text: x.text, due: x.due, status: x.status,
+        check: x.check && { ...x.check, url: isHttps(x.check.url) ? x.check.url : null },
+      })),
+      refs: clone(s.refs.filter((r) => isHttps(r.url))),
+      segments: transcript ? s.segments.filter((x) => !x.private && !x.is_echo).map((x) => ({ ...x, speaker: s.speakers.find((p) => p.label === x.speaker)?.display_name ?? x.speaker })) : [],
+    };
+  }
+  /** The meetings of a project that go in its file, and those left out (as the core chooses them). */
+  function projectFileMeetings(p: ProjectDetail): { kept: MeetingStore[]; leftOut: LeftOutMeeting[] } {
+    if (p.confidential) throw 'Projet confidentiel : partage impossible.';
+    const ms = meetings.filter((m) => m.meeting.project_id === p.id && m.meeting.status !== 'planned')
+      .sort((x, y) => x.meeting.started_at.localeCompare(y.meeting.started_at));
+    const leftOut = ms.filter((m) => m.meeting.confidential || m.meeting.status === 'live').map((m): LeftOutMeeting => ({
+      meeting_id: m.meeting.id, title: m.meeting.title, started_at: m.meeting.started_at,
+      reason: m.meeting.confidential ? 'confidential' : 'live',
+    }));
+    return { kept: ms.filter((m) => !m.meeting.confidential && m.meeting.status !== 'live'), leftOut };
+  }
+  /** Imports one meeting of a file (as the core does): an existing one is kept, or updated when asked and newer. */
+  function importMockMeeting(file: MockStenoFile, projectId: number | null, confidential: boolean, update: boolean): ImportOutcome {
+    const local = localMeeting(file.share_id);
+    if (local) {
+      const newer = (importedAt.get(local) ?? file.exported_at) < file.exported_at;
+      if (!update || !newer) return { meeting_id: local, status: 'existing' };
+      const s = find(local);
+      if (file.report) s.reports.push({ ...file.report, meeting_id: local, version: s.reports.length + 1, generated_at: iso(new Date()), correlated: false });
+      s.refs = clone(file.refs ?? []);
+      importedAt.set(local, file.exported_at);
+      const previous = imports.get(local);
+      if (previous) imports.set(local, { ...previous, from: file.sender, exported_at: file.exported_at });
+      return { meeting_id: local, status: 'updated' };
+    }
+    const project = projectId ? findProject(projectId) : null;
+    if (project?.archived) throw 'Ce projet est archivé.';
+    const id = `import-${Date.now()}-${meetings.length}`;
+    const meeting: Meeting = {
+      ...file.meeting, id, title_source: 'user', status: 'done', project_id: project?.id ?? null,
+      confidential: confidential || !!project?.confidential, agent_provider: null,
+    };
+    meetings.unshift({
+      meeting, speakers: [], notes: [], requests: [], refs: clone(file.refs ?? []), drafts: [],
+      segments: file.segments.map((x, i) => ({ ...x, id: nextIds.seg(), meeting_id: id, seq: i + 1, channel: 'them' as const, private: false, is_echo: false, request_id: null })),
+      reports: file.report ? [{ ...file.report, meeting_id: id, version: 1, correlated: false }] : [],
+      decisions: file.decisions.map((text) => ({ id: nextIds.decision(), meeting_id: id, text, created_at: iso(new Date()) })),
+      actions: file.actions.map((x) => ({ ...x, id: nextIds.action(), meeting_id: id, status: x.status === 'done' ? ('done' as const) : ('open' as const) })),
+    });
+    shareIds.set(id, file.share_id);
+    importedAt.set(id, file.exported_at);
+    imports.set(id, { from: file.sender, imported_at: iso(new Date()), exported_at: file.exported_at });
+    return { meeting_id: id, status: 'created' };
+  }
   const utf8Base64 = (text: string) => {
     const bytes = new TextEncoder().encode(text);
     let bin = '';
@@ -763,9 +830,9 @@ export function createMockBackend(): Backend {
     return btoa(bin);
   };
   const utf8Text = (data: string) => new TextDecoder().decode(Uint8Array.from(atob(data.trim()), (c) => c.charCodeAt(0)));
-  function readStenoFile(data: string): MockStenoFile {
+  function readStenoFile(data: string): MockStenoFile | MockProjectFile {
     try {
-      const file = JSON.parse(utf8Text(data)) as MockStenoFile;
+      const file = JSON.parse(utf8Text(data)) as MockStenoFile | MockProjectFile;
       if (file.format === 'steno-mock') return file;
     } catch {
       // Not base64 or not JSON: not a file of this fake backend.
@@ -1037,73 +1104,90 @@ export function createMockBackend(): Backend {
       if (s.meeting.confidential) throw 'Réunion confidentielle : partage impossible.';
       if (s.meeting.status === 'planned') throw 'Cette réunion n’a pas encore eu lieu.';
       if (s.meeting.status === 'live') throw 'La réunion est encore en cours.';
-      if (!shareIds.has(s.meeting.id)) shareIds.set(s.meeting.id, `share-${s.meeting.id}`);
-      const file: MockStenoFile = {
-        format: 'steno-mock', share_id: shareIds.get(s.meeting.id)!, sender: settings.profile.name.trim() || null,
-        exported_at: new Date().toISOString(), transcript: !!a.transcript, meeting: clone(s.meeting),
-        report: clone(s.reports.at(-1) ?? null), decisions: s.decisions.filter((d) => !d.replaced_in).map((d) => d.text),
-        actions: s.actions.map((x) => ({
-          owner: x.owner, text: x.text, due: x.due, status: x.status,
-          check: x.check && { ...x.check, url: isHttps(x.check.url) ? x.check.url : null },
-        })),
-        refs: clone(s.refs.filter((r) => isHttps(r.url))),
-        segments: a.transcript ? s.segments.filter((x) => !x.private && !x.is_echo).map((x) => ({ ...x, speaker: s.speakers.find((p) => p.label === x.speaker)?.display_name ?? x.speaker })) : [],
-      };
-      const data = utf8Base64(JSON.stringify(file));
+      const data = utf8Base64(JSON.stringify(mockMeetingFile(s, !!a.transcript, new Date().toISOString())));
       return typeof a.password === 'string' ? lockStenoFile(data, a.password) : data;
     },
+    // Either kind, as the core does.
     inspect_meeting_file: async (a) => {
       const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
-      const local = localMeeting(file.share_id);
+      const existing = (m: MockStenoFile) => {
+        const local = localMeeting(m.share_id);
+        if (!local) return null;
+        return { meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at, from: imports.get(local)?.from ?? null };
+      };
+      const meetingPreview = (m: MockStenoFile) => ({
+        share_id: m.share_id, title: m.meeting.title ?? '', started_at: m.meeting.started_at, ended_at: m.meeting.ended_at,
+        segments: m.segments.length, decisions: m.decisions.length, actions: m.actions.length, refs: m.refs?.length ?? 0,
+        existing: existing(m),
+      });
+      if (file.kind === 'project') {
+        const localId = [...projectShareIds].find(([id, s]) => s === file.share_id && projects.some((p) => p.id === id))?.[0];
+        const local = localId ? findProject(localId) : null;
+        const preview: SharePreview = {
+          kind: 'project', sender: file.sender, exported_at: file.exported_at, transcript: file.transcript,
+          meetings: file.meetings.map(meetingPreview), existing: null,
+          project: { share_id: file.share_id, name: file.project.name, existing: local ? { project_id: local.id, name: local.name, archived: local.archived } : null },
+        };
+        return preview;
+      }
       const preview: SharePreview = {
         kind: 'meeting', sender: file.sender, exported_at: file.exported_at, transcript: file.transcript,
-        meetings: [{
-          share_id: file.share_id, title: file.meeting.title ?? '', started_at: file.meeting.started_at, ended_at: file.meeting.ended_at,
-          segments: file.segments.length, decisions: file.decisions.length, actions: file.actions.length,
-          refs: file.refs?.length ?? 0,
-        }],
-        existing: local ? {
-          meeting_id: local, newer: (importedAt.get(local) ?? file.exported_at) < file.exported_at,
-          from: imports.get(local)?.from ?? null,
-        } : null,
+        meetings: [meetingPreview(file)], existing: existing(file), project: null,
       };
       return preview;
     },
     import_meeting_file: async (a) => {
       const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
-      const local = localMeeting(file.share_id);
-      if (local) {
-        const newer = (importedAt.get(local) ?? file.exported_at) < file.exported_at;
-        if (!a.update || !newer) return { meeting_id: local, status: 'existing' } satisfies ImportOutcome;
-        const s = find(local);
-        if (file.report) s.reports.push({ ...file.report, meeting_id: local, version: s.reports.length + 1, generated_at: iso(new Date()), correlated: false });
-        s.refs = clone(file.refs ?? []);
-        importedAt.set(local, file.exported_at);
-        const previous = imports.get(local);
-        if (previous) imports.set(local, { ...previous, from: file.sender, exported_at: file.exported_at });
-        emit('steno://meetings', null);
-        return { meeting_id: local, status: 'updated' } satisfies ImportOutcome;
-      }
-      const project = a.projectId ? findProject(a.projectId) : null;
-      if (project?.archived) throw 'Ce projet est archivé.';
-      const id = `import-${Date.now()}`;
-      const meeting: Meeting = {
-        ...file.meeting, id, title_source: 'user', status: 'done', project_id: project?.id ?? null,
-        confidential: !!a.confidential || !!project?.confidential, agent_provider: null,
-      };
-      meetings.unshift({
-        meeting, speakers: [], notes: [], requests: [], refs: clone(file.refs ?? []), drafts: [],
-        segments: file.segments.map((x, i) => ({ ...x, id: nextIds.seg(), meeting_id: id, seq: i + 1, channel: 'them' as const, private: false, is_echo: false, request_id: null })),
-        reports: file.report ? [{ ...file.report, meeting_id: id, version: 1, correlated: false }] : [],
-        decisions: file.decisions.map((text) => ({ id: nextIds.decision(), meeting_id: id, text, created_at: iso(new Date()) })),
-        actions: file.actions.map((x) => ({ ...x, id: nextIds.action(), meeting_id: id, status: x.status === 'done' ? ('done' as const) : ('open' as const) })),
-      });
-      shareIds.set(id, file.share_id);
-      importedAt.set(id, file.exported_at);
-      imports.set(id, { from: file.sender, imported_at: iso(new Date()), exported_at: file.exported_at });
-      emit('steno://meetings', null);
-      return { meeting_id: id, status: 'created' } satisfies ImportOutcome;
+      if (file.kind === 'project') throw 'Ce fichier Sténo contient un projet, pas une réunion.';
+      const out = importMockMeeting(file, a.projectId ? Number(a.projectId) : null, !!a.confidential, !!a.update);
+      if (out.status !== 'existing') emit('steno://meetings', null);
+      return out;
     },
+    // A project as a `.steno` file (the meetings each as a meeting file holds them).
+    preview_project_file: (a) => {
+      const { kept, leftOut } = projectFileMeetings(findProject(a.id));
+      return { meetings: kept.length, left_out: leftOut } satisfies ProjectFilePreview;
+    },
+    export_project_file: async (a) => {
+      if (typeof a.password === 'string') checkPassword(a.password);
+      const p = findProject(a.id);
+      const { kept, leftOut } = projectFileMeetings(p);
+      if (!projectShareIds.has(p.id)) projectShareIds.set(p.id, `share-project-${p.id}`);
+      const exportedAt = new Date().toISOString();
+      const file: MockProjectFile = {
+        format: 'steno-mock', kind: 'project', share_id: projectShareIds.get(p.id)!, sender: settings.profile.name.trim() || null,
+        exported_at: exportedAt, transcript: !!a.transcript,
+        project: { name: p.name, context: p.context, template: p.template, language: p.language ?? null },
+        meetings: kept.map((s) => mockMeetingFile(s, !!a.transcript, exportedAt)),
+      };
+      const plain = utf8Base64(JSON.stringify(file));
+      const data = typeof a.password === 'string' ? await lockStenoFile(plain, a.password) : plain;
+      return { data, left_out: leftOut } satisfies ProjectFileExport;
+    },
+    import_project_file: async (a) => {
+      const file = readStenoFile(await unlockStenoFile(a.data as string, a.password));
+      if (file.kind !== 'project') throw 'Ce fichier Sténo contient une réunion, pas un projet.';
+      let project: ProjectDetail;
+      if (a.projectId) {
+        project = findProject(a.projectId);
+        if (project.archived) throw 'Ce projet est archivé.';
+      } else {
+        // As `import_project`: the template's format only when this Sténo knows it.
+        const tpl = file.project.template && templatesList().some((x) => x.id === file.project.template) ? file.project.template : null;
+        project = handlers.create_project({ name: file.project.name }) as ProjectDetail;
+        project = handlers.update_project({ id: project.id, name: file.project.name, context: file.project.context, template: tpl, language: file.project.language }) as ProjectDetail;
+        if (a.confidential) {
+          const secret = { repoIds: null, connectors: null, correlation: null, confidential: true, retentionDays: null };
+          project = handlers.set_project_settings({ id: project.id, settings: secret }) as ProjectDetail;
+        }
+      }
+      // The project takes the file's share id when neither has one: a later file goes to it by default.
+      if (![...projectShareIds.values()].includes(file.share_id) && !projectShareIds.has(project.id)) projectShareIds.set(project.id, file.share_id);
+      const outcomes = file.meetings.map((m) => importMockMeeting(m, project.id, !!a.confidential, !!a.update));
+      emit('steno://meetings', null);
+      return { project_id: project.id, project_created: !a.projectId, meetings: outcomes } satisfies ProjectImportOutcome;
+    },
+    save_project_file: () => null,
     // App only: the save window and the files the OS opens (the page downloads and picks files itself).
     save_meeting_file: () => null,
     take_opened_files: () => [],

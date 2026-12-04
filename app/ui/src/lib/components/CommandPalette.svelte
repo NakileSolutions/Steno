@@ -160,7 +160,7 @@
       {
         id: 'open-steno',
         title: t('Ouvrir un fichier Sténo…'),
-        keywords: t('importer réunion reçue partagée steno'),
+        keywords: t('importer réunion projet reçu partagé steno'),
         icon: 'file',
         run: pickStenoFile,
       },

@@ -19,7 +19,7 @@ use crate::model::{JobKind, Project};
 use anyhow::{Context, Result, bail};
 
 /// Longest project name kept (characters).
-const MAX_NAME_CHARS: usize = 120;
+pub(crate) const MAX_NAME_CHARS: usize = 120;
 
 /// A project name on one line (control characters and line separators become spaces, as in any
 /// title), cut beyond [`MAX_NAME_CHARS`].

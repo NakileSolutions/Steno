@@ -7,14 +7,14 @@ use crate::model::{NewAction, ProjectSettings, ReplacedDecision, ReportRef};
 use crate::planning::Participant;
 use std::io::{Read as _, Write as _};
 
-const ID: &str = "2026-11-24-1000-revue-nova";
+pub(super) const ID: &str = "2026-11-24-1000-revue-nova";
 
-fn core() -> Core {
+pub(super) fn core() -> Core {
     Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap()
 }
 
 /// A core whose profile has this name, with its texts in French.
-fn core_of(name: &str) -> Core {
+pub(super) fn core_of(name: &str) -> Core {
     let core = core();
     let mut s = core.settings();
     s.profile.name = name.into();
@@ -23,7 +23,7 @@ fn core_of(name: &str) -> Core {
     core
 }
 
-fn meeting(id: &str, title: &str, status: &str) -> Meeting {
+pub(super) fn meeting(id: &str, title: &str, status: &str) -> Meeting {
     Meeting {
         id: id.into(),
         title: Some(title.into()),
@@ -40,7 +40,7 @@ fn meeting(id: &str, title: &str, status: &str) -> Meeting {
     }
 }
 
-fn say(db: &Db, id: &str, channel: &str, speaker: &str, t0: f64, text: &str) -> i64 {
+pub(super) fn say(db: &Db, id: &str, channel: &str, speaker: &str, t0: f64, text: &str) -> i64 {
     db.insert_segment(&NewSegment {
         meeting_id: id.into(),
         ts: format!("2026-11-24T10:00:{:02}+01:00", t0.trunc()),
@@ -59,7 +59,7 @@ fn say(db: &Db, id: &str, channel: &str, speaker: &str, t0: f64, text: &str) -> 
 /// A finished meeting with public, private and echoed sentences, the user's voice (`Moi`), a renamed
 /// speaker and another one, a summary, a decision replaced by a later meeting and one that stands,
 /// an action of the user's that is done and another one, and participants with their emails.
-fn sample(core: &Core) {
+pub(super) fn sample(core: &Core) {
     let db = core.db();
     db.insert_meeting(&meeting(ID, "Revue Nova", "done")).unwrap();
     say(db, ID, "me", "Moi", 1.0, "Bonjour à tous, on fait le point sur la migration du catalogue.");
@@ -100,7 +100,7 @@ fn sample(core: &Core) {
 }
 
 /// Every entry of a zip, as text.
-fn unzip(bytes: &[u8]) -> Vec<(String, String)> {
+pub(super) fn unzip(bytes: &[u8]) -> Vec<(String, String)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     (0..zip.len())
         .map(|i| {
@@ -112,7 +112,7 @@ fn unzip(bytes: &[u8]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, data) in entries {
@@ -123,7 +123,7 @@ fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// The file with each JSON entry changed by `edit(name, json)`.
-fn edited(bytes: &[u8], edit: impl Fn(&str, &mut serde_json::Value)) -> Vec<u8> {
+pub(super) fn edited(bytes: &[u8], edit: impl Fn(&str, &mut serde_json::Value)) -> Vec<u8> {
     let entries: Vec<(String, Vec<u8>)> = unzip(bytes)
         .into_iter()
         .map(|(name, text)| {
@@ -136,7 +136,7 @@ fn edited(bytes: &[u8], edit: impl Fn(&str, &mut serde_json::Value)) -> Vec<u8> 
 }
 
 /// The file, written at `at` (`exported_at`).
-fn written_at(bytes: &[u8], at: &str) -> Vec<u8> {
+pub(super) fn written_at(bytes: &[u8], at: &str) -> Vec<u8> {
     edited(bytes, |name, json| {
         if name == "manifest.json" {
             json["exported_at"] = at.into();
@@ -152,11 +152,11 @@ fn small_file() -> Vec<u8> {
     core.export_meeting_file(ID, true, None).unwrap()
 }
 
-fn error(r: Result<impl std::fmt::Debug>) -> String {
+pub(super) fn error(r: Result<impl std::fmt::Debug>) -> String {
     format!("{:#}", r.unwrap_err())
 }
 
-fn count(db: &Db, table: &str) -> i64 {
+pub(super) fn count(db: &Db, table: &str) -> i64 {
     db.with(|c| c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))).unwrap()
 }
 
@@ -534,7 +534,14 @@ fn hostile_files_are_refused() {
         crate::i18n_messages::localize("en", &error(read(&manifest(&|m| m["version"] = 2.into())))),
         "this file was made by a newer version of Sténo: update Sténo"
     );
-    assert_eq!(error(read(&manifest(&|m| m["kind"] = "project".into()))), "ce type de fichier Sténo n'est pas encore pris en charge");
+    // Kinds this version does not know (a later one may add some): refused as such.
+    for kind in ["folder", "Meeting", ""] {
+        assert_eq!(
+            error(read(&manifest(&|m| m["kind"] = kind.into()))),
+            "ce type de fichier Sténo n'est pas encore pris en charge",
+            "{kind}"
+        );
+    }
     let missing = uuid::Uuid::new_v4().to_string();
     assert_eq!(
         error(read(&manifest(&|m| m["meetings"] = serde_json::json!([missing])))),
@@ -559,7 +566,7 @@ fn hostile_files_are_refused() {
     let many: Vec<(String, Vec<u8>)> = (0..=MAX_ENTRIES).map(|i| (format!("x/{i}"), vec![])).collect();
     assert_eq!(
         error(read(&zip_of(&many.iter().map(|(n, d)| (n.as_str(), d.clone())).collect::<Vec<_>>()))),
-        "fichier Sténo trop complexe (1001 fichiers internes)"
+        format!("fichier Sténo trop complexe ({} fichiers internes)", MAX_ENTRIES + 1)
     );
 }
 
@@ -1310,12 +1317,12 @@ async fn api_open_from_a_path() {
 // ------------------------------------------------------------------ password-protected files
 
 /// A made-up password.
-const PASSWORD: &str = "synthétique-42";
+pub(super) const PASSWORD: &str = "synthétique-42";
 
 /// `plain` protected by `password` with the lowest costs a reader accepts (19 MiB, 2 iterations):
 /// the export's 64 MiB would slow the suite down. `api_protected_file_with_the_export_costs` uses
 /// the export's.
-fn protected(plain: &[u8], password: &str) -> Vec<u8> {
+pub(super) fn protected(plain: &[u8], password: &str) -> Vec<u8> {
     crypt::encrypt_with(plain, password, crypt::KdfParams::MIN).unwrap()
 }
 
@@ -1329,7 +1336,7 @@ fn with_costs(bytes: &[u8], memory_kib: u32, iterations: u32, parallelism: u32) 
 }
 
 /// A core with its texts in English.
-fn english(core: Core) -> Core {
+pub(super) fn english(core: Core) -> Core {
     let mut s = core.settings();
     s.profile.language = "en".into();
     core.save_settings(s).unwrap();
