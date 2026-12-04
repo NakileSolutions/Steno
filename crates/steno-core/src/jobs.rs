@@ -241,7 +241,6 @@ fn awaits_summary(inner: &Inner, job: &Job) -> Result<bool> {
 
 fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
     // Cancelled meanwhile (its meeting or project was withdrawn): not a failure to report.
-    let waiting = awaits_summary(inner, job)?;
     let recorded = inner.db.finish_job(job, "error", Some(PANIC_ERROR))?;
     if let Some(rid) = job.payload.get("request_id").and_then(|v| v.as_str()) {
         inner.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(rid);
@@ -266,11 +265,10 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
         queue_report(inner, mid)?;
     }
     if recorded {
-        if waiting {
-            inner.emit(CoreEvent::MeetingsChanged);
-        }
         notify_failure(inner, job, PANIC_ERROR);
     }
+    // The meeting list too, when a summary's meeting stopped waiting for it.
+    refresh_report_tab(inner, job);
     release_audio(inner, job);
     Ok(())
 }
@@ -444,12 +442,21 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     if is_project_job(kind) {
         inner.emit(CoreEvent::MeetingsChanged);
     }
+    refresh_report_tab(inner, &job);
     release_audio(inner, &job);
 }
 
 /// A job of a project rather than of a meeting, which the project page follows.
 fn is_project_job(kind: JobKind) -> bool {
     matches!(kind, JobKind::CheckActions | JobKind::ProjectStatus)
+}
+
+/// After a summary or a correlation ended, whatever the outcome: the meeting window reads again
+/// what is in progress and what failed (`MeetingContext`), now that the job is no longer running.
+fn refresh_report_tab(inner: &Inner, job: &Job) {
+    if matches!(job.kind, JobKind::Report | JobKind::Correlate) && job.meeting_id.is_some() {
+        inner.emit(CoreEvent::MeetingsChanged);
+    }
 }
 
 /// Seconds before a local summary that had to wait is tried again.
@@ -1215,7 +1222,7 @@ mod tests {
                 _ => {}
             }
         }
-        assert_eq!((refreshed, notified), (2, 3));
+        assert_eq!((refreshed, notified), (3, 3), "each meeting's window reads again what failed");
     }
 
     /// A panicking diarization still queues the summary, as a failed diarization does.
@@ -1853,6 +1860,70 @@ mod tests {
         ended(jobs).await;
         assert_eq!(status(&core, job), "error");
         assert_eq!(meeting_status(&core, "m1"), "error");
+    }
+
+    /// The last event sent since `events` subscribed.
+    fn last_event(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Option<CoreEvent> {
+        std::iter::from_fn(|| events.try_recv().ok()).last()
+    }
+
+    /// The report tab reads from the core whether a summary or a correlation is being written, and
+    /// why the last one failed: it neither spins on after a failure nor offers the button again
+    /// while one runs. The meeting window is refreshed once the job has ended.
+    #[tokio::test]
+    async fn meeting_context_tells_what_runs_and_why_it_failed() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        meeting_with_note(&core, "m1");
+        core.db().set_meeting_status("m1", "done").unwrap();
+        core.db().save_report("m1", "# Point Nova\n\n## En bref\n- Planning à revoir\n", None, None, false).unwrap();
+        let ctx = |core: &Core| core.meeting_context("m1").unwrap();
+        assert_eq!((ctx(&core).in_progress, ctx(&core).failure), (vec![], None));
+
+        core.regenerate_report("m1").unwrap();
+        assert_eq!(ctx(&core).in_progress, [JobKind::Report], "queued to start now");
+        let mut events = core.subscribe();
+        let jobs = run_jobs(&core);
+        let run = agent.run().await;
+        assert_eq!(ctx(&core).in_progress, [JobKind::Report], "being written");
+        run.fail(AgentError::exited("Codex", Some(1), "jeton expiré".into()));
+        ended(jobs).await;
+        let c = ctx(&core);
+        assert!(c.in_progress.is_empty());
+        let failure = c.failure.expect("the failure is told");
+        assert_eq!(failure.kind, JobKind::Report);
+        assert!(failure.error.contains("jeton expiré"), "{}", failure.error);
+        assert!(matches!(last_event(&mut events), Some(CoreEvent::MeetingsChanged)), "refreshed once the job has ended");
+
+        // Asked again: in progress, the old failure is gone; written this time.
+        core.regenerate_report("m1").unwrap();
+        assert_eq!((ctx(&core).in_progress, ctx(&core).failure), (vec![JobKind::Report], None));
+        let jobs = run_jobs(&core);
+        agent.run().await.answer("# Point Nova\n\n## En bref\n- Planning validé\n");
+        ended(jobs).await;
+        assert_eq!((ctx(&core).in_progress, ctx(&core).failure), (vec![], None));
+
+        // A correlation, which leaves the meeting's status alone, too.
+        core.correlate("m1").unwrap();
+        assert_eq!(ctx(&core).in_progress, [JobKind::Correlate]);
+        let mut events = core.subscribe();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::exited("Codex", Some(1), "dépôt illisible".into()));
+        ended(jobs).await;
+        assert!(matches!(last_event(&mut events), Some(CoreEvent::MeetingsChanged)), "refreshed once the job has ended");
+        let c = ctx(&core);
+        assert!(c.in_progress.is_empty());
+        assert_eq!(c.failure.map(|f| f.kind), Some(JobKind::Correlate));
+
+        // Waiting for the agent's quota (or the delay to add context) is not in progress: the tab
+        // shows that wait instead.
+        core.correlate("m1").unwrap();
+        let claimed = core.db().claim_job(&[JobKind::Correlate]).unwrap().unwrap();
+        let quota = serde_json::json!({ "quota": { "agent": "Claude Code" } });
+        assert!(core.db().defer_job(&claimed, &quota, &crate::db::utc_in(3600), "quota").unwrap());
+        let c = ctx(&core);
+        assert!(c.in_progress.is_empty() && c.quota.is_some());
+        assert_eq!(c.failure, None, "the newer correlation has not failed");
     }
 
     fn english(core: &Core) {

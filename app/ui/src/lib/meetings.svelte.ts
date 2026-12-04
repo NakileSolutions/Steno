@@ -8,7 +8,8 @@ let started = false;
 export function initRecent(): void {
   if (started) return;
   started = true;
-  const load = () => api.listMeetings({ limit: 6 }).then((l) => (recent.list = l)).catch(() => {});
+  // Meetings held or live only: a planned meeting's date is ahead, so it would come first.
+  const load = () => api.listMeetings({ planned: false, limit: 6 }).then((l) => (recent.list = l)).catch(() => {});
   load();
   onEvent('steno://meetings', load);
   onEvent('steno://report', load);

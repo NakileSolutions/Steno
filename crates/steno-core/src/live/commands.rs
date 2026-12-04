@@ -29,17 +29,8 @@ impl Session {
             LiveCmd::Stop { reply } => {
                 let _ = reply.send(self.end_meeting().await);
             }
-            LiveCmd::Aside(on) => {
-                if on == self.aside {
-                    return;
-                }
-                self.aside = on;
-                self.send(SidecarCommand::Aside { on });
-                if !on {
-                    self.aside_flush_at = Some(Instant::now() + ASIDE_GRACE);
-                }
-                self.inner.set_live_state(|s| s.aside = on);
-            }
+            LiveCmd::Aside(on) => self.set_aside(on),
+            LiveCmd::ToggleAside => self.set_aside(!self.aside),
             LiveCmd::NextConfidential(on) => self.next_confidential = on,
             LiveCmd::Pause(on) => {
                 if self.meeting.is_none() || on == self.paused {
@@ -126,5 +117,19 @@ impl Session {
             }
             LiveCmd::Shutdown => {}
         }
+    }
+
+    /// Aside on or off, during a meeting only: outside one there is nothing to keep private, and
+    /// a flag set then would make the next meeting's sentences private (issue #413).
+    fn set_aside(&mut self, on: bool) {
+        if self.meeting.is_none() || on == self.aside {
+            return;
+        }
+        self.aside = on;
+        self.send(SidecarCommand::Aside { on });
+        if !on {
+            self.aside_flush_at = Some(Instant::now() + ASIDE_GRACE);
+        }
+        self.inner.set_live_state(|s| s.aside = on);
     }
 }

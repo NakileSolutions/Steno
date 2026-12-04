@@ -1,5 +1,5 @@
 use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
-use super::install::app_dir_of;
+use super::install::{app_dir_of, build_release};
 use super::verify::{check_release_commit, git};
 use super::*;
 use std::process::Command;
@@ -472,14 +472,20 @@ fn version_commit_checked() {
     };
     let oid = g(&["rev-parse", "HEAD"]);
     // No remote main: refused.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("main"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("main"));
     g(&["update-ref", "refs/remotes/origin/main", &oid]);
     // Already on this commit: neither a downgrade nor an endless rebuild.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("déjà"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("déjà"));
+    // Unless the build of this very commit did not finish: it may be built again.
+    assert!(check_release_commit(&repo, "9.9.9", &oid, true).is_ok());
+    assert!(check_release_commit(&repo, "9.9.8", &oid, true).unwrap_err().to_string().contains("version"));
     g(&["checkout", "-q", "--orphan", "autre"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "y"]);
-    assert!(check_release_commit(&repo, "9.9.9", &oid).is_ok());
-    assert!(check_release_commit(&repo, "9.9.8", &oid).unwrap_err().to_string().contains("version"), "Cargo.toml at another version");
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).is_ok());
+    assert!(
+        check_release_commit(&repo, "9.9.8", &oid, false).unwrap_err().to_string().contains("version"),
+        "Cargo.toml at another version"
+    );
     // A `version = …` line outside [workspace.package] does not count.
     std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"1.0.0\"\n[dependencies.x]\nversion = \"9.9.7\"\n").unwrap();
     g(&["add", "Cargo.toml"]);
@@ -488,8 +494,60 @@ fn version_commit_checked() {
     g(&["update-ref", "refs/remotes/origin/main", &other]);
     g(&["checkout", "-q", "--orphan", "encore"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "w"]);
-    assert!(check_release_commit(&repo, "9.9.7", &other).is_err());
-    assert!(check_release_commit(&repo, "1.0.0", &other).is_ok());
+    assert!(check_release_commit(&repo, "9.9.7", &other, false).is_err());
+    // Sources past the release commit: an unfinished build does not allow going back to it.
+    g(&["checkout", "-q", "--detach", &other]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "v"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, true).unwrap_err().to_string().contains("déjà"));
+    g(&["checkout", "-q", "encore"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, false).is_ok());
+}
+
+#[test]
+fn retry_after_a_failed_build_builds_the_release_again() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("depot");
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let commit = |msg: &str| g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg]);
+    g(&["init", "-q", "-b", "main"]);
+    // `make install` fails until the file `ok` exists next to the clone (a full disk, freed later).
+    std::fs::write(repo.join("Makefile"), "install:\n\ttest -f ../ok\n").unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.8\"\n").unwrap();
+    g(&["add", "Makefile", "Cargo.toml"]);
+    commit("9.9.8");
+    let old = g(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.9\"\n").unwrap();
+    g(&["add", "Cargo.toml"]);
+    commit("9.9.9");
+    let oid = g(&["rev-parse", "HEAD"]);
+    g(&["update-ref", "refs/remotes/origin/main", &oid]);
+    g(&["reset", "-q", "--hard", &old]);
+    let log = d.path().join("update.log");
+    let mut f = std::fs::File::create(&log).unwrap();
+
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("make install"), "{e}");
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid, "the clone stays on the release commit");
+    // The cause is fixed: the retry builds the same release instead of being refused.
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains("did not finish"));
+    // Once built, the same version is not rebuilt.
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("déjà"), "{e}");
+
+    // Detached sources: same on retry.
+    std::fs::remove_file(d.path().join("ok")).unwrap();
+    g(&["checkout", "-q", "--detach", &old]);
+    assert!(build_release(&repo, "v9.9.9", &oid, &mut f, &log).is_err());
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid);
 }
 
 #[tokio::test]
@@ -532,5 +590,83 @@ async fn refused_install_does_not_stay_stuck() {
     }
     assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("version invalide"));
     assert_eq!(inner.update_status().state, "idle");
+    core.shutdown();
+}
+
+fn release(tag: &str) -> Release {
+    Release {
+        tag_name: tag.into(),
+        html_url: Some(format!("https://github.com/{REPO}/releases/tag/{tag}")),
+        body: Some("Notes".into()),
+        published_at: Some("2026-11-30T09:00:00Z".into()),
+        draft: false,
+        prerelease: false,
+    }
+}
+
+/// An update installed and waiting for a restart (as `install` leaves it).
+fn installed(inner: &Inner, version: &str) -> Option<String> {
+    let message = Some(format!("Sténo {version} est installé : redémarrez pour l'utiliser."));
+    let mut u = inner.update.lock().unwrap();
+    u.latest = Some(version.into());
+    u.available = true;
+    u.can_install = true;
+    u.state = "installed".into();
+    u.message = message.clone();
+    message
+}
+
+#[tokio::test]
+async fn check_after_install_keeps_restart_and_installs_nothing() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
+    assert_eq!(st.message, message);
+    assert!(st.available, "the running binary is still the old version");
+    assert!(st.checked_at.is_some());
+    assert!(!auto_install_due(&st), "the periodic check does not install the same version again");
+
+    // A newer version published before the restart: restarting is still what to do first.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn failed_check_after_install_keeps_restart() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    let st = inner.update_status();
+    assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
+    assert_eq!(st.message, message);
+    // And the next successful check does not fall back to "idle" either.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed");
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn check_without_install_offers_the_new_version() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "checking");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
+    assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
+    // An install in progress is left alone.
+    inner.update.lock().unwrap().state = "installing".into();
+    assert!(!start_check(&inner));
     core.shutdown();
 }

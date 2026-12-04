@@ -94,8 +94,15 @@ impl Core {
         rx.await.context("session en direct arrêtée")?
     }
 
+    /// Aside on or off. No effect outside a meeting, and a meeting always starts out of aside.
     pub fn set_aside(&self, on: bool) {
         self.inner.send_live(LiveCmd::Aside(on));
+    }
+
+    /// Flips the aside from the live session's own state (`steno-app --aside`); no effect outside
+    /// a meeting.
+    pub fn toggle_aside(&self) {
+        self.inner.send_live(LiveCmd::ToggleAside);
     }
 
     /// Met l'écoute en pause (rien n'est transcrit, la réunion continue) ou la reprend.

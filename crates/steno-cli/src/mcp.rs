@@ -227,15 +227,14 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
-        "tools/call" => {
-            let name = msg.pointer("/params/name").and_then(|n| n.as_str()).unwrap_or("");
-            let args = msg.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            match checked_args(args).and_then(|args| call_tool(db, name, &args)) {
+        "tools/call" => match tool_call(msg) {
+            Err(invalid) => Err((-32602, invalid)),
+            Ok((name, args)) => match checked_args(args).and_then(|args| call_tool(db, name, &args)) {
                 Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
                                    "structuredContent": v, "isError": false})),
                 Err(e) => Ok(json!({"content": [{"type": "text", "text": format!("Erreur : {e}")}], "isError": true})),
-            }
-        }
+            },
+        },
         "resources/list" => Ok(json!({"resources": []})),
         "prompts/list" => Ok(json!({"prompts": []})),
         _ => Err((-32601, format!("méthode inconnue : {method}"))),
@@ -244,6 +243,25 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
         Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
         Err((code, m)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": m}}),
     })
+}
+
+/// The tool name and arguments of a `tools/call` request: `params` an object, `name` one of
+/// [`tools`], `arguments` an object when present (absent or `null`: no arguments).
+///
+/// # Errors
+///
+/// A malformed call, answered as a protocol error (invalid params), not as a tool result.
+fn tool_call(msg: &Value) -> Result<(&str, Value), String> {
+    let params = msg.get("params").and_then(Value::as_object).ok_or("params manquant ou pas un objet")?;
+    let name = params.get("name").and_then(Value::as_str).ok_or("nom d'outil manquant ou pas une chaîne")?;
+    if !tools().as_array().is_some_and(|all| all.iter().any(|t| t["name"] == name)) {
+        return Err(format!("outil inconnu : {name}"));
+    }
+    match params.get("arguments") {
+        None | Some(Value::Null) => Ok((name, json!({}))),
+        Some(args @ Value::Object(_)) => Ok((name, args.clone())),
+        Some(_) => Err("arguments pas un objet".into()),
+    }
 }
 
 /// The arguments of a tool call with each string on one line, as `steno_core::checked_line` cleans
@@ -335,6 +353,43 @@ mod tests {
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("réunion introuvable"));
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":5,"method":"nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn malformed_tool_calls_are_invalid_params() {
+        let db = Db::open_in_memory().unwrap();
+        let call = |params: Option<Value>| {
+            let mut msg = json!({"jsonrpc":"2.0","id":7,"method":"tools/call"});
+            if let Some(p) = params {
+                msg["params"] = p;
+            }
+            handle(&db, &msg).unwrap()
+        };
+        for (params, case) in [
+            (None, "no params"),
+            (Some(json!(["list_actions"])), "params not an object"),
+            (Some(json!({})), "no name"),
+            (Some(json!({"name": 42})), "name not a string"),
+            (Some(json!({"name": "nope"})), "unknown tool"),
+            (Some(json!({"name": ""})), "empty name"),
+            (Some(json!({"name": "get_report", "arguments": 42})), "arguments not an object"),
+            (Some(json!({"name": "get_report", "arguments": ["x"]})), "arguments an array"),
+        ] {
+            let r = call(params);
+            assert_eq!(r["error"]["code"], -32602, "{case}: {r}");
+            assert_eq!(r["id"], 7, "{case}");
+            assert!(r.get("result").is_none(), "{case}");
+        }
+        let r = call(Some(json!({"name": "nope"})));
+        assert_eq!(r["error"]["message"], "outil inconnu : nope");
+        // Without arguments, or with null ones, a known tool runs with none.
+        assert_eq!(call(Some(json!({"name": "list_actions"})))["result"]["isError"], false);
+        assert_eq!(call(Some(json!({"name": "list_actions", "arguments": null})))["result"]["isError"], false);
+        // A failure inside a known tool is still a tool result.
+        let r = call(Some(json!({"name": "get_report", "arguments": {}})));
+        assert_eq!(r["result"]["isError"], true, "missing id: {r}");
+        let r = call(Some(json!({"name": "get_report", "arguments": {"id": "x"}})));
+        assert_eq!(r["result"]["isError"], true, "unknown meeting: {r}");
     }
 
     fn meeting(id: &str, title: &str) -> steno_core::model::Meeting {

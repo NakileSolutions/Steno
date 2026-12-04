@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  cap, cleanSnippet, clockDuration, shortDuration, stripLeadingIcon, dayLabel, debounce, duration, fullDate, highlight, INTENT_LABEL, isoDate,
+  calendarDate, cap, cleanSnippet, clockDuration, shortDuration, stripLeadingIcon, dayLabel, debounce, duration, fullDate, highlight, INTENT_LABEL, isoDate,
   offset, relDay, shortDate, STATUS_LABEL, time, timeS,
 } from '../format';
 
@@ -44,6 +44,19 @@ describe('dates', () => {
     expect(relDay('2026-11-25T09:05:00+01:00')).toBe('Hier');
     expect(relDay('2026-11-23T09:05:00+01:00')).toBe('Lun');
     expect(relDay('2026-11-01T09:05:00+01:00')).toBe('1 nov.');
+  });
+
+  it('reads a date-only due date as a calendar day, in any time zone', () => {
+    // Parts of the local date: independent of the process time zone (#428).
+    const d = calendarDate('2026-12-05');
+    expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([2026, 11, 5, 0, 0]);
+    expect(shortDate('2026-12-05')).toBe('5 déc.');
+    // An impossible day is not rolled over to the next month: shown as written.
+    expect(Number.isNaN(calendarDate('2026-02-30').getTime())).toBe(true);
+    expect(shortDate('2026-02-30')).toBe('2026-02-30');
+    // Anything else keeps the usual parsing.
+    expect(calendarDate('2026-12-05T10:00:00Z').getTime()).toBe(Date.UTC(2026, 11, 5, 10));
+    expect(Number.isNaN(calendarDate('vendredi').getTime())).toBe(true);
   });
 
   it('isoDate utilise la date locale', () => {

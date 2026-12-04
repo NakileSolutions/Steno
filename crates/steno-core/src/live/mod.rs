@@ -44,7 +44,10 @@ pub(crate) enum LiveCmd {
     Stop {
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Aside on or off. Ignored outside a meeting: it must not carry into the next one.
     Aside(bool),
+    /// Flips the session's own aside flag (`steno-app --aside`); ignored outside a meeting.
+    ToggleAside,
     /// Coupe (ou rétablit) le micro dans Sténo.
     Mute(bool),
     /// Pause / reprise de l'écoute (la réunion continue, rien n'est transcrit).

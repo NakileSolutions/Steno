@@ -481,6 +481,15 @@ export function createMockBackend(): Backend {
     pendingReports.set(store.meeting.id, { at, timer });
   }
 
+  /** Summaries and correlations being written (`MeetingContext.in_progress`). */
+  const runningJobs = new Map<string, Set<'report' | 'correlate'>>();
+  function jobRuns(id: string, kind: 'report' | 'correlate', runs: boolean) {
+    const set = runningJobs.get(id) ?? new Set();
+    if (runs) set.add(kind);
+    else set.delete(kind);
+    runningJobs.set(id, set);
+  }
+
   /** Comptes rendus en attente du quota de l'agent : nouvel essai automatique à `until`. */
   const quotaWaits = new Map<string, { agent: string; until: number; timer: ReturnType<typeof setTimeout> }>();
 
@@ -1061,6 +1070,8 @@ export function createMockBackend(): Backend {
       return null;
     },
     set_aside: (a) => {
+      // Like the core: no effect outside a meeting.
+      if (!liveStore()) return null;
       live.aside = !!a.on;
       emitLive();
       return null;
@@ -1109,6 +1120,7 @@ export function createMockBackend(): Backend {
       if (f.to) list = list.filter((s) => s.meeting.started_at.slice(0, 10) <= f.to!);
       if (f.correlated !== undefined) list = list.filter((s) => !!s.reports.at(-1)?.correlated === f.correlated);
       if (f.openActions) list = list.filter((s) => s.actions.some((x) => x.status === 'open'));
+      if (f.planned !== undefined) list = list.filter((s) => (s.meeting.status === 'planned') === f.planned);
       if (f.projectId) list = list.filter((s) => s.meeting.project_id === f.projectId);
       else if (f.noProject) list = list.filter((s) => !s.meeting.project_id);
       list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at));
@@ -1192,10 +1204,13 @@ export function createMockBackend(): Backend {
         retryAfterQuota(s, Date.now() + 800);
         return null;
       }
+      if (runningJobs.get(s.meeting.id)?.has('report')) throw 'Un compte rendu est déjà en cours de rédaction.';
       const prevStatus = s.meeting.status;
       s.meeting.status = 'processing';
+      jobRuns(s.meeting.id, 'report', true);
       emit('steno://meetings', null);
       setTimeout(() => {
+        jobRuns(s.meeting.id, 'report', false);
         const last = s.reports.at(-1);
         const md = last ? last.markdown.split('\n## Liens avec le code')[0] : `# ${s.meeting.title}\n\n## En bref\n- Compte rendu régénéré.`;
         s.reports.push({ meeting_id: s.meeting.id, markdown: md, generated_at: iso(new Date()), provider: s.meeting.confidential ? 'local' : settings.agent.provider, model: settings.agent.models.summary || null, correlated: false, version: s.reports.length + 1 });
@@ -1212,7 +1227,11 @@ export function createMockBackend(): Backend {
       if (s.meeting.correlation === 'off') throw 'Corrélation désactivée pour cette réunion.';
       const last = s.reports.at(-1);
       if (!last) throw 'Aucun compte rendu à corréler.';
+      if (runningJobs.get(s.meeting.id)?.has('correlate')) throw 'Une corrélation est déjà en cours.';
+      jobRuns(s.meeting.id, 'correlate', true);
+      emit('steno://meetings', null);
       setTimeout(() => {
+        jobRuns(s.meeting.id, 'correlate', false);
         const base = last.markdown.split('\n## Liens avec le code')[0];
         s.reports.push({ ...last, markdown: `${base}\n\n## Liens avec le code et les outils\n- Rien de contradictoire trouvé dans les dépôts cochés.\n- Tickets cités vérifiés dans Jira.`, generated_at: iso(new Date()), correlated: true, version: s.reports.length + 1 });
         emit('steno://report', { meeting_id: s.meeting.id, version: s.reports.length });
@@ -2085,6 +2104,8 @@ export function createMockBackend(): Backend {
         series_title: meetingSeries.get(String(a.id))?.title ?? null,
         series_project_id: seriesLinks.get(meetingSeries.get(String(a.id))?.series ?? '')?.project ?? null,
         quota: q ? { kind: 'report', agent: q.agent, until: new Date(q.until).toISOString() } : null,
+        in_progress: [...(runningJobs.get(String(a.id)) ?? [])],
+        failure: null,
       };
     },
     retry_with_agent: (a) => {
