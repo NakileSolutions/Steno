@@ -1,5 +1,5 @@
 use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
-use super::install::app_dir_of;
+use super::install::{app_dir_of, build_release};
 use super::verify::{check_release_commit, git};
 use super::*;
 use std::process::Command;
@@ -472,14 +472,20 @@ fn version_commit_checked() {
     };
     let oid = g(&["rev-parse", "HEAD"]);
     // No remote main: refused.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("main"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("main"));
     g(&["update-ref", "refs/remotes/origin/main", &oid]);
     // Already on this commit: neither a downgrade nor an endless rebuild.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("déjà"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("déjà"));
+    // Unless the build of this very commit did not finish: it may be built again.
+    assert!(check_release_commit(&repo, "9.9.9", &oid, true).is_ok());
+    assert!(check_release_commit(&repo, "9.9.8", &oid, true).unwrap_err().to_string().contains("version"));
     g(&["checkout", "-q", "--orphan", "autre"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "y"]);
-    assert!(check_release_commit(&repo, "9.9.9", &oid).is_ok());
-    assert!(check_release_commit(&repo, "9.9.8", &oid).unwrap_err().to_string().contains("version"), "Cargo.toml at another version");
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).is_ok());
+    assert!(
+        check_release_commit(&repo, "9.9.8", &oid, false).unwrap_err().to_string().contains("version"),
+        "Cargo.toml at another version"
+    );
     // A `version = …` line outside [workspace.package] does not count.
     std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"1.0.0\"\n[dependencies.x]\nversion = \"9.9.7\"\n").unwrap();
     g(&["add", "Cargo.toml"]);
@@ -488,8 +494,60 @@ fn version_commit_checked() {
     g(&["update-ref", "refs/remotes/origin/main", &other]);
     g(&["checkout", "-q", "--orphan", "encore"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "w"]);
-    assert!(check_release_commit(&repo, "9.9.7", &other).is_err());
-    assert!(check_release_commit(&repo, "1.0.0", &other).is_ok());
+    assert!(check_release_commit(&repo, "9.9.7", &other, false).is_err());
+    // Sources past the release commit: an unfinished build does not allow going back to it.
+    g(&["checkout", "-q", "--detach", &other]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "v"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, true).unwrap_err().to_string().contains("déjà"));
+    g(&["checkout", "-q", "encore"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, false).is_ok());
+}
+
+#[test]
+fn retry_after_a_failed_build_builds_the_release_again() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("depot");
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let commit = |msg: &str| g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg]);
+    g(&["init", "-q", "-b", "main"]);
+    // `make install` fails until the file `ok` exists next to the clone (a full disk, freed later).
+    std::fs::write(repo.join("Makefile"), "install:\n\ttest -f ../ok\n").unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.8\"\n").unwrap();
+    g(&["add", "Makefile", "Cargo.toml"]);
+    commit("9.9.8");
+    let old = g(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.9\"\n").unwrap();
+    g(&["add", "Cargo.toml"]);
+    commit("9.9.9");
+    let oid = g(&["rev-parse", "HEAD"]);
+    g(&["update-ref", "refs/remotes/origin/main", &oid]);
+    g(&["reset", "-q", "--hard", &old]);
+    let log = d.path().join("update.log");
+    let mut f = std::fs::File::create(&log).unwrap();
+
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("make install"), "{e}");
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid, "the clone stays on the release commit");
+    // The cause is fixed: the retry builds the same release instead of being refused.
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains("did not finish"));
+    // Once built, the same version is not rebuilt.
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("déjà"), "{e}");
+
+    // Detached sources: same on retry.
+    std::fs::remove_file(d.path().join("ok")).unwrap();
+    g(&["checkout", "-q", "--detach", &old]);
+    assert!(build_release(&repo, "v9.9.9", &oid, &mut f, &log).is_err());
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid);
 }
 
 #[tokio::test]

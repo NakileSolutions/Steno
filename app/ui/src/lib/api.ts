@@ -30,6 +30,11 @@ export interface Backend {
   hideCurrent(): Promise<void>;
   /** Ouvre un lien http(s) dans le navigateur du système. */
   openExternal(url: string): Promise<void>;
+  /**
+   * HTTP backend only: `cb` runs each time the event stream comes back after a drop, when
+   * events may have been missed. The Tauri and fake backends never lose their events.
+   */
+  onReconnect?(cb: () => void): Unlisten;
 }
 
 export const isTauri: boolean = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -100,7 +105,9 @@ export function httpBackend(base = '', token = httpToken()): Backend {
   // Une seule connexion SSE, ouverte au premier abonnement ; un écouteur par nom d'événement.
   const subs = new Map<string, Set<(p: unknown) => void>>();
   let es: EventSource | null = null;
-  let lostOnce = false;
+  // The stream dropped since it last opened: the next `open` is a reconnection.
+  let lost = false;
+  const reconnectHooks = new Set<() => void>();
   const dispatch = (name: string, payload: unknown) => {
     subs.get(name)?.forEach((cb) => {
       try {
@@ -121,16 +128,33 @@ export function httpBackend(base = '', token = httpToken()): Backend {
       dispatch(name, payload);
     });
   };
+  // Events sent while the stream was down are lost: each state event someone listens to is
+  // read again and dispatched, `steno://meetings` makes the lists reload, and the screens that
+  // keep their own copy (a meeting's transcript, an open answer) reload it in `onReconnect`.
+  const resync = () => {
+    for (const [name, cmd] of RESYNC_STATE) {
+      if (subs.get(name)?.size) backend.invoke(cmd).then((s) => dispatch(name, s)).catch(() => {});
+    }
+    dispatch('steno://meetings', null);
+    reconnectHooks.forEach((cb) => {
+      try {
+        cb();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  };
   const ensureSource = () => {
     if (es) return;
     // `EventSource` cannot send headers: the token goes in the query string.
     es = new EventSource(`${base}/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
-    es.addEventListener('error', () => (lostOnce = true));
+    // The browser retries on its own after a drop (one `error` per failed attempt).
+    es.addEventListener('error', () => (lost = true));
     es.addEventListener('open', () => {
-      if (!lostOnce) return;
-      // Reconnexion : des événements ont pu être perdus, on resynchronise l'essentiel.
-      backend.invoke<LiveState>('live_state').then((s) => dispatch('steno://live', s)).catch(() => {});
-      dispatch('steno://meetings', null);
+      // First connection: every subscriber has just loaded its own state.
+      if (!lost) return;
+      lost = false;
+      resync();
     });
     for (const name of subs.keys()) attach(name);
   };
@@ -172,9 +196,20 @@ export function httpBackend(base = '', token = httpToken()): Backend {
     async openExternal(url) {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
+    onReconnect(cb) {
+      reconnectHooks.add(cb);
+      return () => reconnectHooks.delete(cb);
+    },
   };
   return backend;
 }
+
+/** State events the HTTP backend reads again after the stream reconnects, with their command. */
+const RESYNC_STATE: [EventName, string][] = [
+  ['steno://live', 'live_state'],
+  ['steno://settings', 'get_settings'],
+  ['steno://update', 'get_update_status'],
+];
 
 async function tauriBackend(): Promise<Backend> {
   const core = await import('@tauri-apps/api/core');
@@ -229,6 +264,27 @@ export function onEvent<K extends EventName>(name: K, cb: (payload: EventMap[K])
     .then((b) => b.listen(name, cb))
     .then((u) => {
       if (cancelled) u();
+      else un = u;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    un?.();
+  };
+}
+
+/**
+ * Runs `cb` each time the event stream comes back after a drop (HTTP backend only): a screen
+ * that keeps state fed by individual events (`steno://segment`, `steno://request`) reloads it
+ * there. Never called on the first connection. Returns a synchronous unsubscribe function.
+ */
+export function onResync(cb: () => void): Unlisten {
+  let un: Unlisten | undefined;
+  let cancelled = false;
+  backendPromise
+    .then((b) => {
+      const u = b.onReconnect?.(cb);
+      if (cancelled) u?.();
       else un = u;
     })
     .catch(() => {});

@@ -65,6 +65,9 @@ const en: Record<string, string> = {
   'Demande': 'Request',
   'Supprimer cette phrase (jamais dite)': 'Delete this sentence (never said)',
   'Supprimer cette phrase': 'Delete this sentence',
+  'Phrase supprimée.': 'Sentence deleted.',
+  // « Annuler » alone is already "Cancel": this key is the toast's undo button.
+  'Annuler la suppression': 'Undo',
   'Revenir au direct': 'Back to live',
   'Demandes à Sténo': 'Requests to Sténo',
   'Demander à Sténo': 'Ask Sténo',
@@ -266,6 +269,11 @@ const en: Record<string, string> = {
   'Passer': 'Skip',
   'Terminer': 'Finish',
   'Suivant': 'Next',
+  'Impossible de lire les réglages': 'Couldn’t read the settings',
+  'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
+    'Try again, or skip the assistant: it won’t open again and nothing will be saved. Everything can be set later in Settings.',
+  'Réessayer': 'Try again',
+  'Passer l’assistant': 'Skip the assistant',
   '{n} connecteur masqué : l’agent ne sait pas bloquer leurs outils d’écriture.':
     '{n} connector hidden: the agent can’t block its write tools.',
   '{n} connecteurs masqués : l’agent ne sait pas bloquer leurs outils d’écriture.':
@@ -365,6 +373,10 @@ const en: Record<string, string> = {
   'Réessayer maintenant': 'Try again now',
   'Utiliser {agent} pour ce compte rendu': 'Use {agent} for this summary',
   'Utiliser {agent} pour cette corrélation': 'Use {agent} for this correlation',
+  'La dernière corrélation a échoué.': 'The last correlation failed.',
+  'La dernière régénération du compte rendu a échoué.': 'The last regeneration of the summary failed.',
+  'Le compte rendu n’a pas pu être rédigé': 'The summary could not be written',
+  'Réessayer': 'Try again',
   'Ou, cette fois seulement, envoyer la transcription à un autre agent installé :': 'Or, this time only, send the transcript to another installed agent:',
   '{agent} rédige le compte rendu.': '{agent} is writing the summary.',
   'Corrélation en attente.': 'Correlation waiting.',
@@ -380,6 +392,8 @@ const en: Record<string, string> = {
 
   // Onglet Notes
   'Supprimer cette note ?': 'Delete this note?',
+  'La note que vous modifiiez a été supprimée ailleurs. Votre texte est dans le champ « Ajouter une note », prêt à être ajouté.':
+    'The note you were editing was deleted elsewhere. Your text is in the “Add a note” box, ready to add.',
   'Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.':
     'Your notes are merged into the summary (“My notes” section). Changes are saved when you leave the field.',
   'Dictée à Sténo': 'Dictated to Sténo',

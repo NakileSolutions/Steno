@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
   isTauri: false,
   // Every other call answers nothing: the search screen only needs `search`.
   api: new Proxy({}, { get: (_, k: string) => (k in mocks ? mocks[k as keyof typeof mocks] : async () => null) }),
+  onResync: () => () => {},
   onEvent: () => () => {},
 }));
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, tick } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, onResync } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
@@ -20,6 +20,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
 
@@ -93,15 +94,8 @@
   );
   let busy = $state(false);
 
-  /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
-  async function removeSegment(seg: Segment) {
-    try {
-      await api.deleteSegment(seg.id);
-      segments = segments.filter((x) => x.id !== seg.id);
-    } catch (e) {
-      toastError(e);
-    }
-  }
+  /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
+  const deletes = new SegmentDeletes();
 
   /** Donne un nom à un intervenant reconnu à la voix (« Intervenant 3 » → « Marie »). */
   async function renameSpeaker(label: string) {
@@ -125,14 +119,17 @@
     }
   }
 
-  async function loadMeeting(id: string) {
+  /** `resync`: reload after the event stream came back, without moving the reader. */
+  async function loadMeeting(id: string, resync = false) {
     loadedFor = id;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
+      if (loadedFor !== id) return;
       segments = segs;
       speakers = d.speakers;
       requests = d.requests;
-      stick = true;
+      if (!resync) stick = true;
+      if (!stick) return;
       await tick();
       scrollBottom(false);
     } catch (e) {
@@ -172,8 +169,15 @@
         if (i >= 0) requests[i] = r;
         else requests.push(r);
       }),
+      // Sentences and request updates sent while the event stream was down were missed.
+      onResync(() => {
+        if (meeting) loadMeeting(meeting.id, true);
+      }),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      uns.forEach((u) => u());
+      deletes.flush();
+    };
   });
 
   // Défilement automatique en cours : ses événements `scroll` ne détachent pas du direct.
@@ -190,7 +194,7 @@
     if (stick) unseen = 0;
   }
 
-  const visible = $derived(segments.filter((x) => !x.is_echo));
+  const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
   async function ask(e: SubmitEvent) {
@@ -435,7 +439,7 @@
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
                   </p>
                 </div>
-                <button class="del" onclick={() => removeSegment(seg)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+                <button class="del" onclick={() => deletes.remove(seg.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
               </li>
             {/each}
           </ol>
