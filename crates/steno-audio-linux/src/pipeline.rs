@@ -43,6 +43,8 @@ pub(crate) struct PipelineConfig {
     pub session_start: Instant,
     pub silence_ms: u32,
     pub vocabulary: Vec<String>,
+    /// Spoken language of the meeting, for the spelled-letters rule (`None`: not sent).
+    pub language: Option<String>,
     pub models: SpeechModels,
     pub wav: Option<WavWriter>,
     pub meter: Arc<LevelMeter>,
@@ -66,14 +68,14 @@ impl ChannelPipeline {
             .spawn(move || vad_loop(channel, start, seg_config, wav, meter, rx, utx))
             .expect("thread VAD");
         let corrector = VocabularyCorrector::new(&cfg.vocabulary);
-        let (models, on_segment, on_error) = (cfg.models, cfg.on_segment, cfg.on_error);
+        let (models, language, on_segment, on_error) = (cfg.models, cfg.language, cfg.on_segment, cfg.on_error);
         #[expect(
             clippy::expect_used,
             reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
         )]
         let asr = std::thread::Builder::new()
             .name(format!("steno.asr.{}", channel.as_str()))
-            .spawn(move || asr_loop(channel, models, corrector, urx, on_segment, on_error))
+            .spawn(move || asr_loop(channel, models, corrector, language, urx, on_segment, on_error))
             .expect("thread ASR");
         ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr) }
     }
@@ -213,6 +215,7 @@ fn asr_loop(
     channel: Channel,
     models: SpeechModels,
     corrector: VocabularyCorrector,
+    language: Option<String>,
     rx: Receiver<Utterance>,
     on_segment: SegmentFn,
     on_error: ErrorFn,
@@ -236,7 +239,7 @@ fn asr_loop(
         let started = Instant::now();
         match recognizer.transcribe(&u.samples) {
             Ok(raw) => {
-                let text = corrector.correct(&normalize_letters(raw.trim()));
+                let text = corrector.correct(&normalize_letters(raw.trim(), language.as_deref()));
                 if text.is_empty() {
                     continue;
                 }

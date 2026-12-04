@@ -326,7 +326,11 @@ command and every message against both sides. How the core reads the sidecar's l
   retranscription language (`audio.final_transcription`) when one is set (`auto`, the
   default, is the interface language), otherwise (`off`) the interface language. The macOS sidecar passes it to Parakeet (FluidAudio
   script filter; `fr` also blocks English function words, so an English meeting must not get
-  it); absent = `fr`, as before. The Linux sidecar ignores it (its Parakeet takes no hint).
+  it); absent = `fr`, as before. The Linux sidecar's Parakeet takes no hint. Both sidecars
+  also give it, like `retranscribe.language`, to the spelled-letters rule, so that one-letter
+  words of the language stay words (Portuguese « o projeto e o prazo » is not turned into
+  « EO »): `a` and `y` in every language (and when absent), plus `e o u` in `es`, `e i o` in
+  `it`, `e o` in `pt` and `u` in `nl`.
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
