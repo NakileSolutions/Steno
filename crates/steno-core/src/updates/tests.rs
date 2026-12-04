@@ -145,6 +145,45 @@ fn install_script_checks_the_macos_the_app_needs() {
     assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
 }
 
+/// The `toolchain:` inputs of a workflow, with the job each one is in.
+fn workflow_toolchains(workflow: &str) -> Vec<(String, String)> {
+    let mut job = String::new();
+    let mut found = Vec::new();
+    for line in workflow.lines() {
+        // Jobs are the two-space-indented keys under `jobs:`.
+        if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && !name.starts_with([' ', '#'])
+        {
+            job = name.to_string();
+        }
+        if let Some(value) = line.trim_start().strip_prefix("toolchain:") {
+            let value = value.split(" #").next().unwrap_or(value);
+            found.push((job.clone(), value.trim().trim_matches('"').to_string()));
+        }
+    }
+    found
+}
+
+#[test]
+fn ci_and_releases_build_with_one_pinned_rust() {
+    // Not "stable": a new Rust release would bring new warn-by-default lints, which turn every
+    // pull request red, and a re-run release job would use another compiler (#257). Every job
+    // installs the same exact version (CONTRIBUTING.md says how to bump it), except the MSRV
+    // job, which checks the oldest Rust Cargo.toml accepts.
+    let ci = workflow_toolchains(include_str!("../../../../.github/workflows/ci.yml"));
+    let release = workflow_toolchains(include_str!("../../../../.github/workflows/release.yml"));
+    let rust_version =
+        include_str!("../../../../Cargo.toml").lines().find_map(|l| l.strip_prefix("rust-version = \"")?.strip_suffix('"')).unwrap();
+    let (msrv, pinned): (Vec<_>, Vec<_>) = ci.iter().chain(&release).partition(|(job, _)| job == "msrv");
+    assert_eq!(msrv.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(), [rust_version], "MSRV job and rust-version in Cargo.toml");
+    assert!(pinned.len() >= 6, "{pinned:?}");
+    let version = &pinned[0].1;
+    let parts: Vec<&str> = version.split('.').collect();
+    assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()), "not an exact X.Y.Z Rust version: {pinned:?}");
+    assert!(pinned.iter().all(|(_, v)| v == version), "every CI and release job uses the same Rust: {pinned:?}");
+    assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
+}
+
 /// Local signing script (`make install` and `install.sh` run it on macOS).
 const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
 
