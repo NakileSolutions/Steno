@@ -5,11 +5,14 @@
 // the Linux sidecar (crates/steno-audio-linux/src/filters.rs).
 //
 // Only single ASCII letters count (« à », « ô » are words). Guards:
-// - « a » and « y » are words in French and English: in a spoken run they are only letters
-//   between two other letters (« il y a b et c » → « il y a B et C », « le p d f a été envoyé »
-//   → « le PDF a été envoyé », « une a p i » is left as is); alone, only after a label word and
-//   before a pause or « et »/« ou » (« l'option a. » → « l'option A. », « le plan a été validé »
-//   is unchanged), or paired with another letter (« a ou b » → « A ou B »);
+// - « a » and « y » are words in French and English, and the meeting's `language` adds its own
+//   one-letter words (`wordLetters`: Portuguese « o projeto e o prazo », Italian
+//   « tu e i colleghi », Spanish « uno o dos », Dutch « kunt u dat sturen » are unchanged). In a
+//   spoken run, such word letters are only letters between two other letters
+//   (« il y a b et c » → « il y a B et C », « le p d f a été envoyé » → « le PDF a été envoyé »,
+//   « une a p i » is left as is); alone, only after a label word and before a pause or
+//   « et »/« ou » (« l'option a. » → « l'option A. », « le plan a été validé » is unchanged), or
+//   paired with another letter (« a ou b » → « A ou B »);
 // - after an elided article, a run may start with « a » or « y » (« l'a g » → « l'AG »,
 //   « l'A.P.I. » → « l'API »), as long as it has another letter (« il l'a vu », « il l'y a mis »
 //   are unchanged);
@@ -24,7 +27,9 @@ import Foundation
 enum SpelledLetters {
     typealias Token = VocabularyCorrector.Token
 
-    static func normalize(_ text: String) -> String {
+    /// `language`: the meeting's spoken language (ISO code), nil when the core did not send one.
+    static func normalize(_ text: String, language: String?) -> String {
+        let words = wordLetters(for: language)
         let tokens = VocabularyCorrector.tokenize(text)
         var result = ""
         var cursor = text.startIndex
@@ -44,7 +49,7 @@ enum SpelledLetters {
                 run.append(last)
             }
             i = last + 1
-            if let edit = edit(run, tokens: tokens, in: text) {
+            if let edit = edit(run, tokens: tokens, in: text, words: words) {
                 result += text[cursor..<edit.range.lowerBound]
                 result += edit.replacement
                 cursor = edit.range.upperBound
@@ -52,6 +57,23 @@ enum SpelledLetters {
         }
         result += text[cursor...]
         return result
+    }
+
+    /// Single letters that are also words of the meeting's language (ISO 639-1 code, region
+    /// ignored), lowercase: « a » and « y » in every language, as without a language (older core),
+    /// plus Spanish « e o u » (and, or), Italian « e i o » (and, the, or), Portuguese « e o »
+    /// (and, the), Dutch « u » (you). German has none of its own. Same lists as `word_letters`
+    /// in the Linux sidecar.
+    static func wordLetters(for language: String?) -> Set<Character> {
+        let code = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { $0.lowercased() } ?? ""
+        switch code {
+        case "es": return ["a", "e", "o", "u", "y"]
+        case "it": return ["a", "e", "i", "o", "y"]
+        case "pt": return ["a", "e", "o", "y"]
+        case "nl": return ["a", "u", "y"]
+        default: return ["a", "y"]
+        }
     }
 
     /// Words after which a lone « a » or « y » is a label (« plan a », « options a et b »), normalized.
@@ -84,9 +106,11 @@ enum SpelledLetters {
         return c.isASCII && c.isLetter
     }
 
-    /// « a » and « y », which are also words.
-    private static func isWordLetter(_ t: Token, in text: String) -> Bool {
-        ["a", "A", "y", "Y"].contains(String(text[t.range]))
+    /// A single letter that is also a word (« a », « y », and the language's `wordLetters`).
+    private static func isWordLetter(_ t: Token, in text: String, _ words: Set<Character>) -> Bool {
+        let s = text[t.range]
+        guard s.count == 1, let c = s.first, c.isASCII else { return false }
+        return words.contains(Character(c.lowercased()))
     }
 
     private static func isBlank(_ s: String) -> Bool {
@@ -118,9 +142,9 @@ enum SpelledLetters {
     /// Lone « a » / « y » used as a letter: paired with a following letter through a link
     /// (« a ou b »), or followed by a pause or a link and preceded by a label word
     /// (« l'option a. ») or by a letter and a link (« b ou a. », but not « le b et a relancé »).
-    private static func wordLetterIsLabel(_ k: Int, _ tokens: [Token], _ text: String) -> Bool {
+    private static func wordLetterIsLabel(_ k: Int, _ tokens: [Token], _ text: String, _ words: Set<Character>) -> Bool {
         let isLink = { (w: Int) in normalized(text[tokens[w].range], in: links) }
-        let isPlainLetter = { (w: Int) in isLetter(tokens[w], in: text) && !isWordLetter(tokens[w], in: text) }
+        let isPlainLetter = { (w: Int) in isLetter(tokens[w], in: text) && !isWordLetter(tokens[w], in: text, words) }
         var pairedAfter = false
         if let link = wordAfter(k, tokens, text), isLink(link), let other = wordAfter(link, tokens, text) {
             pairedAfter = isPlainLetter(other)
@@ -137,7 +161,7 @@ enum SpelledLetters {
     }
 
     /// The replacement for a run of letters, or nil to leave it.
-    private static func edit(_ run: [Int], tokens: [Token], in text: String)
+    private static func edit(_ run: [Int], tokens: [Token], in text: String, words: Set<Character>)
         -> (range: Range<String.Index>, replacement: String)? {
         func tokenText(_ k: Int) -> String { String(text[tokens[k].range]) }
         func sepAfter(_ k: Int) -> String { tokenText(k + 1) }
@@ -153,13 +177,13 @@ enum SpelledLetters {
             if dottedExceptions.contains(joined) { return nil }
             span = run
         } else {
-            // Spoken run: « a » and « y » at either end are words (« il y a b », « p d f a été »),
+            // Spoken run: word letters at either end are words (« il y a b », « p d f a été »),
             // except at the start right after an elided article, where they need another letter
             // (« l'a g » → « l'AG », but « il l'a vu », « il l'y a mis »).
-            let lead = elidedRun ? 0 : run.prefix(while: { isWordLetter(tokens[$0], in: text) }).count
-            let trail = run.dropFirst(lead).reversed().prefix(while: { isWordLetter(tokens[$0], in: text) }).count
+            let lead = elidedRun ? 0 : run.prefix(while: { isWordLetter(tokens[$0], in: text, words) }).count
+            let trail = run.dropFirst(lead).reversed().prefix(while: { isWordLetter(tokens[$0], in: text, words) }).count
             let core = Array(run[lead..<(run.count - trail)])
-            if elidedRun && core.allSatisfy({ isWordLetter(tokens[$0], in: text) }) { return nil }
+            if elidedRun && core.allSatisfy({ isWordLetter(tokens[$0], in: text, words) }) { return nil }
             if let first = core.first, let last = core.last {
                 let blankEdges = (lead == 0 || isBlank(tokenText(first - 1)))
                     && (trail == 0 || isBlank(sepAfter(last)))
@@ -210,7 +234,7 @@ enum SpelledLetters {
             }
         }
         if span.count == 1 {
-            if isWordLetter(tokens[first], in: text) && !wordLetterIsLabel(first, tokens, text) { return nil }
+            if isWordLetter(tokens[first], in: text, words) && !wordLetterIsLabel(first, tokens, text, words) { return nil }
             let letter = tokenText(first)
             let upper = letter.uppercased()
             return upper == letter ? nil : (start..<end, upper)

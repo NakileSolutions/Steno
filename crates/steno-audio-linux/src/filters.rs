@@ -276,11 +276,14 @@ pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
 /// casing (`r o p a` → `ROPA` → `RoPA`). Port of `SpelledLetters.swift`, same rules.
 ///
 /// Only single ASCII letters count (`à`, `ô` are words). Guards:
-/// - `a` and `y` are words in French and English: in a spoken run they are only letters
-///   between two other letters (`il y a b et c` → `il y a B et C`, `le p d f a été envoyé` →
-///   `le PDF a été envoyé`, `une a p i` is left as is); alone, only after a label word and
-///   before a pause or `et`/`ou` (`l'option a.` → `l'option A.`, `le plan a été validé` is
-///   unchanged), or paired with another letter (`a ou b` → `A ou B`);
+/// - `a` and `y` are words in French and English, and the meeting's `language` adds its own
+///   one-letter words ([`word_letters`]: Portuguese `o projeto e o prazo`, Italian
+///   `tu e i colleghi`, Spanish `uno o dos`, Dutch `kunt u dat sturen` are unchanged). In a
+///   spoken run, such word letters are only letters between two other letters
+///   (`il y a b et c` → `il y a B et C`, `le p d f a été envoyé` → `le PDF a été envoyé`,
+///   `une a p i` is left as is); alone, only after a label word and before a pause or
+///   `et`/`ou` (`l'option a.` → `l'option A.`, `le plan a été validé` is unchanged), or paired
+///   with another letter (`a ou b` → `A ou B`);
 /// - after an elided article, a run may start with `a` or `y` (`l'a g` → `l'AG`, `l'A.P.I.` →
 ///   `l'API`), as long as it has another letter (`il l'a vu`, `il l'y a mis` are unchanged);
 /// - a letter glued to something else is left alone: elisions (`l'API`, `j'ai`), hyphenated
@@ -288,7 +291,8 @@ pub(crate) fn levenshtein(a: &[char], b: &[char], limit: usize) -> usize {
 /// - a letter right after a number is a unit (`12 h 30`, `3 m`, `5 p.m.`);
 /// - a letter followed by a dot and a lowercase word is an abbreviation (`p. ex.`), and
 ///   `i.e.` / `e.g.` are kept.
-pub(crate) fn normalize_letters(text: &str) -> String {
+pub(crate) fn normalize_letters(text: &str, language: Option<&str>) -> String {
+    let words = word_letters(language);
     let tokens = tokenize(text);
     let mut result = String::new();
     let mut cursor = 0;
@@ -309,7 +313,7 @@ pub(crate) fn normalize_letters(text: &str) -> String {
             run.push(last);
         }
         i = last + 1;
-        if let Some((start, end, replacement)) = letters_edit(&run, &tokens, text) {
+        if let Some((start, end, replacement)) = letters_edit(&run, &tokens, text, words) {
             result.push_str(&text[cursor..start]);
             result.push_str(&replacement);
             cursor = end;
@@ -317,6 +321,21 @@ pub(crate) fn normalize_letters(text: &str) -> String {
     }
     result.push_str(&text[cursor..]);
     result
+}
+
+/// Single letters that are also words of the meeting's language (ISO 639-1 code, region
+/// ignored), lowercase: `a` and `y` in every language, as without a language (older core), plus
+/// Spanish `e o u` (and, or), Italian `e i o` (and, the, or), Portuguese `e o` (and, the),
+/// Dutch `u` (you). German has none of its own. Same lists as `SpelledLetters.wordLetters`.
+fn word_letters(language: Option<&str>) -> &'static [char] {
+    let code = language.and_then(|l| l.trim().split(['-', '_']).next()).unwrap_or_default().to_ascii_lowercase();
+    match code.as_str() {
+        "es" => &['a', 'e', 'o', 'u', 'y'],
+        "it" => &['a', 'e', 'i', 'o', 'y'],
+        "pt" => &['a', 'e', 'o', 'y'],
+        "nl" => &['a', 'u', 'y'],
+        _ => &['a', 'y'],
+    }
 }
 
 /// Words after which a lone `a` or `y` is a label (`plan a`, `options a et b`), normalized.
@@ -415,9 +434,10 @@ fn is_letter(t: &Token, text: &str) -> bool {
     t.is_word && chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next().is_none()
 }
 
-/// `a` and `y`, which are also words.
-fn is_word_letter(t: &Token, text: &str) -> bool {
-    matches!(token_text(t, text), "a" | "A" | "y" | "Y")
+/// A single letter that is also a word (`a`, `y`, and the language's [`word_letters`]).
+fn is_word_letter(t: &Token, text: &str, words: &[char]) -> bool {
+    let mut chars = token_text(t, text).chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if words.contains(&c.to_ascii_lowercase()))
 }
 
 fn is_blank(s: &str) -> bool {
@@ -450,9 +470,9 @@ fn normalized_in(word: &str, list: &[&str]) -> bool {
 /// Lone `a` / `y` used as a letter: paired with a following letter through a link (`a ou b`),
 /// or followed by a pause or a link and preceded by a label word (`l'option a.`) or by a letter
 /// and a link (`b ou a.`, but not `le b et a relancé`).
-fn word_letter_is_label(k: usize, tokens: &[Token], text: &str) -> bool {
+fn word_letter_is_label(k: usize, tokens: &[Token], text: &str, words: &[char]) -> bool {
     let is_link = |w: usize| normalized_in(token_text(&tokens[w], text), LETTER_LINKS);
-    let is_plain_letter = |w: usize| is_letter(&tokens[w], text) && !is_word_letter(&tokens[w], text);
+    let is_plain_letter = |w: usize| is_letter(&tokens[w], text) && !is_word_letter(&tokens[w], text, words);
     let paired_after =
         word_after(k, tokens, text).filter(|w| is_link(*w)).and_then(|w| word_after(w, tokens, text)).is_some_and(is_plain_letter);
     let paired_before =
@@ -464,7 +484,7 @@ fn word_letter_is_label(k: usize, tokens: &[Token], text: &str) -> bool {
 }
 
 /// The replacement for a run of letters, as `(start, end, text)`, or `None` to leave it.
-fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, usize, String)> {
+fn letters_edit(run: &[usize], tokens: &[Token], text: &str, words: &[char]) -> Option<(usize, usize, String)> {
     let sep_after = |k: usize| token_text(&tokens[k + 1], text);
     let explicit = run.len() > 1 && run[..run.len() - 1].iter().all(|k| matches!(sep_after(*k), "." | "-"));
     let dotted = explicit && run[..run.len() - 1].iter().all(|k| sep_after(*k) == ".");
@@ -479,13 +499,13 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, u
         }
         run
     } else {
-        // Spoken run: `a` and `y` at either end are words (« il y a b », « p d f a été »),
+        // Spoken run: word letters at either end are words (« il y a b », « p d f a été »),
         // except at the start right after an elided article, where they need another letter
         // (« l'a g » → « l'AG », but « il l'a vu », « il l'y a mis »).
-        let lead = if elided { 0 } else { run.iter().take_while(|k| is_word_letter(&tokens[**k], text)).count() };
-        let trail = run[lead..].iter().rev().take_while(|k| is_word_letter(&tokens[**k], text)).count();
+        let lead = if elided { 0 } else { run.iter().take_while(|k| is_word_letter(&tokens[**k], text, words)).count() };
+        let trail = run[lead..].iter().rev().take_while(|k| is_word_letter(&tokens[**k], text, words)).count();
         let core = &run[lead..run.len() - trail];
-        if elided && core.iter().all(|k| is_word_letter(&tokens[*k], text)) {
+        if elided && core.iter().all(|k| is_word_letter(&tokens[*k], text, words)) {
             return None;
         }
         match (core.first(), core.last()) {
@@ -537,7 +557,7 @@ fn letters_edit(run: &[usize], tokens: &[Token], text: &str) -> Option<(usize, u
         Some(_) => return None,
     }
     if span.len() == 1 {
-        if is_word_letter(&tokens[first], text) && !word_letter_is_label(first, tokens, text) {
+        if is_word_letter(&tokens[first], text, words) && !word_letter_is_label(first, tokens, text, words) {
             return None;
         }
         let letter = token_text(&tokens[first], text);
@@ -699,7 +719,7 @@ mod tests {
             ("une A.P.I. répond", "une API répond"),
             ("we use the s q l database", "we use the SQL database"),
         ] {
-            assert_eq!(normalize_letters(text), expected, "{text}");
+            assert_eq!(normalize_letters(text, None), expected, "{text}");
         }
     }
 
@@ -718,7 +738,7 @@ mod tests {
             ("on a corrigé le b et a relancé", "on a corrigé le B et a relancé"),
             ("i think so", "I think so"),
         ] {
-            assert_eq!(normalize_letters(text), expected, "{text}");
+            assert_eq!(normalize_letters(text, None), expected, "{text}");
         }
     }
 
@@ -750,14 +770,52 @@ mod tests {
             "www.x.com",
             "",
         ] {
-            assert_eq!(normalize_letters(text), text, "{text}");
+            assert_eq!(normalize_letters(text, None), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn one_letter_words_of_the_meeting_language_are_left_alone() {
+        for (language, text) in [
+            ("pt", "o projeto e o prazo"),
+            ("pt", "a equipe e a cliente"),
+            ("pt-BR", "o projeto e o prazo"),
+            ("it", "tu e i colleghi"),
+            ("it", "o domani o mai"),
+            ("es", "uno o dos"),
+            ("es", "siete u ocho"),
+            ("es", "Pedro e Inés"),
+            ("ES", "uno o dos"),
+            ("nl", "kunt u dat sturen"),
+            ("nl", "dat is 't plan"),
+            ("fr", "il y a deux tickets"),
+            ("en", "a plan for today"),
+        ] {
+            assert_eq!(normalize_letters(text, Some(language)), text, "{language}: {text}");
+        }
+    }
+
+    #[test]
+    fn spelled_acronyms_still_work_in_every_language() {
+        for (language, text, expected) in [
+            ("pt", "o arquivo p d f e o prazo", "o arquivo PDF e o prazo"),
+            ("pt", "o plano b", "o plano B"),
+            ("it", "la c d n e i server", "la CDN e i server"),
+            ("es", "el s q l o el p d f", "el SQL o el PDF"),
+            ("nl", "kunt u de p d f sturen", "kunt u de PDF sturen"),
+            ("de", "die p d f ist fertig", "die PDF ist fertig"),
+            ("fr", "on envoie une P D F demain", "on envoie une PDF demain"),
+            ("fr", "il y a b et c", "il y a B et C"),
+            ("en", "i think so", "I think so"),
+        ] {
+            assert_eq!(normalize_letters(text, Some(language)), expected, "{language}: {text}");
         }
     }
 
     #[test]
     fn vocabulary_sets_the_casing_of_spelled_acronyms() {
         let c = v(&["RoPA"]);
-        assert_eq!(c.correct(&normalize_letters("la r o p a est à jour")), "la RoPA est à jour");
+        assert_eq!(c.correct(&normalize_letters("la r o p a est à jour", None)), "la RoPA est à jour");
     }
 
     #[test]
