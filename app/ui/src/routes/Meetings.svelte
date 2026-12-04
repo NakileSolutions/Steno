@@ -30,13 +30,19 @@
   let project = $state('all');
   let list = $state<MeetingSummary[]>([]);
   let loading = $state(true);
+  /** The last page asked for was full: older meetings may follow. */
+  let more = $state(false);
+  let loadingMore = $state(false);
   let showFilters = $state(false);
 
   const selected = $derived(router.route.parts[1]);
   const activeFilters = $derived((period !== 'all' ? 1 : 0) + (correlated !== 'all' ? 1 : 0) + (openActions ? 1 : 0) + (project !== 'all' ? 1 : 0));
 
+  /** Meetings asked for at a time; "Show older meetings" asks for the next page. */
+  const PAGE = 100;
+
   function filter(): MeetingFilter {
-    const f: MeetingFilter = { limit: 200 };
+    const f: MeetingFilter = {};
     if (query.trim()) f.query = query.trim();
     if (period === '7' || period === '30') {
       const d = new Date();
@@ -53,25 +59,54 @@
     return f;
   }
 
+  // Every request (first page, reload, older page) takes a number: only the latest one's answer
+  // is shown, so an older page that answers after the filters changed is dropped.
   let seq = 0;
-  async function load() {
+  /** Loads the first `rows` meetings of the current filters, replacing the list. */
+  async function load(rows = PAGE) {
     const my = ++seq;
     try {
-      const l = await api.listMeetings(filter());
-      if (my === seq) list = l;
+      const l = await api.listMeetings({ ...filter(), limit: rows });
+      if (my === seq) {
+        list = l;
+        more = l.length === rows;
+      }
     } catch (e) {
       toastError(e);
     } finally {
       loading = false;
+      if (my === seq) loadingMore = false;
     }
   }
-  const loadSoon = debounce(load, 180);
+  /** Reloads as many meetings as are shown (whole pages), so the list does not shrink under the user. */
+  function reload() {
+    return load(Math.max(PAGE, Math.ceil(list.length / PAGE) * PAGE));
+  }
+  /** Appends the next page of older meetings. */
+  async function loadMore() {
+    const my = ++seq;
+    loadingMore = true;
+    try {
+      const l = await api.listMeetings({ ...filter(), limit: PAGE, offset: list.length });
+      if (my === seq) {
+        // A meeting added meanwhile shifts the pages: never show one twice.
+        const ids = new Set(list.map((m) => m.id));
+        list = [...list, ...l.filter((m) => !ids.has(m.id))];
+        more = l.length === PAGE;
+      }
+    } catch (e) {
+      toastError(e);
+    } finally {
+      if (my === seq) loadingMore = false;
+    }
+  }
+  const loadSoon = debounce(() => load(), 180);
 
   $effect(() => {
     // Reload on every filter change. The text query is not part of it: it goes through the
     // debounce (`loadSoon`), otherwise every keystroke would run one more search.
     void [period, from, to, correlated, openActions, project];
-    untrack(load);
+    untrack(() => load());
   });
 
   // ---- À venir : réunions prévues et calendrier ----
@@ -87,7 +122,7 @@
   onMount(() => {
     loadUpcoming();
     return onEvent('steno://meetings', () => {
-      load();
+      reload();
       loadUpcoming();
     });
   });
@@ -133,7 +168,7 @@
   function deleted(ids: (string | number)[]) {
     selection.clear();
     if (selected && ids.includes(selected)) navigate('/meetings');
-    load();
+    reload();
   }
 
   function listKeydown(e: KeyboardEvent) {
@@ -311,6 +346,9 @@
           </div>
         {/each}
       {/each}
+      {#if more && list.length}
+        <button class="btn ghost sm older" onclick={loadMore} disabled={loadingMore}>{t('Afficher les réunions plus anciennes')}</button>
+      {/if}
     </div>
   </section>
 
@@ -367,6 +405,7 @@
 
   .mlist { flex: 1; min-height: 0; padding: 0 10px 16px; border-top: 1px solid var(--line); }
   .day { padding: 16px 8px 6px; }
+  .older { display: flex; margin: 10px auto 0; }
   .mitem {
     display: block;
     padding: 10px 12px;

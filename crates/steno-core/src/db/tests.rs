@@ -1067,3 +1067,22 @@ fn jobs_of_an_unknown_kind_are_left_alone() {
     let status = db.with(|c| c.query_row("SELECT status FROM jobs WHERE type='traduire'", [], |r| r.get::<_, String>(0))).unwrap();
     assert_eq!(status, "pending");
 }
+
+/// Paging with `limit`/`offset` never shows a meeting twice nor skips one, even when several
+/// meetings started at the same instant (newest first, then by id).
+#[test]
+fn list_meetings_pages_are_stable_on_equal_start_times() {
+    let db = Db::open_in_memory().unwrap();
+    for id in ["b", "e", "a", "d", "c"] {
+        db.insert_meeting(&meeting(id, &format!("Point {id}"))).unwrap();
+    }
+    let page = |offset: i64| {
+        db.list_meetings(&MeetingFilter { limit: Some(2), offset: Some(offset), ..Default::default() })
+            .unwrap()
+            .into_iter()
+            .map(|m| m.meeting.id)
+            .collect::<Vec<_>>()
+    };
+    let all: Vec<String> = [0, 2, 4].into_iter().flat_map(page).collect();
+    assert_eq!(all, ["e", "d", "c", "b", "a"]);
+}

@@ -964,7 +964,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `ask_history` | `query: string, projectId?: number` | `Request`. With `projectId`: only that project's meetings are searched, its base context and status are added, its agent answers (`Request.project_id`); refused for a confidential project |
 | `cancel_request` | `id: string` | `null` |
 | `recent_requests` | `limit: number` | `Request[]` |
-| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`noProject`: meetings without a project; ignored with `projectId`) | `MeetingSummary[]` |
+| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`noProject`: meetings without a project; ignored with `projectId`; `limit` defaults to 200, at most 5000) | `MeetingSummary[]`, newest first (`started_at`, then `id`, both descending), so pages asked with `offset` never overlap |
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |

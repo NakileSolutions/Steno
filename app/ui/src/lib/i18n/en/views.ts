@@ -158,6 +158,7 @@ const en: Record<string, string> = {
   'Avec des actions ouvertes': 'With open actions',
   'Aucune réunion ne correspond.': 'No matching meetings.',
   'Aucune réunion pour l’instant.': 'No meetings yet.',
+  'Afficher les réunions plus anciennes': 'Show older meetings',
   'Direct': 'Live',
   'Compte rendu corrélé': 'Correlated summary',
   'Actions ouvertes': 'Open actions',

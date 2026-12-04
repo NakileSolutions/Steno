@@ -1111,7 +1111,8 @@ export function createMockBackend(): Backend {
       if (f.openActions) list = list.filter((s) => s.actions.some((x) => x.status === 'open'));
       if (f.projectId) list = list.filter((s) => s.meeting.project_id === f.projectId);
       else if (f.noProject) list = list.filter((s) => !s.meeting.project_id);
-      list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at));
+      // Like the core: newest first, ties by id, so the pages asked with `offset` do not overlap.
+      list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at) || y.meeting.id.localeCompare(x.meeting.id));
       const off = f.offset ?? 0;
       return list.slice(off, off + (f.limit ?? 200)).map((s) => summary(s, f.query?.trim()));
     },

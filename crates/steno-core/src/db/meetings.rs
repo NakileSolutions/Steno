@@ -142,7 +142,9 @@ impl Db {
             } else if f.no_project == Some(true) {
                 sql.push_str("AND m.project_id IS NULL ");
             }
-            sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
+            // The id breaks ties between equal start times, so the pages asked with `offset` follow one
+            // order: no meeting shown twice, none skipped.
+            sql.push_str(&format!("ORDER BY m.started_at DESC, m.id DESC LIMIT {limit} OFFSET {offset}"));
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
                 Ok(MeetingSummary {
