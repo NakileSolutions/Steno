@@ -273,6 +273,7 @@ const en: Record<string, string> = {
   'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
     'Try again, or skip the assistant: it won’t open again and nothing will be saved. Everything can be set later in Settings.',
   'Réessayer': 'Try again',
+  'Impossible de charger la transcription et les demandes de cette réunion. Sténo réessaie tout seul.': 'Could not load this meeting’s transcript and requests. Sténo keeps trying on its own.',
   'Passer l’assistant': 'Skip the assistant',
   '{n} connecteur masqué : l’agent ne sait pas bloquer leurs outils d’écriture.':
     '{n} connector hidden: the agent can’t block its write tools.',
