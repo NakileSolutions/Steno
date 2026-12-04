@@ -16,6 +16,8 @@
   import Waveform from '../lib/components/Waveform.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { t } from '../lib/i18n.svelte';
+  import { router } from '../lib/router.svelte';
+  import { parseNotch } from '../lib/notch';
 
   /** Sentences shown on hover. */
   const SHOWN = 3;
@@ -42,8 +44,9 @@
     const s = slide(node, { duration: 220, easing: cubicOut });
     return { ...s, css: (t: number, u: number) => `${s.css?.(t, u) ?? ''}opacity: ${t};` };
   }
-  /** Camera notch the island merges with (points), or none: a pill below the menu bar. */
-  let notch = $state<{ width: number; height: number } | null>(null);
+  /** Camera notch the island merges with (points), or none: a pill below the menu bar. The
+   * window opens with it in its address (`?notch=<width>x<height>`), then gets `steno://island`. */
+  let notch = $state<{ width: number; height: number } | null>(parseNotch(router.route.query.notch));
   let segments = $state<Segment[]>([]);
   let query = $state('');
   let asked = $state<Request | null>(null);

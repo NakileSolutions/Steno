@@ -188,6 +188,12 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Shell scripts run by macOS `/bin/sh` (bash 3.2) whatever the locale: a variable directly
   followed by a non-ASCII character (`"$TAG…"`) is read as part of the name and fails under
   `set -u`. Write `${TAG}…`.
+- Memory on macOS: each webview is a separate WebKit process (`com.apple.WebKit.WebContent`,
+  plus `GPU` and `Networking`) whose parent is launchd, not Steno.app, and a hidden window keeps
+  its webview and the whole interface in memory. `ps` RSS misses those processes and counts
+  shared pages twice: measure with `footprint` (`docs/spikes.md`, S5). Windows are created on
+  demand and destroyed once left hidden (`app/src-tauri/src/windows.rs`); never look one up with
+  `get_webview_window` and assume it exists.
 
 ## Skills
 

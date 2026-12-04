@@ -12,6 +12,7 @@ mod opened;
 mod quit;
 mod shortcuts;
 mod tray;
+mod windows;
 
 use anyhow::Context;
 use steno_core::core::Core;
@@ -325,10 +326,8 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     notify::init(app.handle());
     forward_events(app.handle().clone(), core.clone());
     tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
-    // Not fatal: Sténo works without the island.
-    if let Err(e) = island::setup(app.handle()) {
-        tracing::warn!("island window: {e}");
-    }
+    island::setup(app.handle());
+    windows::start_sweeping(app.handle());
     // ⌘Q asks first during a meeting, like the menu bar menu's "Quit Sténo".
     #[cfg(target_os = "macos")]
     if let Err(e) = quit::take_over_app_menu_quit(app.handle()) {
@@ -342,9 +341,6 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
             let _ = app.autolaunch().enable();
         }
         tray::show_main(app.handle(), None);
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.eval("location.hash = '#/onboarding'");
-        }
     } else {
         // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
         // lancement avec le chemin et les arguments actuels.

@@ -166,8 +166,9 @@ On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once
 
 Status on 30 November 2026, from the maintainer's runs on a Mac: S1 passes with Teams and Slack
 (Zoom still to do), S3 with Claude Code (Codex still to do), S4 passes, S2 is mostly fine
-(latency and French/English mixing are not right yet), **S5 is still to measure**. The list
-below keeps what each spike covers.
+(latency and French/English mixing are not right yet). S5 was measured on 4 December 2026: 35 MB
+at idle once windows are created on demand and destroyed when left hidden (174 MB before, 939 MB
+after a day of meetings). The list below keeps what each spike covers.
 
 1. ~~**Compile the sidecar**~~: done, `swift build -c release && swift test` pass on a Mac
    (FluidAudio is pinned to 0.18.x in `Package.swift`). Points still marked `À VÉRIFIER`
@@ -178,7 +179,7 @@ below keeps what each spike covers.
 5. **S3**: `steno doctor --live` with the real Claude Code then Codex:
    - are the account's connectors available in `-p`?
    - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid?
-6. **S5**: idle RAM < 120 MB. Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them.
+6. ~~**S5**~~: idle RAM < 120 MB, passed (35 MB). Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them. Still to look at: webview growth over a day, memory the sidecar and the core keep after a meeting (`docs/spikes.md`).
 
 ### P1 — App checks on macOS
 - `make install`, then the first-run wizard end to end.
