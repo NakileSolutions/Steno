@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectWake, fold, WAKE_TEST_TRAP, wakeTestPhrase } from '../wake';
+import { detectWake, fold, staleVariants, WAKE_TEST_TRAP, wakeTestPhrase } from '../wake';
 import { setLang, t } from '../i18n.svelte';
 import { defaultSettings } from '../mock-data';
 import type { Settings } from '../types';
@@ -89,5 +89,30 @@ describe('wake word test', () => {
         expect(detectWake(sentence, bilingual()).detected, `${lang}: ${sentence}`).toBe(false);
       }
     }
+  });
+});
+
+describe('staleVariants', () => {
+  const steno = ['stenos', 'esteno', 'stenau', 'Sténot'];
+
+  it('flags the variants of the previous wake word after it changes (#480)', () => {
+    expect(staleVariants(steno, 'Sténo', 'Ada')).toEqual(steno);
+  });
+
+  it('keeps the variants that resemble the new wake word', () => {
+    expect(staleVariants([...steno, 'adda', 'hada'], 'Sténo', 'Ada')).toEqual(steno);
+  });
+
+  it('flags a hand-added phonetic variant of the previous word, even far from it', () => {
+    expect(staleVariants(['stainaud'], 'Sténo', 'Ada')).toEqual(['stainaud']);
+  });
+
+  it('flags nothing while the wake word is unchanged, or only its case or accents changed', () => {
+    expect(staleVariants(steno, 'Sténo', 'Sténo')).toEqual([]);
+    expect(staleVariants(steno, 'Sténo', 'steno')).toEqual([]);
+  });
+
+  it('flags nothing while the new wake word is empty', () => {
+    expect(staleVariants(steno, 'Sténo', '  ')).toEqual([]);
   });
 });
