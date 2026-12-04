@@ -22,7 +22,7 @@ final class SpelledLettersTests: XCTestCase {
             ("une A.P.I. répond", "une API répond"),
             ("we use the s q l database", "we use the SQL database"),
         ] {
-            XCTAssertEqual(SpelledLetters.normalize(text), expected, text)
+            XCTAssertEqual(SpelledLetters.normalize(text, language: nil), expected, text)
         }
     }
 
@@ -40,7 +40,7 @@ final class SpelledLettersTests: XCTestCase {
             ("on a corrigé le b et a relancé", "on a corrigé le B et a relancé"),
             ("i think so", "I think so"),
         ] {
-            XCTAssertEqual(SpelledLetters.normalize(text), expected, text)
+            XCTAssertEqual(SpelledLetters.normalize(text, language: nil), expected, text)
         }
     }
 
@@ -71,12 +71,48 @@ final class SpelledLettersTests: XCTestCase {
             "www.x.com",
             "",
         ] {
-            XCTAssertEqual(SpelledLetters.normalize(text), text, text)
+            XCTAssertEqual(SpelledLetters.normalize(text, language: nil), text, text)
+        }
+    }
+
+    func testOneLetterWordsOfTheMeetingLanguageAreLeftAlone() {
+        for (language, text) in [
+            ("pt", "o projeto e o prazo"),
+            ("pt", "a equipe e a cliente"),
+            ("pt-BR", "o projeto e o prazo"),
+            ("it", "tu e i colleghi"),
+            ("it", "o domani o mai"),
+            ("es", "uno o dos"),
+            ("es", "siete u ocho"),
+            ("es", "Pedro e Inés"),
+            ("ES", "uno o dos"),
+            ("nl", "kunt u dat sturen"),
+            ("nl", "dat is 't plan"),
+            ("fr", "il y a deux tickets"),
+            ("en", "a plan for today"),
+        ] {
+            XCTAssertEqual(SpelledLetters.normalize(text, language: language), text, "\(language): \(text)")
+        }
+    }
+
+    func testSpelledAcronymsStillWorkInEveryLanguage() {
+        for (language, text, expected) in [
+            ("pt", "o arquivo p d f e o prazo", "o arquivo PDF e o prazo"),
+            ("pt", "o plano b", "o plano B"),
+            ("it", "la c d n e i server", "la CDN e i server"),
+            ("es", "el s q l o el p d f", "el SQL o el PDF"),
+            ("nl", "kunt u de p d f sturen", "kunt u de PDF sturen"),
+            ("de", "die p d f ist fertig", "die PDF ist fertig"),
+            ("fr", "on envoie une P D F demain", "on envoie une PDF demain"),
+            ("fr", "il y a b et c", "il y a B et C"),
+            ("en", "i think so", "I think so"),
+        ] {
+            XCTAssertEqual(SpelledLetters.normalize(text, language: language), expected, "\(language): \(text)")
         }
     }
 
     func testVocabularySetsTheCasingOfSpelledAcronyms() {
         let corrector = VocabularyCorrector(vocabulary: ["RoPA"])
-        XCTAssertEqual(corrector.correct(SpelledLetters.normalize("la r o p a est à jour")), "la RoPA est à jour")
+        XCTAssertEqual(corrector.correct(SpelledLetters.normalize("la r o p a est à jour", language: nil)), "la RoPA est à jour")
     }
 }
