@@ -2,6 +2,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meeting, Segment } from '../types';
 import { live } from '../live.svelte';
+import { toasts } from '../ui.svelte';
 import Live from '../../routes/Live.svelte';
 
 const mocks = vi.hoisted(() => ({ getTranscript: vi.fn() }));
@@ -40,6 +41,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, configurable: true });
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   mocks.getTranscript.mockReset();
+  toasts.list = [];
   handlers.clear();
 });
 afterEach(async () => {
@@ -72,6 +74,31 @@ describe('live transcript load', () => {
     await tick();
     expect(target.textContent, 'Synthetic retried sentence must be shown after the retry').toContain('Synthetic retried sentence');
     expect(mocks.getTranscript).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a new meeting retry series without inheriting the previous meeting delay', async () => {
+    const nextMeeting: Meeting = { ...meeting, id: 'synthetic-next-meeting', title: 'Next synthetic meeting' };
+    mocks.getTranscript
+      .mockRejectedValueOnce(new Error('first meeting load failure'))
+      .mockRejectedValueOnce(new Error('next meeting load failure'));
+    target = document.createElement('div');
+    document.body.appendChild(target);
+    live.s = { ...live.s, meeting, state: 'listening' };
+    component = mount(Live, { target });
+    flushSync();
+    await tick();
+    await tick();
+    expect(mocks.getTranscript).toHaveBeenCalledTimes(1);
+
+    live.s = { ...live.s, meeting: nextMeeting };
+    flushSync();
+    await tick();
+    await tick();
+    expect(mocks.getTranscript).toHaveBeenCalledTimes(2);
+    expect(toasts.list.map((item) => item.text)).toEqual([
+      'first meeting load failure',
+      'next meeting load failure',
+    ]);
   });
 
   it('keeps a sentence received while the snapshot is still loading', async () => {
