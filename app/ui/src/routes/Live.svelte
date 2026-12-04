@@ -300,8 +300,15 @@
   }
 
   // Aparté : maintenir le bouton (souris ou Espace).
+  // A plain activation with no press on this button before it (screen reader, Voice Control,
+  // Switch Control, dwell click) toggles the aside instead (#266). A latched aside is not held,
+  // so blur and pointer events leave it on.
   let holding = false;
+  // Set by a pointer or key press on this button: the click that follows it is not a toggle.
+  // Cleared after the release too, since Enter (default prevented) is followed by no click.
+  let pressed = false;
   function asideOn() {
+    pressed = true;
     if (holding) return;
     holding = true;
     api.setAside(true).catch(toastError);
@@ -309,7 +316,15 @@
   function asideOff() {
     if (!holding) return;
     holding = false;
+    setTimeout(() => (pressed = false));
     api.setAside(false).catch(toastError);
+  }
+  function asideClick() {
+    if (pressed) {
+      pressed = false;
+      return;
+    }
+    api.setAside(!s.aside).catch(toastError);
   }
 </script>
 
@@ -393,7 +408,7 @@
             class="btn aside"
             class:on={s.aside}
             aria-pressed={s.aside}
-            title={t('Maintenir pour parler en aparté : vos phrases sont privées et exclues du compte rendu')}
+            title={t('Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu')}
             onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); asideOn(); }}
             onpointerup={asideOff}
             onpointercancel={asideOff}
@@ -401,6 +416,7 @@
             onkeydown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); asideOn(); } }}
             onkeyup={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); asideOff(); } }}
             onblur={asideOff}
+            onclick={asideClick}
           >
             <Icon name="hand" size={15} />
             {s.aside ? t('Aparté en cours…') : t('Maintenir pour un aparté')}

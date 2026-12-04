@@ -54,8 +54,8 @@ const en: Record<string, string> = {
   'Micro coupé': 'Mic muted',
   'Couper mon micro': 'Mute my mic',
   'Micro': 'Mic',
-  'Maintenir pour parler en aparté : vos phrases sont privées et exclues du compte rendu':
-    'Hold to speak aside: what you say stays private and is left out of the summary',
+  'Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu':
+    'Hold to speak aside, or activate it once to lock it on (screen reader, Voice Control): what you say stays private and is left out of the summary',
   'Aparté en cours…': 'Speaking aside…',
   'Maintenir pour un aparté': 'Hold for an aside',
   'Transcription en direct': 'Live transcript',
