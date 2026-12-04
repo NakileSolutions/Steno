@@ -503,9 +503,12 @@ docs/                contrats entre composants, adaptateurs d'agent, spikes
 
 **Pourquoi l'installeur signe-t-il l'app sur mon Mac ?** Sténo n'a pas de compte développeur
 Apple : l'app n'est pas notariée et macOS bloquerait une copie téléchargée. L'installeur vérifie
-d'abord le paquet (`SHA256SUMS` signé, attestation GitHub), puis le signe sur votre Mac avec un
-certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »), pour que macOS garde
-les autorisations micro et audio système d'une mise à jour à l'autre. Voir
+d'abord le paquet (son SHA-256 doit figurer dans le `SHA256SUMS` de la release, signé avec la clé
+de publication une fois que le mainteneur a vérifié l'attestation GitHub du paquet), puis le signe
+sur votre Mac avec un certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »),
+pour que macOS garde les autorisations micro et audio système d'une mise à jour à l'autre (si ce
+certificat est inutilisable, il signe « ad hoc » et macOS redemande les autorisations après
+chaque mise à jour). Voir
 [Installation](#installation) et [`SECURITY.md`](SECURITY.md).
 
 **Est-ce qu'il rejoint l'appel comme un robot ?** Non. Il écoute votre ordinateur : votre micro
