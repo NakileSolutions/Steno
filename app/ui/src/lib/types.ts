@@ -582,6 +582,15 @@ export type MeetingContext = {
   series_project_id?: number | null;
   /** Le compte rendu ou la corrélation attend le retour du quota de l'agent. */
   quota?: QuotaWait | null;
+  /** Summary and correlation being written, or queued to start now (not those waiting for `report_at` or `quota`). */
+  in_progress?: ('report' | 'correlate')[];
+  /** The meeting's last summary or correlation, when it failed: which, and why (in the user's language). */
+  failure?: JobFailure | null;
+};
+
+export type JobFailure = {
+  kind: 'report' | 'correlate';
+  error: string;
 };
 
 /** Tâche en attente du quota de l'agent : laquelle, l'agent (nom affiché) et le prochain essai (UTC). */

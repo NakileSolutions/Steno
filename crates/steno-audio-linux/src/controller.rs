@@ -380,6 +380,7 @@ impl Controller {
             audio_dir: o.audio_dir.as_ref().map(PathBuf::from),
             input_device: self.input_selection.clone(),
             room: o.room,
+            language: o.language.clone(),
         };
         // Acknowledge the new session before its audio callbacks can emit segments.
         log::send(&Outgoing::State(CaptureState::Listening));
@@ -608,7 +609,7 @@ fn retranscribe(
         &items,
         &dir,
         |s| recognizer.transcribe(s),
-        |t| corrector.correct(&crate::filters::normalize_letters(t)),
+        |t| corrector.correct(&crate::filters::normalize_letters(t, Some(&language))),
         crate::wav::WavClipReader::open,
     );
     log::send(&Outgoing::Retranscription { meeting_id, items: out });

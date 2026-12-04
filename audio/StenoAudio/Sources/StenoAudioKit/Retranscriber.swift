@@ -62,6 +62,7 @@ enum Retranscriber {
                     audioDir: URL,
                     recognizer: FinalRecognizer,
                     corrector: VocabularyCorrector,
+                    language: String? = nil,
                     open: (URL) throws -> AudioClipSource = { try WavClipReader($0) }) async -> [RetranscribedItem] {
         // One open file per recording; only the current sentence's samples are in memory.
         var sources: [String: AudioClipSource?] = [:]
@@ -93,7 +94,7 @@ enum Retranscriber {
                     kept += 1
                     continue
                 }
-                out.append(RetranscribedItem(id: item.id, text: corrector.correct(SpelledLetters.normalize(raw))))
+                out.append(RetranscribedItem(id: item.id, text: corrector.correct(SpelledLetters.normalize(raw, language: language))))
             } catch {
                 Log.warn("retranscription de la phrase \(item.id) : \(error)")
                 kept += 1
