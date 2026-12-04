@@ -721,8 +721,10 @@ export function createMockBackend(): Backend {
       attendees: [{ name: 'Sophie Bernard', email: 'sophie@brindille.example', status: 'accepted', organizer: false, me: false }],
     },
   ];
+  /** Like the core: the planned meetings from 24 hours ago onward (older ones stay in `list_meetings`). */
   function planned(): Meeting[] {
-    return meetings.filter((x) => x.meeting.status === 'planned').map((x) => clone(x.meeting))
+    const since = Date.now() - 24 * 3_600_000;
+    return meetings.filter((x) => x.meeting.status === 'planned' && Date.parse(x.meeting.started_at) >= since).map((x) => clone(x.meeting))
       .sort((a, b) => a.started_at.localeCompare(b.started_at));
   }
   function planMeeting(title: string, scheduledAt: string, eventId?: string): Meeting {
