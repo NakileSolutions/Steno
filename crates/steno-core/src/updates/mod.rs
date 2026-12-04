@@ -260,21 +260,43 @@ pub(crate) fn initial_status() -> UpdateStatus {
 
 /// Vérifie la dernière version publiée ; notifie une seule fois par nouvelle version.
 pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
-    // Test and switch to "checking" under a single lock: an install that starts at the same
-    // moment is never overwritten.
-    let installing = {
-        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
-        let installing = u.state == "installing";
-        if !installing {
-            u.state = "checking".into();
-        }
-        installing
-    };
-    if installing {
+    if !start_check(inner) {
         return Ok(inner.update_status());
     }
-    inner.set_update(|_| {});
     let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
+    finish_check(inner, res)
+}
+
+/// Starts a check; `false` when an install is running (no check then). Test and switch to
+/// "checking" under a single lock: an install that starts at the same moment is never overwritten.
+/// An update installed and waiting for a restart keeps its state: "Restart" stays offered, and
+/// the version is not offered for install again.
+fn start_check(inner: &Inner) -> bool {
+    let switched = {
+        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
+        match u.state.as_str() {
+            "installing" => return false,
+            "installed" => false,
+            _ => {
+                u.state = "checking".into();
+                true
+            }
+        }
+    };
+    if switched {
+        inner.set_update(|_| {});
+    }
+    true
+}
+
+/// The state this check must not replace: an install in progress, or one done that waits for a
+/// restart (until then, the running binary is still `CURRENT`).
+fn kept_by_check(state: &str) -> bool {
+    matches!(state, "installing" | "installed")
+}
+
+/// Records the outcome of a check started by [`start_check`] (`res`: the latest published release).
+fn finish_check(inner: &Inner, res: Result<Option<Release>>) -> Result<UpdateStatus> {
     let dir = source_dir();
     let blocker = install_method().err();
     let fallback = fallback_here(&blocker);
@@ -283,17 +305,18 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
             // Only a strict `vX.Y.Z` tag is an offered version.
             let latest = rel.as_ref().map(|r| r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name).to_string()).filter(|v| valid_version(v));
             let available = latest.as_deref().map(|l| newer(l, CURRENT)).unwrap_or(false);
-            let was_installed = inner.update_status().state == "installed";
+            let mut was_installed = false;
             inner.set_update(|u| {
+                was_installed = u.state == "installed";
                 u.latest = latest.clone();
                 u.available = available;
                 u.url = rel.as_ref().and_then(|r| r.html_url.as_deref()).and_then(release_page);
                 u.notes = rel.as_ref().and_then(|r| r.body.as_deref()).and_then(release_notes);
                 u.published_at = rel.as_ref().and_then(|r| r.published_at.as_deref()).and_then(release_date);
                 u.checked_at = Some(crate::now_iso());
-                // An install started during the check keeps its state and its message.
-                if u.state != "installing" {
-                    u.state = if was_installed { "installed".into() } else { "idle".into() };
+                // An install started during the check, or done before it, keeps its state and its message.
+                if !kept_by_check(&u.state) {
+                    u.state = "idle".into();
                     u.source_dir = dir.as_ref().map(|d| d.display().to_string());
                     u.can_install = blocker.is_none();
                     u.prebuilt_fallback = fallback;
@@ -318,7 +341,7 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
         Err(e) => {
             let msg = format!("{e:#}");
             inner.set_update(|u| {
-                if u.state != "installing" {
+                if !kept_by_check(&u.state) {
                     u.state = "error".into();
                     u.message = Some(format!("Vérification impossible : {msg}"));
                 }
@@ -328,6 +351,11 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
         }
     }
     Ok(inner.update_status())
+}
+
+/// The periodic check may install `st` on its own (automatic install on, no meeting in progress).
+fn auto_install_due(st: &UpdateStatus) -> bool {
+    st.available && st.can_install && st.state == "idle"
 }
 
 /// Vérification au démarrage puis toutes les 6 h ; installation automatique si demandée,
@@ -352,9 +380,7 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
                     }
                 };
                 if s.auto_install
-                    && st.available
-                    && st.can_install
-                    && st.state == "idle"
+                    && auto_install_due(&st)
                     && idle
                     && let Err(e) = install(inner.clone(), false).await
                 {

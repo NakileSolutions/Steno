@@ -534,3 +534,81 @@ async fn refused_install_does_not_stay_stuck() {
     assert_eq!(inner.update_status().state, "idle");
     core.shutdown();
 }
+
+fn release(tag: &str) -> Release {
+    Release {
+        tag_name: tag.into(),
+        html_url: Some(format!("https://github.com/{REPO}/releases/tag/{tag}")),
+        body: Some("Notes".into()),
+        published_at: Some("2026-11-30T09:00:00Z".into()),
+        draft: false,
+        prerelease: false,
+    }
+}
+
+/// An update installed and waiting for a restart (as `install` leaves it).
+fn installed(inner: &Inner, version: &str) -> Option<String> {
+    let message = Some(format!("Sténo {version} est installé : redémarrez pour l'utiliser."));
+    let mut u = inner.update.lock().unwrap();
+    u.latest = Some(version.into());
+    u.available = true;
+    u.can_install = true;
+    u.state = "installed".into();
+    u.message = message.clone();
+    message
+}
+
+#[tokio::test]
+async fn check_after_install_keeps_restart_and_installs_nothing() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
+    assert_eq!(st.message, message);
+    assert!(st.available, "the running binary is still the old version");
+    assert!(st.checked_at.is_some());
+    assert!(!auto_install_due(&st), "the periodic check does not install the same version again");
+
+    // A newer version published before the restart: restarting is still what to do first.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn failed_check_after_install_keeps_restart() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    let st = inner.update_status();
+    assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
+    assert_eq!(st.message, message);
+    // And the next successful check does not fall back to "idle" either.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed");
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn check_without_install_offers_the_new_version() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "checking");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
+    assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
+    // An install in progress is left alone.
+    inner.update.lock().unwrap().state = "installing".into();
+    assert!(!start_check(&inner));
+    core.shutdown();
+}
