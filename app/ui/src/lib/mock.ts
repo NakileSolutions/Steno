@@ -1109,6 +1109,7 @@ export function createMockBackend(): Backend {
       if (f.to) list = list.filter((s) => s.meeting.started_at.slice(0, 10) <= f.to!);
       if (f.correlated !== undefined) list = list.filter((s) => !!s.reports.at(-1)?.correlated === f.correlated);
       if (f.openActions) list = list.filter((s) => s.actions.some((x) => x.status === 'open'));
+      if (f.planned !== undefined) list = list.filter((s) => (s.meeting.status === 'planned') === f.planned);
       if (f.projectId) list = list.filter((s) => s.meeting.project_id === f.projectId);
       else if (f.noProject) list = list.filter((s) => !s.meeting.project_id);
       list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at));

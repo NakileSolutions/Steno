@@ -588,6 +588,8 @@ export type MeetingFilter = {
   to?: string;
   correlated?: boolean;
   openActions?: boolean;
+  /** `false`: leaves out the planned meetings; `true`: only them. */
+  planned?: boolean;
   /** Réunions de ce projet seulement. */
   projectId?: number;
   /** Réunions sans projet seulement (ignoré avec `projectId`). */
