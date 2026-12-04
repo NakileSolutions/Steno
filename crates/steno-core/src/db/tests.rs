@@ -400,11 +400,17 @@ fn newer_schema_is_refused() {
     let err = format!("{:#}", Db::open(&p).unwrap_err());
     assert!(err.contains("version plus récente de Sténo"), "{err}");
     assert!(err.contains(&format!("schéma {newer}")), "{err}");
+    // Says the data is still there, so nobody deletes the file to get Sténo to start.
+    assert!(err.contains("vos données sont intactes"), "{err}");
+    assert!(!err.contains("rusqlite_migration"), "{err}");
     // The startup dialog shows it in English too, with the context the app adds.
     let en = crate::i18n_messages::localize("en", &format!("ouverture de la base de données: {err}"));
     assert!(en.starts_with("opening the database: the database "), "{en}");
     assert!(
-        en.ends_with(&format!("(schema version {newer}, this version knows up to {}): install the latest version", MIGRATIONS.len())),
+        en.ends_with(&format!(
+            "(schema version {newer}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
+            MIGRATIONS.len()
+        )),
         "{en}"
     );
     let version: i64 = Db::open_read_only(&p).unwrap().with(|c| c.pragma_query_value(None, "user_version", |r| r.get(0))).unwrap();

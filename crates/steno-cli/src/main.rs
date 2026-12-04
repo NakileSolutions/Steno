@@ -278,7 +278,15 @@ enum SettingsCmd {
 
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     steno_core::paths::ensure_dirs()?;
-    let db = Db::open_default()?;
+    let db = Db::open_default().map_err(|e| {
+        // In the saved language when the database can still be read (it may only be too new),
+        // otherwise the system's.
+        let lang = Db::open_read_only(&steno_core::paths::db_path())
+            .and_then(|db| steno_core::settings::Settings::load(&db))
+            .unwrap_or_default()
+            .lang();
+        anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}")))
+    })?;
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
 }
 

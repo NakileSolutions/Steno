@@ -30,6 +30,10 @@ Pragmas à chaque ouverture : `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeo
 Permissions du fichier : `0600`. Migrations : `crates/steno-core/src/db/migrations/NNN_*.sql`,
 appliquées par `rusqlite_migration` (`user_version`). Une sauvegarde `VACUUM INTO` est faite
 avant toute migration d'une base non vide.
+A database whose `user_version` is higher than the number of migrations this version knows
+(written by a newer Sténo, then a downgrade) is neither migrated nor changed: `Db::open` refuses it
+with a message saying so, that the data is intact and to install the newer version again. The app
+shows it in its startup error dialog, the CLI prints it, both in the user's language.
 
 Horodatages : texte ISO 8601 avec fuseau (`2026-11-26T10:41:12+01:00`). Booléens : `INTEGER` 0/1.
 
