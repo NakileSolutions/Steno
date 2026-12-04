@@ -125,24 +125,53 @@
     }
   }
 
+  // Keep loading state outside reactivity: only one request at a time, with an increasing retry delay.
+  let loadingFor: string | null = null;
+  let retryFor: string | null = null;
+  let failures = 0;
+  let retryAt = 0;
   async function loadMeeting(id: string) {
-    loadedFor = id;
+    if (loadingFor !== null) return;
+    loadingFor = id;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
-      segments = segs;
+      // The meeting changed while loading; this result no longer applies.
+      if (meeting?.id !== id) return;
+      // Keep segments and requests received for this meeting while loading; the snapshot may be older.
+      const current = new Map(segments.filter((x) => x.meeting_id === id).map((x) => [x.id, x]));
+      const known = new Set(segs.map((x) => x.id));
+      const merged = segs.map((x) => current.get(x.id) ?? x);
+      for (const seg of current.values()) if (!known.has(seg.id)) insertChrono(merged, seg);
+      segments = merged;
+      const knownReq = new Set(d.requests.map((r) => r.id));
+      requests = [...d.requests, ...requests.filter((r) => r.meeting_id === id && !knownReq.has(r.id))];
       speakers = d.speakers;
-      requests = d.requests;
+      loadedFor = id;
+      failures = 0;
       stick = true;
       await tick();
       scrollBottom(false);
     } catch (e) {
-      toastError(e);
+      // Ignore failures from a meeting that is no longer active.
+      if (meeting?.id !== id) return;
+      // Retry after 3 seconds, doubling after each failure up to 60 seconds; notify once per failure series.
+      retryAt = Date.now() + Math.min(3000 * 2 ** failures, 60000);
+      if (failures === 0) toastError(e);
+      failures++;
+    } finally {
+      loadingFor = null;
     }
   }
 
   $effect(() => {
     const id = meeting?.id ?? null;
-    if (id && id !== loadedFor) loadMeeting(id);
+    // Retry on the next live update, and keep retry state scoped to the current meeting.
+    if (retryFor !== id) {
+      retryFor = id;
+      failures = 0;
+      retryAt = 0;
+    }
+    if (s && id && id !== loadedFor && Date.now() >= retryAt) loadMeeting(id);
   });
 
   onMount(() => {
