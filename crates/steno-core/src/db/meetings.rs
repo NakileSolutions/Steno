@@ -80,7 +80,7 @@ impl Db {
     pub fn live_meeting(&self) -> Result<Option<Meeting>> {
         self.with(|c| {
             c.query_row(
-                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY started_at DESC LIMIT 1"),
+                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY unixepoch(started_at) DESC LIMIT 1"),
                 [],
                 meeting_row,
             )
@@ -145,7 +145,7 @@ impl Db {
             } else if f.no_project == Some(true) {
                 sql.push_str("AND m.project_id IS NULL ");
             }
-            sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
+            sql.push_str(&format!("ORDER BY unixepoch(m.started_at) DESC LIMIT {limit} OFFSET {offset}"));
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
                 Ok(MeetingSummary {
@@ -237,7 +237,7 @@ impl Db {
     /// Identifiants des N dernières réunions terminées.
     pub(crate) fn recent_meeting_ids(&self, n: i64) -> Result<Vec<String>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id FROM meetings ORDER BY started_at DESC LIMIT ?1")?;
+            let mut st = c.prepare("SELECT id FROM meetings ORDER BY unixepoch(started_at) DESC LIMIT ?1")?;
             let rows = st.query_map([n], |r| r.get(0))?;
             rows.collect()
         })
@@ -372,7 +372,7 @@ impl Db {
         self.with(|c| {
             c.query_row(
                 "SELECT x.meeting_id FROM meeting_context x JOIN meetings m ON m.id = x.meeting_id WHERE x.event_id=?1 \
-                 ORDER BY m.started_at DESC LIMIT 1",
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 1",
                 [event_id],
                 |r| r.get(0),
             )
@@ -436,7 +436,7 @@ impl Db {
                 "SELECT m.title, mc.template FROM meetings m JOIN meeting_context mc ON mc.meeting_id = m.id \
                  WHERE mc.template IS NOT NULL AND mc.template <> '' AND m.id <> ?1 AND m.title IS NOT NULL \
                  AND COALESCE(m.title_source, '') IN ('user', 'calendar', 'call_window') \
-                 ORDER BY m.started_at DESC LIMIT 500",
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 500",
             )?;
             let rows = st
                 .query_map([exclude_meeting], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?

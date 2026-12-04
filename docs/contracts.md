@@ -32,6 +32,9 @@ appliquées par `rusqlite_migration` (`user_version`). Une sauvegarde `VACUUM IN
 avant toute migration d'une base non vide.
 
 Horodatages : texte ISO 8601 avec fuseau (`2026-11-26T10:41:12+01:00`). Booléens : `INTEGER` 0/1.
+A time keeps the offset of the moment it was written (travel, DST change), so two times may carry
+different offsets: queries compare and sort meeting start times, summary dates and project status
+dates as instants (`unixepoch(...)`), never as text.
 
 Le schéma de référence est celui de `PLAN.md` §3, avec ces **ajouts** :
 

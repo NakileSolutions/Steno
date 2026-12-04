@@ -1,6 +1,7 @@
 //! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
 mod domain;
+mod instant_tests;
 mod jobs;
 mod maintenance;
 mod meetings;
