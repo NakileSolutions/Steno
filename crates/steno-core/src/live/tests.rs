@@ -816,3 +816,30 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(!core.live_state().aside);
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }
+
+/// Issue #190: deleting the meeting being listened to, alone or with "Delete everything", is
+/// refused: listening never stops on its own (AGENTS.md rule 4), and a deleted meeting left
+/// recording would lose every new sentence and its audio. Once it has ended, it can be deleted.
+#[tokio::test]
+async fn the_meeting_being_listened_to_cannot_be_deleted() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    let audio = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&audio).unwrap();
+    std::fs::write(audio.join("them.wav"), b"RIFF").unwrap();
+
+    let err = core.delete_meeting(&m.id).unwrap_err().to_string();
+    assert_eq!(crate::i18n_messages::localize("en", &err), "stop listening before deleting this meeting");
+    let err = core.delete_all_data().unwrap_err().to_string();
+    assert_eq!(crate::i18n_messages::localize("en", &err), "stop listening before deleting everything");
+    assert_eq!(core.db().get_meeting(&m.id).unwrap().unwrap().status, "live");
+    assert!(audio.join("them.wav").exists(), "the audio being recorded is kept");
+    my_sentence(&mut session, "The synthetic sentence is still saved").await;
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap().len(), 1);
+
+    session.end_meeting().await.unwrap();
+    core.delete_meeting(&m.id).unwrap();
+    assert!(core.db().get_meeting(&m.id).unwrap().is_none());
+    assert!(!audio.exists());
+}

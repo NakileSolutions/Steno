@@ -975,7 +975,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `get_report_version` | `id, version: number` | `Report` |
 | `rename_meeting` | `id, title` | `null` |
 | `set_confidential` | `id, on: boolean` | `null` |
-| `delete_meeting` | `id` | `null` |
+| `delete_meeting` | `id` | `null`; refused while the meeting is being listened to (`live`): "stop listening before deleting this meeting" (listening never stops on its own; the meeting screen disables its delete button) |
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
 | `rename_speaker` | `meetingId, label, displayName` | `null` |
@@ -1047,7 +1047,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `wake_detect` | `text` | `WakeDetect` |
 | `wake_test_record` | `seconds?: number` (1–30, default 5) | `{ text: string }` |
 | `doctor` | — | `DoctorItem[]` |
-| `delete_all_data` | — | `null` (deletes the meetings, projects, repositories, connectors, `backups/`, `runs/`, temporary audio, empties `logs/`, then `VACUUM` + `wal_checkpoint(TRUNCATE)`; settings kept; error if another process keeps the WAL from being emptied) |
+| `delete_all_data` | — | `null` (deletes the meetings, projects, repositories, connectors, `backups/`, `runs/`, temporary audio, empties `logs/`, then `VACUUM` + `wal_checkpoint(TRUNCATE)`; settings kept; refused, before anything is deleted, while a meeting is being listened to: "stop listening before deleting everything"; error if another process keeps the WAL from being emptied) |
 | `log_ui_error` | `message` | `null` (consigné dans logs/steno.log) |
 | `get_permissions` | — | `{ microphone, system_audio, accessibility, calendar: "granted" \| "denied" \| "unknown", available: boolean, platform, sound_server, session, global_shortcuts, app_command }` (redemande l'état au sidecar ; `available` = sidecar lancé ; champs système, facultatifs : `platform` `macos \| linux`, `sound_server` (« pipewire … », « pulseaudio 16.1 »…), `session` `x11 \| wayland`, `global_shortcuts` (raccourcis globaux enregistrés), `app_command` (commande de l'app pour les raccourcis du bureau, clé runtime `app_shortcuts`)) |
 | `request_permission` | `kind: "microphone" \| "system_audio" \| "accessibility" \| "calendar"` | `null` (invite macOS affichée par le sidecar ; sans effet si déjà répondu) |

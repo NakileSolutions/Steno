@@ -405,8 +405,16 @@ impl Db {
         Ok(withdrawn)
     }
 
+    /// Deletes a meeting, refused while it is being listened to: listening never stops on its
+    /// own, and the live session would go on recording a meeting that no longer exists.
     pub(crate) fn delete_meeting(&self, meeting_id: &str) -> Result<Withdrawn> {
-        let ((), withdrawn) = self.withdraw(|t, w| Ok(delete_meeting(t, meeting_id, w)?))?;
+        let ((), withdrawn) = self.withdraw(|t, w| {
+            let status: Option<String> = t.query_row("SELECT status FROM meetings WHERE id=?1", [meeting_id], |r| r.get(0)).optional()?;
+            if status.as_deref() == Some("live") {
+                bail!("arrêtez l'écoute avant de supprimer cette réunion");
+            }
+            Ok(delete_meeting(t, meeting_id, w)?)
+        })?;
         Ok(withdrawn)
     }
 
