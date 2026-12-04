@@ -12,6 +12,7 @@ vi.mock('../api', () => ({
   // Every other call answers nothing: the header only needs the meeting.
   api: new Proxy({}, { get: (_, k: string) => (k in mocks ? mocks[k as keyof typeof mocks] : async () => null) }),
   onEvent: () => () => {},
+  onResync: () => () => {},
 }));
 
 const ID = 'm-190';
