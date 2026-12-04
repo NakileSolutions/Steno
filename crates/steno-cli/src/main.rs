@@ -218,6 +218,8 @@ enum Cmd {
         exit: bool,
     },
     /// Rejoue un fichier d'exemple dans tout le pipeline (sans app) et attend le compte rendu.
+    /// Development only: refuses to run without `STENO_HOME` (see `make simulate`).
+    #[command(hide = true)]
     Simulate {
         file: PathBuf,
         #[arg(long, default_value_t = 0.0)]
@@ -979,6 +981,25 @@ fn log_event(ev: &CoreEvent) -> std::io::Result<()> {
 
 /// Pipeline complet sans app : replay → réunion → demandes → compte rendu.
 async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
+    // The made-up meeting must never land in the user's real history nor reach their agent.
+    if std::env::var_os("STENO_HOME").is_none_or(|h| h.is_empty()) {
+        // The user's settings are not read on purpose: the system language.
+        let lang = steno_core::settings::Settings::default().lang();
+        bail!(
+            "{}",
+            steno_core::i18n::tr(
+                lang,
+                "steno simulate rejoue une réunion inventée dans tout le pipeline : sans STENO_HOME, elle irait dans \
+                 vos vraies données (historique, recherche) et votre agent en rédigerait le compte rendu. Lancez-la \
+                 avec `make simulate` (dossier .dev-home du dépôt, faux agent de fixtures/fake-bin) ou fixez \
+                 STENO_HOME vers un dossier de test.",
+                "steno simulate replays a made-up meeting through the whole pipeline: without STENO_HOME it would land \
+                 in your real data (history, search) and your agent would write its summary. Run it with \
+                 `make simulate` (the repository's .dev-home folder, fake agent from fixtures/fake-bin) or set \
+                 STENO_HOME to a test folder.",
+            )
+        );
+    }
     let exe = std::env::current_exe()?;
     let spec = SidecarSpec {
         program: exe.display().to_string(),
