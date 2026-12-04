@@ -31,6 +31,7 @@ vi.mock('../api', () => ({
     deleteSegment: (id: number) => backend.deleteSegment(id),
   },
   onEvent: () => () => {},
+  onResync: () => () => {},
 }));
 
 let component: ReturnType<typeof mount> | undefined;
