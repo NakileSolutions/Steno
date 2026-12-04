@@ -1,7 +1,7 @@
 <script lang="ts">
   import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, untrack } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, onResync } from '../lib/api';
   import { router, href, setQuery } from '../lib/router.svelte';
   import type { Request, SearchHit } from '../lib/types';
   import { cleanSnippet, debounce, highlight, shortDate, time, dayLabel } from '../lib/format';
@@ -65,10 +65,26 @@
     if (!projects.loaded) loadProjects();
     if (query) run();
     input?.focus();
-    return onEvent('steno://request', (r) => {
-      if (aiReq && r.id === aiReq.id) aiReq = r;
-    });
+    const uns = [
+      onEvent('steno://request', (r) => {
+        if (aiReq && r.id === aiReq.id) aiReq = r;
+      }),
+      // The answer may have arrived while the event stream was down.
+      onResync(() => void refreshAiReq()),
+    ];
+    return () => uns.forEach((u) => u());
   });
+
+  async function refreshAiReq() {
+    const id = aiReq?.id;
+    if (!id) return;
+    try {
+      const r = (await api.recentRequests(200)).find((x) => x.id === id);
+      if (r && aiReq?.id === id) aiReq = r;
+    } catch {
+      // The next event or reconnection updates it.
+    }
+  }
 
   function closeAi() {
     aiReq = null;
