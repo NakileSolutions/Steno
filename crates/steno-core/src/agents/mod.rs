@@ -12,6 +12,7 @@ mod gemini;
 mod grok;
 mod local;
 mod opencode;
+pub(crate) mod output;
 pub(crate) mod process;
 mod sessions;
 pub mod skill;
@@ -35,7 +36,7 @@ pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
 pub(crate) use local::{Local, TooLong as LocalTooLong, reserve as reserve_local};
 pub(crate) use opencode::OpenCode;
-pub(crate) use sessions::RunTrace;
+pub(crate) use sessions::{RunTrace, valid_session_id};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -430,32 +431,33 @@ pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, 
     }
 }
 
-/// Version d'un exécutable (`<bin> --version`), avec délai.
+/// Version d'un exécutable (`<bin> --version`), avec délai. Its output is read as an agent's
+/// (`process::run_streaming`: bounded, the process group killed at the end); the version is its
+/// first line (`output::version_line`), from stderr when stdout has none.
 pub(crate) async fn detect_binary(bin: &str) -> Detection {
     let Ok(path) = crate::paths::resolve_program(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
     };
-    let out =
-        tokio::time::timeout(Duration::from_secs(15), crate::paths::async_command(&path).arg("--version").kill_on_drop(true).output())
-            .await;
+    let mut cmd = crate::paths::async_command(&path);
+    cmd.arg("--version");
+    let out = process::run_streaming(cmd, None, Duration::from_secs(15), CancellationToken::new(), |_| {}).await;
     match out {
-        Ok(Ok(o)) => {
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let s = if s.is_empty() { String::from_utf8_lossy(&o.stderr).trim().to_string() } else { s };
-            Detection {
-                installed: true,
-                version: s.lines().next().map(|l| l.to_string()),
-                path: Some(path.display().to_string()),
-                error: None,
-            }
-        }
-        Ok(Err(e)) => {
-            Detection { installed: false, path: Some(path.display().to_string()), error: Some(e.to_string()), ..Default::default() }
-        }
-        Err(_) => Detection {
+        Ok(o) if !o.timed_out => Detection {
+            installed: true,
+            version: output::version_line(&o.stdout).or_else(|| output::version_line(&o.stderr_tail)),
+            path: Some(path.display().to_string()),
+            error: None,
+        },
+        Ok(_) => Detection {
             installed: true,
             path: Some(path.display().to_string()),
             error: Some("« --version » ne répond pas".into()),
+            ..Default::default()
+        },
+        Err(e) => Detection {
+            installed: false,
+            path: Some(path.display().to_string()),
+            error: Some(output::reported_message(&format!("{e:#}"))),
             ..Default::default()
         },
     }
@@ -496,31 +498,37 @@ fn installed(bin: &str) -> Option<PathBuf> {
     crate::paths::resolve_program(bin).inspect_err(|e| tracing::debug!("{bin}: {e}")).ok()
 }
 
+/// Runs `<bin> <args>` (a list of models or connectors) and returns its stdout. Read as an
+/// agent's output (`process::run_streaming`): at most `process::STDOUT_MAX_BYTES` of it is kept,
+/// and only the end of stderr.
+async fn run_listing(bin: &str, args: &[&str], timeout: Duration) -> Result<process::ProcOutput> {
+    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
+    let mut cmd = crate::paths::async_command(path);
+    cmd.args(args);
+    process::run_streaming(cmd, None, timeout, CancellationToken::new(), |_| {}).await
+}
+
 /// Lance `<bin> <args>` et renvoie la sortie standard (délai 60 s).
 pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
-    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
-    let run = crate::paths::async_command(path).args(args).kill_on_drop(true).output();
-    let Ok(o) = tokio::time::timeout(Duration::from_secs(60), run).await else {
+    let o = run_listing(bin, args, Duration::from_secs(60)).await?;
+    if o.timed_out {
         anyhow::bail!("« {bin} {} » ne répond pas", args.join(" "));
-    };
-    let o = o?;
-    if !o.status.success() {
-        anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    if !o.success() {
+        anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), output::output_tail(&o.stderr_tail));
+    }
+    Ok(o.stdout)
 }
 
 /// Lance `<bin> mcp list` et analyse la sortie.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
-    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
-    let run = crate::paths::async_command(path).args(args).kill_on_drop(true).output();
-    let Ok(o) = tokio::time::timeout(Duration::from_secs(90), run).await else {
+    let o = run_listing(bin, args, Duration::from_secs(90)).await?;
+    if o.timed_out {
         anyhow::bail!("la liste des connecteurs ne répond pas (90 s)");
-    };
-    let o = o?;
-    let mut text = String::from_utf8_lossy(&o.stdout).to_string();
+    }
+    let mut text = o.stdout;
     text.push('\n');
-    text.push_str(&String::from_utf8_lossy(&o.stderr));
+    text.push_str(&o.stderr_tail);
     Ok(parse_mcp_list(&text))
 }
 
@@ -663,6 +671,35 @@ mod tests {
             assert!(!r.iter().any(|x| x == k), "{k} reste (Bedrock, Vertex, Azure)");
         }
         assert!(removed(true).is_empty(), "keys allowed in the settings");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn short_commands_are_read_as_agent_outputs() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        // The version: its first line that is not empty, on one line, bounded.
+        let v = script("v", r"printf '\n\033[1mfake-cli 1.2\033[0m\r\nmore\n'");
+        let det = detect_binary(&v).await;
+        assert!(det.installed && det.error.is_none(), "{det:?}");
+        assert_eq!(det.version.as_deref(), Some("[1mfake-cli 1.2 [0m"));
+        let v = script("v-err", "head -c 100000 /dev/zero | tr '\\0' 9 >&2");
+        let version = detect_binary(&v).await.version.unwrap();
+        assert_eq!(version.chars().count(), output::VERSION_MAX_CHARS + 1, "from stderr, cut");
+        // A failed listing says why on one line, its end kept.
+        let bad = script("bad", "echo 'first' >&2; printf 'Error:\\033[2J\\n  not logged in\\n' >&2; exit 1");
+        let e = run_text(&bad, &["models"]).await.unwrap_err().to_string();
+        assert!(e.ends_with("» a échoué : first Error: [2J not logged in"), "{e}");
+        // A runaway listing is bounded: only complete lines up to the stdout limit are kept.
+        let big = script("big", "head -c 20000000 /dev/zero | tr '\\0' a | fold -w 1000");
+        let out = run_text(&big, &["models"]).await.unwrap();
+        assert!(out.len() <= process::STDOUT_MAX_BYTES && out.lines().all(|l| l.len() == 1000));
     }
 
     #[test]

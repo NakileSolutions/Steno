@@ -56,7 +56,7 @@ pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
     tracing::info!("action en ligne de commande : {action:?}");
     match action {
         CliAction::Toggle => toggle_listening(app, core),
-        CliAction::Aside => core.set_aside(!core.live_state().aside),
+        CliAction::Aside => core.toggle_aside(),
         CliAction::Note => crate::tray::show_panel(app),
         CliAction::Show => crate::tray::show_main(app, None),
     }
