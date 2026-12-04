@@ -96,6 +96,10 @@ impl LiveHandle {
 
 /// Délai avant de clore la commande d'aparté après le relâchement du raccourci.
 const ASIDE_GRACE: Duration = Duration::from_millis(2500);
+/// Minimum wait after the last private sentence before closing the aside request: the call
+/// channel's copy of a loudspeaker echo arrives within it and takes the echo out of the request
+/// (issue #228), the same guard as for a spoken stop command.
+const ASIDE_ECHO_GUARD: Duration = crate::wake::assembler::STOP_FLUSH_AFTER;
 
 /// A transcribed sentence received from the sidecar (`SidecarEvent::Segment`).
 struct IncomingSegment<'a> {
