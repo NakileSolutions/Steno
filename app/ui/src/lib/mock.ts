@@ -1061,6 +1061,8 @@ export function createMockBackend(): Backend {
       return null;
     },
     set_aside: (a) => {
+      // Like the core: no effect outside a meeting.
+      if (!liveStore()) return null;
       live.aside = !!a.on;
       emitLive();
       return null;

@@ -742,3 +742,77 @@ async fn live_speaker_labels_are_numbers_only() {
     let saved: Vec<String> = core.db().segments(&m.id, true, true).unwrap().into_iter().map(|s| s.speaker).collect();
     assert_eq!(saved, cases.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>());
 }
+
+async fn start_without_sidecar(session: &mut Session) -> Meeting {
+    let (reply, started) = oneshot::channel();
+    session.on_cmd(LiveCmd::Start { title: Some("Synthetic aside meeting".into()), in_person: false, project_id: None, reply }).await;
+    let m = started.await.unwrap().unwrap();
+    session.accepting_segments = true;
+    m
+}
+
+async fn my_sentence(session: &mut Session, text: &str) {
+    session
+        .on_event(SidecarEvent::Segment {
+            ts: now_iso(),
+            t0: Some(1.0),
+            t1: Some(2.0),
+            channel: "me".into(),
+            text: text.into(),
+            private: false,
+            speaker: None,
+        })
+        .await;
+}
+
+/// Issue #413: "aside" asked with no meeting (a desktop shortcut pressed to try it) used to set
+/// the session's flag while the next meeting only reset the published state, so every sentence
+/// of the user in that meeting was stored as private.
+#[tokio::test]
+async fn aside_outside_a_meeting_does_not_carry_into_the_next_one() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+
+    let m = start_without_sidecar(&mut session).await;
+    assert!(!core.live_state().aside);
+    my_sentence(&mut session, "I will send the synthetic report on Friday").await;
+    let segments = core.db().segments(&m.id, true, true).unwrap();
+    assert_eq!(segments.len(), 1);
+    assert!(!segments[0].private);
+}
+
+/// A meeting always starts out of aside, whatever the session held before.
+#[tokio::test]
+async fn a_new_meeting_resets_the_session_aside_state() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.aside = true;
+    session.aside_flush_at = Some(Instant::now());
+    let m = start_without_sidecar(&mut session).await;
+    assert!(!session.aside);
+    assert!(session.aside_flush_at.is_none());
+    my_sentence(&mut session, "The synthetic roadmap is ready").await;
+    assert!(!core.db().segments(&m.id, true, true).unwrap()[0].private);
+}
+
+/// The `steno-app --aside` toggle flips the session's own flag, during a meeting only.
+#[tokio::test]
+async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(session.aside);
+    assert!(core.live_state().aside);
+    my_sentence(&mut session, "Just between us, the synthetic budget is tight").await;
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+    assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
+}

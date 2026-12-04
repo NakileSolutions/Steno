@@ -958,7 +958,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `live_state` | — | `LiveState` |
 | `start_meeting` | `title?: string, inPerson?: boolean, projectId?: number` (`projectId`: the meeting goes in that project; refused for an archived project; sans titre : titre de l'appel en cours s'il y en a un ; le son capté est celui de cette app. `inPerson` : réunion en présentiel, micro du Mac seul, `call_app = "room"`, phrases « Salle » puis intervenants identifiés en fin de réunion sur `me.wav`) | `Meeting` |
 | `stop_meeting` | — | `null` |
-| `set_aside` | `on: boolean` | `null` |
+| `set_aside` | `on: boolean` (no effect outside a meeting; a meeting always starts out of aside) | `null` |
 | `set_live_confidential` | `on: boolean` | `null` |
 | `ask` | `query: string, meetingId?: string` | `Request` |
 | `ask_history` | `query: string, projectId?: number` | `Request`. With `projectId`: only that project's meetings are searched, its base context and status are added, its agent answers (`Request.project_id`); refused for a confidential project |
@@ -1558,7 +1558,7 @@ vérifie que chaque commande listée ici est connue.
 
 ## 8. App de bureau : actions en ligne de commande
 
-`steno-app --toggle` (démarrer / arrêter l'écoute), `--aside` (aparté, en bascule), `--note`
+`steno-app --toggle` (démarrer / arrêter l'écoute), `--aside` (aparté, en bascule; toggles during a meeting only, no effect otherwise), `--note`
 (note rapide), `--show` (ouvrir la fenêtre). Une seconde instance transmet l'action à l'app déjà
 lancée (`tauri-plugin-single-instance`) puis se termine ; si l'app ne tourne pas, elle démarre et
 exécute l'action. Sert aux raccourcis personnalisés du bureau sous Wayland, où les raccourcis
