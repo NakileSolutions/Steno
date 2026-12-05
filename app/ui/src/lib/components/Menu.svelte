@@ -1,6 +1,7 @@
 <script lang="ts">
   // Menu déroulant simple (bouton + liste d'actions), fermé au clic extérieur ou sur Échap.
-  import type { Snippet } from 'svelte';
+  // Keyboard: WAI-ARIA menu button pattern (arrows, Home/End, Escape and Tab close).
+  import { tick, type Snippet } from 'svelte';
   import Icon from './Icon.svelte';
 
   export type MenuItem = {
@@ -18,35 +19,106 @@
 
   let open = $state(false);
   let root: HTMLElement | undefined = $state();
+  let trigger: HTMLButtonElement | undefined = $state();
+  let list: HTMLElement | undefined = $state();
+  /** Index of the item that holds `tabindex="0"` (roving tabindex). */
+  let active = $state(0);
+  const triggerId = $props.id();
+  const menuId = `${triggerId}-menu`;
+
+  // WAI-ARIA menu button pattern: focus goes into the menu when it opens, arrows move between the
+  // enabled items, and focus comes back to the button when the menu closes with Escape or a choice.
+  const enabled = () => items.flatMap((it, i) => (it.disabled ? [] : [i]));
+
+  function focusItem(index: number) {
+    active = index;
+    list?.querySelectorAll<HTMLElement>('[role="menuitem"]')[index]?.focus();
+  }
+  async function openMenu(at: 'first' | 'last') {
+    const choices = enabled();
+    active = (at === 'first' ? choices[0] : choices[choices.length - 1]) ?? 0;
+    open = true;
+    await tick();
+    focusItem(active);
+  }
+  function close(refocus: boolean) {
+    // Focus the button before the focused item leaves the DOM, so focus never falls to <body>.
+    if (refocus) trigger?.focus();
+    open = false;
+  }
 
   function onwindowclick(e: MouseEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;
   }
+  function ontriggerclick() {
+    if (open) close(false);
+    else void openMenu('first');
+  }
+  function ontriggerkeydown(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      void openMenu(e.key === 'ArrowDown' ? 'first' : 'last');
+    }
+  }
+  function onmenukeydown(e: KeyboardEvent) {
+    const choices = enabled();
+    const pos = choices.indexOf(active);
+    let next: number | undefined;
+    if (e.key === 'ArrowDown') next = choices[(pos + 1) % choices.length];
+    else if (e.key === 'ArrowUp') next = choices[(pos - 1 + choices.length) % choices.length];
+    else if (e.key === 'Home') next = choices[0];
+    else if (e.key === 'End') next = choices[choices.length - 1];
+    else if (e.key === 'Tab') {
+      // Let the browser move focus on, out of the menu.
+      close(false);
+      return;
+    } else return;
+    e.preventDefault();
+    if (next !== undefined) focusItem(next);
+  }
   function onkeydown(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
       e.stopPropagation();
-      open = false;
+      close(true);
     }
+  }
+  function onfocusout(e: FocusEvent) {
+    // Focus left the menu (Tab, a click elsewhere that takes focus…). A null `relatedTarget` is
+    // left to the outside-click handler: WebKit does not focus a clicked button.
+    const to = e.relatedTarget as Node | null;
+    if (open && to && root && !root.contains(to)) open = false;
   }
   async function run(it: MenuItem) {
     if (it.disabled) return;
-    open = false;
+    close(true);
     await it.action();
   }
 </script>
 
 <svelte:window onclick={onwindowclick} />
 
-<div class="menu" bind:this={root} {onkeydown} role="presentation">
-  <button class="btn sm ghost" class:icon={!label} onclick={() => (open = !open)} aria-haspopup="menu" aria-expanded={open} {title} aria-label={title ?? label}>
+<div class="menu" bind:this={root} {onkeydown} {onfocusout} role="presentation">
+  <button
+    bind:this={trigger}
+    id={triggerId}
+    class="btn sm ghost"
+    class:icon={!label}
+    onclick={ontriggerclick}
+    onkeydown={ontriggerkeydown}
+    aria-haspopup="menu"
+    aria-expanded={open}
+    aria-controls={open ? menuId : undefined}
+    {title}
+    aria-label={title ?? label}
+  >
     {#if icon}<Icon name={icon} size={15} />{/if}{#if label}{label}<Icon name="chevron" size={12} stroke={2} />{/if}{@render children?.()}
   </button>
   {#if open}
-    <ul class="pop" role="menu">
-      {#each items as it (it.label)}
+    <ul class="pop" role="menu" id={menuId} aria-labelledby={triggerId} bind:this={list} onkeydown={onmenukeydown}>
+      {#each items as it, i (it.label)}
         {#if it.separatorBefore}<li class="sep" role="separator"></li>{/if}
         <li role="none">
-          <button role="menuitem" onclick={() => run(it)} disabled={it.disabled} title={it.title}>
+          <button role="menuitem" tabindex={i === active ? 0 : -1} onclick={() => run(it)} onfocus={() => (active = i)} disabled={it.disabled} title={it.title}>
             {#if it.icon}<Icon name={it.icon} size={14} />{/if}
             <span class="grow">{it.label}</span>
             {#if it.hint}<span class="hint">{it.hint}</span>{/if}

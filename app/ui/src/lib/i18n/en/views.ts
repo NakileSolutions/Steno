@@ -193,6 +193,8 @@ const en: Record<string, string> = {
   '{n} résultats': '{n} results',
   'dans {n} réunion': 'in {n} meeting',
   'dans {n} réunions': 'in {n} meetings',
+  'Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.':
+    'Only the {n} most relevant results of each kind are shown: refine the search to see the others.',
 
   // Décisions & actions
   'Réunion': 'Meeting',
@@ -541,6 +543,9 @@ const en: Record<string, string> = {
   'Écarter la vérification de « {text} »': 'Dismiss the check of “{text}”',
   'Écarter': 'Dismiss',
   'Mise à jour…': 'Updating…',
+  'Échec de la dernière mise à jour : {error}': 'Last update failed: {error}',
+  'Échec de la dernière vérification : {error}': 'Last check failed: {error}',
+  'En attente : {error}': 'Waiting: {error}',
   'Mis à jour {when}': 'Updated {when}',
   'Nouveau compte rendu depuis': 'New summary since',
   'État du projet': 'Project status',

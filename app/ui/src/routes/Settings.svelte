@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, onEvent, openExternal } from '../lib/api';
+  import { api, isTauri, onEvent, openExternal } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
   import { normalizeSettings, withLocalizedConsent } from '../lib/listening';
   import { mergeEdits } from '../lib/merge';
-  import { router, setQuery } from '../lib/router.svelte';
+  import { router, setLeaveGuard, setQuery } from '../lib/router.svelte';
   import { SETTINGS_SECTIONS } from '../lib/sections';
   import type { Settings } from '../lib/types';
-  import { toast, toastError } from '../lib/ui.svelte';
+  import { choiceDialog, toast, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import AgentSection from './settings/AgentSection.svelte';
   import ReposSection from './settings/ReposSection.svelte';
@@ -54,6 +54,25 @@
     }
   });
   onMount(() => onEvent('steno://settings', external));
+  // Leaving the screen would throw the changes away: ask first (moving between sections keeps them).
+  onMount(() => setLeaveGuard((next) => next.parts[0] === 'settings' || !dirty || leave()));
+
+  /** Whether to leave the screen with unsaved changes: saved first, or thrown away. */
+  async function leave(): Promise<boolean> {
+    // "Enregistrer" clicked just before leaving: once saved, nothing is lost.
+    if (saveRun) {
+      await saveRun;
+      if (!dirty) return true;
+    }
+    const choice = await choiceDialog({
+      title: t('Enregistrer les modifications des réglages ?'),
+      message: t('Si vous quittez les réglages sans les enregistrer, vos modifications seront perdues.'),
+      confirm: t('Enregistrer'),
+      alternative: t('Ne pas enregistrer'),
+    });
+    if (choice === 'alternative') return true;
+    return choice === 'confirm' && (await save());
+  }
 
   /**
    * Settings applied by the core: this screen's own save, or settings changed elsewhere (another
@@ -80,8 +99,22 @@
     saved = json;
   }
 
-  async function save() {
-    if (!settings) return;
+  /** The save in progress, waited for before asking whether to leave. */
+  let saveRun: Promise<boolean> | null = null;
+
+  /** Saves the changes; `false` when they could not be saved (the error is shown). */
+  async function save(): Promise<boolean> {
+    const run = persist();
+    saveRun = run;
+    try {
+      return await run;
+    } finally {
+      if (saveRun === run) saveRun = null;
+    }
+  }
+
+  async function persist(): Promise<boolean> {
+    if (!settings) return false;
     saving = true;
     try {
       const r = await api.saveSettings($state.snapshot(settings) as Settings);
@@ -90,8 +123,10 @@
       settings = s;
       saved = JSON.stringify(s);
       toast(t('Réglages enregistrés.'));
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
     } finally {
       saving = false;
       const p = pending;
@@ -115,9 +150,14 @@
       if (dirty) save();
     }
   }
+
+  /** In a browser (HTTP backend), closing or reloading the page with unsaved changes asks first. */
+  function onbeforeunload(e: BeforeUnloadEvent) {
+    if (dirty && !isTauri) e.preventDefault();
+  }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onbeforeunload} />
 
 <div class="settings">
   <header class="shead row">

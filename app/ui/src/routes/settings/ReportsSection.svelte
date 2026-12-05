@@ -5,11 +5,21 @@
   import { api } from '../../lib/api';
   import type { ReportTemplate, Settings } from '../../lib/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { t } from '../../lib/i18n.svelte';
+  import { t, tk } from '../../lib/i18n.svelte';
+  import { secondsDuration } from '../../lib/format';
   import { toastError } from '../../lib/ui.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
   let builtins = $state<ReportTemplate[]>([]);
+  // A delay set elsewhere (team settings file, older version) may match no preset: it gets its
+  // own option, or the select would be blank and the first change would silently replace it.
+  const DELAY_PRESETS: [number, string][] = [[0, tk('Aucun (rédaction immédiate)')], [30, tk('30 secondes')], [60, tk('1 minute')], [120, tk('2 minutes')], [300, tk('5 minutes')]];
+  const delayOptions = $derived.by(() => {
+    const opts = DELAY_PRESETS.map(([v, l]): [number, string] => [v, t(l)]);
+    const cur = settings.report.context_delay_s;
+    if (!opts.some(([v]) => v === cur)) opts.push([cur, secondsDuration(cur)]);
+    return opts.sort((a, b) => a[0] - b[0]);
+  });
   onMount(async () => {
     try {
       builtins = (await api.listReportTemplates()).filter((tp) => tp.builtin);
@@ -69,7 +79,7 @@
   <label class="field-label" for="rep-delay">{t('Délai avant la rédaction')}<span class="hint">{t('Temps laissé après la réunion pour ajouter contexte et documents. « Rédiger maintenant » le court-circuite.')}</span></label>
   <div class="field-body">
     <select id="rep-delay" class="input w" bind:value={settings.report.context_delay_s}>
-      {#each [[0, t('Aucun (rédaction immédiate)')], [30, t('30 secondes')], [60, t('1 minute')], [120, t('2 minutes')], [300, t('5 minutes')]] as [v, l] (v)}<option value={v}>{l}</option>{/each}
+      {#each delayOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
     </select>
   </div>
 </div>
