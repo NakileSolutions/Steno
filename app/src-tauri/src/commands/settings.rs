@@ -105,9 +105,13 @@ pub(crate) fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, pa
         return Err(e(format!("dossier introuvable : {path}")));
     }
     let abs = p.canonicalize().map_err(e)?;
-    let label =
-        label.filter(|l| !l.trim().is_empty()).or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
-    st.core.db().add_repo(&abs.display().to_string(), &label).map_err(er)
+    let path = abs.display().to_string();
+    // An explicit label renames a folder already listed; without one, its label stays (#479).
+    match label.filter(|l| !l.trim().is_empty()) {
+        Some(label) => st.core.db().add_repo(&path, &label),
+        None => st.core.db().add_repo_keeping_label(&path, &abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+    }
+    .map_err(er)
 }
 
 #[tauri::command]

@@ -568,12 +568,13 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
                 return Err(ApiError::InvalidArgument(format!("dossier introuvable : {path}")));
             }
             let abs = p.canonicalize().map_err(|x| x.to_string())?;
-            let label = a
-                .opt::<String>("label")?
-                .filter(|l| !l.trim().is_empty())
-                .or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string()))
-                .unwrap_or_default();
-            ok(db.add_repo(&abs.display().to_string(), &label).map_err(e)?)
+            let path = abs.display().to_string();
+            // An explicit label renames a folder already listed; without one, its label stays (#479).
+            let repo = match a.opt::<String>("label")?.filter(|l| !l.trim().is_empty()) {
+                Some(label) => db.add_repo(&path, &label),
+                None => db.add_repo_keeping_label(&path, &abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+            };
+            ok(repo.map_err(e)?)
         }
         "update_repo" => ok(db.update_repo(&a.get::<Repo>("repo")?).map_err(e)?),
         "remove_repo" => ok(db.remove_repo(a.get("id")?).map_err(e)?),
@@ -680,6 +681,28 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// `add_repo` on a folder already listed returns the same entry with the label the user gave
+    /// it, not the folder name again (issue #479); a label passed explicitly still renames it.
+    #[tokio::test]
+    async fn adding_a_listed_folder_keeps_its_label() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let web = dir.path().join("web");
+        std::fs::create_dir(&web).unwrap();
+        let path = web.display().to_string();
+        let mut first = dispatch(&core, "add_repo", json!({ "path": path })).await.unwrap();
+        assert_eq!(first["label"], "web");
+        first["label"] = "Mon front".into();
+        dispatch(&core, "update_repo", json!({ "repo": first })).await.unwrap();
+        for args in [json!({ "path": path }), json!({ "path": path, "label": "  " })] {
+            let again = dispatch(&core, "add_repo", args).await.unwrap();
+            assert_eq!((&again["id"], &again["label"]), (&first["id"], &json!("Mon front")));
+        }
+        let renamed = dispatch(&core, "add_repo", json!({ "path": path, "label": "Portail" })).await.unwrap();
+        assert_eq!((&renamed["id"], &renamed["label"]), (&first["id"], &json!("Portail")));
+        assert_eq!(dispatch(&core, "list_repos", Value::Null).await.unwrap().as_array().map(Vec::len), Some(1));
     }
 
     /// With the local AI as the main engine, every agent feature is refused by the core itself,

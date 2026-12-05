@@ -11,6 +11,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
+  import { upsertById } from '../lib/group';
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
   import { t, tk, tn } from '../lib/i18n.svelte';
@@ -78,7 +79,10 @@
   async function addRepo() {
     try {
       const p = await api.pickFolder();
-      if (p) repos.push(await api.addRepo(p));
+      if (!p) return;
+      const r = await api.addRepo(p);
+      // A folder already listed comes back as its existing entry (#479).
+      if (!upsertById(repos, r)) toast(t('« {label} » est déjà dans la liste.', { label: r.label }));
     } catch (e) {
       toastError(e);
     }
