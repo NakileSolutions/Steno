@@ -211,7 +211,7 @@
     try {
       await api.retryWithAgent(m.id, a.id);
       quota = null;
-      toast(t('{agent} rédige le compte rendu.', { agent: a.name }));
+      toast(t('{agent} rédige le compte rendu.', { agent: agentName(a.id, agents) }));
     } catch (e) {
       toastError(e);
     }
@@ -316,7 +316,7 @@
         <p class="grow small">{quota.kind === 'correlate' ? t('Corrélation en attente.') : t('Nouvelle version en attente.')} {quotaText}</p>
         <button class="btn sm" onclick={retryNow}>{t('Réessayer maintenant')}</button>
         {#each alternatives as a (a.id)}
-          <button class="btn sm" onclick={() => useAgent(a)}>{quota.kind === 'correlate' ? t('Utiliser {agent} pour cette corrélation', { agent: a.name }) : t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+          <button class="btn sm" onclick={() => useAgent(a)}>{quota.kind === 'correlate' ? t('Utiliser {agent} pour cette corrélation', { agent: agentName(a.id, agents) }) : t('Utiliser {agent} pour ce compte rendu', { agent: agentName(a.id, agents) })}</button>
         {/each}
       </div>
     {/if}
@@ -452,7 +452,7 @@
           <p class="small muted alt">{t('Ou, cette fois seulement, envoyer la transcription à un autre agent installé :')}</p>
           <div class="row alts">
             {#each alternatives as a (a.id)}
-              <button class="btn" onclick={() => useAgent(a)}>{t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+              <button class="btn" onclick={() => useAgent(a)}>{t('Utiliser {agent} pour ce compte rendu', { agent: agentName(a.id, agents) })}</button>
             {/each}
           </div>
         {/if}

@@ -1113,7 +1113,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `import_settings` | `toml: string` | `Settings` |
 | `detect_agents` | — | `AgentInfo[]` |
 | `list_audio_devices` | — | `{ inputs: AudioDevice[]; outputs: AudioDevice[] }` (dernière liste reçue du sidecar ; vide sans sidecar) |
-| `list_models` | `provider: string` | `ModelInfo[]` (modèles proposés par le CLI ; la saisie libre reste possible) |
+| `list_models` | `provider: string` | `ModelInfo[]` (modèles proposés par le CLI ; la saisie libre reste possible); `note` is in the settings' language |
 | `test_agent` | `provider: string`, `model?: string`, `effort?: string` | `{ ok: boolean, message: string, duration_ms: number }` |
 | `list_connectors` | — | `Connector[]` |
 | `refresh_connectors` | — | `Connector[]` |

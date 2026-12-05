@@ -60,8 +60,9 @@ const AGENT_NAMES: Record<string, string> = {
 export function agentName(id: string | null | undefined, agents?: readonly Pick<AgentInfo, 'id' | 'name'>[] | null): string {
   const k = id?.trim() ?? '';
   const known = AGENT_NAMES[k];
-  // The local AI's name is Sténo's own: translated here rather than taken from the core.
-  if (k === 'local') return t(AGENT_NAMES.local);
+  // The local AI's and the custom command's names are Sténo's own: translated here rather than
+  // taken from the core.
+  if (k === 'local' || k === 'custom') return t(AGENT_NAMES[k]);
   return agents?.find((a) => a.id === k)?.name || (known ? t(known) : k);
 }
 

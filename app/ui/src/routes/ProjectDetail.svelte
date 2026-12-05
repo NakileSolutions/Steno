@@ -6,6 +6,7 @@
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import { agentName } from '../lib/agents';
   import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
   import { byStart, groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -916,7 +917,7 @@
               <span class="small">{t(u.label)}</span>
               <select class="input" value={tier.agent} onchange={(e) => setTier(u.id, { agent: e.currentTarget.value })} aria-label={t('Agent : {use}', { use: t(u.label) })}>
                 <option value="">{t('Comme les réglages')}</option>
-                {#each agentsList as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                {#each agentsList as a (a.id)}<option value={a.id}>{agentName(a.id, agentsList)}</option>{/each}
                 {#if tier.agent && !agentsList.some((a) => a.id === tier.agent)}<option value={tier.agent}>{tier.agent}</option>{/if}
               </select>
               <input class="input" value={tier.model} placeholder={t('Modèle (comme les réglages)')} onchange={(e) => setTier(u.id, { model: e.currentTarget.value.trim() })} aria-label={t('Modèle : {use}', { use: t(u.label) })} />

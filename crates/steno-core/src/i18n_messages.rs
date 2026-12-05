@@ -358,6 +358,12 @@ static TABLE: &[(&str, &str)] = &[
     ("« {} {} » ne répond pas", "“{} {}” is not responding"),
     ("« {} {} » a échoué : {}", "“{} {}” failed: {}"),
     ("la liste des connecteurs ne répond pas (90 s)", "the connector list is not responding (90 s)"),
+    ("« {} » ne répond pas", "“{}” is not responding"),
+    ("aucune commande saisie", "no command entered"),
+    ("alias : dernière version", "alias: latest version"),
+    ("modèle de votre config Codex", "model from your Codex config"),
+    ("profil Codex « {} »", "Codex profile “{}”"),
+    ("statut {}", "status {}"),
     ("Connecteurs non relus (état précédent conservé) : {}", "Connectors not refreshed (previous state kept): {}"),
     ("impossible de lancer l'agent", "cannot start the agent"),
     ("{} : délai dépassé", "{}: timed out"),
@@ -912,6 +918,24 @@ pub(crate) mod tests {
             localize("en", &AgentError::exited("Codex", None, String::new()).to_string()),
             "Codex failed (stopped by a signal): no error message"
         );
+    }
+
+    /// What Settings → AI agent shows is data, not errors (issue #363): detection errors and
+    /// model notes, as the adapters write them, and a run's failed status.
+    #[tokio::test]
+    async fn agent_detection_and_model_notes_are_translated() {
+        use crate::agents::{AgentAdapter, Custom};
+        let en = |fr: &str| localize("en", fr);
+        let missing = crate::agents::detect_binary("steno-test-missing-agent").await.error.unwrap();
+        assert_eq!(en(&missing), "“steno-test-missing-agent” not found in PATH");
+        assert_eq!(en("« --version » ne répond pas"), "“--version” is not responding");
+        assert_eq!(en(&Custom::new("").detect().await.error.unwrap()), "no command entered");
+        let absent = Custom::new("steno-test-missing-agent --flag").detect().await.error.unwrap();
+        assert_eq!(en(&absent), "“steno-test-missing-agent” not found");
+        assert_eq!(en("alias : dernière version"), "alias: latest version");
+        assert_eq!(en("modèle de votre config Codex"), "model from your Codex config");
+        assert_eq!(en("profil Codex « rapide »"), "Codex profile “rapide”");
+        assert_eq!(en("statut FAILED"), "status FAILED");
     }
 
     /// Reasons that are not error literals: why a correlation or an action check is refused, and why
