@@ -204,6 +204,11 @@ gemini --output-format json --approval-mode default
 En mode non interactif, les outils qui demandent une approbation (écriture, shell) sont
 refusés ; aucun serveur MCP n'est autorisé. Sortie `{"response": …, "stats": …}` ou texte brut.
 
+Reading the JSON output (Gemini CLI, Antigravity, Grok Build: `gemini::find_json_object`): the
+answer is the last top-level JSON object of stdout that has the expected keys, even when it spans
+several lines or when a notice or warning comes before or after it. Only when stdout holds no
+such object is the text kept as the answer.
+
 ## `opencode` (expérimental)
 
 ```

@@ -943,6 +943,13 @@ test.describe('Linux', () => {
     await expect(page.getByRole('heading', { name: 'Son et raccourcis' })).toBeVisible();
     await expect(page.getByText('/usr/bin/steno-app --show')).toBeVisible();
   });
+
+  test('settings: on X11, Permissions says the global shortcuts work (#418)', async ({ page }) => {
+    await page.goto('/?platform=linux&session=x11#/settings?section=permissions');
+    await expect(page.getByText(/Les raccourcis globaux de Sténo fonctionnent\./)).toBeVisible();
+    await expect(page.getByText(/Raccourcis globaux indisponibles/)).toHaveCount(0);
+    await expect(page.getByText('/usr/bin/steno-app --toggle')).toBeVisible();
+  });
 });
 
 test.describe('Linux : panneau de la barre d’état', () => {
@@ -1049,6 +1056,8 @@ test.describe('projets suggérés', () => {
 test.describe('projet au démarrage', () => {
   test('présélectionné d’après le titre, puis proposé pendant l’écoute', async ({ page }) => {
     await open(page, '/live');
+    // The fake backend starts with a detected Teams call, whose offer has no title field.
+    await page.evaluate(() => (window as unknown as { __stenoMock: { teams(active: boolean): boolean } }).__stenoMock.teams(false));
     const live = main(page);
     const picker = live.getByLabel('Projet de la réunion', { exact: true });
     await live.getByLabel('Titre de la réunion').fill('Daily ORION');
