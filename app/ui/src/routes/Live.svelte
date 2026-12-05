@@ -707,7 +707,7 @@
   }
   .seg.cont { padding-top: 4px; }
   @keyframes seg-in { from { opacity: 0; transform: translateY(6px); } }
-  .ts { font-size: var(--fs-micro); color: var(--text-3); padding-top: 0; line-height: 24px; text-align: right; opacity: 0.9; transition: opacity var(--t-fast) var(--ease); }
+  .ts { font-size: var(--fs-micro); color: var(--text-3); padding-top: 0; line-height: 24px; text-align: right; transition: opacity var(--t-fast) var(--ease); }
   .seg.cont .ts { opacity: 0; }
   .seg:hover .ts { opacity: 1; }
   .av { padding-top: 0; }
