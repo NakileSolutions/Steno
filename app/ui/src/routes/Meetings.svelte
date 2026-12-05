@@ -353,12 +353,12 @@
     padding: 0 6px 0 10px;
     border-radius: 9px;
     background: var(--surface);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     box-shadow: var(--shadow-xs);
     color: var(--text-3);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
-  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--ring); }
+  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); }
   .searchbox input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .searchbox input::-webkit-search-cancel-button { opacity: 0.5; }
   .filters { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); animation: appear var(--t) var(--ease); }

@@ -205,12 +205,12 @@
     padding: 0 10px 0 14px;
     border-radius: 12px;
     background: var(--surface);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     box-shadow: var(--shadow-md);
     color: var(--text-3);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--ring), var(--shadow-md); color: var(--accent-text); }
+  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring), var(--shadow-md); color: var(--accent-text); }
   .searchbox input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); }
   .searchbox input::placeholder { color: var(--text-3); }
   .aibtn { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); border-color: transparent; box-shadow: none; }
