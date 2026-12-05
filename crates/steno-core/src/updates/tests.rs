@@ -227,6 +227,35 @@ fn ci_and_releases_build_with_one_pinned_rust() {
     assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
 }
 
+#[test]
+fn every_workflow_job_has_a_timeout() {
+    // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
+    // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
+    for (name, workflow) in [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+    ] {
+        let mut jobs: Vec<(String, bool)> = Vec::new();
+        let lines = workflow.lines().skip_while(|l| *l != "jobs:").skip(1);
+        for line in lines {
+            // Jobs are the two-space-indented keys under `jobs:`.
+            if let Some(job) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !job.starts_with([' ', '#'])
+            {
+                jobs.push((job.to_string(), false));
+            } else if line.starts_with("    timeout-minutes: ")
+                && let Some(last) = jobs.last_mut()
+            {
+                last.1 = true;
+            }
+        }
+        assert!(!jobs.is_empty(), "{name}: no job found");
+        let missing: Vec<&str> = jobs.iter().filter(|(_, timeout)| !timeout).map(|(job, _)| job.as_str()).collect();
+        assert!(missing.is_empty(), "{name}: jobs without timeout-minutes: {missing:?}");
+    }
+}
+
 /// Local signing script (`make install` and `install.sh` run it on macOS).
 const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
 

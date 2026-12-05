@@ -29,6 +29,8 @@
   let list: HTMLDivElement | undefined = $state();
 
   const current = $derived(options.find((o) => o.value === value) ?? options[0]);
+  // The visible tag ("non installé") is part of the name: `aria-label` replaces the content (issue #301).
+  const buttonName = $derived(`${label} : ${current?.label ?? ''}${current?.tag ? ` (${current.tag})` : ''}`);
 
   async function focusActive() {
     await tick();
@@ -83,7 +85,7 @@
     aria-haspopup="listbox"
     aria-expanded={open}
     aria-controls="{uid}-list"
-    aria-label="{label} : {current?.label ?? ''}"
+    aria-label={buttonName}
     onclick={() => (open ? close() : show())}
     onkeydown={onButtonKey}
   >
