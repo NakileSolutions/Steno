@@ -133,6 +133,9 @@ built-in value, and an unknown key refuses the file (the built-in policy then ap
 chooses the allowed commands, but it can only add to `denied_tool_patterns` and
 `denied_tool_words` (the built-in MCP write denials always apply) and only narrow
 `builtin_read_tools` and `allowed_tool_exceptions` (entries that are not built-in are left out).
+Its limits (256 KB, 1,000 entries per list, entries of 1 to 200 characters on one line, commands
+made of letters, digits, spaces and `- _ . / : = + @`) are in [contracts](contracts.md#policy-file):
+a file out of them is refused as a whole, never read in part.
 
 Sortie : `system/init` (session, modèle), `assistant` (`tool_use` → outils utilisés), `user`
 (`tool_result` en erreur → outil refusé, retiré de `tools_used`), `result` (réponse finale).

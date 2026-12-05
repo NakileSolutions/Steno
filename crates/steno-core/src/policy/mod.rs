@@ -58,22 +58,40 @@ impl PolicyFile {
 
     /// Politique de base : fichier utilisateur s'il existe et est valide, sinon intégrée.
     pub(crate) fn load() -> PolicyFile {
-        let p = crate::paths::home().join("policy.toml");
-        if let Ok(s) = std::fs::read_to_string(&p) {
-            match PolicyFile::from_user_toml(&s) {
-                Ok(f) => return f,
-                Err(e) => tracing::warn!("policy.toml ignored, built-in policy applied ({e})"),
+        Self::load_from(&crate::paths::home().join("policy.toml"))
+    }
+
+    /// The policy of the user's `policy.toml` at `path` (docs/contracts.md §9, Policy file): the
+    /// built-in one when there is none, or when it is refused (read with a bound, then checked by
+    /// [`PolicyFile::from_user_toml`]).
+    fn load_from(path: &Path) -> PolicyFile {
+        let read = match crate::inbound::bytes::read_bounded_file(path, MAX_USER_POLICY_BYTES) {
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {
+                return PolicyFile::builtin();
+            }
+            Err(e) => Err(e),
+            Ok(bytes) => anyhow::Context::context(String::from_utf8(bytes), "not UTF-8 text"),
+        };
+        match read.and_then(|s| PolicyFile::from_user_toml(&s)) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("policy.toml ignored, built-in policy applied ({e:#})");
+                PolicyFile::builtin()
             }
         }
-        PolicyFile::builtin()
     }
 
     /// Policy of a user's `policy.toml`, on top of the built-in one. The file chooses the
     /// commands and their refused options; it can add refused MCP tool names but never drop a
     /// built-in one (an older or partial file would otherwise let write tools through), and it
     /// can only narrow the built-in read tools and the exceptions to the refused words.
-    pub(crate) fn from_user_toml(text: &str) -> Result<PolicyFile, toml::de::Error> {
+    ///
+    /// Refused as a whole, the built-in policy then applying: invalid TOML, an unknown key or a
+    /// value of the wrong type, a list of more than [`MAX_USER_POLICY_ENTRIES`] entries, or an entry
+    /// that [`check_entry`] refuses.
+    pub(crate) fn from_user_toml(text: &str) -> anyhow::Result<PolicyFile> {
         let user: UserPolicyFile = toml::from_str(text)?;
+        user.check()?;
         let base = PolicyFile::builtin();
         // What the file lists among the built-in entries; anything else would widen the policy.
         let narrowed = |key: &str, user: Option<Vec<String>>, builtin: Vec<String>| match user {
@@ -96,6 +114,62 @@ impl PolicyFile {
             allowed_tool_exceptions: narrowed("allowed_tool_exceptions", user.allowed_tool_exceptions, base.allowed_tool_exceptions),
         })
     }
+}
+
+/// Largest user `policy.toml` read, in bytes: the built-in policy holds about 3 KB.
+const MAX_USER_POLICY_BYTES: u64 = 256 * 1024;
+/// Most entries in one list of a user's `policy.toml`.
+const MAX_USER_POLICY_ENTRIES: usize = 1_000;
+/// Longest entry of a user's `policy.toml`, in characters.
+const MAX_USER_POLICY_ENTRY_CHARS: usize = 200;
+/// Largest policy file read by `policy-hook`, in bytes. Sténo writes it for each run: the user's
+/// policy, the readable folders and their exclusions.
+const MAX_RUN_POLICY_BYTES: u64 = 8 * 1024 * 1024;
+
+impl UserPolicyFile {
+    /// Refuses a list over [`MAX_USER_POLICY_ENTRIES`] or an entry [`check_entry`] refuses.
+    fn check(&self) -> anyhow::Result<()> {
+        let lists = [
+            ("writable_dirs", &self.writable_dirs, false),
+            ("allowed_commands", &self.allowed_commands, true),
+            ("pipe_commands", &self.pipe_commands, true),
+            ("denied_arguments", &self.denied_arguments, false),
+            ("builtin_read_tools", &self.builtin_read_tools, false),
+            ("denied_tool_patterns", &self.denied_tool_patterns, false),
+            ("denied_tool_words", &self.denied_tool_words, false),
+            ("allowed_tool_exceptions", &self.allowed_tool_exceptions, false),
+        ];
+        for (key, list, command) in lists {
+            let Some(list) = list else { continue };
+            crate::inbound::list::checked_len(key, list.len(), MAX_USER_POLICY_ENTRIES)?;
+            for entry in list {
+                check_entry(key, entry, command)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Refuses an entry of a user's `policy.toml` that is empty or only white space (an empty command
+/// would match every command), longer than [`MAX_USER_POLICY_ENTRY_CHARS`], or that holds a control
+/// character or a line separator. A command (`command`: `allowed_commands`, `pipe_commands`) holds
+/// only letters, digits, spaces and `- _ . / : = + @`: it is also written into the agent's own
+/// permission rules (`Bash(<command> *)`), where brackets, commas or wildcards would change them.
+fn check_entry(key: &str, entry: &str, command: bool) -> anyhow::Result<()> {
+    let shown = || crate::inbound::text::single_line(entry, 64);
+    if entry.trim().is_empty() {
+        anyhow::bail!("entrée vide dans {key}");
+    }
+    if entry.chars().count() > MAX_USER_POLICY_ENTRY_CHARS {
+        anyhow::bail!("entrée de {key} trop longue (plus de {MAX_USER_POLICY_ENTRY_CHARS} caractères) : {:?}", shown());
+    }
+    if !crate::inbound::text::is_single_line(entry) {
+        anyhow::bail!("entrée de {key} avec un saut de ligne ou un caractère de contrôle : {:?}", shown());
+    }
+    if command && !entry.chars().all(|c| c.is_alphanumeric() || c == ' ' || "-_./:=+@".contains(c)) {
+        anyhow::bail!("commande de {key} avec un caractère autre que lettres, chiffres, espaces et - _ . / : = + @ : {:?}", shown());
+    }
+    Ok(())
 }
 
 /// `list` followed by the entries of `mandatory` it lacks (both are matched without case).
@@ -214,7 +288,9 @@ impl ReadOnlyPolicy {
         crate::paths::write_private(path, &serde_json::to_vec_pretty(self).unwrap_or_default())
     }
 
+    /// The policy file `policy-hook` is given (docs/contracts.md §9, Policy file): at most
+    /// [`MAX_RUN_POLICY_BYTES`], JSON. The hook refuses every tool when it cannot be read.
     pub(crate) fn read_from(path: &Path) -> anyhow::Result<ReadOnlyPolicy> {
-        Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+        Ok(serde_json::from_slice(&crate::inbound::bytes::read_bounded_file(path, MAX_RUN_POLICY_BYTES)?)?)
     }
 }

@@ -145,6 +145,13 @@ static TABLE: &[(&str, &str)] = &[
     ("lien invalide dans {}", "invalid link in {}"),
     ("statut inconnu dans {}", "unknown status in {}"),
     ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
+    ("entrée vide dans {}", "empty entry in {}"),
+    ("entrée de {} trop longue (plus de {} caractères) : {}", "entry of {} too long (over {} characters): {}"),
+    ("entrée de {} avec un saut de ligne ou un caractère de contrôle : {}", "entry of {} with a line break or a control character: {}"),
+    (
+        "commande de {} avec un caractère autre que lettres, chiffres, espaces et - _ . / : = + @ : {}",
+        "command of {} with a character other than letters, digits, spaces and - _ . / : = + @: {}",
+    ),
     ("identifiant invalide dans {} : « {} »", "invalid identifier in {}: “{}”"),
     ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
     ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),

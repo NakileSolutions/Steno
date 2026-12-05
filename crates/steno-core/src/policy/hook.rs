@@ -54,16 +54,17 @@ pub(super) fn fail_closed(f: impl FnOnce() -> i32) -> i32 {
     }
 }
 
+/// Largest tool call read on the hook's standard input, in bytes.
+const MAX_TOOL_CALL_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Entry point of `<executable> policy-hook <file>`: reads the call on standard input
 /// (4 MB at most), then decides (see `hook_main`).
 pub fn hook_entry(policy_path: &Path) -> i32 {
     fail_closed(|| {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        if std::io::stdin().take(4 * 1024 * 1024 + 1).read_to_end(&mut buf).is_err() || buf.len() > 4 * 1024 * 1024 {
+        let Ok(buf) = crate::inbound::bytes::read_bounded(std::io::stdin(), MAX_TOOL_CALL_BYTES) else {
             let _ = writeln!(std::io::stderr(), "Sténo : appel d'outil illisible, refusé");
             return 2;
-        }
+        };
         hook_main(policy_path, &String::from_utf8_lossy(&buf))
     })
 }

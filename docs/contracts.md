@@ -1709,7 +1709,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Sidecar JSON lines | the audio sidecar's standard output, and its log on standard error | [Sidecar JSON lines](#sidecar-json-lines) below, and [§2](#2-protocole-du-sidecar-steno-audio) |
 | Transcripts | the sentences of a meeting | [Transcripts](#transcripts) below |
 | Call-window titles | the titles of the call apps' windows | [Call-window titles](#call-window-titles) below |
-| Calendars | the calendar sources of the computer | to be written (#541) |
+| Calendars | the calendar sources of the computer, read by the audio sidecar (`calendar` answers) | [Calendars](#calendars) below |
 | MCP requests | the MCP client of the user's agent (`steno mcp`) | [MCP requests](#mcp-requests) below |
 | HTTP API requests | `steno serve` clients | [§7](#7-backend-http-steno-serve) |
 | Bulk deletion ids | the lists of meetings or projects to delete (`delete_meetings`, `delete_projects` and their previews; `steno meetings delete`) | [Bulk deletion ids](#bulk-deletion-ids) below |
@@ -1717,7 +1717,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
 | Update metadata | the description of a new version, read when checking for updates | [Update metadata](#update-metadata) below |
 | Local model catalogue | `agent/local-models.json`, or the one in the data folder | [§4 Réglages](#4-réglages), `agent.local_model` |
-| Policy file | the read-only policy given to the agent's hook | to be written (#541) |
+| Policy file | the user's `policy.toml`, the policy file of each run read by `steno policy-hook`, and the tool call the agent's CLI gives the hook | [Policy file](#policy-file) below |
 
 ### Project template import
 
@@ -1834,6 +1834,44 @@ cleaned is unknown. It is then shown in the live state and in the notification o
 replaces the title of the meeting of that call unless the user typed one
 (`title_source = "call_window"`), and makes that meeting confidential when it holds an excluded word
 (Settings → Privacy). Checked in `crates/steno-core/src/sidecar.rs`.
+
+### Calendars
+
+The events of the computer's calendars, sent by the audio sidecar in its `calendar` answer to
+`calendar_events` ([§2](#2-protocole-du-sidecar-steno-audio)): from EventKit on macOS; on Linux, from
+the local cache of Evolution Data Server and the `.ics` files and addresses of `calendars.txt`. They
+are shown in Upcoming, become planned meetings (title, notes in the context, attendees as
+participants), name the meeting of a call, and link a meeting to its event and series.
+
+What the core keeps, whatever the sidecar (`crates/steno-core/src/planning.rs`, `checked_events`,
+called by `crates/steno-core/src/sidecar.rs` on each `calendar` event; the line itself is a
+[sidecar JSON line](#sidecar-json-lines), 1 MB at most):
+
+- at most 1,000 events, the first ones as sent (both sidecars send at most 200, sorted by start);
+- an event is dropped when its `id` is not 1 to 1,024 bytes on a single line (not only white
+  space), when `start` or `end` is not an RFC 3339 time of at most 64 bytes, or when it ends before
+  it starts. Ids are kept as sent, never cut: they are stored and compared. `series` follows the
+  same rule as `id`; an invalid one is left out (the event stays, as a one-off event);
+- `title` on a single line, at most 500 characters (an empty title stays empty); `location` on a
+  single line, at most 500 characters; `calendar` on a single line, at most 200 characters;
+  `notes` as a multi-line text, both ends trimmed, cut at 4,000 characters (what both sidecars send
+  at most). A blank `location`, `calendar` or `notes` is absent;
+- `url` only when it is an `http` or `https` link of at most 2,000 bytes that passes the link check
+  (`inbound::url`: no white space or control character, a host, no user name or password); absent
+  otherwise;
+- at most 500 attendees, the first ones as sent. `name` on a single line, at most 200 characters,
+  absent when blank; `email` trimmed, only when it is at most 254 bytes with no white space or
+  control character and an `@` with something on each side, absent otherwise; `status` one of
+  `accepted | declined | tentative | pending | unknown`, anything else `unknown`.
+
+Single-line texts cut to their limit end with `…`. Unknown fields are ignored.
+
+What the Linux sidecar reads (`crates/steno-audio-linux/src/calendar.rs`), each source with a
+bound whatever size it announces: `calendars.txt` up to 64 KB, its first 100 entries; each `.ics`
+file or address, and the events of each Evolution Data Server cache, up to 64 MB. A source over its
+bound or that is not UTF-8 is left out, with a line in the sidecar's log that names neither its
+path nor its address (once an hour per kind of source and reason); the other sources are read as
+usual. Addresses are only fetched over HTTPS ([§2](#2-protocole-du-sidecar-steno-audio), Linux).
 
 ### Agent outputs
 
@@ -1960,3 +1998,33 @@ params), not a tool result. A failure inside a known tool (a missing or invalid 
 or confidential meeting) is a tool result with `isError: true`. Each string argument of a tool call
 is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored.
+
+### Policy file
+
+The read-only policy reaches the agent's hook in three steps, each read with a bound.
+
+**The user's `policy.toml`** (in the data folder, optional), which adjusts `agent/policy.toml`
+(`crates/steno-core/src/policy/mod.rs`, `PolicyFile::load`, read before each agent run): at most
+256 KB, read with `inbound::bytes` whatever size the file system reports, UTF-8 TOML. Refused as a
+whole, the built-in policy then applying, with a line in steno.log giving the reason: a file over
+256 KB or not in UTF-8; invalid TOML; an unknown key (unlike most inputs: a typo must never leave a
+key out silently) or a value of the wrong type; a list of more than 1,000 entries; an entry that is
+empty or only white space (an empty command would match every command), longer than 200
+characters, or that holds a control character or a Unicode line or paragraph separator; a command
+(`allowed_commands`, `pipe_commands`) with a character other than letters, digits, spaces and
+`- _ . / : = + @` (commands are also written into the agent's own permission rules,
+`Bash(<command> *)`). Never read in part. No format version: an unknown key refuses the file, so a
+key a later Sténo adds is refused by an older one. What a valid file can change: the built-in MCP
+write denials always apply, and `builtin_read_tools` and `allowed_tool_exceptions` only narrow
+([adapters](adapters.md)). A missing file is the built-in policy, without a log line.
+
+**The policy file of a run**: written by the core for each agent run (JSON, readable by its user
+only, in the run's folder), and read by `steno policy-hook <file>` on each tool call (`ReadOnlyPolicy::read_from`):
+at most 8 MB. Unknown fields are ignored (it is written by the same Sténo). A file that is missing,
+over 8 MB or not valid JSON refuses the tool call (exit code 2).
+
+**The tool call** the agent's CLI writes on the hook's standard input
+(`crates/steno-core/src/policy/hook.rs`): at most 4 MB, read with `inbound::bytes`; over it, or
+unreadable, the call is refused. Bytes that are not UTF-8 are replaced by U+FFFD, then the call must
+be a JSON object; anything else is refused. When in doubt, the hook refuses: an internal error or a
+panic is a refusal too.
