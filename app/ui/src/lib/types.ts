@@ -111,6 +111,8 @@ export type Action = {
   id: number;
   meeting_id: string;
   owner: string | null;
+  /** Name given to the owner's speaker label in its meeting, when there is one (listed actions). */
+  owner_display_name?: string | null;
   text: string;
   due: string | null;
   status: 'open' | 'done';

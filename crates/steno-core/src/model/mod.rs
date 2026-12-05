@@ -234,6 +234,10 @@ pub struct Action {
     pub meeting_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meeting_started_at: Option<String>,
+    /// Name given to the owner's speaker label in its meeting (« Eux-2 » → « Sacha »), when there
+    /// is one: listed actions only, the meeting's own page has its speakers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_display_name: Option<String>,
     /// Last agent check of the action, a suggestion the user confirms (`check_project_actions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<ActionCheck>,

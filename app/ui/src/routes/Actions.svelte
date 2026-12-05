@@ -7,7 +7,7 @@
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { isOverdue } from '../lib/group';
-  import { initial, speakerColor } from '../lib/components/speakers';
+  import { initial, ownerName, speakerColor, speakerName } from '../lib/components/speakers';
   import { t } from '../lib/i18n.svelte';
   import { pickable, projects } from '../lib/projects.svelte';
 
@@ -86,7 +86,7 @@
         </select>
         <select class="input" bind:value={owner} aria-label={t('Personne')}>
           <option value="">{t('Toutes les personnes')}</option>
-          {#each allOwners as o}<option value={o}>{o}</option>{/each}
+          {#each allOwners as o}<option value={o}>{speakerName(o, [])}</option>{/each}
         </select>
       {/if}
       {#if projects.list.length}
@@ -115,7 +115,7 @@
                   {#if a.meeting_started_at}<span class="sep">·</span>{dayLabel(a.meeting_started_at)}{/if}
                 </p>
               </div>
-              <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
+              <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(ownerName(a))}</span>{/if}{ownerName(a)}</span>
               <span class="due" class:late={overdue(a)} class:none={!a.due}>{#if overdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{a.due ? shortDate(a.due) : ''}</span>
             </li>
           {/each}
