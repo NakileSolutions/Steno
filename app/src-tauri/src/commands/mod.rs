@@ -58,9 +58,14 @@ fn coded(err: anyhow::Error) -> CodedError {
     CodedError { message: er(err), code }
 }
 
-/// Commands that change data, export, save or administer: reserved for the main window. The
-/// menu bar panel (`#/tray`) only reads the state and calls the listening commands, `ask` on
-/// the live meeting, `cancel_request`, `recent_requests` and `open_main`.
+/// Error of a command called by a window that may not call it.
+pub(crate) fn reserved_to_main_window() -> String {
+    e("commande réservée à la fenêtre principale de Sténo")
+}
+
+/// Commands that change data, export, save or administer: reserved for the main window. Second
+/// line of defence: `window_commands.rs` already refuses, before any command runs, every command
+/// not listed for the menu bar panel or the island.
 fn main_window_only(window: &tauri::WebviewWindow) -> R<()> {
-    if window.label() == "main" { Ok(()) } else { Err(e("commande réservée à la fenêtre principale de Sténo")) }
+    if window.label() == "main" { Ok(()) } else { Err(reserved_to_main_window()) }
 }
