@@ -7,7 +7,7 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 | Adaptateur | Statut | Version vérifiée | Bloque les MCP en écriture ? | Reprise de session |
 |---|---|---|---|---|
 | `claude-code` | supporté (référence) | 2.1.332 (`--help` vérifié) | **oui** (crochet `PreToolUse`) | oui (`--session-id` / `--resume`) |
-| `codex` | supporté | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`codex exec resume`) |
+| `codex` | expérimental (until S3) | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`codex exec resume`) |
 | `antigravity` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`--conversation`) |
 | `grok` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`-s <uuid>`) |
 | `gemini` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | non (résumé rejoué) |
@@ -34,9 +34,18 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   the subscription (OpenCode also loses its providers' keys). Cloud credentials (`AWS_*`,
   `GOOGLE_APPLICATION_CREDENTIALS`, Azure) are kept, so Claude Code on Bedrock or Vertex keeps
   working. The `custom` command receives the full environment.
+- `steno doctor` checks the same keys (each adapter's `api_keys()`, with `SECRET_ENV`): a key
+  present in the environment is reported as ignored, as allowed (billed outside the
+  subscription) or, with the `custom` command, as passed to the command.
 - Repository exclusions (`Repo.exclude_globs`) are enforced by the `PreToolUse` hook, so only
-  with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
-  ticked repository.
+  with Claude Code: Codex (read-only sandbox), Gemini CLI, OpenCode, Grok Build and Antigravity
+  can still read excluded files in a ticked repository, and files outside the ticked
+  repositories.
+- The tool-call budget (`agent.live_tool_budget`, `correlation.budget`) is counted by the same
+  hook, so only with Claude Code; every other adapter gets it as a line of the prompt only
+  (« Budget : N appels d'outils au maximum »). Settings says so next to both fields when
+  « Recherches et corrélation » uses another agent. Per-agent summary: `SECURITY.md`, "The agent
+  only reads".
 - Le processus est lancé dans son propre groupe et tué entièrement au délai ou à l'annulation.
 - **Session history kept by the CLI**: when a meeting is deleted (alone, with its project, or by
   "Delete all data"), each adapter's `forget_sessions` removes what its CLI kept of the meeting's
@@ -177,7 +186,15 @@ Forme de la sortie JSON non documentée (lecture souple : `result`/`response`/`t
 `session_id`). Syntaxe de `--disallowed-tools` à vérifier (S3). Doc :
 https://docs.x.ai/build/cli/reference
 
-## `codex`
+## `codex` (expérimental)
+
+Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`): the options below,
+`-c mcp_servers={}` included, come from the documentation and are only exercised against the
+fake CLI (`fixtures/fake-bin/codex`). The acceptance test
+`codex_agent_runs_read_only_with_its_model_and_effort` covers PLAN §5.6 on that fake: answer,
+follow-up through `exec resume <thread>` (thread id from `thread.started`, stored on the
+meeting), local refusal, summary. To mark it "supported" (`Support::Supported` in
+`crates/steno-core/src/agents/codex.rs`), run S3 and record the verified version above.
 
 ```
 codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only
@@ -204,6 +221,11 @@ gemini --output-format json --approval-mode default
 En mode non interactif, les outils qui demandent une approbation (écriture, shell) sont
 refusés ; aucun serveur MCP n'est autorisé. Sortie `{"response": …, "stats": …}` ou texte brut.
 
+Reading the JSON output (Gemini CLI, Antigravity, Grok Build: `gemini::find_json_object`): the
+answer is the last top-level JSON object of stdout that has the expected keys, even when it spans
+several lines or when a notice or warning comes before or after it. Only when stdout holds no
+such object is the text kept as the answer.
+
 ## `opencode` (expérimental)
 
 ```
@@ -225,7 +247,43 @@ searches.
 
 Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Variables :
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
-`{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
+`{model}`, `{effort}` (niveau de réflexion du palier, vide sinon), `{run_dir}`. La sortie
+standard est la réponse. Aucun connecteur.
+
+A placeholder may be written bare or inside quotes (`--input {prompt_file}`,
+`--input "{prompt_file}"`, `'{model}'`): the program receives the bare value either way. Sténo
+replaces each placeholder by a reference to an environment variable it sets on `sh -c`
+(`STENO_CMD_PROMPT_FILE`, `STENO_CMD_RUN_DIR`, `STENO_CMD_MODEL`, `STENO_CMD_EFFORT`), quoted for
+where it stands, so a value is never read as shell code. The prompt itself never goes on the
+command line: it is in `{prompt_file}` or on stdin.
+
+Detection (Settings, `steno doctor`) looks up the command's program: past leading
+`NAME=value` assignments, `exec` and `env` (with its options), shell quotes removed
+(`OLLAMA_HOST=127.0.0.1 my-ai …`, `"/opt/My AI/bin/ai" …`).
+
+## Sténo in the user's agent (`steno skill install`)
+
+Outside the adapters, `steno skill install` (or Settings → Agent → "Sténo dans votre agent")
+copies the skill to `~/.claude/skills/steno` and `~/.agents/skills/steno`, and declares Sténo's
+own read-only MCP server, `<path of steno> mcp`, in the agent CLIs that can do it from the command
+line (`crates/steno-core/src/agents/skill.rs`). A registration that runs another command (a
+former install such as `~/.local/bin/steno` after moving to the `.deb`, a deleted binary) is
+removed, then declared again; one that runs the current CLI, through a link or the `PATH`
+included, is left alone.
+
+| Agent | Read the registration | Remove | Declare |
+|---|---|---|---|
+| Claude Code | `claude mcp get steno` (`Command:`, `Args:`) | `claude mcp remove steno` (whichever scope holds it) | `claude mcp add --scope user steno -- <steno> mcp` |
+| Codex | `codex mcp get steno` (`command:`, `args:`) | `codex mcp remove steno` | `codex mcp add steno -- <steno> mcp` |
+| Gemini CLI | no `mcp get`: `mcpServers.steno` in `~/.gemini/settings.json` (user scope) | `gemini mcp remove --scope user steno` | `gemini mcp add --scope user steno <steno> mcp` |
+| OpenCode | — | — | **by hand** (listed in `SkillStatus.manual`): add a local MCP server running `<steno> mcp` to its configuration |
+
+Gemini CLI's options were checked in its documentation and in version 0.72.0. OpenCode is left to
+the user for now: version 1.19.6 has a non-interactive `opencode mcp add steno -- <command>` that
+writes the global `opencode.json` (`mcp.steno`), but its current documentation describes a
+project-scoped command with `--global` and an `mcp.servers` section, and older versions ask
+questions. To do once its form settles: declare it with the documented command. Grok Build and
+Antigravity are not covered (no skill folder, registration command not checked).
 
 ## Quota exhausted
 

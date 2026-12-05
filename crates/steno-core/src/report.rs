@@ -442,8 +442,38 @@ fn bullets(body: &str) -> Vec<String> {
         // `strip_prefix`, not `l[2..]`: "•" is 3 bytes in UTF-8.
         .filter_map(|l| l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("• ")))
         .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !matches!(l.as_str(), "Aucune" | "Aucune." | "(aucune)" | "—" | "-"))
+        .filter(|l| !is_placeholder(l))
         .collect()
+}
+
+/// Words that only say « nothing » when they start a bullet ("Aucune…", "None…").
+const NOTHING_WORDS: &str = "aucun aucune aucuns aucunes rien none nothing";
+/// Words that say what there is none of: after « Pas de » or « No », one is needed.
+const ITEM_WORDS: &str = "decision decisions action actions item items action-item action-items";
+/// Other words a placeholder bullet may hold after its first word ("Aucune décision n'a été prise
+/// pour l'instant", "No new actions at this stage"), normalized (`text::normalize`).
+const FILLER_WORDS: &str = "a ce cette d de decide encore est ete explicite explicites formelle formelles ici identifie \
+    identifiee identifiees identifies instant l le moment n note notee notees nouveau nouveaux nouvelle nouvelles particulier \
+    particuliere pour pris prise prises releve relevee relevees reunion signaler stade \
+    agreed at clear explicit far for formal identified in made meeting new noted now point recorded report so specific stage \
+    taken the this time to was were yet";
+
+/// A bullet that only says there is nothing ("Aucune décision.", "_None_", "N/A", "—"), in French
+/// or English, the languages whose headings the Markdown fallback reads. Conservative: the whole
+/// bullet must be such words, so a real item that starts with « No » or « Aucun » ("No deploy on
+/// Fridays") is kept.
+fn is_placeholder(bullet: &str) -> bool {
+    let normalized = crate::text::normalize(bullet);
+    let words: Vec<&str> = normalized.split(' ').filter(|w| !w.is_empty()).collect();
+    let among = |list: &str, w: &str| list.split_whitespace().any(|l| l == w);
+    let filler = |rest: &[&str]| rest.iter().all(|w| among(ITEM_WORDS, w) || among(FILLER_WORDS, w));
+    let names_items = |rest: &[&str]| rest.iter().any(|w| among(ITEM_WORDS, w));
+    match words.as_slice() {
+        [] | ["n", "a"] | ["na"] | ["neant"] | ["nil"] => true,
+        [first, rest @ ..] if among(NOTHING_WORDS, first) => filler(rest),
+        ["pas", "de" | "d", rest @ ..] | ["no", rest @ ..] => names_items(rest) && filler(rest),
+        _ => false,
+    }
 }
 
 fn strip_md(s: &str) -> String {
@@ -462,13 +492,21 @@ fn proposed_names<'a>(speakers: &'a [crate::model::Speaker], names: &HashMap<Str
 }
 
 /// An agent's summary: its Markdown without the block, and its decisions and actions, from the
-/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). The local
+/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). A block
+/// that has both lists (`decisions` and `actions`, even empty) is the answer; the Markdown's
+/// sections are read only when the block is missing, is no report, or leaves out one of the two
+/// lists and holds no decision or action. The local
 /// AI's owners are only kept once checked (`local_summary::verify` runs on the block that
 /// `local_summary::with_block` always writes), so owners read from its Markdown here are dropped.
 pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
     let (md, json) = split_json(answer);
-    let mut parsed = ReportJson::read(json).unwrap_or_default();
-    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
+    let lists_both =
+        json.as_ref().and_then(serde_json::Value::as_object).is_some_and(|o| o.contains_key("decisions") && o.contains_key("actions"));
+    let (lists_both, mut parsed) = match ReportJson::read(json) {
+        Some(parsed) => (lists_both, parsed),
+        None => (false, ReportJson::default()),
+    };
+    if !lists_both && parsed.decisions.is_empty() && parsed.actions.is_empty() {
         let fb = parse_markdown(&md);
         parsed.decisions = fb.decisions;
         parsed.actions = fb.actions;
@@ -1030,6 +1068,73 @@ mod tests {
         assert_eq!(r.decisions, vec!["Garder le planning Nova", "Livrer jeudi"]);
         assert_eq!(r.actions[0].owner.as_deref(), Some("Lina"));
         assert_eq!(r.actions[0].due.as_deref(), Some("lundi"));
+    }
+
+    /// A bullet that only says there is nothing, in French or English, is no decision or action.
+    #[test]
+    fn placeholder_bullets_are_no_items() {
+        for placeholder in [
+            "Aucune",
+            "Aucune.",
+            "(aucune)",
+            "—",
+            "-",
+            "…",
+            "Aucune décision.",
+            "Aucune décision prise",
+            "Aucune décision n'a été prise.",
+            "Aucune action identifiée",
+            "Aucune nouvelle action pour l'instant",
+            "_Aucune_",
+            "*Aucune.*",
+            "Pas de décision",
+            "Rien à signaler",
+            "Néant",
+            "None",
+            "None.",
+            "_None_",
+            "None identified",
+            "None so far.",
+            "No decisions",
+            "No decisions were made.",
+            "No action items",
+            "No new actions at this stage",
+            "Nothing to report",
+            "N/A",
+            "n/a.",
+        ] {
+            let r = parse_markdown(&format!("## Décisions\n- {placeholder}\n\n## Actions — who / what / due\n- {placeholder}\n"));
+            assert!(r.decisions.is_empty() && r.actions.is_empty(), "{placeholder:?} read as {r:?}");
+            let r = parse_markdown(&format!("## Decisions\n* {placeholder}\n\n## Actions\n• {placeholder}\n"));
+            assert!(r.decisions.is_empty() && r.actions.is_empty(), "{placeholder:?} read as {r:?}");
+        }
+        // A real item that starts with « No » or « Aucun » is kept.
+        let real = [
+            "No deploy on Fridays",
+            "Aucune régression tolérée sur le paiement",
+            "None of the beta users keep the old flow",
+            "Rien ne part en prod sans revue",
+            "Pas de mise en production avant lundi",
+        ];
+        let md: String = real.iter().map(|b| format!("- {b}\n")).collect();
+        let r = parse_markdown(&format!("## Décisions\n{md}\n## Actions\n- **Lina** — No more manual exports — lundi\n"));
+        assert_eq!(r.decisions, real);
+        assert_eq!(r.actions[0].text, "No more manual exports");
+    }
+
+    /// A block that lists no decision and no action is the answer: the Markdown is not read for
+    /// them. Without the block, or with a block that does not list them, it still is.
+    #[test]
+    fn a_block_with_no_decision_and_no_action_is_not_completed_from_the_markdown() {
+        let md = "# Point Nova\n## Décisions\n- Rien de tranché sur le planning\n\n## Actions — qui / quoi / échéance\n- À voir\n";
+        let (_, r) = read_answer(&format!("{md}\n```json\n{{\"decisions\":[],\"actions\":[],\"speakers\":{{}}}}\n```"), "claude-code");
+        assert!(r.decisions.is_empty() && r.actions.is_empty(), "{r:?}");
+        let (_, r) = read_answer(&format!("{md}\n```json\n{{\"speakers\":{{\"Eux-1\":\"Lina\"}}}}\n```"), "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "the block does not list them");
+        let (_, r) = read_answer(&format!("{md}\n```json\n[]\n```"), "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "no report block");
+        let (_, r) = read_answer(md, "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "no block");
     }
 
     #[test]

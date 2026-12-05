@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupByDay, groupHits, insertChrono, isOverdue } from '../group';
+import { SEARCH_LIMIT, dateRange, groupByDay, groupHits, insertChrono, isOverdue, searchCapped } from '../group';
 import type { MeetingSummary, SearchHit } from '../types';
 
 beforeEach(() => {
@@ -34,9 +34,47 @@ describe('groupByDay', () => {
 
 describe('groupHits', () => {
   it('regroupe par réunion dans l’ordre d’arrivée', () => {
-    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null });
+    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null, segment_id: null });
     const g = groupHits([h('x', '1'), h('y', '2'), h('x', '3')]);
     expect(g.map((x) => [x.id, x.hits.map((i) => i.snippet)])).toEqual([['x', ['1', '3']], ['y', ['2']]]);
+  });
+});
+
+describe('dateRange', () => {
+  const g = (id: string, started_at: string) => ({ id, title: id, started_at, hits: [] });
+  it('spans the earliest and latest meeting whatever the relevance order', () => {
+    // Relevance order, as the core returns it: a recent meeting first, an older one that only
+    // matched in its summary last, another one in the middle.
+    const r = dateRange([
+      g('recent', '2026-11-12T10:00:00+01:00'),
+      g('oldest', '2026-03-03T09:00:00+01:00'),
+      g('newest', '2026-11-20T14:00:00+01:00'),
+      g('middle', '2026-06-15T11:00:00+02:00'),
+    ]);
+    expect(r).toEqual({ from: '2026-03-03T09:00:00+01:00', to: '2026-11-20T14:00:00+01:00' });
+  });
+  it('compares instants, not strings, across UTC offsets', () => {
+    // 23:30+00:00 is after 00:15+01:00 the next day in string order, but before it in time.
+    const r = dateRange([g('a', '2026-10-25T23:30:00+00:00'), g('b', '2026-10-26T00:15:00+01:00')]);
+    expect(r).toEqual({ from: '2026-10-26T00:15:00+01:00', to: '2026-10-25T23:30:00+00:00' });
+  });
+  it('one meeting, or none', () => {
+    expect(dateRange([g('a', '2026-11-26T10:00:00+01:00')])).toEqual({ from: '2026-11-26T10:00:00+01:00', to: '2026-11-26T10:00:00+01:00' });
+    expect(dateRange([])).toBeNull();
+  });
+});
+
+describe('searchCapped', () => {
+  const h = (kind: SearchHit['kind'], i: number): SearchHit => ({ meeting_id: `m${i % 7}`, title: null, started_at: '2026-11-26T10:00:00+01:00', kind, snippet: String(i), ts: null, segment_id: null });
+  const many = (kind: SearchHit['kind'], n: number) => Array.from({ length: n }, (_, i) => h(kind, i));
+  it('is set when the sentences or the summaries reached the limit', () => {
+    expect(SEARCH_LIMIT).toBe(100);
+    expect(searchCapped([...many('segment', SEARCH_LIMIT), ...many('report', 3)])).toBe(true);
+    expect(searchCapped([...many('segment', 12), ...many('report', SEARCH_LIMIT)])).toBe(true);
+  });
+  it('is not set below the limit, even with more hits than the limit in all', () => {
+    expect(searchCapped([...many('segment', SEARCH_LIMIT - 1), ...many('report', SEARCH_LIMIT - 1)])).toBe(false);
+    expect(searchCapped([])).toBe(false);
   });
 });
 

@@ -57,6 +57,10 @@ pub struct CoreOptions {
 /// `runtime` key changed on every settings save (see `Inner::reload_settings_if_changed`).
 const SETTINGS_REV: &str = "settings_rev";
 
+/// Longest wait, once the jobs still running at the shutdown deadline are told to stop, for
+/// their tasks to drop them.
+const STOP_JOBS_GRACE: Duration = Duration::from_millis(200);
+
 /// État partagé entre l'app, la file de tâches et la session en direct.
 pub(crate) struct Inner {
     pub db: Db,
@@ -90,12 +94,20 @@ pub(crate) struct Inner {
     pub audio_devices: Mutex<crate::sidecar::AudioDevices>,
     pub sidecar_spec: Option<SidecarSpec>,
     pub shutdown: CancellationToken,
+    /// Cancelled by `Core::shutdown_and_wait` when jobs are still running at its deadline: their
+    /// tasks drop what they were doing, so an agent run kills its process group instead of
+    /// outliving Sténo, and the job stays `running` for the next start (`recover_jobs`).
+    pub(crate) stop_jobs: CancellationToken,
     /// Owner of the background loops and of the job tasks, awaited by `Core::shutdown_and_wait`.
     pub(crate) tasks: TaskTracker,
 }
 
 impl Inner {
     pub(crate) fn emit(&self, e: CoreEvent) {
+        let e = match e {
+            CoreEvent::Request(r) => CoreEvent::Request(self.localized_request(r)),
+            e => e,
+        };
         let _ = self.events.send(e);
     }
 
@@ -327,6 +339,25 @@ impl Inner {
         st
     }
 
+    /// A request as the interface shows it: its error, and the summary and answer the core wrote
+    /// when it refused or cancelled it, in the language of the settings. Older versions stored
+    /// them in French, and a row keeps the language it was written in. The summary and answer of
+    /// any other request are the agent's (or the user's) words, left as they are.
+    pub(crate) fn localized_request(&self, mut r: Request) -> Request {
+        let lang = self.lang();
+        let localize = |t: &mut Option<String>| {
+            if let Some(m) = t.as_mut() {
+                *m = crate::i18n_messages::localize(lang, m);
+            }
+        };
+        localize(&mut r.error);
+        if matches!(r.status.as_str(), "refused" | "cancelled") {
+            localize(&mut r.summary);
+            localize(&mut r.answer_md);
+        }
+        r
+    }
+
     pub(crate) fn send_live(&self, cmd: LiveCmd) -> bool {
         if let Some(h) = self.live.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             return h.send(cmd);
@@ -373,6 +404,7 @@ impl Core {
                 audio_devices: Mutex::new(Default::default()),
                 sidecar_spec: opts.sidecar,
                 shutdown: CancellationToken::new(),
+                stop_jobs: CancellationToken::new(),
                 tasks: TaskTracker::new(),
             }),
         })
@@ -437,11 +469,19 @@ impl Core {
 
     /// Signals the shutdown, then waits up to `timeout` for the background loops and the job
     /// tasks to finish (the live session ends the meeting and stops the sidecar). Returns
-    /// `false` when some work was still running at the deadline: an interrupted job is picked
-    /// up again on the next start.
+    /// `false` when some work was still running at the deadline: the jobs still running are
+    /// then stopped (an agent run kills its agent's process group, which would otherwise
+    /// outlive the process) and picked up again on the next start.
     pub async fn shutdown_and_wait(&self, timeout: Duration) -> bool {
         self.shutdown();
-        tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok()
+        if tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok() {
+            return true;
+        }
+        self.inner.stop_jobs.cancel();
+        // Dropping a job is immediate; the wait only lets each job task run once more to do it.
+        // Other work (the live session) may still be running past it.
+        let _ = tokio::time::timeout(STOP_JOBS_GRACE, self.inner.tasks.wait()).await;
+        false
     }
 
     // ------------------------------------------------------------------ réglages
