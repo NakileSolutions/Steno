@@ -625,3 +625,122 @@ async fn expired_meeting_session_retry_uses_the_settings_of_now() {
     ended(jobs).await;
     assert_eq!(core.db().get_request(&r.id).unwrap().unwrap().status, "done");
 }
+
+/// Request written in French (by an older version, or before the language changed), as it is
+/// read back with the interface in English.
+fn french_request(id: &str, status: &str, summary: Option<&str>, answer: Option<&str>, error: Option<&str>) -> Request {
+    Request {
+        id: id.into(),
+        meeting_id: Some("m1".into()),
+        created_at: now_iso(),
+        origin: "text".into(),
+        intent: "search".into(),
+        query: "Où en est Nova ?".into(),
+        context_seconds: None,
+        tier: "fast".into(),
+        status: status.into(),
+        started_at: None,
+        finished_at: Some(now_iso()),
+        error: error.map(Into::into),
+        summary: summary.map(Into::into),
+        answer_md: answer.map(Into::into),
+        tools_used: vec![],
+        project_id: None,
+    }
+}
+
+/// Errors and refusals stored in French are shown in the interface language wherever a request
+/// reaches the interface: the meeting, the latest requests, the `steno://request` event. The
+/// summary and answer of a done request are the agent's (or the user's) words and stay as they are.
+#[tokio::test]
+async fn stored_request_errors_and_refusals_are_shown_in_english() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let db = core.db();
+    db.insert_meeting(&Meeting {
+        id: "m1".into(),
+        title: Some("Point Nova".into()),
+        title_source: Some("user".into()),
+        started_at: now_iso(),
+        ended_at: Some(now_iso()),
+        status: "done".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    })
+    .unwrap();
+    let publish = "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). \
+                   Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même.";
+    for r in [
+        french_request("r1", "error", None, None, Some("« codex exec » a échoué : boom")),
+        french_request("r2", "error", None, None, Some(crate::jobs::ABANDONED)),
+        french_request(
+            "r3",
+            "refused",
+            Some("Réunion confidentielle : aucune recherche."),
+            None,
+            Some("réunion confidentielle : aucun appel IA"),
+        ),
+        french_request(
+            "r4",
+            "refused",
+            Some("Indisponible avec l'IA locale : elle ne rédige que les comptes rendus."),
+            None,
+            Some(LOCAL_ONLY),
+        ),
+        french_request("r5", "refused", Some("Je ne publie rien à l'extérieur."), Some(publish), None),
+        french_request("r6", "cancelled", Some("Demande annulée."), None, None),
+        french_request("r7", "done", Some("Demande annulée."), Some("réunion introuvable"), None),
+    ] {
+        db.insert_request(&r).unwrap();
+    }
+    let expected = |id: &str| -> (Option<&str>, Option<&str>, Option<&str>) {
+        match id {
+            "r1" => (None, None, Some("“codex exec” failed: boom")),
+            "r2" => (None, None, Some("given up after 3 attempts")),
+            "r3" => (Some("Confidential meeting: no search."), None, Some("confidential meeting: no AI calls")),
+            "r4" => (
+                Some("Unavailable with the local AI: it only writes summaries."),
+                None,
+                Some(
+                    "unavailable with the local AI: it only writes summaries. Choose an AI agent in Settings → Agent to ask questions, correlate with the code or check actions",
+                ),
+            ),
+            "r5" => (
+                Some("I never publish anything outside."),
+                Some(
+                    "I never publish anything outside (Slack, Jira, Confluence, GitLab, Datadog…). \
+                     Ask instead for “a draft of …”: you will publish it yourself.",
+                ),
+                None,
+            ),
+            "r6" => (Some("Request cancelled."), None, None),
+            "r7" => (Some("Demande annulée."), Some("réunion introuvable"), None),
+            _ => unreachable!("{id}"),
+        }
+    };
+    let check = |r: &Request| {
+        assert_eq!((r.summary.as_deref(), r.answer_md.as_deref(), r.error.as_deref()), expected(&r.id), "{}", r.id);
+    };
+
+    let detail: MeetingDetail =
+        serde_json::from_value(crate::api::dispatch(&core, "get_meeting", serde_json::json!({ "id": "m1" })).await.unwrap()).unwrap();
+    assert_eq!(detail.requests.len(), 7);
+    detail.requests.iter().for_each(check);
+    let recent: Vec<Request> =
+        serde_json::from_value(crate::api::dispatch(&core, "recent_requests", serde_json::json!({ "limit": 10 })).await.unwrap()).unwrap();
+    assert_eq!(recent.len(), 7);
+    recent.iter().for_each(check);
+
+    // An event about a row written in French (a request cancelled or announced again).
+    let mut events = core.subscribe();
+    core.inner.emit(CoreEvent::Request(db.get_request("r1").unwrap().unwrap()));
+    let Ok(CoreEvent::Request(r)) = events.try_recv() else { panic!("request announced") };
+    check(&r);
+    core.shutdown();
+}

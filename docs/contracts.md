@@ -171,7 +171,11 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `error`. A request is only set `running` from `queued` or `running` (never after a
   cancellation), and an end never replaces a cancellation, for a request or a job; a job's end is
   only recorded by the run that claimed it (`jobs.claim`). `requests.error` is written in the
-  settings' language. Every failure
+  settings' language. Whatever language a row was written in (older versions wrote French), the
+  `Request`s that `get_meeting`, `recent_requests` and `steno://request` return carry `error`, and
+  the `summary` and `answer_md` of a `refused` or `cancelled` request, in the settings' language when
+  the text is a known core message; the summary and answer of other requests are left as they are.
+  Every failure
   after a request is `running` ends it. The payload of a question about a project also holds its
   `project_id`.
 - **Agent out of quota** (`AgentError::QuotaExhausted`, see §3): a `report`, `correlate`,
