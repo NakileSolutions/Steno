@@ -683,6 +683,28 @@ test.describe('réglages', () => {
     await expect(page.getByLabel('Jouer sur')).toHaveCount(0);
   });
 
+  test('appearance radio group: arrow keys move the selection, Tab leaves the group (#296)', async ({ page }) => {
+    await open(page, '/settings?section=profile');
+    const look = page.getByRole('radiogroup', { name: 'Apparence' });
+    await look.getByRole('radio', { name: 'Auto', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    const light = look.getByRole('radio', { name: 'Clair', exact: true });
+    await expect(light).toBeFocused();
+    await expect(light).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Tab');
+    expect(await look.evaluate((g) => g.contains(document.activeElement))).toBe(false);
+  });
+
+  test('Actions / Decisions tabs: arrow keys switch the panel (#296)', async ({ page }) => {
+    await open(page, '/actions');
+    const tabs = page.getByRole('tablist', { name: 'Affichage' });
+    await tabs.getByRole('tab', { name: 'Actions', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    const decisions = tabs.getByRole('tab', { name: 'Décisions', exact: true });
+    await expect(decisions).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Décisions' })).toBeVisible();
+  });
+
   test('agent IA : changer d’agent remet à vide ce qui n’existe plus', async ({ page }) => {
     await open(page, '/settings?section=agent');
     const card = page.getByRole('group', { name: 'Modèles et réflexion' });

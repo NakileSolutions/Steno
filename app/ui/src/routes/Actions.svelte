@@ -10,6 +10,7 @@
   import { initial, ownerName, speakerColor, speakerName } from '../lib/components/speakers';
   import { t } from '../lib/i18n.svelte';
   import { pickable, projects } from '../lib/projects.svelte';
+  import { roving } from '../lib/roving';
 
   let view = $state<'actions' | 'decisions'>('actions');
   let status = $state<'open' | 'done' | 'all'>('open');
@@ -71,11 +72,13 @@
   <div class="inner">
     <div class="row head">
       <h1 class="grow">{t('Décisions & actions')}</h1>
-      <div class="seg-ctl" role="tablist" aria-label={t('Affichage')}>
-        <button role="tab" aria-selected={view === 'actions'} onclick={() => (view = 'actions')}>{t('Actions')}</button>
-        <button role="tab" aria-selected={view === 'decisions'} onclick={() => (view = 'decisions')}>{t('Décisions')}</button>
+      <div class="seg-ctl" role="tablist" aria-label={t('Affichage')} use:roving>
+        <button id="atab-actions" role="tab" aria-selected={view === 'actions'} aria-controls="apanel" onclick={() => (view = 'actions')}>{t('Actions')}</button>
+        <button id="atab-decisions" role="tab" aria-selected={view === 'decisions'} aria-controls="apanel" onclick={() => (view = 'decisions')}>{t('Décisions')}</button>
       </div>
     </div>
+
+    <div id="apanel" role="tabpanel" aria-labelledby="atab-{view}">
 
     <div class="filters row wrap">
       {#if view === 'actions'}
@@ -141,6 +144,7 @@
         <div class="empty"><Icon name="actions" size={24} stroke={1.5} /><p>{t('Aucune décision sur la période.')}</p></div>
       {/if}
     {/if}
+    </div>
   </div>
 </div>
 

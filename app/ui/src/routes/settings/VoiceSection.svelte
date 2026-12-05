@@ -11,6 +11,7 @@
   import { staleVariants } from '../../lib/wake';
   import { stopPhrase } from '../../lib/listening';
   import { t, tk, tn } from '../../lib/i18n.svelte';
+  import { roving } from '../../lib/roving';
 
   let { settings = $bindable(), ensureSaved }: { settings: Settings; ensureSaved: () => Promise<void> } = $props();
 
@@ -174,7 +175,7 @@
 <div class="field">
   <div class="field-label">{t('Retour sonore')}<span class="hint">{t('Quand une commande est détectée. Jamais dans l’audio de l’appel.')}</span></div>
   <div class="field-body">
-    <div class="seg-ctl" role="radiogroup" aria-label={t('Retour sonore')}>
+    <div class="seg-ctl" role="radiogroup" aria-label={t('Retour sonore')} use:roving>
       {#each [['none', t('Aucun')], ['system', t('Son système')], ['headset', t('Casque uniquement')]] as [v, l]}
         <button role="radio" aria-checked={settings.voice.feedback === v} onclick={() => (settings.voice.feedback = v as Settings['voice']['feedback'])}>{l}</button>
       {/each}
