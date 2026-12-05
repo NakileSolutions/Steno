@@ -270,7 +270,9 @@ impl Session {
         })?;
         let mut seg = seg;
         if me {
-            if !private && self.echo.check_me(seg.id, a, b, text) {
+            // Private sentences too: the loudspeaker echo of the call heard while the aside key is
+            // held is not part of the request (issue #228). The mark keeps the sentence private.
+            if self.echo.check_me(seg.id, a, b, text) {
                 self.inner.db.mark_echo(seg.id)?;
                 seg.is_echo = true;
                 self.echo_ids.insert(seg.id);
@@ -293,6 +295,10 @@ impl Session {
                 // Seuls les apartés déclenchés par le raccourci forment une demande.
                 if self.aside || self.aside_flush_at.is_some() {
                     self.aside_buf.push((seg.id, seg.text.clone()));
+                    // Key released: give the call channel's copy of an echo time to arrive.
+                    if let Some(at) = self.aside_flush_at {
+                        self.aside_flush_at = Some(at.max(Instant::now() + ASIDE_ECHO_GUARD));
+                    }
                 }
             } else {
                 let u = Utterance { id: seg.id, t0: a, t1: b, text: seg.text.clone() };
@@ -318,6 +324,9 @@ impl Session {
 
     pub(super) fn flush_aside(&mut self) {
         self.aside_flush_at = None;
+        // Sentences found to be an echo of the call after they were buffered are left out.
+        let echo_ids = &self.echo_ids;
+        self.aside_buf.retain(|(id, _)| !echo_ids.contains(id));
         if self.aside_buf.is_empty() {
             return;
         }
