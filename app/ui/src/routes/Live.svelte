@@ -431,7 +431,7 @@
                 <div class="body-c">
                   {#if !cont}
                     {#if !/^Eux-\d+$/.test(seg.speaker)}<span class="who">{name}</span>
-                    {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} title={t('Nommer cet intervenant')}>{name}</button>{/if}
+                    {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} aria-label={t('Renommer {name}', { name })} title={t('Nommer cet intervenant')}>{name}</button>{/if}
                   {/if}
                   <p class="text">
                     {#if seg.private}<span class="priv"><Icon name="lock" size={11} /> {t('Aparté')}</span>{/if}

@@ -210,12 +210,19 @@ test.describe('réunions', () => {
     await open(page, '/meetings/daily-orion?tab=transcript');
     const detail = page.getByRole('region', { name: 'Détail de la réunion' });
     // Sans nom donné, « Eux-2 » s'affiche « Intervenant 2 ».
-    await detail.locator('.toolbar').getByRole('button', { name: 'Intervenant 2', exact: true }).click();
+    await detail.locator('.toolbar').getByRole('button', { name: 'Renommer Intervenant 2', exact: true }).click();
     const input = detail.getByLabel('Nom affiché pour Eux-2');
     await input.fill('Paul');
     await input.press('Enter');
-    await expect(detail.locator('.toolbar').getByRole('button', { name: /^Paul\s*Eux-2$/ })).toBeVisible();
-    await expect(detail.locator('.seg .who').getByRole('button', { name: /Paul/ }).first()).toBeVisible();
+    // Focus goes back to the renamed speaker's button, not to the top of the page.
+    const renamed = detail.locator('.toolbar').getByRole('button', { name: 'Renommer Paul', exact: true });
+    await expect(renamed).toBeFocused();
+    await expect(renamed).toContainText('Eux-2');
+    await expect(detail.locator('.seg .who').getByRole('button', { name: 'Renommer Paul', exact: true }).first()).toBeVisible();
+    // Escape cancels and also gives focus back.
+    await renamed.click();
+    await detail.getByLabel('Nom affiché pour Eux-2').press('Escape');
+    await expect(renamed).toBeFocused();
     // Conservé au rechargement du détail.
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Revue d'architecture/ }).click();
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Daily ORION/ }).click();

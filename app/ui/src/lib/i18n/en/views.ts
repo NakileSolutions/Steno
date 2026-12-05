@@ -298,6 +298,7 @@ const en: Record<string, string> = {
   'Nom affiché pour {label}': 'Display name for {label}',
   'Moi': 'Me',
   '{label} — cliquer pour renommer': '{label} — click to rename',
+  'Renommer {name}': 'Rename {name}',
   'Intervenants': 'Speakers',
   'Les phrases dites en aparté ne sont jamais envoyées à l’IA': 'Sentences spoken aside are never sent to the AI',
   'Afficher les phrases privées': 'Show private sentences',
