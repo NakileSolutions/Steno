@@ -73,7 +73,10 @@ impl Session {
             }
             LiveCmd::Calendar { from, to, reply } => self.request_calendar(from, to, reply),
             LiveCmd::WakeTest { seconds, reply } => {
-                if self.send(SidecarCommand::WakeTest { seconds }) {
+                // Outside a meeting, the language live transcription would use by default; during
+                // one, the sidecar keeps the language of its `start`.
+                let language = self.inner.settings().live_language();
+                if self.send(SidecarCommand::WakeTest { seconds, language }) {
                     self.wake_waiters.push(reply);
                 } else {
                     let _ = reply.send(Err(anyhow!("la capture audio n'est pas disponible (sidecar absent)")));

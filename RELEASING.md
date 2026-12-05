@@ -110,13 +110,16 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
 
 - `main` only accepts pull requests, with green CI and signed commits. The ruleset requires the
   `CI` check (`.github/rulesets/main.json`), which passes only when every CI job passed or was
-  skipped by its path filter.
+  skipped by its path filter. The files in `.github/rulesets/` are the source of truth for the
+  branch and tag rulesets: `scripts/check-rulesets.sh` (read-only) shows how the rulesets
+  GitHub enforces differ from them; apply a file with
+  `gh api -X PUT repos/NakileSolutions/Steno/rulesets/<id> --input .github/rulesets/<file>.json`.
 - Only the version pull request changes the version number.
 - Tags are signed with the SSH release key. The real checks are the **Release** workflow
   (keys read from `main`, tagged commit on `main`) and the app (keys compiled in, tag on
-  `main`): `git verify-tag` against `crates/steno-core/release-signers`. The tag ruleset's
-  `required_signatures` rule does not protect much: administrators bypass the ruleset and are
-  the only ones allowed to create tags. To change keys: first release, signed with the old
+  `main`): `git verify-tag` against `crates/steno-core/release-signers`. The tag ruleset
+  (`.github/rulesets/tags.json`) only stops tags from being created, moved or deleted by
+  anyone but administrators; it does not require signatures, which those checks verify. To change keys: first release, signed with the old
   key, a version that adds the new key to that file on `main` (and to `RELEASE_SIGNERS` in
   `scripts/install.sh`: a test keeps them identical), then sign the following versions with
   the new one. Each key line allows the `git` (tags) and `steno-release` (checksums)
@@ -125,7 +128,11 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
   version that carries `SHA256SUMS.sig`; older versions are still checked with their
   attestation (GitHub CLI needed). A test checks it is not after the next release.
 - A published tag is never moved or deleted: if something is wrong, release the next version.
-- `X.Y.Z` versions only. A tag with a suffix (`v0.5.0-rc1`) is published as a
-  **pre-release** and is never offered to installed apps.
+- `X.Y.Z` versions only, and no pre-release channel: a tag with a suffix (`v0.5.0-rc1`) starts
+  no release workflow, and `scripts/bump-version.sh`, `scripts/sign-release.sh` and
+  `scripts/install.sh` refuse such a version (a core test keeps them in step). To let testers
+  try a risky change first, point them to the packages its pull request's CI builds (the
+  unsigned `.deb` artifact, kept a week; `scripts/install.sh` does not install it), then
+  release `X.Y.Z` once they are happy.
 - Prebuilt packages exist for Apple Silicon Macs and Debian / Ubuntu amd64 only. Other
   machines (Intel Macs, arm64 Linux, other distributions) build from source.

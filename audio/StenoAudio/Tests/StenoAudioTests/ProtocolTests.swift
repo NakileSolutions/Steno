@@ -371,6 +371,10 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"wake_test","seconds":8}"#), .success(.wakeTest(seconds: 8)))
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"wake_test"}"#), .success(.wakeTest(seconds: 8)))
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"wake_test","seconds":600}"#), .success(.wakeTest(seconds: 30)))
+        XCTAssertEqual(CommandParser.parse(#"{"cmd":"wake_test","seconds":8,"language":" EN "}"#),
+                       .success(.wakeTest(seconds: 8, language: "en")))
+        XCTAssertEqual(CommandParser.parse(#"{"cmd":"wake_test","seconds":8,"language":""}"#),
+                       .success(.wakeTest(seconds: 8, language: nil)))
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"permissions"}"#), .success(.permissions))
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"shutdown"}"#), .success(.shutdown))
         XCTAssertEqual(CommandParser.parse(#"{"cmd":"diarize","meeting_id":"m1","audio_dir":"/a/b"}"#),

@@ -470,9 +470,7 @@ impl Controller {
         let (models, active) = (self.models.clone(), self.session_active.clone());
         std::thread::spawn(move || {
             done.wait(None);
-            if !active.load(Ordering::SeqCst) {
-                models.unload();
-            }
+            unload_if_idle(&models, &active);
         });
     }
 
@@ -491,6 +489,7 @@ impl Controller {
             return;
         }
         let (pulse, device) = (self.pulse.clone(), self.input_selection.clone().filter(|d| self.devices.inputs.iter().any(|i| &i.id == d)));
+        let active = self.session_active.clone();
         std::thread::spawn(move || {
             let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
             let b = buf.clone();
@@ -512,6 +511,9 @@ impl Controller {
             }
             let samples = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
             finish_wake_test(models.recognizer_for_wake_test(), samples);
+            // A test from Settings outside any capture: like the end of a capture, the idle
+            // sidecar does not keep the model in memory (a capture started meanwhile keeps it).
+            unload_if_idle(&models, &active);
         });
     }
 
@@ -528,6 +530,13 @@ impl Controller {
                 log::send(&Outgoing::State(CaptureState::Stopped));
             }
         }
+    }
+}
+
+/// Frees the transcription model unless a capture runs: memory goes back to its idle level.
+fn unload_if_idle(models: &SpeechModels, active: &AtomicBool) {
+    if !active.load(Ordering::SeqCst) {
+        models.unload();
     }
 }
 

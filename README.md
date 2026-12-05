@@ -339,7 +339,11 @@ session's sound server.
 
 Debian package instead: `make deb` produces `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`); the models are then downloaded on
-first launch.
+first launch. Use one or the other: `make install` stops when the `steno` package is installed
+(two "Sténo" entries in the menu, and `~/.local/bin/steno` would hide the packaged CLI). Remove
+the package first (`sudo apt remove steno`; your data in `~/.local/share/Steno` is kept), or run
+`make install FORCE=1`. Installing the package with `scripts/install.sh` removes a previous
+build from source.
 
 Linux specifics:
 - **Video-conferencing apps**: the unofficial Teams client (Teams for Linux), Slack, Zoom,
@@ -366,6 +370,9 @@ Linux specifics:
   the meeting keeps its live transcript; the summary still follows the project's language.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
+- **Old Word `.doc` files** (context documents) need `antiword` or `catdoc`. The `.deb`
+  recommends `catdoc`, which `apt` installs by default; otherwise run `sudo apt install catdoc`.
+  `.docx`, `.odt`, PDF and spreadsheets work out of the box.
 
 ### After installation
 
@@ -414,7 +421,9 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 
 **Logs**: `steno.log` (the app) and `update.log` (updates) are in that `logs/` folder. They stay
 bounded: when a file is over 10 MB, it is renamed to `steno.log.1` (or `update.log.1`), replacing
-the previous one, at the next start of Sténo (at the next update for `update.log`).
+the previous one, at the next start of Sténo (at the next update for `update.log`). More detail
+in the log (`RUST_LOG=debug`) and every other environment variable Sténo reads:
+[`docs/environment-variables.md`](docs/environment-variables.md).
 
 ## Usage
 
@@ -436,6 +445,24 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 running it again repairs a registration that still points to a former `steno` (after moving from
 `make install` to the `.deb`, for instance). For OpenCode, add a local MCP server that runs
 `steno mcp` to its configuration by hand ([docs/adapters.md](docs/adapters.md)).
+
+### Team settings
+
+A team can share a starter configuration: transcription vocabulary, voice verbs, words that
+keep a meeting out of correlation, excluded meeting titles, shorter retention. Start from
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (made-up values), or
+export your own: Settings → Import / export → "Generate TOML", or
+`steno settings export team-settings.toml`. Each member imports it from the same screen (choose
+the file or paste it) or with `steno settings import team-settings.toml`; `steno settings show`
+prints the result.
+
+The file holds no path and no personal data. An import never changes your name, role, theme,
+devices, shortcuts, export folder, custom agent command or chosen agents, nor your API key,
+automatic update and consent reminder choices. Vocabulary, correlation exclusions and excluded
+titles are added to yours, never removed; retention can only get shorter and tool-call budgets
+only smaller; automatic correlation is never turned on; a call app the file adds comes disabled.
+The interface language and the consent message are shared when the file has them. Full rules:
+[`docs/contracts.md`](docs/contracts.md) §4.
 
 ## Privacy
 

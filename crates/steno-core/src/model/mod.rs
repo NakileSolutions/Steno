@@ -355,6 +355,8 @@ pub struct Job {
     pub attempts: i64,
     pub created_at: String,
     pub error: Option<String>,
+    /// Earliest start (UTC, RFC 3339): a summary's context delay, an agent's quota, a deferral.
+    pub not_before: Option<String>,
     /// Claim this run of the job was started under (`Db::claim_job`).
     #[serde(skip)]
     pub claim: Option<String>,
