@@ -171,7 +171,9 @@ into `steno.log`. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the side
 The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same usage
 descriptions as `audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription`,
 `NSAudioCaptureUsageDescription`, `NSCalendarsFullAccessUsageDescription` and
-`NSCalendarsUsageDescription`.
+`NSCalendarsUsageDescription`. Those texts are French; macOS shows the English or French ones of
+`app/src-tauri/macos/<lang>.lproj/InfoPlist.strings` (copied into `Contents/Resources` by
+`bundle.macOS.files`) according to the system language: change all three files together.
 
 ### TCC permissions: who holds them?
 
