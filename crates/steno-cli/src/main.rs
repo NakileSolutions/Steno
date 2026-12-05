@@ -369,6 +369,20 @@ fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
     Ok(code)
 }
 
+/// When a pending job that is not due yet will start (its `not_before`, still to come); `None`
+/// for a job that can run now or is running.
+fn scheduled_later(j: &steno_core::model::Job, now: jiff::Timestamp) -> Option<jiff::Timestamp> {
+    let at = steno_protocol::parse_rfc3339(j.not_before.as_deref()?)?.timestamp();
+    (j.status == "pending" && at > now).then_some(at)
+}
+
+/// `at` in local time: "à 10:47" today, "le 06/12/2026 à 10:47" another day.
+fn local_time(at: jiff::Timestamp, now: jiff::Timestamp) -> String {
+    let tz = jiff::tz::TimeZone::system();
+    let (at, now) = (at.to_zoned_datetime(tz.clone()), now.to_zoned_datetime(tz));
+    if at.date() == now.date() { at.strftime("à %H:%M").to_string() } else { at.strftime("le %d/%m/%Y à %H:%M").to_string() }
+}
+
 /// The request once it is no longer queued or running; `None` when `timeout` seconds pass first.
 async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<Option<steno_core::model::Request>> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
@@ -769,9 +783,19 @@ async fn run() -> Result<ExitCode> {
             let core = open_core(None)?;
             // Only the app's core reaches the audio sidecar: the CLI leaves these jobs to it.
             let for_the_app = |j: &steno_core::model::Job| j.status == "pending" && j.kind.needs_the_sidecar();
+            let now = jiff::Timestamp::now();
             for j in core.db().pending_jobs()? {
-                let note = if for_the_app(&j) { " — attend l'app Sténo" } else { "" };
-                outln!("#{} {} {} ({}, essais {}){note}", j.id, j.kind, j.meeting_id.as_deref().unwrap_or_default(), j.status, j.attempts)?;
+                let note = match scheduled_later(&j, now) {
+                    Some(at) => format!(" — prévue {}", local_time(at, now)),
+                    None if for_the_app(&j) => " — attend l'app Sténo".into(),
+                    None => String::new(),
+                };
+                let about = match (&j.meeting_id, j.payload.get("project_id").and_then(|p| p.as_i64())) {
+                    (Some(m), _) => m.clone(),
+                    (None, Some(p)) => format!("projet {p}"),
+                    (None, None) => String::new(),
+                };
+                outln!("#{} {} {about} ({}, essais {}){note}", j.id, j.kind, j.status, j.attempts)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -782,6 +806,11 @@ async fn run() -> Result<ExitCode> {
                 let left = core.db().pending_jobs()?.iter().filter(|j| for_the_app(j)).count();
                 if left > 0 {
                     eprintln!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement.");
+                }
+                let now = jiff::Timestamp::now();
+                let later: Vec<jiff::Timestamp> = core.db().pending_jobs()?.iter().filter_map(|j| scheduled_later(j, now)).collect();
+                if let Some(next) = later.iter().min() {
+                    eprintln!("{} tâche(s) prévue(s) plus tard, la prochaine {}.", later.len(), local_time(*next, now));
                 }
             }
         }
