@@ -539,13 +539,14 @@ Structure (valeurs par défaut) :
     "prefixes": ["ok", "dis", "hey"],
     "variants": [],              // accepted forms of the wake word, whatever it is now: not tied to the word they were made for;
                                  // after a wake word change, the Voice screen flags those closer to the previous word and removes them in one click
-    "verbs": {
-      "search": ["cherche", "recherche", "regarde", "trouve"],
-      "check": ["vérifie", "confirme"],
-      "note": ["note", "ajoute une action", "retiens"],
-      "recap": ["résume", "récap", "récapitule"],
-      "cancel": ["annule"],
-      "stop": ["arrête l'écoute", "arrête d'écouter", "arrête la transcription", "termine la réunion", "fin de la réunion"]
+    "verbs": {                   // French then English: both languages are recognized by default
+      "search": ["cherche", "recherche", "regarde", "trouve", "search", "find", "look up", "look for"],
+      "check": ["vérifie", "confirme", "check", "verify", "confirm"],
+      "note": ["note", "ajoute une action", "retiens", "take a note", "add an action", "remember"],
+      "recap": ["résume", "récap", "récapitule", "summarize", "summarise", "recap"],
+      "cancel": ["annule", "cancel"],
+      "stop": ["arrête l'écoute", "arrête d'écouter", "arrête la transcription", "termine la réunion", "fin de la réunion",
+               "stop listening", "end the meeting"]
     },
     "feedback": "system",
     "feedback_device": null
@@ -1028,7 +1029,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `import_archive` | `data: string` (base64, 32 MB at most), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ArchiveImportOutcome`: each file imported in its own transaction ("`.steno` files", Archives): a meeting file as by `import_meeting_file`, into `projectId` (none: no project); a project file as by `import_project_file`, into the project already imported from a file of the same project when it is not archived, otherwise into a new one; `confidential` and `update` as there. A file that cannot be read, or whose import fails, is listed with its reason and nothing of it is written; the others are imported. Never merged. One `steno://meetings` at the end, when something was written. Refused, writing nothing, for an unknown or archived `projectId`, and as `inspect_archive` refuses the archive |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
-| `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
+| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 summary hits (`report`), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
 | `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
 | `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |
