@@ -304,7 +304,7 @@ fn purge_expired_transcripts(inner: &Inner) -> Result<usize> {
     let age = jiff::SignedDuration::try_from_hours(i64::from(days) * 24);
     // A retention reaching past the oldest representable date has nothing to purge.
     let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) else { return Ok(0) };
-    // Same format as `meetings.started_at`, which the purge compares as text.
+    // Compared as an instant with `meetings.started_at`, whatever offset each was written with.
     let n = inner.db.purge_transcripts_before(&steno_protocol::iso8601(&cutoff))?;
     if n > 0 {
         tracing::info!("retention: {n} transcript sentences deleted");

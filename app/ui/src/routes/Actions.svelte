@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { href } from '../lib/router.svelte';
-  import type { Action, ActionFilter, Decision, MeetingSummary } from '../lib/types';
+  import type { Action, ActionFilter, Decision } from '../lib/types';
   import { dayLabel, shortDate } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -21,9 +21,12 @@
   let actions = $state<Action[]>([]);
   let allOwners = $state<string[]>([]);
   let decisions = $state<Decision[]>([]);
-  let meetings = $state<MeetingSummary[]>([]);
 
+  // Quick filter changes: only the answer to the last request is shown.
+  let actionsSeq = 0;
+  let decisionsSeq = 0;
   async function loadActions() {
+    const my = ++actionsSeq;
     const f: ActionFilter = {};
     if (status !== 'all') f.status = status;
     if (owner) f.owner = owner;
@@ -31,17 +34,26 @@
     if (to) f.to = to;
     if (project) f.projectId = Number(project);
     try {
-      actions = await api.listActions(f);
+      const list = await api.listActions(f);
+      if (my === actionsSeq) actions = list;
     } catch (e) {
       toastError(e);
     }
   }
-  async function loadOthers() {
+  async function loadDecisions() {
+    const my = ++decisionsSeq;
     try {
-      const [all, decs, ms] = await Promise.all([api.listActions({}), api.listDecisions(from || undefined, project ? Number(project) : undefined), api.listMeetings({ limit: 500 })]);
+      const decs = await api.listDecisions(from || undefined, project ? Number(project) : undefined);
+      if (my === decisionsSeq) decisions = decs.filter((d) => !to || d.created_at.slice(0, 10) <= to);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  /** Everyone who owns an action, whatever the filters. */
+  async function loadOwners() {
+    try {
+      const all = await api.listActions({});
       allOwners = [...new Set(all.map((a) => a.owner).filter(Boolean) as string[])].sort();
-      decisions = decs.filter((d) => !to || d.created_at.slice(0, 10) <= to);
-      meetings = ms;
     } catch (e) {
       toastError(e);
     }
@@ -50,11 +62,17 @@
   $effect(() => {
     void [status, owner, from, to, project];
     loadActions();
-    loadOthers();
   });
-  onMount(() => onEvent('steno://meetings', () => { loadActions(); loadOthers(); }));
+  $effect(() => {
+    void [from, to, project];
+    loadDecisions();
+  });
+  onMount(() => {
+    loadOwners();
+    return onEvent('steno://meetings', () => { loadActions(); loadDecisions(); loadOwners(); });
+  });
 
-  const title = (id: string) => meetings.find((m) => m.id === id)?.title ?? t('Réunion');
+  const title = (item: Action | Decision) => item.meeting_title ?? t('Réunion');
 
   async function toggle(a: Action, done: boolean) {
     try {
@@ -114,7 +132,7 @@
               <div class="grow">
                 <p class="txt">{a.text}</p>
                 <p class="sub small">
-                  <a href={href(`/meetings/${a.meeting_id}`)}><Icon name="meetings" size={12} />{a.meeting_title ?? title(a.meeting_id)}</a>
+                  <a href={href(`/meetings/${a.meeting_id}`)}><Icon name="meetings" size={12} />{title(a)}</a>
                   {#if a.meeting_started_at}<span class="sep">·</span>{dayLabel(a.meeting_started_at)}{/if}
                 </p>
               </div>
@@ -134,7 +152,7 @@
               <span class="bullet" aria-hidden="true"><Icon name={d.replaced_in ? 'swap' : 'check'} size={11} stroke={2.2} /></span>
               <div class="grow">
                 <p class="txt">{d.text}</p>
-                <p class="sub small"><a href={href(`/meetings/${d.meeting_id}`)}><Icon name="meetings" size={12} />{title(d.meeting_id)}</a><span class="sep">·</span>{dayLabel(d.created_at)}</p>
+                <p class="sub small"><a href={href(`/meetings/${d.meeting_id}`)}><Icon name="meetings" size={12} />{title(d)}</a><span class="sep">·</span>{dayLabel(d.created_at)}</p>
                 {#if d.replaced_in}<p class="sub small">{t('Remplacée par : {text}', { text: d.replaced_by ?? '' })}</p>{/if}
               </div>
             </li>

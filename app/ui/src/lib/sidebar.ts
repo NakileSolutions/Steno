@@ -52,6 +52,10 @@ export class SidebarController {
   private pointer = { edge: false, panel: false };
   /** Focus clavier ou champ actif dans le panneau : il reste ouvert. */
   private held = false;
+  /** Window too narrow for the docked sidebar (text zoomed in): shown collapsed whatever the
+   *  saved mode, which is kept for when the window is wide again. */
+  private narrow = false;
+  private saved: SidebarMode;
   private timer: unknown = null;
   private readonly t: Timers;
   private readonly onChange?: (s: SidebarState) => void;
@@ -59,6 +63,7 @@ export class SidebarController {
 
   constructor(o: SidebarOptions) {
     this.mode = o.collapsed ? 'collapsed' : 'expanded';
+    this.saved = this.mode;
     this.t = o.timers;
     this.onChange = o.onChange;
     this.persist = o.persist;
@@ -105,14 +110,24 @@ export class SidebarController {
   // ---- États durables ----
 
   setMode(mode: SidebarMode) {
+    this.saved = mode;
+    this.persist?.(mode === 'collapsed');
+    this.apply(this.narrow ? 'collapsed' : mode);
+  }
+  private apply(mode: SidebarMode) {
     this.cancel();
     this.pointer = { edge: false, panel: false };
     this.held = false;
     const changed = mode !== this.mode || this.peek !== 'hidden';
     this.mode = mode;
     this.peek = 'hidden';
-    this.persist?.(mode === 'collapsed');
     if (changed) this.emit();
+  }
+  /** The window became too narrow for the docked sidebar, or wide enough again. Not saved. */
+  setNarrow(on: boolean) {
+    if (on === this.narrow) return;
+    this.narrow = on;
+    this.apply(on ? 'collapsed' : this.saved);
   }
   collapse() {
     this.setMode('collapsed');
@@ -122,6 +137,15 @@ export class SidebarController {
   }
   /** Bascule (bouton, ⌘\) : depuis l'aperçu, la barre est épinglée. */
   toggle() {
+    // Narrow window: the sidebar cannot be docked; it opens over the content until closed.
+    if (this.narrow) {
+      if (this.peek === 'shown') this.dismiss();
+      else {
+        this.show();
+        this.held = true;
+      }
+      return;
+    }
     this.setMode(this.mode === 'expanded' ? 'collapsed' : 'expanded');
   }
   /** Épingle l'aperçu : la barre redevient déployée durablement. */

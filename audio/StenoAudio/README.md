@@ -3,18 +3,31 @@
 Swift binary launched by the Sténo core. It only turns audio into text:
 
 - **microphone** capture (`me` channel) with `AVAudioEngine` and voice processing (echo cancellation);
+  when voice processing cannot start (Bluetooth headset in a call, some aggregates), direct
+  capture through the HAL, without echo cancellation, for the rest of the capture;
 - capture of **video-call app audio** (`them` channel) through a Core Audio *process tap* on the
-  whole process tree of the captured apps: Teams, Slack, Zoom, browser… (macOS 14.2+);
+  whole process tree of the captured apps: Teams, Slack, Zoom, browser… (macOS 14.2+); for an
+  **in-person meeting** (`start.room`), the microphone alone, without tap or voice processing;
 - resampling to 16 kHz mono, **VAD** (Silero via FluidAudio, energy-based fallback), splitting into
   utterances (ending after `silence_ms` of silence or 25 s), **Parakeet TDT v3 transcription**
-  on the Neural Engine, vocabulary correction;
+  on the Neural Engine, a filter for the short phrases the model invents on noise
+  (« Thank you. »), vocabulary correction;
+- aside (`aside`), **pause** (`pause` / `resume`: silence on both channels) and microphone muted
+  in Sténo (`mute`);
+- wake word test (`wake_test`): records a few seconds of microphone and returns the raw
+  transcription;
 - call detection in the watched video-call apps (list set by the core, `watch` command) and
   reading of the call title (accessibility);
-- on-demand offline diarization of `them.wav`;
+- end-of-meeting **retranscription** (`retranscribe`): each sentence again from the kept WAV
+  files, with Canary 1B v2 and the language forced;
+- on-demand offline diarization of `them.wav` (`me.wav` for an in-person meeting);
+- reading of the macOS **calendar** (`calendar_events`, EventKit, read only, optional
+  permission) and system permission prompts on request (`request_permission`);
 - listing of **audio devices** (microphones, outputs), microphone selection (at `start` or during
   capture) and a discreet detection sound cue on the chosen output.
 
-It talks to the core in **JSON lines** over stdin/stdout, as specified in `docs/contracts.md` §2.
+It talks to the core in **JSON lines** over stdin/stdout, as specified in `docs/contracts.md` §2,
+which lists every command and message (this README does not repeat it).
 Logs go **only to stderr**. No data leaves the Mac (only the first launch downloads the models
 from Hugging Face, via FluidAudio).
 
@@ -51,6 +64,8 @@ any), `--list-audio-processes [--apps teams,slack]`
 (diagnostic of the audio processes seen by Core Audio, with the app recognized for each: Teams
 only by default), `--prefetch-models`, and the two spike modes described below. The `--apps`
 option accepts the IDs of the built-in catalog: `teams`, `slack`, `zoom`, `meet` (browsers).
+`--spike-compare-asr <file.wav>…` transcribes the same files with Parakeet v3 and with Canary 1B
+v2 (French forced), to compare them.
 
 ## Watched video-call apps
 
@@ -145,13 +160,18 @@ In `app/src-tauri/tauri.conf.json`:
 ```
 
 Tauri then copies the binary to `Steno.app/Contents/MacOS/steno-audio` and signs it with the app
-(ad hoc signing is enough). On the Rust side, the core launches it with `tauri-plugin-shell`
-(`app.shell().sidecar("steno-audio")`) or `std::process::Command`, writes commands to stdin
-and reads stdout line by line. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the sidecar
-cleanly.
+(ad hoc signing is enough). On the Rust side, the app picks the program (`sidecar_spec` in
+`app/src-tauri/src/lib.rs`): the command in `STENO_SIDECAR` if set (development, e.g.
+`steno replay <file.jsonl>`), otherwise `steno-audio` next to the app's executable
+(`Contents/MacOS`), otherwise `steno-audio` from the `PATH`. The core starts it as a Tokio child
+process (`SidecarProcess::spawn` in `crates/steno-core/src/sidecar.rs`, through
+`paths::async_command`), writes commands to stdin and reads stdout line by line; stderr is copied
+into `steno.log`. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the sidecar cleanly.
 
-The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same keys as
-`audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription`.
+The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same usage
+descriptions as `audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription`,
+`NSAudioCaptureUsageDescription`, `NSCalendarsFullAccessUsageDescription` and
+`NSCalendarsUsageDescription`.
 
 ### TCC permissions: who holds them?
 
@@ -337,24 +357,28 @@ End of stdin stops the sidecar.
 | `Output.swift` | serialized stdout output (one line per message), stderr logs, utilities |
 | `Controller.swift` | command handling, capture lifecycle |
 | `CaptureSession.swift` | microphone + tap + two channels, tap recreation (processes appeared or changed), aside, levels |
-| `ChannelPipeline.swift` | per channel: stream gaps, WAV, VAD, segmenter, ASR, vocabulary |
+| `ChannelPipeline.swift` | per channel: stream gaps, WAV, VAD, segmenter, ASR, hallucination filter, vocabulary |
 | `CallMonitor.swift` | watched apps (every 2 s): processes per app, debounced call state per app, window reading (accessibility) |
 | `CallTitleHeuristics.swift` | pure call-title heuristics (Teams, Slack, Zoom, Meet, default) |
 | `ProcessTap.swift` | Core Audio process tap + private aggregate (around the default output) + IOProc |
 | `RealtimeAudio.swift` | real-time path: IOProc → lock-free ring → processing queue (`RealtimeSampleBridge`), sample rate tracking, Objective-C exception catching |
 | `Sources/StenoAudioRT/` | C / Objective-C: lock-free sample ring written from the IO thread, `@try/@catch` wrapper for AVAudioEngine |
 | `MicCapture.swift` | `AVAudioEngine` microphone with AEC, microphone selection, fallback and resumption, restart on device change |
+| `HALInputCapture.swift` | direct microphone capture through the HAL (IOProc on the input device, no AVAudioEngine, never touches the output), used when voice processing cannot start |
 | `AudioDevices.swift` | devices: HAL reading, transport classification, filtering, sorting (pure functions), debounced listeners, setting the device of an AVAudioEngine node |
 | `FeedbackPlayer.swift` | `play` sound cue: (pure) synthesis and separate playback engine |
 | `Resampler.swift` | mono mixdown, `AVAudioConverter` to 16 kHz |
 | `Segmenter.swift` | VAD protocol, energy VAD, utterance segmenter |
 | `Transcriber.swift` | `SpeechRecognizer` / `SpeechBackend` protocols, model loading |
+| `HallucinationFilter.swift` | drops the phrases the model invents on noise (near-silent utterance, lone English interjection, very short low-confidence phrase) |
 | `VocabularyCorrector.swift` | dictionary-based correction (case, accents, separators) |
 | `SpelledLetters.swift` | spelled-out acronyms and lone letters (« p d f » → « PDF », « plan b » → « plan B »), before the vocabulary |
-| `FluidAudioBackend.swift` | **only file depending on FluidAudio** (Parakeet, Silero, diarization) |
+| `FluidAudioBackend.swift` | **only file depending on FluidAudio** (Parakeet, Canary, Silero, diarization) |
+| `Retranscriber.swift` | `retranscribe`: each sentence read again from `me.wav` / `them.wav` at its bounds and transcribed with Canary 1B v2, language forced |
 | `Diarizer.swift` | formatting of speaker turns (`S1`, `S2`…) |
 | `WavWriter.swift` | 16-bit 16 kHz mono WAV (only if `keep_audio`), files with mode 0600 |
-| `Permissions.swift` | microphone / system audio / accessibility state |
+| `Permissions.swift` | microphone / system audio / accessibility / calendar state, system prompts (`request_permission`) |
+| `Calendar.swift` | `calendar_events`: macOS calendar events and their attendees (EventKit, read only) |
 | `Levels.swift` | RMS levels in dBFS, emitted at most 4 times per second |
 | `CoreAudioUtils.swift` | HAL property access, property listeners |
 | `Spikes.swift` | `--spike-record`, `--spike-transcribe` modes, diagnostics (`--list-audio-processes`, `--list-devices`), prefetching |
@@ -403,8 +427,11 @@ Notable choices:
 - A failed `diarize`, `retranscribe` or `wake_test` answers `diarize_failed`,
   `retranscribe_failed` or `wake_test_failed` whatever the cause (audio file missing, models
   unavailable, microphone denied, processing failure); `message` gives the cause.
-- `stop` waits for in-progress utterances to be transcribed (at most 15 s) before emitting
-  `state stopped`.
+- `stop` waits, with no time limit, for in-progress utterances to be transcribed before emitting
+  `state stopped` (`Controller.stop`). The core bounds that wait: without `state stopped` within
+  5 s it shuts the process down and starts a new one, so that a late segment never lands in the
+  next meeting (`crates/steno-core/src/live/session.rs`). Only `shutdown` limits its own flush
+  (5 s).
 - Devices: `start.input_device` absent ≠ `null` (absent = last remembered choice). The microphone
   choice persists from one capture to the next. `device_missing` is emitted only once per absence
   of the microphone (no 30 s rate limiter, unlike other capture errors). Transport classification

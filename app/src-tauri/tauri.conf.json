@@ -23,6 +23,7 @@
         "minWidth": 860,
         "minHeight": 560,
         "visible": false,
+        "zoomHotkeysEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "transparent": true,

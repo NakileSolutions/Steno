@@ -63,6 +63,8 @@
     loading = true;
     try {
       settings = await api.getSettings();
+      // Asked here, ticked by default: saving this step registers Sténo to start at login.
+      settings.profile.launch_at_login ??= true;
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -136,8 +138,14 @@
   $effect(() => {
     if (settings && STEPS[step].id === 'wake') checkWake(settings.voice.wake_word);
   });
+  // Detected once, when the step is first shown (the agent CLI runs each time); « Rafraîchir »
+  // asks again. Not keyed on an empty list: an agent with no MCP server answers [] (issue #451).
+  let connectorsAsked = false;
   $effect(() => {
-    if (STEPS[step].id === 'connectors' && !connectors.length) refreshConnectors();
+    if (STEPS[step].id === 'connectors' && !connectorsAsked) {
+      connectorsAsked = true;
+      refreshConnectors();
+    }
   });
 
   async function persist() {
@@ -313,6 +321,12 @@
             {/each}
           </div>
         {/if}
+        {#if STEPS[step].id === 'permissions'}
+          <label class="check toggle login">
+            <span>{t('Ouvrir Sténo à l’ouverture de session')}<span class="faint small block">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></span>
+            <input class="switch" type="checkbox" role="switch" bind:checked={settings.profile.launch_at_login} />
+          </label>
+        {/if}
 
         <div class="nav row">
           {#if step > 0}<button class="btn" onclick={() => goTo(step - 1)}>{t('Précédent')}</button>{/if}
@@ -407,6 +421,7 @@
   .errc { color: var(--err); }
   .warnc { color: var(--warn); }
   .strict { gap: 10px; }
+  .login { gap: 16px; }
   .later { display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; }
   .later :global(.icon) { margin-top: 3px; flex: none; }
   .later a { color: var(--accent-text); font-weight: 500; }

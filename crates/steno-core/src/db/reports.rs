@@ -307,6 +307,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: None,
                 })
             })?;
             rows.collect()
@@ -317,9 +318,9 @@ impl Db {
     pub fn list_decisions(&self, since: Option<&str>, project_id: Option<i64>) -> Result<Vec<Decision>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
+                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by, m.title FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
                  WHERE (?1 IS NULL OR m.started_at >= ?1) AND (?2 IS NULL OR m.project_id = ?2) \
-                 ORDER BY m.started_at DESC, d.id",
+                 ORDER BY unixepoch(m.started_at) DESC, d.id",
             )?;
             let rows = st.query_map(params![since, project_id], |r| {
                 Ok(Decision {
@@ -329,6 +330,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: r.get(6)?,
                 })
             })?;
             rows.collect()
@@ -343,8 +345,8 @@ impl Db {
                 "SELECT d.id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
                  WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 \
                    AND (d.replaced_in IS NULL OR d.replaced_in = ?2) AND COALESCE(d.text, '') <> '' \
-                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
-                 ORDER BY m.started_at DESC, d.id LIMIT 30",
+                   AND unixepoch(m.started_at) < (SELECT unixepoch(started_at) FROM meetings WHERE id = ?2) \
+                 ORDER BY unixepoch(m.started_at) DESC, d.id LIMIT 30",
             )?;
             let rows = st.query_map(params![project_id, meeting_id], |r| {
                 Ok(CarriedDecision { id: r.get(0)?, text: r.get(1)?, meeting_start: r.get(2)? })
@@ -384,7 +386,7 @@ impl Db {
                  m.title, m.started_at, s.display_name \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
                  LEFT JOIN speakers s ON s.meeting_id=a.meeting_id AND s.label=a.owner \
-                 WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY m.started_at DESC, a.id",
+                 WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY unixepoch(m.started_at) DESC, a.id",
             )?;
             let rows = st.query_map([project_id], listed_action_row)?;
             rows.collect()
@@ -403,7 +405,7 @@ impl Db {
                    AND (?3 IS NULL OR m.started_at >= ?3) \
                    AND (?4 IS NULL OR substr(m.started_at,1,10) <= ?4) \
                    AND (?5 IS NULL OR m.project_id = ?5) \
-                 ORDER BY a.status='done', m.started_at DESC, a.id",
+                 ORDER BY a.status='done', unixepoch(m.started_at) DESC, a.id",
             )?;
             let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], listed_action_row)?;
             rows.collect()

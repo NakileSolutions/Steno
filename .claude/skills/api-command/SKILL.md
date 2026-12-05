@@ -27,7 +27,9 @@ Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app
 4. **Tauri** — the domain's file in `app/src-tauri/src/commands/`: a
    `#[tauri::command] pub(crate) async fn` with the same name and arguments (`snake_case` Rust
    parameters: Tauri maps `meeting_id` to the `meetingId` key); register it in
-   `generate_handler![…]` in `app/src-tauri/src/lib.rs`. Never a synchronous command that blocks the main thread.
+   `generate_handler![…]` in `app/src-tauri/src/lib.rs`. Never a synchronous command that blocks the main thread:
+   a command that calls the core is `async fn` or `#[tauri::command(async)]` (blocking work in
+   `spawn_blocking`); `core_commands_run_off_the_main_thread` in `lib.rs` lists the few exceptions.
 5. **Client** — `app/ui/src/lib/api.ts`: a typed method calling `call('my_command', {…})`
    (**camelCase** keys, e.g. `{ meetingId }`: a `snake_case` key is silently ignored by Tauri, and
    the e2e tests only catch it if `api.rs` reads the same name); types in `app/ui/src/lib/types.ts`.

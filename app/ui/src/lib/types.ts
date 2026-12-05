@@ -105,6 +105,8 @@ export type Decision = {
   replaced_in?: string | null;
   /** Texte de la décision qui l'a remplacée. */
   replaced_by?: string | null;
+  /** Title of its meeting, given by `list_decisions` only. */
+  meeting_title?: string | null;
 };
 
 export type Action = {
@@ -526,7 +528,16 @@ export type Settings = {
     /** Compte rendu par l'IA locale pour les réunions confidentielles (D-001), si un modèle est téléchargé. */
     confidential_local_summary: boolean;
   };
-  profile: { name: string; role: string; team: string; jira_key_pattern: string; theme?: 'auto' | 'light' | 'dark'; language?: 'auto' | 'fr' | 'en' };
+  profile: {
+    name: string;
+    role: string;
+    team: string;
+    jira_key_pattern: string;
+    theme?: 'auto' | 'light' | 'dark';
+    language?: 'auto' | 'fr' | 'en';
+    /** Desktop app: start at login, in the menu bar without a window (`null` until chosen). */
+    launch_at_login?: boolean | null;
+  };
   /** Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso (enregistrés sur cet ordinateur). */
   report: ReportSettings;
   /** Mises à jour : vérification (API GitHub publique) et installation automatique hors réunion. */

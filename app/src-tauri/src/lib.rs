@@ -6,6 +6,7 @@
 //! safety proof).
 
 mod actions;
+mod autostart;
 mod commands;
 mod island;
 mod notify;
@@ -239,12 +240,16 @@ fn needs_answers_refresh(ev: &CoreEvent) -> bool {
 
 /// Settings saved by any process: this app's windows, `steno settings import`, `steno init`,
 /// or `steno serve` (the core reloads them, `reload_settings_if_changed`). Language or shortcut:
-/// native menu labels; the island may be turned on or off; then shortcuts and theme.
+/// native menu labels; the island may be turned on or off; then shortcuts, theme and launch at
+/// login (once at start instead, `autostart::apply_at_start`).
 fn settings_changed(app: &tauri::AppHandle, core: &Core) {
     tray::relabel(app);
     island::refresh(app, &core.live_state());
     let (a, c) = (app.clone(), core.clone());
-    let _ = app.run_on_main_thread(move || apply_native_settings(&a, &c));
+    let _ = app.run_on_main_thread(move || {
+        apply_native_settings(&a, &c);
+        autostart::apply(&a, c.settings().profile.launch_at_login);
+    });
 }
 
 /// Applies the current settings to what the system holds for the app: the global shortcuts
@@ -387,25 +392,9 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
         tracing::warn!("app menu Quit item: {e}");
     }
     apply_native_settings(app.handle(), &core);
+    autostart::apply_at_start(app.handle(), &core, first_run);
     if first_run {
-        use tauri_plugin_autostart::ManagerExt;
-        if !app.autolaunch().is_enabled().unwrap_or(false) {
-            let _ = app.autolaunch().enable();
-        }
         tray::show_main(app.handle(), None);
-    } else {
-        // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
-        // lancement avec le chemin et les arguments actuels.
-        use tauri_plugin_autostart::ManagerExt;
-        match app.autolaunch().is_enabled() {
-            Ok(true) => {
-                if let Err(e) = app.autolaunch().enable() {
-                    tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
-                }
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
-        }
     }
     let args: Vec<String> = std::env::args().collect();
     let action = shortcuts::cli_action(&args);
@@ -732,6 +721,62 @@ mod tests {
         let mut contract: Vec<&str> = steno_core::api::COMMANDS.to_vec();
         contract.sort();
         assert_eq!(registered, contract);
+    }
+
+    /// A command without `async` runs on the main thread: while it waits for the database (the
+    /// daily backup, a write from the CLI), every window, the menu and the shortcuts freeze.
+    /// Every command that calls the core is `async` (or `#[tauri::command(async)]`), except the
+    /// few that must run on the main thread, listed here with their reason.
+    #[test]
+    fn core_commands_run_off_the_main_thread() {
+        const MAIN_THREAD: &[&str] = &[
+            // Only a send on the live session's channel, and the order matters: holding the
+            // aside button sends on then off back to back, which the async runtime could swap.
+            "set_aside",
+            "set_mic_muted",
+        ];
+        let sources = [
+            include_str!("commands/live.rs"),
+            include_str!("commands/meetings.rs"),
+            include_str!("commands/projects.rs"),
+            include_str!("commands/settings.rs"),
+            include_str!("commands/system.rs"),
+        ];
+        let mut found = Vec::new();
+        let mut on_main_thread = Vec::new();
+        for src in sources {
+            for item in src.split("#[tauri::command").skip(1) {
+                let (attr, rest) = item.split_once(']').unwrap();
+                let fn_at = rest.find("fn ").unwrap();
+                let name = rest[fn_at + 3..].split(['(', '<']).next().unwrap().trim();
+                let is_async = attr.contains("async") || rest[..fn_at].contains("async");
+                // The body, braces matched from the first one after the signature.
+                let open = fn_at + rest[fn_at..].find('{').unwrap();
+                let mut depth = 0;
+                let close = rest[open..]
+                    .char_indices()
+                    .find_map(|(i, c)| {
+                        depth += match c {
+                            '{' => 1,
+                            '}' => -1,
+                            _ => 0,
+                        };
+                        (depth == 0).then_some(open + i)
+                    })
+                    .unwrap();
+                found.push(name);
+                if !is_async && rest[open..close].contains("st.core") {
+                    on_main_thread.push(name);
+                }
+            }
+        }
+        // Every module is scanned: the commands found are the commands registered.
+        let mut registered: Vec<&str> = steno_core::api::COMMANDS.to_vec();
+        registered.sort();
+        found.sort();
+        assert_eq!(found, registered);
+        on_main_thread.sort();
+        assert_eq!(on_main_thread, MAIN_THREAD, "commands calling the core on the main thread");
     }
 
     /// The startup error dialog says what failed, in the settings' language, and where the log is.

@@ -8,7 +8,12 @@ impl Db {
 
     /// Supprime les transcriptions des réunions plus anciennes que la date donnée.
     pub(crate) fn purge_transcripts_before(&self, before: &str) -> Result<usize> {
-        self.with(|c| c.execute("DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE started_at < ?1)", [before]))
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE unixepoch(started_at) < unixepoch(?1))",
+                [before],
+            )
+        })
     }
 
     /// Deletes every meeting and project, refused while a meeting is being listened to (listening

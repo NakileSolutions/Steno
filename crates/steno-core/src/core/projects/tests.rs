@@ -168,6 +168,38 @@ fn suggestions_from_the_history() {
     assert!(core.suggest_projects().unwrap().is_empty());
 }
 
+/// Two series of the same size: the one held most recently comes first, whatever offset each
+/// meeting was written with (here New York at 13:30 UTC, after Paris at 08:00 UTC).
+#[test]
+fn suggested_series_compare_instants() {
+    let core = core();
+    for (id, title, started_at) in [
+        ("o1", "Comité Orion", "2026-11-23T09:00:00+01:00"),
+        ("o2", "Comité Orion", "2026-11-30T09:00:00+01:00"),
+        ("v1", "Point Vega", "2026-11-23T08:30:00-05:00"),
+        ("v2", "Point Vega", "2026-11-30T08:30:00-05:00"),
+    ] {
+        core.db()
+            .insert_meeting(&Meeting {
+                id: id.into(),
+                title: Some(title.into()),
+                title_source: Some("user".into()),
+                started_at: started_at.into(),
+                ended_at: None,
+                status: "done".into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: None,
+            })
+            .unwrap();
+    }
+    let s = core.suggest_projects().unwrap();
+    assert_eq!(s.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Point Vega", "Comité Orion"]);
+}
+
 /// The project's language wins over the settings' for the summary; an unknown code is refused.
 #[test]
 fn project_language_reaches_the_report() {
@@ -881,6 +913,47 @@ fn replaced_decisions() {
     core.delete_meeting("w3").unwrap();
     let d = db.decisions("w1").unwrap();
     assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (None, None));
+}
+
+/// A project whose meetings are summarized in German (#230): the next meeting's report request and
+/// the project brief still get the open questions of the last summary.
+#[test]
+fn open_questions_of_a_summary_in_another_language_are_carried() {
+    let core = core();
+    let db = core.db();
+    let p = core.create_project("Orion").unwrap().project.id;
+    let at = |id: &str, day: u8, status: &str| {
+        db.insert_meeting(&Meeting {
+            id: id.into(),
+            title: Some("Lenkungsausschuss Orion".into()),
+            title_source: Some("user".into()),
+            started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+            ended_at: None,
+            status: status.into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: Some(p),
+        })
+        .unwrap();
+    };
+    at("w1", 23, "done");
+    at("w2", 30, "planned");
+    db.save_report(
+        "w1",
+        "# Lenkungsausschuss\n\n## Offene Fragen <!-- Open questions -->\n- Wer entscheidet?\n\n## Meine Notizen <!-- My notes -->\n- x\n",
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+
+    let m = db.get_meeting("w2").unwrap().unwrap();
+    let c = crate::report::report_context(&core.inner, &m).unwrap().carried.unwrap();
+    assert_eq!(c.questions, "- Wer entscheidet?");
+    assert_eq!(core.project_brief(p, Some("w2")).unwrap().questions, "- Wer entscheidet?");
 }
 
 #[test]

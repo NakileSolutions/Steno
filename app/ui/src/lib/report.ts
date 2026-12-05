@@ -26,6 +26,16 @@ function kind(heading: string): 'brief' | 'changes' | 'decisions' | 'actions' | 
   return null;
 }
 
+/** A summary in another language than French or English ends each heading with its English one
+ *  in a comment (`## Offene Fragen <!-- Open questions -->`, #230): heading shown without it, kind
+ *  read from either. */
+function readHeading(raw: string): { heading: string; k: ReturnType<typeof kind> } {
+  const m = /^(.*?)\s*<!--(.*?)-->\s*$/.exec(raw);
+  if (!m) return { heading: raw, k: kind(raw) };
+  const heading = m[1].trim() || m[2].trim();
+  return { heading, k: kind(m[1]) ?? kind(m[2]) };
+}
+
 /** Une section dont le corps est vide ou « — » ne mérite pas de carte. */
 export function isEmptyBody(body: string): boolean {
   return !body.replace(/[\s\-*—–•|]/g, '');
@@ -58,7 +68,7 @@ export function splitReport(md: string): ReportParts {
       const h2 = /^##\s+(.+?)\s*#*\s*$/.exec(line);
       if (h2) {
         flush();
-        cur = { k: kind(h2[1]), heading: h2[1], body: [] };
+        cur = { ...readHeading(h2[1]), body: [] };
         continue;
       }
     }
