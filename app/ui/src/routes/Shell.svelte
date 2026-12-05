@@ -21,6 +21,8 @@
   import ProjectImportDialog from '../lib/components/ProjectImportDialog.svelte';
   import ArchiveImportDialog from '../lib/components/ArchiveImportDialog.svelte';
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
+  import ContextDialog from '../lib/components/ContextDialog.svelte';
+  import { requestStop, stopDialog, stopNow } from '../lib/stop.svelte';
   import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
@@ -141,7 +143,7 @@
   async function startStop() {
     busy = true;
     try {
-      if (isLive) await api.stopMeeting();
+      if (isLive) await requestStop();
       else {
         await api.startMeeting();
         navigate('/live');
@@ -341,6 +343,9 @@
 <ProjectImportDialog />
 <ArchiveImportDialog />
 <PasswordDialog />
+{#if stopDialog.meetingId}
+  <ContextDialog meetingId={stopDialog.meetingId} mode="stop" bind:open={stopDialog.open} onstop={stopNow} />
+{/if}
 
 <style>
   .shell {
