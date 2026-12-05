@@ -1461,7 +1461,9 @@ export function createMockBackend(): Backend {
           }
         }
       }
-      return hits.slice(0, 100);
+      // Like the core: at most 100 sentences, then at most 100 summary lines.
+      const kind = (k: SearchHit['kind']) => hits.filter((h) => h.kind === k).slice(0, 100);
+      return [...kind('segment'), ...kind('report')];
     },
     list_actions: (a) => {
       const f = (a.filter ?? {}) as ActionFilter;
