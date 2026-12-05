@@ -322,7 +322,7 @@ test.describe('écoute', () => {
     await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
     await expect(live.getByText(/Traitement/).first()).toBeVisible();
     // Stopped by voice, without touching the window: screen readers are told (#288).
-    await expect(live.locator('.sr-only[role="status"]')).toHaveText('Écoute arrêtée : compte rendu en préparation.');
+    await expect(live.locator('.sr-only[role="status"]:not([data-request-status])')).toHaveText('Écoute arrêtée : compte rendu en préparation.');
     await expect(live.getByText('Appel Teams détecté :')).toBeVisible({ timeout: 8000 });
     await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Refinement ORION/ }).click();
@@ -339,9 +339,27 @@ test.describe('écoute', () => {
     await live.getByRole('button', { name: 'Envoyer' }).click();
     const card = live.locator('article.req', { hasText: 'Poste ça sur Slack' });
     await expect(card.getByText('Refusée', { exact: true })).toBeVisible();
+    await expect(live.getByRole('status').and(live.locator('[data-request-status]'))).toHaveText('Demande refusée : Poste ça sur Slack');
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
     await expect(live.getByText(/Traitement/).first()).toBeVisible();
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
+  });
+
+  test('live feed: screen readers are told when the answer to a question arrives (#289)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    const status = live.getByRole('status').and(live.locator('[data-request-status]'));
+    await expect(status).toHaveText('');
+    await live.getByLabel('Demander à Sténo').fill('Qu’a-t-on décidé pour la démo ?');
+    await live.getByLabel('Demander à Sténo').press('Enter');
+    await expect(live.locator('article.req', { hasText: 'Qu’a-t-on décidé pour la démo ?' })).toBeVisible();
+    await expect(status).toHaveText('');
+    await expect(status).toHaveText('Réponse prête pour « Qu’a-t-on décidé pour la démo ? » : Deux tickets proches, rien dans le code.', { timeout: 10_000 });
+    // Polite: the focus stays where it was.
+    await expect(live.getByLabel('Demander à Sténo')).toBeFocused();
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   });
 
   test('live feed: "Afficher la réponse" keeps the focus and toggles the answer (#290)', async ({ page }) => {
@@ -392,7 +410,7 @@ test.describe('écoute', () => {
     await open(page, '/live');
     const live = main(page);
     // Screen readers are told each change of the listening (#288): same region, new text.
-    const announcer = live.locator('.sr-only[role="status"]');
+    const announcer = live.locator('.sr-only[role="status"]:not([data-request-status])');
     await expect(announcer).toHaveText('');
     await live.getByRole('button', { name: /présentiel/ }).click();
     await expect(announcer).toHaveText('Écoute démarrée.');
