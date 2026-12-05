@@ -226,6 +226,8 @@ const en: Record<string, string> = {
   'au': 'to',
   'Effacer les filtres': 'Clear filters',
   'Fait : {text}': 'Done: {text}',
+  'Action marquée comme faite.': 'Action marked as done.',
+  'Action rouverte.': 'Action reopened.',
   'Aucune action en attente.': 'No pending actions.',
   'Aucune action.': 'No actions.',
   'En retard :': 'Overdue:',

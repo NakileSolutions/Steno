@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { href } from '../lib/router.svelte';
   import type { Action, ActionFilter, Decision } from '../lib/types';
   import { dayLabel, shortDate } from '../lib/format';
-  import { toastError } from '../lib/ui.svelte';
+  import { refocusList, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { isOverdue } from '../lib/group';
   import { initial, ownerName, speakerColor, speakerName } from '../lib/components/speakers';
@@ -74,11 +74,30 @@
 
   const title = (item: Action | Decision) => item.meeting_title ?? t('Réunion');
 
+  let list: HTMLUListElement | undefined = $state();
+  let statusFilter: HTMLSelectElement | undefined = $state();
+  let announcement = $state('');
+
+  /** Said by the status region; emptied first so that the same message twice is read twice. */
+  async function announce(message: string) {
+    announcement = '';
+    await tick();
+    announcement = message;
+  }
+
   async function toggle(a: Action, done: boolean) {
     try {
       await api.setActionStatus(a.id, done ? 'done' : 'open');
       a.status = done ? 'done' : 'open';
-      if (status !== 'all') setTimeout(loadActions, 600);
+      announce(done ? t('Action marquée comme faite.') : t('Action rouverte.'));
+      if (status === 'all') return;
+      // The row leaves the filtered list shortly after: the focus goes on to the next action
+      // instead of falling back to the top of the window (issue #291).
+      const index = actions.indexOf(a);
+      setTimeout(async () => {
+        await loadActions();
+        await refocusList(list, 'input.tick', index, statusFilter);
+      }, 600);
     } catch (e) {
       toastError(e);
     }
@@ -100,7 +119,7 @@
 
     <div class="filters row wrap">
       {#if view === 'actions'}
-        <select class="input" bind:value={status} aria-label={t('Statut')}>
+        <select class="input" bind:value={status} bind:this={statusFilter} aria-label={t('Statut')}>
           <option value="open">{t('À faire')}</option>
           <option value="done">{t('Faites')}</option>
           <option value="all">{t('Toutes')}</option>
@@ -123,9 +142,10 @@
       {/if}
     </div>
 
+    <p class="sr-only" role="status">{announcement}</p>
     {#if view === 'actions'}
       {#if actions.length}
-        <ul class="list">
+        <ul class="list" bind:this={list}>
           {#each actions as a (a.id)}
             <li class:done={a.status === 'done'}>
               <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggle(a, e.currentTarget.checked)} aria-label={t('Fait : {text}', { text: a.text })} />
