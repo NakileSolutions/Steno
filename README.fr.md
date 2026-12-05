@@ -476,6 +476,27 @@ relancer la commande répare une déclaration qui pointe encore vers un ancien `
 passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
 configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
 
+### Réglages d'équipe
+
+Une équipe peut partager une configuration de départ : vocabulaire de transcription, verbes de
+la voix, mots qui tiennent une réunion à l'écart de la corrélation, titres de réunion exclus,
+conservation plus courte. Partez de
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (valeurs inventées), ou
+exportez les vôtres : Réglages → Import / export → « Générer le TOML », ou
+`steno settings export reglages-equipe.toml`. Chaque membre l'importe depuis le même écran
+(choisir le fichier ou coller son contenu) ou avec `steno settings import reglages-equipe.toml` ;
+`steno settings show` affiche le résultat.
+
+Le fichier ne contient ni chemin ni donnée personnelle. Un import ne change jamais votre nom,
+votre rôle, votre thème, vos périphériques, vos raccourcis, votre dossier d'export, votre commande
+d'agent personnalisée ni vos agents choisis, pas plus que vos choix de clé d'API, de mise à jour
+automatique et de rappel du consentement. Le vocabulaire, les exclusions de corrélation et les
+titres exclus s'ajoutent aux vôtres, sans rien retirer ; la conservation ne peut que raccourcir et
+les budgets d'appels d'outils que baisser ; la corrélation automatique n'est jamais activée ; une
+app de visio ajoutée par le fichier arrive désactivée. La langue de l'interface et le message de
+consentement sont partagés quand le fichier les contient. Toutes les règles :
+[`docs/contracts.md`](docs/contracts.md) §4 (en anglais).
+
 ## Confidentialité
 
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
