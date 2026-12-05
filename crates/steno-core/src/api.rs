@@ -629,6 +629,37 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
 mod tests {
     use super::*;
 
+    /// Commands the contract test checks by name without running them: they touch the system, the
+    /// user's agents or the network, which a test suite must not need (#198).
+    const NOT_RUN_BY_TESTS: &[&str] = &[
+        "delete_all_data",
+        "start_meeting",
+        "stop_meeting",
+        "wake_test_record",
+        "detect_agents",
+        "doctor",
+        "refresh_connectors",
+        "test_agent",
+        "list_models",
+        // Download (network) or delete a model file.
+        "download_local_model",
+        "delete_local_model",
+        // Écrivent dans la configuration des agents de l'utilisateur.
+        "install_steno_skill",
+        "steno_skill_status",
+        // Asks GitHub for the latest release (curl, up to 20 s offline).
+        "check_update",
+    ];
+
+    /// Every command the contract test skips is still a command: a renamed one is not silently
+    /// run, or left out, by mistake.
+    #[test]
+    fn commands_not_run_by_tests_exist() {
+        for c in NOT_RUN_BY_TESTS {
+            assert!(COMMANDS.contains(c), "{c} is not a command");
+        }
+    }
+
     /// Command names of the "Commands" table of docs/contracts.md §5: the backticked name in
     /// the first cell of each row, from `### Commands` to the next heading.
     fn contract_commands(contract: &str) -> Vec<&str> {
@@ -676,14 +707,7 @@ mod tests {
         // dispatcher must know each of them.
         for c in COMMANDS {
             // Arguments vides : erreur d'argument possible, mais jamais « commande inconnue ».
-            if matches!(
-                *c,
-                "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
-                // Download (network) or delete a model file.
-                | "download_local_model" | "delete_local_model"
-                // Écrivent dans la configuration des agents de l'utilisateur.
-                | "install_steno_skill" | "steno_skill_status"
-            ) {
+            if NOT_RUN_BY_TESTS.contains(c) {
                 continue;
             }
             if let Err(m) = dispatch(&core, c, json!({})).await {
