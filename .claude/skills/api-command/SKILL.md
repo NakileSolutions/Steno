@@ -14,9 +14,9 @@ Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app
 
 ## Steps
 
-1. **Contract** — `docs/contracts.md` §5, "Commandes" table: one row
+1. **Contract** — `docs/contracts.md` §5, "Commands" table: one row
    `| \`my_command\` | arguments | return type |`. New type → §5 "Types (TypeScript)".
-   New event → §5 "Événements".
+   New event → §5 "Events".
 2. **Core** — the logic in `crates/steno-core/src/` (an `async` method on `Core`). An argument
    that brings data from outside (a file, a long text, a link) is checked with the helpers of
    `crates/steno-core/src/inbound/`, and its contract goes in `docs/contracts.md` §9 (Inputs).
