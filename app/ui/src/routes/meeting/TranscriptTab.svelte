@@ -5,7 +5,7 @@
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
   import { setQuery } from '../../lib/router.svelte';
-  import { copyText, scrollBehavior, slug, toast, toastError } from '../../lib/ui.svelte';
+  import { copyText, refocusList, scrollBehavior, slug, toast, toastError } from '../../lib/ui.svelte';
   import { saveExport, type ExportFormat } from '../../lib/exporting';
   import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
@@ -13,7 +13,6 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
-  import { refocusAfterRemoval } from '../../lib/refocus';
   import { transcriptLang } from '../../lib/contentLang.svelte';
 
   // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
@@ -93,7 +92,7 @@
   function removeSegment(id: number, index: number) {
     deletes.remove(id);
     // The focused button went with its sentence: focus the next sentence's, else the toolbar switch.
-    void refocusAfterRemoval(list, '[data-remove]', index, privateSwitch);
+    void refocusList(list, '[data-remove]', index, privateSwitch);
   }
 
   const kept = $derived(segments.filter((s) => !deletes.hidden.has(s.id)));

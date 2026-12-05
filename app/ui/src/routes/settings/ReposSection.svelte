@@ -2,11 +2,10 @@
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
   import type { Repo } from '../../lib/types';
-  import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, refocusList, toast, toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { upsertById } from '../../lib/group';
-  import { refocusAfterRemoval } from '../../lib/refocus';
 
   let repos = $state<Repo[]>([]);
   let loaded = $state(false);
@@ -49,7 +48,7 @@
       const index = repos.findIndex((x) => x.id === r.id);
       repos = repos.filter((x) => x.id !== r.id);
       // The focused button went with its folder: focus the next one's, else "Ajouter un dossier…".
-      await refocusAfterRemoval(list, '[data-remove]', index, addButton);
+      await refocusList(list, '[data-remove]', index, addButton);
     } catch (e) {
       toastError(e);
     }
