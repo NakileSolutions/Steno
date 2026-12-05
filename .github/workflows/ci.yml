@@ -27,10 +27,13 @@ concurrency:
 env:
   CARGO_BUILD_WARNINGS: deny
 
+# Every job sets timeout-minutes, about twice its longest run from a cold cache: GitHub's default
+# is 6 hours, which a hung test, sound server or runner would hold (a core test checks it).
 jobs:
   linux:
     name: Tests (cœur, CLI, politique lecture seule, UI)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -93,10 +96,12 @@ jobs:
           # The CI reporter is `line` (no HTML report): failure screenshots and error contexts
           # are written to test-results.
           path: app/ui/test-results
+          retention-days: 7
 
   lint:
     name: Format, lints and supply chain (rustfmt, clippy, rustdoc, cargo-deny)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -136,6 +141,7 @@ jobs:
   msrv:
     name: MSRV (Rust 1.91)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     # Keep in sync with `rust-version` in Cargo.toml. Cargo 1.91 ignores CARGO_BUILD_WARNINGS
     # (Cargo 1.97+), so RUSTFLAGS turns rustc warnings into errors here.
     env:
@@ -165,6 +171,7 @@ jobs:
   deb:
     name: Audio sidecar and Debian / Ubuntu package
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -221,10 +228,13 @@ jobs:
             || { echo "::error::Maintainer is not 'Name <e-mail>': publisher in tauri.conf.json"; exit 1; }
           test -n "$(dpkg-deb -f "$DEB" Homepage)" || { echo "::error::no Homepage: bundle.homepage in tauri.conf.json"; exit 1; }
           dpkg-deb -f "$DEB" Description | awk 'length($0) > 79 { print "::error::Description line over 80 columns: " $0; bad = 1 } END { exit bad }'
+      # Kept for a week, like every artifact here: an unsigned build of a pull request, for
+      # trying it out, not a release (scripts/install.sh only installs signed releases).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: steno-deb
           path: target/release/bundle/deb/*.deb
+          retention-days: 7
 
   # macOS runs only when it matters: on demand, or when a pull request or a push to main
   # touches macOS code (Swift sidecar, Tauri app, or the core and CLI that it bundles), the
@@ -232,6 +242,7 @@ jobs:
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       macos: ${{ steps.diff.outputs.macos }}
     steps:
@@ -257,6 +268,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable

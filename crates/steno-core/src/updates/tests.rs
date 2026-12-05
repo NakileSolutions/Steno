@@ -188,6 +188,26 @@ fn install_script_checks_the_macos_the_app_needs() {
     assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
 }
 
+#[test]
+fn workflow_artifacts_expire_within_a_week() {
+    // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
+    // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
+    for (name, workflow) in [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+    ] {
+        // Each step starts with `- `: the upload step runs from its `uses:` line to the next step.
+        let steps: Vec<&str> = workflow.split("\n      - ").collect();
+        let uploads: Vec<&&str> = steps.iter().filter(|s| s.contains("uses: actions/upload-artifact@")).collect();
+        assert!(!uploads.is_empty(), "{name}: no artifact upload found");
+        for upload in uploads {
+            let days = upload.lines().find_map(|l| l.trim().strip_prefix("retention-days:")).map(|d| d.trim().parse::<u32>());
+            assert!(matches!(days, Some(Ok(1..=7))), "{name}: an upload keeps its artifact more than 7 days:\n{upload}");
+        }
+    }
+}
+
 /// The `toolchain:` inputs of a workflow, with the job each one is in.
 fn workflow_toolchains(workflow: &str) -> Vec<(String, String)> {
     let mut job = String::new();
@@ -225,6 +245,35 @@ fn ci_and_releases_build_with_one_pinned_rust() {
     assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()), "not an exact X.Y.Z Rust version: {pinned:?}");
     assert!(pinned.iter().all(|(_, v)| v == version), "every CI and release job uses the same Rust: {pinned:?}");
     assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
+}
+
+#[test]
+fn every_workflow_job_has_a_timeout() {
+    // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
+    // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
+    for (name, workflow) in [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+    ] {
+        let mut jobs: Vec<(String, bool)> = Vec::new();
+        let lines = workflow.lines().skip_while(|l| *l != "jobs:").skip(1);
+        for line in lines {
+            // Jobs are the two-space-indented keys under `jobs:`.
+            if let Some(job) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !job.starts_with([' ', '#'])
+            {
+                jobs.push((job.to_string(), false));
+            } else if line.starts_with("    timeout-minutes: ")
+                && let Some(last) = jobs.last_mut()
+            {
+                last.1 = true;
+            }
+        }
+        assert!(!jobs.is_empty(), "{name}: no job found");
+        let missing: Vec<&str> = jobs.iter().filter(|(_, timeout)| !timeout).map(|(job, _)| job.as_str()).collect();
+        assert!(missing.is_empty(), "{name}: jobs without timeout-minutes: {missing:?}");
+    }
 }
 
 /// Local signing script (`make install` and `install.sh` run it on macOS).
