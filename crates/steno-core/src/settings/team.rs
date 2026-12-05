@@ -26,6 +26,8 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("profile", "theme"),
     // Whether this computer starts Sténo at login.
     ("profile", "launch_at_login"),
+    // Whether the `/` key searches: an accessibility choice of this user.
+    ("profile", "slash_search"),
 ];
 
 /// Removes the `PERSONAL_FIELDS` from settings read or written as TOML.

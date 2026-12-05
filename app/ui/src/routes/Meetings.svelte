@@ -261,7 +261,7 @@
           bind:value={query}
           oninput={loadSoon}
         />
-        <kbd>/</kbd>
+        {#if prefs.slashSearch}<kbd>/</kbd>{/if}
       </label>
       {#if showFilters}
         <div class="filters" id="mfilters">
@@ -423,7 +423,11 @@
       <div class="empty full">
         <Icon name="meetings" size={26} stroke={1.5} />
         <h2>{t('Sélectionnez une réunion')}</h2>
-        <p class="small"><Translated text={t('Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.')}>{#snippet slash()}<kbd>/</kbd>{/snippet}{#snippet arrows()}<kbd>↑</kbd> <kbd>↓</kbd>{/snippet}</Translated></p>
+        {#if prefs.slashSearch}
+          <p class="small"><Translated text={t('Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.')}>{#snippet slash()}<kbd>/</kbd>{/snippet}{#snippet arrows()}<kbd>↑</kbd> <kbd>↓</kbd>{/snippet}</Translated></p>
+        {:else}
+          <p class="small"><Translated text={t('Utilisez {arrows} pour parcourir la liste.')}>{#snippet arrows()}<kbd>↑</kbd> <kbd>↓</kbd>{/snippet}</Translated></p>
+        {/if}
       </div>
     {/if}
   </section>

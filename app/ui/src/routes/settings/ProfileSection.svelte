@@ -35,6 +35,10 @@
     <label class="check toggle"><span>{t('Ouvrir Sténo à l’ouverture de session')}</span><input class="switch" type="checkbox" role="switch" checked={settings.profile.launch_at_login ?? true} onchange={(e) => (settings.profile.launch_at_login = e.currentTarget.checked)} /></label>
 </SettingsRow>
 
+<SettingsRow label={t('Raccourci de recherche')} hint={t('Sans modificateur : désactivez-le si vous tapez « / » par erreur ou utilisez la dictée vocale (Contrôle vocal…).')}>
+    <label class="check toggle"><span>{t('Touche « / » pour chercher')}</span><input class="switch" type="checkbox" role="switch" checked={settings.profile.slash_search ?? true} onchange={(e) => (settings.profile.slash_search = e.currentTarget.checked)} /></label>
+</SettingsRow>
+
 <p class="intro muted">{t('Aide l’agent à rédiger les comptes rendus (« Moi » = vous). Le nom n’est jamais exporté.')}</p>
 <SettingsRow label={t('Nom')} for="p-name">
   <input id="p-name" class="input w" bind:value={settings.profile.name} />

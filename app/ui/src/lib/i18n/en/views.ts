@@ -186,6 +186,7 @@ const en: Record<string, string> = {
   'Détail de la réunion': 'Meeting details',
   'Sélectionnez une réunion': 'Select a meeting',
   'Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.': 'Use {slash} to search, {arrows} to browse the list.',
+  'Utilisez {arrows} pour parcourir la liste.': 'Use {arrows} to browse the list.',
   '{n} action': '{n} action',
   '{n} actions': '{n} actions',
 

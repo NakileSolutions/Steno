@@ -999,6 +999,24 @@ fn team_toml_keeps_launch_at_login_personal() {
     assert_eq!(merged.profile.launch_at_login, Some(true));
 }
 
+/// The `/` search shortcut (#271) is on in settings saved before it existed; turning it off is
+/// kept, never exported, and an import keeps the user's own choice.
+#[test]
+fn slash_search_defaults_on_and_stays_personal() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("profile", r#"{"name":"Camille","theme":"dark"}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert!(s.profile.slash_search);
+    let mut off = s.clone();
+    off.profile.slash_search = false;
+    off.save(&db).unwrap();
+    assert!(!Settings::load(&db).unwrap().profile.slash_search);
+    let t = off.to_team_toml().unwrap();
+    assert!(!t.contains("slash_search"), "{t}");
+    let merged = off.merge_team_toml("[profile]\nslash_search = true\n").unwrap();
+    assert!(!merged.profile.slash_search);
+}
+
 /// The team export starts with its format version, which an import reads and never keeps; an
 /// export made before it existed has none and still imports.
 #[test]

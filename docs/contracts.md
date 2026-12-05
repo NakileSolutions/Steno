@@ -674,7 +674,8 @@ Structure (default values):
                "confidential_local_summary": true },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
                "theme": "auto",    // auto | light | dark (native theme of every window)
-               "launch_at_login": true },  // desktop app: start at login (null until chosen)
+               "launch_at_login": true,    // desktop app: start at login (null until chosen)
+               "slash_search": true },     // the "/" key alone jumps to the search field
   "report": { "default_template": "standard",   // format used when the meeting picks none
               "ask_context_on_stop": false,      // context window on stop (otherwise one-click stop)
               "context_delay_s": 60,             // delay before writing, to add context (0 = immediate)
@@ -730,6 +731,10 @@ Structure (default values):
   unless the AI is local only or the meeting confidential, a field to ask about the live meeting. No text during an aside or for a
   confidential meeting. Hidden while the main window is in the foreground. The window is
   excluded from screen capture where macOS honours it (`content_protected`).
+- `profile.slash_search` (#271, personal, default `true`): the `/` key, pressed alone outside a
+  text field, focuses the screen's search field, or opens Search when the screen has none. It
+  can be turned off (WCAG 2.1.4: a single-character shortcut): `/` then does nothing, and the
+  `/` hints of Meetings and Search are hidden.
 - `profile.launch_at_login` (#406, personal): the desktop app starts at login, in the menu bar
   (status bar on Linux) without a window and without listening. The app applies it at start and
   after `save_settings` / `import_settings`: the system entry (`~/Library/LaunchAgents/Steno.plist`
@@ -776,7 +781,7 @@ Structure (default values):
   or repositories (no path, no personal data).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `profile.launch_at_login`, `audio.input_device`,
+  values): `profile.name`, `profile.role`, `profile.theme`, `profile.launch_at_login`, `profile.slash_search`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in

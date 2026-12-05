@@ -5,6 +5,7 @@
   import { router, href, setQuery } from '../lib/router.svelte';
   import type { Request, SearchHit } from '../lib/types';
   import { cleanSnippet, debounce, highlight, requestAnnouncement, shortDate, time, dayLabel } from '../lib/format';
+  import { prefs } from '../lib/prefs.svelte';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
@@ -153,7 +154,7 @@
           placeholder={t('Mot, ticket (APP-1234), service, personne…')}
           aria-label={t('Rechercher dans toutes les réunions')}
         />
-        <kbd>/</kbd>
+        {#if prefs.slashSearch}<kbd>/</kbd>{/if}
       </label>
       {#if projects.list.length}
         <select class="input projsel" bind:value={projectId} onchange={run} aria-label={t('Projet')}>
