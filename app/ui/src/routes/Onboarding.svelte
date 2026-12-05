@@ -117,8 +117,14 @@
   $effect(() => {
     if (settings && STEPS[step].id === 'wake') checkWake(settings.voice.wake_word);
   });
+  // Detected once, when the step is first shown (the agent CLI runs each time); « Rafraîchir »
+  // asks again. Not keyed on an empty list: an agent with no MCP server answers [] (issue #451).
+  let connectorsAsked = false;
   $effect(() => {
-    if (STEPS[step].id === 'connectors' && !connectors.length) refreshConnectors();
+    if (STEPS[step].id === 'connectors' && !connectorsAsked) {
+      connectorsAsked = true;
+      refreshConnectors();
+    }
   });
 
   async function persist() {
