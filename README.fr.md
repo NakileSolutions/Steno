@@ -404,7 +404,8 @@ pour que le menu n'affiche pas Sténo en double.
 
 **Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
 version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
-message, puis se ferme. Le détail est dans `steno.log`, dans
+message, puis se ferme. Dans le second cas, vos données sont intactes : réinstallez la version
+plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.log`, dans
 `~/Library/Application Support/Steno/logs/` sur Mac et `~/.local/share/Steno/logs/` sous Linux.
 
 ## Utilisation

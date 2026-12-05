@@ -380,7 +380,8 @@ build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop en
 menu does not show Sténo twice.
 
 **If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
-newer version after going back to an older one), it says why in a message, then quits. The
+newer version after going back to an older one), it says why in a message, then quits. In the
+latter case your data is intact: install the newer version again rather than deleting `steno.db`. The
 details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on macOS and
 `~/.local/share/Steno/logs/` on Linux.
 

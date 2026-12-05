@@ -19,8 +19,8 @@ static TABLE: &[(&str, &str)] = &[
     ("lecture de l'état de l'assistant de démarrage", "reading the onboarding state"),
     ("création de l'icône de la barre des menus", "creating the menu bar icon"),
     (
-        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : installez la dernière version",
-        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): install the latest version",
+        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
+        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
     ),
     ("agent inconnu : {}", "unknown agent: {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),

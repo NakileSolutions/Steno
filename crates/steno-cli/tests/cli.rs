@@ -683,6 +683,37 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// Back on an older Sténo after a migration: the CLI says, in the user's language, that the
+/// database comes from a newer version and that the data is intact, not a migration library error.
+#[test]
+fn newer_database_is_explained_in_the_user_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-newer-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let ok = steno(&h).arg("jobs").output().unwrap();
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    let db = h.join("steno.db");
+    rusqlite::Connection::open(&db).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let before = std::fs::read(&db).unwrap();
+    let out = steno(&h)
+        .arg("jobs")
+        .env("LANGUAGE", "en")
+        .env("LANG", "en_US.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("was written by a newer version of Sténo (schema version 99"), "{err}");
+    assert!(err.contains("your data is unchanged"), "{err}");
+    assert!(!err.contains("rusqlite_migration") && !err.contains("version plus récente"), "{err}");
+    assert_eq!(std::fs::read(&db).unwrap(), before, "the database must not be touched");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();

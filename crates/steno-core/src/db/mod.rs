@@ -102,7 +102,7 @@ impl Db {
             let known = i64::try_from(MIGRATIONS.len())?;
             if current > known {
                 anyhow::bail!(
-                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
+                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
                     path.display(),
                     MIGRATIONS.len()
                 );
