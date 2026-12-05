@@ -724,17 +724,20 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .seg-ctl button:hover { color: var(--text); }
+/* The lighter pill alone is 1.12:1 against the track: the inset ring is what reaches 3:1 in both
+   themes (WCAG 1.4.11). It is neutral and inside the button, so the blue focus outline around a
+   neighbouring segment cannot be mistaken for it. */
 .seg-ctl button[aria-selected='true'],
 .seg-ctl button[aria-pressed='true'],
 .seg-ctl button[aria-checked='true'] {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1.5px var(--text-2);
 }
 @media (prefers-color-scheme: dark) {
   .seg-ctl button[aria-selected='true'],
   .seg-ctl button[aria-pressed='true'],
-  .seg-ctl button[aria-checked='true'] { background: var(--surface-3); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+  .seg-ctl button[aria-checked='true'] { background: var(--surface-3); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1.5px var(--text-2); }
 }
 
 .scroll {
