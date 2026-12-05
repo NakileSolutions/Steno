@@ -477,8 +477,12 @@ async fn confidential_project_summary_withdrawn_or_turned_off() {
     c.save_settings(s).unwrap();
     let mut events = c.subscribe();
     std::fs::remove_file(&hold).unwrap();
-    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
-    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().status, "done");
+    // The summary is saved, then its speakers and drafts, then the meeting is marked done: wait for
+    // the mark, or the check can fall between the two.
+    wait_until("compte rendu local", 60, || {
+        c.db().get_report(&m.id).unwrap().is_some() && c.db().get_meeting(&m.id).unwrap().unwrap().status == "done"
+    })
+    .await;
     let runs = local_runs_with("Avenant secret");
     assert!(runs >= 2, "started over after the withdrawal");
     tokio::time::sleep(Duration::from_millis(500)).await;
