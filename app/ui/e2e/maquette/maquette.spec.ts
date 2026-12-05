@@ -1056,6 +1056,8 @@ test.describe('projets suggérés', () => {
 test.describe('projet au démarrage', () => {
   test('présélectionné d’après le titre, puis proposé pendant l’écoute', async ({ page }) => {
     await open(page, '/live');
+    // The fake backend starts with a detected Teams call, whose offer has no title field.
+    await page.evaluate(() => (window as unknown as { __stenoMock: { teams(active: boolean): boolean } }).__stenoMock.teams(false));
     const live = main(page);
     const picker = live.getByLabel('Projet de la réunion', { exact: true });
     await live.getByLabel('Titre de la réunion').fill('Daily ORION');
