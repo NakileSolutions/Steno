@@ -45,7 +45,7 @@
       <h2 id="plan-title">{t('Prévoir une réunion')}</h2>
       <label class="col">
         <span class="small muted">{t('Titre')}</span>
-        <!-- svelte-ignore a11y_autofocus -->
+        <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
         <input class="input" bind:value={title} autofocus aria-label={t('Titre de la réunion')} />
       </label>
       <div class="row two">
