@@ -13,7 +13,8 @@ import en from './i18n/en/index';
 export type Lang = 'fr' | 'en';
 export type LangPref = 'auto' | Lang;
 
-export const i18n = $state<{ lang: Lang }>({ lang: 'fr' });
+/** Language setting last applied in this webview, read before the settings arrive. */
+const LANG_KEY = 'steno.language';
 
 /** Langue du système (navigateur / WebView) : anglais sauf si elle commence par « fr ». */
 export function systemLang(): Lang {
@@ -25,9 +26,30 @@ export function resolveLang(pref: LangPref | null | undefined): Lang {
   return pref === 'fr' || pref === 'en' ? pref : systemLang();
 }
 
+function savedPref(): string | null {
+  try {
+    return localStorage.getItem(LANG_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Until the settings arrive (or if `get_settings` fails): the language setting last applied in
+ * this webview, else the system language, which is what the default `auto` resolves to.
+ */
+export const i18n = $state<{ lang: Lang }>({ lang: resolveLang(savedPref() as LangPref | null) });
+if (typeof document !== 'undefined') document.documentElement.lang = i18n.lang;
+
+/** Applies the language setting and remembers it for the next start of a window. */
 export function setLang(pref: LangPref | null | undefined): void {
   i18n.lang = resolveLang(pref);
   if (typeof document !== 'undefined') document.documentElement.lang = i18n.lang;
+  try {
+    localStorage.setItem(LANG_KEY, pref === 'fr' || pref === 'en' ? pref : 'auto');
+  } catch {
+    // Storage unavailable: the next start guesses from the system language.
+  }
 }
 
 function fill(s: string, vars?: Record<string, string | number>): string {
