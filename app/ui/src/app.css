@@ -66,7 +66,7 @@
 
   /* États */
   --live: #dc3d43;
-  --live-solid: #dc3d43;
+  --live-solid: #c8323a; /* behind white text: 5.29:1 (WCAG 1.4.3) */
   --live-soft: rgba(220, 61, 67, 0.1);
   --ok: #2a7d4f;
   --ok-soft: rgba(42, 125, 79, 0.1);
@@ -139,7 +139,7 @@
     --focus: #8d98ff;
 
     --live: #ff6369;
-    --live-solid: #e5484d;
+    --live-solid: #d0393f; /* behind white text: 4.84:1 (WCAG 1.4.3) */
     --live-soft: rgba(255, 99, 105, 0.13);
     --ok: #4cc38a;
     --ok-soft: rgba(76, 195, 138, 0.12);
