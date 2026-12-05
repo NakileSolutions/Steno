@@ -303,12 +303,16 @@ impl Db {
 
     /// Réunions prévues, de la plus proche à la plus lointaine (celles de plus d'un jour dans le
     /// passé sont ignorées).
+    ///
+    /// Planned times keep the offset of the zone they were planned in, so they are compared and
+    /// sorted as instants (`unixepoch`, which applies the offset), never as text.
     pub(crate) fn planned_meetings(&self) -> Result<Vec<Meeting>> {
-        let now = jiff::ZonedDateTime::now();
-        let since = steno_protocol::iso8601(&now.checked_sub(jiff::SignedDuration::from_hours(24))?);
+        let since = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_hours(24))?.as_second();
         self.with(|c| {
-            let mut st =
-                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"))?;
+            let mut st = c.prepare(&format!(
+                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND unixepoch(started_at) >= ?1 \
+                 ORDER BY unixepoch(started_at)"
+            ))?;
             let rows = st.query_map([since], meeting_row)?;
             rows.collect()
         })
@@ -316,17 +320,21 @@ impl Db {
 
     /// Réunion prévue à reprendre maintenant : heure prévue entre `before` avant et `after`
     /// après `now`, la plus proche.
+    ///
+    /// The window is compared as instants (`unixepoch`, which applies the offset): a meeting
+    /// planned in another time zone, or before a DST change, is still found.
     pub(crate) fn due_planned_meeting(
         &self,
         now: &jiff::ZonedDateTime,
         before: jiff::SignedDuration,
         after: jiff::SignedDuration,
     ) -> Result<Option<Meeting>> {
-        let lo = steno_protocol::iso8601(&now.checked_sub(after)?);
-        let hi = steno_protocol::iso8601(&now.checked_add(before)?);
+        let lo = now.timestamp().checked_sub(after)?.as_second();
+        let hi = now.timestamp().checked_add(before)?.as_second();
         let list: Vec<Meeting> = self.with(|c| {
-            let mut st =
-                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"))?;
+            let mut st = c.prepare(&format!(
+                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND unixepoch(started_at) BETWEEN ?1 AND ?2"
+            ))?;
             let rows = st.query_map([lo, hi], meeting_row)?;
             rows.collect()
         })?;
