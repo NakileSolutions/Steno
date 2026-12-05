@@ -2,7 +2,7 @@
   import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
@@ -12,7 +12,7 @@
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
-  import { confirmDialog, downloadText, promptDialog, slug, toast, toastError } from '../lib/ui.svelte';
+  import { confirmDialog, downloadText, promptDialog, refocusList, slug, toast, toastError } from '../lib/ui.svelte';
   import { initial, ownerName, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
@@ -654,10 +654,22 @@
     }
   }
 
+  let actionList: HTMLUListElement | undefined = $state();
+  let actionFilter: HTMLSelectElement | undefined = $state();
+  let actionAnnouncement = $state('');
+
   async function toggleAction(a: Action, done: boolean) {
+    const index = shownActions.indexOf(a);
     try {
       await api.setActionStatus(a.id, done ? 'done' : 'open');
       a.status = done ? 'done' : 'open';
+      // Emptied first so that the same message twice is read twice.
+      actionAnnouncement = '';
+      await tick();
+      actionAnnouncement = done ? t('Action marquée comme faite.') : t('Action rouverte.');
+      // With a status filter the row leaves the list at once: the focus goes on to the next
+      // action instead of falling back to the top of the window (issue #291).
+      await refocusList(actionList, 'input.tick', index, actionFilter);
     } catch (e) {
       toastError(e);
     }
@@ -869,7 +881,7 @@
         {/each}
       {:else if tab === 'actions'}
         <div class="row filters">
-          <select class="input" bind:value={actionStatus} aria-label={t('Statut')}>
+          <select class="input" bind:value={actionStatus} bind:this={actionFilter} aria-label={t('Statut')}>
             <option value="open">{t('À faire')}</option>
             <option value="done">{t('Faites')}</option>
             <option value="all">{t('Toutes')}</option>
@@ -886,8 +898,9 @@
           {/if}
         </div>
         {#if openActions.length}{@render jobNote(project.check_job, CHECK_FAILED)}{/if}
+        <p class="sr-only" role="status">{actionAnnouncement}</p>
         {#if shownActions.length}
-          <ul class="list">
+          <ul class="list" bind:this={actionList}>
             {#each shownActions as a (a.id)}
               <li class:done={a.status === 'done'}>
                 <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggleAction(a, e.currentTarget.checked)} aria-label={t('Fait : {text}', { text: a.text })} />
