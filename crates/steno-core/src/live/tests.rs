@@ -1303,3 +1303,31 @@ async fn untitled_meeting_started_in_english_is_called_meeting() {
     assert!(m.title.as_deref().is_some_and(|t| t.starts_with("Meeting on ")), "{m:?}");
     assert_eq!(m.title_source.as_deref(), Some("inferred"));
 }
+
+/// The "call detected" notification is in the interface language, with its quotes (#211).
+#[tokio::test]
+async fn call_detected_notification_follows_the_interface_language() {
+    let tray = if cfg!(target_os = "macos") { ("barre de menus", "menu bar") } else { ("zone de notification", "system tray") };
+    for (lang, title, body) in [
+        ("en", "Zoom call detected", format!("“Weekly sync”. Start listening: Sténo icon in the {} or ⌥⌘S.", tray.1)),
+        ("fr", "Appel Zoom détecté", format!("« Weekly sync ». Démarrer l'écoute : icône Sténo dans la {} ou ⌥⌘S.", tray.0)),
+    ] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        s.audio.shortcuts.toggle = "⌥⌘S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
+        let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+            .collect();
+        assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
+    }
+}

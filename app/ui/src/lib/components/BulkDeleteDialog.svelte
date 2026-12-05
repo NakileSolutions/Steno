@@ -189,7 +189,7 @@
         </label>
       {/if}
       <div class="row actions">
-        <!-- svelte-ignore a11y_autofocus -->
+        <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
         <button type="button" class="btn" onclick={close} autofocus>{t('Annuler')}</button>
         <button type="submit" class="btn danger solid" disabled={busy || !n || !canConfirm}>{confirmLabel}</button>
       </div>
