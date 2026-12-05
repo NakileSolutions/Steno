@@ -170,7 +170,6 @@
     if (meeting) loadMeeting(meeting.id, loadedFor === meeting.id);
   }
 
-  const meetingId = $derived(meeting?.id ?? null);
   $effect(() => {
     const id = meetingId;
     if (id && id !== loadedFor && loading?.id !== id) {
