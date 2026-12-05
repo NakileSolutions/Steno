@@ -423,6 +423,34 @@ fn migrations_valides() {
     migrations().validate().unwrap();
 }
 
+/// The rows of a meeting are found through an index, not by scanning the whole table: its page,
+/// the list counters and the foreign key actions of a delete look them up by meeting (#194).
+#[test]
+fn per_meeting_lookups_use_an_index() {
+    let db = Db::open_in_memory().unwrap();
+    for sql in [
+        "SELECT * FROM decisions WHERE meeting_id='m'",
+        "UPDATE decisions SET replaced_in=NULL WHERE replaced_in='m'",
+        "SELECT * FROM notes WHERE meeting_id='m'",
+        "SELECT * FROM report_refs WHERE meeting_id='m'",
+        "SELECT * FROM drafts WHERE meeting_id='m'",
+        "SELECT COUNT(*) FROM actions WHERE meeting_id='m' AND status='open'",
+        "DELETE FROM jobs WHERE meeting_id='m'",
+    ] {
+        let plan: Vec<String> = db
+            .with(|c| {
+                let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = st.query_map([], |r| r.get(3))?;
+                rows.collect()
+            })
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.starts_with("SEARCH") && p.contains(" INDEX ")) && !plan.iter().any(|p| p.starts_with("SCAN")),
+            "{sql}: {plan:?}"
+        );
+    }
+}
+
 #[test]
 fn ouverture_fichier_et_permissions() {
     let dir = tempfile::tempdir().unwrap();
