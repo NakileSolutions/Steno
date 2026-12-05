@@ -76,12 +76,26 @@ fn subtitles(segments: &[Segment], names: &HashMap<String, String>, vtt: bool) -
         let who = names.get(&s.speaker).cloned().unwrap_or_else(|| display_label(&s.speaker));
         n += 1;
         if vtt {
-            out.push_str(&format!("{} --> {}\n<v {who}>{}\n\n", stamp(t0, true), stamp(t1, true), s.text.trim()));
+            let (who, text) = (vtt_text(&who), vtt_text(&s.text));
+            out.push_str(&format!("{} --> {}\n<v {who}>{text}\n\n", stamp(t0, true), stamp(t1, true)));
         } else {
-            out.push_str(&format!("{n}\n{} --> {}\n{who} : {}\n\n", stamp(t0, false), stamp(t1, false), s.text.trim()));
+            let (who, text) = (one_line(&who), one_line(&s.text));
+            out.push_str(&format!("{n}\n{} --> {}\n{who} : {text}\n\n", stamp(t0, false), stamp(t1, false)));
         }
     }
     out
+}
+
+/// A subtitle text on one line: an empty line ends the cue (SRT and WebVTT).
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A WebVTT cue text or voice name: on one line (an empty line ends the cue), `&`, `<` and `>`
+/// escaped (they start an escape, a tag, or end the voice annotation), and `-->`, which a cue
+/// must not contain, written `→`.
+fn vtt_text(text: &str) -> String {
+    one_line(text).replace("-->", "→").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// « Eux-3 » → « Intervenant 3 » (comme dans l'interface).
@@ -231,6 +245,18 @@ mod tests {
         assert!(!srt.contains("secret"));
         let vtt = subtitles(&segs, &names, true);
         assert!(vtt.starts_with("WEBVTT\n\n00:00:01.500 --> 00:00:03.250\n<v Marie>Bonjour."));
+    }
+
+    /// WebVTT: `<`, `&`, `>` and `-->` in a sentence or a speaker's name do not cut the cue (#214).
+    #[test]
+    fn webvtt_escapes_cue_text_and_voice() {
+        let mut names = HashMap::new();
+        names.insert("Eux-1".to_string(), "R&D <x>\nbis".to_string());
+        let segs = vec![seg(1.0, 2.0, "Eux-1", " a < b & c --> d\n\nsuite ")];
+        let vtt = subtitles(&segs, &names, true);
+        assert_eq!(vtt, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v R&amp;D &lt;x&gt; bis>a &lt; b &amp; c → d suite\n\n");
+        // SRT has no markup: the text is only put on one line.
+        assert_eq!(subtitles(&segs, &names, false), "1\n00:00:01,000 --> 00:00:02,000\nR&D <x> bis : a < b & c --> d suite\n\n");
     }
 
     /// The export adds the meeting's actions when the summary has no Actions section, not when it
