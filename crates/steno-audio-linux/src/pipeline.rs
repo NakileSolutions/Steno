@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::backlog::{self, Limits, STOP_DRAIN_BUDGET, StopDeadline};
 use crate::filters::{VocabularyCorrector, hallucination, normalize_letters};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
@@ -39,6 +40,8 @@ pub(crate) struct ChannelPipeline {
     tx: Option<Sender<Chunk>>,
     vad: Option<JoinHandle<()>>,
     asr: Option<JoinHandle<()>>,
+    /// Set by `finish`: when the ASR thread gives up what is left of its backlog.
+    stop: Arc<StopDeadline>,
 }
 
 /// Écart minimal entre l'horloge et l'audio reçu pour considérer qu'il y a un trou.
@@ -123,15 +126,17 @@ impl ChannelPipeline {
             .expect("thread VAD");
         let corrector = VocabularyCorrector::new(&cfg.vocabulary);
         let (models, language, on_segment, on_error) = (cfg.models, cfg.language, cfg.on_segment, cfg.on_error);
+        let stop = Arc::new(StopDeadline::default());
+        let asr_stop = stop.clone();
         #[expect(
             clippy::expect_used,
             reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
         )]
         let asr = std::thread::Builder::new()
             .name(format!("steno.asr.{}", channel.as_str()))
-            .spawn(move || asr_loop(channel, models, corrector, language, urx, on_segment, on_error))
+            .spawn(move || asr_loop((channel, start), models, corrector, language, (urx, asr_stop), on_segment, on_error))
             .expect("thread ASR");
-        ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr) }
+        ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr), stop }
     }
 
     pub(crate) fn sender(&self) -> PipelineFeed {
@@ -139,7 +144,9 @@ impl ChannelPipeline {
     }
 
     /// Termine le flux : vide le segmenteur, transcrit les énoncés restants, ferme le WAV.
+    /// Transcription stops at `STOP_DRAIN_BUDGET`; what is left then is reported (`backlog`).
     pub(crate) fn finish(&mut self) {
+        self.stop.set(Instant::now() + STOP_DRAIN_BUDGET);
         self.tx = None;
         if let Some(h) = self.vad.take() {
             let _ = h.join();
@@ -275,28 +282,34 @@ fn consume_chunks(
 }
 
 fn asr_loop(
-    channel: Channel,
+    (channel, start): (Channel, Instant),
     models: SpeechModels,
     corrector: VocabularyCorrector,
     language: Option<String>,
-    rx: Receiver<Utterance>,
+    (rx, stop): (Receiver<Utterance>, Arc<StopDeadline>),
     on_segment: SegmentFn,
     on_error: ErrorFn,
 ) {
-    for u in rx.iter() {
-        let recognizer = match models.recognizer() {
+    let report = |code, message, recoverable| on_error(code, message, recoverable);
+    backlog::run((channel, start), &rx, &stop, &Limits::default(), report, |u| {
+        // Waiting for the model (none once loaded; minutes for its first download) is not
+        // transcription lag: `backlog` leaves that time out.
+        let asked = Instant::now();
+        let recognizer = models.recognizer();
+        let waited = asked.elapsed();
+        let recognizer = match recognizer {
             Ok(r) => r,
             Err((msg, first)) => {
                 if first {
                     on_error(
                         ErrorCode::ModelMissing,
                         format!(
-                            "Modèle de transcription indisponible : {msg}. Lancez `make install` (téléchargement des modèles) puis réessayez."
+                            "Modèle de transcription indisponible : {msg}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`."
                         ),
                         false,
                     );
                 }
-                continue;
+                return waited;
             }
         };
         let started = Instant::now();
@@ -304,13 +317,13 @@ fn asr_loop(
             Ok(raw) => {
                 let text = corrector.correct(&normalize_letters(raw.trim(), language.as_deref()));
                 if text.is_empty() {
-                    continue;
+                    return waited;
                 }
                 if let Some(why) = hallucination::rejection(&text, None, u.duration(), hallucination::rms_db(&u.samples)) {
                     // The words stay out of steno.log: only the debug level prints them.
                     crate::log::info(&rejected_line(channel.as_str(), &text, u.duration(), &why));
                     crate::log::debug(&format!("channel {}: dropped text « {text} »", channel.as_str()));
-                    continue;
+                    return waited;
                 }
                 crate::log::debug(&format!(
                     "canal {} : {:.1} s transcrits en {:.2} s",
@@ -322,7 +335,8 @@ fn asr_loop(
             }
             Err(e) => on_error(ErrorCode::AsrFailed, format!("Transcription impossible : {e:#}"), true),
         }
-    }
+        waited
+    });
 }
 
 /// INFO line for a sentence the false-sentence filter dropped: channel, length, duration and

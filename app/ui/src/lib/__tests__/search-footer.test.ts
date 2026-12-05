@@ -16,7 +16,7 @@ vi.mock('../api', () => ({
 }));
 
 const hit = (meeting: string, started_at: string, kind: SearchHit['kind'], snippet = 'Nova'): SearchHit => ({
-  meeting_id: meeting, title: `Réunion ${meeting}`, started_at, kind, snippet, ts: kind === 'segment' ? started_at : null,
+  meeting_id: meeting, title: `Réunion ${meeting}`, started_at, kind, snippet, ts: kind === 'segment' ? started_at : null, segment_id: null,
 });
 
 let component: ReturnType<typeof mount> | null = null;
