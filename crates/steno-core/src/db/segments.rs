@@ -5,7 +5,13 @@ use super::rows::{SEGMENT_COLS, segment_row};
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// True if the meeting exists (checked before writing a row that refers to it, so that an unknown
+/// id gets a readable error instead of SQLite's foreign key failure).
+fn meeting_exists(c: &Connection, id: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS (SELECT 1 FROM meetings WHERE id=?1)", [id], |r| r.get(0))
+}
 
 /// Segment à insérer (le `seq` est attribué par la base).
 #[derive(Debug, Clone)]
@@ -137,16 +143,22 @@ impl Db {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Fails with « réunion introuvable » for an unknown meeting.
     pub fn rename_speaker(&self, meeting_id: &str, label: &str, display_name: &str) -> Result<()> {
         let dn = display_name.trim();
-        self.with(|c| {
-            c.execute(
+        self.try_tx(|t| {
+            if !meeting_exists(t, meeting_id)? {
+                anyhow::bail!("réunion introuvable");
+            }
+            t.execute(
                 "INSERT INTO speakers (meeting_id, label, display_name) VALUES (?1,?2,?3) \
                  ON CONFLICT(meeting_id, label) DO UPDATE SET display_name=excluded.display_name",
                 params![meeting_id, label, if dn.is_empty() { None } else { Some(dn) }],
-            )
-        })?;
-        Ok(())
+            )?;
+            Ok(())
+        })
     }
 
     pub(crate) fn speakers(&self, meeting_id: &str) -> Result<Vec<Speaker>> {
@@ -173,11 +185,15 @@ impl Db {
 
     // ---------------------------------------------------------------- notes
 
+    /// Fails with « réunion introuvable » for an unknown meeting.
     pub(crate) fn add_note(&self, meeting_id: &str, text: &str, source: &str) -> Result<Note> {
         let ts = now_iso();
-        let id = self.with(|c| {
-            c.execute("INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)", params![meeting_id, ts, text, source])?;
-            Ok(c.last_insert_rowid())
+        let id = self.try_tx(|t| {
+            if !meeting_exists(t, meeting_id)? {
+                anyhow::bail!("réunion introuvable");
+            }
+            t.execute("INSERT INTO notes (meeting_id, ts, text, source) VALUES (?1,?2,?3,?4)", params![meeting_id, ts, text, source])?;
+            Ok(t.last_insert_rowid())
         })?;
         Ok(Note { id, meeting_id: meeting_id.into(), ts, text: text.into(), source: source.into() })
     }

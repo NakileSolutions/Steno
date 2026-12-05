@@ -1062,13 +1062,13 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
-| `rename_meeting` | `id, title` | `null` |
+| `rename_meeting` | `id, title` | `null` (an empty title is refused; unknown meeting: "meeting not found") |
 | `set_confidential` | `id, on: boolean` | `null` |
 | `delete_meeting` | `id` | `null`; refused while the meeting is being listened to (`live`): "stop listening before deleting this meeting" (listening never stops on its own; the meeting screen disables its delete button) |
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
-| `rename_speaker` | `meetingId, label, displayName` | `null` |
-| `add_note` | `meetingId, text` | `Note` |
+| `rename_speaker` | `meetingId, label, displayName` | `null` (unknown meeting: "meeting not found") |
+| `add_note` | `meetingId, text` | `Note` (an empty note is refused; unknown meeting: "meeting not found") |
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
@@ -1124,10 +1124,10 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `test_agent` | `provider: string`, `model?: string`, `effort?: string` | `{ ok: boolean, message: string, duration_ms: number }` |
 | `list_connectors` | — | `Connector[]` |
 | `refresh_connectors` | — | `Connector[]` |
-| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` |
+| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` (unknown id: "connector not found") |
 | `list_repos` | — | `Repo[]` |
 | `add_repo` | `path, label?` | `Repo`. `path` must be a folder; it is stored canonicalized. A folder already listed answers its existing entry (same `id`), unchanged: its label stays unless a non-blank `label` is passed, which renames it. A new entry without `label` is named after its folder. |
-| `update_repo` | `repo: Repo` | `Repo` |
+| `update_repo` | `repo: Repo` | `Repo` (unknown id: "repository not found"; refused when `path` is another listed repository's folder) |
 | `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |
 | `check_wake_word` | `word, strict: boolean` | `WakeCheck` |
