@@ -288,6 +288,9 @@ enum SkillCmd {
     Install,
     /// Affiche où le skill et le serveur MCP sont installés.
     Status,
+    /// Removes the skill from the skills folders and the `steno` MCP server from the agents
+    /// (before uninstalling Sténo).
+    Uninstall,
 }
 
 #[derive(Subcommand)]
@@ -688,9 +691,11 @@ async fn run() -> Result<ExitCode> {
             mcp::serve(Db::open_read_only(&path)?)?;
         }
         Cmd::Skill { action } => {
+            let uninstall = matches!(action, SkillCmd::Uninstall);
             let st = match action {
                 SkillCmd::Install => steno_core::agents::skill::install().await?,
                 SkillCmd::Status => steno_core::agents::skill::status().await,
+                SkillCmd::Uninstall => steno_core::agents::skill::uninstall().await?,
             };
             for t in &st.targets {
                 let state = match t.state.as_str() {
@@ -715,13 +720,17 @@ async fn run() -> Result<ExitCode> {
                 }
             }
             for agent in &st.manual {
-                outln!(
-                    "mcp     {:<12} {agent} : ajoutez « {} mcp » à sa configuration",
-                    "à la main",
-                    st.cli.as_deref().unwrap_or("steno")
-                )?;
+                if uninstall {
+                    outln!("mcp     {:<12} {agent} : retirez le serveur « steno » de sa configuration", "à la main")?;
+                } else {
+                    outln!(
+                        "mcp     {:<12} {agent} : ajoutez « {} mcp » à sa configuration",
+                        "à la main",
+                        st.cli.as_deref().unwrap_or("steno")
+                    )?;
+                }
             }
-            if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() {
+            if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() && !uninstall {
                 outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
             }
         }

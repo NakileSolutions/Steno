@@ -284,7 +284,9 @@ own read-only MCP server, `<path of steno> mcp`, in the agent CLIs that can do i
 line (`crates/steno-core/src/agents/skill.rs`). A registration that runs another command (a
 former install such as `~/.local/bin/steno` after moving to the `.deb`, a deleted binary) is
 removed, then declared again; one that runs the current CLI, through a link or the `PATH`
-included, is left alone.
+included, is left alone. `steno skill uninstall` undoes it (before uninstalling Sténo, also run by
+`make uninstall`): it removes `SKILL.md` from both skills folders (and the folder if nothing else
+is in it), and the `steno` server, whatever command it runs, with the "Remove" commands below.
 
 | Agent | Read the registration | Remove | Declare |
 |---|---|---|---|

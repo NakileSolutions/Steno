@@ -42,7 +42,7 @@ PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0
 LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* \
   /usr/lib64/libclang*.so* /usr/local/lib/libclang*.so*
 
-.PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
+.PHONY: deps deb test-swift all install uninstall check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
 all: app cli
 
@@ -199,6 +199,25 @@ ifeq ($(UNAME),Darwin)
 else
 	@echo "   Launch Sténo from your applications (or $(BIN_DIR)/steno-app), then: steno doctor"
 endif
+
+# Removes what `make install` installed, after the skill and MCP server `steno skill install`
+# added to the agents. Your data, models and logs stay: README, "Uninstalling", says where they
+# are. Quit Sténo first, and untick Settings → Profile → At login.
+uninstall:
+	-@[ -x "$(BIN_DIR)/steno" ] && "$(BIN_DIR)/steno" skill uninstall
+ifeq ($(UNAME),Darwin)
+	rm -rf "$(APP_DIR)/Steno.app"
+	rm -f "$(BIN_DIR)/steno"
+else
+	rm -f "$(LIB_DIR)/steno-app" "$(LIB_DIR)/steno-audio" "$(LIB_DIR)/steno-llm"
+	-rmdir "$(LIB_DIR)" 2>/dev/null
+	rm -f "$(BIN_DIR)/steno" "$(BIN_DIR)/steno-app" "$(DATA_DIR)/applications/steno.desktop" "$(DATA_DIR)/mime/packages/steno.xml"
+	for s in 32 128 256; do rm -f "$(DATA_DIR)/icons/hicolor/$${s}x$${s}/apps/steno.png"; done
+	-command -v update-mime-database >/dev/null && update-mime-database $(DATA_DIR)/mime
+	-command -v update-desktop-database >/dev/null && update-desktop-database -q $(DATA_DIR)/applications
+	-command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t $(DATA_DIR)/icons/hicolor
+endif
+	@echo "✅ Sténo removed. Your data is kept: see README, \"Uninstalling\", to erase it too."
 
 # Linux: Debian / Ubuntu package (app, sidecar, local AI helper, CLI, desktop entry). The audio
 # models are downloaded by scripts/install.sh after the package (`steno-audio --prefetch-models`),
