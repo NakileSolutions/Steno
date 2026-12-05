@@ -109,13 +109,18 @@
   // Question to the AI about this project's meetings only.
   let question = $state('');
   let answer = $state<Request | null>(null);
+  // A question being sent: a second Enter or click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askProject() {
     const q = question.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       answer = await api.askHistory(q, id);
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
@@ -663,7 +668,7 @@
             <AgentGate block align="start">
               {#snippet children(off)}
                 <input class="input grow" bind:value={question} disabled={off} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
-                <button class="btn" type="submit" disabled={off || !question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+                <button class="btn" type="submit" disabled={off || !question.trim() || sending}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
               {/snippet}
             </AgentGate>
           </form>
