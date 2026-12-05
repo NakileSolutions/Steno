@@ -5,7 +5,7 @@
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
   import { setQuery } from '../../lib/router.svelte';
-  import { copyText, slug, toast, toastError } from '../../lib/ui.svelte';
+  import { copyText, scrollBehavior, slug, toast, toastError } from '../../lib/ui.svelte';
   import { saveExport, type ExportFormat } from '../../lib/exporting';
   import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
@@ -115,8 +115,7 @@
     await tick();
     const el = list?.querySelector<HTMLElement>(`[data-segment="${id}"]`);
     if (!el) return;
-    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
     // Focusable by script only (not a Tab stop); it stays so, or the focus would be lost.
     el.tabIndex = -1;
     el.focus({ preventScroll: true });

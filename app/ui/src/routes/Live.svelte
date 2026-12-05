@@ -12,7 +12,7 @@
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
-  import { promptDialog, toastError } from '../lib/ui.svelte';
+  import { promptDialog, scrollBehavior, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -236,7 +236,7 @@
   let autoUntil = 0;
   function scrollBottom(smooth: boolean) {
     autoUntil = performance.now() + (smooth ? 600 : 50);
-    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? scrollBehavior() : 'auto' });
     unseen = 0;
   }
   function onscroll() {

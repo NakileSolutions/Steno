@@ -141,21 +141,25 @@ fn public_decisions(mut list: Vec<Decision>, hidden: &HashSet<String>) -> Vec<De
     list
 }
 
+/// The result of tool `name`: always a JSON object, as MCP requires of `structuredContent` (a
+/// list comes under a key named after it: `{"actions": [...]}`).
 pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
     let project = project_arg(db, a)?;
     Ok(match name {
         "list_projects" => {
             let all = a.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false);
-            json!(
-                db.list_public_projects(all)?
-                    .into_iter()
-                    .map(|p| json!({
+            let projects: Vec<Value> = db
+                .list_public_projects(all)?
+                .into_iter()
+                .map(|p| {
+                    json!({
                         "id": p.project.id, "name": p.project.name, "context": p.project.context, "archived": p.project.archived,
                         "meeting_count": p.meeting_count, "open_actions": p.open_actions,
                         "last_meeting_at": p.last_meeting_at, "next_meeting_at": p.next_meeting_at
-                    }))
-                    .collect::<Vec<_>>()
-            )
+                    })
+                })
+                .collect();
+            json!({"projects": projects})
         }
         "get_project" => {
             let id = project.ok_or_else(|| anyhow::anyhow!("projet manquant"))?;
@@ -402,6 +406,32 @@ mod tests {
         assert_eq!(r["error"]["code"], -32601);
     }
 
+    /// MCP 2025-06-18: a tool result's `structuredContent` is an object, never an array, whatever
+    /// the tool and even when it found nothing.
+    #[test]
+    fn structured_content_is_always_an_object() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        let args = json!({"id": "pub", "query": "Brindille", "project": null});
+        for tool in tools().as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            if name == "get_project" {
+                continue; // needs a project, checked below
+            }
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": name, "arguments": args}});
+            let r = &handle(&db, &msg).unwrap()["result"];
+            assert_eq!(r["isError"], false, "{name}: {r}");
+            assert!(r["structuredContent"].is_object(), "{name}: {r}");
+        }
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": "get_project", "arguments": {"project": p}}});
+        assert!(handle(&db, &msg).unwrap()["result"]["structuredContent"].is_object());
+        for (tool, key) in [("list_actions", "actions"), ("list_decisions", "decisions"), ("list_projects", "projects")] {
+            assert!(call_tool(&db, tool, &json!({})).unwrap()[key].is_array(), "{tool}");
+        }
+    }
+
     #[test]
     fn malformed_tool_calls_are_invalid_params() {
         let db = Db::open_in_memory().unwrap();
@@ -646,7 +676,7 @@ mod tests {
         assert!(requests.contains("réponse depuis"), "{requests}");
         let project = call("get_project", json!({"project": p}));
         assert!(first(&project["decisions"]).is_some() && !project.to_string().contains("19 mars"), "{project}");
-        let list = call("list_projects", json!({}));
+        let list = call("list_projects", json!({}))["projects"].clone();
         assert_eq!((&list[0]["meeting_count"], &list[0]["open_actions"]), (&json!(2), &json!(0)), "{list}");
         assert_eq!(
             (&list[0]["last_meeting_at"], &list[0]["next_meeting_at"]),
