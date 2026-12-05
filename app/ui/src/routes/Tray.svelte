@@ -107,16 +107,21 @@
     }
   }
 
+  // A question being sent: a second Enter before the core answers would queue it twice.
+  let sending = $state(false);
   async function ask(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       await api.ask(q, active ? m?.id : undefined);
       query = '';
       loadRecent();
     } catch (err) {
       toastError(err);
+    } finally {
+      sending = false;
     }
   }
 
@@ -214,7 +219,7 @@
     <Icon name="ask" size={15} />
     <AgentGate block align="start">
       {#snippet children(off)}
-        <input data-search bind:value={query} disabled={off} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
+        <input data-search bind:value={query} disabled={off} readonly={sending} aria-busy={sending} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
       {/snippet}
     </AgentGate>
     <kbd>↩</kbd>
