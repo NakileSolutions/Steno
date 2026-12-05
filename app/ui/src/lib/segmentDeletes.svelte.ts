@@ -1,7 +1,8 @@
 // Deleting a transcript sentence, with a few seconds to undo it (issue #457).
 //
 // The sentence is hidden at once and a toast offers "Undo"; `delete_segment` is only called
-// when the delay is over, or straight away when the screen goes (`flush`). The ids stay hidden
+// when that toast closes without "Undo" (its delay is over, which waits while it is hovered or
+// focused, or its close button), or straight away when the screen goes (`flush`). The ids stay hidden
 // while pending, so a transcript reloaded meanwhile does not show the sentence again.
 
 import { SvelteSet } from 'svelte/reactivity';
@@ -15,7 +16,8 @@ export const UNDO_DELAY_MS = 6000;
 export class SegmentDeletes {
   /** Sentences to leave out of the transcript: pending or deleted. */
   readonly hidden = new SvelteSet<number>();
-  #pending = new Map<number, { timer: ReturnType<typeof setTimeout>; toastId: number }>();
+  /** Pending sentence id → id of its Undo toast. */
+  #pending = new Map<number, number>();
 
   /** Hides the sentence and deletes it when the delay is over, unless undone. */
   remove(id: number): void {
@@ -24,18 +26,17 @@ export class SegmentDeletes {
     const toastId = toast(t('Phrase supprimée.'), 'info', {
       duration: UNDO_DELAY_MS,
       action: { label: t('Annuler la suppression'), run: () => this.undo(id) },
+      onClose: () => void this.#commit(id),
     });
-    const timer = setTimeout(() => void this.#commit(id), UNDO_DELAY_MS);
-    this.#pending.set(id, { timer, toastId });
+    this.#pending.set(id, toastId);
   }
 
   /** Cancels a pending deletion and shows the sentence again. */
   undo(id: number): void {
-    const p = this.#pending.get(id);
-    if (!p) return;
-    clearTimeout(p.timer);
+    const toastId = this.#pending.get(id);
+    if (toastId === undefined) return;
     this.#pending.delete(id);
-    dismissToast(p.toastId);
+    dismissToast(toastId);
     this.hidden.delete(id);
   }
 
@@ -45,11 +46,10 @@ export class SegmentDeletes {
   }
 
   async #commit(id: number): Promise<void> {
-    const p = this.#pending.get(id);
-    if (!p) return;
-    clearTimeout(p.timer);
+    const toastId = this.#pending.get(id);
+    if (toastId === undefined) return;
     this.#pending.delete(id);
-    dismissToast(p.toastId);
+    dismissToast(toastId);
     try {
       await api.deleteSegment(id);
     } catch (e) {

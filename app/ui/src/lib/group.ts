@@ -28,6 +28,40 @@ export function groupHits(hits: SearchHit[]): HitGroup[] {
   return [...map.values()];
 }
 
+/**
+ * Earliest and latest meeting among search results (`null`: none). The groups come in relevance
+ * order, not by date, so neither the first nor the last one is an end of the range. Compares
+ * instants: two meetings can carry different UTC offsets (daylight saving time).
+ */
+export function dateRange(groups: Pick<HitGroup, 'started_at'>[]): { from: string; to: string } | null {
+  if (!groups.length) return null;
+  const at = (iso: string) => {
+    const t = Date.parse(iso);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  let from = groups[0].started_at;
+  let to = from;
+  for (const g of groups) {
+    if (at(g.started_at) < at(from)) from = g.started_at;
+    if (at(g.started_at) > at(to)) to = g.started_at;
+  }
+  return { from, to };
+}
+
+/** Most hits the core returns for each kind (sentences, summaries) of a search (`search`, docs/contracts.md). */
+export const SEARCH_LIMIT = 100;
+
+/** A kind of hit reached [SEARCH_LIMIT]: the less relevant ones were left out. */
+export function searchCapped(hits: Pick<SearchHit, 'kind'>[], limit = SEARCH_LIMIT): boolean {
+  let segments = 0;
+  let reports = 0;
+  for (const h of hits) {
+    if (h.kind === 'report') reports++;
+    else segments++;
+  }
+  return segments >= limit || reports >= limit;
+}
+
 /** Action ouverte dont l'échéance (date ISO) est passée. Une échéance libre (« vendredi ») n'est jamais en retard. */
 export function isOverdue(a: Pick<Action, 'status' | 'due'>, today: Date = new Date()): boolean {
   return a.status === 'open' && !!a.due && /^\d{4}-\d{2}-\d{2}/.test(a.due) && a.due.slice(0, 10) < isoDate(today);
@@ -50,4 +84,12 @@ export function insertChrono<T extends { t0: number | null }>(list: T[], item: T
   }
   list.splice(i, 0, item);
   return i;
+}
+
+/** Replaces the item of `list` with the same id as `item`, or appends it; true when appended. */
+export function upsertById<T extends { id: number }>(list: T[], item: T): boolean {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i < 0) list.push(item);
+  else list[i] = item;
+  return i < 0;
 }

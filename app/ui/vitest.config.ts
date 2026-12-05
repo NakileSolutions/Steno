@@ -15,6 +15,8 @@ export default defineConfig({
       jsdom: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) jsdom' },
     },
     include: ['src/**/*.test.ts'],
+    // French interface whatever jsdom's language (`src/test-setup.ts`).
+    setupFiles: ['src/test-setup.ts'],
     restoreMocks: true,
   },
 });

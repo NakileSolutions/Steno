@@ -34,6 +34,11 @@ const en: Record<string, string> = {
   'Message copié : collez-le dans le chat de l’appel.': 'Message copied: paste it into the call chat.',
   'micro par défaut': 'default microphone',
   'Audio : {state}': 'Audio: {state}',
+  'Audio actif': 'Audio on',
+  'Démarrage de l’audio…': 'Starting audio…',
+  'Audio arrêté': 'Audio stopped',
+  'Module audio introuvable : lancez steno doctor': 'Audio helper not found: run steno doctor',
+  'Erreur audio : voir Réglages → Son et raccourcis': 'Audio error: see Settings → Sound and shortcuts',
   'Aucun appel à l’IA pour cette réunion': 'No AI calls for this meeting',
   'Confidentielle': 'Confidential',
   'Reprendre la transcription': 'Resume transcription',
@@ -47,6 +52,15 @@ const en: Record<string, string> = {
   'Masquer pour cette réunion': 'Hide for this meeting',
   'Masquer le rappel': 'Hide reminder',
   'Écoute en pause : rien n’est transcrit jusqu’à la reprise.': 'Listening paused: nothing is transcribed until you resume.',
+  // Announced to screen readers when the listening changes (LiveAnnouncer)
+  'Écoute démarrée.': 'Listening started.',
+  'Écoute reprise.': 'Listening resumed.',
+  'Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.': 'Listening paused: nothing is transcribed until you resume.',
+  'Écoute arrêtée : compte rendu en préparation.': 'Listening stopped: preparing the summary.',
+  'Écoute arrêtée.': 'Listening stopped.',
+  'Audio indisponible : rien n’est transcrit.': 'Audio unavailable: nothing is transcribed.',
+  'Audio rétabli.': 'Audio restored.',
+  'Micro choisi débranché : micro par défaut utilisé.': 'Chosen microphone disconnected: using the default microphone.',
   'Durée {d}': 'Duration {d}',
   'Rétablir votre micro dans Sténo': 'Unmute your microphone in Sténo',
   'Couper votre micro dans Sténo : vos paroles ne sont plus transcrites (le son de l’appel, si)':
@@ -54,8 +68,8 @@ const en: Record<string, string> = {
   'Micro coupé': 'Mic muted',
   'Couper mon micro': 'Mute my mic',
   'Micro': 'Mic',
-  'Maintenir pour parler en aparté : vos phrases sont privées et exclues du compte rendu':
-    'Hold to speak aside: what you say stays private and is left out of the summary',
+  'Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu':
+    'Hold to speak aside, or activate it once to lock it on (screen reader, Voice Control): what you say stays private and is left out of the summary',
   'Aparté en cours…': 'Speaking aside…',
   'Maintenir pour un aparté': 'Hold for an aside',
   'Transcription en direct': 'Live transcript',
@@ -74,7 +88,7 @@ const en: Record<string, string> = {
   'Confidentielle : notes seulement': 'Confidential: notes only',
   'Votre question…': 'Your question…',
   'Envoyer': 'Send',
-  'Ou à voix haute : « Sténo, cherche… », « Sténo, note… »': 'Or out loud: “Sténo, search…”, “Sténo, note…”',
+  'Ou à voix haute : « {search}… », « {note}… »': 'Or out loud: “{search}…”, “{note}…”',
   'Aucune demande pour l’instant.': 'No requests yet.',
   'Compte rendu en préparation…': 'Preparing summary…',
   'L’écoute est arrêtée. Le compte rendu apparaîtra dans « Réunions ».': 'Listening has stopped. The summary will appear in “Meetings”.',
@@ -162,15 +176,14 @@ const en: Record<string, string> = {
   'Avec des actions ouvertes': 'With open actions',
   'Aucune réunion ne correspond.': 'No matching meetings.',
   'Aucune réunion pour l’instant.': 'No meetings yet.',
+  'Afficher les réunions plus anciennes': 'Show older meetings',
   'Direct': 'Live',
   'Compte rendu corrélé': 'Correlated summary',
   'Actions ouvertes': 'Open actions',
   'Traitement…': 'Processing…',
   'Détail de la réunion': 'Meeting details',
   'Sélectionnez une réunion': 'Select a meeting',
-  'Utilisez': 'Use',
-  'pour chercher,': 'to search,',
-  'pour parcourir la liste.': 'to browse the list.',
+  'Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.': 'Use {slash} to search, {arrows} to browse the list.',
   '{n} action': '{n} action',
   '{n} actions': '{n} actions',
 
@@ -194,6 +207,8 @@ const en: Record<string, string> = {
   '{n} résultats': '{n} results',
   'dans {n} réunion': 'in {n} meeting',
   'dans {n} réunions': 'in {n} meetings',
+  'Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.':
+    'Only the {n} most relevant results of each kind are shown: refine the search to see the others.',
 
   // Décisions & actions
   'Réunion': 'Meeting',
@@ -211,6 +226,7 @@ const en: Record<string, string> = {
   'Fait : {text}': 'Done: {text}',
   'Aucune action en attente.': 'No pending actions.',
   'Aucune action.': 'No actions.',
+  'En retard :': 'Overdue:',
   'Aucune décision sur la période.': 'No decisions in this period.',
 
   // Premier lancement
@@ -250,10 +266,8 @@ const en: Record<string, string> = {
   'Détection…': 'Detecting…',
   'Aucun connecteur activable.': 'No connectors available.',
   'Rafraîchir': 'Refresh',
-  'Pendant l’écoute, dites « ': 'While listening, say “',
-  ', cherche… » pour lancer une recherche, et « ': ', search…” to run a search, and “',
-  ', arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.':
-    ', stop listening” to end the meeting. Only your microphone can trigger it.',
+  'Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.':
+    'While listening, say “{word}, search…” to run a search, and “{word}, stop listening” to end the meeting. Only your microphone can trigger it.',
   'Tester…': 'Test…',
   'Aucun risque repéré.': 'No issues found.',
   'Mode strict (exiger « OK {w} »)': 'Strict mode (require “OK {w}”)',
@@ -274,6 +288,7 @@ const en: Record<string, string> = {
   'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
     'Try again, or skip the assistant: it won’t open again and nothing will be saved. Everything can be set later in Settings.',
   'Réessayer': 'Try again',
+  'Impossible de charger la transcription et les demandes de cette réunion. Sténo réessaie tout seul.': 'Could not load this meeting’s transcript and requests. Sténo keeps trying on its own.',
   'Passer l’assistant': 'Skip the assistant',
   '{n} connecteur masqué : l’agent ne sait pas bloquer leurs outils d’écriture.':
     '{n} connector hidden: the agent can’t block its write tools.',
@@ -285,7 +300,7 @@ const en: Record<string, string> = {
   'Demander à Sténo à propos de cette réunion': 'Ask Sténo about this meeting',
   'Demander': 'Ask',
   'Aucune demande': 'No requests',
-  'Pendant une réunion, dites « Sténo, cherche… » ou tapez votre question.': 'During a meeting, say “Sténo, search…” or type your question.',
+  'Pendant une réunion, dites « {phrase}… » ou tapez votre question.': 'During a meeting, say “{phrase}…” or type your question.',
 
   // Onglet Transcription
   'Enregistré : {file}': 'Saved: {file}',
@@ -297,6 +312,7 @@ const en: Record<string, string> = {
   'Nom affiché pour {label}': 'Display name for {label}',
   'Moi': 'Me',
   '{label} — cliquer pour renommer': '{label} — click to rename',
+  'Renommer {name}': 'Rename {name}',
   'Intervenants': 'Speakers',
   'Les phrases dites en aparté ne sont jamais envoyées à l’IA': 'Sentences spoken aside are never sent to the AI',
   'Afficher les phrases privées': 'Show private sentences',
@@ -405,6 +421,7 @@ const en: Record<string, string> = {
   'Calendrier': 'Calendar',
   'Prévoir': 'Plan',
   'Prévue': 'Planned',
+  'Prévue, non démarrée': 'Planned, not started',
   'À venir': 'Upcoming',
   'Préparer': 'Prepare',
   'Aucune réunion à venir.': 'No upcoming meetings.',
@@ -446,6 +463,8 @@ const en: Record<string, string> = {
   'Ses réunions, comptes rendus, actions en attente et son contexte de base.': 'Its meetings, summaries, pending action items and base context.',
   'Afficher le projet archivé': 'Show the archived project',
   'Afficher les {n} projets archivés': 'Show the {n} archived projects',
+  'Votre projet est archivé.': 'Your project is archived.',
+  'Tous vos projets sont archivés.': 'All your projects are archived.',
   'Archivé': 'Archived',
   '{n} réunion': '{n} meeting',
   '{n} réunions': '{n} meetings',
@@ -516,6 +535,7 @@ const en: Record<string, string> = {
   'Comme les réglages ({n} jours)': 'Same as the settings ({n} days)',
   'Comme les réglages (sans limite)': 'Same as the settings (no limit)',
   '{n} jours': '{n} days',
+  '{n} jours (limite des réglages : {m} jours)': '{n} days (settings limit: {m} days)',
   'Projet confidentiel': 'Confidential project',
   "Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.": "The project’s meetings are confidential: no call to an AI that leaves the computer (a summary by the local AI only). If you untick this, existing ones stay confidential.",
   "Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.": "No call to an AI that leaves the computer for the project’s meetings (a summary by the local AI only), and they are left out of history questions and steno mcp.",
@@ -542,6 +562,9 @@ const en: Record<string, string> = {
   'Écarter la vérification de « {text} »': 'Dismiss the check of “{text}”',
   'Écarter': 'Dismiss',
   'Mise à jour…': 'Updating…',
+  'Échec de la dernière mise à jour : {error}': 'Last update failed: {error}',
+  'Échec de la dernière vérification : {error}': 'Last check failed: {error}',
+  'En attente : {error}': 'Waiting: {error}',
   'Mis à jour {when}': 'Updated {when}',
   'Nouveau compte rendu depuis': 'New summary since',
   'État du projet': 'Project status',

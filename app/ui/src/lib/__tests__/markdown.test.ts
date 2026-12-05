@@ -78,6 +78,34 @@ describe('extractLinks', () => {
   it('renvoie une liste vide sans markdown', () => {
     expect(extractLinks(null)).toEqual([]);
   });
+  it('keeps the closing parenthesis of a URL that contains parentheses', () => {
+    expect(extractLinks('Voir [Wiki](https://wiki.example.com/Verrou_(informatique))')).toEqual([
+      { text: 'Wiki', url: 'https://wiki.example.com/Verrou_(informatique)' },
+    ]);
+  });
+  it('extracts links that have a title or an angle-bracket destination', () => {
+    expect(extractLinks('[doc](https://docs.example.com/a "Titre")')).toEqual([
+      { text: 'doc', url: 'https://docs.example.com/a' },
+    ]);
+    expect(extractLinks('[ADR](<https://git.example.com/adr 12.md>)')).toEqual([
+      { text: 'ADR', url: 'https://git.example.com/adr 12.md' },
+    ]);
+  });
+  it('gives each chip the same URL as the link rendered in the answer', () => {
+    const md = 'Voir [Wiki](https://wiki.example.com/Verrou_(informatique)), [doc](https://docs.example.com/a?x=1&y=2 "Titre") et [Budget](<https://drive.example.com/Budget (v2).xlsx>).';
+    const rendered = [...dom(md).querySelectorAll('a')].map((a) => a.href);
+    expect(extractLinks(md).map((l) => new URL(l.url).href)).toEqual(rendered);
+  });
+  it('extracts every http(s) link the answer renders: autolinks, bare URLs, references', () => {
+    expect(extractLinks('<https://a.example.com> https://b.example.com/x [r][1] [m](mailto:x@example.com)\n\n[1]: https://c.example.com/ref')).toEqual([
+      { text: 'https://a.example.com', url: 'https://a.example.com' },
+      { text: 'https://b.example.com/x', url: 'https://b.example.com/x' },
+      { text: 'r', url: 'https://c.example.com/ref' },
+    ]);
+  });
+  it('ignores links inside code', () => {
+    expect(extractLinks('`[a](https://x.example.com)`\n\n```\n[b](https://y.example.com)\n```')).toEqual([]);
+  });
 });
 
 describe('résumés', () => {
