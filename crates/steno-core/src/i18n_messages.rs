@@ -362,6 +362,7 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle de votre config Codex", "model from your Codex config"),
     ("profil Codex « {} »", "Codex profile “{}”"),
     ("statut {}", "status {}"),
+    ("Connecteurs non relus (état précédent conservé) : {}", "Connectors not refreshed (previous state kept): {}"),
     ("impossible de lancer l'agent", "cannot start the agent"),
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),

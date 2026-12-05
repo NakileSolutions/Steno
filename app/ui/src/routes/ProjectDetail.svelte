@@ -8,7 +8,7 @@
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { agentName } from '../lib/agents';
   import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
-  import { groupByDay, isOverdue } from '../lib/group';
+  import { byStart, groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
@@ -178,7 +178,7 @@
     };
   });
 
-  const planned = $derived(meetings.filter((m) => m.status === 'planned').sort((a, b) => a.started_at.localeCompare(b.started_at)));
+  const planned = $derived(meetings.filter((m) => m.status === 'planned').sort(byStart));
   const groups = $derived.by(() => {
     void i18n.lang;
     return groupByDay(meetings.filter((m) => m.status !== 'planned'));

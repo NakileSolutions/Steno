@@ -447,10 +447,13 @@ impl Core {
         })
     }
 
-    /// Relit les connecteurs MCP de l'agent choisi.
+    /// Relit les connecteurs MCP de l'agent choisi. When the list cannot be read (the CLI failed,
+    /// did not answer or could not start), the stored connectors are left as they are and the
+    /// error says so.
     pub async fn refresh_connectors(&self) -> Result<Vec<Connector>> {
         let adapter = self.inner.adapter()?;
-        let servers = agents::output::checked_servers(adapter.list_mcp().await?);
+        let listed = adapter.list_mcp().await.map_err(|e| anyhow::anyhow!("Connecteurs non relus (état précédent conservé) : {e:#}"))?;
+        let servers = agents::output::checked_servers(listed);
         let list: Vec<(String, String)> = servers.into_iter().map(|s| (s.name, s.status)).collect();
         self.inner.db.sync_connectors(adapter.id(), &list, adapter.capabilities().tool_deny_list)?;
         self.inner.db.list_connectors(Some(adapter.id()))

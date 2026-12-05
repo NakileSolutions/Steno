@@ -56,6 +56,7 @@ fn run_in_child(test: &str) -> bool {
         .env("PATH", path)
         .env("FAKE_CLAUDE_LOG", home.join("fake-claude.log"))
         .env("FAKE_CLAUDE_PROMPTS", home.join("fake-claude-prompts.log"))
+        .env("FAKE_CLAUDE_MCP_FAIL", home.join("fake-claude-mcp.fail"))
         .env("FAKE_AGY_LOG", home.join("fake-agy.log"))
         .env("FAKE_GROK_LOG", home.join("fake-grok.log"))
         .env("FAKE_CODEX_LOG", home.join("fake-codex.log"))
@@ -274,6 +275,32 @@ fn mot_d_appel_detection_et_pieges() {
             }
         }
     }
+}
+
+/// A failed `mcp list` (the agent CLI signed out) changes no connector, and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_connector_list_keeps_the_connectors() {
+    if run_in_child("failed_connector_list_keeps_the_connectors") {
+        return;
+    }
+    let c = core("connectors", None);
+    let cons = c.refresh_connectors().await.unwrap();
+    assert_eq!(cons.len(), 3);
+    for con in &cons {
+        c.db().update_connector(con.id, true, true).unwrap();
+    }
+    let before = c.list_connectors().unwrap();
+    std::fs::write(env().join("fake-claude-mcp.fail"), b"").unwrap();
+    let msg = c.refresh_connectors().await.unwrap_err().to_string();
+    assert!(msg.contains("Error: not logged in, run /login") && msg.contains("état précédent conservé"), "{msg}");
+    let en = steno_core::i18n_messages::localize("en", &msg);
+    assert!(en.starts_with("Connectors not refreshed (previous state kept): ") && en.contains("failed: Error: not logged in"), "{en}");
+    let after = c.list_connectors().unwrap();
+    let key = |v: &[steno_core::model::Connector]| {
+        v.iter().map(|c| (c.name.clone(), c.status.clone(), c.use_live, c.use_correlation)).collect::<Vec<_>>()
+    };
+    assert_eq!(key(&after), key(&before), "no connector turned absent");
+    assert!(after.iter().all(|c| c.status != "absent" && c.use_live));
 }
 
 #[tokio::test(flavor = "multi_thread")]

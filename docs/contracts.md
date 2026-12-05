@@ -36,6 +36,9 @@ with a message saying so, that the data is intact and to install the newer versi
 shows it in its startup error dialog, the CLI prints it, both in the user's language.
 
 Horodatages : texte ISO 8601 avec fuseau (`2026-11-26T10:41:12+01:00`). Booléens : `INTEGER` 0/1.
+A time keeps the offset of the moment it was written (travel, DST change), so two times may carry
+different offsets: queries compare and sort meeting start times, summary dates and project status
+dates as instants (`unixepoch(...)`), never as text.
 
 Le schéma de référence est celui de `PLAN.md` §3, avec ces **ajouts** :
 
@@ -622,7 +625,8 @@ Structure (valeurs par défaut) :
                "auto_export_dir": null, "excluded_titles": [],
                "confidential_local_summary": true },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
-               "theme": "auto" },  // auto | light | dark (thème natif de toutes les fenêtres)
+               "theme": "auto",    // auto | light | dark (thème natif de toutes les fenêtres)
+               "launch_at_login": true },  // desktop app: start at login (null until chosen)
   "report": { "default_template": "standard",   // format utilisé quand la réunion n'en choisit pas
               "ask_context_on_stop": false,      // fenêtre de contexte à l'arrêt (sinon arrêt en un clic)
               "context_delay_s": 60,             // délai avant la rédaction pour ajouter du contexte (0 = immédiat)
@@ -677,6 +681,15 @@ Structure (valeurs par défaut) :
   unless the AI is local only or the meeting confidential, a field to ask about the live meeting. No text during an aside or for a
   confidential meeting. Hidden while the main window is in the foreground. The window is
   excluded from screen capture where macOS honours it (`content_protected`).
+- `profile.launch_at_login` (#406, personal): the desktop app starts at login, in the menu bar
+  (status bar on Linux) without a window and without listening. The app applies it at start and
+  after `save_settings` / `import_settings`: the system entry (`~/Library/LaunchAgents/Steno.plist`
+  on macOS, `~/.config/autostart/Steno.desktop` on Linux, run with `--autostart`) is written
+  (rewritten at start with the app's current path) or removed. `null` until chosen: the
+  first-launch assistant asks on its first step (ticked by default), and its first save (Next or
+  Skip) applies the answer;
+  an install from before the setting keeps its entry as it is (present or removed by hand) and
+  the app saves what it found. `steno serve` and the CLI never touch the entry.
 - `correlation.mode` : `off | on_demand | auto`.
 - `privacy.excluded_titles`: excluded meetings. A meeting whose title contains one of these words
   (case and accents ignored) is still listened to and transcribed, but **confidential**: nothing
@@ -714,7 +727,7 @@ Structure (valeurs par défaut) :
   ni dépôts (aucun chemin, aucune donnée personnelle).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
+  values): `profile.name`, `profile.role`, `profile.theme`, `profile.launch_at_login`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
@@ -1121,7 +1134,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first) |
 | `get_project` | `id: number` | `ProjectDetail` |
 | `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
-| `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept; left out: unchanged), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
+| `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept; left out: unchanged), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated, each followed on its line by its English heading in an HTML comment, `## Offene Fragen <!-- Open questions -->`, the marker Sténo reads the summary back by: open questions carried to the next meeting, project brief, decisions and actions without a JSON block, export, report layout). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
 | `set_project_settings` | `id: number, settings: { repoIds: number[] \| null, connectors: string[] \| null, correlation: "off" \| "on_demand" \| "auto" \| null, confidential: boolean, retentionDays: number \| null, agent?: { search, summary, quick: { agent, model, effort } } \| null }` | `ProjectDetail`. `agent`: agent, model and reasoning effort per use for the project's meetings (all their runs: live requests, summary, correlation, recaps); a use whose agent is set takes the project's model and effort, a blank field keeps the settings'; unknown agents, invalid models and invalid efforts are refused, all blank = no project agent. Every field but `agent` is required (`null` when it sets nothing), and an unknown field is refused, in `agent` too. The connectors of the project's search agent apply, still only those whose write tools it can block. Settings that **narrow** the global ones for the project's meetings, never widen them: the readable repositories and connectors of their agent runs (live requests, correlation) are those checked in Settings **and** kept by the project (unknown ids and names are dropped, the names being those of the search agent these settings lead to, kept as they are while its connectors were never listed; `null` = all of them); the correlation mode replaces the meeting's (Settings → Correlation « off » still wins); a confidential project makes all its meetings confidential (at once, with its pending work cancelled), a meeting created in it or joining it too, and a meeting of a confidential project cannot be made non-confidential (unticking the project leaves its meetings confidential); transcript retention in days, refused when longer than `privacy.transcript_retention_days` |
 | `set_project_archived` | `id: number, on: boolean` | `null`: an archived project leaves the pickers and the default list; its meetings keep it, no new meeting can join it |
 | `delete_project` | `id: number, deleteMeetings?: boolean` | `null`: the project and its documents are deleted; its meetings are detached, or deleted with `deleteMeetings` (refused while one of them is live); its jobs and questions, queued or running, are cancelled |
@@ -1862,7 +1875,11 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
   beyond, ending with `…`); a name empty once cleaned is the id.
 - Connectors (`mcp list`): each name on a single line, never cut, since it selects the connector's
   tools: a name empty or longer than 200 characters once cleaned is left out, as is a repeated one;
-  then the first 200.
+  then the first 200. The list is read from standard output, from standard error only when
+  standard output is empty. A list that cannot be read (failed exit, timeout, CLI not started)
+  changes no stored connector: `refresh_connectors` fails with « Connecteurs non relus (état
+  précédent conservé) : … » (“Connectors not refreshed (previous state kept): …”), ending with
+  the end of standard error (else of standard output) on a single line, its last 600 characters.
 - `mcp add`, `mcp remove` and `mcp get`: whether they succeeded; on a failure, the last line that
   is not empty of standard error (else of standard output), on a single line of at most 300
   characters. Of a successful `mcp get`, only the registered command line is read: the first
@@ -1880,12 +1897,14 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
 
 The JSON block that ends a summary written by an agent (`report::ReportJson`, as the procedure
 `compte-rendu` and `report::summary_schema` describe it), or, without one, the decisions and actions
-read from the summary's Markdown sections. A block that has both `decisions` and `actions`, even
-empty, is used as it is: the Markdown is not read for them. In the Markdown, a bullet that only says
-there is nothing, in French or English (« Aucune décision. », « Rien à signaler », "None", "No
-decisions", "N/A", "—"…), is no decision or action. `report::read_answer` bounds it before anything is
-saved, and the summary is always saved: over a count, the first items are kept and the others
-dropped; a longer text is cut.
+read from the summary's Markdown sections. A section is found by its French or English heading, or,
+in a summary written in another language, by the English heading in a comment at the end of its line
+(`## Maßnahmen <!-- Actions -->`; a word elsewhere in the heading is not a marker). A block that has
+both `decisions` and `actions`, even empty, is used as it is: the Markdown is not read for them. In
+the Markdown, a bullet that only says there is nothing, in French or English (« Aucune décision. »,
+« Rien à signaler », "None", "No decisions", "N/A", "—"…), is no decision or action.
+`report::read_answer` bounds it before anything is saved, and the summary is always saved: over a
+count, the first items are kept and the others dropped; a longer text is cut.
 
 | Field | Most items | Texts |
 |---|---|---|
