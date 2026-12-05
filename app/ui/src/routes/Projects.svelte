@@ -163,6 +163,13 @@
             <div class="skel-item"><span class="skeleton" style="width: {60 - k * 10}%"></span></div>
           {/each}
         </div>
+      {:else if !list.length && projects.list.length}
+        <!-- Only archived projects: say so, rather than pitch a first project (a duplicate). -->
+        <div class="empty">
+          <Icon name="project" size={24} stroke={1.5} />
+          <p>{tn(archivedCount, 'Votre projet est archivé.', 'Tous vos projets sont archivés.')}</p>
+          <button class="btn sm" onclick={() => (showArchived = true)}>{tn(archivedCount, 'Afficher le projet archivé', 'Afficher les {n} projets archivés')}</button>
+        </div>
       {:else if !list.length}
         <div class="empty">
           <Icon name="project" size={24} stroke={1.5} />
