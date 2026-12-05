@@ -332,6 +332,8 @@ const en: Record<string, string> = {
   'Croiser le compte rendu avec le code et les connecteurs cochés': 'Cross-check the summary against the code and selected connectors',
   'Corrélation lancée : le compte rendu passera en version suivante.': 'Correlation started: the summary will move to the next version.',
   'Régénération lancée.': 'Regeneration started.',
+  'Corrélation en cours : une nouvelle version du compte rendu arrive. Celle-ci reste lisible en attendant.': 'Correlation in progress: a new version of the summary is on its way. This one stays readable in the meantime.',
+  'Nouvelle version du compte rendu en préparation. Celle-ci reste lisible en attendant.': 'A new version of the summary is being prepared. This one stays readable in the meantime.',
   '{date} à {time}': '{date} at {time}',
   'Compte rendu copié : collez-le dans Teams, Slack ou un mail.': 'Summary copied: paste it into Teams, Slack or an email.',
   'Copie impossible.': 'Couldn’t copy.',

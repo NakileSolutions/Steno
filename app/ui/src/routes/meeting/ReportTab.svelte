@@ -331,7 +331,16 @@
       </div>
     {/if}
 
-    <article class="report" class:stale={!!busy} lang={reportLang(m.project_id)}>
+    <!-- A new version is on its way: said here and announced, while the current one stays fully
+         readable (no fading, issue #285). Always in the page so that its text is announced. -->
+    <div role="status">
+      {#if busy}
+        <p class="preparing row small"><span class="spin" aria-hidden="true"></span><span>{busy === 'correlate'
+          ? t('Corrélation en cours : une nouvelle version du compte rendu arrive. Celle-ci reste lisible en attendant.')
+          : t('Nouvelle version du compte rendu en préparation. Celle-ci reste lisible en attendant.')}</span></p>
+      {/if}
+    </div>
+    <article class="report" aria-busy={busy ? 'true' : undefined} lang={reportLang(m.project_id)}>
       {#if changes}
         <section class="rcard chg" aria-labelledby="rp-chg">
           <h2 class="rc-h" id="rp-chg"><span class="rc-ic"><Icon name="warn" size={14} stroke={1.8} /></span>{t('Changements importants')}</h2>
@@ -507,8 +516,7 @@
   .alt { margin: 14px 0 6px; }
   .alts { gap: 6px; flex-wrap: wrap; justify-content: center; }
   .vsep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
-  .report { transition: opacity var(--t) var(--ease); }
-  .report.stale { opacity: 0.55; }
+  .preparing { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text); }
   .report :global(.md > h1:first-child) { display: none; }
 
   /* « En bref » : mis en avant, un cran au-dessus. */
