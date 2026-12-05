@@ -218,13 +218,15 @@ impl Db {
                    (SELECT COUNT(*) FROM meetings m WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0)), \
                    (SELECT COUNT(*) FROM actions a JOIN meetings m ON m.id=a.meeting_id \
                      WHERE m.project_id=p.id AND a.status='open' AND (?2 OR m.confidential=0)), \
-                   (SELECT MAX(m.started_at) FROM meetings m \
-                     WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0)), \
-                   (SELECT MIN(m.started_at) FROM meetings m \
-                     WHERE m.project_id=p.id AND m.status = 'planned' AND (?2 OR m.confidential=0)) \
+                   (SELECT m.started_at FROM meetings m \
+                     WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0) \
+                     ORDER BY unixepoch(m.started_at) DESC LIMIT 1), \
+                   (SELECT m.started_at FROM meetings m \
+                     WHERE m.project_id=p.id AND m.status = 'planned' AND (?2 OR m.confidential=0) \
+                     ORDER BY unixepoch(m.started_at) LIMIT 1) \
                  FROM projects p WHERE (?1 OR p.archived = 0) AND (?2 OR p.confidential = 0) \
-                 ORDER BY p.archived, COALESCE((SELECT MAX(m.started_at) FROM meetings m \
-                   WHERE m.project_id=p.id AND (?2 OR m.confidential=0)), p.created_at) DESC, p.id DESC"
+                 ORDER BY p.archived, COALESCE((SELECT MAX(unixepoch(m.started_at)) FROM meetings m \
+                   WHERE m.project_id=p.id AND (?2 OR m.confidential=0)), unixepoch(p.created_at)) DESC, p.id DESC"
             ))?;
             let rows = st.query_map([include_archived, include_confidential], |r| {
                 Ok(ProjectSummary {
@@ -272,7 +274,7 @@ impl Db {
     pub(crate) fn purge_project_transcripts_before(&self, id: i64, before: &str) -> Result<usize> {
         self.with(|c| {
             c.execute(
-                "DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE project_id=?1 AND started_at < ?2)",
+                "DELETE FROM segments WHERE meeting_id IN (SELECT id FROM meetings WHERE project_id=?1 AND unixepoch(started_at) < unixepoch(?2))",
                 params![id, before],
             )
         })
@@ -286,7 +288,7 @@ impl Db {
     /// Ids of a project's meetings, planned ones included.
     pub(crate) fn project_meeting_ids(&self, id: i64) -> Result<Vec<String>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id FROM meetings WHERE project_id=?1 ORDER BY started_at")?;
+            let mut st = c.prepare("SELECT id FROM meetings WHERE project_id=?1 ORDER BY unixepoch(started_at)")?;
             let rows = st.query_map([id], |r| r.get(0))?;
             rows.collect()
         })
@@ -304,7 +306,7 @@ impl Db {
                 "SELECT id, title, started_at FROM meetings WHERE project_id IS NULL AND title IS NOT NULL \
                  AND status NOT IN ('planned', 'live') \
                  AND COALESCE(title_source, '') IN ('user', 'calendar', 'call_window') \
-                 ORDER BY started_at DESC LIMIT 2000",
+                 ORDER BY unixepoch(started_at) DESC LIMIT 2000",
             )?;
             let rows = st.query_map([], |r| Ok(TitledMeeting { id: r.get(0)?, title: r.get(1)?, started_at: r.get(2)? }))?;
             rows.collect()
@@ -318,7 +320,7 @@ impl Db {
             let mut st = c.prepare(
                 "SELECT m.id, m.title, m.call_app, m.started_at, m.project_id, m.status = 'planned' FROM meetings m \
                  JOIN projects p ON p.id = m.project_id WHERE p.archived = 0 \
-                 ORDER BY m.started_at DESC LIMIT 500",
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 500",
             )?;
             let rows = st.query_map([], |r| {
                 Ok(RecentProjectMeeting {
@@ -341,8 +343,8 @@ impl Db {
             let mut st = c.prepare(
                 "SELECT a.id, a.owner, a.text, a.due, m.started_at FROM actions a JOIN meetings m ON m.id = a.meeting_id \
                  WHERE m.project_id = ?1 AND a.status = 'open' AND m.id <> ?2 AND m.confidential = 0 \
-                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
-                 ORDER BY m.started_at DESC, a.id LIMIT 30",
+                   AND unixepoch(m.started_at) < (SELECT unixepoch(started_at) FROM meetings WHERE id = ?2) \
+                 ORDER BY unixepoch(m.started_at) DESC, a.id LIMIT 30",
             )?;
             let rows = st.query_map(params![project_id, meeting_id], |r| {
                 Ok(CarriedAction { id: r.get(0)?, owner: r.get(1)?, text: r.get(2)?, due: r.get(3)?, meeting_start: r.get(4)? })
@@ -357,8 +359,8 @@ impl Db {
             c.query_row(
                 "SELECT r.markdown FROM reports r JOIN meetings m ON m.id = r.meeting_id \
                  WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 \
-                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
-                 ORDER BY m.started_at DESC LIMIT 1",
+                   AND unixepoch(m.started_at) < (SELECT unixepoch(started_at) FROM meetings WHERE id = ?2) \
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 1",
                 params![project_id, meeting_id],
                 |r| r.get(0),
             )
@@ -372,7 +374,7 @@ impl Db {
             let mut st = c.prepare(
                 "SELECT m.id, m.title, m.started_at, COALESCE(r.version, 1), COALESCE(r.generated_at, ''), COALESCE(r.markdown, '') \
                  FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                 WHERE m.project_id=?1 AND m.confidential = 0 ORDER BY m.started_at DESC",
+                 WHERE m.project_id=?1 AND m.confidential = 0 ORDER BY unixepoch(m.started_at) DESC",
             )?;
             let rows = st.query_map([id], |r| {
                 Ok(ProjectReport {
@@ -395,8 +397,8 @@ impl Db {
             c.query_row(
                 "SELECT id, title, started_at FROM meetings \
                  WHERE project_id = ?1 AND status NOT IN ('planned', 'live') AND confidential = 0 \
-                   AND started_at < ?2 AND (?3 IS NULL OR id <> ?3) \
-                 ORDER BY started_at DESC LIMIT 1",
+                   AND unixepoch(started_at) < unixepoch(?2) AND (?3 IS NULL OR id <> ?3) \
+                 ORDER BY unixepoch(started_at) DESC LIMIT 1",
                 params![project_id, before, exclude],
                 |r| Ok(BriefMeeting { id: r.get(0)?, title: r.get(1)?, started_at: r.get(2)? }),
             )
@@ -410,7 +412,7 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT m.title, m.started_at, COALESCE(r.markdown, '') FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                 WHERE m.project_id = ?1 AND m.confidential = 0 ORDER BY m.started_at",
+                 WHERE m.project_id = ?1 AND m.confidential = 0 ORDER BY unixepoch(m.started_at)",
             )?;
             let rows = st.query_map([id], |r| Ok(ExportedReport { title: r.get(0)?, started_at: r.get(1)?, markdown: r.get(2)? }))?;
             rows.collect()
@@ -455,7 +457,7 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT m.id FROM meetings m JOIN meeting_context x ON x.meeting_id = m.id \
-                 WHERE x.event_series=?1 AND m.project_id IS NULL ORDER BY m.started_at",
+                 WHERE x.event_series=?1 AND m.project_id IS NULL ORDER BY unixepoch(m.started_at)",
             )?;
             let rows = st.query_map([series], |r| r.get(0))?;
             rows.collect()
@@ -473,7 +475,7 @@ impl Db {
                     "SELECT s.markdown, s.updated_at, s.context_proposal, \
                        COALESCE(s.inputs <> {REPORT_INPUTS}, 0) \
                        OR EXISTS (SELECT 1 FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                                  WHERE m.project_id = s.project_id AND m.confidential = 0 AND r.generated_at > s.updated_at) \
+                                  WHERE m.project_id = s.project_id AND m.confidential = 0 AND unixepoch(r.generated_at) > unixepoch(s.updated_at)) \
                      FROM project_status s JOIN projects p ON p.id = s.project_id \
                      WHERE s.project_id = ?1 AND trim(s.markdown) <> ''"
                 ),

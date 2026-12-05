@@ -380,6 +380,21 @@ pub(crate) fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
     }
 }
 
+/// Whether a heading (its text, `#` removed) is the section `heading_prefix` (a French heading of
+/// the procedure): its text starts with it or with one of its English names, or it ends with the
+/// marker a summary in another language carries (`## Offene Fragen <!-- Open questions -->`).
+pub(crate) fn heading_is(heading: &str, heading_prefix: &str) -> bool {
+    let (text, marker) = match heading.split_once("<!--") {
+        Some((text, rest)) => (text, rest.split_once("-->").map_or(rest, |(m, _)| m)),
+        None => (heading, ""),
+    };
+    let (text, marker) = (crate::text::normalize(text), crate::text::normalize(marker));
+    std::iter::once(heading_prefix).chain(crate::i18n::heading_aliases(heading_prefix).iter().copied()).any(|p| {
+        let p = crate::text::normalize(p);
+        !p.is_empty() && (text.starts_with(&p) || marker.starts_with(&p))
+    })
+}
+
 /// Contenu d'une section `## <titre…>` (jusqu'à la section suivante de même niveau ou plus haut).
 pub(crate) fn section(md: &str, heading_prefix: &str) -> Option<String> {
     let mut out = String::new();
@@ -390,9 +405,7 @@ pub(crate) fn section(md: &str, heading_prefix: &str) -> Option<String> {
             if inside {
                 break;
             }
-            let h = crate::text::normalize(t.trim_start_matches('#').trim());
-            let matches = |p: &str| h.starts_with(&crate::text::normalize(p));
-            if matches(heading_prefix) || crate::i18n::heading_aliases(heading_prefix).iter().any(|a| matches(a)) {
+            if heading_is(t.trim_start_matches('#').trim(), heading_prefix) {
                 inside = true;
                 continue;
             }
@@ -411,10 +424,7 @@ pub(crate) fn remove_section(md: &str, heading_prefix: &str) -> String {
     for line in md.lines() {
         let t = line.trim_start();
         if t.starts_with("## ") || t.starts_with("# ") {
-            let h = crate::text::normalize(t.trim_start_matches('#').trim());
-            let matches = |p: &str| h.starts_with(&crate::text::normalize(p));
-            skipping = t.starts_with("## ")
-                && (matches(heading_prefix) || crate::i18n::heading_aliases(heading_prefix).iter().any(|a| matches(a)));
+            skipping = t.starts_with("## ") && heading_is(t.trim_start_matches('#').trim(), heading_prefix);
             if skipping {
                 continue;
             }
@@ -1016,6 +1026,39 @@ mod tests {
         let without = remove_section(SAMPLE, "Questions ouvertes");
         assert!(!without.contains("Pourquoi 500"));
         assert!(without.contains("## Points techniques"));
+    }
+
+    /// A summary in another language than French or English (#230): translated headings, each
+    /// followed by the marker the summary prompt asks for.
+    const GERMAN: &str = "# Lenkungsausschuss — 26/11/2026\n## Kurzfassung <!-- Summary -->\nZeile.\n\
+        ## Entscheidungen <!-- Decisions -->\n- Wir behalten Postgres\n\
+        ## Maßnahmen — wer / was / bis wann <!-- Actions — who / what / due -->\n- **Lena** — Notiz schreiben — Freitag\n\
+        ## Offene Fragen <!-- Open questions -->\n- Wer entscheidet?\n\
+        ## Technische Punkte <!-- Technical points -->\n- ms-booking\n";
+
+    #[test]
+    fn sections_of_a_summary_in_another_language_are_found_by_their_marker() {
+        assert_eq!(section(GERMAN, "Questions ouvertes").as_deref(), Some("- Wer entscheidet?"));
+        assert_eq!(section(GERMAN, "Points techniques").as_deref(), Some("- ms-booking"));
+        let r = parse_markdown(GERMAN);
+        assert_eq!(r.decisions, vec!["Wir behalten Postgres"]);
+        assert_eq!(r.actions.len(), 1);
+        assert_eq!(r.actions[0].owner.as_deref(), Some("Lena"));
+        assert_eq!(r.actions[0].due.as_deref(), Some("Freitag"));
+        let without = remove_section(GERMAN, "Questions ouvertes");
+        assert!(!without.contains("Wer entscheidet") && without.contains("## Technische Punkte"), "{without}");
+        // A marker is only a marker in a comment: a heading that merely mentions a word is not it.
+        assert!(section("## Nächste Schritte (Actions)\n- x\n", "Actions").is_none());
+    }
+
+    /// Every heading the summary prompt asks to mark is read back under its French name.
+    #[test]
+    fn every_marked_heading_of_the_prompt_is_read_back() {
+        for (fr, en) in crate::i18n::REPORT_HEADINGS {
+            let md = format!("# T\n## Übersetzt <!-- {en} -->\n- Inhalt\n## Weiter\n- y\n");
+            assert_eq!(section(&md, fr).as_deref(), Some("- Inhalt"), "{fr} / {en}");
+            assert!(crate::i18n::report_language("de").contains(&format!("<!-- {en} -->")), "{en}");
+        }
     }
 
     #[test]
