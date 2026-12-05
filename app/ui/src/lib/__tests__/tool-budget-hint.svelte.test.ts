@@ -20,6 +20,8 @@ async function settle() {
 }
 
 const HINT = 'Appliqué avec Claude Code seulement';
+/** The correlation budget row's own hint, always read with the field (#300). */
+const ROW_HINT = 'Appels d’outils au maximum par corrélation.';
 
 /** Settings whose default agent is `provider`, with `search` as the agent of "Searches and correlation". */
 function settingsWith(provider: string, search = ''): Settings {
@@ -87,17 +89,17 @@ describe('tool-call budget fields: hint when the agent does not enforce them', (
   it('correlation: no hint with Claude Code', async () => {
     const input = await correlationBudget(settingsWith('claude-code'));
     expect(target.textContent).not.toContain(HINT);
-    expect(describedBy(input)).toEqual([]);
+    expect(describedBy(input)).toEqual([ROW_HINT]);
   });
 
   it('correlation: hint when searches go to another agent', async () => {
-    expect(describedBy(await correlationBudget(settingsWith('claude-code', 'grok')))).toEqual([HINT]);
+    expect(describedBy(await correlationBudget(settingsWith('claude-code', 'grok')))).toEqual([ROW_HINT, HINT]);
     unmount(app!);
     app = null;
-    expect(describedBy(await correlationBudget(settingsWith('custom')))).toEqual([HINT]);
+    expect(describedBy(await correlationBudget(settingsWith('custom')))).toEqual([ROW_HINT, HINT]);
   });
 
   it('no hint when searches go to the local AI (it runs no search and no tool)', async () => {
-    expect(describedBy(await correlationBudget(settingsWith('local')))).toEqual([]);
+    expect(describedBy(await correlationBudget(settingsWith('local')))).toEqual([ROW_HINT]);
   });
 });

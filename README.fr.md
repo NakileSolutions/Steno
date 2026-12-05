@@ -474,7 +474,8 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   échec, ou dès la fin d'une réunion confidentielle sans compte rendu local (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
-  pas de compte.
+  pas de compte. Tous les fichiers et dossiers que Sténo garde, et ceux que vous pouvez ajouter pour
+  le personnaliser : [`docs/files.md`](docs/files.md) (en anglais).
 - **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
   et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
   texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,

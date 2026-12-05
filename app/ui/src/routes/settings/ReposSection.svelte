@@ -6,9 +6,12 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { upsertById } from '../../lib/group';
+  import { refocusAfterRemoval } from '../../lib/refocus';
 
   let repos = $state<Repo[]>([]);
   let loaded = $state(false);
+  let list: HTMLElement | undefined = $state();
+  let addButton: HTMLButtonElement | undefined = $state();
 
   onMount(async () => {
     try {
@@ -43,7 +46,10 @@
     if (!(await confirmDialog({ title: t('Retirer « {label} » ?', { label: r.label }), message: t('Le dossier ne sera plus lisible par l’agent. Rien n’est supprimé sur le disque.'), confirm: t('Retirer'), danger: true }))) return;
     try {
       await api.removeRepo(r.id);
+      const index = repos.findIndex((x) => x.id === r.id);
       repos = repos.filter((x) => x.id !== r.id);
+      // The focused button went with its folder: focus the next one's, else "Ajouter un dossier…".
+      await refocusAfterRemoval(list, '[data-remove]', index, addButton);
     } catch (e) {
       toastError(e);
     }
@@ -52,14 +58,14 @@
 
 <p class="intro muted">{t('Dossiers que l’agent peut')} <strong>{t('lire')}</strong> {t('(jamais modifier) pendant les demandes en direct et la corrélation. Enregistré automatiquement.')}</p>
 
-<div class="list">
+<div class="list" bind:this={list}>
   {#each repos as r (r.id)}
     <div class="repo card">
       <div class="row">
         <Icon name="folder" size={16} />
         <input class="input label-in" bind:value={r.label} onchange={() => update(r)} aria-label={t('Libellé du dépôt')} />
         <span class="path faint small ellipsis grow" title={r.path}>{r.path}</span>
-        <button class="btn ghost sm icon" onclick={() => remove(r)} aria-label={t('Retirer {label}', { label: r.label })} title={t('Retirer')}><Icon name="trash" size={13} /></button>
+        <button class="btn ghost sm icon" data-remove onclick={() => remove(r)} aria-label={t('Retirer {label}', { label: r.label })} title={t('Retirer')}><Icon name="trash" size={13} /></button>
       </div>
       <div class="row opts">
         <label class="check small"><input class="switch" type="checkbox" role="switch" bind:checked={r.use_live} onchange={() => update(r)} /> {t('En direct')}</label>
@@ -75,7 +81,7 @@
     {#if loaded}<div class="empty"><Icon name="folder" size={28} /><p>{t('Aucun dépôt lisible.')}</p></div>{/if}
   {/each}
 </div>
-<button class="btn" onclick={add}><Icon name="plus" size={14} />{t('Ajouter un dossier…')}</button>
+<button class="btn" bind:this={addButton} onclick={add}><Icon name="plus" size={14} />{t('Ajouter un dossier…')}</button>
 
 <style>
   .intro { margin: 20px 0 16px; line-height: 1.5; }
