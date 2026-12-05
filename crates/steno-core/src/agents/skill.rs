@@ -176,6 +176,10 @@ mod tests {
         {
             assert!(SKILL_MD.contains(tool), "{tool}");
         }
+        // Installed on macOS and Linux alike, for meetings in any call app.
+        for platform in ["Teams", "Zoom", "Mac", "Linux"] {
+            assert!(!SKILL_MD.contains(platform), "{platform}");
+        }
     }
 
     #[cfg(unix)]
