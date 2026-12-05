@@ -515,6 +515,7 @@ const en: Record<string, string> = {
   'Comme les réglages ({n} jours)': 'Same as the settings ({n} days)',
   'Comme les réglages (sans limite)': 'Same as the settings (no limit)',
   '{n} jours': '{n} days',
+  '{n} jours (limite des réglages : {m} jours)': '{n} days (settings limit: {m} days)',
   'Projet confidentiel': 'Confidential project',
   "Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.": "The project’s meetings are confidential: no call to an AI that leaves the computer (a summary by the local AI only). If you untick this, existing ones stay confidential.",
   "Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.": "No call to an AI that leaves the computer for the project’s meetings (a summary by the local AI only), and they are left out of history questions and steno mcp.",
