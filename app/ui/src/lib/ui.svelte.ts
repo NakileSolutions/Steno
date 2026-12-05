@@ -128,7 +128,7 @@ export function promptDialog(o: { title: string; message?: string; value?: strin
 
 /**
  * Once a row of `list` has gone away from under the keyboard focus, puts the focus back in the
- * list (WCAG 2.4.3, issue #291): on the control matching `selector` in the row now at `index`
+ * list (WCAG 2.4.3, issues #291 and #305: an item ticked out of a filtered list, or removed): on the control matching `selector` in the row now at `index`
  * (the one that followed), else in the last row, else on `fallback`. Leaves the focus alone if it
  * is still in the page (the user moved on meanwhile, or the row stayed).
  */

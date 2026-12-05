@@ -36,6 +36,11 @@ static TABLE: &[(&str, &str)] = &[
     ("la capture audio n'est pas démarrée", "audio capture is not started"),
     ("session en direct arrêtée", "live session stopped"),
     ("réunion introuvable", "meeting not found"),
+    ("le titre est vide", "the title is empty"),
+    ("la note est vide", "the note is empty"),
+    ("connecteur introuvable", "connector not found"),
+    ("dépôt introuvable", "repository not found"),
+    ("ce dossier est déjà dans la liste des dépôts", "this folder is already in the repository list"),
     ("cette réunion n'est pas une réunion prévue", "this meeting is not a planned meeting"),
     ("une autre réunion a été démarrée ({})", "another meeting was started ({})"),
     ("aucune écoute en cours", "not listening"),
@@ -816,6 +821,11 @@ pub(crate) mod tests {
         assert_eq!(
             localize("en", "Capture du son de Teams impossible (err -1). Nouvel essai en cours."),
             "Could not capture audio from Teams (err -1). Retrying."
+        );
+        // The Linux sidecar's wording for the same failure: several apps, a cause in English.
+        assert_eq!(
+            localize("en", "Capture du son de Teams, Slack impossible (capture sink is unavailable). Nouvel essai en cours."),
+            "Could not capture audio from Teams, Slack (capture sink is unavailable). Retrying."
         );
         assert_eq!(
             localize("en", "Voir les journaux dans /home/a/.local/share/Steno/logs."),

@@ -78,9 +78,12 @@ function stenoServer(key: keyof typeof PORTS, fixture: string, speed: number) {
 const servers = [];
 if (wanted.has('maquette')) {
   servers.push({
-    command: `npx vite preview --port ${PORTS.maquette} --strictPort --host 127.0.0.1`,
+    // `--bypass-lock`: Vite refuses a second preview of the same checkout, and a forgotten
+    // `npm run preview` must not stop the tests (they use their own port).
+    command: `npx vite preview --port ${PORTS.maquette} --strictPort --host 127.0.0.1 --bypass-lock`,
     url: `http://127.0.0.1:${PORTS.maquette}/`,
-    reuseExistingServer: !process.env.CI,
+    // Always this checkout's build: a server already on the port is never reused (#437).
+    reuseExistingServer: false,
     timeout: 60_000,
   });
 }

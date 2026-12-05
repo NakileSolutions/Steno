@@ -6,10 +6,38 @@
 use std::collections::HashSet;
 
 use x11rb::connection::Connection;
+use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
 use crate::titles::WindowCandidate;
+
+/// The X11 connection is broken (X server or XWayland restarted): it will never answer again
+/// and must be replaced. An X11 error reply (a window destroyed meanwhile) is not one.
+#[derive(Debug)]
+pub(crate) struct ConnectionLost(pub(crate) String);
+
+impl From<ConnectionError> for ConnectionLost {
+    fn from(e: ConnectionError) -> Self {
+        ConnectionLost(e.to_string())
+    }
+}
+
+/// Window lists by process, as the call monitor needs them (a trait so tests can fake a
+/// connection that breaks).
+pub(crate) trait WindowSource {
+    /// Top-level windows of the processes `pids`; `Err` when the connection is broken.
+    fn windows(&self, pids: &HashSet<u32>) -> Result<Vec<WindowCandidate>, ConnectionLost>;
+}
+
+/// A reply, `None` for an X11 error (the request failed, the connection is fine).
+fn reply<T>(r: Result<T, ReplyError>) -> Result<Option<T>, ConnectionLost> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(ReplyError::X11Error(_)) => Ok(None),
+        Err(ReplyError::ConnectionError(e)) => Err(e.into()),
+    }
+}
 
 pub(crate) struct X11 {
     conn: RustConnection,
@@ -41,43 +69,49 @@ impl X11 {
         Some(X11 { conn, root, atoms })
     }
 
-    fn u32s(&self, w: Window, prop: u32, ty: impl Into<u32>) -> Vec<u32> {
-        self.conn
-            .get_property(false, w, prop, ty.into(), 0, 4096)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .and_then(|r| r.value32().map(|v| v.collect()))
-            .unwrap_or_default()
+    fn u32s(&self, w: Window, prop: u32, ty: impl Into<u32>) -> Result<Vec<u32>, ConnectionLost> {
+        let r = reply(self.conn.get_property(false, w, prop, ty.into(), 0, 4096)?.reply())?;
+        Ok(r.and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default())
     }
 
-    fn title(&self, w: Window) -> Option<String> {
-        let get = |prop: u32, ty: u32| -> Option<String> {
-            let r = self.conn.get_property(false, w, prop, ty, 0, 1024).ok()?.reply().ok()?;
+    fn title(&self, w: Window) -> Result<Option<String>, ConnectionLost> {
+        let get = |prop: u32, ty: u32| -> Result<Option<String>, ConnectionLost> {
+            let Some(r) = reply(self.conn.get_property(false, w, prop, ty, 0, 1024)?.reply())? else { return Ok(None) };
             let s = String::from_utf8_lossy(&r.value).trim().to_string();
-            (!s.is_empty()).then_some(s)
+            Ok((!s.is_empty()).then_some(s))
         };
-        get(self.atoms.net_wm_name, self.atoms.utf8).or_else(|| get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()))
-    }
-
-    /// Fenêtres de premier niveau appartenant aux processus `pids`.
-    pub(crate) fn windows(&self, pids: &HashSet<u32>) -> Vec<WindowCandidate> {
-        if pids.is_empty() {
-            return vec![];
+        match get(self.atoms.net_wm_name, self.atoms.utf8)? {
+            Some(t) => Ok(Some(t)),
+            None => get(AtomEnum::WM_NAME.into(), AtomEnum::STRING.into()),
         }
-        let active = self.u32s(self.root, self.atoms.active, AtomEnum::WINDOW).first().copied();
+    }
+}
+
+impl WindowSource for X11 {
+    /// Fenêtres de premier niveau appartenant aux processus `pids`.
+    fn windows(&self, pids: &HashSet<u32>) -> Result<Vec<WindowCandidate>, ConnectionLost> {
+        if pids.is_empty() {
+            return Ok(vec![]);
+        }
+        let active = self.u32s(self.root, self.atoms.active, AtomEnum::WINDOW)?.first().copied();
         let mut seen_pid: HashSet<u32> = HashSet::new();
         let mut out = vec![];
-        for w in self.u32s(self.root, self.atoms.client_list, AtomEnum::WINDOW) {
-            let Some(pid) = self.u32s(w, self.atoms.wm_pid, AtomEnum::CARDINAL).first().copied() else { continue };
+        for w in self.u32s(self.root, self.atoms.client_list, AtomEnum::WINDOW)? {
+            let Some(pid) = self.u32s(w, self.atoms.wm_pid, AtomEnum::CARDINAL)?.first().copied() else { continue };
             if !pids.contains(&pid) {
                 continue;
             }
-            let Some(title) = self.title(w) else { continue };
+            let Some(title) = self.title(w)? else { continue };
             // La première fenêtre (ordre de création) d'un processus fait office de fenêtre principale.
             let is_main = seen_pid.insert(pid);
             out.push(WindowCandidate { title, is_main, is_focused: Some(w) == active });
         }
-        let _ = self.conn.flush();
-        out
+        self.conn.flush()?;
+        Ok(out)
     }
+}
+
+/// Whether an X server answers now (a full [`X11::connect`], then the connection is closed).
+pub(crate) fn reachable() -> bool {
+    X11::connect().is_some()
 }

@@ -1,4 +1,5 @@
-# Supply-chain checks: `cargo deny check` (run by CI in the lint job).
+# Supply-chain checks: `cargo deny check` (run by CI in the lint job; advisories also every
+# week, .github/workflows/advisories.yml).
 # Reference: https://embarkstudios.github.io/cargo-deny/
 
 [graph]

@@ -200,7 +200,7 @@ pub(crate) trait AgentAdapter: Send + Sync {
     /// The CLI version Sténo's options and output parsing were checked against, as
     /// `(major, minor)`: any patch of it. `steno doctor` warns about an installed version outside
     /// it, since a new version may rename an option or change its output (PLAN §13). Mirrored by
-    /// the "Version vérifiée" column of `docs/adapters.md`. Default: no version checked yet.
+    /// the "Version checked" column of `docs/adapters.md`. Default: no version checked yet.
     fn checked_version(&self) -> Option<(u64, u64)> {
         None
     }
@@ -255,12 +255,21 @@ pub(crate) const ALL_IDS: [&str; 8] = ["claude-code", "codex", "antigravity", "g
 
 /// Détecte tous les agents connus.
 pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
-    let mut out = vec![];
-    for id in ALL_IDS {
+    let adapters = ALL_IDS.map(|id| {
         #[expect(clippy::expect_used, reason = "every id in `ALL_IDS` has an arm in `adapter_for`")]
-        let a = adapter_for(id, custom_command).expect("adaptateur connu");
-        let d = a.detect().await;
-        out.push(AgentInfo {
+        adapter_for(id, custom_command).expect("adaptateur connu")
+    });
+    detect_each(&adapters).await
+}
+
+/// Detects these agents all at once (each `--version` can take seconds, up to its 15 s timeout),
+/// results in the same order.
+async fn detect_each(adapters: &[Arc<dyn AgentAdapter>]) -> Vec<AgentInfo> {
+    let detections = join_all(adapters.iter().map(|a| a.detect()).collect()).await;
+    adapters
+        .iter()
+        .zip(detections)
+        .map(|(a, d)| AgentInfo {
             id: a.id().into(),
             name: a.display_name().into(),
             support: a.support(),
@@ -270,9 +279,33 @@ pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
             capabilities: a.capabilities(),
             efforts: a.efforts().into_iter().map(String::from).collect(),
             lists_models: a.lists_models(),
-        });
-    }
-    out
+        })
+        .collect()
+}
+
+type BoxedFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Awaits every future concurrently, in the current task, and returns their results in their
+/// order (what `futures::future::join_all` does, without that dependency for this one use).
+async fn join_all<T>(futures: Vec<BoxedFuture<'_, T>>) -> Vec<T> {
+    let mut futures: Vec<Option<BoxedFuture<'_, T>>> = futures.into_iter().map(Some).collect();
+    let mut results: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (slot, result) in futures.iter_mut().zip(results.iter_mut()) {
+            let Some(future) = slot else { continue };
+            match future.as_mut().poll(cx) {
+                std::task::Poll::Ready(v) => {
+                    *result = Some(v);
+                    *slot = None;
+                }
+                std::task::Poll::Pending => pending = true,
+            }
+        }
+        if pending { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+    })
+    .await;
+    results.into_iter().flatten().collect()
 }
 
 /// Removes what every agent CLI kept of these runs (deleted meetings), whichever agent ran them:
@@ -603,6 +636,24 @@ pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The agents are detected all at once, not one `--version` after the other (#370), and the
+    /// list keeps their order.
+    #[tokio::test]
+    async fn agents_are_detected_concurrently_in_order() {
+        let behaviour = fake::Behaviour { deaf: false, resume: true };
+        let agents: Vec<_> = (0..6).map(|_| fake::FakeAgent::new(behaviour)).collect();
+        for (i, a) in agents.iter().enumerate() {
+            a.set_detect_delay(Duration::from_millis(500));
+            a.set_detection(Detection { installed: true, version: Some(format!("{i}.0")), ..Default::default() });
+        }
+        let adapters: Vec<_> = agents.iter().map(|a| a.adapter()).collect();
+        let start = std::time::Instant::now();
+        let found = detect_each(&adapters).await;
+        assert!(start.elapsed() < Duration::from_millis(2_000), "6 × 0.5 s detections took {:?}", start.elapsed());
+        let versions: Vec<_> = found.iter().map(|a| a.version.clone().unwrap_or_default()).collect();
+        assert_eq!(versions, ["0.0", "1.0", "2.0", "3.0", "4.0", "5.0"]);
+    }
 
     #[test]
     fn prompt_file_is_private_and_named_in_the_instruction() {

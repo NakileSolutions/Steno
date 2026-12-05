@@ -122,6 +122,21 @@ jobs:
       # Settings in rustfmt.toml. Fix locally with `cargo fmt --all`.
       - name: rustfmt
         run: cargo fmt --all --check
+      # install.sh is served from main to every new user (README) and runs under dash on Debian /
+      # Ubuntu and bash's POSIX mode on macOS, where a bashism only fails at run time. ShellCheck
+      # reads each script's dialect from its shebang. Run locally: shellcheck -S warning scripts/*.sh
+      - name: Shell scripts (shellcheck, dash and bash --posix syntax)
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+          shellcheck --severity=warning scripts/*.sh
+          for f in scripts/*.sh; do
+            case "$(head -n 1 "$f")" in
+              '#!/bin/sh') dash -n "$f" && bash --posix -n "$f" ;;
+              *bash) bash -n "$f" ;;
+              *) echo "$f: unexpected shebang"; exit 1 ;;
+            esac
+          done
       - name: UI build (the Tauri app embeds app/ui/dist)
         working-directory: app/ui
         run: npm ci && npm run build
@@ -227,8 +242,10 @@ jobs:
           retention-days: 7
 
   # macOS runs only when it matters: on demand, or when a pull request or a push to main
-  # touches macOS code (Swift sidecar, Tauri app, or the core and CLI that it bundles), the
-  # workspace manifest (lints, profiles) or this workflow.
+  # touches macOS code (Swift sidecar, Tauri app, or the core, CLI and local AI helper that it
+  # bundles), the workspace manifest or lockfile (lints, profiles, dependencies), the Cargo
+  # configuration, the UI's dependencies (the Tauri CLI builds the app) or this workflow. When
+  # the changed files cannot be listed, it runs: a skipped build would go unnoticed.
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
@@ -246,8 +263,11 @@ jobs:
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then
             echo "macos=${{ inputs.macos }}" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$BASE" HEAD 2>/dev/null \
-            | grep -qE '^(audio/StenoAudio/|app/src-tauri/|crates/steno-core/|crates/steno-protocol/|Makefile$|Cargo\.toml$|\.github/workflows/ci\.yml$)'; then
+          if ! files=$(git diff --name-only "$BASE" HEAD); then
+            echo "::warning::cannot list the files changed since '$BASE': building on macOS anyway"
+            echo "macos=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if grep -qE '^(audio/StenoAudio/|app/src-tauri/|app/ui/package(-lock)?\.json$|crates/steno-(core|protocol|cli|llm)/|Makefile$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"

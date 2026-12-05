@@ -377,6 +377,27 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert!(!session.next_confidential);
 }
 
+/// A title typed at start names another meeting than the one planned at this hour: a new meeting
+/// is created and the planned one stays planned, with its documents and project (#234). The same
+/// title, or none, still starts the planned meeting.
+#[tokio::test]
+async fn typed_title_does_not_take_over_the_planned_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("planned");
+    (m.title, m.title_source, m.status) = (Some("Revue client Nova".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("Point rapide avec Alex".into()), "user", None, None).await.unwrap();
+    assert_ne!(started.id, "planned");
+    assert_eq!(started.title.as_deref(), Some("Point rapide avec Alex"));
+    assert_eq!(core.db().get_meeting("planned").unwrap().unwrap().status, "planned");
+    session.end_meeting().await.unwrap();
+
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("revue CLIENT nova 12/11".into()), "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned", "the planned meeting's own title");
+}
+
 /// A core whose excluded meetings (Settings → Privacy) hold "RH".
 fn core_excluding_rh() -> crate::core::Core {
     let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
@@ -1237,9 +1258,12 @@ async fn failure_codes_end_only_the_matching_request_at_once() {
     assert!(p.diarize.try_recv().unwrap().is_err());
     assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
 
+    core.inner.set_live_state(|s| s.sidecar = "running".into());
     session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
     let err = p.wake.try_recv().unwrap().unwrap_err();
     assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+    // A failed wake-word test does not mark the audio capture as failed (issue #315).
+    assert_eq!(core.live_state().sidecar, "running");
 }
 
 /// The text match is only a fallback for an older sidecar, which sent these failures under a
@@ -1261,4 +1285,52 @@ async fn french_messages_of_older_sidecars_still_end_the_requests() {
     assert!(p.diarize.try_recv().unwrap().is_err());
     session.on_event(sidecar_error("asr_failed", "Transcription du test impossible : boom", true)).await;
     assert!(p.wake.try_recv().unwrap().is_err());
+}
+
+/// A meeting started without a title is named in the interface language (#212).
+#[test]
+fn untitled_meeting_is_named_in_the_interface_language() {
+    let now = steno_protocol::parse_rfc3339("2026-11-03T14:05:00+01:00").unwrap();
+    assert_eq!(session::inferred_title(&now, "en"), "Meeting on Nov 3 at 14:05");
+    assert_eq!(session::inferred_title(&now, "fr"), "Réunion du 03/11 à 14:05");
+}
+
+#[tokio::test]
+async fn untitled_meeting_started_in_english_is_called_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = session.create_meeting(None, "user", None, None).await.unwrap();
+    assert!(m.title.as_deref().is_some_and(|t| t.starts_with("Meeting on ")), "{m:?}");
+    assert_eq!(m.title_source.as_deref(), Some("inferred"));
+}
+
+/// The "call detected" notification is in the interface language, with its quotes (#211).
+#[tokio::test]
+async fn call_detected_notification_follows_the_interface_language() {
+    let tray = if cfg!(target_os = "macos") { ("barre de menus", "menu bar") } else { ("zone de notification", "system tray") };
+    for (lang, title, body) in [
+        ("en", "Zoom call detected", format!("“Weekly sync”. Start listening: Sténo icon in the {} or ⌥⌘S.", tray.1)),
+        ("fr", "Appel Zoom détecté", format!("« Weekly sync ». Démarrer l'écoute : icône Sténo dans la {} ou ⌥⌘S.", tray.0)),
+    ] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        s.audio.shortcuts.toggle = "⌥⌘S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
+        let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+            .collect();
+        assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
+    }
 }
