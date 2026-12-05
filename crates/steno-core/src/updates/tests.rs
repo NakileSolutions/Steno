@@ -816,7 +816,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
     assert_eq!(st.message, message);
     assert!(st.available, "the running binary is still the old version");
@@ -825,7 +825,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
 
     // A newer version published before the restart: restarting is still what to do first.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -837,13 +837,13 @@ async fn failed_check_after_install_keeps_restart() {
     let inner = core.inner.clone();
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
-    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable")), InstallHere::now()).is_err());
     let st = inner.update_status();
     assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
     assert_eq!(st.message, message);
     // And the next successful check does not fall back to "idle" either.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed");
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -855,7 +855,7 @@ async fn check_without_install_offers_the_new_version() {
     let inner = core.inner.clone();
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "checking");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
     assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
     // An install in progress is left alone.
