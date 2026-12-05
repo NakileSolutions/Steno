@@ -213,7 +213,7 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 - ~~Clicking a notification → open the answer; "last 5 answers" in the native menu~~: done (`notify.rs`, `tray.rs`).
 
 ### Notes left by the UI work (non-blocking)
-- `get_settings` still returns `audio.end_grace_s` (obsolete, ignored): to remove in a settings migration.
+- ~~`get_settings` still returns `audio.end_grace_s` (obsolete, ignored)~~: removed (older saved settings still load).
 - `steno://navigate` is not emitted by `steno serve` (only by the Tauri app). The UI subscribes to it without depending on it.
 - In simulation, there is only one speaker « Eux » ("Them"): no diarization without audio. The duration is 0 min because of the accelerated replay.
 - In HTTP mode, `openMain(route)` changes the route within the page and `openExternal` opens a tab.

@@ -644,7 +644,6 @@ Structure (valeurs par défaut) :
     ],
     "silence_ms": 1000,
     "vocabulary": [],
-    "end_grace_s": 60,
     "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
     "final_transcription": "auto", // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
     "island": true                // macOS: island at the top centre of the screen while listening
@@ -700,7 +699,8 @@ Structure (valeurs par défaut) :
   `com.slack.Slack`, `zoom`, `us.zoom.Zoom`, `webex`, `discord`, `chrome`, `firefox`…), sans
   FaceTime ; des réglages importés d'un Mac reçoivent ces valeurs en plus des leurs. `browser: true` signale qu'on capte **tout**
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
-  `audio.end_grace_s` : obsolète, ignoré.
+  `audio.end_grace_s` (obsolete) is no longer returned; a saved value or a team file that still
+  has it is read without it.
 - `audio.island` (macOS, default `true`, personal): while a meeting is listened to or paused, a
   small black island at the top centre of the screen with the menu bar. On a screen with a camera
   notch it merges with the notch (window above the menu bar, the notch widened by a side on
