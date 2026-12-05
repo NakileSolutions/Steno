@@ -7,6 +7,7 @@
 //! Sous Linux, le clic sur l'icône n'est pas remonté à l'app (seul le menu s'ouvre) : tout ce
 //! que propose le panneau rapide (`#/tray`) doit donc aussi être dans le menu.
 
+use crate::actions::Action;
 use std::sync::atomic::{AtomicBool, Ordering};
 use steno_core::events::LiveState;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -318,44 +319,41 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, ev| {
             let core = app.state::<crate::AppState>().core.clone();
             match ev.id().as_ref() {
-                "toggle" => {
-                    tauri::async_runtime::spawn(async move {
-                        let r = if core.live_state().meeting.is_some() {
-                            core.stop_meeting().await
-                        } else {
-                            core.start_meeting(None).await.map(|_| ())
-                        };
-                        if let Err(e) = r {
-                            tracing::warn!("{e:#}");
-                        }
-                    });
-                }
+                "toggle" => crate::shortcuts::toggle_listening(app, &core),
                 "room" => {
+                    let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = core.start_meeting_with(None, true).await {
-                            tracing::warn!("{e:#}");
-                        }
+                        let r = core.start_meeting_with(None, true).await.map(|_| ());
+                        crate::actions::finish(&app, Action::StartInPerson, r);
                     });
                 }
                 "pause" => {
                     let paused = core.live_state().state == "paused";
-                    if let Err(e) = core.pause_meeting(!paused) {
-                        tracing::warn!("{e:#}");
-                    }
+                    let action = if paused { Action::Resume } else { Action::Pause };
+                    crate::actions::finish(app, action, core.pause_meeting(!paused));
                 }
+                // The toolkit has already toggled a check item when it is clicked: the menu is
+                // rewritten from the core's state afterwards (`resync`, also in `finish`).
                 "aside" => {
                     let checked = app.state::<TrayItems>().aside.is_checked().unwrap_or(false);
                     core.set_aside(checked);
+                    resync(app);
                 }
                 "confidential" => {
-                    let checked = app.state::<TrayItems>().confidential.is_checked().unwrap_or(false);
-                    if let Err(e) = core.set_live_confidential(checked) {
-                        tracing::warn!("{e:#}");
+                    let items = app.state::<TrayItems>();
+                    let checked = items.confidential.is_checked().unwrap_or(false);
+                    let r = core.set_live_confidential(checked);
+                    if r.is_err() {
+                        // Outside a meeting the checkbox holds the next meeting's choice, which
+                        // `resync` does not rewrite.
+                        let _ = items.confidential.set_checked(!checked);
                     }
+                    crate::actions::finish(app, Action::Confidential(checked), r);
                 }
                 "mute" => {
                     let checked = app.state::<TrayItems>().mute.is_checked().unwrap_or(false);
                     core.set_mic_muted(checked);
+                    resync(app);
                 }
                 "quick" => show_panel(app),
                 id if id.starts_with("req:") => {
@@ -373,6 +371,15 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// Rewrites the menu from the core's state, even when it looks unchanged: after a click, the
+/// toolkit has already toggled the check item, and a refused change sends no `Live` event.
+pub(crate) fn resync(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let core = app.state::<crate::AppState>().core.clone();
+    refresh(app, &core.live_state());
 }
 
 /// Met à jour le menu et l'icône selon l'état en direct.
