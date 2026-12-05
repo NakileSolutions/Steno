@@ -303,16 +303,33 @@
   }
 
   // Aparté : maintenir le bouton (souris ou Espace).
+  // A plain activation with no pointer behind it (screen reader, Voice Control, Switch Control,
+  // keyboard-only assistive tools) toggles the aside instead (#266): such a click has
+  // `detail === 0`. A real pointer click (`detail >= 1`) always comes after a pointerdown and
+  // pointerup, already handled as a (short) hold, so it is ignored. Space and Enter are handled
+  // as a hold and their default click is prevented. A latched aside is not held, so blur and
+  // pointer events leave it on.
   let holding = false;
+  // Calls are sent one after the other: a quick press sends "on" then "off" a few milliseconds
+  // apart, and two calls in flight can be answered out of order (the aside would stay on).
+  let asideQueue: Promise<unknown> = Promise.resolve();
+  function sendAside(on: () => boolean) {
+    asideQueue = asideQueue.then(() => api.setAside(on()).catch(toastError));
+  }
   function asideOn() {
     if (holding) return;
     holding = true;
-    api.setAside(true).catch(toastError);
+    sendAside(() => true);
   }
   function asideOff() {
     if (!holding) return;
     holding = false;
-    api.setAside(false).catch(toastError);
+    sendAside(() => false);
+  }
+  function asideClick(e: MouseEvent) {
+    if (e.detail > 0) return;
+    const on = !s.aside;
+    sendAside(() => on);
   }
 </script>
 
@@ -397,7 +414,7 @@
             class="btn aside"
             class:on={s.aside}
             aria-pressed={s.aside}
-            title={t('Maintenir pour parler en aparté : vos phrases sont privées et exclues du compte rendu')}
+            title={t('Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu')}
             onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); asideOn(); }}
             onpointerup={asideOff}
             onpointercancel={asideOff}
@@ -405,6 +422,7 @@
             onkeydown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); asideOn(); } }}
             onkeyup={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); asideOff(); } }}
             onblur={asideOff}
+            onclick={asideClick}
           >
             <Icon name="hand" size={15} />
             {s.aside ? t('Aparté en cours…') : t('Maintenir pour un aparté')}

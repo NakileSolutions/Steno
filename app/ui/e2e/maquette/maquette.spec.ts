@@ -346,6 +346,53 @@ test.describe('écoute', () => {
     await expect(live.getByRole('button', { name: 'Micro coupé' })).toBeVisible();
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   });
+
+  test('aside button: held with the mouse or a key, toggled by a plain activation (#266)', async ({ page }) => {
+    await open(page, '/live');
+    const live = main(page);
+    await live.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const aside = live.locator('button.aside');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Screen reader "press", Voice Control, Switch Control: a bare click, with no press before it.
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    // Latched: losing focus does not end it.
+    await aside.focus();
+    await aside.blur();
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Held with the mouse: on while the button is down, off when released (the click that
+    // follows does not latch it).
+    await aside.hover();
+    await page.mouse.down();
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.up();
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+    // A quick mouse click is a (very short) hold too: released before the state even comes
+    // back, it must not latch.
+    await aside.click();
+    await page.waitForTimeout(300);
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Held with Space or Enter: same.
+    for (const key of ['Space', 'Enter']) {
+      await aside.focus();
+      await page.keyboard.down(key);
+      await expect(aside).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.up(key);
+      await expect(aside).toHaveAttribute('aria-pressed', 'false');
+    }
+
+    // After a held key, the next bare click still toggles.
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
 });
 
 test.describe('réglages', () => {
