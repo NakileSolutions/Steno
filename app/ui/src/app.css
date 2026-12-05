@@ -46,6 +46,8 @@
   --text-3: #6c7180;
   --line: rgba(27, 31, 42, 0.08);
   --line-strong: rgba(27, 31, 42, 0.14);
+  /* Text field outline: 3:1 or more on every background (WCAG 1.4.11). */
+  --field-border: color-mix(in srgb, var(--text) 50%, transparent);
   --hover: rgba(27, 31, 42, 0.045);
   --selected: rgba(79, 94, 232, 0.08);
 
@@ -66,7 +68,7 @@
 
   /* États */
   --live: #dc3d43;
-  --live-solid: #dc3d43;
+  --live-solid: #c8323a; /* behind white text: 5.29:1 (WCAG 1.4.3) */
   --live-soft: rgba(220, 61, 67, 0.1);
   --ok: #2a7d4f;
   --ok-soft: rgba(42, 125, 79, 0.1);
@@ -106,7 +108,7 @@
 
   /* Intervenants : teintes stables, lisibles sur les deux thèmes */
   --sp-me: #4f5ee8;
-  --sp-1: #0f8a8a;
+  --sp-1: #0b7a7a;
   --sp-2: #b0571f;
   --sp-3: #8a4fc8;
   --sp-4: #2a7d4f;
@@ -118,6 +120,8 @@
   --shadow: 0 1px 2px rgba(27, 31, 42, 0.06), 0 8px 24px rgba(27, 31, 42, 0.1), 0 24px 48px rgba(27, 31, 42, 0.08);
   --content-ring: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 2px 12px rgba(0, 0, 0, 0.18);
   --ring: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+  /* Focused text field: a solid band outside the border, then the halo. */
+  --field-ring: 0 0 0 1px var(--focus), var(--ring);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -132,6 +136,7 @@
     --text-3: #8a8f9c;
     --line: rgba(255, 255, 255, 0.07);
     --line-strong: rgba(255, 255, 255, 0.13);
+    --field-border: rgba(255, 255, 255, 0.38);
     --hover: rgba(255, 255, 255, 0.045);
     --selected: rgba(124, 137, 255, 0.12);
 
@@ -145,7 +150,7 @@
     --focus: #8d98ff;
 
     --live: #ff6369;
-    --live-solid: #e5484d;
+    --live-solid: #d0393f; /* behind white text: 4.84:1 (WCAG 1.4.3) */
     --live-soft: rgba(255, 99, 105, 0.13);
     --ok: #4cc38a;
     --ok-soft: rgba(76, 195, 138, 0.12);
@@ -425,7 +430,7 @@ textarea.input {
   width: 100%;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
@@ -440,8 +445,8 @@ textarea.input {
   line-height: 1.5;
 }
 .input::placeholder { color: var(--text-3); }
-.input:hover:not(:focus):not(:disabled) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }
-.input:focus { outline: none; border-color: var(--focus); box-shadow: var(--ring); }
+.input:hover:not(:focus):not(:disabled) { border-color: color-mix(in srgb, var(--text) 70%, transparent); }
+.input:focus { outline: none; border-color: var(--focus); box-shadow: var(--field-ring); }
 select.input {
   appearance: none;
   -webkit-appearance: none;
@@ -474,7 +479,7 @@ input[type='checkbox'].tick {
   width: 18px;
   height: 18px;
   flex: none;
-  border: 1.5px solid color-mix(in srgb, var(--text) 28%, transparent);
+  border: 1.5px solid var(--text-3);
   border-radius: 6px;
   background: var(--surface);
   display: inline-grid;
@@ -633,7 +638,7 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0;
-  color: var(--c, var(--text-2));
+  color: color-mix(in srgb, var(--c, var(--text-2)) 80%, var(--text));
   background: color-mix(in srgb, var(--c, var(--text-3)) 15%, var(--surface));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--text-3)) 28%, transparent);
   user-select: none;
@@ -734,17 +739,20 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .seg-ctl button:hover { color: var(--text); }
+/* The lighter pill alone is 1.12:1 against the track: the inset ring is what reaches 3:1 in both
+   themes (WCAG 1.4.11). It is neutral and inside the button, so the blue focus outline around a
+   neighbouring segment cannot be mistaken for it. */
 .seg-ctl button[aria-selected='true'],
 .seg-ctl button[aria-pressed='true'],
 .seg-ctl button[aria-checked='true'] {
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1.5px var(--text-2);
 }
 @media (prefers-color-scheme: dark) {
   .seg-ctl button[aria-selected='true'],
   .seg-ctl button[aria-pressed='true'],
-  .seg-ctl button[aria-checked='true'] { background: var(--surface-3); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+  .seg-ctl button[aria-checked='true'] { background: var(--surface-3); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1.5px var(--text-2); }
 }
 
 .scroll {

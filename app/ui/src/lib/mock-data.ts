@@ -534,7 +534,7 @@ const none = { resume_session: false, stream_json: false, read_only_files: false
 export function seedAgents(): AgentInfo[] {
   return [
     { id: 'claude-code', name: 'Claude Code', support: 'supported', installed: true, version: '2.3.1', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
-    { id: 'codex', name: 'Codex', support: 'supported', installed: true, version: '0.98.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
+    { id: 'codex', name: 'Codex', support: 'experimental', installed: true, version: '0.98.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
     { id: 'antigravity', name: 'Antigravity', support: 'experimental', installed: true, version: '1.2.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: true },
     { id: 'grok', name: 'Grok Build', support: 'experimental', installed: true, version: '0.4.2', error: null, capabilities: caps(true), efforts: ['low', 'medium', 'high', 'xhigh'], lists_models: true },
     { id: 'gemini', name: 'Gemini CLI', support: 'experimental', installed: false, version: null, error: 'Introuvable dans le PATH', capabilities: { ...caps(false), resume_session: false }, efforts: [], lists_models: false },

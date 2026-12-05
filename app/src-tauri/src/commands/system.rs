@@ -24,14 +24,16 @@ pub(crate) async fn install_update(window: tauri::WebviewWindow, st: State<'_, A
 }
 
 /// Redémarre l'app (nouvelle version installée par `make install`).
+/// Asynchronous: the restart waits for the core to wind down on Tauri's runtime, as "Quit
+/// Sténo" does (`crate::restart`); the answer comes back before the app restarts.
 #[tauri::command]
-pub(crate) fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
+pub(crate) async fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     if st.core.db().live_meeting().map_err(er)?.is_some() {
         return Err(e("une réunion est en cours : redémarrez après la réunion"));
     }
-    crate::shutdown_core(&app);
-    app.restart();
+    crate::restart(&app);
+    Ok(())
 }
 
 /// Impression de la fenêtre principale (« Enregistrer au format PDF » dans la fenêtre système).
