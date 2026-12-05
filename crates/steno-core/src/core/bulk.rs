@@ -304,7 +304,7 @@ mod tests {
             };
             core.db().insert_meeting(&m).unwrap();
             core.db().save_report(id, "# Revue\n\n## En bref\nGeler les dépenses\n", None, None, false).unwrap();
-            crate::export::auto_export(core.db(), id, exports.path()).unwrap().unwrap();
+            crate::export::auto_export(core.db(), id, exports.path(), "fr").unwrap().unwrap();
             let run = folder(&crate::paths::runs_dir(), id);
             sessions.push(claude_session(&run, &format!("s-{id}")));
             folders.push((run, folder(&crate::paths::cache_dir(), id)));
