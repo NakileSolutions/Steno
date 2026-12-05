@@ -177,13 +177,80 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
   };
 }
 
-/** Échappe le texte puis surligne les termes de la requête. */
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** Lowercase, without diacritics: how the full-text index (`unicode61 remove_diacritics`) sees a character. */
+const foldChar = (c: string) => c.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '');
+
+/**
+ * Folded copy of `text`, with, for each UTF-16 unit of the copy, the range of `text` it comes
+ * from (a character can fold to several units, or to none, like a combining accent).
+ */
+function foldWithMap(text: string): { folded: string; from: number[]; to: number[] } {
+  let folded = '';
+  const from: number[] = [];
+  const to: number[] = [];
+  let i = 0;
+  for (const c of text) {
+    const f = foldChar(c);
+    folded += f;
+    for (let k = 0; k < f.length; k++) {
+      from.push(i);
+      to.push(i + c.length);
+    }
+    i += c.length;
+  }
+  return { folded, from, to };
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** The character (code point) that ends at `i` in `s`, or '' at the start. */
+function charBefore(s: string, i: number): string {
+  const low = s.charCodeAt(i - 1);
+  return s.slice(low >= 0xdc00 && low <= 0xdfff ? Math.max(0, i - 2) : Math.max(0, i - 1), i);
+}
+
+/**
+ * Escapes the text, then highlights the query terms the way the full-text search matches them
+ * (`fts_query` in `search.rs`): case and accents ignored, punctuation in the query ignored, each
+ * term matched at the start of a word. The original text (with its accents) is highlighted.
+ */
 export function highlight(text: string, query: string): string {
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-  let out = esc(text);
-  const terms = query.trim().split(/\s+/).filter((t) => t.length > 1).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!terms.length) return out;
-  return out.replace(new RegExp(`(${terms.map(esc).join('|')})`, 'gi'), '<mark>$1</mark>');
+  const terms = query
+    .split(/[^\p{L}\p{N}_-]+/u)
+    // "-" and "_" separate words in the index: "APP-1260" also matches "APP 1260".
+    .map((t) => [...t.replace(/^[-_]+|[-_]+$/g, '')].map(foldChar).join(''))
+    .filter((t) => t.length > 1)
+    // Longest first, so that the alternation prefers it. Terms hold only letters, digits, "-"
+    // and "_": nothing to escape for the regex.
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.split(/[-_]+/).join('[^\\p{L}\\p{N}]+'));
+  if (!terms.length) return escapeHtml(text);
+  const { folded, from, to } = foldWithMap(text);
+  const re = new RegExp(terms.join('|'), 'gu');
+  let out = '';
+  let done = 0;
+  for (let m = re.exec(folded); m; m = re.exec(folded)) {
+    // Prefix search: a term matches at the start of a word only.
+    if (WORD_CHAR.test(charBefore(folded, m.index))) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    const start = from[m.index]!;
+    if (start < done) continue; // starts inside a character the previous match ended in
+    let end = to[m.index + m[0].length - 1]!;
+    // Keep the accents that follow the match (decomposed text) inside it.
+    while (end < text.length) {
+      const next = String.fromCodePoint(text.codePointAt(end)!);
+      if (foldChar(next) !== '') break;
+      end += next.length;
+    }
+    out += escapeHtml(text.slice(done, start)) + '<mark>' + escapeHtml(text.slice(start, end)) + '</mark>';
+    done = end;
+  }
+  return out + escapeHtml(text.slice(done));
 }
 
 /**

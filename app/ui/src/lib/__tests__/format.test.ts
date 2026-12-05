@@ -132,7 +132,59 @@ describe('highlight', () => {
   });
   it('ignore les termes d’un caractère et les caractères spéciaux', () => {
     expect(highlight('a (b) c', 'a')).toBe('a (b) c');
-    expect(highlight('prix 3.5 (env.)', '(env.)')).toBe('prix 3.5 <mark>(env.)</mark>');
+    expect(highlight('prix 3.5 (env.)', '(env.)')).toBe('prix 3.5 (<mark>env</mark>.)');
+  });
+  // The full-text index folds accents and case and matches each query word as a prefix
+  // (`tokenize='unicode61 remove_diacritics 2'`, `fts_query`): the highlight matches the same way.
+  it('matches a query typed without accents and keeps the accents of the text (#431)', () => {
+    expect(highlight('le verrou de créneau', 'creneau')).toBe('le verrou de <mark>créneau</mark>');
+    expect(highlight('Prochaine échéance vendredi', 'echeance')).toBe('Prochaine <mark>échéance</mark> vendredi');
+  });
+  it('matches a query typed with accents the text does not have', () => {
+    expect(highlight('reunion de lundi', 'réunion')).toBe('<mark>reunion</mark> de lundi');
+  });
+  it('folds case on accented letters', () => {
+    expect(highlight('ÉTÉ indien', 'été')).toBe('<mark>ÉTÉ</mark> indien');
+    expect(highlight('Été indien', 'ETE')).toBe('<mark>Été</mark> indien');
+  });
+  it('ignores punctuation around the query terms', () => {
+    expect(highlight('APP-1260 estimé', 'APP-1260,')).toBe('<mark>APP-1260</mark> estimé');
+    expect(highlight('le budget du trimestre', 'budget,')).toBe('le <mark>budget</mark> du trimestre');
+    expect(highlight('le verrou tient', 'verrou?')).toBe('le <mark>verrou</mark> tient');
+    expect(highlight('le budget du trimestre', '« budget »')).toBe('le <mark>budget</mark> du trimestre');
+    // "-" and "_" separate words in the index, as in the query.
+    expect(highlight('ticket APP 1260', 'APP-1260')).toBe('ticket <mark>APP 1260</mark>');
+    expect(highlight('<a> & b', '- , ?')).toBe('&lt;a&gt; &amp; b');
+  });
+  it('highlights several folded terms, the longest match first', () => {
+    expect(highlight('Réunion budget : décision reportée', 'decision reunion')).toBe(
+      '<mark>Réunion</mark> budget : <mark>décision</mark> reportée',
+    );
+    expect(highlight('budgétaire', 'bud budget')).toBe('<mark>budgét</mark>aire');
+  });
+  it('matches the start of a word only, like the prefix search', () => {
+    expect(highlight('le budget', 'dget')).toBe('le budget');
+    expect(highlight('Prochaine échéance', 'echea')).toBe('Prochaine <mark>échéa</mark>nce');
+  });
+  it('keeps decomposed accents inside the highlight', () => {
+    // "é" written as "e" + U+0301 (combining acute accent), as some sources send it.
+    expect(highlight('cre\u0301neau libre', 'creneau')).toBe('<mark>cre\u0301neau</mark> libre');
+  });
+  it('maps positions back correctly after characters that fold to another length', () => {
+    // NFD turns "ǖ" into three code points (folded to "u") and "한" into three jamo;
+    // the emoji is two UTF-16 units.
+    expect(highlight('ǖ 한 😀 créneau, puis réunion', 'reunion creneau')).toBe(
+      'ǖ 한 😀 <mark>créneau</mark>, puis <mark>réunion</mark>',
+    );
+    expect(highlight('lǖ 한국 créneau', 'lu 한국')).toBe('<mark>lǖ</mark> <mark>한국</mark> créneau');
+  });
+  it('still escapes HTML around and inside the highlights', () => {
+    expect(highlight('<i>réunion</i> & "été"', 'reunion ete')).toBe(
+      '&lt;i&gt;<mark>réunion</mark>&lt;/i&gt; &amp; &quot;<mark>été</mark>&quot;',
+    );
+    // Never matches inside an entity added by the escaping.
+    expect(highlight('a<b & c', 'lt amp')).toBe('a&lt;b &amp; c');
+    expect(highlight('x &amp; y', 'amp')).toBe('x &amp;<mark>amp</mark>; y');
   });
 });
 
