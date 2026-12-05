@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync } from '../../lib/api';
   import type { MeetingDetail, Segment } from '../../lib/types';
   import { offset, timeS } from '../../lib/format';
@@ -14,7 +14,8 @@
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
 
-  let { detail }: { detail: MeetingDetail } = $props();
+  // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
+  let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
   const m = $derived(detail.meeting);
 
   let segments = $state<Segment[]>([]);
@@ -89,6 +90,35 @@
   const echoCount = $derived(kept.length - visible.length);
   const privateCount = $derived(kept.filter((s) => s.private).length);
   const labels = $derived([...new Set([...detail.speakers.map((s) => s.label), ...kept.map((s) => s.speaker)])]);
+
+  // Opened at a sentence: once it is shown (the transcript loads after the tab), it is scrolled
+  // into view, highlighted for a moment and given the focus (keyboard and screen reader users
+  // land on it too). Done once per sentence, not again when the transcript reloads.
+  let list: HTMLElement | undefined = $state();
+  let flashed = $state<number | null>(null);
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let revealed: string | undefined;
+  $effect(() => {
+    const id = focusId;
+    if (!loaded || !id || id === revealed || !visible.some((s) => String(s.id) === id)) return;
+    revealed = id;
+    untrack(() => void reveal(Number(id)));
+  });
+  $effect(() => () => clearTimeout(flashTimer));
+
+  async function reveal(id: number) {
+    flashed = id;
+    await tick();
+    const el = list?.querySelector<HTMLElement>(`[data-segment="${id}"]`);
+    if (!el) return;
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    // Focusable by script only (not a Tab stop); it stays so, or the focus would be lost.
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashed = null), 2500);
+  }
 
   async function startEdit(label: string, key: string) {
     editing = { label, key };
@@ -171,10 +201,10 @@
     <div class="empty"><Icon name="wave" size={22} stroke={1.5} /><p>{t('Aucune phrase transcrite.')}</p></div>
   {/if}
 
-  <ol class="segs">
+  <ol class="segs" bind:this={list}>
     {#each visible as s, i (s.id)}
       {@const sameAsPrev = i > 0 && visible[i - 1].speaker === s.speaker && !visible[i - 1].private && !s.private}
-      <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} style="--c: {speakerColor(s.speaker)}">
+      <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} class:flash={flashed === s.id} data-segment={s.id} style="--c: {speakerColor(s.speaker)}">
         <time class="ts" datetime={s.ts} title={t('{offset} depuis le début', { offset: offset(s.t0) })}>{timeS(s.ts)}</time>
         <span class="av">{#if !sameAsPrev}<span class="avatar" aria-hidden="true">{initial(speakerName(s.speaker, detail.speakers))}</span>{/if}</span>
         <div class="bc">
@@ -266,6 +296,10 @@
   .text { line-height: 1.55; font-size: var(--fs-body); padding: 1px 0; }
   .seg.private .text { color: var(--text-2); font-style: italic; }
   .seg.cmdseg .text { margin: 3px 0; padding: 6px 12px; border-radius: 0 9px 9px 0; background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  /* The sentence opened from Search: highlighted for a moment, then while it keeps a visible focus. */
+  .seg:focus { outline: none; }
+  .seg .text { transition: background 600ms var(--ease), box-shadow 600ms var(--ease); }
+  .seg.flash .text, .seg:focus-visible .text { border-radius: 6px; background: var(--accent-soft-2); box-shadow: 0 0 0 3px var(--accent-soft-2); }
   .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-3); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
   .cmd {
     display: inline-flex;

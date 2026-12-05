@@ -886,7 +886,8 @@ type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | nu
   project: ProjectImportOutcome | null /* a project file */;
   error: string | null /* not imported (unreadable, or its import failed): nothing of it written */ }[] };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
-  kind: "segment" | "report"; snippet: string; ts: string | null };
+  kind: "segment" | "report"; snippet: string; ts: string | null;
+  segment_id: number | null /* the sentence a "segment" hit comes from (`?tab=transcript&segment=<id>` opens at it); null for a report */ };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
   meeting: Meeting | null; levels: { me: number; them: number }; aside: boolean;
   mic_muted: boolean;       /* mic muted in Sténo (`set_mic_muted`): nothing you say is transcribed */

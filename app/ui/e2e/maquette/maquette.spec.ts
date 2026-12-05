@@ -242,6 +242,23 @@ test.describe('réunions', () => {
     await expect(page).toHaveURL(/#\/search/);
   });
 
+  test('a sentence found by search opens at its place in the transcript', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    const sentence = (p: Page) => p.locator('.seg', { hasText: 'sauf blocage' });
+    // Opened from the top, the late sentence is below the fold.
+    await open(page, '/meetings/daily-orion?tab=transcript');
+    await expect(sentence(page)).toBeAttached();
+    await expect(sentence(page)).not.toBeInViewport();
+
+    await open(page, '/search');
+    await page.getByLabel('Rechercher dans toutes les réunions').fill('sauf blocage');
+    await main(page).locator('a.hit', { has: page.locator('.kind:not(.rep)') }).filter({ hasText: 'sauf blocage' }).click();
+    await expect(page).toHaveURL(/tab=transcript&segment=\d+/);
+    await expect(sentence(page)).toBeInViewport();
+    await expect(sentence(page)).toHaveClass(/flash/);
+    await expect(sentence(page)).toBeFocused();
+  });
+
   test('cocher une action comme faite', async ({ page }) => {
     await open(page, '/actions');
     const box = page.getByLabel('Fait : Ajouter la reprise sur erreur dans ms-booking');

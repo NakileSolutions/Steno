@@ -310,6 +310,9 @@ pub struct SearchHit {
     pub kind: String,
     pub snippet: String,
     pub ts: Option<String>,
+    /// The sentence a `segment` hit comes from (the transcript opens at it); `None` for a report.
+    #[serde(default)]
+    pub segment_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

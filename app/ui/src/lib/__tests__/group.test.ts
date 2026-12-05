@@ -34,7 +34,7 @@ describe('groupByDay', () => {
 
 describe('groupHits', () => {
   it('regroupe par réunion dans l’ordre d’arrivée', () => {
-    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null });
+    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null, segment_id: null });
     const g = groupHits([h('x', '1'), h('y', '2'), h('x', '3')]);
     expect(g.map((x) => [x.id, x.hits.map((i) => i.snippet)])).toEqual([['x', ['1', '3']], ['y', ['2']]]);
   });

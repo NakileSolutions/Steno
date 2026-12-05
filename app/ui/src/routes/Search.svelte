@@ -102,6 +102,12 @@
   }
 
   const groups = $derived(groupHits(hits));
+
+  /** A report excerpt opens the report; a sentence opens the transcript at that sentence. */
+  function hitLink(meetingId: string, h: SearchHit): string {
+    if (h.kind === 'report') return href(`/meetings/${meetingId}?tab=report`);
+    return href(`/meetings/${meetingId}?tab=transcript${h.segment_id != null ? `&segment=${h.segment_id}` : ''}`);
+  }
 </script>
 
 <div class="page scroll">
@@ -161,7 +167,7 @@
         <ul>
           {#each g.hits as h, i (i)}
             <li>
-              <a class="hit" href={href(`/meetings/${g.id}?tab=${h.kind === 'report' ? 'report' : 'transcript'}`)}>
+              <a class="hit" href={hitLink(g.id, h)}>
                 <span class="kind" class:rep={h.kind === 'report'}>{h.kind === 'report' ? t('Compte rendu') : h.ts ? time(h.ts) : t('Transcription')}</span>
                 <span class="snip">{@html highlight(cleanSnippet(h.snippet, searched), searched)}</span>
               </a>
