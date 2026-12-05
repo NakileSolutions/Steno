@@ -364,7 +364,9 @@ Particularités de Linux :
   que Sténo affiche (`steno-app --toggle`, `--aside`, `--note`). Le menu de l'icône et le
   raccourci de bureau proposent aussi ces actions.
 - **Barre d'état** : sous GNOME, l'icône de Sténo demande l'extension « AppIndicator »
-  (installée par défaut sur Ubuntu).
+  (installée par défaut sur Ubuntu). L'icône, blanche sur un contour sombre, se lit sur les
+  barres sombres comme claires (KDE Plasma, Xfce, MATE…) ; un point rouge indique que Sténo
+  écoute.
 - **Titre de l'appel** : lu sur les fenêtres X11 (les apps Electron passent souvent par
   XWayland) ; sinon la réunion prend le titre du calendrier ou un titre daté.
 - **Calendrier** : celui de GNOME Agenda / Evolution (comptes en ligne compris) est lu
