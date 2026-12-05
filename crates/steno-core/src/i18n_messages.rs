@@ -514,6 +514,11 @@ static TABLE: &[(&str, &str)] = &[
     ("macOS {} : les process taps Core Audio demandent macOS 14.2+", "macOS {}: Core Audio process taps require macOS 14.2+"),
     ("version inconnue", "unknown version"),
     ("{} — version inconnue", "{} — unknown version"),
+    ("{} — {} : version non vérifiée avec Sténo (vérifiée : {})", "{} — {}: version not checked with Sténo (checked: {})"),
+    (
+        "Lancer « steno doctor --live » pour vérifier que l'agent refuse toujours d'écrire ; si ses recherches échouent, installer une version {} et signaler le problème.",
+        "Run “steno doctor --live” to check that the agent still refuses to write; if its searches fail, install a {} version and report the problem.",
+    ),
     ("aucune app de visio surveillée n'est installée", "none of the monitored video call apps is installed"),
     ("surveillées et installées : {}", "monitored and installed: {}"),
     ("surveillées et installées : {} (absentes : {})", "monitored and installed: {} (missing: {})"),
@@ -702,6 +707,25 @@ static TABLE: &[(&str, &str)] = &[
     ("Commande illisible : champ \"cmd\" absent.", "Unreadable command: missing \"cmd\" field."),
     ("Commande inconnue : \"{}\".", "Unknown command: \"{}\"."),
     ("Commande \"{}\" : champ \"{}\" absent ou invalide.", "Command \"{}\": missing or invalid \"{}\" field."),
+    // ------------------------------------------------------------ steno CLI (crates/steno-cli)
+    ("délai dépassé ; la demande continue dans l'app", "timed out; the request goes on in the app"),
+    ("délai dépassé : demande annulée", "timed out: request cancelled"),
+    ("délai dépassé", "timed out"),
+    ("--format steno exporte une seule réunion : précisez son identifiant", "--format steno exports a single meeting: give its id"),
+    ("précisez un identifiant de réunion ou --all", "give a meeting id or --all"),
+    ("précisez un identifiant de réunion", "give a meeting id"),
+    (
+        "--merge-into ne s'applique pas à une archive : décompressez-la, puis fusionnez un fichier à la fois",
+        "--merge-into does not apply to an archive: unpack it, then merge one file at a time",
+    ),
+    ("archive protégée : précisez --password-file", "protected archive: give --password-file"),
+    ("fichier protégé : précisez --password-file", "protected file: give --password-file"),
+    ("--transcript ne s'applique qu'au format steno", "--transcript only applies to the steno format"),
+    ("--password-file ne s'applique qu'au format steno", "--password-file only applies to the steno format"),
+    ("format non pris en charge : {} (md, txt, srt, vtt ou steno)", "unsupported format: {} (md, txt, srt, vtt or steno)"),
+    ("--all demande --out <dossier>", "--all needs --out <folder>"),
+    ("base Sténo introuvable ({}) : lancez Sténo une première fois", "Sténo database not found ({}): start Sténo once first"),
+    ("l'app Sténo tourne : c'est elle qui traite la file", "the Sténo app is running: it processes the queue"),
 ];
 
 struct Entry {

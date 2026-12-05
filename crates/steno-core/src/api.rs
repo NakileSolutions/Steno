@@ -660,12 +660,12 @@ mod tests {
         }
     }
 
-    /// Command names of the "Commandes" table of docs/contracts.md §5: the backticked name in
-    /// the first cell of each row, from `### Commandes` to the next heading.
+    /// Command names of the "Commands" table of docs/contracts.md §5: the backticked name in
+    /// the first cell of each row, from `### Commands` to the next heading.
     fn contract_commands(contract: &str) -> Vec<&str> {
         contract
             .lines()
-            .skip_while(|l| l.trim() != "### Commandes")
+            .skip_while(|l| l.trim() != "### Commands")
             .skip(1)
             .take_while(|l| !l.starts_with('#'))
             .filter_map(|l| l.strip_prefix("| `"))
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn contract_commands_reads_only_the_table() {
-        let doc = "## 5\n`quoted_elsewhere`\n### Commandes\n\n| Commande | Arguments | Retour |\n|---|---|---|\n| `first` | — | `null` |\n| `second` | `id` | `Meeting` |\n\n### Événements\n| `event_row` | — | — |\n";
+        let doc = "## 5\n`quoted_elsewhere`\n### Commands\n\n| Command | Arguments | Returns |\n|---|---|---|\n| `first` | — | `null` |\n| `second` | `id` | `Meeting` |\n\n### Events\n| `event_row` | — | — |\n";
         assert_eq!(contract_commands(doc), ["first", "second"]);
     }
 

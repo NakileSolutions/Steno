@@ -431,15 +431,25 @@ L'entrée du système est `~/Library/LaunchAgents/Steno.plist` sur Mac et
 `~/.config/autostart/Steno.desktop` sous Linux.
 
 **Désinstaller** : décochez d'abord Réglages → Profil → Ouverture de session, ce qui retire cette
-entrée (supprimer l'app la laisse en place). Quittez ensuite Sténo et supprimez-le : sur Mac,
+entrée (supprimer l'app la laisse en place). Si vous avez ajouté Sténo à votre agent
+(`steno skill install`, ou les Réglages), lancez `steno skill uninstall` : il retire le skill de
+`~/.claude/skills/steno` et `~/.agents/skills/steno`, et le serveur MCP `steno` de Claude Code,
+Codex et Gemini CLI, qui sinon continueraient de lancer un serveur disparu (OpenCode : retirez-le
+de sa configuration à la main). Quittez ensuite Sténo et supprimez-le : sur Mac,
 `/Applications/Steno.app` et `~/.local/bin/steno` ; sous Linux, `sudo apt remove steno` pour le
 paquet précompilé, ou pour une version compilée `~/.local/lib/steno`, `~/.local/bin/steno`,
-`~/.local/bin/steno-app` et `~/.local/share/applications/steno.desktop`. Si l'app n'est déjà plus
-là, supprimez l'entrée à la main : `rm ~/Library/LaunchAgents/Steno.plist` (Mac) ou
+`~/.local/bin/steno-app`, `~/.local/share/applications/steno.desktop`,
+`~/.local/share/mime/packages/steno.xml` et les icônes `steno.png` de
+`~/.local/share/icons/hicolor/*/apps/`. Depuis une copie des sources, `make uninstall` fait les
+deux (le skill, puis ces fichiers). Si l'app n'est déjà plus là, supprimez l'entrée d'ouverture de
+session à la main : `rm ~/Library/LaunchAgents/Steno.plist` (Mac) ou
 `rm ~/.config/autostart/Steno.desktop` (Linux). Vos réunions, vos réglages et les modèles de
 reconnaissance vocale restent dans `~/Library/Application Support/Steno/` et
 `~/.local/share/Steno/` (Mac) ou `~/.local/share/Steno/` (Linux) : supprimez-les aussi pour tout
-effacer.
+effacer, avec le cache (`~/Library/Caches/Steno` sur Mac, `~/.cache/Steno` sous Linux). Sur Mac,
+l'identité « Steno Local Signing 2 » reste dans le trousseau de session (Trousseaux d'accès :
+supprimez-la), et les autorisations accordées restent listées jusqu'à
+`tccutil reset All app.getsteno.steno`.
 
 **Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
 version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
@@ -450,7 +460,9 @@ plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.lo
 **Journaux** : `steno.log` (l'app) et `update.log` (les mises à jour) sont dans ce dossier
 `logs/`. Leur taille reste bornée : au-delà de 10 Mo, le fichier est renommé en `steno.log.1`
 (ou `update.log.1`), à la place du précédent, au démarrage suivant de Sténo (à la mise à jour
-suivante pour `update.log`).
+suivante pour `update.log`). Plus de détails dans le journal (`RUST_LOG=debug`) et toutes les
+autres variables d'environnement lues par Sténo :
+[`docs/environment-variables.md`](docs/environment-variables.md) (en anglais).
 
 ## Utilisation
 
@@ -473,6 +485,28 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 relancer la commande répare une déclaration qui pointe encore vers un ancien `steno` (après le
 passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
 configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
+`steno skill uninstall` retire de nouveau le skill et le serveur.
+
+### Réglages d'équipe
+
+Une équipe peut partager une configuration de départ : vocabulaire de transcription, verbes de
+la voix, mots qui tiennent une réunion à l'écart de la corrélation, titres de réunion exclus,
+conservation plus courte. Partez de
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (valeurs inventées), ou
+exportez les vôtres : Réglages → Import / export → « Générer le TOML », ou
+`steno settings export reglages-equipe.toml`. Chaque membre l'importe depuis le même écran
+(choisir le fichier ou coller son contenu) ou avec `steno settings import reglages-equipe.toml` ;
+`steno settings show` affiche le résultat.
+
+Le fichier ne contient ni chemin ni donnée personnelle. Un import ne change jamais votre nom,
+votre rôle, votre thème, vos périphériques, vos raccourcis, votre dossier d'export, votre commande
+d'agent personnalisée ni vos agents choisis, pas plus que vos choix de clé d'API, de mise à jour
+automatique et de rappel du consentement. Le vocabulaire, les exclusions de corrélation et les
+titres exclus s'ajoutent aux vôtres, sans rien retirer ; la conservation ne peut que raccourcir et
+les budgets d'appels d'outils que baisser ; la corrélation automatique n'est jamais activée ; une
+app de visio ajoutée par le fichier arrive désactivée. La langue de l'interface et le message de
+consentement sont partagés quand le fichier les contient. Toutes les règles :
+[`docs/contracts.md`](docs/contracts.md) §4 (en anglais).
 
 ## Confidentialité
 

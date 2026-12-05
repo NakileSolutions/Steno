@@ -1418,6 +1418,8 @@ async fn call_detected_notification_follows_the_interface_language() {
             }
         }
         core.save_settings(s).unwrap();
+        let shortcuts = crate::permissions::AppShortcuts { global: true, command: "steno-app".into() };
+        crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
         let mut session = Session::new(core.inner.clone(), false);
         let mut events = core.subscribe();
         session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
@@ -1426,4 +1428,85 @@ async fn call_detected_notification_follows_the_interface_language() {
             .collect();
         assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
     }
+}
+
+/// The "call detected" notification names the toggle shortcut only where it works: not under
+/// Wayland nor when its registration failed (the app records `global: false`), nor before the
+/// app recorded anything (#420).
+#[tokio::test]
+async fn call_detected_notification_names_the_shortcut_only_when_it_works() {
+    let tray = if cfg!(target_os = "macos") { "menu bar" } else { "system tray" };
+    for recorded in [None, Some(false)] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        s.audio.shortcuts.toggle = "Ctrl+Alt+S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        if let Some(global) = recorded {
+            let shortcuts = crate::permissions::AppShortcuts { global, command: "steno-app".into() };
+            crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
+        }
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: None }).await;
+        let bodies: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { body, .. } = e { Some(body) } else { None })
+            .collect();
+        assert_eq!(bodies, vec![format!("Start listening: Sténo icon in the {tray}.")], "{recorded:?}");
+    }
+}
+
+#[test]
+pub(super) fn start_listening_hint_drops_a_missing_or_empty_shortcut() {
+    assert_eq!(
+        events::start_listening_hint("fr", false, Some("Ctrl+Alt+S")),
+        "Démarrer l'écoute : icône Sténo dans la zone de notification ou Ctrl+Alt+S."
+    );
+    assert_eq!(events::start_listening_hint("en", true, Some("  ")), "Start listening: Sténo icon in the menu bar.");
+    assert_eq!(events::start_listening_hint("fr", true, None), "Démarrer l'écoute : icône Sténo dans la barre de menus.");
+    assert_eq!(events::start_listening_hint("en", false, None), "Start listening: Sténo icon in the system tray.");
+}
+
+/// The wake-word test asks the sidecar to transcribe in the language live transcription uses,
+/// not the macOS recognizer's French default (#389).
+#[cfg(unix)]
+#[tokio::test]
+async fn wake_test_sends_the_live_language() {
+    let script = r#"while IFS= read -r line; do case "$line" in
+        *'"cmd":"wake_test"'*'"language":"en"'*) printf '%s\n' '{"type":"wake_test","text":"language en"}';;
+        *'"cmd":"wake_test"'*) printf '%s\n' '{"type":"wake_test","text":"no language"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    assert_eq!(core.settings().live_language(), "en");
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (tx, mut rx) = oneshot::channel();
+    session.on_cmd(LiveCmd::WakeTest { seconds: 1, reply: tx }).await;
+    let text = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let ev = recv_opt(&mut session.events).await.expect("the sidecar answers");
+            session.on_event(ev).await;
+            if let Ok(reply) = rx.try_recv() {
+                break reply;
+            }
+        }
+    })
+    .await
+    .expect("answered in time")
+    .unwrap();
+    assert_eq!(text, "language en");
+    session.send(SidecarCommand::Shutdown);
 }
