@@ -23,14 +23,15 @@ fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
     let PROJECT = json!({"type": ["integer", "string"], "description": "projet : identifiant ou nom (voir list_projects)"});
+    const TS: &str = "horodatage RFC 3339 avec décalage, par exemple 2026-11-26T10:40:00+01:00 (le décalage du started_at de la réunion)";
     json!([
         {"name": "search_meetings", "description": "Recherche plein texte dans les transcriptions et comptes rendus des réunions. Renvoie les réunions et des extraits.",
          "inputSchema": s(json!({"query": {"type": "string"}, "from": {"type": "string", "description": "date ISO (incluse)"}, "to": {"type": "string", "description": "date ISO (incluse)"}, "project": PROJECT}), &["query"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_meeting", "description": "Détails d'une réunion : titre, dates, intervenants, notes, demandes, décisions, actions.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
-        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages ISO.",
-         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string"}, "to_ts": {"type": "string"}}), &["id"]),
+        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages RFC 3339 (bornes incluses).",
+         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string", "description": TS}, "to_ts": {"type": "string", "description": TS}}), &["id"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_report", "description": "Compte rendu (markdown) d'une réunion.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
@@ -168,8 +169,17 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "get_transcript" => {
             let id = public_meeting(db, a)?;
-            let from = arg(a, "from_ts").and_then(steno_protocol::parse_rfc3339);
-            let to = arg(a, "to_ts").and_then(steno_protocol::parse_rfc3339);
+            // A bound that is given (not absent, null or empty) but is not an RFC 3339 timestamp
+            // with an offset is refused rather than ignored, which would return the whole
+            // transcript as if it were the window asked for.
+            let bound = |k: &str| match a.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(v)) if v.is_empty() => Ok(None),
+                Some(v) => v.as_str().and_then(steno_protocol::parse_rfc3339).map(Some).ok_or_else(|| {
+                    anyhow::anyhow!("{k} : horodatage RFC 3339 avec décalage attendu, par exemple 2026-11-26T10:40:00+01:00 (reçu : {v})")
+                }),
+            };
+            let (from, to) = (bound("from_ts")?, bound("to_ts")?);
             let segs: Vec<Value> = db
                 .segments(&id, false, false)?
                 .into_iter()
@@ -436,6 +446,45 @@ mod tests {
             correlation: None,
             call_app: None,
             project_id: None,
+        }
+    }
+
+    /// A window bound that is given is applied, or refused when it cannot be read: never dropped,
+    /// which would return the whole transcript as if it were the window asked for.
+    #[test]
+    fn transcript_window_bounds_are_applied_or_refused() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        for (i, ts) in ["2026-11-26T10:30:00+01:00", "2026-11-26T10:41:00+01:00", "2026-11-26T10:50:00+01:00"].iter().enumerate() {
+            db.insert_segment(&steno_core::db::NewSegment {
+                meeting_id: "pub".into(),
+                ts: (*ts).into(),
+                t0: Some(i as f64),
+                t1: Some(i as f64 + 0.5),
+                channel: "them".into(),
+                speaker: "Eux".into(),
+                text: format!("phrase {i}"),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        }
+        let texts = |args: Value| -> Vec<String> {
+            let r = call_tool(&db, "get_transcript", &args).unwrap();
+            r["segments"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(texts(json!({"id": "pub"})).len(), 3);
+        assert_eq!(texts(json!({"id": "pub", "from_ts": "2026-11-26T10:40:00+01:00", "to_ts": "2026-11-26T10:45:00+01:00"})), ["phrase 1"]);
+        assert_eq!(texts(json!({"id": "pub", "from_ts": "2026-11-26T09:40:00Z", "to_ts": ""})), ["phrase 1", "phrase 2"]);
+        for (key, bad) in [
+            ("from_ts", json!("hier")),
+            ("from_ts", json!("2026-11-26T10:40:00")),
+            ("to_ts", json!("2026-11-26")),
+            ("to_ts", json!("10:45")),
+            ("from_ts", json!(1_700_000_000)),
+        ] {
+            let err = call_tool(&db, "get_transcript", &json!({"id": "pub", key: bad})).unwrap_err().to_string();
+            assert!(err.starts_with(&format!("{key} : ")) && err.contains("2026-11-26T10:40:00+01:00"), "{key} {bad}: {err}");
         }
     }
 
