@@ -109,6 +109,7 @@ Variables d'environnement :
   STENO_AEC=0             sans annulation d'écho sur le micro
   STENO_MODELS_DIR=<dir>  dossier des modèles (sinon $STENO_HOME/models ou ~/.local/share/Steno/models)
   STENO_PRELOAD_MODELS=1  charge le modèle de transcription dès le lancement
+  STENO_MODELS_OFFLINE=1  never downloads a model: a missing one fails at once (tests)
   STENO_AUDIO_DEBUG=1     journaux détaillés sur stderr";
 
     fn usage() -> String {
