@@ -32,6 +32,8 @@ SHERPA_VERSION := $(shell sed -n '/^name = "sherpa-onnx-sys"/{n;s/version = "\(.
 SHERPA_ARCH := $(if $(filter aarch64 arm64,$(ARCH)),aarch64,x64)
 SHERPA_ARCHIVE_DIR := $(CURDIR)/target/sherpa-onnx
 SHERPA_ARCHIVE := $(SHERPA_ARCHIVE_DIR)/sherpa-onnx-v$(SHERPA_VERSION)-linux-$(SHERPA_ARCH)-static-lib.tar.bz2
+# SHA-256 of each archive, by version and architecture: checked before the archive is used.
+SHERPA_SHA256 := $(CURDIR)/crates/steno-audio-linux/sherpa-onnx.sha256
 
 # Debian / Ubuntu build packages (Tauri, PulseAudio, WebRTC echo cancellation).
 APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build cmake \
@@ -121,8 +123,13 @@ else ifeq ($(UNAME),Linux)
 $(SHERPA_ARCHIVE):
 	@mkdir -p $(SHERPA_ARCHIVE_DIR)
 	@echo "Downloading sherpa-onnx $(SHERPA_VERSION) (transcription library)…"
-	@url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
-	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi && mv $@.part $@
+	@want=$$(awk -v f="$(notdir $@)" '$$2 == f { print $$1 }' $(SHERPA_SHA256)); \
+	  if [ -z "$$want" ]; then echo "No SHA-256 for $(notdir $@) in $(SHERPA_SHA256): add it (sha256sum of the release file)." >&2; exit 1; fi; \
+	  url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
+	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi || exit 1; \
+	  got=$$(sha256sum $@.part | cut -d' ' -f1); \
+	  if [ "$$got" != "$$want" ]; then rm -f $@.part; echo "$(notdir $@): SHA-256 $$got, expected $$want (file replaced upstream?): refused." >&2; exit 1; fi; \
+	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
 	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build --release -p steno-audio-linux
