@@ -263,8 +263,26 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
     if !start_check(inner) {
         return Ok(inner.update_status());
     }
-    let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
-    finish_check(inner, res)
+    // Both run programs and wait for them (`curl`, `git`…): off the async runtime.
+    let (res, here) = tokio::task::spawn_blocking(|| (fetch_latest(), InstallHere::now())).await.context("vérification interrompue")?;
+    finish_check(inner, res, here)
+}
+
+/// How this computer can install an update, as a check records it. Blocking: looking for the
+/// source clone and what blocks an install runs `git` (and `xcode-select` on macOS).
+pub(super) struct InstallHere {
+    dir: Option<PathBuf>,
+    blocker: Option<String>,
+    fallback: bool,
+}
+
+impl InstallHere {
+    pub(super) fn now() -> InstallHere {
+        let dir = source_dir();
+        let blocker = install_method().err();
+        let fallback = fallback_here(&blocker);
+        InstallHere { dir, blocker, fallback }
+    }
 }
 
 /// Starts a check; `false` when an install is running (no check then). Test and switch to
@@ -295,11 +313,10 @@ fn kept_by_check(state: &str) -> bool {
     matches!(state, "installing" | "installed")
 }
 
-/// Records the outcome of a check started by [`start_check`] (`res`: the latest published release).
-fn finish_check(inner: &Inner, res: Result<Option<Release>>) -> Result<UpdateStatus> {
-    let dir = source_dir();
-    let blocker = install_method().err();
-    let fallback = fallback_here(&blocker);
+/// Records the outcome of a check started by [`start_check`] (`res`: the latest published release;
+/// `here`: how this computer can install it).
+fn finish_check(inner: &Inner, res: Result<Option<Release>>, here: InstallHere) -> Result<UpdateStatus> {
+    let InstallHere { dir, blocker, fallback } = here;
     match res {
         Ok(rel) => {
             // Only a strict `vX.Y.Z` tag is an offered version.

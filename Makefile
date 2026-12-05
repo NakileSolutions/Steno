@@ -223,14 +223,16 @@ test-rust: sidecar-placeholder ui $(if $(filter Linux,$(UNAME)),$(SHERPA_ARCHIVE
 	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo test --workspace
 	cargo test -p steno-core --release --test perf -- --ignored
 
-test-ui: app/ui/node_modules
-	cd app/ui && npm run check && npm run test:unit && npm run build
+# The UI is built once (`ui`) however many of these targets one `make` runs.
+test-ui: ui
+	cd app/ui && npm run check && npm run test:unit
 
 # Playwright e2e: mock + real (UI → steno serve → core → fake agent → SQLite).
 # On a fresh Mac: run `cd app/ui && npx playwright install chromium` once.
-test-e2e: app/ui/node_modules
+# Playwright is called directly, as in CI: `npm run test:e2e` would build the UI and the CLI again.
+test-e2e: ui
 	cargo build -p steno-cli
-	cd app/ui && npm run build && npm run test:e2e
+	cd app/ui && npx playwright test --project=maquette --project=reel
 
 # UI + real core in a browser (simulated sidecar, fake agent):
 # open the address it prints: http://127.0.0.1:4180/?backend=http&token=…
