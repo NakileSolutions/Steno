@@ -304,6 +304,9 @@ impl AgentAdapter for ClaudeCode {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
     }
@@ -355,7 +358,7 @@ impl AgentAdapter for ClaudeCode {
         let args = build_args(&req, &settings_path, &policy);
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(&args).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let mut parser = StreamParser::default();
         let ev = events.clone();
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |line| {

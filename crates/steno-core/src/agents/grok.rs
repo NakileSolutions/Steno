@@ -118,6 +118,9 @@ impl AgentAdapter for Grok {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
     }
@@ -167,7 +170,7 @@ impl AgentAdapter for Grok {
         let instruction = write_prompt_file(&req.run_dir, &req.run_id, &prompt)?;
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &instruction)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await;
         let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
         let out = out?;

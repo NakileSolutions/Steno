@@ -47,6 +47,23 @@ cd audio/StenoAudio && swift test  # macOS sidecar, macOS only
 
 Run at least the tests for the area you touched. Never disable a test to get green CI.
 
+## Rust version
+
+CI and the release packages build with one exact Rust version (the `toolchain:` inputs in
+`.github/workflows/ci.yml` and `release.yml`), not with whatever "stable" is that day: each Rust
+release adds warn-by-default lints, and warnings are errors in CI. The MSRV job checks the oldest
+Rust that `rust-version` in `Cargo.toml` accepts (1.91). A unit test
+(`ci_and_releases_build_with_one_pinned_rust`) fails if the jobs disagree.
+
+Any Rust from 1.91 on builds Sténo locally. To reproduce CI's lints exactly:
+`rustup toolchain install <version> --component clippy,rustfmt`, then
+`cargo +<version> clippy --workspace --all-targets -- -D warnings`.
+
+**Bumping it** (a few days after a Rust release, not on a timer; Dependabot does not do it):
+in a dedicated pull request, replace the version on every pinned `toolchain:` line of both
+workflows, then fix what the new compiler, Clippy, rustfmt and rustdoc report. Raising the MSRV
+is a separate decision (`rust-version` and the MSRV job together).
+
 ## Pull requests
 
 - Branch from `main`; keep each pull request to one topic.

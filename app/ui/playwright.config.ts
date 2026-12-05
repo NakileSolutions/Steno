@@ -31,8 +31,20 @@ const wanted = selectedProjects();
 // Dossier STENO_HOME neuf par serveur, créé une seule fois (les workers héritent de l'environnement).
 function freshHome(key: string): string {
   const v = `STENO_E2E_HOME_${key.toUpperCase()}`;
-  if (!process.env[v]) process.env[v] = fs.mkdtempSync(path.join(os.tmpdir(), `steno-e2e-${key}-`));
+  if (!process.env[v]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `steno-e2e-${key}-`));
+    process.env[v] = dir;
+    removeOnExit(dir);
+  }
   return process.env[v]!;
+}
+
+// Removes a folder this process created once the run is over. Not a `globalTeardown`: Playwright
+// runs it before stopping the web servers, while `steno serve` may still be writing to its home.
+// Process exit comes after they are stopped, and also covers a failed start, Ctrl-C and `--list`.
+// Only the folder made by `mkdtempSync` above is removed, never one passed in the environment.
+function removeOnExit(dir: string) {
+  process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
 // API token of the `steno serve` instances (`X-Steno-Token`), drawn once: the workers inherit
