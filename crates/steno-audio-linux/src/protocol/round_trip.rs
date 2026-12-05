@@ -281,6 +281,7 @@ fn events() -> Vec<(Outgoing, SidecarEvent)> {
         ErrorCode::TapFailed,
         ErrorCode::DeviceChanged,
         ErrorCode::DeviceMissing,
+        ErrorCode::RecordingFailed,
         ErrorCode::AsrFailed,
         ErrorCode::ModelMissing,
         ErrorCode::BadCommand,

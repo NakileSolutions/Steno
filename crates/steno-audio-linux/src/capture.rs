@@ -8,7 +8,7 @@
 //! et le mode aparté.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -303,6 +303,30 @@ pub(crate) struct Session {
     errors: Arc<RateLimiter>,
 }
 
+/// Opens `me.wav` and `them.wav` in `audio_dir` when the meeting audio is kept (both aligned at
+/// the same offset when resumed). `Err` is the message of the `recording_failed` error: the
+/// capture then goes on without any file.
+fn open_recordings(keep_audio: bool, audio_dir: Option<&Path>) -> Result<(Option<WavWriter>, Option<WavWriter>), String> {
+    if !keep_audio {
+        return Ok((None, None));
+    }
+    let not_recorded = |cause: String| {
+        log::error(&format!("meeting audio not recorded: {cause}"));
+        format!("L'audio de la réunion n'est pas enregistré ({cause}) : la transcription en direct continue.")
+    };
+    let Some(dir) = audio_dir else { return Err(not_recorded("aucun dossier audio : audio_dir".into())) };
+    let open = || -> anyhow::Result<(WavWriter, WavWriter)> {
+        let mut me = WavWriter::create(&dir.join("me.wav"), 16_000)?;
+        let mut them = WavWriter::create(&dir.join("them.wav"), 16_000)?;
+        WavWriter::align_pair(&mut me, &mut them)?;
+        Ok((me, them))
+    };
+    match open() {
+        Ok((me, them)) => Ok((Some(me), Some(them))),
+        Err(e) => Err(not_recorded(format!("{e:#}"))),
+    }
+}
+
 fn report(errors: &RateLimiter, code: ErrorCode, message: String, recoverable: bool) {
     if errors.allow(code.as_str()) {
         log::send(&Outgoing::Error { code, message, recoverable });
@@ -323,27 +347,18 @@ impl Session {
         let meter = Arc::new(LevelMeter::default());
         let errors = Arc::new(RateLimiter::new(30));
 
-        let (mut me_wav, mut them_wav) = (None, None);
-        if cfg.keep_audio {
-            match &cfg.audio_dir {
-                Some(dir) => match (WavWriter::create(&dir.join("me.wav"), 16_000), WavWriter::create(&dir.join("them.wav"), 16_000)) {
-                    (Ok(mut a), Ok(mut b)) => match WavWriter::align_pair(&mut a, &mut b) {
-                        Ok(()) => {
-                            me_wav = Some(a);
-                            them_wav = Some(b);
-                        }
-                        Err(e) => log::error(&format!("cannot align resumed recordings: {e:#}")),
-                    },
-                    (Err(e), _) | (_, Err(e)) => log::error(&format!("impossible de créer les WAV dans {} : {e:#}", dir.display())),
-                },
-                None => log::warn("keep_audio sans audio_dir : aucun fichier audio ne sera écrit"),
-            }
-        }
+        let (me_wav, them_wav) = open_recordings(cfg.keep_audio, cfg.audio_dir.as_deref()).unwrap_or_else(|message| {
+            report(&errors, ErrorCode::RecordingFailed, message, true);
+            (None, None)
+        });
+        // The two channels' files usually fail together (disk full): the user is told once.
+        let recording_reported = Arc::new(AtomicBool::new(false));
 
         let flags: Arc<Mutex<Flags>> = Arc::new(Mutex::new(Flags::default()));
         let make = |channel: Channel, wav: Option<WavWriter>| {
             let flags = flags.clone();
             let errors = errors.clone();
+            let recording_reported = recording_reported.clone();
             let start_wall = start_wall.clone();
             ChannelPipeline::start(PipelineConfig {
                 channel,
@@ -367,12 +382,14 @@ impl Session {
                     let ts = iso8601(&start_wall.saturating_add(end));
                     log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
                 }),
-                on_error: Arc::new(move |code, msg, recoverable| {
-                    if code == ErrorCode::ModelMissing {
-                        log::send(&Outgoing::Error { code, message: msg, recoverable });
-                    } else {
-                        report(&errors, code, msg, recoverable);
+                on_error: Arc::new(move |code, msg, recoverable| match code {
+                    ErrorCode::ModelMissing => log::send(&Outgoing::Error { code, message: msg, recoverable }),
+                    ErrorCode::RecordingFailed => {
+                        if !recording_reported.swap(true, Ordering::SeqCst) {
+                            log::send(&Outgoing::Error { code, message: msg, recoverable });
+                        }
                     }
+                    _ => report(&errors, code, msg, recoverable),
                 }),
             })
         };
@@ -741,6 +758,26 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_that_cannot_be_created_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        // Kept audio: both files are created.
+        let (me, them) = open_recordings(true, Some(&dir.path().join("m1"))).unwrap();
+        assert!(me.is_some() && them.is_some());
+        // Audio not kept: no file, no error.
+        let (me, them) = open_recordings(false, Some(&dir.path().join("m2"))).unwrap();
+        assert!(me.is_none() && them.is_none());
+        assert!(!dir.path().join("m2").exists());
+        // The folder cannot be created (a file is in the way), or no folder was given.
+        let blocker = dir.path().join("not-a-folder");
+        std::fs::write(&blocker, b"").unwrap();
+        for audio_dir in [Some(blocker.join("m3")), None] {
+            let message = open_recordings(true, audio_dir.as_deref()).err().unwrap();
+            assert!(message.starts_with("L'audio de la réunion n'est pas enregistré ("), "{message}");
+            assert!(message.ends_with(") : la transcription en direct continue."), "{message}");
+        }
+    }
 
     #[test]
     fn unchanged_targets_retry_failures_and_ended_streams_without_reopening_healthy_ones() {
