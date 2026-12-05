@@ -317,7 +317,7 @@
     {/if}
 
     <p class="sr-only" role="status">{resultsStatus}</p>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_no_static_element_interactions (delegated arrow keys of the focused links inside the list) -->
     <div class="mlist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if loading && !list.length}
         <div class="skel" aria-hidden="true">

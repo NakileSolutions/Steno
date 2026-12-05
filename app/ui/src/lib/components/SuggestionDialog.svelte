@@ -63,7 +63,7 @@
       {#if !target}
         <label class="col">
           <span class="small muted">{t('Nom du projet')}</span>
-          <!-- svelte-ignore a11y_autofocus -->
+          <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
           <input class="input" bind:value={name} autofocus aria-label={t('Nom du projet')} />
         </label>
       {/if}
