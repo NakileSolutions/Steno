@@ -251,11 +251,20 @@ fn ci_and_releases_build_with_one_pinned_rust() {
 fn every_workflow_job_has_a_timeout() {
     // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
     // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
-    for (name, workflow) in [
+    let workflows = [
         ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
         ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
         ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
-    ] {
+        ("advisories.yml", include_str!("../../../../.github/workflows/advisories.yml")),
+    ];
+    // A new workflow is checked too: listed above, or this fails.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut on_disk: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    on_disk.sort();
+    let mut listed: Vec<String> = workflows.iter().map(|(name, _)| name.to_string()).collect();
+    listed.sort();
+    assert_eq!(listed, on_disk, "every workflow file is listed here");
+    for (name, workflow) in workflows {
         let mut jobs: Vec<(String, bool)> = Vec::new();
         let lines = workflow.lines().skip_while(|l| *l != "jobs:").skip(1);
         for line in lines {
