@@ -60,6 +60,22 @@ nothing for 30 s fails (`model_missing`, retried at the next `start`); there is 
 duration. A `stop` during the first download of the transcription model does not wait for it: the
 utterances waiting for the model are dropped and the download goes on in the background.
 
+Each download is checked against a SHA-256 pinned in `models.rs` (`Asset::sha256`) before it is
+moved into place: the sherpa-onnx release tags these models come from are not versioned, so an
+asset replaced upstream is refused (`model_missing`) instead of silently installed. Pinned files:
+
+| Model | File | SHA-256 |
+|---|---|---|
+| Parakeet TDT v3 (live) | `asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2` | `1495e91b…b0f9` |
+| Silero VAD | `asr-models/silero_vad.onnx` | `9e2449e1…1fd6` |
+| Canary 180M Flash (retranscription) | `asr-models/sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8.tar.bz2` | `7a38ed8b…9ab9` |
+| pyannote segmentation 3.0 | `speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2` | `24615ee8…6488` |
+| 3D-Speaker ERes2Net | `speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` | `f1ee61be…1498` |
+
+`make sidecar` checks the sherpa-onnx library archive the same way, against
+`sherpa-onnx.sha256` (one line per version and architecture): after a `sherpa-onnx` upgrade, add
+the new archives' `sha256sum` there.
+
 ## Options and variables
 
 ```
