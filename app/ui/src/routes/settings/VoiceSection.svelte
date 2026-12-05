@@ -9,6 +9,7 @@
   import TagInput from '../../lib/components/TagInput.svelte';
   import WakeTest from './WakeTest.svelte';
   import { staleVariants } from '../../lib/wake';
+  import { stopPhrase } from '../../lib/listening';
   import { t, tk, tn } from '../../lib/i18n.svelte';
 
   let { settings = $bindable(), ensureSaved }: { settings: Settings; ensureSaved: () => Promise<void> } = $props();
@@ -159,7 +160,7 @@
 </div>
 
 <div class="field">
-  <div class="field-label">{t('Verbes par intention')}<span class="hint">{t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {w}, arrête l’écoute » termine la réunion.', { w: settings.voice.wake_word || 'Sténo' })}</span></div>
+  <div class="field-label">{t('Verbes par intention')}<span class="hint">{t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {phrase} » termine la réunion.', { phrase: stopPhrase(settings.voice.wake_word, settings.voice.verbs) })}</span></div>
   <div class="field-body verbs">
     {#each INTENTS as it (it.id)}
       <div class="verb">
