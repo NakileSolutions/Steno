@@ -49,6 +49,14 @@
   let repos = $state<Repo[]>([]);
   let connectors = $state<Connector[]>([]);
   let globalRetention = $state<number | null>(null);
+  // Retention choices, none longer than the settings'. A stored value that is none of them (an
+  // imported template, settings lowered since) gets its own option, or the select would be blank
+  // and the first change would replace it unseen.
+  const retentionChoices = $derived.by(() => {
+    const days = [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention);
+    const cur = project?.retention_days;
+    return cur && !days.includes(cur) ? [...days, cur].sort((a, b) => a - b) : days;
+  });
   let agentsList = $state<AgentInfo[]>([]);
   let defaultAgent = $state('');
   const USES = [
@@ -898,7 +906,7 @@
           <label class="lbl" for="pret-{id}">{t('Conservation des transcriptions')}</label>
           <select id="pret-{id}" class="input tpl" value={project.retention_days ? String(project.retention_days) : ''} onchange={(e) => saveSettings({ retentionDays: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
             <option value="">{globalRetention ? t('Comme les réglages ({n} jours)', { n: globalRetention }) : t('Comme les réglages (sans limite)')}</option>
-            {#each [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention) as d (d)}<option value={String(d)}>{t('{n} jours', { n: d })}</option>{/each}
+            {#each retentionChoices as d (d)}<option value={String(d)}>{globalRetention && d > globalRetention ? t('{n} jours (limite des réglages : {m} jours)', { n: d, m: globalRetention }) : t('{n} jours', { n: d })}</option>{/each}
           </select>
 
           <span class="lbl">{t('Séries du calendrier')}</span>
