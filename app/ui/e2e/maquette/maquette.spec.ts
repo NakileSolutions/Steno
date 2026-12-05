@@ -740,6 +740,7 @@ test('contexte, documents et format perso pendant la réunion ; arrêt en un cli
   await live.getByRole('button', { name: 'Contexte' }).click();
   const dlg = page.getByRole('dialog', { name: 'Contexte du compte rendu' });
   await expect(dlg).toBeVisible();
+  await expect(dlg).toHaveAccessibleDescription('Pris en compte à la rédaction du compte rendu, en fin de réunion.');
   await dlg.getByLabel('Contexte').fill('Point Nova : surveiller la TVA belge.');
   await dlg.locator('input[type=file]').setInputFiles({ name: 'regles-tva.md', mimeType: 'text/markdown', buffer: Buffer.from('TVA Belgique : 19 %') });
   await expect(dlg.getByText('regles-tva.md')).toBeVisible();
@@ -773,6 +774,7 @@ test('option : fenêtre de contexte à l’arrêt, Entrée pour arrêter directe
   await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   const dlg = page.getByRole('dialog', { name: 'Arrêter l’écoute' });
   await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
+  await expect(dlg).toHaveAccessibleDescription(/^Rien n’est obligatoire/);
   await page.keyboard.press('Enter');
   await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
 });
@@ -847,6 +849,8 @@ test('leaving Settings with unsaved changes asks first (#470)', async ({ page })
   await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
   await expect(ask).toBeVisible();
   await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  // The message is the dialog's description, not only visible text (#294).
+  await expect(ask).toHaveAccessibleDescription('Si vous quittez les réglages sans les enregistrer, vos modifications seront perdues.');
   await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
   await expect(ask).toHaveCount(0);
   await expect(role).toHaveValue('Architecte des nuages');
