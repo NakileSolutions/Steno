@@ -823,6 +823,28 @@ test('interface en anglais : Réglages → Profil → Langue', async ({ page }) 
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
 });
 
+test('leaving Settings with unsaved changes asks first (#470)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const role = page.getByLabel('Rôle', { exact: true });
+  const saved = await role.inputValue();
+  await role.fill('Architecte des nuages');
+  const ask = page.getByRole('dialog', { name: 'Enregistrer les modifications des réglages ?' });
+
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(role).toHaveValue('Architecte des nuages');
+
+  await page.locator('body').press('ControlOrMeta+1');
+  await ask.getByRole('button', { name: 'Ne pas enregistrer', exact: true }).click();
+  await expect(page).toHaveURL(/#\/meetings$/);
+  await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+  await page.getByRole('link', { name: 'Profil', exact: true }).click();
+  await expect(role).toHaveValue(saved);
+});
+
 test('phase 3 : réunion du calendrier préparée avec l’IA puis démarrée', async ({ page }) => {
   await open(page, '/meetings');
   const list = page.getByRole('region', { name: 'Liste des réunions' });
@@ -1241,6 +1263,25 @@ test.describe('modèles de projet', () => {
     expect(md).toContain('- **Moi** — Ajouter la reprise sur erreur dans ms-booking');
     expect(md).toMatch(/### Daily ORION — \d{4}-\d{2}-\d{2}/);
     expect(md).not.toContain('pagination par 1 000');
+  });
+
+  test('menu actions of a project, with the keyboard', async ({ page }) => {
+    await open(page, '/projects/1');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const trigger = detail.getByRole('button', { name: 'Actions du projet' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const items = page.getByRole('menuitem');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('menu')).toBeHidden();
   });
 
   test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
