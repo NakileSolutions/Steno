@@ -114,6 +114,11 @@ impl Session {
                     for w in self.wake_waiters.drain(..) {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
+                    // The test shows its own failure; the capture is fine (the next test or
+                    // `start` retries the model), so it is never marked as failed (issue #315).
+                    if code == "wake_test_failed" {
+                        return;
+                    }
                 }
                 if code == "model_missing" && recoverable {
                     // The live model is being downloaded (Linux, first use): a notice, not an
