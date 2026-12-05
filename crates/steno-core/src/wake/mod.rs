@@ -36,6 +36,14 @@ const FILLERS: &[&str] = &[
     "would you",
 ];
 
+/// Short interjections that may open a sentence before the bare wake word, with no pause
+/// (« Bon Sténo, cherche… », "So Sténo, search…"), in normalized form. Any other word in that
+/// place (« La sténo note… ») means the wake word is just part of the sentence.
+const OPENERS: &[&str] = &[
+    "bon", "alors", "euh", "bah", "ben", "eh", "oh", "ah", "hum", "ok", "okay", "ouais", "allez", "tiens", "so", "well", "um", "uh",
+    "right", "alright", "yeah", "hey",
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Detection {
     pub intent: Intent,
@@ -195,7 +203,8 @@ impl Detector {
     ///
     /// - « préfixe + mot d'appel » (ou leur collage) : reconnu n'importe où dans la phrase,
     ///   car la transcription colle souvent la commande à ce qui la précède ;
-    /// - mot d'appel seul (hors mode strict) : en début de phrase ou juste après une pause.
+    /// - mot d'appel seul (hors mode strict) : en début de phrase, juste après une pause, ou en
+    ///   deuxième mot après une courte interjection (`OPENERS` : « Bon Sténo, cherche… »).
     fn wake_at(&self, toks: &[Tok], at: usize) -> Option<usize> {
         if self.glued.iter().any(|g| toks[at].norm == *g) {
             return Some(at + 1);
@@ -211,7 +220,7 @@ impl Detector {
             }
         }
         if !self.strict {
-            let opening = at < 2 || toks[at - 1].pause_after;
+            let opening = at == 0 || toks[at - 1].pause_after || (at == 1 && OPENERS.contains(&toks[0].norm.as_str()));
             if opening {
                 for f in &self.forms {
                     if Self::match_at(toks, at, f) {
@@ -396,9 +405,33 @@ mod tests {
             "Scribe",
             "Scribe, cherche",
             "Transcription du scribe",
+            // Second word, no pause, after a word that is not an interjection (#232).
+            "La scribe note tout ce qu'on dit",
+            "Le scribe cherche les erreurs",
+            "Un scribe vérifie la config de prod",
         ] {
             assert!(d.detect(t).is_none(), "faux déclenchement : {t}");
         }
+    }
+
+    /// The bare wake word as the second word counts after a short interjection (#232).
+    #[test]
+    fn interjection_before_wake_word() {
+        let d = det();
+        for t in [
+            "Bon Scribe cherche les erreurs",
+            "Bon, Scribe, cherche les erreurs",
+            "Euh Scribe, note que Paul prend la démo",
+            "Alors Scribe résume",
+            "OK Scribe cherche le ticket APP-1",
+            "So Scribe search the runbook",
+            "Well Scribe, check the prod config",
+        ] {
+            assert!(d.detect(t).is_some(), "not detected: {t}");
+        }
+        assert_eq!(d.detect("Bon Scribe cherche les erreurs").unwrap().query, "les erreurs");
+        // Strict mode still needs a prefix: an interjection is not one.
+        assert!(strict().detect("Bon Scribe cherche les erreurs").is_none());
     }
 
     #[test]

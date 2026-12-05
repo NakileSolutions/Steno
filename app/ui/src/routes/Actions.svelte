@@ -7,9 +7,10 @@
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import { isOverdue } from '../lib/group';
-  import { initial, speakerColor } from '../lib/components/speakers';
+  import { initial, ownerName, speakerColor, speakerName } from '../lib/components/speakers';
   import { t } from '../lib/i18n.svelte';
   import { pickable, projects } from '../lib/projects.svelte';
+  import { roving } from '../lib/roving';
 
   let view = $state<'actions' | 'decisions'>('actions');
   let status = $state<'open' | 'done' | 'all'>('open');
@@ -89,11 +90,13 @@
   <div class="inner">
     <div class="row head">
       <h1 class="grow">{t('Décisions & actions')}</h1>
-      <div class="seg-ctl" role="tablist" aria-label={t('Affichage')}>
-        <button role="tab" aria-selected={view === 'actions'} onclick={() => (view = 'actions')}>{t('Actions')}</button>
-        <button role="tab" aria-selected={view === 'decisions'} onclick={() => (view = 'decisions')}>{t('Décisions')}</button>
+      <div class="seg-ctl" role="tablist" aria-label={t('Affichage')} use:roving>
+        <button id="atab-actions" role="tab" aria-selected={view === 'actions'} aria-controls="apanel" onclick={() => (view = 'actions')}>{t('Actions')}</button>
+        <button id="atab-decisions" role="tab" aria-selected={view === 'decisions'} aria-controls="apanel" onclick={() => (view = 'decisions')}>{t('Décisions')}</button>
       </div>
     </div>
+
+    <div id="apanel" role="tabpanel" aria-labelledby="atab-{view}">
 
     <div class="filters row wrap">
       {#if view === 'actions'}
@@ -104,7 +107,7 @@
         </select>
         <select class="input" bind:value={owner} aria-label={t('Personne')}>
           <option value="">{t('Toutes les personnes')}</option>
-          {#each allOwners as o}<option value={o}>{o}</option>{/each}
+          {#each allOwners as o}<option value={o}>{speakerName(o, [])}</option>{/each}
         </select>
       {/if}
       {#if projects.list.length}
@@ -133,8 +136,8 @@
                   {#if a.meeting_started_at}<span class="sep">·</span>{dayLabel(a.meeting_started_at)}{/if}
                 </p>
               </div>
-              <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
-              <span class="due" class:late={overdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
+              <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(ownerName(a))}</span>{/if}{ownerName(a)}</span>
+              <span class="due" class:late={overdue(a)} class:none={!a.due}>{#if overdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{a.due ? shortDate(a.due) : ''}</span>
             </li>
           {/each}
         </ul>
@@ -159,6 +162,7 @@
         <div class="empty"><Icon name="actions" size={24} stroke={1.5} /><p>{t('Aucune décision sur la période.')}</p></div>
       {/if}
     {/if}
+    </div>
   </div>
 </div>
 
@@ -196,6 +200,6 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
   .due.none { background: transparent; }
-  .due.late { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
 </style>

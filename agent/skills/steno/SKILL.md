@@ -5,10 +5,11 @@ description: Réunions transcrites par Sténo (comptes rendus, décisions, actio
 
 # Sténo : les réunions de l'utilisateur
 
-Sténo transcrit les réunions de l'utilisateur sur son Mac et en rédige les comptes rendus.
+Sténo transcrit les réunions de l'utilisateur sur son ordinateur et en rédige les comptes rendus.
 Le serveur MCP `steno` (commande `steno mcp`) les expose **en lecture seule**. Si ses outils
 sont absents, propose à l'utilisateur de lancer `steno skill install` (ou, dans Sténo,
-Réglages → Agent → « Sténo dans votre agent »).
+Réglages → Agent → « Sténo dans votre agent »). Dans OpenCode, ce serveur s'ajoute à la main :
+un serveur MCP local qui lance `steno mcp`, dans sa configuration.
 
 ## Outils
 
