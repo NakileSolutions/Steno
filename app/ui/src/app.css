@@ -83,6 +83,8 @@
   --warn-text: #8f5108;
   --err-text: #b03038;
   --mark: rgba(255, 196, 61, 0.4);
+  /* Underline of a matched search term: its cue apart from colour, ≥ 3:1 against the mark and the page (#286). */
+  --mark-line: #8f5108;
 
   /* Appel Teams détecté : mis en avant avec l'accent */
   --offer-bg: linear-gradient(180deg, rgba(79, 94, 232, 0.075), rgba(79, 94, 232, 0.035));
@@ -163,6 +165,7 @@
     --warn-text: #e8a33d;
     --err-text: #ff6369;
     --mark: rgba(255, 196, 61, 0.26);
+    --mark-line: #ffc43d;
 
     --offer-bg: linear-gradient(180deg, rgba(124, 137, 255, 0.1), rgba(124, 137, 255, 0.05));
     --offer-line: rgba(124, 137, 255, 0.24);
@@ -324,9 +327,13 @@ kbd {
   vertical-align: 1px;
 }
 
+/* A match is shown by more than its pale background (WCAG 1.4.1, #286): full-strength text, bold,
+   and an underline. */
 mark {
   background: var(--mark);
-  color: inherit;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--mark-line);
   border-radius: 3px;
   padding: 0 2px;
   margin: 0 -1px;
