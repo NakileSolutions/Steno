@@ -1665,8 +1665,9 @@ l'interface sur la même origine. Open the address it prints at start,
   `STENO_SERVE_TOKEN`.
 - `pick_folder` renvoie `null` (pas de sélecteur natif).
 
-Le répartiteur (`steno_core::api::dispatch`) couvre exactement les commandes du §5 ; un test
-vérifie que chaque commande listée ici est connue.
+Le répartiteur (`steno_core::api::dispatch`) couvre exactement les commandes du §5 ; a test
+(`api::tests::contract_table_lists_exactly_the_commands`) checks that the "Commandes" table lists
+exactly the dispatcher's commands, no more, no less.
 
 ---
 
