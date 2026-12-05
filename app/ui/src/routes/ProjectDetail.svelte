@@ -2,24 +2,24 @@
   import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
-  import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
+  import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
   import { confirmDialog, downloadText, promptDialog, toast, toastError } from '../lib/ui.svelte';
-  import { initial, speakerColor } from '../lib/components/speakers';
+  import { initial, ownerName, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
-  import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
+  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../lib/languages';
   import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
@@ -49,6 +49,14 @@
   let repos = $state<Repo[]>([]);
   let connectors = $state<Connector[]>([]);
   let globalRetention = $state<number | null>(null);
+  // Retention choices, none longer than the settings'. A stored value that is none of them (an
+  // imported template, settings lowered since) gets its own option, or the select would be blank
+  // and the first change would replace it unseen.
+  const retentionChoices = $derived.by(() => {
+    const days = [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention);
+    const cur = project?.retention_days;
+    return cur && !days.includes(cur) ? [...days, cur].sort((a, b) => a - b) : days;
+  });
   let agentsList = $state<AgentInfo[]>([]);
   let defaultAgent = $state('');
   const USES = [
@@ -69,6 +77,8 @@
   let loadSeq = 0;
   let saveSeq = 0;
   async function load() {
+    // An explicit reload makes a pending event-driven one useless.
+    clearTimeout(reloadTimer);
     const mine = ++loadSeq;
     const saves = saveSeq;
     try {
@@ -102,20 +112,37 @@
       unassigned = free.filter((m) => m.status !== 'live');
       error = null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Only the first load replaces the page with the error: a failed reload keeps the page the
+      // user is reading and editing, and says why. A reload overtaken by a later one says nothing.
+      if (!project) error = e instanceof Error ? e.message : String(e);
+      else if (mine === loadSeq) toastError(e);
     }
+  }
+
+  // Core events come in bursts (a summary written, a job ended, several meetings changed): they
+  // are coalesced into one reload.
+  const RELOAD_DELAY_MS = 300;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void load(), RELOAD_DELAY_MS);
   }
 
   // Question to the AI about this project's meetings only.
   let question = $state('');
   let answer = $state<Request | null>(null);
+  // A question being sent: a second Enter or click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askProject() {
     const q = question.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       answer = await api.askHistory(q, id);
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
@@ -133,15 +160,21 @@
   onMount(() => {
     load();
     const uns = [
-      onEvent('steno://meetings', () => load()),
-      onEvent('steno://report', () => load()),
+      onEvent('steno://meetings', scheduleReload),
+      // A report of another project's meeting changes nothing here.
+      onEvent('steno://report', (r) => {
+        if (meetings.some((m) => m.id === r.meeting_id)) scheduleReload();
+      }),
       onEvent('steno://request', (r) => {
         if (answer && r.id === answer.id) answer = r;
       }),
       // The answer may have arrived while the event stream was down.
       onResync(() => void refreshAnswer()),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      clearTimeout(reloadTimer);
+      uns.forEach((u) => u());
+    };
   });
 
   const planned = $derived(meetings.filter((m) => m.status === 'planned').sort((a, b) => a.started_at.localeCompare(b.started_at)));
@@ -202,7 +235,17 @@
     await save({ context: contextText });
   }
 
-  async function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}) {
+  // Saves are sent one at a time, each built on the previous answer: an older one can never
+  // land after a newer one and undo it.
+  let saveQueue: Promise<void> = Promise.resolve();
+  function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}): Promise<void> {
+    clearTimeout(contextTimer);
+    const run = saveQueue.then(() => saveNow(patch));
+    saveQueue = run;
+    return run;
+  }
+
+  async function saveNow(patch: { name?: string; context?: string; template?: string | null; language?: string | null }) {
     if (!project) return;
     const name = patch.name ?? project.name;
     const context = patch.context ?? contextText;
@@ -215,9 +258,10 @@
     }
     try {
       project = await api.updateProject(id, name, context, template, language);
-      // Text typed while the save was on its way stays (it is saved on the next blur).
+      // Text typed while the save was on its way stays (it is saved after the next pause).
       if (contextText.trim() === context.trim()) {
-        contextText = project.context;
+        // The field being typed in keeps its text as is (a trailing space, for instance).
+        if (document.activeElement?.id !== `pctx-${id}`) contextText = project.context;
         contextDirty = false;
       }
       await loadProjects();
@@ -225,6 +269,18 @@
       toastError(e);
     }
   }
+
+  // Base context: saved once the user pauses typing, on leaving the field, and when the page
+  // goes away (a shortcut or a route change can remove the field without a blur).
+  let contextTimer: ReturnType<typeof setTimeout> | undefined;
+  function contextInput() {
+    contextDirty = true;
+    clearTimeout(contextTimer);
+    contextTimer = setTimeout(() => void save(), 1000);
+  }
+  onDestroy(() => {
+    if (contextDirty) void save();
+  });
 
   // Installed agents, read once the Settings tab is opened (detection runs the CLIs). Not keyed
   // on an empty list: with no installed agent the answer stays [] (issue #451). A failure lets
@@ -300,6 +356,24 @@
     queue = run;
     await run;
     if (!draft) await loadProjects();
+  }
+
+  /**
+   * Saves a change made with a checkbox or radio, then makes it show the settings again. Svelte
+   * writes `checked` only when the saved value changes: after a cancelled confirmation or a failed
+   * save, the box would keep the state the user clicked. `on` reads the box's state from settings.
+   */
+  async function saveCheck(e: Event, patch: Partial<ProjectSettings>, on: (s: ProjectSettings) => boolean) {
+    const input = e.currentTarget as HTMLInputElement;
+    await saveSettings(patch);
+    const shown = on(latest());
+    if (input.type === 'radio' && !shown) {
+      // Each choice here is a pair: the other radio is the one to check again.
+      const other = [...document.getElementsByName(input.name)].find((r) => r !== input);
+      if (other instanceof HTMLInputElement) other.checked = true;
+    } else {
+      input.checked = shown;
+    }
   }
 
   function toggleIn<T>(list: T[] | null | undefined, all: T[], item: T, on: boolean): T[] {
@@ -613,7 +687,7 @@
         <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
         {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
         <span class="mi"><Icon name="note" size={13} />{t('Format : {name}', { name: templateName(project.template) })}</span>
-        {#if languageLabel(project.language)}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: t(languageLabel(project.language)!) })}</span>{/if}
+        {#if project.language}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: languageName(project.language) })}</span>{/if}
         {#if project.archived}<span class="badge">{t('Archivé')}</span>{/if}
       </div>
       <div class="tabs" role="tablist" aria-label={t('Sections du projet')} tabindex="-1" onkeydown={tabKey}>
@@ -641,7 +715,7 @@
           {#each planned as m (m.id)}
             <div class="mrow">
               <a class="grow mlink" href={href(`/meetings/${m.id}`)}><span class="title ellipsis">{m.title ?? t('Réunion sans titre')}</span></a>
-              <span class="when">{relDay(m.started_at)} · {time(m.started_at)}</span>
+              <span class="when">{upcomingDay(m.started_at)} · {time(m.started_at)}</span>
             </div>
           {/each}
         {/if}
@@ -671,7 +745,7 @@
             <AgentGate block align="start">
               {#snippet children(off)}
                 <input class="input grow" bind:value={question} disabled={off} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
-                <button class="btn" type="submit" disabled={off || !question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+                <button class="btn" type="submit" disabled={off || !question.trim() || sending}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
               {/snippet}
             </AgentGate>
           </form>
@@ -773,8 +847,8 @@
                     </div>
                   {/if}
                 </div>
-                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
-                <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
+                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(ownerName(a))}</span>{/if}{ownerName(a)}</span>
+                <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{#if isOverdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{a.due ? shortDate(a.due) : ''}</span>
               </li>
             {/each}
           </ul>
@@ -809,12 +883,12 @@
           <p class="faint small">{t('Ces réglages restreignent ceux de Sténo pour les réunions du projet : ils n’ajoutent jamais un dépôt, un connecteur ni une durée de conservation.')}</p>
 
           <span class="lbl">{t('Dossiers lisibles')}</span>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={() => saveSettings({ repoIds: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={() => saveSettings({ repoIds: repos.map((r) => r.id) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={(e) => saveCheck(e, { repoIds: null }, (s) => s.repoIds == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={(e) => saveCheck(e, { repoIds: repos.map((r) => r.id) }, (s) => s.repoIds != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.repo_ids != null}
             <div class="picks">
               {#each repos as r (r.id)}
-                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
+                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveCheck(e, { repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) }, (s) => !!s.repoIds?.includes(r.id))} /> {r.label || r.path}</label>
               {:else}
                 <p class="faint small">{t('Aucun dépôt coché dans les réglages.')}</p>
               {/each}
@@ -822,12 +896,12 @@
           {/if}
 
           <span class="lbl">{t('Connecteurs')}</span>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={() => saveSettings({ connectors: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={() => saveSettings({ connectors: connectors.map((c) => c.name) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={(e) => saveCheck(e, { connectors: null }, (s) => s.connectors == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={(e) => saveCheck(e, { connectors: connectors.map((c) => c.name) }, (s) => s.connectors != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.connectors != null}
             <div class="picks">
               {#each connectors as c (c.id)}
-                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
+                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveCheck(e, { connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) }, (s) => !!s.connectors?.includes(c.name))} /> {c.name}</label>
               {:else}
                 <p class="faint small">{t('Aucun connecteur coché dans les réglages.')}</p>
               {/each}
@@ -865,7 +939,7 @@
           <label class="lbl" for="pret-{id}">{t('Conservation des transcriptions')}</label>
           <select id="pret-{id}" class="input tpl" value={project.retention_days ? String(project.retention_days) : ''} onchange={(e) => saveSettings({ retentionDays: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
             <option value="">{globalRetention ? t('Comme les réglages ({n} jours)', { n: globalRetention }) : t('Comme les réglages (sans limite)')}</option>
-            {#each [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention) as d (d)}<option value={String(d)}>{t('{n} jours', { n: d })}</option>{/each}
+            {#each retentionChoices as d (d)}<option value={String(d)}>{globalRetention && d > globalRetention ? t('{n} jours (limite des réglages : {m} jours)', { n: d, m: globalRetention }) : t('{n} jours', { n: d })}</option>{/each}
           </select>
 
           <span class="lbl">{t('Séries du calendrier')}</span>
@@ -883,7 +957,7 @@
             <p class="faint small">{t('Aucune. Depuis une réunion issue d’un événement récurrent du calendrier, « Rattacher toute la série » y fait entrer toutes ses occurrences.')}</p>
           {/if}
 
-          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
+          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveCheck(e, { confidential: e.currentTarget.checked }, (s) => s.confidential)} /> {t('Projet confidentiel')}</label>
           <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.') : t('Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
@@ -915,7 +989,7 @@
             class="input"
             rows="6"
             bind:value={contextText}
-            oninput={() => (contextDirty = true)}
+            oninput={contextInput}
             onblur={() => save()}
             placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
           ></textarea>
@@ -966,6 +1040,7 @@
           <select id="plang-{id}" class="input tpl" value={project.language ?? ''} onchange={(e) => save({ language: e.currentTarget.value || null })}>
             <option value="">{t('Celle des réglages')}</option>
             {#each SPOKEN_LANGUAGES as [code, label] (code)}<option value={code}>{t(label)}</option>{/each}
+            {#if unlistedLanguage(project.language, SPOKEN_LANGUAGES)}<option value={project.language}>{languageName(project.language!)}</option>{/if}
           </select>
           <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
         </div>
@@ -1046,7 +1121,7 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
   .due.none { background: transparent; }
-  .due.late { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
   .ctx { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
   .lbl { font-weight: 600; font-size: var(--fs-ui); margin-top: 6px; }

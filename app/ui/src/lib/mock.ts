@@ -21,12 +21,15 @@ import { effortLabel, normalizeAgentSettings } from './agents';
 import { isLinux } from './platform';
 
 // Skill « Sténo » simulé : pas encore installé.
+// `?mcpStale`: Claude Code runs a former `steno` (moved or deleted), and OpenCode is present.
+const mcpStale = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mcpStale');
 const skillStatus: SkillStatus = {
   targets: [
     { agents: 'Claude Code', path: '~/.claude/skills/steno', state: 'missing' },
     { agents: 'Codex, Gemini CLI, OpenCode…', path: '~/.agents/skills/steno', state: 'missing' },
   ],
-  mcp: [{ agent: 'Claude Code', registered: false }],
+  mcp: [mcpStale ? { agent: 'Claude Code', registered: false, stale: '/opt/old/steno mcp' } : { agent: 'Claude Code', registered: false }],
+  manual: mcpStale ? ['OpenCode'] : [],
   cli: '~/.local/bin/steno',
 };
 
@@ -578,7 +581,8 @@ export function createMockBackend(): Backend {
 
   function actionWithMeeting(a: Action): Action {
     const s = meetings.find((m) => m.meeting.id === a.meeting_id);
-    return { ...clone(a), meeting_title: s?.meeting.title ?? null, meeting_started_at: s?.meeting.started_at };
+    const named = s?.speakers.find((p) => p.label === a.owner)?.display_name;
+    return { ...clone(a), meeting_title: s?.meeting.title ?? null, meeting_started_at: s?.meeting.started_at, ...(named ? { owner_display_name: named } : {}) };
   }
 
   function syllables(word: string): number {
@@ -721,8 +725,10 @@ export function createMockBackend(): Backend {
       attendees: [{ name: 'Sophie Bernard', email: 'sophie@brindille.example', status: 'accepted', organizer: false, me: false }],
     },
   ];
+  /** Like the core: the planned meetings from 24 hours ago onward (older ones stay in `list_meetings`). */
   function planned(): Meeting[] {
-    return meetings.filter((x) => x.meeting.status === 'planned').map((x) => clone(x.meeting))
+    const since = Date.now() - 24 * 3_600_000;
+    return meetings.filter((x) => x.meeting.status === 'planned' && Date.parse(x.meeting.started_at) >= since).map((x) => clone(x.meeting))
       .sort((a, b) => a.started_at.localeCompare(b.started_at));
   }
   function planMeeting(title: string, scheduledAt: string, eventId?: string): Meeting {
@@ -1123,7 +1129,8 @@ export function createMockBackend(): Backend {
       if (f.planned !== undefined) list = list.filter((s) => (s.meeting.status === 'planned') === f.planned);
       if (f.projectId) list = list.filter((s) => s.meeting.project_id === f.projectId);
       else if (f.noProject) list = list.filter((s) => !s.meeting.project_id);
-      list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at));
+      // Like the core: newest first, ties by id, so the pages asked with `offset` do not overlap.
+      list.sort((x, y) => y.meeting.started_at.localeCompare(x.meeting.started_at) || y.meeting.id.localeCompare(x.meeting.id));
       const off = f.offset ?? 0;
       return list.slice(off, off + (f.limit ?? 200)).map((s) => summary(s, f.query?.trim()));
     },
@@ -1451,17 +1458,19 @@ export function createMockBackend(): Backend {
       for (const s of meetings.filter((m) => !a.projectId || m.meeting.project_id === Number(a.projectId))) {
         for (const seg of s.segments) {
           if (!seg.private && !seg.is_echo && fold(seg.text).includes(fq))
-            hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts });
+            hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts, segment_id: seg.id });
         }
         const md = s.reports.at(-1)?.markdown;
         if (md) {
           for (const line of md.split('\n')) {
             if (fold(line).includes(fq) && !line.startsWith('# '))
-              hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'report', snippet: line.replace(/^[#\-|*\s]+/, '').replace(/[`*]/g, '').replace(/\s*\|\s*/g, ' · ').replace(/ · $/, ''), ts: null });
+              hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'report', snippet: line.replace(/^[#\-|*\s]+/, '').replace(/[`*]/g, '').replace(/\s*\|\s*/g, ' · ').replace(/ · $/, ''), ts: null, segment_id: null });
           }
         }
       }
-      return hits.slice(0, 100);
+      // Like the core: at most 100 sentences, then at most 100 summary lines.
+      const kind = (k: SearchHit['kind']) => hits.filter((h) => h.kind === k).slice(0, 100);
+      return [...kind('segment'), ...kind('report')];
     },
     list_actions: (a) => {
       const f = (a.filter ?? {}) as ActionFilter;
@@ -1885,7 +1894,12 @@ export function createMockBackend(): Backend {
     list_repos: () => clone(repos),
     add_repo: (a) => {
       const path = String(a.path);
-      if (repos.some((r) => r.path === path)) throw 'Ce dossier est déjà dans la liste.';
+      // As in the core: a folder already listed answers its entry, renamed only by an explicit label.
+      const listed = repos.find((r) => r.path === path);
+      if (listed) {
+        if (typeof a.label === 'string' && a.label.trim()) listed.label = a.label;
+        return clone(listed);
+      }
       const r: Repo = { id: nextRepoId++, label: (a.label as string) || path.split('/').filter(Boolean).at(-1) || path, path, use_live: true, use_correlation: true, exclude_globs: '' };
       repos.push(r);
       return clone(r);
@@ -1972,20 +1986,22 @@ export function createMockBackend(): Backend {
       ];
       return items;
     },
-    get_permissions: () =>
-      isLinux
-        ? {
-            ...permissions,
-            microphone: 'granted',
-            system_audio: 'granted',
-            available: true,
-            platform: 'linux',
-            sound_server: 'PulseAudio (on PipeWire 1.0.5)',
-            session: 'wayland',
-            global_shortcuts: false,
-            app_command: '/usr/bin/steno-app',
-          }
-        : { ...permissions, available: true, platform: 'macos' },
+    get_permissions: () => {
+      if (!isLinux) return { ...permissions, available: true, platform: 'macos' };
+      // `?session=x11`: an X11 session where the app registered its global shortcuts.
+      const x11 = typeof location !== 'undefined' && new URLSearchParams(location.search).get('session') === 'x11';
+      return {
+        ...permissions,
+        microphone: 'granted',
+        system_audio: 'granted',
+        available: true,
+        platform: 'linux',
+        sound_server: 'PulseAudio (on PipeWire 1.0.5)',
+        session: x11 ? 'x11' : 'wayland',
+        global_shortcuts: x11,
+        app_command: '/usr/bin/steno-app',
+      };
+    },
     request_permission: (a) => {
       const k = String(a.kind) as PermissionKind;
       if (!(k in permissions)) throw `Permission inconnue : ${k}`;
@@ -2157,6 +2173,7 @@ export function createMockBackend(): Backend {
       for (const m of skillStatus.mcp) {
         m.registered = !fail;
         m.error = fail ? 'error: unknown option \'--scope\'' : undefined;
+        if (!fail) m.stale = undefined;
       }
       return clone(skillStatus);
     },

@@ -9,6 +9,15 @@ use anyhow::{Context, Result, bail};
 impl Core {
     // ------------------------------------------------------------------ réunions
 
+    /// A meeting as the interface shows it: its requests' errors and refusals in the language of
+    /// the settings (`Inner::localized_request`).
+    pub fn meeting_detail(&self, id: &str) -> Result<Option<MeetingDetail>> {
+        Ok(self.inner.db.meeting_detail(id)?.map(|mut d| {
+            d.requests = d.requests.into_iter().map(|r| self.inner.localized_request(r)).collect();
+            d
+        }))
+    }
+
     /// Makes a meeting confidential, or not. Becoming confidential also removes its automatic
     /// export (`Inner::settle`).
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
