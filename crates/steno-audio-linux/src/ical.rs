@@ -92,18 +92,28 @@ pub(crate) fn unescape(s: &str) -> String {
 }
 
 /// Composants `VEVENT` (propriétés à plat ; les `VALARM` imbriquées sont ignorées).
+///
+/// Unbalanced nesting (a `BEGIN:VALARM` without its `END:VALARM`, or a stray `END:`) only
+/// affects the event that contains it: the depth is reset at each `BEGIN:VEVENT`.
 pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
     let mut out = vec![];
     let mut cur: Option<Vec<Prop>> = None;
-    let mut depth_skip = 0;
+    let mut depth_skip: usize = 0;
+    let mut unbalanced = false;
     for line in unfold(text) {
         let up = line.to_ascii_uppercase();
         if up == "BEGIN:VEVENT" {
             cur = Some(vec![]);
+            depth_skip = 0;
+            unbalanced = false;
             continue;
         }
         if up == "END:VEVENT" {
             if let Some(c) = cur.take() {
+                if unbalanced || depth_skip > 0 {
+                    let uid = c.iter().find(|p| p.name == "UID").map_or("?", |p| p.value.as_str());
+                    crate::log::debug(&format!("calendar: unbalanced nested components in event {uid}"));
+                }
                 out.push(c);
             }
             continue;
@@ -113,7 +123,8 @@ pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
             continue;
         }
         if cur.is_some() && up.starts_with("END:") {
-            depth_skip -= 1;
+            unbalanced |= depth_skip == 0;
+            depth_skip = depth_skip.saturating_sub(1);
             continue;
         }
         if depth_skip == 0
@@ -872,6 +883,25 @@ DURATION:PT15M\r\nSUMMARY:Point déplacé\r\nEND:VEVENT\r\nEND:VCALENDAR",
         let mut titles: Vec<&str> = occ.iter().map(|o| o.summary.as_str()).collect();
         titles.sort();
         assert_eq!(titles, ["Point déplacé", "Point quotidien"]);
+    }
+
+    #[test]
+    fn unbalanced_nested_components_only_affect_their_own_event() {
+        let ics = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261123T090000Z\r\nSUMMARY:Point budget\r\n\
+BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261124T090000Z\r\nSUMMARY:Atelier Nova\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:c\r\nEND:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261125T090000Z\r\nSUMMARY:Revue Orion\r\nEND:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        let comps = vevents(ics);
+        assert_eq!(comps.len(), 4);
+        // The event after an unclosed VALARM, and the one after stray END:VALARM lines, keep their properties.
+        assert!(comps[1].iter().any(|p| p.name == "DTSTART" && p.value == "20261124T090000Z"));
+        assert!(comps[3].iter().any(|p| p.name == "DTSTART" && p.value == "20261125T090000Z"));
+        let occ = expand(&comps, &local("2026-11-23T00:00:00Z"), &local("2026-11-28T00:00:00Z"));
+        let titles: Vec<&str> = occ.iter().map(|o| o.summary.as_str()).collect();
+        assert_eq!(titles, ["Point budget", "Atelier Nova", "Revue Orion"]);
     }
 
     #[test]

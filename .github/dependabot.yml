@@ -69,3 +69,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: [minor, patch]
+        # The action that attests release packages is always reviewed on its own.
+        exclude-patterns: ["actions/attest-build-provenance"]
