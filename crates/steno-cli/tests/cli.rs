@@ -19,6 +19,9 @@ fn steno(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
     let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
     c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn").env("STENO_SERVE_TOKEN", TOKEN);
+    // French unless a test saves another language: the machine's language does not matter
+    // (`LANGUAGE` comes first on Linux and macOS alike).
+    c.env("LANGUAGE", "fr");
     c
 }
 
@@ -1517,6 +1520,48 @@ fn ask_follows_the_interface_language() {
     set_language("fr");
     assert!(no_excerpt().contains("Aucun extrait trouvé dans l'historique."));
     let _ = std::fs::remove_dir_all(&h);
+}
+
+/// With `profile.language = "en"`, the wizard, the CLI's own errors and the daemon speak English;
+/// with `"fr"`, French (#352).
+#[test]
+fn init_and_errors_follow_the_interface_language() {
+    let base = fresh_home("lang-rest");
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let export_error = || String::from_utf8_lossy(&steno(&h).arg("export").output().unwrap().stderr).to_string();
+
+    set_language("en");
+    // A typo, then no answer: the end of the input stops the wizard.
+    let (ok, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(!ok);
+    assert!(out.contains("Welcome to Sténo.") && out.contains("2/6 — AI agent"), "{out}");
+    assert!(out.contains("unknown agent: claud. Accepted answers:"), "{out}");
+    assert!(err.contains("Error: input ended: wizard stopped"), "{err}");
+    assert_eq!(export_error().trim(), "Error: give a meeting id or --all");
+
+    set_language("fr");
+    let (_, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(out.contains("Bienvenue dans Sténo.") && out.contains("agent inconnu : claud"), "{out}");
+    assert!(err.contains("Error: entrée terminée : assistant interrompu"), "{err}");
+    assert_eq!(export_error().trim(), "Error: précisez un identifiant de réunion ou --all");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A data folder and a `claude` that is installed (it answers `--version`) but whose runs never

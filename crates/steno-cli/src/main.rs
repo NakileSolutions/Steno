@@ -329,16 +329,14 @@ enum SettingsCmd {
 
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     steno_core::paths::ensure_dirs()?;
-    let db = Db::open_default().map_err(|e| {
-        // In the saved language when the database can still be read (it may only be too new),
-        // otherwise the system's.
-        let lang = Db::open_read_only(&steno_core::paths::db_path())
-            .and_then(|db| steno_core::settings::Settings::load(&db))
-            .unwrap_or_default()
-            .lang();
-        anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}")))
-    })?;
+    let db = Db::open_default().map_err(|e| anyhow::anyhow!(steno_core::i18n_messages::localize(saved_lang(), &format!("{e:#}"))))?;
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
+}
+
+/// The interface language: the saved one when the database can be read (it may only be too new
+/// to open for writing), otherwise the system's.
+fn saved_lang() -> &'static str {
+    Db::open_read_only(&steno_core::paths::db_path()).and_then(|db| steno_core::settings::Settings::load(&db)).unwrap_or_default().lang()
 }
 
 /// Exit status of `steno ask` for a request refused by design (confidential meeting or project,
@@ -428,10 +426,29 @@ fn exit_code(res: Result<ExitCode>) -> ExitCode {
         Ok(code) => code,
         Err(err) if is_broken_pipe(&err) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Error: {err:?}");
+            eprintln!("Error: {}", error_text(&err, saved_lang()));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `err` as anyhow's `{:?}` shows it (the message, then its causes), each part in `lang`: the
+/// CLI's messages and the core's are written in French and translated by the core's table.
+fn error_text(err: &anyhow::Error, lang: &str) -> String {
+    let localize = |e: &dyn std::fmt::Display| steno_core::i18n_messages::localize(lang, &e.to_string());
+    let mut text = localize(err);
+    let causes: Vec<String> = err.chain().skip(1).map(|c| localize(c)).collect();
+    match causes.as_slice() {
+        [] => {}
+        [cause] => text.push_str(&format!("\n\nCaused by:\n    {cause}")),
+        _ => {
+            text.push_str("\n\nCaused by:");
+            for (i, cause) in causes.iter().enumerate() {
+                text.push_str(&format!("\n    {i}: {cause}"));
+            }
+        }
+    }
+    text
 }
 
 fn is_broken_pipe(err: &anyhow::Error) -> bool {
@@ -479,7 +496,14 @@ async fn run() -> Result<ExitCode> {
             let r = if croisee { core.ask(&question, meeting.as_deref(), "cli")? } else { core.ask_history(&question, "cli")? };
             let r = if r.status == "queued" {
                 if core.db().app_is_running()? {
-                    eprintln!("L'app Sténo traite la demande…");
+                    eprintln!(
+                        "{}",
+                        steno_core::i18n::tr(
+                            core.settings().lang(),
+                            "L'app Sténo traite la demande…",
+                            "The Sténo app is handling the request…"
+                        )
+                    );
                     wait_request(&core, &r.id, timeout).await?.context("délai dépassé ; la demande continue dans l'app")?
                 } else {
                     // Before the agent starts: a signal received from then on stops it.
@@ -560,6 +584,7 @@ async fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::from(INTERRUPTED));
             };
             let mut worst = 0;
+            let colon = steno_core::i18n::tr(core.settings().lang(), " :", ":");
             for i in &items {
                 let icon = match i.status.as_str() {
                     "ok" => "✅",
@@ -572,7 +597,7 @@ async fn run() -> Result<ExitCode> {
                         "❌"
                     }
                 };
-                outln!("{icon} {} : {}", i.name, i.message)?;
+                outln!("{icon} {}{colon} {}", i.name, i.message)?;
                 if let Some(f) = &i.fix
                     && i.status != "ok"
                 {
@@ -692,13 +717,22 @@ async fn run() -> Result<ExitCode> {
             }
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
             let done = core.import_meeting_file(&plain, None, &options)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+            let id = &done.meeting_id;
             match done.status {
-                steno_core::share::ImportStatus::Created => outln!("Réunion importée : {}", done.meeting_id)?,
-                steno_core::share::ImportStatus::Updated => outln!("Réunion mise à jour : {}", done.meeting_id)?,
+                steno_core::share::ImportStatus::Created => outln!("{} {id}", tr("Réunion importée :", "Meeting imported:"))?,
+                steno_core::share::ImportStatus::Updated => outln!("{} {id}", tr("Réunion mise à jour :", "Meeting updated:"))?,
                 steno_core::share::ImportStatus::Existing => {
-                    outln!("Réunion déjà présente : {}", done.meeting_id)?;
+                    outln!("{} {id}", tr("Réunion déjà présente :", "Meeting already there:"))?;
                     if !update && preview.existing.is_some_and(|e| e.newer) {
-                        eprintln!("Ce fichier en est un export plus récent : relancez avec --update pour remplacer son contenu.");
+                        eprintln!(
+                            "{}",
+                            tr(
+                                "Ce fichier en est un export plus récent : relancez avec --update pour remplacer son contenu.",
+                                "This file is a newer export of it: run again with --update to replace its content."
+                            )
+                        );
                     }
                 }
             }
@@ -813,7 +847,8 @@ async fn run() -> Result<ExitCode> {
                     let text =
                         String::from_utf8(bytes).with_context(|| format!("{} n'est pas un fichier texte (UTF-8)", file.display()))?;
                     core.import_settings(&text)?;
-                    eprintln!("Réglages importés.");
+                    // In the language just imported.
+                    eprintln!("{}", steno_core::i18n::tr(core.settings().lang(), "Réglages importés.", "Settings imported."));
                 }
                 SettingsCmd::Show => outln!("{}", serde_json::to_string_pretty(&core.settings())?)?,
             }
@@ -867,13 +902,21 @@ async fn run() -> Result<ExitCode> {
             let core = open_core(spec)?;
             core.start_background();
             let mut rx = core.subscribe();
-            eprintln!("Sténo tourne sans interface (Ctrl+C pour arrêter).");
+            let lang = core.settings().lang();
+            eprintln!(
+                "{}",
+                steno_core::i18n::tr(
+                    lang,
+                    "Sténo tourne sans interface (Ctrl+C pour arrêter).",
+                    "Sténo runs without a window (Ctrl+C to stop)."
+                )
+            );
             // A closed stdout ends the loop like a stop signal: the core still stops cleanly.
             let logged = loop {
                 tokio::select! {
                     ev = rx.recv() => match ev {
                         Ok(ev) => {
-                            if let Err(e) = log_event(&ev) {
+                            if let Err(e) = log_event(&ev, lang) {
                                 break Err(e);
                             }
                         }
@@ -1119,27 +1162,35 @@ fn delete_meetings(core: &Core, ids: &[String], yes: bool) -> Result<ExitCode> {
     Ok(if preview.skipped.is_empty() && done.skipped.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn log_event(ev: &CoreEvent) -> std::io::Result<()> {
+fn log_event(ev: &CoreEvent, lang: &str) -> std::io::Result<()> {
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
     match ev {
         CoreEvent::Segment(s) => outln!(
-            "[{}] {}{}{} : {}",
+            "[{}] {}{}{}{} {}",
             s.ts.get(11..19).unwrap_or(""),
             s.speaker,
-            if s.private { " (aparté)" } else { "" },
-            if s.is_echo { " (écho)" } else { "" },
+            if s.private { tr(" (aparté)", " (aside)") } else { String::new() },
+            if s.is_echo { tr(" (écho)", " (echo)") } else { String::new() },
+            tr(" :", ":"),
             s.text
         ),
         CoreEvent::Request(r) => outln!(
-            "» demande {} [{}] {} : {}",
+            "» {} {} [{}] {}{} {}",
+            tr("demande", "request"),
             r.id.chars().take(8).collect::<String>(),
             r.intent,
             r.status,
+            tr(" :", ":"),
             r.summary.clone().unwrap_or(r.query.clone())
         ),
-        CoreEvent::Report { meeting_id, version } => outln!("» compte rendu v{version} : {meeting_id}"),
+        CoreEvent::Report { meeting_id, version } => {
+            outln!("» {} v{version}{} {meeting_id}", tr("compte rendu", "summary"), tr(" :", ":"))
+        }
         CoreEvent::Notify { title, body, .. } => outln!("🔔 {title} — {body}"),
-        CoreEvent::CommandDetected { .. } => outln!("🔔 commande vocale détectée"),
-        CoreEvent::Update(u) => outln!("⬆ mise à jour : {} {}", u.state, u.message.clone().unwrap_or_default()),
+        CoreEvent::CommandDetected { .. } => outln!("🔔 {}", tr("commande vocale détectée", "voice command detected")),
+        CoreEvent::Update(u) => {
+            outln!("⬆ {}{} {} {}", tr("mise à jour", "update"), tr(" :", ":"), u.state, u.message.clone().unwrap_or_default())
+        }
         CoreEvent::Live(_)
         | CoreEvent::MeetingsChanged
         | CoreEvent::SegmentDeleted { .. }
@@ -1192,7 +1243,9 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     let m = core.start_meeting(None).await?;
-    eprintln!("Écoute démarrée : {}", m.title.clone().unwrap_or_default());
+    let lang = core.settings().lang();
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    eprintln!("{} {}", tr("Écoute démarrée :", "Listening started:"), m.title.clone().unwrap_or_default());
     let mut meeting: Option<String> = None;
     let mut seen_segments = 0usize;
     let mut stopped = false;
@@ -1206,7 +1259,7 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
                 seen_segments += 1;
             }
             if !matches!(ev, CoreEvent::Segment(_)) {
-                log_event(&ev)?;
+                log_event(&ev, lang)?;
             }
         }
         // End of the file: the replay has sent its last line and quit (`--exit`). The core reads
@@ -1216,7 +1269,13 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
         // core's restart of the sidecar (2 s at least), which then gets no `start`.
         if !stopped && core.live_state().sidecar != "running" {
             stopped = true;
-            eprintln!("{seen_segments} segments reçus ; fin de la réunion.");
+            eprintln!(
+                "{}",
+                tr(
+                    &format!("{seen_segments} segments reçus ; fin de la réunion."),
+                    &format!("{seen_segments} segments received; end of the meeting.")
+                )
+            );
             let _ = core.stop_meeting().await;
             // Simulation : pas de délai pour ajouter du contexte, le compte rendu part tout de suite.
             if let Some(id) = &meeting {
@@ -1229,9 +1288,9 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
             let m = core.db().get_meeting(id)?.context("réunion introuvable")?;
             let active = core.db().count_active_requests()?;
             if pending.is_empty() && active == 0 && matches!(m.status.as_str(), "done" | "error") {
-                outln!("\nRéunion : {} ({})", m.title.unwrap_or_default(), id)?;
+                outln!("\n{} {} ({})", tr("Réunion :", "Meeting:"), m.title.unwrap_or_default(), id)?;
                 for r in core.db().requests(id)? {
-                    outln!("  • [{}] {} → {} : {}", r.intent, r.query, r.status, r.summary.unwrap_or_default())?;
+                    outln!("  • [{}] {} → {}{} {}", r.intent, r.query, r.status, tr(" :", ":"), r.summary.unwrap_or_default())?;
                 }
                 if let Some(r) = core.db().get_report(id)? {
                     outln!("\n{}", r.markdown)?;
