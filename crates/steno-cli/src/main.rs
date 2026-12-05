@@ -231,7 +231,7 @@ enum Cmd {
         action: Option<MeetingsCmd>,
         #[arg(long)]
         query: Option<String>,
-        #[arg(long, default_value_t = 30)]
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=5000))]
         limit: i64,
     },
     /// Réglages : export / import TOML (config d'équipe).
@@ -656,11 +656,7 @@ async fn run() -> Result<ExitCode> {
             }
             let core = open_core(None)?;
             let ids: Vec<String> = if all {
-                core.db()
-                    .list_meetings(&MeetingFilter { limit: Some(5000), ..Default::default() })?
-                    .into_iter()
-                    .map(|m| m.meeting.id)
-                    .collect()
+                all_meeting_ids(core.db(), EXPORT_PAGE)?
             } else {
                 vec![id.context("précisez un identifiant de réunion ou --all")?]
             };
@@ -1176,4 +1172,79 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Meetings read per `list_meetings` call by `export --all` (the core returns 5,000 at most).
+const EXPORT_PAGE: u16 = 5000;
+
+/// Ids of every meeting, read `page` at a time until a short page comes back.
+fn all_meeting_ids(db: &Db, page: u16) -> Result<Vec<String>> {
+    // The core clamps a page to 1..=5,000: a larger one would look short and end the loop early.
+    let page = page.clamp(1, EXPORT_PAGE);
+    let mut ids = vec![];
+    let mut offset = 0;
+    loop {
+        let list = db.list_meetings(&MeetingFilter { limit: Some(page.into()), offset: Some(offset), ..Default::default() })?;
+        let short = list.len() < usize::from(page);
+        ids.extend(list.into_iter().map(|m| m.meeting.id));
+        if short {
+            return Ok(ids);
+        }
+        offset += i64::from(page);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use steno_core::model::Meeting;
+
+    fn add(db: &Db, id: &str, started_at: &str) {
+        db.insert_meeting(&Meeting {
+            id: id.into(),
+            title: Some("Atelier des lutins".into()),
+            title_source: Some("user".into()),
+            started_at: started_at.into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        })
+        .unwrap();
+    }
+
+    /// `export --all` reads every meeting, page after page, not only the first page: with a page
+    /// of 2, seven meetings (some starting at the same time, across page boundaries) all come back
+    /// once, a planned one included.
+    #[test]
+    fn all_meeting_ids_reads_every_page() {
+        let db = Db::open_in_memory().unwrap();
+        let mut expected = vec![];
+        for (i, started_at) in [
+            "2026-01-05T09:00:00+01:00",
+            "2026-01-06T09:00:00+01:00",
+            "2026-01-06T09:00:00+01:00",
+            "2026-01-06T09:00:00+01:00",
+            "2026-01-07T09:00:00+01:00",
+            "2026-01-08T09:00:00+01:00",
+            "2026-01-09T09:00:00+01:00",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = format!("2026-01-0{i}-lutins-{i}");
+            add(&db, &id, started_at);
+            expected.push(id);
+        }
+        db.set_meeting_status(&expected[0], "planned").unwrap();
+        for page in [1, 2, 3, 7, 50] {
+            let mut ids = all_meeting_ids(&db, page).unwrap();
+            ids.sort();
+            assert_eq!(ids, expected, "page of {page}");
+        }
+    }
 }

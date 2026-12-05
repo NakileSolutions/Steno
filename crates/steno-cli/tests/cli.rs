@@ -683,6 +683,25 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// `steno meetings --limit` refuses what the core cannot honour (it lists 1 to 5,000 meetings)
+/// instead of silently listing one meeting or 5,000.
+#[test]
+fn meetings_limit_out_of_range_is_refused() {
+    let h = std::env::temp_dir().join(format!("steno-cli-meetings-limit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    for limit in ["0", "-5", "5001"] {
+        let out = steno(&h).args(["meetings", &format!("--limit={limit}")]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "--limit={limit}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--limit"), "--limit={limit}");
+    }
+    for limit in ["1", "5000"] {
+        let out = steno(&h).args(["meetings", "--limit", limit]).output().unwrap();
+        assert!(out.status.success(), "--limit {limit}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// `steno simulate --speed N` records every segment of the file, even after a pause longer than
 /// a few seconds of real time, and ends the meeting once the file is finished (#339).
 #[test]
