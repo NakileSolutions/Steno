@@ -104,6 +104,14 @@
   const groups = $derived(groupHits(hits));
   const range = $derived(dateRange(groups));
   const capped = $derived(searchCapped(hits));
+  // Said by screen readers once a search answered (`searched` and `hits` change together).
+  const resultsStatus = $derived(
+    !searched
+      ? ''
+      : hits.length
+        ? `${tn(hits.length, '{n} résultat', '{n} résultats')} ${tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}`
+        : t('Aucun résultat pour « {q} ».', { q: searched }),
+  );
 </script>
 
 <div class="page scroll">
@@ -148,6 +156,7 @@
       </section>
     {/if}
 
+    <p class="sr-only" role="status">{resultsStatus}</p>
     {#if searched}
       <p class="faint small count tnum">{tn(hits.length, '{n} résultat', '{n} résultats')} {tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}</p>
       {#if capped}<p class="faint small count">{t('Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.', { n: SEARCH_LIMIT })}</p>{/if}

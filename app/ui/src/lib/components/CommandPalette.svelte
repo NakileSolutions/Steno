@@ -17,7 +17,7 @@
   import { pickable, projects } from '../projects.svelte';
   import { pickStenoFile } from '../stenoFiles.svelte';
   import Icon from './Icon.svelte';
-  import { t } from '../i18n.svelte';
+  import { t, tn } from '../i18n.svelte';
 
   type Item = PaletteItem & { run: () => void | Promise<void> };
 
@@ -247,6 +247,24 @@
   const activeItem = $derived(flat[Math.min(active, flat.length - 1)]);
   const optId = (it: Item) => `cmdk-${it.id.replace(/[^\w-]/g, '_')}`;
 
+  // Said by screen readers once typing paused: the list changes on every keystroke. The two
+  // fallbacks ("Demander à Sténo", "Rechercher partout") are offered for any query, so they are
+  // not counted as results.
+  const resultsSummary = $derived.by(() => {
+    const q = query.trim();
+    if (!q) return '';
+    const n = flat.length - fallback.length;
+    return n > 0 ? tn(n, '{n} résultat', '{n} résultats') : t('Aucun résultat pour « {q} ».', { q });
+  });
+  let resultsStatus = $state('');
+  $effect(() => {
+    const said = resultsSummary;
+    resultsStatus = '';
+    if (!said) return;
+    const timer = setTimeout(() => (resultsStatus = said), 500);
+    return () => clearTimeout(timer);
+  });
+
   $effect(() => {
     if (!activeItem || !listEl) return;
     listEl.querySelector(`#${optId(activeItem)}`)?.scrollIntoView({ block: 'nearest' });
@@ -312,6 +330,7 @@
         <kbd class="esc">{t('échap')}</kbd>
       </div>
 
+      <p class="sr-only" role="status">{resultsStatus}</p>
       <div class="list scroll" id="cmdk-list" role="listbox" aria-label={t('Résultats')} bind:this={listEl}>
         {#each groups as g (g.id)}
           <div class="group" role="group" aria-labelledby="cmdk-g-{g.id}">
