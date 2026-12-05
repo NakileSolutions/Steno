@@ -1,6 +1,7 @@
 //! Variantes du mot d'appel : génération automatique (variantes phonétiques, erreurs de
 //! transcription courantes) et filtrage par les mots interdits (PLAN §6.2).
 
+use crate::i18n::tr;
 use crate::text::{levenshtein, normalize};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -117,26 +118,31 @@ pub(crate) fn generate(wake_word: &str) -> Vec<String> {
 }
 
 /// Raison du refus d'une variante, ou `None` si elle est acceptable.
-pub(crate) fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String]) -> Option<String> {
+/// `lang`: the interface language of the reason (`fr` or `en`).
+pub(crate) fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String], lang: &str) -> Option<String> {
     let v = normalize(variant);
     if v.is_empty() {
-        return Some("variante vide".into());
+        return Some(tr(lang, "variante vide", "empty variant"));
     }
     if v == normalize(wake_word) {
-        return Some("identique au mot d'appel".into());
+        return Some(tr(lang, "identique au mot d'appel", "same as the wake word"));
     }
     let forbidden = builtin_forbidden();
     for w in v.split(' ') {
         if forbidden.contains(w) {
-            return Some(format!("« {w} » est un mot interdit (trop fréquent en réunion)"));
+            return Some(tr(
+                lang,
+                &format!("« {w} » est un mot interdit (trop fréquent en réunion)"),
+                &format!("“{w}” is a forbidden word (too frequent in meetings)"),
+            ));
         }
         if w.chars().count() >= 4
             && let Some(f) = forbidden.iter().find(|f| f.chars().count() >= 4 && levenshtein(w, f) <= 1)
         {
-            return Some(format!("trop proche du mot interdit « {f} »"));
+            return Some(tr(lang, &format!("trop proche du mot interdit « {f} »"), &format!("too close to the forbidden word “{f}”")));
         }
         if common_words().contains(w) {
-            return Some(format!("« {w} » est un mot courant en français"));
+            return Some(tr(lang, &format!("« {w} » est un mot courant en français"), &format!("“{w}” is a common French word")));
         }
     }
     for t in team_vocabulary {
@@ -145,14 +151,18 @@ pub(crate) fn conflict(wake_word: &str, variant: &str, team_vocabulary: &[String
             continue;
         }
         if tn == v || (v.chars().count() >= 4 && levenshtein(&tn, &v) <= 1) {
-            return Some(format!("en conflit avec le vocabulaire de l'équipe (« {t} »)"));
+            return Some(tr(
+                lang,
+                &format!("en conflit avec le vocabulaire de l'équipe (« {t} »)"),
+                &format!("conflicts with the team vocabulary (“{t}”)"),
+            ));
         }
     }
     None
 }
 
-/// Filtre une liste de variantes.
-pub(crate) fn check(wake_word: &str, variants: &[String], team_vocabulary: &[String]) -> VariantCheck {
+/// Filtre une liste de variantes (`lang`: language of the rejection reasons).
+pub(crate) fn check(wake_word: &str, variants: &[String], team_vocabulary: &[String], lang: &str) -> VariantCheck {
     let mut out = VariantCheck::default();
     let mut seen = BTreeSet::new();
     for v in variants {
@@ -160,7 +170,7 @@ pub(crate) fn check(wake_word: &str, variants: &[String], team_vocabulary: &[Str
         if !seen.insert(n.clone()) {
             continue;
         }
-        match conflict(wake_word, v, team_vocabulary) {
+        match conflict(wake_word, v, team_vocabulary, lang) {
             None => out.accepted.push(n),
             Some(reason) => out.rejected.push(Rejected { variant: n, reason }),
         }
@@ -178,7 +188,7 @@ mod tests {
         for v in ["scribes", "scrib", "skribe", "scrybe", "scripe", "escribe"] {
             assert!(g.contains(&v.to_string()), "{v} manquant dans {g:?}");
         }
-        let c = check("Scribe", &g, &[]);
+        let c = check("Scribe", &g, &[], "fr");
         assert!(c.accepted.contains(&"scrib".to_string()));
         assert!(c.accepted.contains(&"escribe".to_string()));
         let rej: Vec<_> = c.rejected.iter().map(|r| r.variant.as_str()).collect();
@@ -187,31 +197,46 @@ mod tests {
 
     #[test]
     fn mots_interdits() {
-        assert!(conflict("Scribe", "script", &[]).is_some());
-        assert!(conflict("Scribe", "description", &[]).is_some());
-        assert!(conflict("Scribe", "inscrit", &[]).is_some());
-        assert!(conflict("Scribe", "bonjour", &[]).is_some());
-        assert!(conflict("Scribe", "scrib", &[]).is_none());
-        assert!(conflict("Scribe", "scribo", &["Scriba".into()]).is_some());
+        assert!(conflict("Scribe", "script", &[], "fr").is_some());
+        assert!(conflict("Scribe", "description", &[], "fr").is_some());
+        assert!(conflict("Scribe", "inscrit", &[], "fr").is_some());
+        assert!(conflict("Scribe", "bonjour", &[], "fr").is_some());
+        assert!(conflict("Scribe", "scrib", &[], "fr").is_none());
+        assert!(conflict("Scribe", "scribo", &["Scriba".into()], "fr").is_some());
+    }
+
+    #[test]
+    fn reasons_follow_the_interface_language() {
+        assert_eq!(conflict("Scribe", "script", &[], "en").as_deref(), Some("“script” is a forbidden word (too frequent in meetings)"));
+        assert_eq!(conflict("Scribe", "scripe", &[], "en").as_deref(), Some("too close to the forbidden word “script”"));
+        assert_eq!(conflict("Scribe", "bonjour", &[], "en").as_deref(), Some("“bonjour” is a common French word"));
+        assert_eq!(conflict("Scribe", "scribe", &[], "en").as_deref(), Some("same as the wake word"));
+        assert_eq!(conflict("Scribe", " ", &[], "en").as_deref(), Some("empty variant"));
+        assert_eq!(
+            conflict("Scribe", "scribo", &["Scriba".into()], "en").as_deref(),
+            Some("conflicts with the team vocabulary (“Scriba”)")
+        );
+        let c = check("Scribe", &["script".into()], &[], "en");
+        assert_eq!(c.rejected[0].reason, "“script” is a forbidden word (too frequent in meetings)");
     }
 
     #[test]
     fn steno_neighbours_are_forbidden() {
         for w in ["créneau", "creneaux", "scénario", "stylo", "ténor", "stéréo", "sténographie", "sténotypie"] {
-            assert!(conflict("Sténo", w, &[]).is_some(), "{w} should be refused");
+            assert!(conflict("Sténo", w, &[], "fr").is_some(), "{w} should be refused");
         }
         // One letter away from a forbidden word.
-        assert!(conflict("Sténo", "stenor", &[]).is_some());
-        assert!(conflict("Sténo", "scenarion", &[]).is_some());
+        assert!(conflict("Sténo", "stenor", &[], "fr").is_some());
+        assert!(conflict("Sténo", "scenarion", &[], "fr").is_some());
     }
 
     #[test]
     fn steno_variants_stay_usable() {
         let g = generate("Sténo");
-        let c = check("Sténo", &g, &[]);
+        let c = check("Sténo", &g, &[], "fr");
         assert!(c.rejected.is_empty(), "variants of the default wake word refused: {c:?}");
         for v in ["stenos", "esteno", "stenau", "stenot"] {
-            assert!(conflict("Sténo", v, &[]).is_none(), "{v} should stay usable");
+            assert!(conflict("Sténo", v, &[], "fr").is_none(), "{v} should stay usable");
         }
     }
 
