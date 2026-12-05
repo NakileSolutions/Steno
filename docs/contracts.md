@@ -1996,9 +1996,12 @@ multi-line text cut at 20,000 characters (`null` when empty); `published_at` onl
 The JSON-RPC 2.0 messages of the MCP client of the user's agent, one per line on the standard input
 of `steno mcp` (`crates/steno-cli/src/mcp.rs`, read with `steno_core::read_bounded_line`). A line of
 more than 1 MB (1,048,576 bytes) is answered with the error `-32600` and `id` `null`, and the next
-line is read; a line that is not JSON in UTF-8 is answered with `-32700`. A batch holds at most 100
-messages: a larger one is answered with a single `-32600` error. An unknown method is answered with
-`-32601`. A `tools/call` whose `params` is missing or not an object, whose `name` is missing, not a
+line is read; a line that is not JSON in UTF-8 is answered with `-32700`. A batch (a JSON array) is
+answered with a single `-32600` error and `id` `null`: MCP 2025-06-18 has no batches. A response from
+the client (`result` or `error`, no `method`) gets no answer, like a notification; a message with an
+`id` but no `method` string is answered with `-32600`. An unknown method is answered with
+`-32601`. `initialize` answers the `protocolVersion` the client asks for when the server implements
+it (only `2025-06-18`), `2025-06-18` otherwise. A `tools/call` whose `params` is missing or not an object, whose `name` is missing, not a
 string or not one of the tools of `tools/list`, or whose `arguments` is present and neither an object
 nor `null` (absent or `null`: no arguments) is answered with the JSON-RPC error `-32602` (invalid
 params), not a tool result. A failure inside a known tool (a missing or invalid argument, an unknown
