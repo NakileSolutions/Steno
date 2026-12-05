@@ -377,6 +377,27 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert!(!session.next_confidential);
 }
 
+/// A title typed at start names another meeting than the one planned at this hour: a new meeting
+/// is created and the planned one stays planned, with its documents and project (#234). The same
+/// title, or none, still starts the planned meeting.
+#[tokio::test]
+async fn typed_title_does_not_take_over_the_planned_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("planned");
+    (m.title, m.title_source, m.status) = (Some("Revue client Nova".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("Point rapide avec Alex".into()), "user", None, None).await.unwrap();
+    assert_ne!(started.id, "planned");
+    assert_eq!(started.title.as_deref(), Some("Point rapide avec Alex"));
+    assert_eq!(core.db().get_meeting("planned").unwrap().unwrap().status, "planned");
+    session.end_meeting().await.unwrap();
+
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("revue CLIENT nova 12/11".into()), "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned", "the planned meeting's own title");
+}
+
 /// A core whose excluded meetings (Settings → Privacy) hold "RH".
 fn core_excluding_rh() -> crate::core::Core {
     let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
