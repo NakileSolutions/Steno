@@ -24,14 +24,23 @@ actor Controller {
     private var inputSelection: DeviceSelection = .systemDefault
     /// `start.apps` de la session en cours (vide = toutes les apps surveillées).
     private var captureRequest: [String] = []
+    /// `start.language` of the running capture: the wake-word test transcribes with it.
+    private var captureLanguage: String?
     private var shuttingDown = false
+    /// Records the microphone for a wake-word test outside a capture: seconds, microphone UID
+    /// (nil = system default). Replaced in tests.
+    private let recordMic: (Double, String?) async throws -> [Float]
 
     init(output: Output, backend: SpeechBackend = FluidAudioBackend(),
-         microphone: MicrophoneAuthorization = .system)
+         microphone: MicrophoneAuthorization = .system,
+         recordMic: @escaping (Double, String?) async throws -> [Float] = { seconds, device in
+             try await MicRecorder.record(seconds: seconds, inputDevice: device)
+         })
     {
         self.output = output
         self.models = SpeechModels(backend: backend)
         self.microphone = microphone
+        self.recordMic = recordMic
     }
 
     /// Démarrage : `ready`, `permissions`, `devices`, surveillance des apps et des
@@ -143,9 +152,9 @@ actor Controller {
             session?.setMicMuted(on)
             Log.info("micro \(on ? "coupé" : "rétabli") dans Sténo")
 
-        case let .wakeTest(seconds):
+        case let .wakeTest(seconds, language):
             // En tâche séparée : la boucle de commandes reste disponible pendant l'enregistrement.
-            Task { await self.wakeTest(seconds: seconds) }
+            Task { await self.runWakeTest(seconds: seconds, language: language) }
 
         case let .diarize(meetingId, audioDir, file):
             Task { await self.diarize(meetingId: meetingId, audioDir: audioDir, file: file) }
@@ -202,6 +211,7 @@ actor Controller {
         let s = CaptureSession(config: config, output: output, permissions: permissions, models: models)
         session = s
         captureRequest = options.apps
+        captureLanguage = options.language
         // Relevé frais : le dernier relevé du minuteur peut dater de 2 s ou précéder un `watch`.
         let snapshot = monitor.scanNow()
         let selection = CaptureAppSelection.resolve(requested: captureRequest, watched: snapshot.apps.map(\.app))
@@ -266,18 +276,33 @@ actor Controller {
         await models.unload()
     }
 
-    private func wakeTest(seconds: Double) async {
+    /// A test from Settings outside any capture frees the transcription model afterwards, as the
+    /// end of a capture does: the idle sidecar must not keep it in memory. A capture started
+    /// during the test keeps it (`unloadIfIdle` checks).
+    private func runWakeTest(seconds: Double, language: String?) async {
+        let outsideCapture = session == nil
+        await wakeTest(seconds: seconds, language: language)
+        if outsideCapture {
+            await unloadIfIdle()
+        }
+    }
+
+    /// `language`: the hint of the command, for a test outside a capture; during a capture, the
+    /// test transcribes like the live pipeline, with the language of `start`.
+    private func wakeTest(seconds: Double, language: String?) async {
         let samples: [Float]
+        var hint = language
         if let s = session {
+            hint = captureLanguage ?? language
             samples = await s.recordMic(seconds: seconds)
         } else {
-            let mic = await PermissionsTracker.requestMicrophoneIfNeeded()
+            let mic = await microphone.request()
             guard mic != .denied else {
                 output.send(.error(code: .wakeTestFailed, message: "Accès au micro refusé : test impossible.", recoverable: false))
                 return
             }
             do {
-                samples = try await MicRecorder.record(seconds: seconds, inputDevice: inputSelection.uid)
+                samples = try await recordMic(seconds, inputSelection.uid)
             } catch {
                 output.send(.error(code: .wakeTestFailed, message: "Micro indisponible pour le test : \(error)", recoverable: true))
                 return
@@ -291,8 +316,9 @@ actor Controller {
             return
         }
         do {
-            // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste).
-            let text = try await recognizer.transcribe(samples)
+            // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste), avec
+            // l'indice de langue du direct : sans lui, Parakeet applique le filtre français.
+            let text = try await recognizer.transcribeDetailed(samples, language: hint).text
             output.send(.wakeTest(text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch {
             output.send(.error(code: .wakeTestFailed, message: "Transcription du test impossible : \(error)", recoverable: true))
@@ -323,7 +349,7 @@ actor Controller {
         do {
             let turns = try await runDiarization(fileURL: url, diarizer: diarizer)
             output.send(.diarization(meetingId: meetingId, turns: turns))
-        } catch where String(describing: error).contains("noSpeechDetected") {
+        } catch SpeakerDiarizerError.noSpeech {
             // Personne n'a parlé côté appel (test seul, micro coupé…) : rien à attribuer.
             Log.info("diarisation : aucune voix dans \(file)")
             output.send(.diarization(meetingId: meetingId, turns: []))

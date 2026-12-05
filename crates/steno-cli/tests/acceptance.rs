@@ -758,7 +758,7 @@ async fn switch_to_confidential_without_export_or_job() {
     c.db().set_meeting_status(&m3.id, "processing").unwrap();
     c.set_confidential(&m3.id, true).unwrap();
     assert_eq!(c.db().get_meeting(&m3.id).unwrap().unwrap().status, "done");
-    assert!(steno_core::export::auto_export(c.db(), &m3.id, &out).unwrap().is_none());
+    assert!(steno_core::export::auto_export(c.db(), &m3.id, &out, "fr").unwrap().is_none());
 
     // Misclick: switching back to non-confidential restarts the cancelled summary.
     let m4 = c.start_meeting(Some("Point planning".into())).await.unwrap();

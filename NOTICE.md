@@ -55,8 +55,28 @@ modification.
 | [pdf-extract](https://github.com/jrmuizel/pdf-extract) (PDF reading) | MIT |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) / ggml, through [llama-cpp-2](https://github.com/utilityai/llama-cpp-rs) (local AI for the summaries, `steno-llm`) | MIT, MIT / Apache-2.0 |
 
-The full list of dependencies and their licenses is in `Cargo.lock`,
-`app/ui/package-lock.json` and `audio/StenoAudio/Package.resolved`.
+## Agent logos
+
+The interface shows the logo of the agent CLI you picked. The six SVG files in
+`app/ui/src/assets/agents/` come from [lobe-icons](https://github.com/lobehub/lobe-icons)
+(`@lobehub/icons-static-svg` 1.106.0), MIT License, Copyright (c) 2023 LobeHub. The logos
+remain trademarks of their owners and only identify the agent CLI chosen in the app
+(details: [`app/ui/src/assets/agents/LICENCE.md`](app/ui/src/assets/agents/LICENCE.md)).
+
+## Every dependency
+
+`Cargo.lock`, `app/ui/package-lock.json` and `audio/StenoAudio/Package.resolved` list the
+versions, not the licenses. To list the licenses:
+
+- Rust: `cargo deny list` (the licenses allowed are in `deny.toml`);
+- UI: `npm query '*'` in `app/ui` prints every package with its `license` field;
+- Swift: the only package in `Package.resolved` is FluidAudio, listed above.
+
+## In the packages
+
+The macOS archive (`Steno-X.Y.Z-macos-arm64.tar.gz`) carries `LICENSE` and this file at its
+top level and in `Steno.app/Contents/Resources/`. The `.deb` installs them as
+`/usr/share/doc/steno/copyright` and `/usr/share/doc/steno/NOTICE.md`.
 
 ## AI agents
 

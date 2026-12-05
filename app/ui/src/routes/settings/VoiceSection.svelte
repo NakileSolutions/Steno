@@ -214,4 +214,8 @@
   .vlabel { display: flex; flex-direction: column; line-height: 1.35; }
   .vlabel strong { font-weight: 600; }
   .verb { display: grid; grid-template-columns: 170px 1fr; gap: 12px; align-items: center; }
+  /* Narrow window (text zoomed in): the command above its words. */
+  @media (max-width: 680px) {
+    .verb { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  }
 </style>

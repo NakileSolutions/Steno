@@ -329,16 +329,14 @@ enum SettingsCmd {
 
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     steno_core::paths::ensure_dirs()?;
-    let db = Db::open_default().map_err(|e| {
-        // In the saved language when the database can still be read (it may only be too new),
-        // otherwise the system's.
-        let lang = Db::open_read_only(&steno_core::paths::db_path())
-            .and_then(|db| steno_core::settings::Settings::load(&db))
-            .unwrap_or_default()
-            .lang();
-        anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}")))
-    })?;
+    let db = Db::open_default().map_err(|e| anyhow::anyhow!(steno_core::i18n_messages::localize(saved_lang(), &format!("{e:#}"))))?;
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
+}
+
+/// The interface language: the saved one when the database can be read (it may only be too new
+/// to open for writing), otherwise the system's.
+fn saved_lang() -> &'static str {
+    Db::open_read_only(&steno_core::paths::db_path()).and_then(|db| steno_core::settings::Settings::load(&db)).unwrap_or_default().lang()
 }
 
 /// Exit status of `steno ask` for a request refused by design (confidential meeting or project,
@@ -357,7 +355,8 @@ Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, ti
 
 /// Prints a finished request and returns the exit status of `steno ask`: success only when an
 /// answer was printed, so that `steno ask … > answer.md && …` stops otherwise.
-fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
+fn print_request(r: &steno_core::model::Request, lang: &str) -> std::io::Result<ExitCode> {
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
     let code = match r.status.as_str() {
         "done" => {
             outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
@@ -372,18 +371,33 @@ fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
             ExitCode::FAILURE
         }
         "cancelled" => {
-            eprintln!("Demande annulée.");
+            eprintln!("{}", tr("Demande annulée.", "Request cancelled."));
             ExitCode::FAILURE
         }
         s => {
-            eprintln!("Demande en cours ({s})…");
+            eprintln!("{}", tr(&format!("Demande en cours ({s})…"), &format!("Request in progress ({s})…")));
             ExitCode::FAILURE
         }
     };
     if !r.tools_used.is_empty() {
-        eprintln!("\nOutils utilisés : {}", r.tools_used.join(", "));
+        let tools = r.tools_used.join(", ");
+        eprintln!("\n{}", tr(&format!("Outils utilisés : {tools}"), &format!("Tools used: {tools}")));
     }
     Ok(code)
+}
+
+/// When a pending job that is not due yet will start (its `not_before`, still to come); `None`
+/// for a job that can run now or is running.
+fn scheduled_later(j: &steno_core::model::Job, now: jiff::Timestamp) -> Option<jiff::Timestamp> {
+    let at = steno_protocol::parse_rfc3339(j.not_before.as_deref()?)?.timestamp();
+    (j.status == "pending" && at > now).then_some(at)
+}
+
+/// `at` in local time: "à 10:47" today, "le 06/12/2026 à 10:47" another day.
+fn local_time(at: jiff::Timestamp, now: jiff::Timestamp) -> String {
+    let tz = jiff::tz::TimeZone::system();
+    let (at, now) = (at.to_zoned_datetime(tz.clone()), now.to_zoned_datetime(tz));
+    if at.date() == now.date() { at.strftime("à %H:%M").to_string() } else { at.strftime("le %d/%m/%Y à %H:%M").to_string() }
 }
 
 /// The request once it is no longer queued or running; `None` when `timeout` seconds pass first.
@@ -426,10 +440,29 @@ fn exit_code(res: Result<ExitCode>) -> ExitCode {
         Ok(code) => code,
         Err(err) if is_broken_pipe(&err) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Error: {err:?}");
+            eprintln!("Error: {}", error_text(&err, saved_lang()));
             ExitCode::FAILURE
         }
     }
+}
+
+/// `err` as anyhow's `{:?}` shows it (the message, then its causes), each part in `lang`: the
+/// CLI's messages and the core's are written in French and translated by the core's table.
+fn error_text(err: &anyhow::Error, lang: &str) -> String {
+    let localize = |e: &dyn std::fmt::Display| steno_core::i18n_messages::localize(lang, &e.to_string());
+    let mut text = localize(err);
+    let causes: Vec<String> = err.chain().skip(1).map(|c| localize(c)).collect();
+    match causes.as_slice() {
+        [] => {}
+        [cause] => text.push_str(&format!("\n\nCaused by:\n    {cause}")),
+        _ => {
+            text.push_str("\n\nCaused by:");
+            for (i, cause) in causes.iter().enumerate() {
+                text.push_str(&format!("\n    {i}: {cause}"));
+            }
+        }
+    }
+    text
 }
 
 fn is_broken_pipe(err: &anyhow::Error) -> bool {
@@ -450,15 +483,19 @@ async fn run() -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Ask { question, croisee, meeting, no_ai, timeout } => {
             let core = open_core(None)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
             if !croisee {
                 let hits = core.db().search_relevant(&question, 8)?;
                 if hits.is_empty() {
-                    eprintln!("Aucun extrait trouvé dans l'historique.");
+                    eprintln!("{}", tr("Aucun extrait trouvé dans l'historique.", "No excerpt found in the history."));
                 } else {
-                    eprintln!("Extraits trouvés :");
+                    eprintln!("{}", tr("Extraits trouvés :", "Excerpts found:"));
+                    // French puts a space before the colon.
+                    let colon = tr(" :", ":");
                     for h in &hits {
                         eprintln!(
-                            "  • {} ({}) : {}",
+                            "  • {} ({}){colon} {}",
                             h.title.clone().unwrap_or_else(|| h.meeting_id.clone()),
                             h.started_at.get(..10).unwrap_or(""),
                             h.snippet.replace('\n', " ")
@@ -473,7 +510,14 @@ async fn run() -> Result<ExitCode> {
             let r = if croisee { core.ask(&question, meeting.as_deref(), "cli")? } else { core.ask_history(&question, "cli")? };
             let r = if r.status == "queued" {
                 if core.db().app_is_running()? {
-                    eprintln!("L'app Sténo traite la demande…");
+                    eprintln!(
+                        "{}",
+                        steno_core::i18n::tr(
+                            core.settings().lang(),
+                            "L'app Sténo traite la demande…",
+                            "The Sténo app is handling the request…"
+                        )
+                    );
                     wait_request(&core, &r.id, timeout).await?.context("délai dépassé ; la demande continue dans l'app")?
                 } else {
                     // Before the agent starts: a signal received from then on stops it.
@@ -497,33 +541,52 @@ async fn run() -> Result<ExitCode> {
             } else {
                 r
             };
-            code = print_request(&r)?;
+            code = print_request(&r, core.settings().lang())?;
         }
         Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
             let st = core.check_update().await?;
-            outln!("Version installée : {}", st.current)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+            let current = &st.current;
+            outln!("{}", tr(&format!("Version installée : {current}"), &format!("Installed version: {current}")))?;
             match (&st.latest, st.available) {
-                (None, _) => outln!("Aucune version publiée pour l'instant.")?,
-                (Some(v), false) => outln!("À jour (dernière version publiée : {v}).")?,
+                (None, _) => outln!("{}", tr("Aucune version publiée pour l'instant.", "No published version yet."))?,
+                (Some(v), false) => outln!(
+                    "{}",
+                    tr(&format!("À jour (dernière version publiée : {v})."), &format!("Up to date (latest published version: {v})."))
+                )?,
                 (Some(v), true) => {
-                    outln!("Nouvelle version disponible : {v}{}", st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default())?;
+                    let url = st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default();
+                    outln!("{}", tr(&format!("Nouvelle version disponible : {v}{url}"), &format!("New version available: {v}{url}")))?;
                     if install {
+                        let log = steno_core::paths::logs_dir().join("update.log");
+                        let log = log.display();
                         outln!(
-                            "Installation (quelques minutes, journal : {})…",
-                            steno_core::paths::logs_dir().join("update.log").display()
+                            "{}",
+                            tr(
+                                &format!("Installation (quelques minutes, journal : {log})…"),
+                                &format!("Installing (a few minutes, log: {log})…")
+                            )
                         )?;
                         core.install_update_now(prebuilt).await?;
-                        outln!("Installé : relancez Sténo.")?;
+                        outln!("{}", tr("Installé : relancez Sténo.", "Installed: restart Sténo."))?;
                     } else if let Some(why) = &st.message {
-                        outln!("Installation automatique impossible : {why}")?;
+                        outln!(
+                            "{}",
+                            tr(&format!("Installation automatique impossible : {why}"), &format!("Cannot install automatically: {why}"))
+                        )?;
                         if st.prebuilt_fallback {
                             outln!(
-                                "Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt"
+                                "{}",
+                                tr(
+                                    "Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt",
+                                    "Alternatively, replace this build from source with the verified prebuilt release: steno update --install --prebuilt"
+                                )
                             )?;
                         }
                     } else {
-                        outln!("Pour l'installer : steno update --install")?;
+                        outln!("{}", tr("Pour l'installer : steno update --install", "To install it: steno update --install"))?;
                     }
                 }
             }
@@ -535,6 +598,7 @@ async fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::from(INTERRUPTED));
             };
             let mut worst = 0;
+            let colon = steno_core::i18n::tr(core.settings().lang(), " :", ":");
             for i in &items {
                 let icon = match i.status.as_str() {
                     "ok" => "✅",
@@ -547,7 +611,7 @@ async fn run() -> Result<ExitCode> {
                         "❌"
                     }
                 };
-                outln!("{icon} {} : {}", i.name, i.message)?;
+                outln!("{icon} {}{colon} {}", i.name, i.message)?;
                 if let Some(f) = &i.fix
                     && i.status != "ok"
                 {
@@ -667,13 +731,22 @@ async fn run() -> Result<ExitCode> {
             }
             let options = steno_core::share::ImportOptions { project_id: project, confidential, update };
             let done = core.import_meeting_file(&plain, None, &options)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+            let id = &done.meeting_id;
             match done.status {
-                steno_core::share::ImportStatus::Created => outln!("Réunion importée : {}", done.meeting_id)?,
-                steno_core::share::ImportStatus::Updated => outln!("Réunion mise à jour : {}", done.meeting_id)?,
+                steno_core::share::ImportStatus::Created => outln!("{} {id}", tr("Réunion importée :", "Meeting imported:"))?,
+                steno_core::share::ImportStatus::Updated => outln!("{} {id}", tr("Réunion mise à jour :", "Meeting updated:"))?,
                 steno_core::share::ImportStatus::Existing => {
-                    outln!("Réunion déjà présente : {}", done.meeting_id)?;
+                    outln!("{} {id}", tr("Réunion déjà présente :", "Meeting already there:"))?;
                     if !update && preview.existing.is_some_and(|e| e.newer) {
-                        eprintln!("Ce fichier en est un export plus récent : relancez avec --update pour remplacer son contenu.");
+                        eprintln!(
+                            "{}",
+                            tr(
+                                "Ce fichier en est un export plus récent : relancez avec --update pour remplacer son contenu.",
+                                "This file is a newer export of it: run again with --update to replace its content."
+                            )
+                        );
                     }
                 }
             }
@@ -699,7 +772,7 @@ async fn run() -> Result<ExitCode> {
             match out {
                 Some(dir) => {
                     for id in &ids {
-                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format)?;
+                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format, core.settings().lang())?;
                         eprintln!("{}", p.display());
                     }
                 }
@@ -788,7 +861,8 @@ async fn run() -> Result<ExitCode> {
                     let text =
                         String::from_utf8(bytes).with_context(|| format!("{} n'est pas un fichier texte (UTF-8)", file.display()))?;
                     core.import_settings(&text)?;
-                    eprintln!("Réglages importés.");
+                    // In the language just imported.
+                    eprintln!("{}", steno_core::i18n::tr(core.settings().lang(), "Réglages importés.", "Settings imported."));
                 }
                 SettingsCmd::Show => outln!("{}", serde_json::to_string_pretty(&core.settings())?)?,
             }
@@ -797,9 +871,19 @@ async fn run() -> Result<ExitCode> {
             let core = open_core(None)?;
             // Only the app's core reaches the audio sidecar: the CLI leaves these jobs to it.
             let for_the_app = |j: &steno_core::model::Job| j.status == "pending" && j.kind.needs_the_sidecar();
+            let now = jiff::Timestamp::now();
             for j in core.db().pending_jobs()? {
-                let note = if for_the_app(&j) { " — attend l'app Sténo" } else { "" };
-                outln!("#{} {} {} ({}, essais {}){note}", j.id, j.kind, j.meeting_id.as_deref().unwrap_or_default(), j.status, j.attempts)?;
+                let note = match scheduled_later(&j, now) {
+                    Some(at) => format!(" — prévue {}", local_time(at, now)),
+                    None if for_the_app(&j) => " — attend l'app Sténo".into(),
+                    None => String::new(),
+                };
+                let about = match (&j.meeting_id, j.payload.get("project_id").and_then(|p| p.as_i64())) {
+                    (Some(m), _) => m.clone(),
+                    (None, Some(p)) => format!("projet {p}"),
+                    (None, None) => String::new(),
+                };
+                outln!("#{} {} {about} ({}, essais {}){note}", j.id, j.kind, j.status, j.attempts)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -819,6 +903,11 @@ async fn run() -> Result<ExitCode> {
                 if left > 0 {
                     eprintln!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement.");
                 }
+                let now = jiff::Timestamp::now();
+                let later: Vec<jiff::Timestamp> = core.db().pending_jobs()?.iter().filter_map(|j| scheduled_later(j, now)).collect();
+                if let Some(next) = later.iter().min() {
+                    eprintln!("{} tâche(s) prévue(s) plus tard, la prochaine {}.", later.len(), local_time(*next, now));
+                }
             }
         }
         Cmd::Simulate { file, speed, timeout } => simulate(file, speed, timeout).await?,
@@ -828,6 +917,9 @@ async fn run() -> Result<ExitCode> {
                 let parts: Vec<String> = c.split_whitespace().map(String::from).collect();
                 parts.split_first().map(|(p, a)| SidecarSpec { program: p.clone(), args: a.to_vec() })
             });
+            // Started by a service manager, without a terminal: the login shell is asked for its
+            // PATH now rather than at the first agent lookup.
+            steno_core::paths::warm_up_program_lookup();
             // Before the core starts: a signal received from then on stops it cleanly.
             let stop = shutdown_signal()?;
             let core = open_core(spec)?;
@@ -836,19 +928,28 @@ async fn run() -> Result<ExitCode> {
         }
         Cmd::Daemon { sidecar } => {
             let spec = (!sidecar.is_empty()).then(|| SidecarSpec { program: sidecar[0].clone(), args: sidecar[1..].to_vec() });
+            steno_core::paths::warm_up_program_lookup();
             // Before the core starts: a signal received from then on stops it cleanly.
             let stop = shutdown_signal()?;
             tokio::pin!(stop);
             let core = open_core(spec)?;
             core.start_background();
             let mut rx = core.subscribe();
-            eprintln!("Sténo tourne sans interface (Ctrl+C pour arrêter).");
+            let lang = core.settings().lang();
+            eprintln!(
+                "{}",
+                steno_core::i18n::tr(
+                    lang,
+                    "Sténo tourne sans interface (Ctrl+C pour arrêter).",
+                    "Sténo runs without a window (Ctrl+C to stop)."
+                )
+            );
             // A closed stdout ends the loop like a stop signal: the core still stops cleanly.
             let logged = loop {
                 tokio::select! {
                     ev = rx.recv() => match ev {
                         Ok(ev) => {
-                            if let Err(e) = log_event(&ev) {
+                            if let Err(e) = log_event(&ev, lang) {
                                 break Err(e);
                             }
                         }
@@ -1094,27 +1195,35 @@ fn delete_meetings(core: &Core, ids: &[String], yes: bool) -> Result<ExitCode> {
     Ok(if preview.skipped.is_empty() && done.skipped.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn log_event(ev: &CoreEvent) -> std::io::Result<()> {
+fn log_event(ev: &CoreEvent, lang: &str) -> std::io::Result<()> {
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
     match ev {
         CoreEvent::Segment(s) => outln!(
-            "[{}] {}{}{} : {}",
+            "[{}] {}{}{}{} {}",
             s.ts.get(11..19).unwrap_or(""),
             s.speaker,
-            if s.private { " (aparté)" } else { "" },
-            if s.is_echo { " (écho)" } else { "" },
+            if s.private { tr(" (aparté)", " (aside)") } else { String::new() },
+            if s.is_echo { tr(" (écho)", " (echo)") } else { String::new() },
+            tr(" :", ":"),
             s.text
         ),
         CoreEvent::Request(r) => outln!(
-            "» demande {} [{}] {} : {}",
+            "» {} {} [{}] {}{} {}",
+            tr("demande", "request"),
             r.id.chars().take(8).collect::<String>(),
             r.intent,
             r.status,
+            tr(" :", ":"),
             r.summary.clone().unwrap_or(r.query.clone())
         ),
-        CoreEvent::Report { meeting_id, version } => outln!("» compte rendu v{version} : {meeting_id}"),
+        CoreEvent::Report { meeting_id, version } => {
+            outln!("» {} v{version}{} {meeting_id}", tr("compte rendu", "summary"), tr(" :", ":"))
+        }
         CoreEvent::Notify { title, body, .. } => outln!("🔔 {title} — {body}"),
-        CoreEvent::CommandDetected { .. } => outln!("🔔 commande vocale détectée"),
-        CoreEvent::Update(u) => outln!("⬆ mise à jour : {} {}", u.state, u.message.clone().unwrap_or_default()),
+        CoreEvent::CommandDetected { .. } => outln!("🔔 {}", tr("commande vocale détectée", "voice command detected")),
+        CoreEvent::Update(u) => {
+            outln!("⬆ {}{} {} {}", tr("mise à jour", "update"), tr(" :", ":"), u.state, u.message.clone().unwrap_or_default())
+        }
         CoreEvent::Live(_)
         | CoreEvent::MeetingsChanged
         | CoreEvent::SegmentDeleted { .. }
@@ -1167,7 +1276,9 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     let m = core.start_meeting(None).await?;
-    eprintln!("Écoute démarrée : {}", m.title.clone().unwrap_or_default());
+    let lang = core.settings().lang();
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    eprintln!("{} {}", tr("Écoute démarrée :", "Listening started:"), m.title.clone().unwrap_or_default());
     let mut meeting: Option<String> = None;
     let mut seen_segments = 0usize;
     let mut stopped = false;
@@ -1181,7 +1292,7 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
                 seen_segments += 1;
             }
             if !matches!(ev, CoreEvent::Segment(_)) {
-                log_event(&ev)?;
+                log_event(&ev, lang)?;
             }
         }
         // End of the file: the replay has sent its last line and quit (`--exit`). The core reads
@@ -1191,7 +1302,13 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
         // core's restart of the sidecar (2 s at least), which then gets no `start`.
         if !stopped && core.live_state().sidecar != "running" {
             stopped = true;
-            eprintln!("{seen_segments} segments reçus ; fin de la réunion.");
+            eprintln!(
+                "{}",
+                tr(
+                    &format!("{seen_segments} segments reçus ; fin de la réunion."),
+                    &format!("{seen_segments} segments received; end of the meeting.")
+                )
+            );
             let _ = core.stop_meeting().await;
             // Simulation : pas de délai pour ajouter du contexte, le compte rendu part tout de suite.
             if let Some(id) = &meeting {
@@ -1204,9 +1321,9 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
             let m = core.db().get_meeting(id)?.context("réunion introuvable")?;
             let active = core.db().count_active_requests()?;
             if pending.is_empty() && active == 0 && matches!(m.status.as_str(), "done" | "error") {
-                outln!("\nRéunion : {} ({})", m.title.unwrap_or_default(), id)?;
+                outln!("\n{} {} ({})", tr("Réunion :", "Meeting:"), m.title.unwrap_or_default(), id)?;
                 for r in core.db().requests(id)? {
-                    outln!("  • [{}] {} → {} : {}", r.intent, r.query, r.status, r.summary.unwrap_or_default())?;
+                    outln!("  • [{}] {} → {}{} {}", r.intent, r.query, r.status, tr(" :", ":"), r.summary.unwrap_or_default())?;
                 }
                 if let Some(r) = core.db().get_report(id)? {
                     outln!("\n{}", r.markdown)?;

@@ -24,6 +24,21 @@ fn section_partielle() {
     assert_eq!(s.voice.verbs, default_verbs());
 }
 
+/// `audio.end_grace_s` was removed (#235): settings saved with it, and team files exported with
+/// it, still load with their other values, and it is neither returned nor saved again.
+#[test]
+fn removed_end_grace_setting_is_still_read() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("audio", r#"{"end_grace_s":60,"silence_ms":1200}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.audio.silence_ms, 1200);
+    assert!(serde_json::to_value(&s).unwrap().pointer("/audio/end_grace_s").is_none());
+    s.save(&db).unwrap();
+    assert!(!db.get_setting("audio").unwrap().unwrap().contains("end_grace_s"));
+    let merged = Settings::default().merge_team_toml("[audio]\nend_grace_s = 60\nsilence_ms = 1500\n").unwrap();
+    assert_eq!(merged.audio.silence_ms, 1500);
+}
+
 #[test]
 fn toml_equipe_sans_donnees_perso() {
     let mut s = Settings::default();
@@ -55,7 +70,6 @@ const TEAM_FIELDS: &[&str] = &[
     "agent.use_skills",
     "audio.auto_detect_calls",
     "audio.call_apps",
-    "audio.end_grace_s",
     "audio.final_transcription",
     "audio.silence_ms",
     "audio.vocabulary",
@@ -196,6 +210,36 @@ language = "en"
     // The personal fields of a full export do not reach the importer either.
     let m = Settings::default().merge_team_toml(&toml::to_string(&with_personal_values()).unwrap()).unwrap();
     assert_eq!(m, Settings::default());
+}
+
+/// The starter team file in `docs/` imports, and every value it sets is applied: a key renamed
+/// or removed in the settings (silently ignored on import) fails here.
+#[test]
+fn team_settings_example_imports() {
+    let text = include_str!("../../../../docs/team-settings.example.toml");
+    let merged = serde_json::to_value(Settings::default().merge_team_toml(text).unwrap()).unwrap();
+    let mut file: toml::Table = toml::from_str(text).unwrap();
+    assert_eq!(file.remove("steno_format"), Some(toml::Value::Integer(1)));
+    let file = serde_json::to_value(file).unwrap();
+    fn leaves(path: String, v: &serde_json::Value, out: &mut Vec<(String, serde_json::Value)>) {
+        match v.as_object() {
+            Some(fields) => fields.iter().for_each(|(k, v)| leaves(format!("{path}/{k}"), v, out)),
+            None => out.push((path, v.clone())),
+        }
+    }
+    let mut set = Vec::new();
+    leaves(String::new(), &file, &mut set);
+    assert!(set.len() > 5, "{set:?}");
+    let personal: Vec<String> = PERSONAL_FIELDS.iter().map(|(s, f)| format!("/{s}/{f}")).collect();
+    for (path, value) in set {
+        assert!(!personal.iter().any(|p| path.starts_with(p.as_str())), "personal field in the example: {path}");
+        let got = merged.pointer(&path).unwrap_or_else(|| panic!("unknown settings key in the example: {path}"));
+        match value.as_array() {
+            // Merged lists: the file's entries are added to the user's own.
+            Some(entries) => assert!(entries.iter().all(|e| got.as_array().unwrap().contains(e)), "{path}: {got}"),
+            None => assert_eq!(got, &value, "{path}"),
+        }
+    }
 }
 
 #[test]

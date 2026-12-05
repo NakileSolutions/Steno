@@ -329,6 +329,8 @@ fn asr_loop(
                 if text.is_empty() {
                     return waited;
                 }
+                // No confidence on Linux yet: the sherpa-onnx binding drops the token
+                // log-probabilities (README, "false-sentence filter").
                 if let Some(why) = hallucination::rejection(&text, None, u.duration(), hallucination::rms_db(&u.samples)) {
                     // The words stay out of steno.log: only the debug level prints them.
                     crate::log::info(&rejected_line(channel.as_str(), &text, u.duration(), &why));

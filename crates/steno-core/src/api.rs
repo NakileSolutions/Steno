@@ -629,15 +629,52 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
 mod tests {
     use super::*;
 
+    /// Command names of the "Commands" table of docs/contracts.md §5: the backticked name in
+    /// the first cell of each row, from `### Commands` to the next heading.
+    fn contract_commands(contract: &str) -> Vec<&str> {
+        contract
+            .lines()
+            .skip_while(|l| l.trim() != "### Commands")
+            .skip(1)
+            .take_while(|l| !l.starts_with('#'))
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|l| l.split_once('`').map(|(name, _)| name))
+            .collect()
+    }
+
+    /// The §5 table lists exactly the dispatcher's commands (#178): a row lost in a merge, or
+    /// left behind for a renamed or removed command, fails. A name quoted elsewhere in the
+    /// contract does not count.
+    #[test]
+    fn contract_table_lists_exactly_the_commands() {
+        let table = contract_commands(include_str!("../../../docs/contracts.md"));
+        let mut listed = table.clone();
+        listed.sort_unstable();
+        let before = listed.len();
+        listed.dedup();
+        assert_eq!(listed.len(), before, "a command has two rows in docs/contracts.md §5: {table:?}");
+        let mut known = COMMANDS.to_vec();
+        known.sort_unstable();
+        let missing: Vec<_> = known.iter().filter(|c| !listed.contains(c)).collect();
+        let stale: Vec<_> = listed.iter().filter(|c| !known.contains(c)).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "docs/contracts.md §5 — missing rows: {missing:?}; rows for unknown commands: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn contract_commands_reads_only_the_table() {
+        let doc = "## 5\n`quoted_elsewhere`\n### Commands\n\n| Command | Arguments | Returns |\n|---|---|---|\n| `first` | — | `null` |\n| `second` | `id` | `Meeting` |\n\n### Events\n| `event_row` | — | — |\n";
+        assert_eq!(contract_commands(doc), ["first", "second"]);
+    }
+
     #[tokio::test]
     async fn toutes_les_commandes_du_contrat_sont_connues() {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        // Le contrat (docs/contracts.md) doit lister chaque commande, et le répartiteur la connaître.
-        let contract = include_str!("../../../docs/contracts.md");
+        // The contract lists each command (`contract_table_lists_exactly_the_commands`); the
+        // dispatcher must know each of them.
         for c in COMMANDS {
-            if *c != "log_ui_error" {
-                assert!(contract.contains(&format!("`{c}`")), "{c} absente de docs/contracts.md");
-            }
             // Arguments vides : erreur d'argument possible, mais jamais « commande inconnue ».
             if matches!(
                 *c,
