@@ -8,6 +8,7 @@
 
 mod archive;
 mod convert;
+mod encoding;
 mod html;
 mod ods;
 mod pdf;
@@ -195,7 +196,7 @@ pub(crate) fn extract(name: &str, bytes: &[u8]) -> Result<(&'static str, String,
         "pdf" => pdf_text(bytes)?,
         "tableur" => spreadsheet_text(bytes)?,
         "document" => document_text(name, bytes)?,
-        _ => (String::from_utf8_lossy(bytes).into_owned(), false),
+        _ => (encoding::decode_text(bytes), false),
     };
     let text = tidy(&raw);
     if text.is_empty() {

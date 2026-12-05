@@ -1,16 +1,6 @@
 //! RTF to text.
 
-/// Caractère d'un octet en Windows-1252 (code page des RTF français et anglais).
-fn cp1252(b: u8) -> char {
-    const HIGH: [char; 32] = [
-        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•',
-        '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
-    ];
-    match b {
-        0x80..=0x9f => HIGH[(b - 0x80) as usize],
-        _ => b as char,
-    }
-}
+use super::encoding::cp1252;
 
 /// RTF : extraction simple du texte (groupes de mise en forme, tables de polices, images et
 /// métadonnées ignorés ; `\par`, `\tab`, `\'hh`, `\uN` compris).
