@@ -363,6 +363,7 @@ impl Session {
             ChannelPipeline::start(PipelineConfig {
                 channel,
                 session_start: start_instant,
+                session_start_wall: start_wall.timestamp(),
                 silence_ms: cfg.silence_ms,
                 vocabulary: cfg.vocabulary.clone(),
                 language: cfg.language.clone(),
@@ -374,9 +375,10 @@ impl Session {
                         let f = lock(&flags);
                         f.aside.iter().any(|(s, e)| *s <= u.t1() && e.unwrap_or(f64::INFINITY) >= u.t0())
                     };
-                    // `t1` is a sample count over the rate, finite and positive; a value that is not
-                    // (NaN, infinite) stamps the start of the meeting rather than a time out of range.
-                    let end = jiff::SignedDuration::try_from_secs_f64(u.t1()).unwrap_or_default();
+                    // `t1` is a sample count over the rate and does not count the time the computer
+                    // slept: `clock_shift` adds it back. A value that is not finite (NaN, infinite)
+                    // stamps the start of the meeting rather than a time out of range.
+                    let end = jiff::SignedDuration::try_from_secs_f64(u.t1() + u.clock_shift).unwrap_or_default();
                     let ts = iso8601(&start_wall.saturating_add(end));
                     log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
                 }),

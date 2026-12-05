@@ -300,6 +300,23 @@ test.describe('écoute', () => {
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
   });
 
+  test('sidebar: listening, pending requests and the live meeting have text for screen readers (#269)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    // Visible-to-AT text inside the link, not an `aria-label` on a plain span (ignored by most screen readers).
+    const liveLink = nav(page).getByRole('link', { name: /^En direct.*Écoute en cours/ });
+    await expect(liveLink).toContainText('Écoute en cours');
+    await expect(
+      nav(page).getByRole('list', { name: 'Réunions récentes' }).getByRole('link', { name: /Réunion en cours/ }),
+    ).toHaveCount(1);
+    await live.getByLabel('Demander à Sténo').fill('Qu’a-t-on décidé pour la démo ?');
+    await live.getByRole('button', { name: 'Envoyer' }).click();
+    await expect(nav(page).getByRole('link', { name: /^En direct.*1 demande en cours/ })).toContainText('1 demande en cours');
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
   test('réunion en présentiel, pause, micro coupé et rappel aux participants', async ({ page }) => {
     await open(page, '/live');
     const live = main(page);
@@ -804,6 +821,42 @@ test('interface en anglais : Réglages → Profil → Langue', async ({ page }) 
   await page.getByLabel('Language').selectOption('fr');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
+});
+
+test('English interface: the stop hint and the voice stop command are in English (#443)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  await page.getByLabel('Langue').selectOption('en');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  const enNav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(enNav.getByRole('link', { name: 'Meetings', exact: true })).toBeVisible();
+  await page.goto('/#/live');
+  const live = main(page);
+  await live.getByRole('button', { name: 'Start listening' }).click();
+  await expect(live.getByText('To stop: button, ⌃⌥S, or say “Sténo, stop listening”')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, stop listening.'));
+  await expect(live.getByRole('button', { name: 'Stop listening' })).toHaveCount(0);
+});
+
+test('leaving Settings with unsaved changes asks first (#470)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const role = page.getByLabel('Rôle', { exact: true });
+  const saved = await role.inputValue();
+  await role.fill('Architecte des nuages');
+  const ask = page.getByRole('dialog', { name: 'Enregistrer les modifications des réglages ?' });
+
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(role).toHaveValue('Architecte des nuages');
+
+  await page.locator('body').press('ControlOrMeta+1');
+  await ask.getByRole('button', { name: 'Ne pas enregistrer', exact: true }).click();
+  await expect(page).toHaveURL(/#\/meetings$/);
+  await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+  await page.getByRole('link', { name: 'Profil', exact: true }).click();
+  await expect(role).toHaveValue(saved);
 });
 
 test('phase 3 : réunion du calendrier préparée avec l’IA puis démarrée', async ({ page }) => {

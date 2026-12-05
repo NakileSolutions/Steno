@@ -66,6 +66,9 @@ struct Utterance: Equatable {
     /// Position juste après le dernier échantillon.
     var endSample: Int
     var sampleRate: Int
+    /// Seconds the wall clock had moved ahead of the sample clock when the utterance ended
+    /// (time the Mac slept, which `t0`/`t1` do not count). Set by `ChannelPipeline`.
+    var clockShift: Double = 0
 
     var t0: Double { Double(startSample) / Double(sampleRate) }
     var t1: Double { Double(endSample) / Double(sampleRate) }
