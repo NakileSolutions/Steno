@@ -47,7 +47,10 @@ On macOS, this crate builds as an empty binary (the Swift sidecar is used instea
 
 Directory: `STENO_MODELS_DIR`, otherwise `$STENO_HOME/models`, otherwise `~/.local/share/Steno/models`.
 `steno-audio --prefetch-models` (run by `make install`) downloads everything (≈ 700 MB) from the
-sherpa-onnx releases; otherwise each model is downloaded on first use.
+sherpa-onnx releases; otherwise each model is downloaded on first use. A download that receives
+nothing for 30 s fails (`model_missing`, retried at the next `start`); there is no limit on its total
+duration. A `stop` during the first download of the transcription model does not wait for it: the
+utterances waiting for the model are dropped and the download goes on in the background.
 
 ## Options and variables
 
