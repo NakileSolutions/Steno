@@ -359,7 +359,8 @@ Linux specifics:
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
   calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
   would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
-  reads the first 100 entries, and leaves out a calendar over 64 MB.
+  reads the first 100 entries, and leaves out a calendar over 64 MB. Addresses are fetched
+  in the background: one that does not answer keeps its last copy and never delays the others.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 
