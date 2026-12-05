@@ -13,6 +13,7 @@
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
+  import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects, suggestedProject } from '../lib/projects.svelte';
 
@@ -137,6 +138,7 @@
 </script>
 
 <div class="tray">
+  <LiveAnnouncer />
   <header class="th">
     <span class="tlogo"><Logo size={16} /></span>
     <span class="name">Sténo</span>

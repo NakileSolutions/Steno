@@ -22,6 +22,30 @@ export function isListening(s: Pick<LiveState, 'state'>): boolean {
   return s.state === 'listening' || s.state === 'paused';
 }
 
+/** What a screen reader announces about the listening (`LiveAnnouncer`). */
+export type LiveSnapshot = Pick<LiveState, 'state' | 'sidecar'> & { micGone: boolean };
+
+/** The audio is down during a meeting (starting up with it is not a failure). */
+const audioDown = (s: LiveSnapshot) => isListening(s) && s.sidecar !== 'running' && s.sidecar !== 'starting';
+
+/**
+ * Sentence to announce when the listening changed between two live states, or `null`.
+ * The state can change without the user touching the window (voice command, shortcut,
+ * menu bar, audio failure): a screen reader user must be told (WCAG 4.1.3).
+ */
+export function liveAnnouncement(prev: LiveSnapshot, next: LiveSnapshot): string | null {
+  const said: string[] = [];
+  if (prev.state !== next.state) {
+    if (next.state === 'listening') said.push(prev.state === 'paused' ? t('Écoute reprise.') : t('Écoute démarrée.'));
+    else if (next.state === 'paused') said.push(t('Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.'));
+    else if (isListening(prev)) said.push(next.state === 'processing' ? t('Écoute arrêtée : compte rendu en préparation.') : t('Écoute arrêtée.'));
+  }
+  if (!audioDown(prev) && audioDown(next)) said.push(t('Audio indisponible : rien n’est transcrit.'));
+  else if (audioDown(prev) && isListening(next) && next.sidecar === 'running') said.push(t('Audio rétabli.'));
+  if (isListening(next) && next.micGone && !(prev.micGone && isListening(prev))) said.push(t('Micro choisi débranché : micro par défaut utilisé.'));
+  return said.length ? said.join(' ') : null;
+}
+
 // ---------- Apps de visio (contracts.md §4 `audio.call_apps`) ----------
 
 /** Apps de visio par défaut sur macOS : préfixes de bundle (copie de contracts.md §4). */

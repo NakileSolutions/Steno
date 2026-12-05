@@ -279,6 +279,8 @@ test.describe('écoute', () => {
     await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, arrête l’écoute.'));
     await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
     await expect(live.getByText(/Traitement/).first()).toBeVisible();
+    // Stopped by voice, without touching the window: screen readers are told (#288).
+    await expect(live.locator('.sr-only[role="status"]')).toHaveText('Écoute arrêtée : compte rendu en préparation.');
     await expect(live.getByText('Appel Teams détecté :')).toBeVisible({ timeout: 8000 });
     await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Refinement ORION/ }).click();
@@ -320,7 +322,11 @@ test.describe('écoute', () => {
   test('réunion en présentiel, pause, micro coupé et rappel aux participants', async ({ page }) => {
     await open(page, '/live');
     const live = main(page);
+    // Screen readers are told each change of the listening (#288): same region, new text.
+    const announcer = live.locator('.sr-only[role="status"]');
+    await expect(announcer).toHaveText('');
     await live.getByRole('button', { name: /présentiel/ }).click();
+    await expect(announcer).toHaveText('Écoute démarrée.');
     // Exact match: a substring would also match the start button just clicked
     // ("Plutôt une réunion en présentiel") and the meeting title.
     await expect(live.locator('.chip').getByText('En présentiel', { exact: true })).toBeVisible();
@@ -332,8 +338,10 @@ test.describe('écoute', () => {
     await expect(live.getByText('Prévenez les participants')).toHaveCount(0);
     await live.getByRole('button', { name: 'Pause' }).click();
     await expect(live.getByText(/Écoute en pause/)).toBeVisible();
+    await expect(announcer).toHaveText(/^Écoute mise en pause/);
     await live.getByRole('button', { name: 'Reprendre' }).click();
     await expect(live.getByText(/Écoute en pause/)).toHaveCount(0);
+    await expect(announcer).toHaveText('Écoute reprise.');
     await live.getByRole('button', { name: 'Couper mon micro' }).click();
     await expect(live.getByRole('button', { name: 'Micro coupé' })).toBeVisible();
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();

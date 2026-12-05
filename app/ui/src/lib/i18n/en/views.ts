@@ -47,6 +47,15 @@ const en: Record<string, string> = {
   'Masquer pour cette réunion': 'Hide for this meeting',
   'Masquer le rappel': 'Hide reminder',
   'Écoute en pause : rien n’est transcrit jusqu’à la reprise.': 'Listening paused: nothing is transcribed until you resume.',
+  // Announced to screen readers when the listening changes (LiveAnnouncer)
+  'Écoute démarrée.': 'Listening started.',
+  'Écoute reprise.': 'Listening resumed.',
+  'Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.': 'Listening paused: nothing is transcribed until you resume.',
+  'Écoute arrêtée : compte rendu en préparation.': 'Listening stopped: preparing the summary.',
+  'Écoute arrêtée.': 'Listening stopped.',
+  'Audio indisponible : rien n’est transcrit.': 'Audio unavailable: nothing is transcribed.',
+  'Audio rétabli.': 'Audio restored.',
+  'Micro choisi débranché : micro par défaut utilisé.': 'Chosen microphone disconnected: using the default microphone.',
   'Durée {d}': 'Duration {d}',
   'Rétablir votre micro dans Sténo': 'Unmute your microphone in Sténo',
   'Couper votre micro dans Sténo : vos paroles ne sont plus transcrites (le son de l’appel, si)':
