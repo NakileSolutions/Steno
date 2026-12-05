@@ -1,6 +1,6 @@
 ---
 name: prepare-pr
-description: Checks to run before opening or updating a pull request on Sténo — tests for the touched area, made-up data only, translations, API contract, docs. Use for "prepare the PR", "open a PR", "is this ready to push?".
+description: Checks to run before opening or updating a pull request on Sténo — tests and lints (as CI) for the touched area, made-up data only, translations, API contract, docs. Use for "prepare the PR", "open a PR", "is this ready to push?".
 ---
 
 # Prepare a pull request
@@ -18,16 +18,31 @@ description: Checks to run before opening or updating a pull request on Sténo �
    - sidecar protocol changed → both sidecars and `docs/contracts.md` §2;
    - when in doubt: `make test`.
    If a test fails, fix it or report it explicitly; never disable a test to get green.
-4. **Public repository**: review the diff for real names (company, customers, colleagues,
+4. **Format, lints and supply chain** (CI's `lint` and `msrv` jobs), for any change under
+   `crates/` or `app/src-tauri/`. Same commands as `.github/workflows/ci.yml`:
+   ```sh
+   cargo fmt --all --check
+   make sidecar-placeholder && CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --locked -- -D warnings
+   RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+   cargo deny check                       # when Cargo.toml or Cargo.lock changed
+   ```
+   - `crates/steno-audio-linux/` → also
+     `CARGO_BUILD_WARNINGS=deny cargo clippy -p steno-audio-linux --no-default-features --all-targets --locked -- -D warnings`;
+   - a standard-library or language feature that may be recent → `cargo +1.91 check --workspace --all-targets --locked`
+     (the MSRV, `rust-version` in `Cargo.toml`);
+   - CI lints with one exact Rust (the `toolchain:` inputs in `ci.yml`): if your stable is
+     another version, run Clippy with `cargo +<that version>` (`CONTRIBUTING.md`, "Rust version").
+   Fix formatting with `cargo fmt --all`.
+5. **Public repository**: review the diff for real names (company, customers, colleagues,
    internal projects), personal paths (`/Users/…`), email addresses, tokens.
    `git diff origin/main | grep -nE '/Users/|@[a-z0-9-]+\.(com|fr)|token|secret|apikey'`.
-5. **Consistency**:
+6. **Consistency**:
    - new UI text → French source + English translation in `app/ui/src/lib/i18n/en/`;
    - API command added or changed → `api-command` skill;
    - schema or setting changed → `migration` skill;
    - user-visible behavior changed → `README.md` and `README.fr.md`; interface changed → `docs/contracts.md`.
-6. **Signed commits**: `git log --show-signature origin/main..` (`main` rejects unsigned commits).
-7. **PR**: `gh pr create` with an English, user-facing title and a description with
+7. **Signed commits**: `git log --show-signature origin/main..` (`main` rejects unsigned commits).
+8. **PR**: `gh pr create` with an English, user-facing title and a description with
    *What*, *Why*, *How it was tested* (commands run, manual checks on macOS or Linux), and *Watch out
    for* (migration, macOS permissions, sidecar untested in CI…). Do not merge: the maintainer
    does.
