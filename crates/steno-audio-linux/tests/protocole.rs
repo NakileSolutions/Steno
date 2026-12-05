@@ -80,6 +80,13 @@ fn protocole_de_bout_en_bout() {
     send(&format!(r#"{{"cmd":"diarize","meeting_id":"m","audio_dir":"{}"}}"#, home.path().display()));
     let e = next_of(&rx, "error", Duration::from_secs(5));
     assert!(e["message"].as_str().unwrap().contains("Fichier audio introuvable"));
+    assert_eq!(e["code"], "diarize_failed");
+    // Retranscription in a language the final model does not know: its own failure code.
+    send(&format!(
+        r#"{{"cmd":"retranscribe","meeting_id":"m","audio_dir":"{}","language":"xx","vocabulary":[],"items":[]}}"#,
+        home.path().display()
+    ));
+    assert_eq!(next_of(&rx, "error", Duration::from_secs(5))["code"], "retranscribe_failed");
 
     send(r#"{"cmd":"shutdown"}"#);
     let deadline = Instant::now() + Duration::from_secs(10);
