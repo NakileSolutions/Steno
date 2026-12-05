@@ -380,6 +380,7 @@ impl Controller {
             audio_dir: o.audio_dir.as_ref().map(PathBuf::from),
             input_device: self.input_selection.clone(),
             room: o.room,
+            language: o.language.clone(),
         };
         // Acknowledge the new session before its audio callbacks can emit segments.
         log::send(&Outgoing::State(CaptureState::Listening));
@@ -403,6 +404,8 @@ impl Controller {
     fn stop_session(&mut self) -> Option<Arc<StopSignal>> {
         let s = self.session.take()?;
         self.session_active.store(false, Ordering::SeqCst);
+        // The end of the session must not wait for a model download (minutes on a slow link).
+        self.models.interrupt_waits();
         let done = Arc::new(StopSignal::default());
         self.pending_stop = Some(done.clone());
         let d = done.clone();
@@ -608,7 +611,7 @@ fn retranscribe(
         &items,
         &dir,
         |s| recognizer.transcribe(s),
-        |t| corrector.correct(&crate::filters::normalize_letters(t)),
+        |t| corrector.correct(&crate::filters::normalize_letters(t, Some(&language))),
         crate::wav::WavClipReader::open,
     );
     log::send(&Outgoing::Retranscription { meeting_id, items: out });

@@ -236,9 +236,8 @@ impl Session {
         } else if me {
             "Moi".to_string()
         } else {
-            match live_speaker.map(|s| s.trim_start_matches('S')).filter(|n| !n.is_empty()) {
-                Some(n) => {
-                    let label = format!("Eux-{n}");
+            match live_speaker.and_then(crate::sidecar::live_speaker_label) {
+                Some(label) => {
                     self.inner.db.upsert_speaker(&m.id, &label, None)?;
                     label
                 }

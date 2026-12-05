@@ -358,9 +358,15 @@ End of stdin stops the sidecar.
 Notable choices:
 
 - A segment's `ts` = local time (with time zone) of the **end** of the utterance; `t0`/`t1` = seconds
-  since `start`, on a monotonic clock. When the tap disappears (Teams restarts, sleep), the
+  since `start`, on a monotonic clock. When the tap disappears (Teams restarts), the
   gap is detected and filled (silence in the WAV, clock advanced): `t0`/`t1` and `them.wav`
   stay aligned with `start`, which lets the core match diarization against segments.
+- A sleep of the Mac is not such a gap: the monotonic clock (`systemUptime`) stops with it, so
+  `t0`/`t1` and the WAV carry on without counting it. Each block also records the wall clock;
+  when it gets ahead of the monotonic clock by 2 s or more, the sentence in progress ends and
+  the later segments' `ts` add the difference (`ClockShifts`): `ts` stays the real time of the
+  sentence, sleep included. The Linux sidecar does the same (`CLOCK_MONOTONIC` does not count a
+  suspend either).
 - Gaps are filled completely, however long (an app closed for an hour): the WAV advances by as
   much as the segmenter clock, so `retranscribe` and diarization cut at the right place. The WAV
   header is rewritten every 5 s of audio: a sidecar killed before `close` still leaves a readable

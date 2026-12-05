@@ -1,5 +1,9 @@
 //! Types de données partagés (base, app, CLI). Voir docs/contracts.md §5.
 
+mod domain;
+
+pub use domain::{CheckStatus, CorrelationMode, JobKind, RequestScope};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
@@ -8,6 +12,13 @@ pub(crate) enum Tier {
     Quick,
     Search,
     Summary,
+}
+
+impl Intent {
+    /// The intent is answered by the agent (the others are handled by Sténo itself).
+    pub(crate) fn needs_agent(self) -> bool {
+        matches!(self, Intent::Search | Intent::Check | Intent::Recap | Intent::History)
+    }
 }
 
 impl Tier {
@@ -78,7 +89,7 @@ pub struct Meeting {
     pub confidential: bool,
     pub agent_provider: Option<String>,
     pub agent_session_id: Option<String>,
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     /// App de visio de l'appel (teams, slack…), `room` pour une réunion en présentiel,
     /// `None` si l'écoute a démarré sans appel.
     #[serde(default)]
@@ -228,11 +239,26 @@ pub struct Action {
     pub check: Option<ActionCheck>,
 }
 
+/// Action about to be saved with its meeting's summary.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewAction {
+    pub owner: Option<String>,
+    pub text: String,
+    pub due: Option<String>,
+}
+
+/// Earlier decision that a meeting replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedDecision {
+    pub id: i64,
+    /// Text of the new decision.
+    pub by: String,
+}
+
 /// What the agent found about an open action in the project's readable sources.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActionCheck {
-    /// `done`, `in_progress`, `not_started` or `unknown`.
-    pub status: String,
+    pub status: CheckStatus,
     pub evidence: String,
     pub url: Option<String>,
     pub checked_at: String,
@@ -259,6 +285,21 @@ pub struct MeetingDetail {
     pub decisions: Vec<Decision>,
     pub actions: Vec<Action>,
     pub drafts: Vec<Draft>,
+    /// Where the meeting came from when it was imported from a `.steno` file; absent for the
+    /// user's own meetings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<MeetingImport>,
+}
+
+/// An imported meeting's origin (`.steno` file, see `crate::share`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MeetingImport {
+    /// Name of the person who shared it, when the file gives one.
+    pub from: Option<String>,
+    /// When it was imported (first time).
+    pub imported_at: String,
+    /// When the file it was last imported or updated from was written (RFC 3339, UTC).
+    pub exported_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,7 +338,7 @@ pub struct Connector {
 pub struct Job {
     pub id: i64,
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: JobKind,
     pub meeting_id: Option<String>,
     pub payload: serde_json::Value,
     pub status: String,
@@ -317,6 +358,9 @@ pub struct MeetingFilter {
     pub to: Option<String>,
     pub correlated: Option<bool>,
     pub open_actions: Option<bool>,
+    /// `false`: leaves out the planned meetings (status `planned`, `started_at` = the time
+    /// they are planned for); `true`: only them.
+    pub planned: Option<bool>,
     /// Meetings of this project only.
     pub project_id: Option<i64>,
     /// Meetings without a project only (ignored with `project_id`).
@@ -357,9 +401,9 @@ pub struct Project {
     /// Connectors (names), among those checked in Settings; `None` = all of them.
     #[serde(default)]
     pub connectors: Option<Vec<String>>,
-    /// Correlation of the project's meetings (`off | on_demand | auto`), `None` = the meeting's.
+    /// Correlation of the project's meetings, `None` = the meeting's.
     #[serde(default)]
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     /// Confidential project: its meetings are confidential (no AI call).
     #[serde(default)]
     pub confidential: bool,
@@ -383,11 +427,29 @@ pub struct ProjectSettings {
     #[serde(deserialize_with = "present")]
     pub connectors: Option<Vec<String>>,
     #[serde(deserialize_with = "present")]
-    pub correlation: Option<String>,
+    pub correlation: Option<CorrelationMode>,
     pub confidential: bool,
     #[serde(deserialize_with = "present")]
     pub retention_days: Option<i64>,
     #[serde(default, deserialize_with = "strict_agent")]
+    pub agent: Option<crate::settings::TierChoices>,
+}
+
+/// A project's template: what a project means, never what belongs to one computer or one person
+/// (repositories, connectors, documents, meetings, dates). Written by `export_project` (TOML) and in
+/// the `project.json` of a `.steno` project file (JSON); read from either, its fields are narrowed
+/// before use (`import_project`), never trusted as they are.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ProjectTemplate {
+    pub name: String,
+    pub context: String,
+    pub template: Option<String>,
+    pub language: Option<String>,
+    /// Text of the file, which may come from another version: one that names no mode is dropped.
+    pub correlation: Option<String>,
+    pub confidential: bool,
+    pub retention_days: Option<i64>,
     pub agent: Option<crate::settings::TierChoices>,
 }
 
@@ -469,6 +531,26 @@ pub struct ProjectDetail {
     /// Calendar series whose occurrences join the project.
     #[serde(default)]
     pub series: Vec<ProjectSeries>,
+    /// Last status update (`project_status` job) while it waits or runs, or when it failed.
+    #[serde(default)]
+    pub status_job: Option<ProjectJob>,
+    /// Last check of the open actions (`check_actions` job) while it waits or runs, or when it
+    /// failed.
+    #[serde(default)]
+    pub check_job: Option<ProjectJob>,
+}
+
+/// A project's job ([`ProjectDetail::status_job`], [`ProjectDetail::check_job`]): the last one of
+/// its kind, shown until a run of it ends well (or is cancelled).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectJob {
+    /// `pending | running | error`.
+    pub state: String,
+    /// Why it failed (`error`), or why it waits (`pending`: its agent is out of quota), in the
+    /// user's language.
+    pub error: Option<String>,
+    /// When it failed (`error`).
+    pub finished_at: Option<String>,
 }
 
 /// A calendar series linked to a project: every occurrence of the recurring event joins it.

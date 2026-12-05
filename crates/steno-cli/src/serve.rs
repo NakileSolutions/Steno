@@ -1,17 +1,22 @@
 //! `steno serve` : l'API de l'app (docs/contracts.md §5) en HTTP + SSE, et l'interface web
 //! servie depuis le même serveur. Sert aux tests e2e réels (Playwright) et au développement
-//! sans Tauri : ouvrir `http://127.0.0.1:<port>/?backend=http`.
+//! sans Tauri : ouvrir l'adresse affichée au lancement,
+//! `http://127.0.0.1:<port>/?backend=http&token=<jeton>`.
 //!
 //! - `POST /api/invoke/<commande>` : corps = arguments JSON (camelCase) → 200 + JSON, ou
-//!   4xx + `{"error": "…"}` ;
+//!   4xx + `{"error": "…"}` (plus `"code"` for the failures the interface tells apart:
+//!   `password_required`) ;
 //! - `GET /api/events` : flux SSE, `event:` = nom de l'événement, `data:` = charge JSON.
 //!
 //! Listens on 127.0.0.1 only. The `/api/*` routes only accept requests from the page served
 //! here (see `check_request`): a third-party web page open in the browser can neither call
-//! the API nor read the event stream.
+//! the API nor read the event stream. They also require the server's API token (see
+//! `token_ok`): another account or program of the computer, which can reach 127.0.0.1 too,
+//! gets 401. The token is printed with the interface's address at start.
 
 use anyhow::Result;
-use axum::extract::{Path, Request, State};
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -22,12 +27,58 @@ use futures_util::stream::Stream;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 use steno_core::api::ApiError;
 use steno_core::core::Core;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_util::sync::CancellationToken;
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
+/// Header carrying the API token. The event stream, which `EventSource` opens without custom
+/// headers, takes it as the `token` query parameter instead.
+pub(crate) const TOKEN_HEADER: &str = "x-steno-token";
+
+/// Variable that sets the API token (tests and e2e runs); otherwise a random one is drawn.
+const TOKEN_ENV: &str = "STENO_SERVE_TOKEN";
+
+/// Shortest token accepted from `STENO_SERVE_TOKEN`.
+const MIN_TOKEN_LEN: usize = 32;
+
+/// Largest body of a command call, in bytes: a `.steno` file of 32 MB, the most an import reads,
+/// travels in base64 (a third larger) inside its JSON arguments.
+const MAX_INVOKE_BODY: usize = 48 * 1024 * 1024;
+
+/// Longest wait, once the server is asked to stop, for the requests still in flight (a
+/// command call running an agent); the open event streams end at once.
+const DRAIN_GRACE: Duration = Duration::from_secs(5);
+
+/// API token of this server: `STENO_SERVE_TOKEN` when set, otherwise 244 random bits.
+pub(crate) fn api_token(from_env: Option<String>) -> Result<String> {
+    match from_env.filter(|t| !t.is_empty()) {
+        Some(t) if t.len() >= MIN_TOKEN_LEN && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Ok(t),
+        Some(_) => anyhow::bail!("{TOKEN_ENV} : {MIN_TOKEN_LEN} caractères au moins, lettres, chiffres, - et _ seulement"),
+        None => Ok(format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())),
+    }
+}
+
+/// Comparison whose duration does not depend on where the first difference is.
+fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether a request carries the API token, in the `X-Steno-Token` header or, for the event
+/// stream, the `token` query parameter.
+pub(crate) fn token_ok(token: &str, headers: &HeaderMap, query: Option<&str>) -> bool {
+    let from_header = match headers.get_all(TOKEN_HEADER).iter().collect::<Vec<_>>()[..] {
+        [one] => one.to_str().ok(),
+        _ => None,
+    };
+    let from_query = || query?.split('&').find_map(|pair| pair.strip_prefix("token="));
+    from_header.or_else(from_query).is_some_and(|given| same_secret(given.as_bytes(), token.as_bytes()))
+}
 
 fn single_header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Result<Option<&'a str>, ()> {
     let mut it = headers.get_all(name).iter();
@@ -35,7 +86,7 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Resul
     if it.next().is_some() {
         return Err(());
     }
-    first.to_str().map(|s| Some(s.trim())).map_err(|_| ())
+    first.to_str().map(|s| Some(s.trim())).map_err(|_not_text| ())
 }
 
 /// Local `Host` header: `127.0.0.1`, `localhost` or `[::1]`, with no port or with the server's
@@ -95,14 +146,36 @@ pub(crate) fn check_request(port: u16, method: &Method, headers: &HeaderMap) -> 
     Ok(())
 }
 
-async fn guard(State(port): State<u16>, req: Request, next: Next) -> Response {
-    if let Err((status, msg)) = check_request(port, req.method(), req.headers()) {
+/// What the `/api/*` guard checks requests against.
+#[derive(Clone)]
+struct Access {
+    port: u16,
+    token: Arc<str>,
+}
+
+async fn guard(State(access): State<Access>, req: Request, next: Next) -> Response {
+    if let Err((status, msg)) = check_request(access.port, req.method(), req.headers()) {
         return (status, Json(json!({ "error": msg }))).into_response();
+    }
+    if !token_ok(&access.token, req.headers(), req.uri().query()) {
+        let msg = "jeton d'API absent ou invalide : ouvrir l'adresse affichée au lancement de `steno serve`";
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg }))).into_response();
     }
     next.run(req).await
 }
 
-async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: axum::body::Bytes) -> Response {
+async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: Result<axum::body::Bytes, BytesRejection>) -> Response {
+    let body = match body {
+        Ok(body) => body,
+        // Over `MAX_INVOKE_BODY`: 413, in the API's error format.
+        Err(rejection) => {
+            let msg = match rejection.status() {
+                StatusCode::PAYLOAD_TOO_LARGE => format!("requête trop volumineuse (plus de {} Mo)", MAX_INVOKE_BODY / (1024 * 1024)),
+                _ => "requête illisible".to_string(),
+            };
+            return (rejection.status(), Json(json!({ "error": msg }))).into_response();
+        }
+    };
     // Corps vide ou absent = aucun argument.
     let args = if body.iter().all(|b| b.is_ascii_whitespace()) {
         Value::Null
@@ -119,28 +192,43 @@ async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: axum::b
             let status = match err {
                 ApiError::UnknownCommand { .. } => StatusCode::NOT_FOUND,
                 ApiError::InvalidArgument(_) | ApiError::Failed(_) => StatusCode::BAD_REQUEST,
+                // An agent feature the settings leave unavailable (local model): a state, not a bad request.
+                ApiError::Unavailable(_) => StatusCode::CONFLICT,
+                // A protected `.steno` file sent without its password: the request is understood,
+                // the file cannot be read as is.
+                ApiError::PasswordRequired(_) => StatusCode::UNPROCESSABLE_ENTITY,
             };
-            (status, Json(json!({ "error": err.to_string() }))).into_response()
+            // The code, for the failures the interface tells apart (never their text).
+            let body = match err.code() {
+                Some(code) => json!({ "error": err.to_string(), "code": code }),
+                None => json!({ "error": err.to_string() }),
+            };
+            (status, Json(body)).into_response()
         }
     }
 }
 
-async fn events(State(core): State<Core>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+/// Event stream; it ends when `ended` is cancelled (the server stops), since the core it
+/// listens to outlives the server.
+async fn events(State(core): State<Core>, ended: CancellationToken) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let stream = BroadcastStream::new(core.subscribe()).filter_map(|ev| {
         let ev = ev.ok()?;
         let (name, data) = ev.to_wire()?;
         Some(Ok(Event::default().event(name).data(data.to_string())))
     });
+    let stream = futures_util::StreamExt::take_until(stream, ended.cancelled_owned());
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-/// Server routes; `port` is the one it listens on (`Host` and `Origin` checks).
-pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
+/// Server routes; `port` is the one it listens on (`Host` and `Origin` checks), `token` the
+/// API token every `/api/*` request must carry. Cancelling `streams` ends the event streams.
+pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16, token: &str, streams: CancellationToken) -> Router {
+    let access = Access { port, token: Arc::from(token) };
     let api = Router::new()
-        .route("/api/invoke/{cmd}", post(invoke))
-        .route("/api/events", get(events))
+        .route("/api/invoke/{cmd}", post(invoke).layer(DefaultBodyLimit::max(MAX_INVOKE_BODY)))
+        .route("/api/events", get(move |core| events(core, streams.clone())))
         .with_state(core)
-        .route_layer(middleware::from_fn_with_state(port, guard));
+        .route_layer(middleware::from_fn_with_state(access, guard));
     match ui {
         Some(dir) => {
             let index = dir.join("index.html");
@@ -151,18 +239,53 @@ pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16) -> Router {
 }
 
 pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
+    let token = api_token(std::env::var(TOKEN_ENV).ok())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
-    eprintln!("Sténo sert l'API sur http://{addr}/api ; interface : http://{addr}/?backend=http");
-    let (owner, signal) = (core.clone(), core.clone());
-    axum::serve(listener, router(core, ui, addr.port()))
-        .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
-            signal.shutdown();
-        })
-        .await?;
+    eprintln!(
+        "Sténo sert l'API sur http://{addr}/api (en-tête X-Steno-Token : {token}) ; \
+         interface : http://{addr}/?backend=http&token={token}"
+    );
+    let owner = core.clone();
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    serve(listener, core, ui, &token, ctrl_c, DRAIN_GRACE).await?;
     crate::stop_core(&owner).await;
     Ok(())
+}
+
+/// Serves `listener` until `stop` resolves, then signals the core to shut down, ends the open
+/// event streams and waits up to `grace` for the requests still in flight.
+async fn serve(
+    listener: tokio::net::TcpListener,
+    core: Core,
+    ui: Option<PathBuf>,
+    token: &str,
+    stop: impl Future<Output = ()> + Send + 'static,
+    grace: Duration,
+) -> std::io::Result<()> {
+    let port = listener.local_addr()?.port();
+    let streams = CancellationToken::new();
+    let (signal, stopping) = (core.clone(), streams.clone());
+    let server = axum::serve(listener, router(core, ui, port, token, streams.clone())).with_graceful_shutdown(async move {
+        stop.await;
+        signal.shutdown();
+        // The graceful shutdown waits for every open response, and an event stream never ends
+        // by itself.
+        stopping.cancel();
+    });
+    let deadline = async {
+        streams.cancelled().await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        served = server.into_future() => served,
+        () = deadline => {
+            tracing::warn!("requests still in flight {grace:?} after the stop signal: abandoned");
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +337,32 @@ mod tests {
     }
 
     #[test]
+    fn api_token_is_required() {
+        let token = "0123456789abcdef0123456789abcdef";
+        assert!(token_ok(token, &headers(&[("x-steno-token", token)]), None));
+        assert!(token_ok(token, &HeaderMap::new(), Some(&format!("token={token}"))), "event stream");
+        assert!(token_ok(token, &HeaderMap::new(), Some(&format!("a=1&token={token}"))));
+        assert!(!token_ok(token, &HeaderMap::new(), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", "0123456789abcdef0123456789abcdee")]), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", &token[1..])]), None));
+        assert!(!token_ok(token, &headers(&[("x-steno-token", token), ("x-steno-token", token)]), None), "one header");
+        assert!(!token_ok(token, &HeaderMap::new(), Some("token=")));
+        assert!(!token_ok(token, &HeaderMap::new(), Some(&format!("xtoken={token}"))));
+    }
+
+    #[test]
+    fn api_token_source() {
+        let drawn = api_token(None).unwrap();
+        assert_eq!(drawn.len(), 64);
+        assert_ne!(drawn, api_token(None).unwrap());
+        assert_eq!(api_token(Some(String::new())).unwrap().len(), 64, "empty variable: drawn");
+        let set = "e2e-token-0123456789abcdef0123456789";
+        assert_eq!(api_token(Some(set.into())).unwrap(), set);
+        assert!(api_token(Some("court".into())).is_err());
+        assert!(api_token(Some(format!("{set}&x=1"))).is_err(), "would break the query string");
+    }
+
+    #[test]
     fn origin_and_cross_site_requests() {
         let base = [("host", "127.0.0.1:4180"), ("content-type", "application/json")];
         let with = |extra: (&'static str, &'static str)| {
@@ -231,5 +380,143 @@ mod tests {
         assert_eq!(with(("sec-fetch-site", "none")), None);
         assert_eq!(with(("sec-fetch-site", "cross-site")), Some(StatusCode::FORBIDDEN));
         assert_eq!(with(("sec-fetch-site", "same-site")), Some(StatusCode::FORBIDDEN));
+    }
+
+    /// Sends a call of `cmd` with `body` to the server on `port`: its status and body.
+    async fn call(port: u16, token: &str, cmd: &str, body: &[u8]) -> (u16, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST /api/invoke/{cmd} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+             X-Steno-Token: {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        s.write_all(head.as_bytes()).await.unwrap();
+        s.write_all(body).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        let resp = String::from_utf8_lossy(&resp).to_string();
+        let status = resp[9..12].parse().unwrap();
+        (status, resp.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    }
+
+    /// A command call carries up to `MAX_INVOKE_BODY` bytes (a `.steno` file in base64); one byte
+    /// more gets 413, in the API's error format.
+    #[tokio::test]
+    async fn command_bodies_are_bounded() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = router(core, None, port, token, CancellationToken::new());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        // JSON arguments padded with white space to the limit, then one byte beyond it.
+        let mut body = b"{}".to_vec();
+        body.resize(MAX_INVOKE_BODY, b' ');
+        let (status, answer) = call(port, token, "live_state", &body).await;
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer.contains("\"call\""), "{answer}");
+        body.push(b' ');
+        let (status, answer) = call(port, token, "live_state", &body).await;
+        assert_eq!(status, 413);
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(error["error"], "requête trop volumineuse (plus de 48 Mo)");
+        server.abort();
+    }
+
+    /// A protected `.steno` file sent without its password: 422, with the code the interface
+    /// recognises (`password_required`) next to the message; other failures carry no code.
+    #[tokio::test]
+    async fn a_protected_file_without_its_password_answers_its_code() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut settings = core.settings();
+        settings.profile.language = "fr".into();
+        core.save_settings(settings).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, router(core, None, port, token, CancellationToken::new())).await });
+        // The password is asked for once the header is checked, before anything is decrypted.
+        let file = steno_core::share::protect(b"not even a zip", "synthetic password").unwrap();
+        let body = json!({ "data": steno_core::share::encode_base64(&file) }).to_string();
+        let (status, answer) = call(port, token, "inspect_meeting_file", body.as_bytes()).await;
+        assert_eq!(status, 422, "{answer}");
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(
+            (error["code"].as_str(), error["error"].as_str()),
+            (Some("password_required"), Some("ce fichier Sténo est protégé par un mot de passe"))
+        );
+        let body = json!({ "data": steno_core::share::encode_base64(b"hello") }).to_string();
+        let (status, answer) = call(port, token, "inspect_meeting_file", body.as_bytes()).await;
+        assert_eq!(status, 400, "{answer}");
+        let error: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(error, json!({ "error": "ce fichier n'est pas un fichier Sténo" }));
+        server.abort();
+    }
+
+    /// Starts `serve` on a free port with an in-memory core: its port, the sender that plays
+    /// Ctrl-C, and the server task.
+    async fn serve_until_stopped(
+        token: &'static str,
+        grace: Duration,
+    ) -> (u16, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<std::io::Result<()>>) {
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let stop_signal = async move {
+            let _ = stopped.await;
+        };
+        let server = tokio::spawn(serve(listener, core, None, token, stop_signal, grace));
+        (port, stop, server)
+    }
+
+    /// Ctrl-C while a page holds the event stream open: the stream ends and the server returns
+    /// at once, without waiting for the page to disconnect (#340).
+    #[tokio::test]
+    async fn stopping_ends_open_event_streams() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let token = "0123456789abcdef0123456789abcdef";
+        // A grace far longer than the bound below: only the end of the stream lets it pass.
+        let (port, stop, server) = serve_until_stopped(token, Duration::from_secs(60)).await;
+        let mut page = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let request = format!("GET /api/events?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+        page.write_all(request.as_bytes()).await.unwrap();
+        let mut head = vec![0u8; 1024];
+        let n = page.read(&mut head).await.unwrap();
+        let head = String::from_utf8_lossy(&head[..n]).to_string();
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains("text/event-stream"), "{head}");
+
+        stop.send(()).unwrap();
+        let returned = tokio::time::timeout(Duration::from_secs(3), server).await;
+        assert!(returned.is_ok(), "the server still waits for the open event stream");
+        returned.unwrap().unwrap().unwrap();
+        // The page sees the end of the stream.
+        let mut rest = Vec::new();
+        let closed = tokio::time::timeout(Duration::from_secs(3), page.read_to_end(&mut rest)).await;
+        assert!(closed.is_ok(), "the event stream is still open");
+    }
+
+    /// A request still in flight when the server is asked to stop (here, a body that never
+    /// arrives) holds it back for the grace only.
+    #[tokio::test]
+    async fn stopping_waits_for_requests_in_flight_for_the_grace_only() {
+        use tokio::io::AsyncWriteExt;
+        let token = "0123456789abcdef0123456789abcdef";
+        let (port, stop, server) = serve_until_stopped(token, Duration::from_millis(300)).await;
+        let mut caller = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!(
+            "POST /api/invoke/live_state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+             X-Steno-Token: {token}\r\nContent-Length: 100\r\n\r\n{{"
+        );
+        caller.write_all(head.as_bytes()).await.unwrap();
+        // Lets the server read the request head before it is asked to stop.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        stop.send(()).unwrap();
+        let returned = tokio::time::timeout(Duration::from_secs(3), server).await;
+        assert!(returned.is_ok(), "the server waits for the unfinished request beyond its grace");
+        returned.unwrap().unwrap().unwrap();
+        drop(caller);
     }
 }

@@ -127,6 +127,21 @@ pub(crate) fn models_from_config(path: &Path) -> Vec<ModelInfo> {
     out
 }
 
+/// The final message Codex wrote to `--output-last-message`, read with the bound of its stdout
+/// (`process::STDOUT_MAX_BYTES`, whatever size the file reports): `None` when there is none or it
+/// is not UTF-8 (the streamed messages are used instead).
+///
+/// # Errors
+///
+/// A larger file fails the run as an output too large.
+fn read_last_message(path: &Path) -> Result<Option<String>> {
+    match crate::inbound::bytes::read_bounded_file(path, process::STDOUT_MAX_BYTES as u64) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+        Err(e) if crate::inbound::refusal(&e).is_some() => Err(AgentError::OutputTooLarge { agent: "Codex" }.into()),
+        Err(_) => Ok(None),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct JsonlParser {
     pub thread_id: Option<String>,
@@ -216,6 +231,9 @@ impl AgentAdapter for Codex {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: false, extra_dirs: true }
     }
@@ -243,7 +261,7 @@ impl AgentAdapter for Codex {
         if matches!(&req.tools, ToolAccess::ReadOnly { connectors } if !connectors.is_empty()) {
             anyhow::bail!("Codex ne sait pas bloquer les outils MCP en écriture : connecteurs refusés");
         }
-        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Codex", bin: BIN })?;
+        let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Codex", bin: BIN })?;
         std::fs::create_dir_all(req.run_dir.join(".steno"))?;
         let last = req.run_dir.join(".steno").join(format!("last-{}.md", req.run_id));
         let mut prompt = req.prompt.clone();
@@ -258,7 +276,7 @@ impl AgentAdapter for Codex {
         }
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &last)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let mut parser = JsonlParser::default();
         let ev = events.clone();
         let out = run_streaming(cmd, Some(prompt), req.timeout, cancel, |line| {
@@ -267,9 +285,10 @@ impl AgentAdapter for Codex {
             }
         })
         .await?;
-        let last_msg = std::fs::read_to_string(&last).ok();
+        let last_msg = read_last_message(&last);
         let _ = std::fs::remove_file(&last);
         check_outcome(&out, &parser)?;
+        let last_msg = last_msg?;
         let answer = last_msg.filter(|m| !m.trim().is_empty()).or_else(|| parser.messages.last().cloned()).unwrap_or_default();
         let session_id = parser.thread_id.clone().or(match &req.session {
             SessionMode::Resume(id) => Some(id.clone()),
@@ -285,6 +304,22 @@ impl AgentAdapter for Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_message_file_is_read_with_a_bound() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("last.txt");
+        assert_eq!(read_last_message(&path).unwrap(), None, "no file");
+        std::fs::write(&path, "TL;DR: ok\n").unwrap();
+        assert_eq!(read_last_message(&path).unwrap().as_deref(), Some("TL;DR: ok\n"));
+        std::fs::write(&path, b"\xff\xfe").unwrap();
+        assert_eq!(read_last_message(&path).unwrap(), None, "not UTF-8");
+        std::fs::write(&path, vec![b'a'; process::STDOUT_MAX_BYTES]).unwrap();
+        assert_eq!(read_last_message(&path).unwrap().map(|m| m.len()), Some(process::STDOUT_MAX_BYTES));
+        std::fs::write(&path, vec![b'a'; process::STDOUT_MAX_BYTES + 1]).unwrap();
+        let e = read_last_message(&path).unwrap_err();
+        assert_eq!(AgentError::find(&e), Some(&AgentError::OutputTooLarge { agent: "Codex" }));
+    }
 
     /// A Codex session log: `session_meta` first.
     fn meta(cwd: &Path) -> String {
@@ -384,6 +419,7 @@ mod tests {
             run_id: "x".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         };
         let a = build_args(&r, Path::new("/tmp/l"));
         assert_eq!(&a[..3], &["exec", "resume", "th-1"]);

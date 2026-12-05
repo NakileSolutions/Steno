@@ -1,6 +1,8 @@
 //! Façade du cœur : état partagé (`Inner`) et API utilisée par l'app et la CLI.
 
 mod agent_run;
+mod bulk;
+mod capabilities;
 mod meetings;
 #[cfg(test)]
 mod privacy_tests;
@@ -8,16 +10,23 @@ mod projects;
 mod requests;
 mod run_scope;
 mod session;
+mod share;
+mod share_selection;
 mod system;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) use agent_run::AgentCall;
-pub(crate) use projects::join_series_project;
+pub use bulk::{BulkOutcome, MAX_BULK_IDS, SkipReason, Skipped};
+pub(crate) use bulk::{checked_meeting_ids, checked_project_ids};
+pub(crate) use capabilities::LOCAL_ONLY;
+pub use capabilities::{AgentCapabilities, LocalOnly};
+pub(crate) use projects::{MAX_NAME_CHARS as MAX_PROJECT_NAME_CHARS, join_series_project};
 pub(crate) use requests::{create_request, run_control};
 #[cfg(test)]
 pub(crate) use run_scope::pause;
 pub(crate) use run_scope::{RunOrigin, RunScope, SourcesChanged};
+pub(crate) use share_selection::{checked_archive_meeting_ids, checked_archive_project_ids};
 
 use crate::agents::{self, AgentAdapter};
 use crate::db::Db;
@@ -72,6 +81,8 @@ pub(crate) struct Inner {
     pub update: Mutex<crate::updates::UpdateStatus>,
     /// Derniers événements du calendrier reçus du sidecar.
     pub calendar_cache: Mutex<Vec<crate::planning::CalendarEvent>>,
+    /// Download of the local model in progress or last ended, and how to stop it.
+    pub(crate) local_download: Mutex<Option<(crate::local_model::Download, CancellationToken)>>,
     pub(super) meeting_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub live_state: Mutex<LiveState>,
     pub live: Mutex<Option<LiveHandle>>,
@@ -122,13 +133,11 @@ impl Inner {
         Ok(true)
     }
 
-    /// Jobs left `running` by a process that stopped go back to `pending` (abandoned after 3
-    /// attempts). Only the heartbeat owner may call it: another process's jobs are running.
+    /// Jobs left `running` by a process that stopped go back to `pending`; those abandoned after
+    /// 3 attempts end as failed jobs do ([`crate::jobs::recover_jobs`]). Only the heartbeat owner
+    /// may call it: another process's jobs are running.
     pub(crate) fn recover_jobs(&self) {
-        let abandoned = crate::i18n_messages::localize(self.lang(), crate::jobs::ABANDONED);
-        if let Err(e) = self.db.recover_jobs(&abandoned) {
-            tracing::error!("interrupted jobs not recovered: {e:#}");
-        }
+        crate::jobs::recover_jobs(self);
     }
 
     /// Records the result of a heartbeat beat; taking the heartbeat over wakes the job runner.
@@ -357,6 +366,7 @@ impl Core {
                 report_now: Mutex::new(Default::default()),
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
+                local_download: Mutex::new(None),
                 meeting_locks: Mutex::new(HashMap::new()),
                 live_state: Mutex::new(LiveState::default()),
                 live: Mutex::new(None),
@@ -485,8 +495,8 @@ impl Core {
     }
 
     /// Runs pending jobs in a tracked background task until `request_id` is answered (CLI while
-    /// the app is not running): older jobs first, as the queue orders them, and none after the
-    /// answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
+    /// the app is not running): requests first, then older jobs, as the queue orders them, and
+    /// none after the answer or the shutdown. `shutdown_and_wait` waits for the job in progress.
     pub fn spawn_jobs_until_answered(&self, request_id: &str) {
         let (inner, rid) = (self.inner.clone(), request_id.to_string());
         self.inner.tasks.spawn(async move {

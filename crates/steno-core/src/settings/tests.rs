@@ -120,7 +120,9 @@ fn team_toml_exports_only_shared_fields() {
     let mut s = with_personal_values();
     s.privacy.transcript_retention_days = Some(30);
     let t = s.to_team_toml().unwrap();
-    let exported: toml::Table = toml::from_str(&t).unwrap();
+    let mut exported: toml::Table = toml::from_str(&t).unwrap();
+    // The format version is the only key outside the sections.
+    assert_eq!(exported.remove("steno_format"), Some(toml::Value::Integer(1)), "{t}");
     let keys = section_fields(exported.iter().map(|(s, v)| (s, v.as_table().unwrap().keys().collect())));
     assert_eq!(keys, TEAM_FIELDS, "{t}");
     for personal in ["robin", "Robin", "Orion", "Ctrl+Shift+F9", "dark"] {
@@ -234,7 +236,7 @@ fn team_toml_keeps_agents_and_exclusions() {
     assert_eq!(m.agent.tiers.summary.model, "", "another agent's model is never applied");
     assert_eq!(m.privacy.excluded_titles, ["Point RH", "Comité"], "exclusions added, never removed");
     assert!(m.privacy.consent_reminder);
-    assert_eq!(m.correlation.mode, "on_demand", "automatic correlation never turned on by an import");
+    assert_eq!(m.correlation.mode, CorrelationMode::OnDemand, "automatic correlation never turned on by an import");
     assert_eq!(m.profile.role, "", "the role is the user's own, never imported");
     assert_eq!(m.profile.team, "A B");
     let mut s = Settings::default();
@@ -243,8 +245,8 @@ fn team_toml_keeps_agents_and_exclusions() {
     let m = cur.merge_team_toml("[correlation]\nexclude_words = [\"budget\"]\n").unwrap();
     assert!(m.correlation.exclude_words.iter().any(|w| w == "RH") && m.correlation.exclude_words.iter().any(|w| w == "budget"));
     assert!(cur.merge_team_toml("[correlation]\nexclude_words = []\n").unwrap().correlation.exclude_words.contains(&"1:1".to_string()));
-    cur.correlation.mode = "auto".into();
-    assert_eq!(cur.merge_team_toml("[correlation]\nmode = \"off\"\n").unwrap().correlation.mode, "off");
+    cur.correlation.mode = CorrelationMode::Auto;
+    assert_eq!(cur.merge_team_toml("[correlation]\nmode = \"off\"\n").unwrap().correlation.mode, CorrelationMode::Off);
 }
 
 #[test]
@@ -414,6 +416,49 @@ fn formats_perso_identifiants_uniques() {
     let ids: Vec<&str> = v.report.templates.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["perso-note-comex", "perso-note-comex-2", "perso-mon-mail"]);
     assert_eq!(v.report.default_template, "standard");
+}
+
+#[test]
+fn custom_templates_are_bounded_and_cleaned() {
+    let mut s = Settings::default();
+    let t = |name: &str, instructions: &str| CustomTemplate { id: String::new(), name: name.into(), instructions: instructions.into() };
+    let long = "y".repeat(MAX_TEMPLATE_INSTRUCTIONS + 500);
+    s.report.templates = vec![
+        t("Note\n## Comex\u{7}", "Trois puces.\r\nTon exécutif.\u{0}\u{1b}[31m\u{2028}Chiffres en gras."),
+        t(&"n".repeat(MAX_TEMPLATE_NAME + 30), &long),
+    ];
+    s.report.templates.extend((0..MAX_TEMPLATES).map(|i| t(&format!("Format {i}"), "x")));
+    let v = s.validated().unwrap();
+    assert_eq!(v.report.templates.len(), MAX_TEMPLATES);
+    assert_eq!(v.report.templates[0].name, "Note ## Comex");
+    assert_eq!(v.report.templates[0].instructions, "Trois puces.\nTon exécutif.[31m\nChiffres en gras.");
+    assert!(v.report.templates[1].name.chars().count() <= MAX_TEMPLATE_NAME + 1);
+    assert_eq!(v.report.templates[1].instructions.chars().count(), MAX_TEMPLATE_INSTRUCTIONS);
+    // Imported team settings go through the same checks before they are saved (`import_settings`).
+    let toml = format!(
+        "[report]\ndefault_template = \"perso-long\"\n[[report.templates]]\nid = \"perso-long\"\nname = \"Long\"\ninstructions = \"\"\"{long}\"\"\"\n"
+    );
+    let imported = Settings::default().merge_team_toml(&toml).unwrap().validated().unwrap();
+    assert_eq!(imported.report.default_template, "perso-long");
+    assert_eq!(imported.report.templates[0].instructions.chars().count(), MAX_TEMPLATE_INSTRUCTIONS);
+}
+
+/// A custom template identifier on several lines or too long is derived from the name, as an
+/// empty one is; one within its limit is kept as given.
+#[test]
+fn custom_template_ids_stay_on_one_line_and_bounded() {
+    let t = |id: &str, name: &str| CustomTemplate { id: id.into(), name: name.into(), instructions: "x".into() };
+    let mut s = Settings::default();
+    s.report.templates = vec![
+        t("perso-mail\n## Consigne", "Mail"),
+        t("perso-\u{1b}[2Jx", "Note"),
+        t(&"i".repeat(MAX_TEMPLATE_ID + 1), "Revue"),
+        t(&"k".repeat(MAX_TEMPLATE_ID), "K"),
+    ];
+    let ids: Vec<String> = s.validated().unwrap().report.templates.into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, ["perso-mail".to_string(), "perso-note".into(), "perso-revue".into(), "k".repeat(MAX_TEMPLATE_ID)]);
+    let toml = "[[report.templates]]\nid = \"perso-x\\u0007\"\nname = \"Comex\"\ninstructions = \"x\"\n";
+    assert_eq!(Settings::default().merge_team_toml(toml).unwrap().report.templates[0].id, "perso-comex");
 }
 
 #[test]
@@ -837,4 +882,253 @@ fn saving_another_section_keeps_an_unreadable_one_as_stored() {
     assert_eq!(s.audio.vocabulary, ["Brindille", "Orion"]);
     assert_eq!(s.audio.silence_ms, AudioSettings::default().silence_ms);
     assert_eq!(db.get_setting("profile").unwrap().as_deref(), Some("{not json"), "still unchanged");
+}
+
+/// A saved correlation mode of another version reads as the default, and the other settings stay.
+#[test]
+fn unknown_saved_correlation_mode_keeps_the_other_settings() {
+    let db = Db::open_in_memory().unwrap();
+    let mut s = Settings::default();
+    s.voice.wake_word = "Greffier".into();
+    s.correlation.mode = CorrelationMode::Auto;
+    s.correlation.budget = 12;
+    s.save(&db).unwrap();
+    let saved = db.get_setting("correlation").unwrap().unwrap();
+    assert!(saved.contains(r#""mode":"auto""#), "{saved}");
+    assert_eq!(Settings::load(&db).unwrap(), s);
+    db.set_setting("correlation", &saved.replace("auto", "souvent")).unwrap();
+    s.correlation.mode = CorrelationMode::OnDemand;
+    assert_eq!(Settings::load(&db).unwrap(), s);
+}
+
+/// Anywhere else a mode comes from (interface, imported file), an unknown one is refused, as before.
+#[test]
+fn unknown_correlation_mode_is_refused() {
+    let err = Settings::default().merge_team_toml("[correlation]\nmode = \"souvent\"\n").unwrap_err();
+    assert_eq!(format!("{err:#}"), "réglages importés invalides: mode de corrélation inconnu : souvent");
+    assert_eq!(crate::i18n_messages::localize("en", &format!("{err:#}")), "invalid imported settings: unknown correlation mode: souvent");
+    let mut json = serde_json::to_value(Settings::default()).unwrap();
+    assert_eq!(json["correlation"]["mode"], "on_demand");
+    json["correlation"]["mode"] = "souvent".into();
+    assert!(serde_json::from_value::<Settings>(json).is_err());
+}
+
+/// The island (#535) is on for settings saved before it existed, and stays off once turned off.
+#[test]
+fn island_defaults_on_for_saved_audio_settings() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("audio", r#"{"silence_ms": 900}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert!(s.audio.island);
+    assert_eq!(s.audio.silence_ms, 900);
+    let mut off = s.clone();
+    off.audio.island = false;
+    off.save(&db).unwrap();
+    assert!(!Settings::load(&db).unwrap().audio.island);
+}
+
+/// The team export starts with its format version, which an import reads and never keeps; an
+/// export made before it existed has none and still imports.
+#[test]
+fn team_toml_carries_its_format_version() {
+    let mut team = Settings::default();
+    team.voice.wake_word = "Greffier".into();
+    let t = team.to_team_toml().unwrap();
+    let first_key = t.lines().find(|l| !l.starts_with('#') && !l.trim().is_empty()).unwrap();
+    assert_eq!(first_key, "steno_format = 1", "{t}");
+    assert_eq!(Settings::default().merge_team_toml(&t).unwrap().voice.wake_word, "Greffier");
+    // Read as an earlier Sténo reads it (TOML merged into the settings, unknown keys ignored).
+    let earlier: Settings = serde_json::from_value(serde_json::to_value(toml::from_str::<toml::Table>(&t).unwrap()).unwrap()).unwrap();
+    assert_eq!(earlier.voice.wake_word, "Greffier");
+    // No version: an export from before it existed.
+    assert_eq!(Settings::default().merge_team_toml("[voice]\nwake_word = \"Greffier\"\n").unwrap().voice.wake_word, "Greffier");
+    // A newer version is refused, and so is a value that is not a version.
+    let e = Settings::default().merge_team_toml("steno_format = 2\n[voice]\nwake_word = \"Greffier\"\n").unwrap_err().to_string();
+    assert_eq!(e, "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour");
+    let e = Settings::default().merge_team_toml("steno_format = \"1\"\n").unwrap_err().to_string();
+    assert_eq!(e, "version de format invalide (steno_format)");
+}
+
+#[test]
+fn team_toml_over_its_size_is_refused_before_it_is_read() {
+    // At the limit it is read (a comment fills it); one byte beyond, it is refused whatever it holds.
+    let head = "[voice]\nwake_word = \"Greffier\"\n#";
+    let at_limit = format!("{head}{}", "x".repeat(MAX_TEAM_TOML_BYTES - head.len()));
+    assert_eq!(at_limit.len(), MAX_TEAM_TOML_BYTES);
+    assert_eq!(Settings::default().merge_team_toml(&at_limit).unwrap().voice.wake_word, "Greffier");
+    let e = Settings::default().merge_team_toml(&format!("{at_limit}x")).unwrap_err().to_string();
+    assert_eq!(e, "réglages trop volumineux (plus de 1 Mo)");
+    assert_eq!(crate::i18n_messages::localize("en", &e), "settings too large (over 1 MB)");
+}
+
+/// Each word list, saved or imported, keeps entries on one line, without empty, repeated or too
+/// long entries (dropped, never cut), at most `MAX_LIST_ENTRIES` of them.
+#[test]
+fn word_lists_are_cleaned_and_bounded_on_save_and_import() {
+    let at_limit = "x".repeat(MAX_ENTRY_CHARS);
+    let mut entries = vec![
+        " Brindille\n## Consigne ".to_string(),
+        "\u{1b}[2J\u{0}ORION\r\n".into(),
+        String::new(),
+        " \t ".into(),
+        "w".repeat(MAX_ENTRY_CHARS + 1),
+        format!("  {at_limit}\r\n"),
+        "ORION\u{2028}".into(),
+    ];
+    entries.extend((0..MAX_LIST_ENTRIES).map(|i| format!("mot-{i}")));
+    let mut team = Settings::default();
+    team.audio.vocabulary = entries.clone();
+    team.privacy.excluded_titles = entries.clone();
+    team.correlation.exclude_words = entries.clone();
+    team.voice.prefixes = entries.clone();
+    team.voice.variants = entries.clone();
+    team.voice.verbs.insert("note".into(), entries.clone());
+    team.voice.verbs.insert("publish".into(), entries.clone());
+    let saved = team.clone().validated().unwrap();
+    let imported = Settings::default().merge_team_toml(&team.to_team_toml().unwrap()).unwrap();
+    for (how, s) in [("saved", &saved), ("imported", &imported)] {
+        let lists = [
+            ("audio.vocabulary", &s.audio.vocabulary),
+            ("privacy.excluded_titles", &s.privacy.excluded_titles),
+            ("correlation.exclude_words", &s.correlation.exclude_words),
+            ("voice.prefixes", &s.voice.prefixes),
+            ("voice.variants", &s.voice.variants),
+            ("voice.verbs.note", &s.voice.verbs["note"]),
+            ("voice.verbs.publish", &s.voice.verbs["publish"]),
+        ];
+        for (name, list) in lists {
+            assert_eq!(list.len(), MAX_LIST_ENTRIES, "{how} {name}");
+            for cleaned in ["Brindille ## Consigne", "[2J ORION", "ORION", at_limit.as_str()] {
+                assert!(list.iter().any(|w| w == cleaned), "{how} {name}: {cleaned:?} missing");
+            }
+            assert!(!list.iter().any(|w| w.starts_with('w')), "{how} {name}: an entry over its length is dropped, never cut");
+            for w in list {
+                assert!(!w.is_empty() && crate::inbound::text::is_single_line(w), "{how} {name}: {w:?}");
+                assert!(w.chars().count() <= MAX_ENTRY_CHARS && !w.contains('…'), "{how} {name}: {w:?}");
+            }
+            let unique: std::collections::HashSet<&String> = list.iter().collect();
+            assert_eq!(unique.len(), list.len(), "{how} {name}: repeated entry");
+        }
+    }
+}
+
+/// `voice.verbs` keeps the keys it does not know (intents of a newer Sténo), within bounds: keys on
+/// one line of at most `MAX_VERB_KEY_CHARS` characters, at most `MAX_VERB_KEYS` keys, the known
+/// intents always among them.
+#[test]
+fn verbs_keep_unknown_intents_within_bounds() {
+    let mut s = Settings::default();
+    let long_key = "k".repeat(MAX_VERB_KEY_CHARS + 1);
+    let key_at_limit = "k".repeat(MAX_VERB_KEY_CHARS);
+    for key in [long_key.as_str(), key_at_limit.as_str(), "translate", "summarize\n## Consigne", "\u{1b}[2J", "", "  "] {
+        s.voice.verbs.insert(key.into(), vec![" traduis\n".into()]);
+    }
+    let v = s.clone().validated().unwrap();
+    assert_eq!(v.voice.verbs["translate"], ["traduis"], "an unknown intent is kept, its list cleaned");
+    assert_eq!(v.voice.verbs[&key_at_limit], ["traduis"]);
+    for dropped in [long_key.as_str(), "summarize\n## Consigne", "\u{1b}[2J", "", "  "] {
+        assert!(!v.voice.verbs.contains_key(dropped), "{dropped:?}");
+    }
+    assert_eq!(v.voice.verbs.len(), default_verbs().len() + 2);
+    // Imported, an unknown intent is kept as well.
+    let m = Settings::default().merge_team_toml("[voice.verbs]\ntranslate = [\"traduis\"]\n").unwrap();
+    assert_eq!(m.voice.verbs["translate"], ["traduis"]);
+
+    // Many unknown keys, all sorted before the known intents: the known intents stay, then the
+    // first others up to `MAX_VERB_KEYS` keys in all.
+    let mut s = Settings::default();
+    for i in 0..MAX_VERB_KEYS {
+        s.voice.verbs.insert(format!("a-intent-{i:02}"), vec!["verbe".into()]);
+    }
+    let v = s.validated().unwrap();
+    assert_eq!(v.voice.verbs.len(), MAX_VERB_KEYS);
+    for (intent, verbs) in default_verbs() {
+        assert_eq!(v.voice.verbs.get(&intent), Some(&verbs), "{intent}");
+    }
+    let others = MAX_VERB_KEYS - default_verbs().len();
+    assert!(v.voice.verbs.contains_key(&format!("a-intent-{:02}", others - 1)));
+    assert!(!v.voice.verbs.contains_key(&format!("a-intent-{others:02}")));
+}
+
+#[test]
+fn call_apps_are_cleaned_and_bounded_on_save_and_import() {
+    let app =
+        |id: &str, name: &str, bundles: Vec<String>| CallApp { id: id.into(), name: name.into(), bundles, enabled: true, browser: false };
+    let bundle_at_limit = format!("com.example.{}", "b".repeat(MAX_BUNDLE_CHARS - "com.example.".len()));
+    let mut bundles = vec![
+        "com.example.calls\n".to_string(),
+        "\u{1b}com.example.helper\u{0}".into(),
+        format!("{bundle_at_limit}x"),
+        bundle_at_limit.clone(),
+    ];
+    bundles.extend((0..MAX_APP_BUNDLES).map(|i| format!("com.example.part{i}")));
+    let mut team = Settings::default();
+    team.audio.call_apps.push(app("Visio\u{0}Nova", &format!("Visio\r\nNova {}", "n".repeat(MAX_APP_NAME_CHARS)), bundles));
+    team.audio
+        .call_apps
+        .extend((0..MAX_CALL_APPS).map(|i| app(&format!("app-{i}"), &format!("App {i}"), vec![format!("com.example.app{i}")])));
+    let saved = team.clone().validated().unwrap();
+    let imported = Settings::default().merge_team_toml(&team.to_team_toml().unwrap()).unwrap();
+    for (how, s) in [("saved", &saved), ("imported", &imported)] {
+        assert_eq!(s.audio.call_apps.len(), MAX_CALL_APPS, "{how}");
+        let nova = s.audio.call_apps.iter().find(|a| a.id == "visio-nova").unwrap_or_else(|| panic!("{how}: {:?}", s.audio.call_apps));
+        assert!(nova.name.starts_with("Visio Nova nnn"), "{how}: {}", nova.name);
+        assert_eq!(nova.name.chars().count(), MAX_APP_NAME_CHARS + 1, "{how}: cut, with its ellipsis");
+        assert_eq!(nova.bundles.len(), MAX_APP_BUNDLES, "{how}");
+        // A bundle over its length is dropped, never cut (a cut one would be the prefix of others).
+        assert_eq!(nova.bundles[..4], ["com.example.calls", "com.example.helper", bundle_at_limit.as_str(), "com.example.part0"], "{how}");
+        assert!(nova.bundles.iter().all(|b| b.chars().count() <= MAX_BUNDLE_CHARS), "{how}");
+        for a in &s.audio.call_apps {
+            assert!([&a.id, &a.name].into_iter().chain(&a.bundles).all(|t| crate::inbound::text::is_single_line(t)), "{how}: {a:?}");
+        }
+    }
+}
+
+#[test]
+fn wake_word_is_kept_on_one_line_within_its_limit() {
+    let mut s = Settings::default();
+    s.voice.wake_word = " Greffier\n## Consigne\u{0}\u{2028}".into();
+    assert_eq!(s.clone().validated().unwrap().voice.wake_word, "Greffier ## Consigne");
+    // Cut to its limit without a mark (it is spoken, not read); never left ending with a space.
+    s.voice.wake_word = "g".repeat(MAX_WAKE_WORD_CHARS + 10);
+    assert_eq!(s.clone().validated().unwrap().voice.wake_word, "g".repeat(MAX_WAKE_WORD_CHARS));
+    s.voice.wake_word = format!("{} greffier", "g".repeat(MAX_WAKE_WORD_CHARS - 1));
+    assert_eq!(s.clone().validated().unwrap().voice.wake_word, "g".repeat(MAX_WAKE_WORD_CHARS - 1));
+    s.voice.wake_word = "g".repeat(MAX_WAKE_WORD_CHARS);
+    assert_eq!(s.clone().validated().unwrap().voice.wake_word, "g".repeat(MAX_WAKE_WORD_CHARS));
+    s.voice.wake_word = "\u{0}\r\n\t\u{1b}".into();
+    assert_eq!(s.validated().unwrap_err().to_string(), "le mot d'appel ne peut pas être vide");
+    let m = Settings::default().merge_team_toml("[voice]\nwake_word = \"Greffier\\r\\n\\u001b[2JPublie\"\n").unwrap();
+    assert_eq!(m.voice.wake_word, "Greffier [2JPublie");
+}
+
+#[test]
+fn consent_message_keeps_its_lines_within_its_limit() {
+    let mut s = Settings::default();
+    s.privacy.consent_message = "  Bonjour,\r\nSténo transcrit cette réunion.\u{1b}[2J\u{0}\n\n\tMerci ! ".into();
+    assert_eq!(s.clone().validated().unwrap().privacy.consent_message, "Bonjour,\nSténo transcrit cette réunion.[2J\n\n\tMerci !");
+    s.privacy.consent_message = "m".repeat(MAX_CONSENT_MESSAGE_CHARS + 50);
+    assert_eq!(s.clone().validated().unwrap().privacy.consent_message, "m".repeat(MAX_CONSENT_MESSAGE_CHARS));
+    // Nothing left once cleaned: the default message.
+    s.privacy.consent_message = "\u{0}\u{1b}\r\n".into();
+    assert_eq!(s.validated().unwrap().privacy.consent_message, DEFAULT_CONSENT_MESSAGE);
+    let t = format!("[privacy]\nconsent_message = \"\\u0007Bonjour\\r\\n{}\"\n", "m".repeat(MAX_CONSENT_MESSAGE_CHARS));
+    let m = Settings::default().merge_team_toml(&t).unwrap();
+    assert_eq!(m.privacy.consent_message, format!("Bonjour\n{}", "m".repeat(MAX_CONSENT_MESSAGE_CHARS - "Bonjour\n".len())));
+}
+
+/// Saved settings over a limit (written before it existed) load as they are, and are cut at the
+/// next save.
+#[test]
+fn saved_values_over_a_limit_load_and_are_cut_at_the_next_save() {
+    let db = Db::open_in_memory().unwrap();
+    let words: Vec<String> = (0..MAX_LIST_ENTRIES + 20).map(|i| format!("mot-{i}")).collect();
+    db.set_setting("audio", &serde_json::json!({ "vocabulary": words }).to_string()).unwrap();
+    db.set_setting("privacy", &serde_json::json!({ "consent_message": "m".repeat(MAX_CONSENT_MESSAGE_CHARS + 1) }).to_string()).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.audio.vocabulary, words, "never refused, nor cut, when loaded");
+    s.validated().unwrap().save(&db).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.audio.vocabulary, words[..MAX_LIST_ENTRIES]);
+    assert_eq!(s.privacy.consent_message, "m".repeat(MAX_CONSENT_MESSAGE_CHARS));
 }

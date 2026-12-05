@@ -300,6 +300,23 @@ test.describe('écoute', () => {
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
   });
 
+  test('sidebar: listening, pending requests and the live meeting have text for screen readers (#269)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    // Visible-to-AT text inside the link, not an `aria-label` on a plain span (ignored by most screen readers).
+    const liveLink = nav(page).getByRole('link', { name: /^En direct.*Écoute en cours/ });
+    await expect(liveLink).toContainText('Écoute en cours');
+    await expect(
+      nav(page).getByRole('list', { name: 'Réunions récentes' }).getByRole('link', { name: /Réunion en cours/ }),
+    ).toHaveCount(1);
+    await live.getByLabel('Demander à Sténo').fill('Qu’a-t-on décidé pour la démo ?');
+    await live.getByRole('button', { name: 'Envoyer' }).click();
+    await expect(nav(page).getByRole('link', { name: /^En direct.*1 demande en cours/ })).toContainText('1 demande en cours');
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
   test('réunion en présentiel, pause, micro coupé et rappel aux participants', async ({ page }) => {
     await open(page, '/live');
     const live = main(page);
@@ -359,6 +376,20 @@ test.describe('réglages', () => {
     await page.getByLabel('Verbes : Arrêter l’écoute : ajouter').press('Enter');
     await page.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+  });
+
+  test('voice: changing the wake word flags the old one’s variants and removes them in one click (#480)', async ({ page }) => {
+    await open(page, '/settings?section=voice');
+    const variants = page.getByRole('group', { name: 'Variantes' });
+    await expect(variants.getByRole('button', { name: 'Retirer stenau', exact: true })).toBeVisible();
+    const remove = page.getByRole('button', { name: 'Retirer les variantes de « Sténo »' });
+    await expect(remove).toHaveCount(0);
+
+    await page.locator('#wake').fill('Ada');
+    await expect(page.getByText('Ces variantes de « Sténo » déclenchent toujours les commandes : steno, stenau, stenot.')).toBeVisible();
+    await remove.click();
+    for (const v of ['steno', 'stenau', 'stenot']) await expect(variants.getByRole('button', { name: `Retirer ${v}`, exact: true })).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
   });
 
   test('audio : plus de démarrage ni d’arrêt automatiques', async ({ page }) => {
@@ -792,6 +823,42 @@ test('interface en anglais : Réglages → Profil → Langue', async ({ page }) 
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
 });
 
+test('English interface: the stop hint and the voice stop command are in English (#443)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  await page.getByLabel('Langue').selectOption('en');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  const enNav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(enNav.getByRole('link', { name: 'Meetings', exact: true })).toBeVisible();
+  await page.goto('/#/live');
+  const live = main(page);
+  await live.getByRole('button', { name: 'Start listening' }).click();
+  await expect(live.getByText('To stop: button, ⌃⌥S, or say “Sténo, stop listening”')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, stop listening.'));
+  await expect(live.getByRole('button', { name: 'Stop listening' })).toHaveCount(0);
+});
+
+test('leaving Settings with unsaved changes asks first (#470)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const role = page.getByLabel('Rôle', { exact: true });
+  const saved = await role.inputValue();
+  await role.fill('Architecte des nuages');
+  const ask = page.getByRole('dialog', { name: 'Enregistrer les modifications des réglages ?' });
+
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(role).toHaveValue('Architecte des nuages');
+
+  await page.locator('body').press('ControlOrMeta+1');
+  await ask.getByRole('button', { name: 'Ne pas enregistrer', exact: true }).click();
+  await expect(page).toHaveURL(/#\/meetings$/);
+  await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+  await page.getByRole('link', { name: 'Profil', exact: true }).click();
+  await expect(role).toHaveValue(saved);
+});
+
 test('phase 3 : réunion du calendrier préparée avec l’IA puis démarrée', async ({ page }) => {
   await open(page, '/meetings');
   const list = page.getByRole('region', { name: 'Liste des réunions' });
@@ -875,6 +942,13 @@ test.describe('Linux', () => {
     await page.goto('/?platform=linux#/settings?section=permissions');
     await expect(page.getByRole('heading', { name: 'Son et raccourcis' })).toBeVisible();
     await expect(page.getByText('/usr/bin/steno-app --show')).toBeVisible();
+  });
+
+  test('settings: on X11, Permissions says the global shortcuts work (#418)', async ({ page }) => {
+    await page.goto('/?platform=linux&session=x11#/settings?section=permissions');
+    await expect(page.getByText(/Les raccourcis globaux de Sténo fonctionnent\./)).toBeVisible();
+    await expect(page.getByText(/Raccourcis globaux indisponibles/)).toHaveCount(0);
+    await expect(page.getByText('/usr/bin/steno-app --toggle')).toBeVisible();
   });
 });
 
@@ -982,6 +1056,8 @@ test.describe('projets suggérés', () => {
 test.describe('projet au démarrage', () => {
   test('présélectionné d’après le titre, puis proposé pendant l’écoute', async ({ page }) => {
     await open(page, '/live');
+    // The fake backend starts with a detected Teams call, whose offer has no title field.
+    await page.evaluate(() => (window as unknown as { __stenoMock: { teams(active: boolean): boolean } }).__stenoMock.teams(false));
     const live = main(page);
     const picker = live.getByLabel('Projet de la réunion', { exact: true });
     await live.getByLabel('Titre de la réunion').fill('Daily ORION');
@@ -1212,6 +1288,25 @@ test.describe('modèles de projet', () => {
     expect(md).not.toContain('pagination par 1 000');
   });
 
+  test('menu actions of a project, with the keyboard', async ({ page }) => {
+    await open(page, '/projects/1');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const trigger = detail.getByRole('button', { name: 'Actions du projet' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const items = page.getByRole('menuitem');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('menu')).toBeHidden();
+  });
+
   test('exporter un projet comme modèle, puis l’importer', async ({ page }) => {
     await open(page, '/projects/2');
     const detail = page.getByRole('region', { name: 'Détail du projet' });
@@ -1226,6 +1321,102 @@ test.describe('modèles de projet', () => {
     await expect(page).toHaveURL(/#\/projects\/3\?tab=context/);
     await expect(detail.getByRole('heading', { name: 'Brindille 2027', exact: true })).toBeVisible();
     await expect(detail.getByText('Format : Point client')).toBeVisible();
+  });
+});
+
+test.describe('IA locale (comptes rendus seulement)', () => {
+  test('catalogue, téléchargement, puis questions grisées avec une explication', async ({ page }) => {
+    await open(page, '/settings?section=agent');
+    // Catalogue: size, memory and what this machine can run; nothing downloaded beforehand.
+    const local = page.locator('[data-section="local-models"]');
+    await expect(local.locator('[data-model]')).toHaveCount(4);
+    // Experimental: said next to the section title and in a one-line note.
+    await expect(page.locator('#local-ai [data-experimental]')).toHaveText('Expérimental');
+    await expect(local.locator('[data-experimental-note]')).toContainText('pas encore mesurée');
+    await expect(local.locator('[data-family]')).toHaveText(['Famille A', 'Famille B']);
+    const balanced = local.locator('[data-model="moyen-8b"]');
+    await expect(balanced).toContainText('5,2 Go à télécharger');
+    await expect(balanced).toContainText('Qualité mesurée : 80/100');
+    await expect(local.locator('[data-model="grand-14b"]')).toContainText('Trop gros pour cet ordinateur');
+    await balanced.getByRole('button', { name: 'Télécharger (5,2 Go)' }).click();
+    await expect(balanced.getByText('Téléchargé', { exact: true })).toBeVisible();
+    await expect(balanced.getByRole('button', { name: 'Supprimer Modèle équilibré 8B' })).toBeVisible();
+
+    // The local AI as the default agent: an explicit notice, and never offered for searches.
+    await page.getByText(/^Autres agents/).click();
+    await page.locator('label[data-agent="local"]').click();
+    await expect(page.locator('[data-local-only]')).toBeVisible();
+    const search = page.getByRole('group', { name: 'Recherches et corrélation' });
+    await search.getByRole('button', { name: /^Agent : / }).click();
+    await expect(page.getByRole('listbox', { name: 'Agent' }).getByRole('option', { name: 'IA locale (comptes rendus)', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+
+    // Correlation: greyed out, the reason on hover and on keyboard focus (read by screen readers).
+    await page.goto('/#/meetings/daily-orion');
+    const correlate = page.getByRole('button', { name: 'Corréler' });
+    await expect(correlate).toBeDisabled();
+    const gate = page.locator('[data-unavailable="local-ai"]').filter({ has: correlate });
+    const tip = gate.getByRole('tooltip');
+    await expect(tip).toBeHidden();
+    await gate.hover();
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText('Indisponible avec l’IA locale');
+    await expect(gate).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!);
+    await page.mouse.move(0, 0);
+    await gate.focus();
+    await expect(tip).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tip).toBeHidden();
+    // Regenerating the summary stays available: the local AI writes it.
+    await expect(page.getByRole('button', { name: 'Régénérer' })).toBeEnabled();
+
+    // The question box of the live screen.
+    await page.goto('/#/live');
+    await main(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    await expect(page.locator('#live-ask')).toBeDisabled();
+    await main(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
+  test('réunion confidentielle : compte rendu par l’IA locale seulement (D-001)', async ({ page }) => {
+    // Without a local model: no summary for a confidential meeting.
+    await open(page, '/meetings/daily-orion');
+    const detail = page.getByRole('region', { name: 'Détail de la réunion' });
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('ni compte rendu, ni corrélation, ni demande');
+    await dialog.getByRole('button', { name: 'Marquer confidentielle' }).click();
+    await expect(page.getByRole('button', { name: 'Régénérer' })).toBeDisabled();
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+
+    // A downloaded model: the setting is on by default, and the local AI writes the summary.
+    await page.goto('/#/settings?section=privacy');
+    await expect(page.getByRole('switch', { name: 'Compte rendu local pour les réunions confidentielles' })).toBeChecked();
+    await page.goto('/#/settings?section=agent');
+    const balanced = page.locator('[data-model="moyen-8b"]');
+    await balanced.getByRole('button', { name: 'Télécharger (5,2 Go)' }).click();
+    await expect(balanced.getByText('Téléchargé', { exact: true })).toBeVisible();
+    await page.goto('/#/meetings/daily-orion');
+    await detail.getByRole('button', { name: 'Réunion confidentielle' }).click();
+    // Its summary was written by the cloud agent before: said so; a new version is the local AI's.
+    await expect(dialog).toContainText('déjà rédigé par votre agent IA, reste consultable');
+    await dialog.getByRole('button', { name: 'Marquer confidentielle' }).click();
+    await expect(page.getByRole('button', { name: 'Corréler' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Régénérer' }).click();
+    await expect(detail.getByText(/Généré par IA locale/)).toBeVisible({ timeout: 8000 });
+  });
+
+  test('panneau de barre de menu : demande rapide grisée', async ({ page }) => {
+    await page.goto('/#/settings?section=agent');
+    await page.getByText(/^Autres agents/).click();
+    await page.locator('label[data-agent="local"]').click();
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 520 });
+    await page.goto('/#/tray');
+    await expect(page.getByLabel('Demande rapide')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Démarrer l’écoute' })).toBeEnabled();
   });
 });
 

@@ -7,7 +7,7 @@
 //! - sinon, **version précompilée** : `scripts/install.sh` (embarqué dans ce binaire, donc la
 //!   version installée, déjà vérifiée) télécharge le paquet de la release, vérifie son
 //!   attestation GitHub (dépôt, workflow de release, tag) et l'installe ; sur macOS, l'app est
-//!   signée sur place avec l'identité locale « Steno Local Signing ».
+//!   signée sur place avec l'identité locale « Steno Local Signing 2 ».
 //!
 //! L'app installée est remplacée à la fin seulement : un échec laisse la version courante en
 //! place. Le redémarrage reste à l'initiative de l'utilisateur (jamais pendant une réunion).
@@ -166,6 +166,32 @@ fn parse_release(json: &str) -> Result<Option<Release>> {
     Ok((!r.draft && !r.prerelease).then_some(r))
 }
 
+/// Longest release page link kept, in bytes.
+const MAX_RELEASE_URL_BYTES: usize = 500;
+/// Longest release notes kept, in characters.
+const MAX_RELEASE_NOTES_CHARS: usize = 20_000;
+/// Longest publication date kept, in bytes: an RFC 3339 time with nanoseconds and an offset holds 35.
+const MAX_RELEASE_DATE_BYTES: usize = 64;
+
+/// What the interface is given of a release (docs/contracts.md §9, Update metadata): its page
+/// only when it is an https link to this repository's releases on github.com, its notes with their
+/// line breaks written `\n` and cut to their limit, its date only when it is an RFC 3339 time.
+fn release_page(url: &str) -> Option<String> {
+    let url = crate::inbound::url::checked_url(url, MAX_RELEASE_URL_BYTES, &["https"])?;
+    let releases = format!("https://github.com/{REPO}/releases/");
+    url.get(..releases.len()).is_some_and(|start| start.eq_ignore_ascii_case(&releases)).then_some(url)
+}
+
+/// The release notes as they are shown (see [`release_page`]); `None` when empty.
+fn release_notes(body: &str) -> Option<String> {
+    Some(crate::inbound::text::block(body, MAX_RELEASE_NOTES_CHARS)).filter(|n| !n.is_empty())
+}
+
+/// The publication date as it is shown (see [`release_page`]).
+fn release_date(at: &str) -> Option<String> {
+    (at.len() <= MAX_RELEASE_DATE_BYTES && crate::inbound::date::rfc3339("published_at", at).is_ok()).then(|| at.to_string())
+}
+
 /// Dernière version publiée. `Ok(None)` : aucune version publiée.
 fn fetch_latest() -> Result<Option<Release>> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
@@ -234,21 +260,43 @@ pub(crate) fn initial_status() -> UpdateStatus {
 
 /// Vérifie la dernière version publiée ; notifie une seule fois par nouvelle version.
 pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
-    // Test and switch to "checking" under a single lock: an install that starts at the same
-    // moment is never overwritten.
-    let installing = {
-        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
-        let installing = u.state == "installing";
-        if !installing {
-            u.state = "checking".into();
-        }
-        installing
-    };
-    if installing {
+    if !start_check(inner) {
         return Ok(inner.update_status());
     }
-    inner.set_update(|_| {});
     let res = tokio::task::spawn_blocking(fetch_latest).await.context("vérification interrompue")?;
+    finish_check(inner, res)
+}
+
+/// Starts a check; `false` when an install is running (no check then). Test and switch to
+/// "checking" under a single lock: an install that starts at the same moment is never overwritten.
+/// An update installed and waiting for a restart keeps its state: "Restart" stays offered, and
+/// the version is not offered for install again.
+fn start_check(inner: &Inner) -> bool {
+    let switched = {
+        let mut u = inner.update.lock().unwrap_or_else(|e| e.into_inner());
+        match u.state.as_str() {
+            "installing" => return false,
+            "installed" => false,
+            _ => {
+                u.state = "checking".into();
+                true
+            }
+        }
+    };
+    if switched {
+        inner.set_update(|_| {});
+    }
+    true
+}
+
+/// The state this check must not replace: an install in progress, or one done that waits for a
+/// restart (until then, the running binary is still `CURRENT`).
+fn kept_by_check(state: &str) -> bool {
+    matches!(state, "installing" | "installed")
+}
+
+/// Records the outcome of a check started by [`start_check`] (`res`: the latest published release).
+fn finish_check(inner: &Inner, res: Result<Option<Release>>) -> Result<UpdateStatus> {
     let dir = source_dir();
     let blocker = install_method().err();
     let fallback = fallback_here(&blocker);
@@ -257,17 +305,18 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
             // Only a strict `vX.Y.Z` tag is an offered version.
             let latest = rel.as_ref().map(|r| r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name).to_string()).filter(|v| valid_version(v));
             let available = latest.as_deref().map(|l| newer(l, CURRENT)).unwrap_or(false);
-            let was_installed = inner.update_status().state == "installed";
+            let mut was_installed = false;
             inner.set_update(|u| {
+                was_installed = u.state == "installed";
                 u.latest = latest.clone();
                 u.available = available;
-                u.url = rel.as_ref().and_then(|r| r.html_url.clone());
-                u.notes = rel.as_ref().and_then(|r| r.body.clone());
-                u.published_at = rel.as_ref().and_then(|r| r.published_at.clone());
+                u.url = rel.as_ref().and_then(|r| r.html_url.as_deref()).and_then(release_page);
+                u.notes = rel.as_ref().and_then(|r| r.body.as_deref()).and_then(release_notes);
+                u.published_at = rel.as_ref().and_then(|r| r.published_at.as_deref()).and_then(release_date);
                 u.checked_at = Some(crate::now_iso());
-                // An install started during the check keeps its state and its message.
-                if u.state != "installing" {
-                    u.state = if was_installed { "installed".into() } else { "idle".into() };
+                // An install started during the check, or done before it, keeps its state and its message.
+                if !kept_by_check(&u.state) {
+                    u.state = "idle".into();
                     u.source_dir = dir.as_ref().map(|d| d.display().to_string());
                     u.can_install = blocker.is_none();
                     u.prebuilt_fallback = fallback;
@@ -292,7 +341,7 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
         Err(e) => {
             let msg = format!("{e:#}");
             inner.set_update(|u| {
-                if u.state != "installing" {
+                if !kept_by_check(&u.state) {
                     u.state = "error".into();
                     u.message = Some(format!("Vérification impossible : {msg}"));
                 }
@@ -302,6 +351,11 @@ pub(crate) async fn check(inner: &Inner) -> Result<UpdateStatus> {
         }
     }
     Ok(inner.update_status())
+}
+
+/// The periodic check may install `st` on its own (automatic install on, no meeting in progress).
+fn auto_install_due(st: &UpdateStatus) -> bool {
+    st.available && st.can_install && st.state == "idle"
 }
 
 /// Vérification au démarrage puis toutes les 6 h ; installation automatique si demandée,
@@ -326,9 +380,7 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
                     }
                 };
                 if s.auto_install
-                    && st.available
-                    && st.can_install
-                    && st.state == "idle"
+                    && auto_install_due(&st)
                     && idle
                     && let Err(e) = install(inner.clone(), false).await
                 {

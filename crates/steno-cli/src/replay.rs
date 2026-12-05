@@ -58,9 +58,15 @@ fn calendar_reply(calendar: &[Value], from: Option<&str>, to: Option<&str>) -> V
     json!({"type": "calendar", "events": events})
 }
 
+/// Replay file read at most (bytes): about 190 times the 45-minute sample meeting
+/// (`fixtures/daily-45min.jsonl`, 87 KB), i.e. over 100 hours of meeting at the same pace.
+const MAX_REPLAY_BYTES: u64 = 16 * 1024 * 1024;
+
 /// `speed` : facteur d'accélération (0 = aussi vite que possible).
 pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
-    let text = std::fs::read_to_string(file).with_context(|| format!("lecture de {}", file.display()))?;
+    // Read with a bound: the size a file declares says nothing of a device or a pipe.
+    let bytes = steno_core::read_bounded_file(file, MAX_REPLAY_BYTES).with_context(|| format!("lecture de {}", file.display()))?;
+    let text = String::from_utf8(bytes).with_context(|| format!("{} n'est pas un fichier texte (UTF-8)", file.display()))?;
     let lines: Vec<Value> = text.lines().filter(|l| !l.trim().is_empty()).filter_map(|l| serde_json::from_str(l).ok()).collect();
     // `calendar` lines are the simulated calendar: they answer `calendar_events` and are not
     // replayed as events. With none, there is no calendar source (`calendar: unknown`).
@@ -96,19 +102,19 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
         match c.get("cmd").and_then(|x| x.as_str()).unwrap_or("") {
             "start" => {
                 *capturing = true;
-                emit(&json!({"type": "state", "state": "listening"}))
+                emit(&json!({"type": "state", "state": "listening"}));
             }
             "stop" => {
                 *capturing = false;
-                emit(&json!({"type": "state", "state": "stopped"}))
+                emit(&json!({"type": "state", "state": "stopped"}));
             }
             "pause" => {
                 *capturing = false;
-                emit(&json!({"type": "state", "state": "paused"}))
+                emit(&json!({"type": "state", "state": "paused"}));
             }
             "resume" => {
                 *capturing = true;
-                emit(&json!({"type": "state", "state": "listening"}))
+                emit(&json!({"type": "state", "state": "listening"}));
             }
             "aside" => *aside = c.get("on").and_then(|x| x.as_bool()).unwrap_or(false),
             // Liste des apps surveillées : le rejeu annonce les appels du fichier tels quels.
@@ -121,7 +127,7 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
             // Rejeu : pas d'audio, la transcription du fichier est gardée telle quelle.
             "retranscribe" => emit(&json!({"type": "retranscription", "meeting_id": c["meeting_id"], "items": []})),
             "calendar_events" => {
-                emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())))
+                emit(&calendar_reply(&calendar, c.get("from").and_then(|x| x.as_str()), c.get("to").and_then(|x| x.as_str())));
             }
             "permissions" | "request_permission" => emit(&permissions),
             "shutdown" => return false,

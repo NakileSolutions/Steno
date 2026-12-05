@@ -1,6 +1,7 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, tick } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, onResync } from '../lib/api';
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
@@ -19,6 +20,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
+  import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
 
@@ -34,8 +36,10 @@
   const inPerson = $derived(meeting?.call_app === ROOM);
   // Micro choisi débranché : le sidecar a repris le micro par défaut (liste relue à chaque réunion).
   let inputs = $state<AudioDevice[]>([]);
+  // The id, not the meeting: each `steno://live` event (sound levels, several a second) brings a new object.
+  const meetingId = $derived(meeting?.id ?? null);
   $effect(() => {
-    if (!meeting?.id || !prefs.inputDevice) return;
+    if (!meetingId || !prefs.inputDevice) return;
     api.listAudioDevices().then((d) => (inputs = d.inputs)).catch(() => {});
   });
   const micGone = $derived(isDeviceMissing(prefs.inputDevice, inputs));
@@ -92,15 +96,8 @@
   );
   let busy = $state(false);
 
-  /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
-  async function removeSegment(seg: Segment) {
-    try {
-      await api.deleteSegment(seg.id);
-      segments = segments.filter((x) => x.id !== seg.id);
-    } catch (e) {
-      toastError(e);
-    }
-  }
+  /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
+  const deletes = new SegmentDeletes();
 
   /** Donne un nom à un intervenant reconnu à la voix (« Intervenant 3 » → « Marie »). */
   async function renameSpeaker(label: string) {
@@ -124,14 +121,17 @@
     }
   }
 
-  async function loadMeeting(id: string) {
+  /** `resync`: reload after the event stream came back, without moving the reader. */
+  async function loadMeeting(id: string, resync = false) {
     loadedFor = id;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
+      if (loadedFor !== id) return;
       segments = segs;
       speakers = d.speakers;
       requests = d.requests;
-      stick = true;
+      if (!resync) stick = true;
+      if (!stick) return;
       await tick();
       scrollBottom(false);
     } catch (e) {
@@ -171,8 +171,15 @@
         if (i >= 0) requests[i] = r;
         else requests.push(r);
       }),
+      // Sentences and request updates sent while the event stream was down were missed.
+      onResync(() => {
+        if (meeting) loadMeeting(meeting.id, true);
+      }),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      uns.forEach((u) => u());
+      deletes.flush();
+    };
   });
 
   // Défilement automatique en cours : ses événements `scroll` ne détachent pas du direct.
@@ -189,7 +196,7 @@
     if (stick) unseen = 0;
   }
 
-  const visible = $derived(segments.filter((x) => !x.is_echo));
+  const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
   async function ask(e: SubmitEvent) {
@@ -434,7 +441,7 @@
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
                   </p>
                 </div>
-                <button class="del" onclick={() => removeSegment(seg)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+                <button class="del" onclick={() => deletes.remove(seg.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
               </li>
             {/each}
           </ol>
@@ -449,11 +456,15 @@
       <aside class="side" aria-label={t('Demandes à Sténo')}>
         <form class="ask" onsubmit={ask}>
           <label class="label" for="live-ask">{t('Demander à Sténo')}</label>
-          <div class="askbox">
-            <Icon name="ask" size={15} />
-            <input id="live-ask" bind:value={query} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
-            <button class="btn primary sm" disabled={!query.trim()}>{t('Envoyer')}</button>
-          </div>
+          <AgentGate block align="start">
+            {#snippet children(off)}
+              <div class="askbox">
+                <Icon name="ask" size={15} />
+                <input id="live-ask" bind:value={query} disabled={off} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
+                <button class="btn primary sm" disabled={off || !query.trim()}>{t('Envoyer')}</button>
+              </div>
+            {/snippet}
+          </AgentGate>
           <p class="faint tiny">{t('Ou à voix haute : « Sténo, cherche… », « Sténo, note… »')}</p>
         </form>
         <div class="feed scroll">
@@ -469,6 +480,10 @@
       </aside>
     </div>
   </div>
+{:else if !live.ready}
+  <!-- Live state not read yet: claiming "not listening" or offering a title field that a
+       detected call or a running meeting would replace a moment later would be wrong. -->
+  <div class="idle" aria-busy="true"></div>
 {:else}
   <div class="idle">
     <div class="hero card">

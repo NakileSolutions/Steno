@@ -1,8 +1,10 @@
 //! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
+mod domain;
 mod jobs;
 mod maintenance;
 mod meetings;
+mod merges;
 mod privacy;
 mod projects;
 mod reports;
@@ -11,16 +13,21 @@ mod rows;
 mod runtime;
 mod search;
 mod segments;
+mod shares;
 mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use jobs::AbandonedJob;
+pub(crate) use meetings::AgentSession;
+pub(crate) use merges::MergedMeeting;
 pub(crate) use privacy::Withdrawn;
-pub(crate) use projects::NewProject;
-pub(crate) use reports::NewSummary;
+pub(crate) use projects::{CarriedAction, ExportedReport, NewProject, TitledMeeting};
+pub(crate) use reports::{CarriedDecision, ContinuedAction, NewSummary};
 pub use rows::utc_in;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
+pub(crate) use shares::{ImportedMeeting, ImportedProject, ProjectInto};
 
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -45,6 +52,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/014_calendar_series.sql"),
     include_str!("migrations/015_project_source_rev.sql"),
     include_str!("migrations/016_repo_ids_never_reused.sql"),
+    include_str!("migrations/017_shared_meetings.sql"),
+    include_str!("migrations/018_shared_projects.sql"),
+    include_str!("migrations/019_meeting_merges.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -89,14 +99,15 @@ impl Db {
         let migs = migrations();
         if existed {
             let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-            if current > MIGRATIONS.len() as i64 {
+            let known = i64::try_from(MIGRATIONS.len())?;
+            if current > known {
                 anyhow::bail!(
                     "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
                     path.display(),
                     MIGRATIONS.len()
                 );
             }
-            if current > 0 && (current as usize) < MIGRATIONS.len() {
+            if current > 0 && current < known {
                 // Sauvegarde juste avant une migration.
                 let backup = crate::paths::backups_dir().join(format!(
                     "avant-migration-v{}-{}.db",

@@ -1,0 +1,26 @@
+[package]
+name = "steno-llm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sténo — local language model helper: writes meeting summaries with llama.cpp, offline"
+
+# The Cargo binary is not called `steno-llm`: `tauri-build` copies the `bundle.externalBin`
+# placeholder to `target/<profile>/steno-llm` and would overwrite it (see AGENTS.md, pitfalls).
+# `make llm` copies it to `app/src-tauri/binaries/steno-llm-<triple>`.
+[[bin]]
+name = "steno-llm-runner"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# llama.cpp, vendored and built with CMake (Metal on Apple Silicon). Without OpenMP: ggml's own
+# thread pool, and no libgomp to ship. `common` brings the JSON-schema-to-grammar converter.
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["common"] }
+
+[lints]
+workspace = true

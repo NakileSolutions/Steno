@@ -3,7 +3,7 @@
 //! tests e2e et du développement sans Tauri). L'app Tauri expose les mêmes commandes, typées.
 
 use crate::core::Core;
-use crate::model::{ActionFilter, MeetingFilter, Repo};
+use crate::model::{ActionFilter, MeetingFilter, Repo, RequestScope};
 use crate::settings::Settings;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -26,6 +26,8 @@ pub const COMMANDS: &[&str] = &[
     "rename_meeting",
     "set_confidential",
     "delete_meeting",
+    "preview_delete_meetings",
+    "delete_meetings",
     "rename_speaker",
     "add_note",
     "update_note",
@@ -33,6 +35,18 @@ pub const COMMANDS: &[&str] = &[
     "regenerate_report",
     "correlate",
     "export_meeting",
+    "export_meeting_file",
+    "inspect_meeting_file",
+    "import_meeting_file",
+    "merge_meeting_file",
+    "save_meeting_file",
+    "open_meeting_file",
+    "take_opened_files",
+    "preview_share_selection",
+    "export_selection_archive",
+    "save_selection_archive",
+    "inspect_archive",
+    "import_archive",
     "search",
     "list_actions",
     "set_action_status",
@@ -99,6 +113,8 @@ pub const COMMANDS: &[&str] = &[
     "update_project",
     "set_project_archived",
     "delete_project",
+    "preview_delete_projects",
+    "delete_projects",
     "add_project_file",
     "delete_project_file",
     "list_project_reports",
@@ -110,6 +126,10 @@ pub const COMMANDS: &[&str] = &[
     "set_project_settings",
     "export_project",
     "import_project",
+    "preview_project_file",
+    "export_project_file",
+    "save_project_file",
+    "import_project_file",
     "check_project_actions",
     "dismiss_action_check",
     "refresh_project_status",
@@ -121,6 +141,10 @@ pub const COMMANDS: &[&str] = &[
     "unlink_calendar_series",
     "export_project_markdown",
     "merge_projects",
+    "agent_capabilities",
+    "local_model_status",
+    "download_local_model",
+    "delete_local_model",
 ];
 
 /// Failure of [`dispatch`]. The message is in the language of the settings; the variant tells
@@ -133,12 +157,32 @@ pub enum ApiError {
     InvalidArgument(String),
     /// The command ran and failed.
     Failed(String),
+    /// The command needs an agent feature the settings leave unavailable (the local model is
+    /// the main engine: it only writes summaries).
+    Unavailable(String),
+    /// The `.steno` file is protected by a password and none was given: the interface asks for
+    /// it ([`ApiError::code`]: `password_required`).
+    PasswordRequired(String),
 }
 
 impl ApiError {
     fn message(&self) -> &str {
         match self {
-            ApiError::UnknownCommand { message, .. } | ApiError::InvalidArgument(message) | ApiError::Failed(message) => message,
+            ApiError::UnknownCommand { message, .. }
+            | ApiError::InvalidArgument(message)
+            | ApiError::Failed(message)
+            | ApiError::Unavailable(message)
+            | ApiError::PasswordRequired(message) => message,
+        }
+    }
+
+    /// Stable code of the failures the interface tells apart (the message is for people, never
+    /// matched): `password_required` ([`crate::share::PasswordRequired::CODE`]).
+    #[must_use]
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            ApiError::PasswordRequired(_) => Some(crate::share::PasswordRequired::CODE),
+            _ => None,
         }
     }
 
@@ -148,6 +192,8 @@ impl ApiError {
             ApiError::UnknownCommand { command, message } => ApiError::UnknownCommand { message: tr(&message), command },
             ApiError::InvalidArgument(m) => ApiError::InvalidArgument(tr(&m)),
             ApiError::Failed(m) => ApiError::Failed(tr(&m)),
+            ApiError::Unavailable(m) => ApiError::Unavailable(tr(&m)),
+            ApiError::PasswordRequired(m) => ApiError::PasswordRequired(tr(&m)),
         }
     }
 }
@@ -190,6 +236,46 @@ impl Args {
     fn s(&self, k: &str) -> Result<String, ApiError> {
         self.get::<String>(k)
     }
+    /// The ids of a bulk action (deletion, sharing): a list read with a bound
+    /// (`inbound::list::bounded`: at most `MAX_BULK_IDS` and one more items kept), then refused by
+    /// `check` over its limit or with an invalid id, as an invalid argument.
+    fn ids<T: DeserializeOwned>(&self, k: &str, check: impl Fn(&[T]) -> anyhow::Result<Vec<T>>) -> Result<Vec<T>, ApiError> {
+        let invalid = |m: String| ApiError::InvalidArgument(format!("argument « {k} » invalide : {m}"));
+        let v = self.0.get(k).unwrap_or(&Value::Null);
+        let items: Vec<T> = crate::inbound::list::bounded(v, crate::core::MAX_BULK_IDS).map_err(|e| invalid(e.to_string()))?;
+        check(&items).map_err(|e| invalid(e.to_string()))
+    }
+
+    /// [`Args::ids`] for an optional list: `None` when `k` is absent or `null`.
+    fn opt_ids<T: DeserializeOwned>(&self, k: &str, check: impl Fn(&[T]) -> anyhow::Result<Vec<T>>) -> Result<Option<Vec<T>>, ApiError> {
+        match self.0.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(_) => self.ids(k, check).map(Some),
+        }
+    }
+
+    /// The items a share of several takes: `meetingIds` or `projectIds`, exactly one of them, each
+    /// list bounded and checked as it is read.
+    fn selection(&self) -> Result<crate::share::archive::Selection, ApiError> {
+        use crate::share::archive::Selection;
+        let meetings = self.opt_ids("meetingIds", crate::core::checked_archive_meeting_ids)?;
+        let projects = self.opt_ids("projectIds", crate::core::checked_archive_project_ids)?;
+        match (meetings, projects) {
+            (Some(ids), None) => Ok(Selection::Meetings(ids)),
+            (None, Some(ids)) => Ok(Selection::Projects(ids)),
+            _ => Err(ApiError::InvalidArgument("précisez meetingIds ou projectIds, l'un des deux".into())),
+        }
+    }
+
+    /// The optional password `k`, taken out of the arguments: the copy returned is the only one
+    /// left in them, and it is wiped once dropped ([`crate::share::Password`]).
+    fn password(&mut self, k: &str) -> Result<Option<crate::share::Password>, ApiError> {
+        match self.0.get_mut(k).map(Value::take) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(crate::share::Password::new(s))),
+            Some(_) => Err(ApiError::InvalidArgument(format!("argument « {k} » invalide : texte attendu"))),
+        }
+    }
 }
 
 fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
@@ -197,6 +283,12 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, ApiError> {
 }
 
 fn e(err: anyhow::Error) -> ApiError {
+    if crate::core::LocalOnly::find(&err) {
+        return ApiError::Unavailable(format!("{err:#}"));
+    }
+    if crate::share::PasswordRequired::find(&err) {
+        return ApiError::PasswordRequired(format!("{err:#}"));
+    }
     ApiError::Failed(format!("{err:#}"))
 }
 
@@ -211,14 +303,16 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 /// # Errors
 ///
 /// [`ApiError::UnknownCommand`] for a command outside [`COMMANDS`],
-/// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Failed`] when
-/// the command itself fails.
+/// [`ApiError::InvalidArgument`] for a missing or invalid argument, [`ApiError::Unavailable`]
+/// for an agent feature the local model does not offer, [`ApiError::PasswordRequired`] for a
+/// protected `.steno` file read without a password, [`ApiError::Failed`] when the command itself
+/// fails.
 pub async fn dispatch(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
     run(core, cmd, args).await.map_err(|err| err.localized(core.settings().lang()))
 }
 
 async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
-    let a = Args(if args.is_null() { json!({}) } else { args });
+    let mut a = Args(if args.is_null() { json!({}) } else { args });
     let db = core.db();
     match cmd {
         "live_state" => ok(core.live_state()),
@@ -232,7 +326,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "set_live_confidential" => ok(core.set_live_confidential(a.get("on")?).map_err(e)?),
         "ask" => ok(core.ask(&a.s("query")?, a.opt::<String>("meetingId")?.as_deref(), "text").map_err(e)?),
-        "ask_history" => ok(core.ask_history_in(&a.s("query")?, "text", a.opt("projectId")?).map_err(e)?),
+        "ask_history" => ok(core.ask_history_in(&a.s("query")?, "text", RequestScope::asked(a.opt("projectId")?)).map_err(e)?),
         "cancel_request" => ok(core.cancel_request(&a.s("id")?).map_err(e)?),
         "recent_requests" => ok(core.recent_requests(a.opt::<i64>("limit")?.unwrap_or(5).clamp(1, 200)).map_err(e)?),
         "list_meetings" => ok(db.list_meetings(&a.opt::<MeetingFilter>("filter")?.unwrap_or_default()).map_err(e)?),
@@ -242,6 +336,15 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "rename_meeting" => ok(core.rename_meeting(&a.s("id")?, &a.s("title")?).map_err(e)?),
         "set_confidential" => ok(core.set_confidential(&a.s("id")?, a.get("on")?).map_err(e)?),
         "delete_meeting" => ok(core.delete_meeting(&a.s("id")?).map_err(e)?),
+        // Bulk deletion: ids bounded and checked as they are read; removing folders is blocking work.
+        "preview_delete_meetings" => {
+            let (c, ids) = (core.clone(), a.ids("ids", crate::core::checked_meeting_ids)?);
+            ok(blocking(move || c.preview_delete_meetings(&ids)).await?.map_err(e)?)
+        }
+        "delete_meetings" => {
+            let (c, ids) = (core.clone(), a.ids("ids", crate::core::checked_meeting_ids)?);
+            ok(blocking(move || c.delete_meetings(&ids)).await?.map_err(e)?)
+        }
         "rename_speaker" => ok(db.rename_speaker(&a.s("meetingId")?, &a.s("label")?, &a.s("displayName")?).map_err(e)?),
         "add_note" => ok(core.add_note(&a.s("meetingId")?, &a.s("text")?).map_err(e)?),
         "update_note" => ok(db.update_note(a.get("id")?, &a.s("text")?).map_err(e)?),
@@ -295,9 +398,69 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             let format: Option<String> = a.opt("format")?;
             ok(core.export_meeting_as(&a.s("id")?, format.as_deref().unwrap_or("markdown")).map_err(e)?)
         }
+        // `.steno` files travel in base64; zipping, encrypting and reading them is blocking work.
+        // A password is never logged, and is wiped once used (`share::Password`).
+        "export_meeting_file" => {
+            let (c, id, transcript, pw) = (core.clone(), a.s("id")?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_meeting_file(&id, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(|b| crate::share::encode_base64(&b))).await?.map_err(e)?)
+        }
+        "inspect_meeting_file" => {
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let inspect = move |b: Vec<u8>| c.inspect_meeting_file(&b, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(inspect)).await?.map_err(e)?)
+        }
+        "import_meeting_file" => {
+            let options = crate::share::ImportOptions {
+                project_id: a.opt("projectId")?,
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_meeting_file(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
+        "merge_meeting_file" => {
+            let (c, data, pw, target) = (core.clone(), a.s("data")?, a.password("password")?, a.s("meetingId")?);
+            let merge = move |b: Vec<u8>| c.merge_meeting_file(&b, pw.as_ref().map(|p| p.as_str()), &target);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(merge)).await?.map_err(e)?)
+        }
+        "open_meeting_file" => {
+            let (c, path, pw) = (core.clone(), std::path::PathBuf::from(a.s("path")?), a.password("password")?);
+            ok(blocking(move || c.open_meeting_file(&path, pw.as_ref().map(|p| p.as_str()))).await?.map_err(e)?)
+        }
+        // Files the OS asks the app to open: none outside the app.
+        "take_opened_files" => ok(Vec::<String>::new()),
+        // Several meetings or projects shared at once: a `.zip` of `.steno` files, in base64 (the
+        // same rules as one file: blocking work, a password wiped once used).
+        "preview_share_selection" => {
+            let (c, selection) = (core.clone(), a.selection()?);
+            ok(blocking(move || c.preview_share_selection(&selection)).await?.map_err(e)?)
+        }
+        "export_selection_archive" => {
+            let (c, selection, transcript, pw) =
+                (core.clone(), a.selection()?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_selection_archive(&selection, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(crate::share::archive::SelectionArchive::encoded)).await?.map_err(e)?)
+        }
+        "inspect_archive" => {
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let inspect = move |b: Vec<u8>| c.inspect_archive(&b, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || crate::share::archive::decode_base64(&data).and_then(inspect)).await?.map_err(e)?)
+        }
+        "import_archive" => {
+            let options = crate::share::ImportOptions {
+                project_id: a.opt("projectId")?,
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_archive(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::archive::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).
-        "save_export" | "print_window" | "open_main" => ok(Value::Null),
+        "save_export" | "save_meeting_file" | "save_selection_archive" | "print_window" | "open_main" => ok(Value::Null),
         "search" => ok(db.search_in(&a.s("query")?, 100, a.opt("projectId")?).map_err(e)?),
         "list_actions" => ok(db.list_actions(&a.opt::<ActionFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "set_action_status" => {
@@ -319,6 +482,14 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "set_project_archived" => ok(core.set_project_archived(a.get("id")?, a.get("on")?).map_err(e)?),
         "delete_project" => ok(core.delete_project(a.get("id")?, a.opt("deleteMeetings")?.unwrap_or(false)).map_err(e)?),
+        "preview_delete_projects" => {
+            let (c, ids, with) = (core.clone(), a.ids("ids", crate::core::checked_project_ids)?, a.opt("deleteMeetings")?.unwrap_or(false));
+            ok(blocking(move || c.preview_delete_projects(&ids, with)).await?.map_err(e)?)
+        }
+        "delete_projects" => {
+            let (c, ids, with) = (core.clone(), a.ids("ids", crate::core::checked_project_ids)?, a.opt("deleteMeetings")?.unwrap_or(false));
+            ok(blocking(move || c.delete_projects(&ids, with)).await?.map_err(e)?)
+        }
         "add_project_file" => {
             let (c, id, name, data) = (core.clone(), a.get::<i64>("id")?, a.s("name")?, a.s("data")?);
             ok(blocking(move || c.add_project_file(id, &name, &data)).await?.map_err(e)?)
@@ -337,6 +508,28 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         "export_project" => ok(core.export_project(a.get("id")?).map_err(e)?),
         "import_project" => ok(core.import_project(&a.s("toml")?).map_err(e)?),
+        // A project as a `.steno` file: the same rules as a meeting's (base64, blocking work, a
+        // password wiped once used); its file is opened with `inspect_meeting_file` /
+        // `open_meeting_file`, whatever its kind.
+        "preview_project_file" => ok(core.preview_project_file(a.get("id")?).map_err(e)?),
+        "export_project_file" => {
+            let (c, id, transcript, pw) =
+                (core.clone(), a.get::<i64>("id")?, a.opt("transcript")?.unwrap_or(false), a.password("password")?);
+            let export = move || c.export_project_file(id, transcript, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(crate::share::ProjectFileExport::encoded)).await?.map_err(e)?)
+        }
+        // The save window: app only (the web UI downloads the file).
+        "save_project_file" => ok(Value::Null),
+        "import_project_file" => {
+            let options = crate::share::ProjectImportOptions {
+                target: a.opt("projectId")?.map_or(crate::share::ProjectTarget::New, crate::share::ProjectTarget::Existing),
+                confidential: a.opt("confidential")?.unwrap_or(false),
+                update: a.opt("update")?.unwrap_or(false),
+            };
+            let (c, data, pw) = (core.clone(), a.s("data")?, a.password("password")?);
+            let import = move |b: Vec<u8>| c.import_project_file(&b, pw.as_ref().map(|p| p.as_str()), &options);
+            ok(blocking(move || crate::share::decode_base64(&data).and_then(import)).await?.map_err(e)?)
+        }
         "check_project_actions" => ok(core.check_project_actions(a.get("id")?).map_err(e)?),
         "dismiss_action_check" => ok(core.dismiss_action_check(a.get("id")?).map_err(e)?),
         "refresh_project_status" => ok(core.refresh_project_status(a.get("id")?).map_err(e)?),
@@ -419,6 +612,13 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             ok(())
         }
         "delete_segment" => ok(core.delete_segment(a.get::<i64>("id")?).map_err(e)?),
+        "agent_capabilities" => ok(core.agent_capabilities()),
+        "local_model_status" => {
+            let c = core.clone();
+            ok(blocking(move || c.local_model_status()).await?)
+        }
+        "download_local_model" => ok(core.download_local_model(&a.s("id")?).map_err(e)?),
+        "delete_local_model" => ok(core.delete_local_model(&a.s("id")?).map_err(e)?),
         "log_ui_error" => {
             crate::core::log_ui_error(&a.s("message").unwrap_or_default());
             ok(())
@@ -444,6 +644,8 @@ mod tests {
             if matches!(
                 *c,
                 "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
+                // Download (network) or delete a model file.
+                | "download_local_model" | "delete_local_model"
                 // Écrivent dans la configuration des agents de l'utilisateur.
                 | "install_steno_skill" | "steno_skill_status"
             ) {
@@ -481,6 +683,111 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// With the local AI as the main engine, every agent feature is refused by the core itself,
+    /// with a typed error (`Unavailable`, HTTP 409) in the interface language; notes and the
+    /// summaries' own commands still work.
+    #[tokio::test]
+    async fn agent_features_are_refused_with_the_local_ai_alone() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.agent.provider = "local".into();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let caps = dispatch(&core, "agent_capabilities", Value::Null).await.unwrap();
+        assert_eq!((caps["local_only"].as_bool(), caps["agent_features"].as_bool()), (Some(true), Some(false)));
+        for (cmd, args) in [
+            ("ask", json!({ "query": "où en est APP-12 ?" })),
+            ("ask", json!({ "query": "vérifie que la MR est fusionnée" })),
+            ("ask_history", json!({ "query": "qu'a-t-on décidé ?" })),
+            ("ask_history", json!({ "query": "qu'a-t-on décidé ?", "projectId": 1 })),
+            ("correlate", json!({ "id": "m1" })),
+            ("check_project_actions", json!({ "id": 1 })),
+            ("refresh_project_status", json!({ "id": 1 })),
+            ("prepare_questions", json!({ "id": "m1" })),
+            ("prepare_apply", json!({ "id": "m1", "answers": [] })),
+            ("template_from_example", json!({ "example": "x".repeat(60) })),
+        ] {
+            let err = dispatch(&core, cmd, args).await.unwrap_err();
+            assert!(matches!(&err, ApiError::Unavailable(m) if m.starts_with("unavailable with the local AI")), "{cmd}: {err:?}");
+        }
+        // Not an agent feature: stopping, cancelling, reading.
+        assert!(dispatch(&core, "ask", json!({ "query": "annule" })).await.is_ok());
+        assert!(dispatch(&core, "local_model_status", Value::Null).await.is_ok());
+        // A cloud agent for questions and searches: nothing is refused any more.
+        let mut s = core.settings();
+        s.agent.tiers.quick.agent = "codex".into();
+        s.agent.tiers.search.agent = "codex".into();
+        core.save_settings(s).unwrap();
+        let caps = dispatch(&core, "agent_capabilities", Value::Null).await.unwrap();
+        assert_eq!((caps["local_only"].as_bool(), caps["local_summary"].as_bool()), (Some(false), Some(true)));
+        assert!(dispatch(&core, "ask", json!({ "query": "où en est APP-12 ?" })).await.is_ok());
+    }
+
+    /// Bulk deletion through the API: the ids are bounded and checked as they are read (an invalid
+    /// argument, nothing deleted), the preview deletes nothing, `deleteMeetings` is read.
+    #[tokio::test]
+    async fn bulk_deletion_reads_bounded_ids() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        for (id, status) in [("m1", "done"), ("m2", "done"), ("live", "live")] {
+            core.db()
+                .insert_meeting(&crate::model::Meeting {
+                    id: id.into(),
+                    title: Some(format!("Revue {id}")),
+                    title_source: Some("user".into()),
+                    started_at: "2026-11-24T10:00:00+01:00".into(),
+                    ended_at: None,
+                    status: status.into(),
+                    confidential: false,
+                    agent_provider: None,
+                    agent_session_id: None,
+                    correlation: None,
+                    call_app: None,
+                    project_id: None,
+                })
+                .unwrap();
+        }
+        let too_many: Vec<String> = (0..=crate::core::MAX_BULK_IDS).map(|i| format!("m{i}")).collect();
+        for (cmd, args) in [
+            ("delete_meetings", json!({ "ids": too_many })),
+            ("delete_meetings", json!({ "ids": ["m1", "../m2"] })),
+            ("delete_meetings", json!({ "ids": "m1" })),
+            ("delete_meetings", json!({ "ids": ["m1", 2] })),
+            ("preview_delete_meetings", json!({ "ids": ["m1", ""] })),
+            ("delete_projects", json!({ "ids": [1, 0] })),
+            ("delete_projects", json!({ "ids": ["1"] })),
+        ] {
+            let err = dispatch(&core, cmd, args.clone()).await.unwrap_err();
+            assert!(matches!(err, ApiError::InvalidArgument(_)), "{cmd} {args}: {err:?}");
+        }
+        let err = dispatch(&core, "delete_meetings", json!({ "ids": ["m1", "../m2"] })).await.unwrap_err().to_string();
+        assert_eq!(err, "argument « ids » invalide : identifiant invalide dans ids : « ../m2 »");
+        assert!(core.db().get_meeting("m1").unwrap().is_some(), "nothing deleted");
+
+        let asked = json!({ "ids": ["m1", "live", "m2", "gone"] });
+        let preview = dispatch(&core, "preview_delete_meetings", asked.clone()).await.unwrap();
+        assert_eq!(preview["deleted"], json!(["m1", "m2"]));
+        assert_eq!(
+            preview["skipped"],
+            json!([
+                { "id": "live", "title": "Revue live", "reason": "live" },
+                { "id": "gone", "title": null, "reason": "not_found" },
+            ])
+        );
+        assert!(core.db().get_meeting("m1").unwrap().is_some(), "the preview deletes nothing");
+        assert_eq!(dispatch(&core, "delete_meetings", asked).await.unwrap(), preview);
+        assert!(core.db().get_meeting("m1").unwrap().is_none() && core.db().get_meeting("live").unwrap().is_some());
+
+        let p = core.create_project("Nova").unwrap().project.id;
+        core.set_meeting_project("live", Some(p)).unwrap();
+        let with = json!({ "ids": [p], "deleteMeetings": true });
+        let preview = dispatch(&core, "preview_delete_projects", with.clone()).await.unwrap();
+        assert_eq!(preview, json!({ "deleted": [], "skipped": [{ "id": p, "title": "Nova", "reason": "live" }], "meetings": 0 }));
+        assert_eq!(dispatch(&core, "delete_projects", with).await.unwrap(), preview);
+        let out = dispatch(&core, "delete_projects", json!({ "ids": [p] })).await.unwrap();
+        assert_eq!(out, json!({ "deleted": [p], "skipped": [], "meetings": 1 }), "detached by default");
+        assert_eq!(core.db().get_meeting("live").unwrap().unwrap().project_id, None);
     }
 
     #[tokio::test]

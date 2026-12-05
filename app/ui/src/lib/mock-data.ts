@@ -2,7 +2,7 @@
 
 import type {
   Action, AgentInfo, AudioDevices, Connector, Decision, Draft, Meeting, ModelInfo, Note, Repo, Report, ReportRef,
-  Request, Segment, Settings, Speaker,
+  LocalModelEntry, Request, Segment, Settings, Speaker,
 } from './types';
 import { DEFAULT_CONSENT_MESSAGE, defaultCallApps } from './listening';
 
@@ -477,19 +477,24 @@ export function defaultSettings(): Settings {
       live_context_seconds: 120,
       use_skills: true,
       quota_backup: '',
+      local_model: '',
     },
     voice: {
       wake_word: 'Sténo',
       strict: false,
       prefixes: ['ok', 'dis', 'hey'],
       variants: ['steno', 'stenau', 'stenot'],
+      // Copy of the core's `default_verbs()` (`settings/voice.rs`), French then English; `wake.test.ts` checks it.
       verbs: {
-        search: ['cherche', 'recherche', 'regarde', 'trouve'],
-        check: ['vérifie', 'confirme'],
-        note: ['note', 'ajoute une action', 'retiens'],
-        recap: ['résume', 'récap', 'récapitule'],
-        cancel: ['annule'],
-        stop: ["arrête l'écoute", "arrête d'écouter", 'arrête la transcription', 'termine la réunion', 'fin de la réunion'],
+        search: ['cherche', 'recherche', 'regarde', 'trouve', 'search', 'find', 'look up', 'look for'],
+        check: ['vérifie', 'confirme', 'check', 'verify', 'confirm'],
+        note: ['note', 'ajoute une action', 'retiens', 'take a note', 'add an action', 'remember'],
+        recap: ['résume', 'récap', 'récapitule', 'summarize', 'summarise', 'recap'],
+        cancel: ['annule', 'cancel'],
+        stop: [
+          "arrête l'écoute", "arrête d'écouter", 'arrête la transcription', 'termine la réunion', 'fin de la réunion',
+          'stop listening', 'end the meeting',
+        ],
       },
       feedback: 'system',
       feedback_device: null,
@@ -501,6 +506,7 @@ export function defaultSettings(): Settings {
       call_apps: defaultCallApps(),
       silence_ms: 1000,
       final_transcription: 'auto',
+      island: true,
       vocabulary: ['ms-booking', 'ms-stations', 'ms-pricing', 'ORION', 'Brindille'],
       shortcuts: { toggle: 'Ctrl+Alt+S', aside: 'Ctrl+Alt+Space', quick_note: 'Ctrl+Alt+N' },
     },
@@ -512,6 +518,7 @@ export function defaultSettings(): Settings {
       excluded_titles: [],
       consent_reminder: true,
       consent_message: DEFAULT_CONSENT_MESSAGE,
+      confidential_local_summary: true,
     },
     profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', language: 'fr' },
     updates: { check: true, auto_install: false },
@@ -533,6 +540,18 @@ export function seedAgents(): AgentInfo[] {
     { id: 'gemini', name: 'Gemini CLI', support: 'experimental', installed: false, version: null, error: 'Introuvable dans le PATH', capabilities: { ...caps(false), resume_session: false }, efforts: [], lists_models: false },
     { id: 'opencode', name: 'OpenCode', support: 'experimental', installed: false, version: null, error: 'Introuvable dans le PATH', capabilities: caps(false), efforts: [], lists_models: false },
     { id: 'custom', name: 'Commande personnalisée', support: 'generic', installed: false, version: null, error: 'Aucune commande configurée', capabilities: none, efforts: [], lists_models: false },
+    { id: 'local', name: 'IA locale (comptes rendus)', support: 'experimental', installed: false, version: null, error: 'modèle local non téléchargé : Réglages → Agent IA → Modèle local', capabilities: { ...none, read_only_files: true }, efforts: [], lists_models: false },
+  ];
+}
+
+/** Catalogue des modèles locaux (même forme que `agent/local-models.json`, chiffres d'exemple). */
+export function seedLocalModels(): Omit<LocalModelEntry, 'installed'>[] {
+  const base = { url: 'https://huggingface.co/exemple/modele.gguf', sha256: '0'.repeat(64), license: 'Apache-2.0', author: 'Exemple', languages: ['fr', 'en', 'es', 'de'], n_ctx: 32768 };
+  return [
+    { ...base, id: 'petit-3b', name: 'Petit modèle 3B', family: 'Famille A', size_class: 'fast', file: 'petit-3b.gguf', size: 2_147_000_000, params_b: 3.4, min_ram_gb: 8, quality: null, verdict: 'ok', minutes_per_meeting: 2 },
+    { ...base, id: 'moyen-8b', name: 'Modèle équilibré 8B', family: 'Famille A', size_class: 'balanced', file: 'moyen-8b.gguf', size: 5_199_000_000, params_b: 8.5, min_ram_gb: 12, quality: { score: 80, passed: true, minutes: 4, measured_on: 'exemple' }, verdict: 'ok', minutes_per_meeting: 4 },
+    { ...base, id: 'grand-14b', name: 'Grand modèle 14B', family: 'Famille A', size_class: 'best', file: 'grand-14b.gguf', size: 8_240_000_000, params_b: 14, min_ram_gb: 18, quality: null, verdict: 'insufficient', minutes_per_meeting: null },
+    { ...base, id: 'autre-4b', name: 'Autre modèle 4B', family: 'Famille B', size_class: 'fast', file: 'autre-4b.gguf', size: 2_497_000_000, params_b: 4, min_ram_gb: 8, quality: null, verdict: 'ok', minutes_per_meeting: 2 },
   ];
 }
 

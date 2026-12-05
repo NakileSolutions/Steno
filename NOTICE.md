@@ -53,12 +53,33 @@ modification.
 | [rusqlite](https://github.com/rusqlite/rusqlite) / SQLite (local database) | MIT / public domain |
 | [calamine](https://github.com/tafia/calamine) (spreadsheet reading) | MIT |
 | [pdf-extract](https://github.com/jrmuizel/pdf-extract) (PDF reading) | MIT |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) / ggml, through [llama-cpp-2](https://github.com/utilityai/llama-cpp-rs) (local AI for the summaries, `steno-llm`) | MIT, MIT / Apache-2.0 |
 
 The full list of dependencies and their licenses is in `Cargo.lock`,
 `app/ui/package-lock.json` and `audio/StenoAudio/Package.resolved`.
 
 ## AI agents
 
-Sténo contains no language model: it drives the agent CLI you have installed
+Sténo ships no language model: it drives the agent CLI you have installed
 (Claude Code, Codex, Gemini CLI, OpenCode…), with your own subscription and under its
 vendor's terms.
+
+## Local AI models (optional)
+
+The local AI that can write the summaries runs a model you download yourself from Settings →
+AI agent → Local AI; none is included in Sténo or downloaded at install time. The catalogue
+(`agent/local-models.json`) only lists models whose license allows this use and redistribution;
+each file is downloaded from Hugging Face, checked against its SHA-256, and stays on your
+computer (`<data>/models/llm`).
+
+| Model | Author | License | Source |
+|---|---|---|---|
+| Ministral 3 3B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-3B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF) |
+| Ministral 3 8B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-8B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF) |
+| Ministral 3 14B Instruct (2512), Q4_K_M | Mistral AI | Apache-2.0 | [`mistralai/Ministral-3-14B-Instruct-2512-GGUF`](https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512-GGUF) |
+| Qwen3 4B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-4B-GGUF`](https://huggingface.co/Qwen/Qwen3-4B-GGUF) |
+| Qwen3 8B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-8B-GGUF`](https://huggingface.co/Qwen/Qwen3-8B-GGUF) |
+| Qwen3 14B, Q4_K_M | Qwen (Alibaba Cloud) | Apache-2.0 | [`Qwen/Qwen3-14B-GGUF`](https://huggingface.co/Qwen/Qwen3-14B-GGUF) |
+
+The models are used unmodified: the official quantized GGUF files published by Mistral AI and by
+the Qwen team (no third-party requantization).

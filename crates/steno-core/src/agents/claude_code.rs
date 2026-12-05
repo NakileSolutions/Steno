@@ -272,7 +272,7 @@ pub(crate) fn forget_sessions_in(config: &Path, runs: &[RunTrace]) -> usize {
                 continue;
             }
             for (name, path) in sessions::entries(&dir, true) {
-                let Some(id) = name.strip_suffix(".jsonl").filter(|id| sessions::valid_session_id(id)) else { continue };
+                let Some(id) = name.strip_suffix(".jsonl").filter(|id| valid_session_id(id)) else { continue };
                 let ours = known == Some(id)
                     || sessions::first_json_lines(&path, 50)
                         .iter()
@@ -303,6 +303,9 @@ impl AgentAdapter for ClaudeCode {
     }
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
+    }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
@@ -347,7 +350,7 @@ impl AgentAdapter for ClaudeCode {
         Ok(())
     }
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult> {
-        let bin = crate::paths::resolve_program(BIN).map_err(|_| AgentError::NotFound { agent: "Claude Code", bin: BIN })?;
+        let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Claude Code", bin: BIN })?;
         let settings = run_settings(&req)?;
         let policy = write_run_policy(&req)?;
         let settings_path = req.run_dir.join(".steno").join(format!("settings-{}.json", req.run_id));
@@ -355,7 +358,7 @@ impl AgentAdapter for ClaudeCode {
         let args = build_args(&req, &settings_path, &policy);
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(&args).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let mut parser = StreamParser::default();
         let ev = events.clone();
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |line| {
@@ -395,6 +398,7 @@ mod tests {
             run_id: "r1".into(),
             hook_exe: Some(PathBuf::from("/usr/local/bin/steno")),
             skills: false,
+            json_schema: None,
         }
     }
 

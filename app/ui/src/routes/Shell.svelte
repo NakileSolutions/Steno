@@ -16,13 +16,19 @@
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import CommandPalette from '../lib/components/CommandPalette.svelte';
+  import ShareDialog from '../lib/components/ShareDialog.svelte';
+  import ImportDialog from '../lib/components/ImportDialog.svelte';
+  import ProjectImportDialog from '../lib/components/ProjectImportDialog.svelte';
+  import ArchiveImportDialog from '../lib/components/ArchiveImportDialog.svelte';
+  import PasswordDialog from '../lib/components/PasswordDialog.svelte';
+  import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
   import Search from './Search.svelte';
   import Actions from './Actions.svelte';
   import Projects from './Projects.svelte';
   import Settings from './Settings.svelte';
-  import { t } from '../lib/i18n.svelte';
+  import { t, tn } from '../lib/i18n.svelte';
 
   // ---- Barre latérale : déployée / réduite (mémorisé), aperçu flottant au survol du bord ----
   const storage = (() => {
@@ -109,6 +115,9 @@
   onMount(() => {
     initRecent();
     initProjects();
+    // `.steno` files opened from the OS (double-click, "Open with"), also those received at
+    // launch, before this screen was ready.
+    return initOpenedFiles();
   });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
@@ -254,8 +263,8 @@
         >
           <Icon name={item.icon} size={17} />
           <span class="grow ellipsis">{t(item.label)}</span>
-          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-label={t('Écoute en cours')}></span>{/if}
-          {#if item.id === 'live' && s.pending_requests > 0}<span class="count">{s.pending_requests}</span>{/if}
+          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Écoute en cours')}</span>{/if}
+          {#if item.id === 'live' && s.pending_requests > 0}<span class="count" aria-hidden="true">{s.pending_requests}</span><span class="sr-only">{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
           {#if !(item.id === 'live' && (s.state === 'listening' || s.pending_requests > 0))}<span class="kbd-hint" aria-hidden="true">{modKey}{i + 1}</span>{/if}
         </a>
 
@@ -279,7 +288,7 @@
             <li>
               <a class="subitem" class:active={currentMeeting === m.id} href={href(`/meetings/${m.id}`)} aria-current={currentMeeting === m.id ? 'page' : undefined}>
                 <span class="grow ellipsis">{m.title ?? t('Sans titre')}</span>
-                {#if m.status === 'live'}<span class="dot live small-dot"></span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
+                {#if m.status === 'live'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Réunion en cours')}</span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
               </a>
             </li>
           {/each}
@@ -327,6 +336,11 @@
 </div>
 
 <CommandPalette bind:open={paletteOpen} sidebarCollapsed={collapsed} ontogglesidebar={toggle} />
+<ShareDialog />
+<ImportDialog />
+<ProjectImportDialog />
+<ArchiveImportDialog />
+<PasswordDialog />
 
 <style>
   .shell {
@@ -524,7 +538,7 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.2);
   }
   .item.active :global(.icon) { opacity: 1; color: var(--side-accent); }
-  .kbd-hint { font-size: 11px; color: var(--side-text-3); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
+  .kbd-hint { font-size: 11px; color: var(--side-text); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
   .item:hover .kbd-hint { opacity: 1; }
   .item:focus-visible, .subitem:focus-visible, .collapse:focus-visible, .live-card:focus-visible, .start:focus-visible, .cmdk:focus-visible, .tb-btn:focus-visible, .tb-live:focus-visible {
     outline: 2px solid var(--side-accent);
@@ -552,7 +566,7 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--side-text-3);
+    color: var(--side-text-2);
   }
   .recents { list-style: none; margin: 0; padding: 0; }
   .recents .subitem { padding: 0 10px; height: 30px; }
@@ -570,7 +584,7 @@
   }
   .subitem:hover { background: var(--side-hover); color: var(--side-text); }
   .subitem.active { color: #fff; background: rgba(255, 255, 255, 0.08); }
-  .when { font-size: 11px; color: var(--side-text-3); flex: none; }
+  .when { font-size: 11px; color: var(--side-text-2); flex: none; }
 
   .foot { flex: none; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
   .upd {

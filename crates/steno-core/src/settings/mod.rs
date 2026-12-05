@@ -18,7 +18,7 @@ pub(crate) use locale::system_lang;
 pub use voice::{Shortcuts, VoiceSettings};
 
 use crate::db::Db;
-use crate::model::{Intent, Tier};
+use crate::model::{CorrelationMode, Intent, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -85,7 +85,7 @@ impl Default for ReportSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CorrelationSettings {
-    pub mode: String,
+    pub mode: CorrelationMode,
     pub budget: u32,
     pub exclude_words: Vec<String>,
 }
@@ -93,7 +93,7 @@ pub struct CorrelationSettings {
 impl Default for CorrelationSettings {
     fn default() -> Self {
         CorrelationSettings {
-            mode: "on_demand".into(),
+            mode: CorrelationMode::OnDemand,
             budget: 30,
             exclude_words: vec!["1:1".into(), "RH".into(), "entretien".into(), "perso".into()],
         }
@@ -123,6 +123,10 @@ pub struct PrivacySettings {
     pub consent_reminder: bool,
     /// Message d'information à coller dans le chat de l'appel.
     pub consent_message: String,
+    /// « Compte rendu local pour les réunions confidentielles » (D-001): with a local model
+    /// downloaded, a confidential meeting or project gets a summary written by the local AI only,
+    /// never by an agent that sends text outside. Off: no summary, as before.
+    pub confidential_local_summary: bool,
 }
 
 /// Message d'information par défaut : honnête sur ce qui sort de l'ordinateur (le compte rendu passe
@@ -138,6 +142,7 @@ impl Default for PrivacySettings {
             excluded_titles: vec![],
             consent_reminder: true,
             consent_message: DEFAULT_CONSENT_MESSAGE.into(),
+            confidential_local_summary: true,
         }
     }
 }
@@ -184,6 +189,73 @@ fn normalized_app_id(id: &str) -> String {
 
 /// Longest Jira key pattern kept: it is pasted into the agent's instructions.
 pub(crate) const JIRA_KEY_PATTERN_MAX: usize = 200;
+/// Custom summary templates kept (`report.templates`); the next ones are dropped.
+pub(crate) const MAX_TEMPLATES: usize = 50;
+/// Longest custom template name kept, on one line.
+pub(crate) const MAX_TEMPLATE_NAME: usize = 120;
+/// Longest custom template instructions kept (characters, cut beyond).
+pub(crate) const MAX_TEMPLATE_INSTRUCTIONS: usize = 4_000;
+/// Longest custom template identifier kept as given (characters, on one line); a longer one, or one
+/// on several lines, is derived from the name instead, as an empty one is.
+pub(crate) const MAX_TEMPLATE_ID: usize = 200;
+/// Team settings read at most (bytes of TOML, `import_settings`), checked before they are parsed.
+/// The export of the default settings takes about 3 KB.
+pub const MAX_TEAM_TOML_BYTES: usize = 1024 * 1024;
+/// Entries kept in each word list (vocabulary, excluded titles, correlation exclusion words, wake
+/// word prefixes and variants, the verbs of each intent); the next ones are dropped.
+pub(crate) const MAX_LIST_ENTRIES: usize = 500;
+/// Longest entry of a word list (characters, on one line): a longer entry is dropped, never cut.
+pub(crate) const MAX_ENTRY_CHARS: usize = 100;
+/// Keys kept in `voice.verbs`: every intent Sténo knows, then the other keys (intents of a newer
+/// Sténo) in their order, up to this count.
+pub(crate) const MAX_VERB_KEYS: usize = 50;
+/// Longest key of `voice.verbs` (characters, on one line): a longer key, or one on several lines,
+/// is dropped with its list.
+pub(crate) const MAX_VERB_KEY_CHARS: usize = 60;
+/// Longest wake word (characters, on one line, cut beyond without a mark).
+pub(crate) const MAX_WAKE_WORD_CHARS: usize = 60;
+/// Longest consent message (characters, line breaks kept, cut beyond).
+pub(crate) const MAX_CONSENT_MESSAGE_CHARS: usize = 2_000;
+/// Call apps kept (`audio.call_apps`); the next ones are dropped.
+pub(crate) const MAX_CALL_APPS: usize = 50;
+/// Longest call app identifier or name (characters, on one line, cut beyond).
+pub(crate) const MAX_APP_NAME_CHARS: usize = 120;
+/// Bundles (or Linux program names) kept per call app; the next ones are dropped.
+pub(crate) const MAX_APP_BUNDLES: usize = 50;
+/// Longest bundle (characters, on one line): a longer one is dropped, never cut. The longest a
+/// Flatpak application identifier may be.
+pub(crate) const MAX_BUNDLE_CHARS: usize = 255;
+
+/// A word list of the settings as it is kept: entries on one line, without empty, repeated or
+/// too long ones (dropped, never cut), at most [`MAX_LIST_ENTRIES`].
+fn word_list(list: &[String]) -> Vec<String> {
+    crate::inbound::list::single_lines(list, MAX_LIST_ENTRIES, MAX_ENTRY_CHARS)
+}
+
+/// Verbs by intent as they are kept. A key Sténo does not know stays (a newer Sténo may have
+/// added that intent: saving here must not lose it), within bounds: keys on one line of at most
+/// [`MAX_VERB_KEY_CHARS`] characters, the known intents always, the others in their order up to
+/// [`MAX_VERB_KEYS`] keys in all. Each list is a word list.
+fn bounded_verbs(verbs: &mut BTreeMap<String, Vec<String>>) {
+    let usable = |k: &str| !k.trim().is_empty() && k.chars().count() <= MAX_VERB_KEY_CHARS && crate::inbound::text::is_single_line(k);
+    let known = verbs.keys().filter(|k| usable(k) && Intent::parse(k).is_some()).count();
+    let mut others_left = MAX_VERB_KEYS.saturating_sub(known);
+    // `BTreeMap::retain` visits the keys in order: the first other keys are the ones kept.
+    verbs.retain(|k, _| {
+        if !usable(k) {
+            return false;
+        }
+        if Intent::parse(k).is_some() {
+            return true;
+        }
+        let keep = others_left > 0;
+        others_left = others_left.saturating_sub(1);
+        keep
+    });
+    for list in verbs.values_mut() {
+        *list = word_list(list);
+    }
+}
 
 const SECTIONS: [&str; 8] = ["agent", "voice", "audio", "correlation", "privacy", "profile", "report", "updates"];
 
@@ -297,24 +369,41 @@ impl Settings {
         // Role and team are repeated in the agent's instructions: a single line.
         self.profile.role = crate::prompts::sanitize_inline(&self.profile.role, 120);
         self.profile.team = crate::prompts::sanitize_inline(&self.profile.team, 120);
-        self.voice.wake_word = self.voice.wake_word.trim().to_string();
+        // Texts and lists that may come from imported team settings: on one line (the consent
+        // message keeps its line breaks) and bounded; a list entry over its limit is dropped. A
+        // saved value over a limit is cut or dropped here, at the next save: loading never
+        // refuses it.
+        let wake_word = crate::inbound::text::single_line(&self.voice.wake_word, usize::MAX);
+        // Cut without a mark: the wake word is spoken, not read.
+        self.voice.wake_word = wake_word.chars().take(MAX_WAKE_WORD_CHARS).collect::<String>().trim_end().to_string();
         if self.voice.wake_word.is_empty() {
             anyhow::bail!("le mot d'appel ne peut pas être vide");
         }
-        if self.privacy.consent_message.trim().is_empty() {
+        self.privacy.consent_message = crate::inbound::text::block(&self.privacy.consent_message, MAX_CONSENT_MESSAGE_CHARS);
+        if self.privacy.consent_message.is_empty() {
             self.privacy.consent_message = DEFAULT_CONSENT_MESSAGE.into();
         }
+        self.audio.vocabulary = word_list(&self.audio.vocabulary);
+        self.privacy.excluded_titles = word_list(&self.privacy.excluded_titles);
+        self.correlation.exclude_words = word_list(&self.correlation.exclude_words);
+        self.voice.prefixes = word_list(&self.voice.prefixes);
+        self.voice.variants = word_list(&self.voice.variants);
+        bounded_verbs(&mut self.voice.verbs);
         // Modèles perso : nom obligatoire, identifiant unique dérivé du nom, distinct des modèles intégrés.
         let mut ids: std::collections::HashSet<String> = crate::report::BUILTIN_TEMPLATES.iter().map(|t| t.id.to_string()).collect();
         let mut templates = vec![];
+        // Name and instructions reach the summary prompt, and may come from imported team
+        // settings: a bounded number, a name on one line, instructions without control characters.
         for mut t in std::mem::take(&mut self.report.templates) {
-            t.name = t.name.trim().to_string();
-            t.instructions = t.instructions.trim().to_string();
-            if t.name.is_empty() {
+            t.name = crate::inbound::text::single_line(&t.name, MAX_TEMPLATE_NAME);
+            t.instructions = crate::inbound::text::block(&t.instructions, MAX_TEMPLATE_INSTRUCTIONS);
+            if t.name.is_empty() || templates.len() >= MAX_TEMPLATES {
                 continue;
             }
             let mut id = t.id.trim().to_string();
-            if id.is_empty() || crate::report::BUILTIN_TEMPLATES.iter().any(|b| b.id == id) {
+            // An identifier that could not have been derived from a name is derived again.
+            let odd = id.chars().count() > MAX_TEMPLATE_ID || !crate::inbound::text::is_single_line(&id);
+            if id.is_empty() || odd || crate::report::BUILTIN_TEMPLATES.iter().any(|b| b.id == id) {
                 id = format!("perso-{}", crate::text::normalize(&t.name).replace(' ', "-"));
             }
             let base = id.clone();
@@ -343,15 +432,22 @@ impl Settings {
         if !["none", "system", "headset"].contains(&self.voice.feedback.as_str()) {
             self.voice.feedback = "system".into();
         }
-        if !["off", "on_demand", "auto"].contains(&self.correlation.mode.as_str()) {
-            anyhow::bail!("mode de corrélation inconnu : {}", self.correlation.mode);
-        }
         // The Jira key pattern is repeated in the agent's instructions too: a single line.
         self.profile.jira_key_pattern = crate::prompts::sanitize_inline(&self.profile.jira_key_pattern, usize::MAX);
         if self.profile.jira_key_pattern.chars().count() > JIRA_KEY_PATTERN_MAX {
             anyhow::bail!("motif des clés Jira trop long ({JIRA_KEY_PATTERN_MAX} caractères au plus)");
         }
         regex::Regex::new(&self.profile.jira_key_pattern).context("motif des clés Jira invalide")?;
+        // The local model only writes summaries: never chosen for questions and searches by name
+        // (as the default agent, it leaves them unavailable instead: `AgentSettings::local_only`).
+        if [&self.agent.tiers.search, &self.agent.tiers.quick].iter().any(|c| c.agent.trim() == crate::local_model::AGENT_ID) {
+            anyhow::bail!("l'IA locale ne rédige que les comptes rendus : choisissez un autre agent pour les questions et les recherches");
+        }
+        // A model the catalogue no longer offers: back to its default.
+        self.agent.local_model = self.agent.local_model.trim().to_string();
+        if !crate::local_model::catalog().1.iter().any(|m| m.id == self.agent.local_model) {
+            self.agent.local_model.clear();
+        }
         for c in [&mut self.agent.tiers.search, &mut self.agent.tiers.summary, &mut self.agent.tiers.quick] {
             c.model = c.model.trim().to_string();
             if !c.model.is_empty() && !valid_model_id(&c.model) {
@@ -380,18 +476,22 @@ impl Settings {
             self.audio.end_grace_s = 60;
         }
         // Apps de visio : identifiants en minuscules, uniques, avec au moins un bundle.
+        // Identifier, name and bundles on one line and bounded (a bundle over its length is
+        // dropped, never cut): at most `MAX_CALL_APPS` apps of at most `MAX_APP_BUNDLES` bundles.
         let mut seen = std::collections::HashSet::new();
         for app in self.audio.call_apps.iter_mut() {
-            app.id = normalized_app_id(&app.id);
-            app.name = app.name.trim().to_string();
-            app.bundles = app.bundles.iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
+            app.id = normalized_app_id(&crate::inbound::text::single_line(&app.id, MAX_APP_NAME_CHARS));
+            app.name = crate::inbound::text::single_line(&app.name, MAX_APP_NAME_CHARS);
+            app.bundles = crate::inbound::list::single_lines(&app.bundles, MAX_APP_BUNDLES, MAX_BUNDLE_CHARS);
         }
         self.audio.call_apps.retain(|a| !a.id.is_empty() && !a.bundles.is_empty() && seen.insert(a.id.clone()));
+        self.audio.call_apps.truncate(MAX_CALL_APPS);
         if cfg!(target_os = "linux") {
             complete_linux_bundles(&mut self.audio.call_apps);
+            for app in self.audio.call_apps.iter_mut() {
+                app.bundles.truncate(MAX_APP_BUNDLES);
+            }
         }
-        self.voice.variants.retain(|v| !v.trim().is_empty());
-        self.voice.variants.dedup();
         Ok(self)
     }
 }

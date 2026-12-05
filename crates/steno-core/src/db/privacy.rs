@@ -4,8 +4,10 @@
 //! runs in flight once it is committed (`Inner::settle`).
 
 use super::Db;
+use super::domain::kind_list;
 use crate::context::{MAX_CONTEXT_CHARS, MAX_PROJECT_CHARS};
 use crate::core::{RunScope, SourcesChanged};
+use crate::model::JobKind;
 use crate::now_iso;
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -82,7 +84,8 @@ fn refusal(c: &Connection, scope: &RunScope, moment: Moment) -> rusqlite::Result
     let project_refusal = |id: i64| -> rusqlite::Result<Option<Refusal>> {
         Ok(match project_flags(c, id)? {
             None => Some(Refusal::ProjectMissing),
-            Some((true, _)) => Some(Refusal::ProjectConfidential),
+            Some((true, _)) if !scope.local => Some(Refusal::ProjectConfidential),
+            Some((true, _)) => None,
             Some((false, _)) => None,
         })
     };
@@ -91,7 +94,8 @@ fn refusal(c: &Connection, scope: &RunScope, moment: Moment) -> rusqlite::Result
             None => return Ok(Some(Refusal::MeetingMissing)),
             Some(m) => m,
         };
-        if confidential {
+        // Confidential: no AI call that leaves the computer; the local AI may read it (D-001).
+        if confidential && !scope.local {
             return Ok(Some(Refusal::MeetingConfidential));
         }
         if let Some(r) = project.map(project_refusal).transpose()?.flatten() {
@@ -185,9 +189,9 @@ fn cancel_requests(t: &Transaction<'_>, filter: &str, value: &dyn rusqlite::ToSq
     for id in active_requests(t, filter, value)? {
         t.execute("UPDATE requests SET status='cancelled', finished_at=?2 WHERE id=?1", params![id, now_iso()])?;
         t.execute(
-            "UPDATE jobs SET status='cancelled' WHERE type='request' AND status IN ('pending','running') \
+            "UPDATE jobs SET status='cancelled' WHERE type=?2 AND status IN ('pending','running') \
              AND json_extract(payload, '$.request_id')=?1",
-            [&id],
+            params![id, JobKind::Request],
         )?;
         w.requests.push(id);
     }
@@ -202,9 +206,12 @@ fn cancel_project_work(t: &Transaction<'_>, project_id: i64, w: &mut Withdrawn) 
 
 fn cancel_project_jobs(t: &Transaction<'_>, project_id: i64) -> rusqlite::Result<usize> {
     t.execute(
-        "UPDATE jobs SET status='cancelled' WHERE type IN (?2, ?3) AND status IN ('pending','running') \
-         AND json_extract(payload, '$.project_id')=?1",
-        params![project_id, crate::action_check::KIND, crate::project_status::KIND],
+        &format!(
+            "UPDATE jobs SET status='cancelled' WHERE type IN ({}) AND status IN ('pending','running') \
+             AND json_extract(payload, '$.project_id')=?1",
+            kind_list(JobKind::ALL.into_iter().filter(|k| k.is_about_a_project()))
+        ),
+        [project_id],
     )
 }
 
@@ -218,8 +225,10 @@ fn make_confidential(t: &Transaction<'_>, meeting_id: &str, w: &mut Withdrawn) -
     )?;
     cancel_requests(t, "meeting_id=?1", &meeting_id, w)?;
     t.execute(
-        "UPDATE jobs SET status='cancelled' WHERE meeting_id=?1 AND type IN ('report','correlate','export','request') \
-         AND status IN ('pending','running')",
+        &format!(
+            "UPDATE jobs SET status='cancelled' WHERE meeting_id=?1 AND type IN ({}) AND status IN ('pending','running')",
+            kind_list(JobKind::ALL.into_iter().filter(|k| k.stops_with_a_confidential_meeting()))
+        ),
         [meeting_id],
     )?;
     if let Some(p) = project

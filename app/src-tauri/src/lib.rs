@@ -1,12 +1,21 @@
 //! App de bureau Sténo (Tauri 2) : barre de menu, fenêtre principale, notifications,
 //! raccourcis globaux. Toute la logique est dans `steno-core`.
+//!
+//! `unsafe` is denied (workspace lint), except in `island::native::raise`, which turns the raw
+//! NSWindow pointer that Tauri hands out into a reference (`#[expect(unsafe_code)]`, with its
+//! safety proof).
 
-#![forbid(unsafe_code)]
-
+mod actions;
 mod commands;
+mod island;
 mod notify;
+mod opened;
+mod quit;
 mod shortcuts;
 mod tray;
+#[cfg(test)]
+mod window_capabilities;
+mod windows;
 
 use anyhow::Context;
 use steno_core::core::Core;
@@ -18,6 +27,7 @@ use steno_core::live::SidecarSpec;
 use steno_core::settings::Settings;
 use tauri::{Emitter, Manager, WindowEvent};
 
+#[derive(Debug)]
 pub struct AppState {
     pub core: Core,
 }
@@ -142,6 +152,15 @@ static CORE_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// exiting.
 const QUIT_GRACE: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// Same, when the user confirmed quitting during a meeting: the sidecar gets up to 5 s to
+/// hand over its last sentences, then the meeting gets its real end and the sidecar stops.
+const QUIT_MEETING_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Grace period of "Quit Sténo", depending on whether a meeting is live.
+fn quit_grace(meeting_live: bool) -> std::time::Duration {
+    if meeting_live { QUIT_MEETING_GRACE } else { QUIT_GRACE }
+}
+
 /// Shuts the core down unless it already is, without waiting (exit handler on the main
 /// thread). Returns `true` on the first call.
 pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
@@ -155,8 +174,10 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
 }
 
 /// "Quit Sténo": shuts the core down, then exits once its background work is over, or after
-/// `QUIT_GRACE` at the latest.
+/// `QUIT_GRACE` at the latest (`QUIT_MEETING_GRACE` during a meeting). The menus go through
+/// `quit::request_quit`, which asks first during a meeting.
 pub fn quit(app: &tauri::AppHandle) {
+    let grace = quit_grace(quit::meeting_live(app));
     // Signalled here, before anything else can see the core as stopped: an exit event arriving
     // before the task below runs must find the live session already told to stop.
     if !shutdown_core(app) {
@@ -167,8 +188,8 @@ pub fn quit(app: &tauri::AppHandle) {
         let core = a.try_state::<AppState>().map(|st| st.core.clone());
         if let Some(core) = core {
             // `shutdown` already ran; calling it again is harmless, the wait is what matters.
-            if !core.shutdown_and_wait(QUIT_GRACE).await {
-                tracing::warn!("quit: background work still running after {QUIT_GRACE:?}");
+            if !core.shutdown_and_wait(grace).await {
+                tracing::warn!("quit: background work still running after {grace:?}");
             }
         }
         a.exit(0);
@@ -187,6 +208,23 @@ fn needs_answers_refresh(ev: &CoreEvent) -> bool {
     }
 }
 
+/// Settings saved by any process: this app's windows, `steno settings import`, `steno init`,
+/// or `steno serve` (the core reloads them, `reload_settings_if_changed`). Language or shortcut:
+/// native menu labels; the island may be turned on or off; then shortcuts and theme.
+fn settings_changed(app: &tauri::AppHandle, core: &Core) {
+    tray::relabel(app);
+    island::refresh(app, &core.live_state());
+    let (a, c) = (app.clone(), core.clone());
+    let _ = app.run_on_main_thread(move || apply_native_settings(&a, &c));
+}
+
+/// Applies the current settings to what the system holds for the app: the global shortcuts
+/// (when they changed) and the windows' theme. Main thread. Never starts or stops listening.
+fn apply_native_settings(app: &tauri::AppHandle, core: &Core) {
+    shortcuts::register_if_changed(app, core);
+    apply_theme(app, &core.settings().profile.theme);
+}
+
 /// Relaie les événements du cœur vers la WebView, les notifications et l'icône.
 fn forward_events(app: tauri::AppHandle, core: Core) {
     let mut rx = core.subscribe();
@@ -194,17 +232,23 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
         loop {
             let ev = match rx.recv().await {
                 Ok(ev) => ev,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                // Missed events may include a settings change.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    settings_changed(&app, &core);
+                    continue;
+                }
                 Err(_) => break,
             };
             match &ev {
-                CoreEvent::Live(st) => tray::refresh(&app, st),
+                CoreEvent::Live(st) => {
+                    tray::refresh(&app, st);
+                    island::refresh(&app, st);
+                }
                 CoreEvent::Notify { title, body, route } => notify::show(&app, title, body, route.as_deref()),
                 _ if needs_answers_refresh(&ev) => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
-                // Language or shortcut changed: native menu labels.
-                CoreEvent::SettingsChanged(_) => tray::relabel(&app),
+                CoreEvent::SettingsChanged(_) => settings_changed(&app, &core),
                 _ => {}
             }
             if let Some((name, mut payload)) = ev.to_wire() {
@@ -280,6 +324,11 @@ fn startup_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
         .show(move |_| handle.exit(STARTUP_FAILURE_EXIT_CODE));
 }
 
+/// A desktop action that launched the app (`steno-app --toggle`) waits up to
+/// `COLD_START_POLLS` × `COLD_START_POLL` for the live session.
+const COLD_START_POLLS: u32 = 300;
+const COLD_START_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Starts the core and the menu bar icon (Tauri `setup`, on the main thread).
 fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
@@ -301,17 +350,20 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     notify::init(app.handle());
     forward_events(app.handle().clone(), core.clone());
     tray::setup(app.handle()).context("création de l'icône de la barre des menus")?;
-    shortcuts::register(app.handle(), &core);
-    apply_theme(app.handle(), &core.settings().profile.theme);
+    island::setup(app.handle());
+    windows::start_sweeping(app.handle());
+    // ⌘Q asks first during a meeting, like the menu bar menu's "Quit Sténo".
+    #[cfg(target_os = "macos")]
+    if let Err(e) = quit::take_over_app_menu_quit(app.handle()) {
+        tracing::warn!("app menu Quit item: {e}");
+    }
+    apply_native_settings(app.handle(), &core);
     if first_run {
         use tauri_plugin_autostart::ManagerExt;
         if !app.autolaunch().is_enabled().unwrap_or(false) {
             let _ = app.autolaunch().enable();
         }
         tray::show_main(app.handle(), None);
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.eval("location.hash = '#/onboarding'");
-        }
     } else {
         // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
         // lancement avec le chemin et les arguments actuels.
@@ -333,13 +385,22 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
         // reste discrète dans la barre d'état.
         tray::show_main(app.handle(), None);
     }
+    // Launched to open `.steno` files (Linux: `steno-app <file>`, from the desktop entry).
+    let cwd = std::env::current_dir().unwrap_or_default();
+    opened::receive(app.handle(), opened::from_args(&args, &cwd));
     // Premier lancement par un raccourci du bureau (`steno-app --toggle`…) : l'action
     // demandée est faite aussi.
     if let Some(action) = action {
         let (handle, c) = (app.handle().clone(), core.clone());
         tauri::async_runtime::spawn(async move {
-            // La session en direct démarre en arrière-plan (`start_background`).
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            // The live session starts in the background (`start_background`): wait for it, for a
+            // while. Past that, the action runs anyway and a failure is notified.
+            for _ in 0..COLD_START_POLLS {
+                if c.live_session_started() {
+                    break;
+                }
+                tokio::time::sleep(COLD_START_POLL).await;
+            }
             shortcuts::run_action(&handle, &c, action);
         });
     }
@@ -354,16 +415,25 @@ pub fn run() {
     let built = tauri::Builder::default()
         // Second lancement : ses arguments arrivent ici (`--toggle`, `--aside`, `--note`,
         // `--show`, ou rien : on montre la fenêtre). Il se termine ensuite tout seul.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if app.try_state::<StartupFailed>().is_some() {
                 return;
             }
+            // `.steno` files given to the second launch (double-click on Linux): passed on to
+            // the main window, which asks before importing anything.
+            let files = opened::from_args(&args, std::path::Path::new(&cwd));
+            let has_files = !files.is_empty();
+            opened::receive(app, files);
             match (shortcuts::cli_action(&args), app.try_state::<AppState>()) {
                 (Some(action), Some(st)) => shortcuts::run_action(app, &st.core, action),
+                _ if has_files => {}
                 // Encore en démarrage (cœur pas prêt) ou sans action : on montre la fenêtre.
                 _ => tray::show_main(app, None),
             }
         }))
+        // Files received from the OS wait here until the interface takes them, also when they
+        // arrive before `setup` (macOS sends the files of a launch early).
+        .manage(opened::OpenedFiles::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -374,6 +444,11 @@ pub fn run() {
                 startup_failed(app.handle(), &e);
             }
             Ok(())
+        })
+        .on_menu_event(|app, ev| {
+            if ev.id() == quit::APP_MENU_QUIT {
+                quit::request_quit(app);
+            }
         })
         .on_window_event(|win, ev| match ev {
             WindowEvent::CloseRequested { api, .. } => {
@@ -388,6 +463,8 @@ pub fn run() {
             WindowEvent::Focused(false) if win.label() == "tray" => {
                 let _ = win.hide();
             }
+            // The island hides while the main window is in the foreground.
+            WindowEvent::Focused(focused) if win.label() == "main" => island::main_focused(win.app_handle(), *focused),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
@@ -407,6 +484,8 @@ pub fn run() {
             commands::rename_meeting,
             commands::set_confidential,
             commands::delete_meeting,
+            commands::preview_delete_meetings,
+            commands::delete_meetings,
             commands::rename_speaker,
             commands::add_note,
             commands::update_note,
@@ -436,6 +515,8 @@ pub fn run() {
             commands::update_project,
             commands::set_project_archived,
             commands::delete_project,
+            commands::preview_delete_projects,
+            commands::delete_projects,
             commands::add_project_file,
             commands::delete_project_file,
             commands::list_project_reports,
@@ -447,8 +528,16 @@ pub fn run() {
             commands::set_project_settings,
             commands::export_project,
             commands::import_project,
+            commands::preview_project_file,
+            commands::export_project_file,
+            commands::save_project_file,
+            commands::import_project_file,
             commands::export_project_markdown,
             commands::merge_projects,
+            commands::agent_capabilities,
+            commands::local_model_status,
+            commands::download_local_model,
+            commands::delete_local_model,
             commands::check_project_actions,
             commands::dismiss_action_check,
             commands::refresh_project_status,
@@ -463,6 +552,18 @@ pub fn run() {
             commands::restart_app,
             commands::correlate,
             commands::export_meeting,
+            commands::export_meeting_file,
+            commands::inspect_meeting_file,
+            commands::import_meeting_file,
+            commands::merge_meeting_file,
+            commands::save_meeting_file,
+            commands::open_meeting_file,
+            commands::preview_share_selection,
+            commands::export_selection_archive,
+            commands::save_selection_archive,
+            commands::inspect_archive,
+            commands::import_archive,
+            commands::take_opened_files,
             commands::search,
             commands::list_actions,
             commands::set_action_status,
@@ -523,10 +624,11 @@ pub fn run() {
                 shutdown_core(app);
             }
         }
-        // ⌘Q, Dock → Quit, logout or Mac restart: AppKit terminates the app without going
-        // through `ExitRequested` (tao does not implement `applicationShouldTerminate:`).
-        // Still end the current meeting and stop the sidecar, with the same grace period
-        // as "Quit Sténo".
+        // Dock → Quit, logout or Mac restart: AppKit terminates the app without going through
+        // `ExitRequested` (tao does not implement `applicationShouldTerminate:`), so nothing
+        // can ask first (⌘Q does: `quit::take_over_app_menu_quit`). Still end the current
+        // meeting and stop the sidecar within `QUIT_GRACE`; a meeting left live is closed at
+        // its last sentence at the next start.
         tauri::RunEvent::Exit => {
             // Kept out of a match guard: shutting the core down is a side effect.
             let stopping = shutdown_core(app);
@@ -538,23 +640,43 @@ pub fn run() {
         // déjà (dans la barre de menu) : macOS envoie « reopen », pas un second lancement.
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } if app.try_state::<StartupFailed>().is_none() => tray::show_main(app, None),
+        // A `.steno` file double-clicked in the Finder, or "Open with Sténo": macOS sends its
+        // `file://` URL, at launch as well as while the app runs.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } if app.try_state::<StartupFailed>().is_none() => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            opened::receive(app, opened::steno_paths(urls.iter().map(tauri::Url::as_str), &cwd));
+        }
         _ => {}
     });
 }
 
 /// Apparence de toutes les fenêtres : `light`, `dark`, ou `auto` (suit macOS). Le thème
 /// natif de la fenêtre pilote aussi `prefers-color-scheme` dans la vue web.
-pub fn apply_theme(app: &tauri::AppHandle, theme: &str) {
-    let t = match theme {
+fn apply_theme(app: &tauri::AppHandle, theme: &str) {
+    app.set_theme(native_theme(theme));
+}
+
+/// Native theme of a `profile.theme` setting (`None`: follow the system).
+fn native_theme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
         "light" => Some(tauri::Theme::Light),
         "dark" => Some(tauri::Theme::Dark),
         _ => None,
-    };
-    app.set_theme(t);
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    /// `light` and `dark` force the windows' theme; anything else follows the system.
+    #[test]
+    fn theme_setting_to_native_theme() {
+        assert_eq!(super::native_theme("light"), Some(tauri::Theme::Light));
+        assert_eq!(super::native_theme("dark"), Some(tauri::Theme::Dark));
+        assert_eq!(super::native_theme("auto"), None);
+        assert_eq!(super::native_theme(""), None);
+    }
+
     #[test]
     fn panic_message_is_one_bounded_line() {
         let message = |payload: Box<dyn std::any::Any + Send>| super::panic_message(payload.as_ref());
@@ -630,6 +752,16 @@ mod tests {
         }
         assert!(!super::needs_answers_refresh(&request("running")));
         assert!(!super::needs_answers_refresh(&CoreEvent::CommandDetected { played: true }));
+    }
+
+    /// Confirmed during a meeting, quitting waits longer than the 5 s the core gives the sidecar
+    /// to hand over its last sentences (`Session::end_meeting`); otherwise it stays short.
+    #[test]
+    fn quit_waits_longer_during_a_meeting() {
+        assert_eq!(super::quit_grace(false), super::QUIT_GRACE);
+        assert_eq!(super::quit_grace(true), super::QUIT_MEETING_GRACE);
+        assert!(super::QUIT_MEETING_GRACE > std::time::Duration::from_secs(5));
+        assert!(super::QUIT_GRACE < super::QUIT_MEETING_GRACE);
     }
 
     /// Set to "none", the feedback sound is never played by the app.

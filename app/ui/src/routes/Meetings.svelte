@@ -15,6 +15,10 @@
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
   import { pickable, projectName, projects } from '../lib/projects.svelte';
+  import { askShareSelection, pickStenoFile } from '../lib/stenoFiles.svelte';
+  import { createSelection, escapeClears } from '../lib/selection.svelte';
+  import SelectionBar from '../lib/components/SelectionBar.svelte';
+  import BulkDeleteDialog, { type BulkDeleteRequest } from '../lib/components/BulkDeleteDialog.svelte';
 
   let query = $state('');
   let period = $state<'all' | '7' | '30' | 'custom'>('all');
@@ -111,6 +115,27 @@
     return groupByDay(list.filter((m) => m.status !== 'planned'));
   });
 
+  // ---- Selection of several meetings (rows shown only), then an action on all of them ----
+  const selection = createSelection<string>();
+  const shown = $derived(groups.flatMap((g) => g.items.map((m) => m.id)));
+  $effect(() => {
+    const rows = shown;
+    untrack(() => selection.keep(rows));
+  });
+  let bulk = $state<BulkDeleteRequest | null>(null);
+  const selectedNames = () => Object.fromEntries(list.filter((m) => selection.has(m.id)).map((m) => [m.id, m.title ?? t('Réunion sans titre')]));
+  function askDelete() {
+    bulk = { kind: 'meetings', ids: [...selection.ids], names: selectedNames() };
+  }
+  function askShare() {
+    askShareSelection({ meetingIds: [...selection.ids] }, selectedNames());
+  }
+  function deleted(ids: (string | number)[]) {
+    selection.clear();
+    if (selected && ids.includes(selected)) navigate('/meetings');
+    load();
+  }
+
   function listKeydown(e: KeyboardEvent) {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.mlist a.mitem')];
@@ -124,11 +149,14 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => escapeClears(e, selection)} />
+
 <div class="split">
   <section class="listpane" aria-label={t('Liste des réunions')}>
     <header class="lhead">
       <div class="row">
         <h1 class="grow">{t('Réunions')}</h1>
+        <button class="btn ghost sm icon" onclick={pickStenoFile} title={t('Ouvrir une réunion, un projet ou une archive reçus en fichiers Sténo (.steno, .zip)')} aria-label={t('Ouvrir un fichier Sténo…')}><Icon name="file" size={14} /></button>
         <button class="btn ghost sm" class:on={showFilters || activeFilters > 0} onclick={() => (showFilters = !showFilters)} aria-expanded={showFilters} aria-controls="mfilters">
           {t('Filtres')}{#if activeFilters}{' · '}{activeFilters}{/if}
         </button>
@@ -187,8 +215,20 @@
       {/if}
     </header>
 
+    {#if selection.size}
+      <SelectionBar
+        count={selection.size}
+        total={shown.length}
+        label={tn(selection.size, '{n} réunion sélectionnée', '{n} réunions sélectionnées')}
+        onall={(on) => selection.all(shown, on)}
+        onclear={selection.clear}
+        onshare={askShare}
+        ondelete={askDelete}
+      />
+    {/if}
+
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="mlist scroll" onkeydown={listKeydown}>
+    <div class="mlist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if loading && !list.length}
         <div class="skel" aria-hidden="true">
           {#each [0, 1, 2, 3] as k (k)}
@@ -241,31 +281,42 @@
       {#each groups as g (g.day)}
         <h2 class="label day">{g.day}</h2>
         {#each g.items as m (m.id)}
-          <a class="mitem" class:sel={selected === m.id} href={href(`/meetings/${m.id}`)} aria-current={selected === m.id ? 'true' : undefined}>
-            <div class="row top">
-              <span class="title grow ellipsis">{m.title ?? t('Réunion sans titre')}</span>
-              {#if m.status === 'live'}<span class="badge live"><span class="dot live" style="width:6px;height:6px"></span>{t('Direct')}</span>
-              {:else}<span class="when">{time(m.started_at)}</span>{/if}
-            </div>
-            <div class="row meta">
-              <span class="tnum">{duration(m.started_at, m.ended_at)}</span>
-              {#if projectName(projects.list, m.project_id)}<span class="pill proj" title={t('Projet')}><Icon name="project" size={11} /> {projectName(projects.list, m.project_id)}</span>{/if}
-              {#if m.call_app}{@const app = meetingCallChip(m.call_app, prefs.callApps)}<span class="pill app" title={t('Appel {app}', { app: app ?? '' })}><Icon name="phone" size={11} /> {app}</span>{/if}
-              {#if m.confidential}<span class="pill" title={t('Confidentielle')}><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
-              {#if m.correlated}<span class="pill" title={t('Compte rendu corrélé')}><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}
-              {#if m.open_actions}<span class="pill acc" title={t('Actions ouvertes')}><Icon name="actions" size={11} /> {tn(m.open_actions, '{n} action', '{n} actions')}</span>{/if}
-              {#if m.status === 'processing'}<span class="pill">{t('Traitement…')}</span>{/if}
-            </div>
-            {#if m.snippet}
-              <p class="snippet">{@html highlight(cleanSnippet(m.snippet, query), query)}</p>
-            {/if}
-          </a>
+          <div class="mrow">
+            <input
+              type="checkbox"
+              class="pick"
+              checked={selection.has(m.id)}
+              onchange={(e) => selection.toggle(m.id, e.currentTarget.checked)}
+              aria-label={t('Sélectionner « {title} »', { title: m.title ?? t('Réunion sans titre') })}
+            />
+            <a class="mitem" class:sel={selected === m.id} href={href(`/meetings/${m.id}`)} aria-current={selected === m.id ? 'true' : undefined}>
+              <div class="row top">
+                <span class="title grow ellipsis">{m.title ?? t('Réunion sans titre')}</span>
+                {#if m.status === 'live'}<span class="badge live"><span class="dot live" style="width:6px;height:6px"></span>{t('Direct')}</span>
+                {:else}<span class="when">{time(m.started_at)}</span>{/if}
+              </div>
+              <div class="row meta">
+                <span class="tnum">{duration(m.started_at, m.ended_at)}</span>
+                {#if projectName(projects.list, m.project_id)}<span class="pill proj" title={t('Projet')}><Icon name="project" size={11} /> {projectName(projects.list, m.project_id)}</span>{/if}
+                {#if m.call_app}{@const app = meetingCallChip(m.call_app, prefs.callApps)}<span class="pill app" title={t('Appel {app}', { app: app ?? '' })}><Icon name="phone" size={11} /> {app}</span>{/if}
+                {#if m.confidential}<span class="pill" title={t('Confidentielle')}><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
+                {#if m.correlated}<span class="pill" title={t('Compte rendu corrélé')}><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}
+                {#if m.open_actions}<span class="pill acc" title={t('Actions ouvertes')}><Icon name="actions" size={11} /> {tn(m.open_actions, '{n} action', '{n} actions')}</span>{/if}
+                {#if m.status === 'processing'}<span class="pill">{t('Traitement…')}</span>{/if}
+                {#if m.status === 'error'}<span class="pill err" title={t('Le compte rendu n’a pas pu être rédigé')}><Icon name="warn" size={11} /> {t('Erreur')}</span>{/if}
+              </div>
+              {#if m.snippet}
+                <p class="snippet">{@html highlight(cleanSnippet(m.snippet, query), query)}</p>
+              {/if}
+            </a>
+          </div>
         {/each}
       {/each}
     </div>
   </section>
 
   <PlanDialog bind:open={planOpen} />
+  <BulkDeleteDialog bind:request={bulk} ondone={deleted} />
 
   <section class="detailpane" aria-label={t('Détail de la réunion')}>
     {#if selected}
@@ -329,6 +380,11 @@
     animation: appear var(--t) var(--ease) both;
   }
   .mitem:hover { background: var(--hover); }
+  /* Checkbox of a row: shown on hover or focus, and on every row while some are checked. */
+  .mrow { position: relative; }
+  .mrow .mitem { padding-left: 34px; }
+  .pick { position: absolute; left: 11px; top: 13px; z-index: 1; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+  .mrow:hover .pick, .pick:focus-visible, .pick:checked, .selecting .pick { opacity: 1; }
   .mitem.sel {
     background: var(--surface);
     box-shadow: 0 0 0 1px var(--accent-line), var(--shadow-md);
@@ -364,6 +420,7 @@
   }
   .mitem.sel .pill { background: var(--bg); }
   .pill.acc { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
+  .pill.err { background: var(--err-soft); color: var(--err); box-shadow: none; }
   .snippet {
     margin-top: 6px;
     color: var(--text-2);

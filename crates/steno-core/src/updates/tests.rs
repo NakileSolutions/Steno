@@ -1,5 +1,5 @@
 use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
-use super::install::app_dir_of;
+use super::install::{app_dir_of, build_release};
 use super::verify::{check_release_commit, git};
 use super::*;
 use std::process::Command;
@@ -136,6 +136,99 @@ fn install_script_checks_the_glibc_the_package_depends_on() {
 }
 
 #[test]
+fn install_script_checks_the_macos_the_app_needs() {
+    // install.sh refuses, before downloading, a macOS older than the app's minimum: the app and
+    // its audio sidecar cannot start there.
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    let min = conf["bundle"]["macOS"]["minimumSystemVersion"].as_str().unwrap();
+    assert_eq!(install_script_value("MIN_MACOS"), min, "update MIN_MACOS in scripts/install.sh");
+    assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
+}
+
+/// Local signing script (`make install` and `install.sh` run it on macOS).
+const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
+
+#[test]
+fn signing_key_is_never_usable_without_a_prompt() {
+    // macOS grants Sténo's permissions to any app with its identifier signed with this key:
+    // no program may use the key silently, and install.sh never runs an older script that did.
+    assert!(!SIGNING_SCRIPT.contains("-T /usr/bin/codesign") && !SIGNING_SCRIPT.contains("security import \"$TMP/identity.p12\" -A"));
+    assert!(INSTALL_SCRIPT.contains("if grep -q -- '-T /usr/bin/codesign' \"$TMP/pkg/local-signing.sh\"; then"));
+}
+
+/// Runs the signing script with fake `security` and `tccutil` commands: the keychain is a folder
+/// of `<label>` files holding the certificate's hash, and every call is logged.
+#[cfg(unix)]
+fn run_signing_script(dir: &Path) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let security = r#"#!/bin/sh
+echo "security $*" >> "$FAKE_LOG"
+case "$1" in
+  find-certificate)
+    shift; z=; name=
+    while [ $# -gt 0 ]; do case "$1" in -c) name=$2; shift ;; -Z) z=1 ;; esac; shift; done
+    for f in "$FAKE_KEYCHAIN"/*; do
+      [ -f "$f" ] || continue
+      label=$(basename "$f")
+      case "$label" in *"$name"*) ;; *) continue ;; esac
+      [ -n "$z" ] && echo "SHA-1 hash: $(cat "$f")"
+      printf 'keychain: "login"\nattributes:\n    "labl"<blob>="%s"\n' "$label"
+    done ;;
+  delete-identity)
+    for f in "$FAKE_KEYCHAIN"/*; do [ "$(cat "$f")" = "$3" ] && rm "$f"; done ;;
+  import)
+    echo NEWHASH > "$FAKE_KEYCHAIN/Steno Local Signing 2" ;;
+esac
+exit 0
+"#;
+    for (name, body) in [("security", security), ("tccutil", "#!/bin/sh\necho \"tccutil $*\" >> \"$FAKE_LOG\"\n")] {
+        std::fs::write(bin.join(name), body).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let script = dir.join("local-signing.sh");
+    std::fs::write(&script, SIGNING_SCRIPT).unwrap();
+    let log = dir.join("log");
+    let _ = std::fs::remove_file(&log);
+    let out = Command::new("sh")
+        .arg(&script)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("HOME", dir)
+        .env("FAKE_LOG", &log)
+        .env("FAKE_KEYCHAIN", dir.join("keychain"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    (String::from_utf8_lossy(&out.stdout).trim().to_string(), std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+#[cfg(unix)]
+#[test]
+fn signing_script_replaces_the_old_identity_once() {
+    if !Path::new("/usr/bin/openssl").exists() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let keychain = d.path().join("keychain");
+    std::fs::create_dir_all(&keychain).unwrap();
+    // Identity of an earlier version, which codesign could use without a prompt.
+    std::fs::write(keychain.join("Steno Local Signing"), "OLDHASH").unwrap();
+    let (id, log) = run_signing_script(d.path());
+    assert_eq!(id, "Steno Local Signing 2");
+    assert!(log.contains("security delete-identity -Z OLDHASH"), "{log}");
+    assert!(log.contains("tccutil reset All app.getsteno.steno"), "{log}");
+    let import = log.lines().find(|l| l.starts_with("security import")).unwrap();
+    assert!(!import.contains("-T") && !import.contains("-A"), "{import}");
+    assert!(!keychain.join("Steno Local Signing").exists());
+    // Next install: the new identity is kept, and the permissions are not reset again (its name
+    // contains the old one, which a substring lookup would find).
+    let (id, log) = run_signing_script(d.path());
+    assert_eq!(id, "Steno Local Signing 2");
+    assert!(!log.contains("delete-identity") && !log.contains("tccutil") && !log.contains("security import"), "{log}");
+}
+
+#[test]
 fn prebuilt_offered_only_for_a_blocked_source_build() {
     // Built here, sources blocked, prebuilt usable: offered (after confirmation).
     assert!(prebuilt_fallback(true, true, true));
@@ -218,6 +311,49 @@ fn lecture_de_la_derniere_version() {
     assert_eq!(r.tag_name, "v0.2.0");
     assert!(parse_release(r#"{"tag_name":"v0.3.0-rc1","prerelease":true}"#).unwrap().is_none());
     assert!(parse_release("pas du json").is_err());
+}
+
+/// The interface only gets a release page that is an https link to this repository's releases.
+#[test]
+fn only_the_repository_s_release_pages_are_linked() {
+    let page = format!("https://github.com/{REPO}/releases/tag/v0.9.0");
+    assert_eq!(release_page(&page).as_deref(), Some(page.as_str()));
+    let upper = format!("HTTPS://GitHub.com/{REPO}/releases/tag/v0.9.0");
+    assert_eq!(release_page(&upper).as_deref(), Some(upper.as_str()));
+    let base = format!("https://github.com/{REPO}/releases/tag/");
+    let at_limit = format!("{base}{}", "9".repeat(MAX_RELEASE_URL_BYTES - base.len()));
+    assert_eq!(release_page(&at_limit).as_deref(), Some(at_limit.as_str()));
+    for bad in [
+        format!("{at_limit}9"),
+        format!("http://github.com/{REPO}/releases/tag/v0.9.0"),
+        format!("https://github.com.example.test/{REPO}/releases/tag/v0.9.0"),
+        format!("https://example.test/{REPO}/releases/tag/v0.9.0"),
+        format!("https://user@github.com/{REPO}/releases/tag/v0.9.0"),
+        format!("https://github.com:8443/{REPO}/releases/tag/v0.9.0"),
+        "https://github.com/someone/else/releases/tag/v0.9.0".to_string(),
+        format!("https://github.com/{REPO}/archive/v0.9.0.zip"),
+        format!("https://github.com/{REPO}/releases/tag/v0.9.0 x"),
+        format!("javascript://github.com/{REPO}/releases/%0Aalert(1)"),
+        String::new(),
+    ] {
+        assert_eq!(release_page(&bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn release_notes_and_date_are_checked_before_they_are_shown() {
+    assert_eq!(release_notes("## Nouveautés\r\n- Export\u{1b}[2J\u{0}\n\n").as_deref(), Some("## Nouveautés\n- Export[2J"));
+    assert_eq!(release_notes(" \r\n\t"), None);
+    let at = "é".repeat(MAX_RELEASE_NOTES_CHARS);
+    assert_eq!(release_notes(&at).as_deref(), Some(at.as_str()));
+    assert_eq!(release_notes(&format!("{at}é")).as_deref(), Some(at.as_str()), "cut, never refused");
+    for kept in ["2026-12-01T10:00:00Z", "2026-12-01T11:00:00+01:00"] {
+        assert_eq!(release_date(kept).as_deref(), Some(kept));
+    }
+    let long = format!("2026-12-01T10:00:00.{}Z", "1".repeat(MAX_RELEASE_DATE_BYTES));
+    for bad in ["", "hier", "2026-12-01", "2026-12-01T10:00:00", "2026-12-01T10:00:00Z\n<b>", long.as_str()] {
+        assert_eq!(release_date(bad), None, "{bad:?}");
+    }
 }
 
 #[test]
@@ -336,14 +472,20 @@ fn version_commit_checked() {
     };
     let oid = g(&["rev-parse", "HEAD"]);
     // No remote main: refused.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("main"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("main"));
     g(&["update-ref", "refs/remotes/origin/main", &oid]);
     // Already on this commit: neither a downgrade nor an endless rebuild.
-    assert!(check_release_commit(&repo, "9.9.9", &oid).unwrap_err().to_string().contains("déjà"));
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).unwrap_err().to_string().contains("déjà"));
+    // Unless the build of this very commit did not finish: it may be built again.
+    assert!(check_release_commit(&repo, "9.9.9", &oid, true).is_ok());
+    assert!(check_release_commit(&repo, "9.9.8", &oid, true).unwrap_err().to_string().contains("version"));
     g(&["checkout", "-q", "--orphan", "autre"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "y"]);
-    assert!(check_release_commit(&repo, "9.9.9", &oid).is_ok());
-    assert!(check_release_commit(&repo, "9.9.8", &oid).unwrap_err().to_string().contains("version"), "Cargo.toml at another version");
+    assert!(check_release_commit(&repo, "9.9.9", &oid, false).is_ok());
+    assert!(
+        check_release_commit(&repo, "9.9.8", &oid, false).unwrap_err().to_string().contains("version"),
+        "Cargo.toml at another version"
+    );
     // A `version = …` line outside [workspace.package] does not count.
     std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"1.0.0\"\n[dependencies.x]\nversion = \"9.9.7\"\n").unwrap();
     g(&["add", "Cargo.toml"]);
@@ -352,8 +494,60 @@ fn version_commit_checked() {
     g(&["update-ref", "refs/remotes/origin/main", &other]);
     g(&["checkout", "-q", "--orphan", "encore"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "w"]);
-    assert!(check_release_commit(&repo, "9.9.7", &other).is_err());
-    assert!(check_release_commit(&repo, "1.0.0", &other).is_ok());
+    assert!(check_release_commit(&repo, "9.9.7", &other, false).is_err());
+    // Sources past the release commit: an unfinished build does not allow going back to it.
+    g(&["checkout", "-q", "--detach", &other]);
+    g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "v"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, true).unwrap_err().to_string().contains("déjà"));
+    g(&["checkout", "-q", "encore"]);
+    assert!(check_release_commit(&repo, "1.0.0", &other, false).is_ok());
+}
+
+#[test]
+fn retry_after_a_failed_build_builds_the_release_again() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("depot");
+    std::fs::create_dir_all(&repo).unwrap();
+    let g = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let commit = |msg: &str| g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg]);
+    g(&["init", "-q", "-b", "main"]);
+    // `make install` fails until the file `ok` exists next to the clone (a full disk, freed later).
+    std::fs::write(repo.join("Makefile"), "install:\n\ttest -f ../ok\n").unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.8\"\n").unwrap();
+    g(&["add", "Makefile", "Cargo.toml"]);
+    commit("9.9.8");
+    let old = g(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("Cargo.toml"), "[workspace.package]\nversion = \"9.9.9\"\n").unwrap();
+    g(&["add", "Cargo.toml"]);
+    commit("9.9.9");
+    let oid = g(&["rev-parse", "HEAD"]);
+    g(&["update-ref", "refs/remotes/origin/main", &oid]);
+    g(&["reset", "-q", "--hard", &old]);
+    let log = d.path().join("update.log");
+    let mut f = std::fs::File::create(&log).unwrap();
+
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("make install"), "{e}");
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid, "the clone stays on the release commit");
+    // The cause is fixed: the retry builds the same release instead of being refused.
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains("did not finish"));
+    // Once built, the same version is not rebuilt.
+    let e = build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap_err().to_string();
+    assert!(e.contains("déjà"), "{e}");
+
+    // Detached sources: same on retry.
+    std::fs::remove_file(d.path().join("ok")).unwrap();
+    g(&["checkout", "-q", "--detach", &old]);
+    assert!(build_release(&repo, "v9.9.9", &oid, &mut f, &log).is_err());
+    std::fs::write(d.path().join("ok"), "").unwrap();
+    build_release(&repo, "v9.9.9", &oid, &mut f, &log).unwrap();
+    assert_eq!(g(&["rev-parse", "HEAD"]), oid);
 }
 
 #[tokio::test]
@@ -396,5 +590,83 @@ async fn refused_install_does_not_stay_stuck() {
     }
     assert!(install(inner.clone(), false).await.unwrap_err().to_string().contains("version invalide"));
     assert_eq!(inner.update_status().state, "idle");
+    core.shutdown();
+}
+
+fn release(tag: &str) -> Release {
+    Release {
+        tag_name: tag.into(),
+        html_url: Some(format!("https://github.com/{REPO}/releases/tag/{tag}")),
+        body: Some("Notes".into()),
+        published_at: Some("2026-11-30T09:00:00Z".into()),
+        draft: false,
+        prerelease: false,
+    }
+}
+
+/// An update installed and waiting for a restart (as `install` leaves it).
+fn installed(inner: &Inner, version: &str) -> Option<String> {
+    let message = Some(format!("Sténo {version} est installé : redémarrez pour l'utiliser."));
+    let mut u = inner.update.lock().unwrap();
+    u.latest = Some(version.into());
+    u.available = true;
+    u.can_install = true;
+    u.state = "installed".into();
+    u.message = message.clone();
+    message
+}
+
+#[tokio::test]
+async fn check_after_install_keeps_restart_and_installs_nothing() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
+    assert_eq!(st.message, message);
+    assert!(st.available, "the running binary is still the old version");
+    assert!(st.checked_at.is_some());
+    assert!(!auto_install_due(&st), "the periodic check does not install the same version again");
+
+    // A newer version published before the restart: restarting is still what to do first.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn failed_check_after_install_keeps_restart() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    let message = installed(&inner, "9.9.9");
+    assert!(start_check(&inner));
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    let st = inner.update_status();
+    assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
+    assert_eq!(st.message, message);
+    // And the next successful check does not fall back to "idle" either.
+    assert!(start_check(&inner));
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!(st.state, "installed");
+    assert!(!auto_install_due(&st));
+    core.shutdown();
+}
+
+#[tokio::test]
+async fn check_without_install_offers_the_new_version() {
+    let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let inner = core.inner.clone();
+    assert!(start_check(&inner));
+    assert_eq!(inner.update_status().state, "checking");
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
+    assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
+    // An install in progress is left alone.
+    inner.update.lock().unwrap().state = "installing".into();
+    assert!(!start_check(&inner));
     core.shutdown();
 }

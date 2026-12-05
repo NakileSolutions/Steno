@@ -78,13 +78,20 @@
   <label class="field-label" for="consent-msg">{t('Prévenir les participants')}<span class="hint">{t('Le RGPD impose d’informer les personnes transcrites. Le message se copie depuis la vue En direct, pour le coller dans le chat de l’appel.')}</span></label>
   <div class="field-body">
     <label class="check toggle"><span>{t('Le rappeler au début de chaque écoute')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.consent_reminder} /></label>
-    <textarea id="consent-msg" class="input" rows="4" bind:value={settings.privacy.consent_message}></textarea>
+    <textarea id="consent-msg" class="input" rows="4" maxlength="2000" bind:value={settings.privacy.consent_message}></textarea>
     <button class="btn sm ghost" type="button" onclick={() => (settings.privacy.consent_message = defaultConsentMessage())}>{t('Revenir au message par défaut')}</button>
   </div>
 </div>
 <div class="field">
-  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Transcrites, mais jamais envoyées à l’IA (marquées confidentielles) si le titre contient l’un de ces mots.')}</span></div>
+  <div class="field-label">{t('Réunions exclues')}<span class="hint">{t('Transcrites, mais marquées confidentielles si le titre contient l’un de ces mots.')}</span></div>
   <div class="field-body"><TagInput bind:values={settings.privacy.excluded_titles} label={t('Titres exclus')} placeholder={t('Ex. RH, médical…')} /></div>
+</div>
+<div class="field">
+  <div class="field-label">{t('Réunions confidentielles')}<span class="hint">{t('Aucun appel à une IA qui quitte l’ordinateur : ni agent IA, ni agent de secours, ni corrélation, ni question, ni export automatique.')}</span></div>
+  <div class="field-body">
+    <label class="check toggle"><span>{t('Compte rendu local pour les réunions confidentielles')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.privacy.confidential_local_summary} /></label>
+    <p class="small faint">{t('Rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi. Il faut un modèle téléchargé (Réglages → Agent IA → IA locale) ; sinon, pas de compte rendu.')}</p>
+  </div>
 </div>
 <div class="field danger-zone">
   <div class="field-label">{t('Tout supprimer')}</div>

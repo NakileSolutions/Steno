@@ -15,14 +15,19 @@
 use crate::agents::AgentError;
 use crate::core::Inner;
 use crate::events::CoreEvent;
-use crate::model::Job;
+use crate::model::{Job, JobKind};
 use anyhow::Result;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-/// Jobs that wait for the quota instead of failing.
-pub(crate) const DEFERRED_KINDS: &[&str] = &["report", "correlate", crate::action_check::KIND, crate::project_status::KIND];
+/// Jobs that wait for the quota instead of failing. A live request never waits.
+pub(crate) const fn waits_for_quota(kind: JobKind) -> bool {
+    match kind {
+        JobKind::Report | JobKind::Correlate | JobKind::CheckActions | JobKind::ProjectStatus => true,
+        JobKind::Request | JobKind::Diarize | JobKind::Control | JobKind::Export => false,
+    }
+}
 
 /// Waits, in minutes, before the next try when the CLI gave no reset time: 15 min, 30 min, 1 h,
 /// then every 2 h.
@@ -39,7 +44,7 @@ const RESET_MARGIN: SignedDuration = SignedDuration::from_secs(60);
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QuotaWait {
     /// `report` or `correlate`.
-    pub kind: String,
+    pub kind: JobKind,
     /// Display name of the agent whose quota is used up.
     pub agent: String,
     /// Next try (UTC, RFC 3339).
@@ -107,13 +112,23 @@ pub(crate) async fn usable_agent(agent: &str, failing: &str) -> bool {
 
 /// The backup agent the job goes to now that `failing` (display name) is out of quota: the one set
 /// in Settings, when it is on, installed and another agent, the job was not already handed to
-/// another agent, and nothing confidential is involved.
+/// another agent, and nothing confidential is involved. The local AI only takes summaries.
 pub(crate) async fn backup_for(inner: &Inner, job: &Job, failing: &str) -> Option<String> {
     let backup = inner.settings().agent.quota_backup.trim().to_string();
-    if backup.is_empty() || !DEFERRED_KINDS.contains(&job.kind.as_str()) || job.payload.get("agent").is_some() || confidential(inner, job) {
+    if backup.is_empty() || !backup_takes(&backup, job.kind) || job.payload.get("agent").is_some() || confidential(inner, job) {
+        return None;
+    }
+    // The local AI: the model chosen in the settings must be there, not just any model.
+    if backup == crate::local_model::AGENT_ID && !inner.local_ready() {
         return None;
     }
     usable_agent(&backup, failing).await.then_some(backup)
+}
+
+/// The backup agent takes jobs of this kind: the deferred ones, and only summaries for the local
+/// AI (the other jobs wait for the quota).
+pub(crate) fn backup_takes(backup: &str, kind: JobKind) -> bool {
+    waits_for_quota(kind) && (backup != crate::local_model::AGENT_ID || kind == JobKind::Report)
 }
 
 /// Hands the job waiting for the quota to `agent`, which runs it now: the backup agent set in
@@ -266,13 +281,19 @@ enum Notice {
 }
 
 fn notify(inner: &Inner, job: &Job, notice: Notice, body: &str) {
-    let title = match (job.kind.as_str(), notice) {
-        (_, Notice::HandedOver) if DEFERRED_KINDS.contains(&job.kind.as_str()) => inner.tr("🔁 Agent de secours", "🔁 Backup agent"),
-        ("report", _) => inner.tr("⏳ Compte rendu en attente de quota", "⏳ Summary waiting for quota"),
-        ("correlate", _) => inner.tr("⏳ Corrélation en attente de quota", "⏳ Correlation waiting for quota"),
-        (crate::action_check::KIND, _) => inner.tr("⏳ Vérification des actions en attente de quota", "⏳ Action check waiting for quota"),
-        (crate::project_status::KIND, _) => inner.tr("⏳ État du projet en attente de quota", "⏳ Project status waiting for quota"),
-        _ => return,
+    let title = match (job.kind, notice) {
+        (JobKind::Request | JobKind::Diarize | JobKind::Control | JobKind::Export, _) => return,
+        (JobKind::Report | JobKind::Correlate | JobKind::CheckActions | JobKind::ProjectStatus, Notice::HandedOver) => {
+            inner.tr("🔁 Agent de secours", "🔁 Backup agent")
+        }
+        (JobKind::Report, Notice::Waiting) => inner.tr("⏳ Compte rendu en attente de quota", "⏳ Summary waiting for quota"),
+        (JobKind::Correlate, Notice::Waiting) => inner.tr("⏳ Corrélation en attente de quota", "⏳ Correlation waiting for quota"),
+        (JobKind::CheckActions, Notice::Waiting) => {
+            inner.tr("⏳ Vérification des actions en attente de quota", "⏳ Action check waiting for quota")
+        }
+        (JobKind::ProjectStatus, Notice::Waiting) => {
+            inner.tr("⏳ État du projet en attente de quota", "⏳ Project status waiting for quota")
+        }
     };
     let project = job.payload.get("project_id").and_then(|v| v.as_i64());
     inner.emit(CoreEvent::Notify {
@@ -288,6 +309,16 @@ fn notify(inner: &Inner, job: &Job, notice: Notice, body: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_local_ai_backs_up_summaries_only() {
+        assert!(backup_takes("local", JobKind::Report));
+        for kind in [JobKind::Correlate, JobKind::CheckActions, JobKind::ProjectStatus, JobKind::Request] {
+            assert!(!backup_takes("local", kind), "{kind}");
+        }
+        assert!(backup_takes("codex", JobKind::Correlate));
+        assert!(!backup_takes("codex", JobKind::Request), "live requests never wait");
+    }
+
     use super::*;
 
     fn t(s: &str) -> Timestamp {

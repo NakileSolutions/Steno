@@ -4,13 +4,16 @@ use super::AgentError;
 use anyhow::{Context, Result};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 /// Upper bound on the stdout kept in [`ProcOutput::stdout`], and on a single stdout line.
 pub(super) const STDOUT_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Upper bound on the stdout passed to `on_line`, line by line, over a whole run: what a streaming
+/// parser can be made to read (and keep) by a runaway agent. Beyond, lines are read and dropped.
+pub(super) const STREAM_MAX_BYTES: usize = 8 * STDOUT_MAX_BYTES;
 /// Bytes of stderr kept while draining it; enough for [`STDERR_TAIL_CHARS`] characters.
 const STDERR_TAIL_BYTES: usize = 16 * 1024;
 const STDERR_TAIL_CHARS: usize = 4000;
@@ -25,7 +28,8 @@ pub(crate) struct ProcOutput {
     /// every line up to that size still reached `on_line`.
     pub stdout_truncated: bool,
     /// Stdout lines were lost, so neither `on_line` nor `stdout` saw them: a line longer than
-    /// `STDOUT_MAX_BYTES` was dropped, or reading stdout failed and the rest was never read.
+    /// `STDOUT_MAX_BYTES` was dropped, stdout went over `STREAM_MAX_BYTES` in total, or reading
+    /// stdout failed and the rest was never read.
     pub stdout_line_dropped: bool,
     pub stderr_tail: String,
     pub timed_out: bool,
@@ -61,7 +65,7 @@ impl ProcOutput {
     }
 
     /// Why the run failed: cancelled, timed out, or the exit code and the end of stderr (stdout
-    /// when stderr is empty).
+    /// when stderr is empty), on a single line (`output::output_tail`).
     pub(crate) fn failure(&self, agent: &'static str) -> AgentError {
         self.failure_as(agent, AgentError::exited)
     }
@@ -81,8 +85,7 @@ impl ProcOutput {
         }
         let tail = self.stderr_tail.trim();
         let tail = if tail.is_empty() { self.stdout.trim() } else { tail };
-        let tail: String = tail.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
-        exited(agent, self.code, tail)
+        exited(agent, self.code, super::output::output_tail(tail))
     }
 }
 
@@ -293,32 +296,10 @@ impl Drop for AgentGroup {
 }
 
 /// Reads the next line into `line` without its `\n` or `\r\n`, keeping at most `max` bytes; the
-/// rest of a longer line is read and dropped. Returns `None` at end of stream, otherwise whether
-/// the line was cut.
+/// rest of a longer line is read and dropped (`inbound::lines`). Returns `None` at end of stream,
+/// otherwise whether the line was cut.
 async fn read_line_bounded<R: AsyncBufRead + Unpin>(reader: &mut R, line: &mut Vec<u8>, max: usize) -> std::io::Result<Option<bool>> {
-    line.clear();
-    let mut read_any = false;
-    let mut cut = false;
-    loop {
-        let chunk = reader.fill_buf().await?;
-        if chunk.is_empty() {
-            return Ok(read_any.then_some(cut));
-        }
-        read_any = true;
-        let newline = chunk.iter().position(|&b| b == b'\n');
-        let content = &chunk[..newline.unwrap_or(chunk.len())];
-        let kept = content.len().min(max.saturating_sub(line.len()));
-        cut |= kept < content.len();
-        line.extend_from_slice(&content[..kept]);
-        let consumed = newline.map_or(chunk.len(), |i| i + 1);
-        reader.consume(consumed);
-        if newline.is_some() {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            return Ok(Some(cut));
-        }
-    }
+    Ok(crate::inbound::lines::next_line(reader, line, max).await?.map(|len| len > max))
 }
 
 /// Appends `chunk` to `tail`, keeping only the last `max` bytes (trimmed in batches).
@@ -345,17 +326,30 @@ fn tail_text(bytes: &[u8], max_bytes: usize, max_chars: usize) -> String {
 ///
 /// Both pipes are drained until the end so the agent never blocks on a full pipe, but memory is
 /// bounded: stdout is kept up to `STDOUT_MAX_BYTES` (`stdout_truncated` beyond), a single
-/// longer line is dropped without reaching `on_line` (`stdout_line_dropped`), and only a tail of
-/// stderr is kept. Once stdout ends and the agent has exited (or after `KILL_GRACE`), what is
+/// longer line is dropped without reaching `on_line` (`stdout_line_dropped`), so are the lines
+/// past `STREAM_MAX_BYTES` in all, and only a tail of stderr is kept. A line that is not UTF-8
+/// reaches `on_line` with its invalid bytes replaced by U+FFFD. Once stdout ends and the agent has exited (or after `KILL_GRACE`), what is
 /// left of its process group is SIGKILLed, so none of its descendants outlives the run. On
 /// timeout or cancellation the group gets SIGTERM first, and up to `KILL_GRACE` for the agent
 /// to exit and for its stderr to close. Dropping the returned future SIGKILLs the group too.
 pub(crate) async fn run_streaming(
+    cmd: Command,
+    stdin_data: Option<String>,
+    timeout: Duration,
+    cancel: CancellationToken,
+    on_line: impl FnMut(&str) + Send,
+) -> Result<ProcOutput> {
+    run_with_stream_limit(cmd, stdin_data, timeout, cancel, on_line, STREAM_MAX_BYTES).await
+}
+
+/// [`run_streaming`], at most `stream_max` bytes of stdout passed to `on_line` in all.
+async fn run_with_stream_limit(
     mut cmd: Command,
     stdin_data: Option<String>,
     timeout: Duration,
     cancel: CancellationToken,
     mut on_line: impl FnMut(&str) + Send,
+    stream_max: usize,
 ) -> Result<ProcOutput> {
     cmd.stdin(if stdin_data.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
@@ -388,11 +382,14 @@ pub(crate) async fn run_streaming(
     let mut out = ProcOutput::default();
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
+    let mut streamed = 0usize;
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         tokio::select! {
             l = read_line_bounded(&mut reader, &mut line, STDOUT_MAX_BYTES) => match l {
+                Ok(Some(false)) if streamed.saturating_add(line.len()) > stream_max => out.stdout_line_dropped = true,
                 Ok(Some(false)) => {
+                    streamed += line.len() + 1;
                     let text = String::from_utf8_lossy(&line);
                     on_line(&text);
                     if !out.stdout_truncated && out.stdout.len() + text.len() < STDOUT_MAX_BYTES {
@@ -538,6 +535,47 @@ mod tests {
         assert!(!o.stdout_truncated, "the lines that were kept fit");
         assert!(o.ensure_every_line_streamed("Agent").unwrap_err().to_string().contains("trop volumineuse"));
         assert!(o.complete_stdout("Agent").is_err());
+    }
+
+    #[tokio::test]
+    async fn stdout_streamed_past_its_total_limit_is_dropped() {
+        // 10 lines of 99 bytes (100 with their line break): the first 5 fit in 500 bytes.
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg("for i in 0 1 2 3 4 5 6 7 8 9; do printf \"%099d\\n\" $i; done");
+        let mut seen = vec![];
+        let o = run_with_stream_limit(cmd, None, Duration::from_secs(30), CancellationToken::new(), |l| seen.push(l.to_string()), 500)
+            .await
+            .unwrap();
+        assert!(o.success());
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        assert!(seen.iter().all(|l| l.len() == 99));
+        assert!(o.stdout_line_dropped, "a streaming parser must not trust what it saw");
+        assert!(o.ensure_every_line_streamed("Agent").is_err());
+        assert!(o.complete_stdout("Agent").is_err());
+    }
+
+    #[tokio::test]
+    async fn hostile_lines_reach_on_line_as_text() {
+        // Invalid UTF-8, NUL, escapes and a lone `\r` inside a line: one line each, never split.
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(r"printf 'a\377\376b\n\000\033[2Jc\r\nd\re\n'");
+        let mut seen = vec![];
+        let o = run_streaming(cmd, None, Duration::from_secs(30), CancellationToken::new(), |l| seen.push(l.to_string())).await.unwrap();
+        assert!(o.success());
+        assert_eq!(seen, ["a\u{fffd}\u{fffd}b", "\0\u{1b}[2Jc", "d\re"]);
+        assert!(!o.stdout_incomplete());
+    }
+
+    #[test]
+    fn the_failure_is_one_line_ending_with_the_cause() {
+        let noisy = format!("{}\n\u{1b}[31mError:\u{1b}[0m not logged in\r\n", "progress\n".repeat(500));
+        let out = ProcOutput { code: Some(1), stderr_tail: noisy, ..Default::default() };
+        let AgentError::Exited { output, .. } = out.failure("Codex") else { panic!("an exit") };
+        assert!(crate::inbound::text::is_single_line(&output), "{output:?}");
+        assert!(output.starts_with('…') && output.ends_with("Error: [0m not logged in"), "{output:?}");
+        assert_eq!(output.chars().count(), super::super::output::MESSAGE_MAX_CHARS + 1);
+        let out = ProcOutput { code: Some(2), stdout: "line 1\nline 2\n".into(), ..Default::default() };
+        assert_eq!(out.failure("Codex").to_string(), "Codex a échoué (code Some(2)) : line 1 line 2");
     }
 
     #[test]

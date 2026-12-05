@@ -11,8 +11,12 @@ import type {
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
+  AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
+  ProjectFilePreview, ProjectFileExport, ProjectImportOutcome, MergeOutcome,
+  ShareSelection, SelectionShare, SelectionArchive, SavedSelectionArchive, ArchivePreview, ArchiveImportOutcome,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
+import { ApiError, apiError } from './errors';
 import { t } from './i18n.svelte';
 
 export type Unlisten = () => void;
@@ -26,6 +30,11 @@ export interface Backend {
   hideCurrent(): Promise<void>;
   /** Ouvre un lien http(s) dans le navigateur du système. */
   openExternal(url: string): Promise<void>;
+  /**
+   * HTTP backend only: `cb` runs each time the event stream comes back after a drop, when
+   * events may have been missed. The Tauri and fake backends never lose their events.
+   */
+  onReconnect?(cb: () => void): Unlisten;
 }
 
 export const isTauri: boolean = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -33,6 +42,17 @@ export const isTauri: boolean = typeof window !== 'undefined' && '__TAURI_INTERN
 /** Mode backend HTTP (`?backend=http`) : tests e2e réels et développement sans Tauri. */
 export const isHttp: boolean =
   !isTauri && typeof location !== 'undefined' && new URLSearchParams(location.search).get('backend') === 'http';
+
+/** Code d'une réponse HTTP en échec (`{"error": "…", "code": "…"}`), s'il y en a un. */
+export function httpErrorCode(body: string): string | null {
+  try {
+    const j = JSON.parse(body) as unknown;
+    if (j && typeof j === 'object' && typeof (j as { code?: unknown }).code === 'string') return (j as { code: string }).code;
+  } catch {
+    // Corps non JSON.
+  }
+  return null;
+}
 
 /** Message d'erreur d'une réponse HTTP en échec : `{"error": "…"}`, sinon le texte brut ou le statut. */
 export function httpErrorMessage(status: number, body: string): string {
@@ -46,14 +66,48 @@ export function httpErrorMessage(status: number, body: string): string {
   return body.trim() || t('Erreur {status} du serveur Sténo.', { status });
 }
 
-export function httpBackend(base = ''): Backend {
+/**
+ * API token of `steno serve`: `?token=` in the address it prints at start. Kept for the tab's
+ * session and removed from the address bar, so a reload or a route change keeps working and
+ * the token does not linger in the history. Empty when absent (Playwright sends it as a header).
+ */
+export function httpToken(): string {
+  if (typeof location === 'undefined') return '';
+  const key = 'steno.serveToken';
+  const url = new URL(location.href);
+  const fromUrl = url.searchParams.get('token');
+  if (fromUrl) {
+    try {
+      sessionStorage.setItem(key, fromUrl);
+    } catch {
+      // Storage unavailable: the token still works until the page is reloaded.
+    }
+    url.searchParams.delete('token');
+    try {
+      history.replaceState(history.state, '', url.toString());
+    } catch {
+      // Address bar left as is.
+    }
+    return fromUrl;
+  }
+  try {
+    return sessionStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function httpBackend(base = '', token = httpToken()): Backend {
+  const tokenHeader: Record<string, string> = token ? { 'X-Steno-Token': token } : {};
   // Commandes traitées dans la page : pas de boîte de dialogue native hors de Tauri.
   const local: Record<string, () => unknown> = { pick_folder: () => null };
 
   // Une seule connexion SSE, ouverte au premier abonnement ; un écouteur par nom d'événement.
   const subs = new Map<string, Set<(p: unknown) => void>>();
   let es: EventSource | null = null;
-  let lostOnce = false;
+  // The stream dropped since it last opened: the next `open` is a reconnection.
+  let lost = false;
+  const reconnectHooks = new Set<() => void>();
   const dispatch = (name: string, payload: unknown) => {
     subs.get(name)?.forEach((cb) => {
       try {
@@ -74,15 +128,33 @@ export function httpBackend(base = ''): Backend {
       dispatch(name, payload);
     });
   };
+  // Events sent while the stream was down are lost: each state event someone listens to is
+  // read again and dispatched, `steno://meetings` makes the lists reload, and the screens that
+  // keep their own copy (a meeting's transcript, an open answer) reload it in `onReconnect`.
+  const resync = () => {
+    for (const [name, cmd] of RESYNC_STATE) {
+      if (subs.get(name)?.size) backend.invoke(cmd).then((s) => dispatch(name, s)).catch(() => {});
+    }
+    dispatch('steno://meetings', null);
+    reconnectHooks.forEach((cb) => {
+      try {
+        cb();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  };
   const ensureSource = () => {
     if (es) return;
-    es = new EventSource(`${base}/api/events`);
-    es.addEventListener('error', () => (lostOnce = true));
+    // `EventSource` cannot send headers: the token goes in the query string.
+    es = new EventSource(`${base}/api/events${token ? `?token=${encodeURIComponent(token)}` : ''}`);
+    // The browser retries on its own after a drop (one `error` per failed attempt).
+    es.addEventListener('error', () => (lost = true));
     es.addEventListener('open', () => {
-      if (!lostOnce) return;
-      // Reconnexion : des événements ont pu être perdus, on resynchronise l'essentiel.
-      backend.invoke<LiveState>('live_state').then((s) => dispatch('steno://live', s)).catch(() => {});
-      dispatch('steno://meetings', null);
+      // First connection: every subscriber has just loaded its own state.
+      if (!lost) return;
+      lost = false;
+      resync();
     });
     for (const name of subs.keys()) attach(name);
   };
@@ -94,14 +166,14 @@ export function httpBackend(base = ''): Backend {
       try {
         res = await fetch(`${base}/api/invoke/${encodeURIComponent(cmd)}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...tokenHeader },
           body: JSON.stringify(args ?? {}),
         });
       } catch {
         throw new Error(t('Serveur Sténo injoignable.'));
       }
       const text = await res.text();
-      if (!res.ok) throw new Error(httpErrorMessage(res.status, text));
+      if (!res.ok) throw new ApiError(httpErrorMessage(res.status, text), httpErrorCode(text));
       return (text ? JSON.parse(text) : null) as T;
     },
     async listen(name, cb) {
@@ -124,9 +196,20 @@ export function httpBackend(base = ''): Backend {
     async openExternal(url) {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
+    onReconnect(cb) {
+      reconnectHooks.add(cb);
+      return () => reconnectHooks.delete(cb);
+    },
   };
   return backend;
 }
+
+/** State events the HTTP backend reads again after the stream reconnects, with their command. */
+const RESYNC_STATE: [EventName, string][] = [
+  ['steno://live', 'live_state'],
+  ['steno://settings', 'get_settings'],
+  ['steno://update', 'get_update_status'],
+];
 
 async function tauriBackend(): Promise<Backend> {
   const core = await import('@tauri-apps/api/core');
@@ -139,12 +222,14 @@ async function tauriBackend(): Promise<Backend> {
       // Rust side: the main window is shown with the Dock icon and the ⌘Tab entry
       // ("Regular" activation policy), which the WebView window API cannot do.
       await core.invoke('open_main', route ? { route } : {});
+      // Only the menu bar panel may hide itself (`capabilities/tray.json`): the core hides the
+      // island when the main window comes forward.
       const current = win.getCurrentWindow();
-      if (current.label !== 'main') await current.hide();
+      if (current.label === 'tray') await current.hide();
     },
     async hideCurrent() {
       const current = win.getCurrentWindow();
-      if (current.label !== 'main') await current.hide();
+      if (current.label === 'tray') await current.hide();
     },
     async openExternal(url) {
       try {
@@ -168,8 +253,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   try {
     return await b.invoke<T>(cmd, args);
   } catch (e) {
-    // Les erreurs du backend sont des chaînes en français.
-    throw new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
+    // Les erreurs du backend sont des chaînes dans la langue de l'interface ; certaines ont un code.
+    throw apiError(e);
   }
 }
 
@@ -181,6 +266,27 @@ export function onEvent<K extends EventName>(name: K, cb: (payload: EventMap[K])
     .then((b) => b.listen(name, cb))
     .then((u) => {
       if (cancelled) u();
+      else un = u;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    un?.();
+  };
+}
+
+/**
+ * Runs `cb` each time the event stream comes back after a drop (HTTP backend only): a screen
+ * that keeps state fed by individual events (`steno://segment`, `steno://request`) reloads it
+ * there. Never called on the first connection. Returns a synchronous unsubscribe function.
+ */
+export function onResync(cb: () => void): Unlisten {
+  let un: Unlisten | undefined;
+  let cancelled = false;
+  backendPromise
+    .then((b) => {
+      const u = b.onReconnect?.(cb);
+      if (cancelled) u?.();
       else un = u;
     })
     .catch(() => {});
@@ -204,6 +310,21 @@ export async function openExternal(url: string): Promise<void> {
 /** `start_meeting` arguments, in camelCase like every Tauri command (`inPerson`, `projectId`). */
 export function startMeetingArgs(title?: string, inPerson = false, projectId?: number | null): Record<string, unknown> {
   return { ...(title ? { title } : {}), ...(inPerson ? { inPerson: true } : {}), ...(projectId ? { projectId } : {}) };
+}
+
+/**
+ * Largest document attached to a meeting or a project: the core's `context::MAX_FILE_BYTES`
+ * (crates/steno-core/src/context/mod.rs, contract §5, 20 MB). The core stays the authority;
+ * checking here first spares the WebView from reading and base64-encoding a file it would
+ * refuse anyway. `document-size.test.ts` keeps both values equal.
+ */
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
+
+/** Refuses a document over `MAX_DOCUMENT_BYTES` before it is read, with the core's message. */
+function checkDocumentSize(file: File): void {
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    throw new ApiError(t('« {name} » dépasse {n} Mo', { name: file.name, n: MAX_DOCUMENT_BYTES / 1024 / 1024 }));
+  }
 }
 
 /** Contenu d'un fichier en base64 (sans l'en-tête `data:`). */
@@ -241,6 +362,10 @@ export const api = {
   renameMeeting: (id: string, title: string) => call<null>('rename_meeting', { id, title }),
   setConfidential: (id: string, on: boolean) => call<null>('set_confidential', { id, on }),
   deleteMeeting: (id: string) => call<null>('delete_meeting', { id }),
+  /** What deleting these meetings would delete and leave out (live, planned…); nothing is deleted. */
+  previewDeleteMeetings: (ids: string[]) => call<BulkOutcome<string>>('preview_delete_meetings', { ids }),
+  /** Deletes these meetings; those that cannot be are left out, with the reason. */
+  deleteMeetings: (ids: string[]) => call<BulkOutcome<string>>('delete_meetings', { ids }),
   renameSpeaker: (meetingId: string, label: string, displayName: string) =>
     call<null>('rename_speaker', { meetingId, label, displayName }),
   addNote: (meetingId: string, text: string) => call<Note>('add_note', { meetingId, text }),
@@ -253,8 +378,10 @@ export const api = {
   setMeetingContext: (id: string, text: string, template: string | null) =>
     call<MeetingContext>('set_meeting_context', { id, text, template }),
   /** Joint un fichier choisi dans la page : son contenu part en base64, le texte est extrait par le cœur. */
-  addContextFile: async (id: string, file: File) =>
-    call<ContextFile>('add_context_file', { id, name: file.name, data: await fileBase64(file) }),
+  addContextFile: async (id: string, file: File) => {
+    checkDocumentSize(file);
+    return call<ContextFile>('add_context_file', { id, name: file.name, data: await fileBase64(file) });
+  },
   deleteContextFile: (fileId: number) => call<null>('delete_context_file', { fileId }),
   listReportTemplates: () => call<ReportTemplate[]>('list_report_templates'),
   stenoSkillStatus: () => call<SkillStatus>('steno_skill_status'),
@@ -270,6 +397,75 @@ export const api = {
   exportMeeting: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt' = 'markdown') =>
     call<string>('export_meeting', format === 'markdown' ? { id } : { id, format }),
   saveExport: (id: string, format: 'markdown' | 'txt' | 'srt' | 'vtt') => call<string | null>('save_export', { id, format }),
+  /**
+   * The meeting as a `.steno` file (base64), with its transcript (never the asides) when asked,
+   * protected by `password` when one is given.
+   */
+  exportMeetingFile: (id: string, transcript = false, password?: string) =>
+    call<string>('export_meeting_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the `.steno` file written by the core; the path, or null if cancelled. */
+  saveMeetingFile: (id: string, transcript = false, password?: string) =>
+    call<string | null>('save_meeting_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * What a `.steno` file (base64) holds and the local meeting it already is; nothing is written. A
+   * protected file without its password fails with the code `password_required`.
+   */
+  inspectMeetingFile: (data: string, password?: string) =>
+    call<SharePreview>('inspect_meeting_file', password ? { data, password } : { data }),
+  /** The `.steno` file at `path`, read by the core (bounded): its content and what it holds; nothing is written. */
+  openMeetingFile: (path: string, password?: string) =>
+    call<OpenedMeetingFile>('open_meeting_file', password ? { path, password } : { path }),
+  /** App: the `.steno` files the OS asked Sténo to open since the last call (taken once). */
+  takeOpenedFiles: () => call<string[]>('take_opened_files'),
+  /**
+   * Imports a `.steno` file (base64), with its password when it is protected; `update`: a newer
+   * export of a meeting imported before replaces its content.
+   */
+  importMeetingFile: (
+    data: string,
+    options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {},
+  ) =>
+    call<ImportOutcome>('import_meeting_file', {
+      data,
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
+  /**
+   * Merges a `.steno` meeting file (base64), with its password when it is protected, into the
+   * meeting `meetingId`: what it does not have yet is added, then a new summary is queued.
+   */
+  mergeMeetingFile: (data: string, meetingId: string, password?: string) =>
+    call<MergeOutcome>('merge_meeting_file', password ? { data, meetingId, password } : { data, meetingId }),
+  /** What sharing these meetings (or projects) at once would do: how many `.steno` files, what is left out and why. */
+  previewShareSelection: (selection: ShareSelection) => call<SelectionShare>('preview_share_selection', { ...selection }),
+  /**
+   * These meetings (or projects) as a `.zip` of `.steno` files (base64), with the transcripts when
+   * asked, each file protected by `password` when one is given.
+   */
+  exportSelectionArchive: (selection: ShareSelection, transcript = false, password?: string) =>
+    call<SelectionArchive>('export_selection_archive', { ...selection, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the archive written by the core; where and what it holds, or null if cancelled. */
+  saveSelectionArchive: (selection: ShareSelection, transcript = false, password?: string) =>
+    call<SavedSelectionArchive | null>('save_selection_archive', { ...selection, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * What a `.zip` of `.steno` files (base64) holds, file by file; nothing is written. An archive
+   * holding a protected file, without its password, fails with the code `password_required`.
+   */
+  inspectArchive: (data: string, password?: string) => call<ArchivePreview>('inspect_archive', password ? { data, password } : { data }),
+  /**
+   * Imports the files of a `.zip` of `.steno` files (base64): the meetings into `projectId` (none:
+   * no project), each project into a new one or the one already imported from it.
+   */
+  importArchive: (data: string, options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {}) =>
+    call<ArchiveImportOutcome>('import_archive', {
+      data,
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
   printWindow: () => call<null>('print_window'),
   pauseMeeting: () => call<null>('pause_meeting'),
   resumeMeeting: () => call<null>('resume_meeting'),
@@ -298,6 +494,33 @@ export const api = {
   mergeProjects: (from: number, into: number) => call<ProjectDetail>('merge_projects', { from, into }),
   /** Crée un projet à partir d'un modèle TOML. */
   importProject: (toml: string) => call<ProjectDetail>('import_project', { toml }),
+  /** What the project's `.steno` file would hold now: how many meetings, and those left out. Nothing is written. */
+  previewProjectFile: (id: number) => call<ProjectFilePreview>('preview_project_file', { id }),
+  /**
+   * The project as a `.steno` file (base64) and the meetings left out of it, with the transcripts
+   * (never the asides) when asked, protected by `password` when one is given.
+   */
+  exportProjectFile: (id: number, transcript = false, password?: string) =>
+    call<ProjectFileExport>('export_project_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the project's `.steno` file written by the core; the path, or null if cancelled. */
+  saveProjectFile: (id: number, transcript = false, password?: string) =>
+    call<string | null>('save_project_file', { id, ...(transcript ? { transcript } : {}), ...(password ? { password } : {}) }),
+  /**
+   * Imports a `.steno` project file (base64), with its password when it is protected: into
+   * `projectId` (an existing project), or without it into a new project made of its template.
+   * `update`: newer exports of meetings imported before replace their content.
+   */
+  importProjectFile: (
+    data: string,
+    options: { projectId?: number | null; confidential?: boolean; update?: boolean; password?: string } = {},
+  ) =>
+    call<ProjectImportOutcome>('import_project_file', {
+      data,
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      ...(options.confidential ? { confidential: true } : {}),
+      ...(options.update ? { update: true } : {}),
+    }),
   /** Fait vérifier les actions en attente du projet par l'agent (lecture seule, en tâche de fond). */
   checkProjectActions: (id: number) => call<null>('check_project_actions', { id }),
   /** Écarte la vérification proposée pour une action (l'action ne change pas). */
@@ -316,8 +539,15 @@ export const api = {
   projectBrief: (id: number, meetingId?: string) => call<ProjectBrief>('project_brief', meetingId ? { id, meetingId } : { id }),
   setProjectArchived: (id: number, on: boolean) => call<null>('set_project_archived', { id, on }),
   deleteProject: (id: number, deleteMeetings = false) => call<null>('delete_project', deleteMeetings ? { id, deleteMeetings } : { id }),
-  addProjectFile: async (id: number, file: File) =>
-    call<ProjectFile>('add_project_file', { id, name: file.name, data: await fileBase64(file) }),
+  /** What deleting these projects would delete and leave out, with their meetings' count; nothing is deleted. */
+  previewDeleteProjects: (ids: number[], deleteMeetings: boolean) =>
+    call<BulkOutcome<number>>('preview_delete_projects', { ids, deleteMeetings }),
+  /** Deletes these projects; their meetings are detached, or deleted with `deleteMeetings`. */
+  deleteProjects: (ids: number[], deleteMeetings: boolean) => call<BulkOutcome<number>>('delete_projects', { ids, deleteMeetings }),
+  addProjectFile: async (id: number, file: File) => {
+    checkDocumentSize(file);
+    return call<ProjectFile>('add_project_file', { id, name: file.name, data: await fileBase64(file) });
+  },
   deleteProjectFile: (fileId: number) => call<null>('delete_project_file', { fileId }),
   listProjectReports: (id: number) => call<ProjectReport[]>('list_project_reports', { id }),
   /** Rattache une réunion à un projet (`null` : la détache). */
@@ -388,6 +618,16 @@ export const api = {
   setParticipants: (id: string, participants: Participant[]) => call<Participant[]>('set_participants', { id, participants }),
   prepareQuestions: (id: string) => call<string[]>('prepare_questions', { id }),
   prepareApply: (id: string, answers: PrepAnswer[]) => call<MeetingContext>('prepare_apply', { id, answers }),
+
+  // IA locale (comptes rendus seulement)
+  /** Ce que permettent les agents des réglages : l'IA locale seule ne répond à aucune question. */
+  agentCapabilities: () => call<AgentCapabilities>('agent_capabilities'),
+  /** Catalogue des modèles locaux, celui choisi, ce que cette machine peut faire tourner. */
+  localModelStatus: () => call<LocalModelStatus>('local_model_status'),
+  /** Télécharge un modèle du catalogue (avancement : `steno://local-model`). */
+  downloadLocalModel: (id: string) => call<LocalModelStatus>('download_local_model', { id }),
+  /** Supprime le fichier d'un modèle local, ou arrête son téléchargement. */
+  deleteLocalModel: (id: string) => call<LocalModelStatus>('delete_local_model', { id }),
 
   // Mises à jour
   getUpdateStatus: () => call<UpdateStatus>('get_update_status'),

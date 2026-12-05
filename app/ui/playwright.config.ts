@@ -3,6 +3,7 @@
 //  - « reel »     : `steno serve` (cœur réel, base neuve, faux CLI `claude`, simulateur audio) ;
 //  - « captures » : comme « reel », produit les captures de docs/screenshots (hors `npm test`).
 import { chromium, defineConfig, devices } from '@playwright/test';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,9 +31,28 @@ const wanted = selectedProjects();
 // Dossier STENO_HOME neuf par serveur, créé une seule fois (les workers héritent de l'environnement).
 function freshHome(key: string): string {
   const v = `STENO_E2E_HOME_${key.toUpperCase()}`;
-  if (!process.env[v]) process.env[v] = fs.mkdtempSync(path.join(os.tmpdir(), `steno-e2e-${key}-`));
+  if (!process.env[v]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `steno-e2e-${key}-`));
+    process.env[v] = dir;
+    removeOnExit(dir);
+  }
   return process.env[v]!;
 }
+
+// Removes a folder this process created once the run is over. Not a `globalTeardown`: Playwright
+// runs it before stopping the web servers, while `steno serve` may still be writing to its home.
+// Process exit comes after they are stopped, and also covers a failed start, Ctrl-C and `--list`.
+// Only the folder made by `mkdtempSync` above is removed, never one passed in the environment.
+function removeOnExit(dir: string) {
+  process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+}
+
+// API token of the `steno serve` instances (`X-Steno-Token`), drawn once: the workers inherit
+// it from the environment. Playwright adds it to every request of the page, the event stream
+// and `page.request` included.
+process.env.STENO_E2E_TOKEN ??= crypto.randomBytes(24).toString('hex');
+const TOKEN = process.env.STENO_E2E_TOKEN;
+const withToken = { extraHTTPHeaders: { 'X-Steno-Token': TOKEN } };
 
 function stenoServer(key: keyof typeof PORTS, fixture: string, speed: number) {
   const env: Record<string, string> = {
@@ -42,6 +62,7 @@ function stenoServer(key: keyof typeof PORTS, fixture: string, speed: number) {
     LANGUAGE: 'fr',
     PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH ?? ''}`,
     STENO_SIDECAR: `${STENO} replay ${fixture} --speed ${speed}`,
+    STENO_SERVE_TOKEN: TOKEN,
   };
   return {
     command: `"${STENO}" serve --port ${PORTS[key]} --ui "${path.join(UI, 'dist')}"`,
@@ -110,13 +131,13 @@ export default defineConfig({
       name: 'reel',
       testDir: './e2e/reel',
       timeout: 240_000,
-      use: { ...desktop, baseURL: `http://127.0.0.1:${PORTS.reel}` },
+      use: { ...desktop, ...withToken, baseURL: `http://127.0.0.1:${PORTS.reel}` },
     },
     {
       name: 'captures',
       testDir: './e2e/captures',
       timeout: 360_000,
-      use: { ...desktop, deviceScaleFactor: 2, baseURL: `http://127.0.0.1:${PORTS.captures}` },
+      use: { ...desktop, ...withToken, deviceScaleFactor: 2, baseURL: `http://127.0.0.1:${PORTS.captures}` },
     },
   ],
   webServer: servers,

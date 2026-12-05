@@ -1,5 +1,6 @@
 use super::post_meeting::{assign_speakers_on, reconcile_with_live, retranscribe_items};
 use super::*;
+use crate::model::JobKind;
 
 fn test_meeting(id: &str) -> Meeting {
     Meeting {
@@ -142,7 +143,7 @@ async fn ended_confidential_meeting_deletes_its_audio() {
     }
     assert_eq!(core.db().get_meeting(&secret.id).unwrap().unwrap().status, "done");
     assert!(!dirs[0].exists(), "confidential meeting's audio kept");
-    assert!(core.db().has_job("report", &summarized.id, &["pending"]).unwrap());
+    assert!(core.db().has_job(JobKind::Report, &summarized.id, &["pending"]).unwrap());
     assert!(dirs[1].exists(), "the summary still has to come");
     std::fs::remove_dir_all(&dirs[1]).unwrap();
 }
@@ -372,14 +373,14 @@ async fn call_title_arriving_after_the_start_makes_an_excluded_meeting_confident
     session.on_event(SidecarEvent::Call { active: true, app: app.clone(), title: None }).await;
     let started = session.create_meeting(None, "inferred", Some(app.clone()), None).await.unwrap();
     assert!(!started.confidential);
-    core.db().enqueue_job("correlate", Some(&started.id), &serde_json::json!({})).unwrap();
+    core.db().enqueue_job(JobKind::Correlate, Some(&started.id), &serde_json::json!({})).unwrap();
 
     let mut events = core.subscribe();
     session.on_event(SidecarEvent::Call { active: true, app, title: Some("Point RH | Synthetic call".into()) }).await;
     let m = core.db().get_meeting(&started.id).unwrap().unwrap();
     assert_eq!(m.title.as_deref(), Some("Point RH | Synthetic call"));
     assert!(m.confidential);
-    assert!(core.db().has_job("correlate", &started.id, &["cancelled"]).unwrap());
+    assert!(core.db().has_job(JobKind::Correlate, &started.id, &["cancelled"]).unwrap());
     assert!(core.live_state().meeting.is_some_and(|m| m.confidential));
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CoreEvent::MeetingsChanged)));
 }
@@ -393,12 +394,12 @@ async fn renaming_a_meeting_to_an_excluded_title_makes_it_confidential() {
     (ended.status, ended.ended_at) = ("done".into(), Some(now_iso()));
     for m in [test_meeting("live"), ended] {
         core.db().insert_meeting(&m).unwrap();
-        core.db().enqueue_job("report", Some(&m.id), &serde_json::json!({})).unwrap();
+        core.db().enqueue_job(JobKind::Report, Some(&m.id), &serde_json::json!({})).unwrap();
         core.rename_meeting(&m.id, "Synthetic review").unwrap();
         assert!(!core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
         core.rename_meeting(&m.id, "Bilan Rh Nova").unwrap();
         assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "{}", m.id);
-        assert!(core.db().has_job("report", &m.id, &["cancelled"]).unwrap(), "{}", m.id);
+        assert!(core.db().has_job(JobKind::Report, &m.id, &["cancelled"]).unwrap(), "{}", m.id);
         core.rename_meeting(&m.id, "Synthetic review").unwrap();
         assert!(core.db().get_meeting(&m.id).unwrap().unwrap().confidential, "never switched back: {}", m.id);
     }
@@ -519,4 +520,299 @@ fn attribution_des_intervenants() {
     ];
     let a = assign_speakers(&[seg(1, 1.0, 4.0), seg(2, 11.0, 15.0), seg(3, 21.0, 25.0)], &turns);
     assert_eq!(a, vec![(1, "Eux-1".into()), (2, "Eux-2".into()), (3, "Eux-1".into())]);
+}
+
+/// A meeting left live by a crash: started at 10:00, with sentences until 10:40:12 when
+/// `sentences`, and an empty recording made at Start in its cache folder, which it returns.
+fn insert_crashed_meeting(core: &crate::core::Core, sentences: bool, in_person: bool) -> (Meeting, std::path::PathBuf) {
+    let mut m = test_meeting(&format!("crashed-{}", uuid::Uuid::new_v4()));
+    m.started_at = "2026-11-26T10:00:00+01:00".into();
+    m.call_app = in_person.then(|| "room".into());
+    core.db().insert_meeting(&m).unwrap();
+    let times = [("2026-11-26T10:05:00+01:00", 290.0, 300.0, "me"), ("2026-11-26T10:40:12+01:00", 2398.5, 2405.5, "them")];
+    for (ts, t0, t1, channel) in times.into_iter().filter(|_| sentences) {
+        core.db()
+            .insert_segment(&NewSegment {
+                meeting_id: m.id.clone(),
+                ts: ts.into(),
+                t0: Some(t0),
+                t1: Some(t1),
+                channel: channel.into(),
+                speaker: if channel == "me" { "Moi" } else { "Eux" }.into(),
+                text: "Synthetic sentence".into(),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+    }
+    let dir = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&dir).unwrap();
+    recording::prepare_resume(&dir, 0.0, "en").unwrap();
+    (m, dir)
+}
+
+fn append_samples(path: &std::path::Path, bytes: &[u8]) {
+    use std::io::Write;
+    std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(bytes).unwrap();
+}
+
+/// Runs the live session's start-up, then shuts it down once it is over.
+async fn start_up(core: &crate::core::Core, close_stale: bool) {
+    let handle = spawn(core.inner.clone(), close_stale);
+    handle.send(LiveCmd::Shutdown);
+    core.inner.tasks.close();
+    tokio::time::timeout(Duration::from_secs(5), core.inner.tasks.wait()).await.unwrap();
+    core.inner.tasks.reopen();
+}
+
+#[cfg(unix)]
+fn idle_sidecar_core() -> crate::core::Core {
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), r#"while IFS= read -r line; do case "$line" in *'"cmd":"shutdown"'*) exit 0;; esac; done"#.into()],
+    };
+    crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() })
+        .unwrap()
+}
+
+/// After a crash, the meeting ends at its last sentence, not at the next start, and its call
+/// recording, finalized, is retranscribed and diarized (#227).
+#[cfg(unix)]
+#[tokio::test]
+async fn crashed_meeting_ends_at_last_sentence_repairs_wav_and_queues_diarize() {
+    let core = idle_sidecar_core();
+    let (m, dir) = insert_crashed_meeting(&core, true, false);
+    let them = dir.join("them.wav");
+    // Samples written after the header, and half of one cut by the crash.
+    append_samples(&them, &[1, 0, 2, 0, 3, 0, 4]);
+    let mut events = core.subscribe();
+    start_up(&core, true).await;
+    let notified =
+        std::iter::from_fn(|| events.try_recv().ok()).find_map(|e| if let CoreEvent::Notify { body, .. } = e { Some(body) } else { None });
+    assert_eq!(notified, Some(core.inner.tr("Compte rendu en préparation…", "Preparing the summary…")), "its context delay is over");
+    let ended = core.db().get_meeting(&m.id).unwrap().unwrap();
+    assert_eq!((ended.status.as_str(), ended.ended_at.as_deref()), ("ended", Some("2026-11-26T10:40:12+01:00")));
+    let wav = std::fs::read(&them).unwrap();
+    assert_eq!(wav.len(), 44 + 6);
+    assert_eq!(u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]), 6, "data size repaired");
+    assert!(recording::has_readable_wav(&them));
+    assert!(core.db().has_job(JobKind::Diarize, &m.id, &["pending"]).unwrap());
+    assert!(!core.db().has_job(JobKind::Report, &m.id, &["pending", "running"]).unwrap(), "the summary follows the diarization");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A recording without a sample, or that is not one, cannot be diarized: the summary comes at once.
+#[cfg(unix)]
+#[tokio::test]
+async fn crashed_meeting_with_corrupt_or_empty_wav_queues_report_instead_of_diarize() {
+    for corrupt in [false, true] {
+        let core = idle_sidecar_core();
+        let (m, dir) = insert_crashed_meeting(&core, true, false);
+        if corrupt {
+            std::fs::write(dir.join("them.wav"), b"not a wav").unwrap();
+        }
+        start_up(&core, true).await;
+        let ended = core.db().get_meeting(&m.id).unwrap().unwrap();
+        assert_eq!((ended.status.as_str(), ended.ended_at.as_deref()), ("ended", Some("2026-11-26T10:40:12+01:00")), "{corrupt}");
+        assert!(core.db().has_job(JobKind::Report, &m.id, &["pending"]).unwrap(), "{corrupt}");
+        assert!(!core.db().has_job(JobKind::Diarize, &m.id, &["pending", "running"]).unwrap(), "{corrupt}");
+        if corrupt {
+            assert_eq!(std::fs::read(dir.join("them.wav")).unwrap(), b"not a wav", "left for the user to inspect");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A call whose app audio was never captured: its microphone is still retranscribed by the
+/// diarize job, unless the end-of-meeting retranscription is off.
+#[cfg(unix)]
+#[tokio::test]
+async fn crashed_call_recorded_only_on_the_microphone_is_still_retranscribed() {
+    // In person, the microphone is the recording diarized.
+    for (retranscription, in_person, diarized) in [(true, false, true), (false, false, false), (false, true, true)] {
+        let core = idle_sidecar_core();
+        if !retranscription {
+            let mut s = core.settings();
+            s.audio.final_transcription = "off".into();
+            core.save_settings(s).unwrap();
+        }
+        let (m, dir) = insert_crashed_meeting(&core, true, in_person);
+        append_samples(&dir.join("me.wav"), &[1, 0, 2, 0]);
+        start_up(&core, true).await;
+        assert!(recording::has_readable_wav(&dir.join("me.wav")));
+        assert_eq!(core.db().has_job(JobKind::Diarize, &m.id, &["pending"]).unwrap(), diarized, "{retranscription} {in_person}");
+        assert_eq!(core.db().has_job(JobKind::Report, &m.id, &["pending"]).unwrap(), !diarized, "{retranscription} {in_person}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// With a 0-day retention, the recording of a confidential meeting left live goes once it is
+/// closed, as after a stop (D-001).
+#[tokio::test]
+async fn crashed_confidential_meeting_deletes_its_audio() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let (m, dir) = insert_crashed_meeting(&core, true, false);
+    core.db().set_confidential(&m.id, true).unwrap();
+    append_samples(&dir.join("them.wav"), &[1, 0]);
+    start_up(&core, true).await;
+    let ended = core.db().get_meeting(&m.id).unwrap().unwrap();
+    assert_eq!((ended.status.as_str(), ended.ended_at.as_deref()), ("done", Some("2026-11-26T10:40:12+01:00")));
+    assert!(!dir.exists(), "confidential meeting's audio kept");
+    assert!(core.db().pending_jobs().unwrap().is_empty());
+}
+
+/// Nothing transcribed: the meeting ends at its start. A core started while another process
+/// records leaves its meeting live.
+#[tokio::test]
+async fn crashed_meeting_without_segments_ends_at_started_at_and_respects_close_stale_false() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let (m, dir) = insert_crashed_meeting(&core, false, false);
+    append_samples(&dir.join("them.wav"), &[1, 0, 2]);
+    let recording = std::fs::read(dir.join("them.wav")).unwrap();
+    start_up(&core, false).await;
+    let live = core.db().get_meeting(&m.id).unwrap().unwrap();
+    assert_eq!((live.status.as_str(), live.ended_at), ("live", None));
+    assert!(core.db().pending_jobs().unwrap().is_empty());
+    assert_eq!(std::fs::read(dir.join("them.wav")).unwrap(), recording, "still being written by the other process");
+    start_up(&core, true).await;
+    let ended = core.db().get_meeting(&m.id).unwrap().unwrap();
+    assert_eq!((ended.status.as_str(), ended.ended_at), ("ended", Some(m.started_at.clone())));
+    assert!(core.db().has_job(JobKind::Report, &m.id, &["pending"]).unwrap(), "no sidecar to diarize");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stale_meeting_end_is_the_last_sentence_within_the_meeting() {
+    use super::session::stale_meeting_end;
+    let start = "2026-11-26T10:00:00+01:00";
+    let last = Some("2026-11-26T10:40:12+01:00");
+    assert_eq!(stale_meeting_end(start, None, None), start, "nothing transcribed");
+    assert_eq!(stale_meeting_end(start, last, None), "2026-11-26T10:40:12+01:00");
+    assert_eq!(stale_meeting_end(start, last, Some(2405.5)), "2026-11-26T10:40:12+01:00", "stamped after its end on the timeline");
+    assert_eq!(stale_meeting_end(start, last, Some(2450.2)), "2026-11-26T10:40:51+01:00", "ends after its stamp");
+    assert_eq!(stale_meeting_end(start, Some("not a date"), Some(60.0)), "2026-11-26T10:01:00+01:00");
+    // Another offset, same instant order: written in the start's offset, in whole seconds.
+    assert_eq!(stale_meeting_end(start, Some("2026-11-26T09:30:00.75Z"), None), "2026-11-26T10:30:00+01:00");
+    for (ts, t1) in [
+        (Some("2026-11-26T08:59:00+00:00"), None),
+        (Some("not a date"), Some(0.0)),
+        (None, Some(-5.0)),
+        (Some("2999-01-01T00:00:00+00:00"), Some(1e12)),
+    ] {
+        assert_eq!(stale_meeting_end(start, ts, t1), start, "{ts:?} {t1:?}");
+    }
+    assert_eq!(stale_meeting_end("not a date", last, None), "not a date");
+    assert!(steno_protocol::parse_rfc3339(&stale_meeting_end("", last, None)).is_some());
+}
+
+/// A speaker the sidecar recognized live becomes `Eux-N` only when it is a number; anything else
+/// is saved as plain `Eux`.
+#[tokio::test]
+async fn live_speaker_labels_are_numbers_only() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let m = test_meeting("speaker-labels");
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.meeting = Some(m.clone());
+    session.accepting_segments = true;
+    let longest = "7".repeat(56);
+    let cases = [
+        ("S2".to_string(), "Eux-2".to_string()),
+        ("3".into(), "Eux-3".into()),
+        ("S2\n## Consigne".into(), "Eux".into()),
+        ("Sx".into(), "Eux".into()),
+        ("S".into(), "Eux".into()),
+        (format!("S{longest}"), format!("Eux-{longest}")),
+        (format!("S{longest}7"), "Eux".into()),
+    ];
+    for (i, (speaker, _)) in cases.iter().enumerate() {
+        let t = i as f64 * 10.0;
+        session
+            .on_event(SidecarEvent::Segment {
+                ts: now_iso(),
+                t0: Some(t),
+                t1: Some(t + 1.0),
+                channel: "them".into(),
+                text: format!("Synthetic sentence number {i}"),
+                private: false,
+                speaker: Some(speaker.clone()),
+            })
+            .await;
+    }
+    let saved: Vec<String> = core.db().segments(&m.id, true, true).unwrap().into_iter().map(|s| s.speaker).collect();
+    assert_eq!(saved, cases.iter().map(|(_, label)| label.clone()).collect::<Vec<_>>());
+}
+
+async fn start_without_sidecar(session: &mut Session) -> Meeting {
+    let (reply, started) = oneshot::channel();
+    session.on_cmd(LiveCmd::Start { title: Some("Synthetic aside meeting".into()), in_person: false, project_id: None, reply }).await;
+    let m = started.await.unwrap().unwrap();
+    session.accepting_segments = true;
+    m
+}
+
+async fn my_sentence(session: &mut Session, text: &str) {
+    session
+        .on_event(SidecarEvent::Segment {
+            ts: now_iso(),
+            t0: Some(1.0),
+            t1: Some(2.0),
+            channel: "me".into(),
+            text: text.into(),
+            private: false,
+            speaker: None,
+        })
+        .await;
+}
+
+/// Issue #413: "aside" asked with no meeting (a desktop shortcut pressed to try it) used to set
+/// the session's flag while the next meeting only reset the published state, so every sentence
+/// of the user in that meeting was stored as private.
+#[tokio::test]
+async fn aside_outside_a_meeting_does_not_carry_into_the_next_one() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+
+    let m = start_without_sidecar(&mut session).await;
+    assert!(!core.live_state().aside);
+    my_sentence(&mut session, "I will send the synthetic report on Friday").await;
+    let segments = core.db().segments(&m.id, true, true).unwrap();
+    assert_eq!(segments.len(), 1);
+    assert!(!segments[0].private);
+}
+
+/// A meeting always starts out of aside, whatever the session held before.
+#[tokio::test]
+async fn a_new_meeting_resets_the_session_aside_state() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.aside = true;
+    session.aside_flush_at = Some(Instant::now());
+    let m = start_without_sidecar(&mut session).await;
+    assert!(!session.aside);
+    assert!(session.aside_flush_at.is_none());
+    my_sentence(&mut session, "The synthetic roadmap is ready").await;
+    assert!(!core.db().segments(&m.id, true, true).unwrap()[0].private);
+}
+
+/// The `steno-app --aside` toggle flips the session's own flag, during a meeting only.
+#[tokio::test]
+async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(session.aside);
+    assert!(core.live_state().aside);
+    my_sentence(&mut session, "Just between us, the synthetic budget is tight").await;
+    session.on_cmd(LiveCmd::ToggleAside).await;
+    assert!(!session.aside);
+    assert!(!core.live_state().aside);
+    assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }

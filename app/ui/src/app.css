@@ -66,7 +66,7 @@
 
   /* États */
   --live: #dc3d43;
-  --live-solid: #dc3d43;
+  --live-solid: #c8323a; /* behind white text: 5.29:1 (WCAG 1.4.3) */
   --live-soft: rgba(220, 61, 67, 0.1);
   --ok: #2a7d4f;
   --ok-soft: rgba(42, 125, 79, 0.1);
@@ -139,7 +139,7 @@
     --focus: #8d98ff;
 
     --live: #ff6369;
-    --live-solid: #e5484d;
+    --live-solid: #d0393f; /* behind white text: 4.84:1 (WCAG 1.4.3) */
     --live-soft: rgba(255, 99, 105, 0.13);
     --ok: #4cc38a;
     --ok-soft: rgba(76, 195, 138, 0.12);
@@ -487,7 +487,7 @@ input[type='checkbox'].switch {
   height: 19px;
   border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--text) 18%, transparent);
-  transition: background var(--t) var(--ease);
+  transition: background var(--t) var(--ease), box-shadow var(--t) var(--ease);
 }
 input[type='checkbox'].switch::before {
   content: '';
@@ -499,8 +499,13 @@ input[type='checkbox'].switch::before {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-  transition: transform var(--t) var(--ease);
+  transition: transform var(--t) var(--ease), box-shadow var(--t) var(--ease);
 }
+/* Off: the light track and the white knob are ~1.5:1 against their surroundings, so both get an
+   outline that reaches 3:1 on every surface in both themes (WCAG 1.4.11). The on state keeps its
+   accent fill. */
+input[type='checkbox'].switch:not(:checked) { box-shadow: inset 0 0 0 1.5px var(--text-3); }
+input[type='checkbox'].switch:not(:checked)::before { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--text-2); }
 input[type='checkbox'].switch:checked { background: var(--accent); }
 input[type='checkbox'].switch:checked::before { transform: translateX(13px); }
 input[type='checkbox'].switch:disabled { opacity: 0.4; }

@@ -11,6 +11,14 @@ use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
 
+/// Longest message read, in bytes: a request is far shorter. A longer line is answered with an
+/// error, and the next one is read.
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// Most messages in a batch.
+const MAX_BATCH: usize = 100;
+/// Longest string argument of a tool call (a search query, an id, a name, a date), in characters.
+const MAX_ARG_CHARS: usize = 2_000;
+
 fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
@@ -219,15 +227,14 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools()})),
-        "tools/call" => {
-            let name = msg.pointer("/params/name").and_then(|n| n.as_str()).unwrap_or("");
-            let args = msg.pointer("/params/arguments").cloned().unwrap_or(json!({}));
-            match call_tool(db, name, &args) {
+        "tools/call" => match tool_call(msg) {
+            Err(invalid) => Err((-32602, invalid)),
+            Ok((name, args)) => match checked_args(args).and_then(|args| call_tool(db, name, &args)) {
                 Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
                                    "structuredContent": v, "isError": false})),
                 Err(e) => Ok(json!({"content": [{"type": "text", "text": format!("Erreur : {e}")}], "isError": true})),
-            }
-        }
+            },
+        },
         "resources/list" => Ok(json!({"resources": []})),
         "prompts/list" => Ok(json!({"prompts": []})),
         _ => Err((-32601, format!("méthode inconnue : {method}"))),
@@ -238,33 +245,89 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
     })
 }
 
-pub(crate) fn serve(db: Db) -> Result<()> {
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let resp = match serde_json::from_str::<Value>(&line) {
-            Ok(Value::Array(batch)) => {
-                let r: Vec<Value> = batch.iter().filter_map(|m| handle(&db, m)).collect();
-                (!r.is_empty()).then_some(Value::Array(r))
+/// The tool name and arguments of a `tools/call` request: `params` an object, `name` one of
+/// [`tools`], `arguments` an object when present (absent or `null`: no arguments).
+///
+/// # Errors
+///
+/// A malformed call, answered as a protocol error (invalid params), not as a tool result.
+fn tool_call(msg: &Value) -> Result<(&str, Value), String> {
+    let params = msg.get("params").and_then(Value::as_object).ok_or("params manquant ou pas un objet")?;
+    let name = params.get("name").and_then(Value::as_str).ok_or("nom d'outil manquant ou pas une chaîne")?;
+    if !tools().as_array().is_some_and(|all| all.iter().any(|t| t["name"] == name)) {
+        return Err(format!("outil inconnu : {name}"));
+    }
+    match params.get("arguments") {
+        None | Some(Value::Null) => Ok((name, json!({}))),
+        Some(args @ Value::Object(_)) => Ok((name, args.clone())),
+        Some(_) => Err("arguments pas un objet".into()),
+    }
+}
+
+/// The arguments of a tool call with each string on one line, as `steno_core::checked_line` cleans
+/// it.
+///
+/// # Errors
+///
+/// Refuses a string of more than [`MAX_ARG_CHARS`] characters.
+fn checked_args(mut args: Value) -> Result<Value> {
+    if let Value::Object(fields) = &mut args {
+        for value in fields.values_mut() {
+            if let Value::String(s) = value {
+                *s = steno_core::checked_line("argument", s, MAX_ARG_CHARS)?;
             }
-            Ok(msg) => handle(&db, &msg),
-            Err(_) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "JSON invalide"}})),
-        };
-        if let Some(r) = resp {
-            writeln!(stdout, "{}", serde_json::to_string(&r)?)?;
-            stdout.flush()?;
+        }
+    }
+    Ok(args)
+}
+
+/// Error answer to a message whose id is unknown.
+fn unidentified_error(code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": null, "error": {"code": code, "message": message}})
+}
+
+/// The answer to a line of `len` bytes, `line` holding at most [`MAX_LINE_BYTES`] of them (none
+/// for a notification or a blank line).
+fn answer(db: &Db, line: &[u8], len: usize) -> Option<Value> {
+    if len > MAX_LINE_BYTES {
+        return Some(unidentified_error(-32600, &format!("message trop long (plus de {} Mo)", MAX_LINE_BYTES / (1024 * 1024))));
+    }
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    match serde_json::from_slice::<Value>(line) {
+        Ok(Value::Array(batch)) if batch.len() > MAX_BATCH => {
+            Some(unidentified_error(-32600, &format!("lot trop grand (plus de {MAX_BATCH} messages)")))
+        }
+        Ok(Value::Array(batch)) => {
+            let r: Vec<Value> = batch.iter().filter_map(|m| handle(db, m)).collect();
+            (!r.is_empty()).then_some(Value::Array(r))
+        }
+        Ok(msg) => handle(db, &msg),
+        Err(_) => Some(unidentified_error(-32700, "JSON invalide")),
+    }
+}
+
+/// Answers the messages of `input`, one per line, on `output`, until `input` ends.
+fn serve_lines(db: &Db, input: &mut impl BufRead, output: &mut impl Write) -> Result<()> {
+    let mut line = Vec::new();
+    while let Some(len) = steno_core::read_bounded_line(input, &mut line, MAX_LINE_BYTES)? {
+        if let Some(r) = answer(db, &line, len) {
+            writeln!(output, "{}", serde_json::to_string(&r)?)?;
+            output.flush()?;
         }
     }
     Ok(())
 }
 
+pub(crate) fn serve(db: Db) -> Result<()> {
+    serve_lines(&db, &mut std::io::stdin().lock(), &mut std::io::stdout())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use steno_core::model::{NewAction, ReplacedDecision};
 
     #[test]
     fn protocole_mcp() {
@@ -290,6 +353,43 @@ mod tests {
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("réunion introuvable"));
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":5,"method":"nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn malformed_tool_calls_are_invalid_params() {
+        let db = Db::open_in_memory().unwrap();
+        let call = |params: Option<Value>| {
+            let mut msg = json!({"jsonrpc":"2.0","id":7,"method":"tools/call"});
+            if let Some(p) = params {
+                msg["params"] = p;
+            }
+            handle(&db, &msg).unwrap()
+        };
+        for (params, case) in [
+            (None, "no params"),
+            (Some(json!(["list_actions"])), "params not an object"),
+            (Some(json!({})), "no name"),
+            (Some(json!({"name": 42})), "name not a string"),
+            (Some(json!({"name": "nope"})), "unknown tool"),
+            (Some(json!({"name": ""})), "empty name"),
+            (Some(json!({"name": "get_report", "arguments": 42})), "arguments not an object"),
+            (Some(json!({"name": "get_report", "arguments": ["x"]})), "arguments an array"),
+        ] {
+            let r = call(params);
+            assert_eq!(r["error"]["code"], -32602, "{case}: {r}");
+            assert_eq!(r["id"], 7, "{case}");
+            assert!(r.get("result").is_none(), "{case}");
+        }
+        let r = call(Some(json!({"name": "nope"})));
+        assert_eq!(r["error"]["message"], "outil inconnu : nope");
+        // Without arguments, or with null ones, a known tool runs with none.
+        assert_eq!(call(Some(json!({"name": "list_actions"})))["result"]["isError"], false);
+        assert_eq!(call(Some(json!({"name": "list_actions", "arguments": null})))["result"]["isError"], false);
+        // A failure inside a known tool is still a tool result.
+        let r = call(Some(json!({"name": "get_report", "arguments": {}})));
+        assert_eq!(r["result"]["isError"], true, "missing id: {r}");
+        let r = call(Some(json!({"name": "get_report", "arguments": {"id": "x"}})));
+        assert_eq!(r["result"]["isError"], true, "unknown meeting: {r}");
     }
 
     fn meeting(id: &str, title: &str) -> steno_core::model::Meeting {
@@ -344,8 +444,12 @@ mod tests {
             })
             .unwrap();
             db.save_report(id, &format!("# {title}\n\nBrindille"), None, None, false).unwrap();
-            db.replace_decisions_actions(id, &[format!("décision {title}")], &[(Some("Marie".into()), format!("action {title}"), None)])
-                .unwrap();
+            db.replace_decisions_actions(
+                id,
+                &[format!("décision {title}")],
+                &[NewAction { owner: Some("Marie".into()), text: format!("action {title}"), ..Default::default() }],
+            )
+            .unwrap();
         }
         db.set_confidential("conf", true).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args);
@@ -403,10 +507,15 @@ mod tests {
             db.insert_meeting(&m).unwrap();
         }
         db.replace_decisions_actions("a", &["Livrer le 12 mars".into(), "Garder Postgres".into()], &[]).unwrap();
-        db.replace_decisions_actions("b", &["Livrer le 19 mars".into()], &[(None, "Prévenir Inès".into(), None)]).unwrap();
+        db.replace_decisions_actions(
+            "b",
+            &["Livrer le 19 mars".into()],
+            &[NewAction { text: "Prévenir Inès".into(), ..Default::default() }],
+        )
+        .unwrap();
         let ids: Vec<i64> = db.decisions("a").unwrap().iter().map(|d| d.id).collect();
-        db.set_replaced_decisions("b", &[(ids[0], "Livrer le 19 mars".into())]).unwrap();
-        db.set_replaced_decisions("c", &[(ids[1], "Passer à SQLite".into())]).unwrap();
+        db.set_replaced_decisions("b", &[ReplacedDecision { id: ids[0], by: "Livrer le 19 mars".into() }]).unwrap();
+        db.set_replaced_decisions("c", &[ReplacedDecision { id: ids[1], by: "Passer à SQLite".into() }]).unwrap();
         let mut next = meeting("next", "Point RH");
         (next.status, next.started_at, next.project_id) = ("planned".into(), "2026-12-01T10:30:00+01:00".into(), Some(p));
         db.insert_meeting(&next).unwrap();
@@ -474,7 +583,12 @@ mod tests {
                 core.set_meeting_project(id, Some(project)).unwrap();
             }
             db.save_report(id, &format!("# {title}\n\nBrindille"), None, None, false).unwrap();
-            db.replace_decisions_actions(id, &[format!("décision {title}")], &[(None, format!("action {title}"), None)]).unwrap();
+            db.replace_decisions_actions(
+                id,
+                &[format!("décision {title}")],
+                &[NewAction { text: format!("action {title}"), ..Default::default() }],
+            )
+            .unwrap();
         }
         core.set_project_settings(rh, &steno_core::model::ProjectSettings { confidential: true, ..Default::default() }).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args);
@@ -513,5 +627,73 @@ mod tests {
         assert!(d.contains("décision Daily ORION") && !d.contains("Point libre"), "{d}");
         let a = call("list_actions", json!({"project": orion})).unwrap().to_string();
         assert!(a.contains("action Daily ORION") && !a.contains("action Point libre"), "{a}");
+    }
+
+    /// The answers of the server to `input`, one per line.
+    fn served(db: &Db, input: &[u8]) -> Vec<Value> {
+        let mut output = Vec::new();
+        serve_lines(db, &mut &input[..], &mut output).unwrap();
+        String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    fn ping(id: usize) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "method": "ping"}).to_string()
+    }
+
+    /// A message over the line limit gets an error and the next one is read; so does one that is
+    /// not UTF-8.
+    #[test]
+    fn an_over_long_message_is_refused_and_reading_goes_on() {
+        let db = Db::open_in_memory().unwrap();
+        let padded = |len: usize| {
+            let head = r#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"pad":""#;
+            format!("{head}{}\"}}}}", "x".repeat(len - head.len() - 3))
+        };
+        let (at_limit, over) = (padded(MAX_LINE_BYTES), padded(MAX_LINE_BYTES + 1));
+        assert_eq!((at_limit.len(), over.len()), (MAX_LINE_BYTES, MAX_LINE_BYTES + 1));
+        let input = format!("{}\n{over}\n\n{at_limit}\r\n", ping(1)).into_bytes();
+        let input = [input, b"\xff\xfe\n".to_vec(), format!("{}\n", ping(3)).into_bytes()].concat();
+        let answers = served(&db, &input);
+        assert_eq!(answers.len(), 5, "{answers:?}");
+        assert_eq!(answers[0]["id"], 1);
+        assert_eq!(answers[1]["error"]["code"], -32600);
+        assert_eq!(answers[1]["id"], Value::Null);
+        assert_eq!(answers[1]["error"]["message"], "message trop long (plus de 1 Mo)");
+        assert_eq!((answers[2]["id"].clone(), answers[2]["result"].clone()), (json!(2), json!({})), "a message at the limit is read");
+        assert_eq!(answers[3]["error"]["code"], -32700);
+        assert_eq!(answers[4]["id"], 3);
+    }
+
+    #[test]
+    fn batches_are_bounded() {
+        let db = Db::open_in_memory().unwrap();
+        let batch = |n: usize| format!("[{}]\n", (0..n).map(ping).collect::<Vec<_>>().join(","));
+        let answers = served(&db, batch(MAX_BATCH).as_bytes());
+        assert_eq!(answers[0].as_array().unwrap().len(), MAX_BATCH);
+        let answers = served(&db, batch(MAX_BATCH + 1).as_bytes());
+        assert_eq!(answers[0]["error"]["code"], -32600);
+        assert_eq!(answers[0]["error"]["message"], format!("lot trop grand (plus de {MAX_BATCH} messages)"));
+    }
+
+    #[test]
+    fn tool_arguments_are_bounded_single_lines() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        let search = |query: &str| {
+            let msg =
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_meetings","arguments":{"query": query}}});
+            handle(&db, &msg).unwrap()["result"].clone()
+        };
+        assert_eq!(search(&"é".repeat(MAX_ARG_CHARS))["isError"], false, "at the limit");
+        let over = "é".repeat(MAX_ARG_CHARS + 1);
+        let refused = search(&over);
+        assert_eq!(refused["isError"], true);
+        assert_eq!(refused["content"][0]["text"], format!("Erreur : argument trop long (plus de {MAX_ARG_CHARS} caractères)"));
+        assert_eq!(
+            checked_args(json!({"query": "Daily\nORION\u{1b}[2J", "include_archived": true})).unwrap(),
+            json!({"query": "Daily ORION [2J", "include_archived": true})
+        );
+        assert_eq!(checked_args(json!({"id": "é".repeat(MAX_ARG_CHARS)})).unwrap()["id"].as_str().unwrap().chars().count(), MAX_ARG_CHARS);
+        assert!(checked_args(json!({"id": "é".repeat(MAX_ARG_CHARS + 1)})).is_err());
     }
 }

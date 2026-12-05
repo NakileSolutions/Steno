@@ -5,6 +5,7 @@
 //! segmenteur indépendant par canal.
 
 use crate::levels::dbfs;
+use crate::resample::samples;
 
 pub(crate) const SAMPLE_RATE: usize = 16_000;
 
@@ -45,6 +46,9 @@ pub(crate) struct Utterance {
     /// Position juste après le dernier échantillon.
     pub end_sample: usize,
     pub sample_rate: usize,
+    /// Seconds the wall clock had moved ahead of the sample clock when the utterance ended
+    /// (time the computer slept, which `t0`/`t1` do not count). Set by the pipeline.
+    pub clock_shift: f64,
 }
 
 impl Utterance {
@@ -140,7 +144,7 @@ impl UtteranceSegmenter {
         self.config.sample_rate * self.config.post_roll_ms / 1000
     }
     fn max_samples(&self) -> usize {
-        (self.config.max_utterance_seconds * self.config.sample_rate as f64) as usize
+        samples(self.config.max_utterance_seconds * self.config.sample_rate as f64)
     }
 
     /// Pousse une trame et sa probabilité de parole ; renvoie les énoncés terminés.
@@ -214,6 +218,7 @@ impl UtteranceSegmenter {
                 start_sample: self.buffer_start,
                 end_sample: self.buffer_start + keep,
                 sample_rate: self.config.sample_rate,
+                clock_shift: 0.0,
             });
         }
         // La fin du tampon (silence) sert de pré-roll au prochain énoncé.
@@ -237,6 +242,7 @@ impl UtteranceSegmenter {
             start_sample: self.buffer_start,
             end_sample: self.buffer_start + cut,
             sample_rate: self.config.sample_rate,
+            clock_shift: 0.0,
         };
         self.buffer_start += cut;
         self.speech_samples = self.buffer.len();
@@ -247,7 +253,7 @@ impl UtteranceSegmenter {
     fn quietest_cut_point(&self) -> usize {
         let window = (self.config.sample_rate / 50).max(1); // 20 ms
         let n = self.buffer.len();
-        let search = (self.config.cut_search_seconds * self.config.sample_rate as f64) as usize;
+        let search = samples(self.config.cut_search_seconds * self.config.sample_rate as f64);
         let search_start = window.max(n.saturating_sub(search));
         let mut best = n;
         let mut best_energy = f32::MAX;

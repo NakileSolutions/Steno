@@ -17,15 +17,17 @@ Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app
 1. **Contract** — `docs/contracts.md` §5, "Commandes" table: one row
    `| \`my_command\` | arguments | return type |`. New type → §5 "Types (TypeScript)".
    New event → §5 "Événements".
-2. **Core** — the logic in `crates/steno-core/src/` (an `async` method on `Core`).
+2. **Core** — the logic in `crates/steno-core/src/` (an `async` method on `Core`). An argument
+   that brings data from outside (a file, a long text, a link) is checked with the helpers of
+   `crates/steno-core/src/inbound/`, and its contract goes in `docs/contracts.md` §9 (Inputs).
 3. **Dispatcher** — `crates/steno-core/src/api.rs`: add the name to `COMMANDS` and an arm in
    `dispatch` (**camelCase** argument names, as Tauri sends them: `a.opt("meetingId")`; `a.opt(…)`
    for optional ones). If the command has side
    effects or required arguments, add it to the test's exclusion list.
-4. **Tauri** — `app/src-tauri/src/commands.rs`: a `#[tauri::command] pub async fn` with the
-   same name and arguments (`snake_case` Rust parameters: Tauri maps `meeting_id` to the
-   `meetingId` key); register it in `generate_handler![…]` in
-   `app/src-tauri/src/lib.rs`. Never a synchronous command that blocks the main thread.
+4. **Tauri** — the domain's file in `app/src-tauri/src/commands/`: a
+   `#[tauri::command] pub(crate) async fn` with the same name and arguments (`snake_case` Rust
+   parameters: Tauri maps `meeting_id` to the `meetingId` key); register it in
+   `generate_handler![…]` in `app/src-tauri/src/lib.rs`. Never a synchronous command that blocks the main thread.
 5. **Client** — `app/ui/src/lib/api.ts`: a typed method calling `call('my_command', {…})`
    (**camelCase** keys, e.g. `{ meetingId }`: a `snake_case` key is silently ignored by Tauri, and
    the e2e tests only catch it if `api.rs` reads the same name); types in `app/ui/src/lib/types.ts`.

@@ -5,7 +5,7 @@ use crate::events::LiveState;
 use crate::live::LiveCmd;
 use crate::model::*;
 use crate::now_iso;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 
 impl Core {
     pub fn live_state(&self) -> LiveState {
@@ -17,6 +17,11 @@ impl Core {
             s.meeting = Some(fresh);
         }
         self.inner.localized_live(s)
+    }
+
+    /// The live session takes commands (start, stop…): `start_background` has started it.
+    pub fn live_session_started(&self) -> bool {
+        self.inner.live.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     /// Démarre une réunion manuellement.
@@ -76,10 +81,12 @@ impl Core {
     }
 
     pub async fn prepare_questions(&self, id: &str) -> Result<Vec<String>> {
+        self.inner.require_agent_features()?;
         crate::planning::prepare_questions(&self.inner, id).await
     }
 
     pub async fn prepare_apply(&self, id: &str, answers: &[crate::planning::PrepAnswer]) -> Result<crate::context::MeetingContext> {
+        self.inner.require_agent_features()?;
         crate::planning::prepare_apply(&self.inner, id, answers).await?;
         self.meeting_context(id)
     }
@@ -92,8 +99,15 @@ impl Core {
         rx.await.context("session en direct arrêtée")?
     }
 
+    /// Aside on or off. No effect outside a meeting, and a meeting always starts out of aside.
     pub fn set_aside(&self, on: bool) {
         self.inner.send_live(LiveCmd::Aside(on));
+    }
+
+    /// Flips the aside from the live session's own state (`steno-app --aside`); no effect outside
+    /// a meeting.
+    pub fn toggle_aside(&self) {
+        self.inner.send_live(LiveCmd::ToggleAside);
     }
 
     /// Met l'écoute en pause (rien n'est transcrit, la réunion continue) ou la reprend.
@@ -138,9 +152,9 @@ impl Core {
         if !self.inner.send_live(LiveCmd::WakeTest { seconds, reply: tx }) {
             bail!("la capture audio n'est pas disponible");
         }
-        let reply = tokio::time::timeout(std::time::Duration::from_secs(u64::from(seconds) + 30), rx)
-            .await
-            .map_err(|_| anyhow!("le micro n'a rien renvoyé à temps"))?;
+        let Ok(reply) = tokio::time::timeout(std::time::Duration::from_secs(u64::from(seconds) + 30), rx).await else {
+            bail!("le micro n'a rien renvoyé à temps");
+        };
         reply.context("session en direct arrêtée")?
     }
 }

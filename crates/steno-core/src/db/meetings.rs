@@ -7,10 +7,39 @@ use crate::core::RunScope;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// An agent session recorded for a meeting ([`Db::agent_sessions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSession {
+    pub meeting_id: String,
+    /// Agent id (`agent_provider`).
+    pub agent: String,
+    pub session_id: String,
+}
+
+/// Id of a new meeting that starts at `start` (in its zone): `YYYY-MM-DD-HHMM-<title slug>`
+/// (`reunion` without a title or for one with no letter or digit), followed by `-2`, `-3`… when
+/// it is taken.
+pub(super) fn new_meeting_id(c: &Connection, start: &jiff::ZonedDateTime, title: Option<&str>) -> rusqlite::Result<String> {
+    let slug = crate::text::slugify(title.unwrap_or("reunion"));
+    let base = format!("{}-{}", start.strftime("%Y-%m-%d-%H%M"), if slug.is_empty() { "reunion" } else { &slug });
+    let mut id = base.clone();
+    let mut n = 2;
+    while c.query_row("SELECT 1 FROM meetings WHERE id=?1", [&id], |_| Ok(())).optional()?.is_some() {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(id)
+}
 
 impl Db {
     // ---------------------------------------------------------------- réunions
+
+    /// Id for a new meeting that starts at `start` (see [`new_meeting_id`]).
+    pub(crate) fn new_meeting_id(&self, start: &jiff::ZonedDateTime, title: Option<&str>) -> Result<String> {
+        self.with(|c| new_meeting_id(c, start, title))
+    }
 
     /// Inserts a meeting, confidential if it says so or if its project is.
     pub fn insert_meeting(&self, m: &Meeting) -> Result<()> {
@@ -107,6 +136,9 @@ impl Db {
             if f.open_actions == Some(true) {
                 sql.push_str("AND EXISTS (SELECT 1 FROM actions a WHERE a.meeting_id=m.id AND a.status='open') ");
             }
+            if let Some(planned) = f.planned {
+                sql.push_str(if planned { "AND m.status = 'planned' " } else { "AND m.status <> 'planned' " });
+            }
             if let Some(p) = f.project_id {
                 sql.push_str(&format!("AND m.project_id = ?{} ", args.len() + 1));
                 args.push(p.into());
@@ -184,14 +216,14 @@ impl Db {
         })
     }
 
-    /// Agent sessions recorded for meetings: meeting id, agent id, session id.
-    pub(crate) fn agent_sessions(&self) -> Result<Vec<(String, String, String)>> {
+    /// Agent sessions recorded for meetings.
+    pub(crate) fn agent_sessions(&self) -> Result<Vec<AgentSession>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT id, agent_provider, agent_session_id FROM meetings \
                  WHERE agent_provider IS NOT NULL AND agent_session_id IS NOT NULL",
             )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = st.query_map([], |r| Ok(AgentSession { meeting_id: r.get(0)?, agent: r.get(1)?, session_id: r.get(2)? }))?;
             rows.collect()
         })
     }
@@ -259,6 +291,8 @@ impl Db {
                 series_title: None,
                 series_project_id: None,
                 quota: None,
+                in_progress: vec![],
+                failure: None,
             })
         })
     }

@@ -65,6 +65,9 @@ const en: Record<string, string> = {
   'Demande': 'Request',
   'Supprimer cette phrase (jamais dite)': 'Delete this sentence (never said)',
   'Supprimer cette phrase': 'Delete this sentence',
+  'Phrase supprimée.': 'Sentence deleted.',
+  // « Annuler » alone is already "Cancel": this key is the toast's undo button.
+  'Annuler la suppression': 'Undo',
   'Revenir au direct': 'Back to live',
   'Demandes à Sténo': 'Requests to Sténo',
   'Demander à Sténo': 'Ask Sténo',
@@ -117,8 +120,7 @@ const en: Record<string, string> = {
   'Notes': 'Notes',
   'Renommer la réunion': 'Rename meeting',
   'Marquer comme confidentielle ?': 'Mark as confidential?',
-  'Aucun appel à l’IA ne sera plus fait pour cette réunion : ni compte rendu, ni corrélation, ni demande.':
-    'No more AI calls will be made for this meeting: no summary, no correlation, no requests.',
+  "Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni compte rendu, ni corrélation, ni demande.": "No more calls to an AI that leaves the computer for this meeting: no summary, no correlation, no request.",
   'Marquer confidentielle': 'Mark confidential',
   'Réunion marquée confidentielle.': 'Meeting marked confidential.',
   'La réunion n’est plus confidentielle.': 'The meeting is no longer confidential.',
@@ -191,6 +193,8 @@ const en: Record<string, string> = {
   '{n} résultats': '{n} results',
   'dans {n} réunion': 'in {n} meeting',
   'dans {n} réunions': 'in {n} meetings',
+  'Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.':
+    'Only the {n} most relevant results of each kind are shown: refine the search to see the others.',
 
   // Décisions & actions
   'Réunion': 'Meeting',
@@ -208,6 +212,7 @@ const en: Record<string, string> = {
   'Fait : {text}': 'Done: {text}',
   'Aucune action en attente.': 'No pending actions.',
   'Aucune action.': 'No actions.',
+  'En retard :': 'Overdue:',
   'Aucune décision sur la période.': 'No decisions in this period.',
 
   // Premier lancement
@@ -267,6 +272,11 @@ const en: Record<string, string> = {
   'Passer': 'Skip',
   'Terminer': 'Finish',
   'Suivant': 'Next',
+  'Impossible de lire les réglages': 'Couldn’t read the settings',
+  'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
+    'Try again, or skip the assistant: it won’t open again and nothing will be saved. Everything can be set later in Settings.',
+  'Réessayer': 'Try again',
+  'Passer l’assistant': 'Skip the assistant',
   '{n} connecteur masqué : l’agent ne sait pas bloquer leurs outils d’écriture.':
     '{n} connector hidden: the agent can’t block its write tools.',
   '{n} connecteurs masqués : l’agent ne sait pas bloquer leurs outils d’écriture.':
@@ -352,7 +362,7 @@ const en: Record<string, string> = {
   'Commentaire Jira': 'Jira comment',
   'Brouillon copié.': 'Draft copied.',
   'Copier': 'Copy',
-  'Aucun compte rendu n’est généré : aucune donnée n’est envoyée à l’IA.': 'No summary is generated: no data is sent to the AI.',
+  "Aucun compte rendu : aucun appel à une IA qui quitte l’ordinateur. L’IA locale peut le rédiger sur cet ordinateur (Réglages → Agent IA → IA locale, et Réglages → Confidentialité).": "No summary: no call to an AI that leaves the computer. The local AI can write it on this computer (Settings → AI agent → Local AI, and Settings → Privacy).",
   'Le compte rendu sera généré à la fin de la réunion.': 'The summary will be generated when the meeting ends.',
   'Rédaction du compte rendu dans': 'Writing the summary in',
   'Vous pouvez encore ajouter du contexte, des documents ou choisir le format ci-dessous. Chaque modification laisse au moins 30 s de plus.':
@@ -366,6 +376,9 @@ const en: Record<string, string> = {
   'Réessayer maintenant': 'Try again now',
   'Utiliser {agent} pour ce compte rendu': 'Use {agent} for this summary',
   'Utiliser {agent} pour cette corrélation': 'Use {agent} for this correlation',
+  'La dernière corrélation a échoué.': 'The last correlation failed.',
+  'La dernière régénération du compte rendu a échoué.': 'The last regeneration of the summary failed.',
+  'Le compte rendu n’a pas pu être rédigé': 'The summary could not be written',
   'Ou, cette fois seulement, envoyer la transcription à un autre agent installé :': 'Or, this time only, send the transcript to another installed agent:',
   '{agent} rédige le compte rendu.': '{agent} is writing the summary.',
   'Corrélation en attente.': 'Correlation waiting.',
@@ -381,6 +394,8 @@ const en: Record<string, string> = {
 
   // Onglet Notes
   'Supprimer cette note ?': 'Delete this note?',
+  'La note que vous modifiiez a été supprimée ailleurs. Votre texte est dans le champ « Ajouter une note », prêt à être ajouté.':
+    'The note you were editing was deleted elsewhere. Your text is in the “Add a note” box, ready to add.',
   'Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.':
     'Your notes are merged into the summary (“My notes” section). Changes are saved when you leave the field.',
   'Dictée à Sténo': 'Dictated to Sténo',
@@ -490,7 +505,7 @@ const en: Record<string, string> = {
   'suggéré': 'suggested',
   'Non': 'No',
   'Rendre le projet confidentiel ?': 'Make the project confidential?',
-  'Ses réunions deviennent confidentielles : aucun appel à l’IA (ni compte rendu, ni corrélation, ni demande), et elles restent confidentielles si vous changez d’avis.': 'Its meetings become confidential: no AI call (no summary, correlation or request), and they stay confidential if you change your mind.',
+  "Ses réunions deviennent confidentielles : aucun appel à une IA qui quitte l’ordinateur (ni corrélation, ni demande ; un compte rendu par l’IA locale seulement), et elles restent confidentielles si vous changez d’avis.": "Its meetings become confidential: no call to an AI that leaves the computer (no correlation, no request; a summary by the local AI only), and they stay confidential if you change your mind.",
   'Rendre confidentiel': 'Make confidential',
   'Ces réglages restreignent ceux de Sténo pour les réunions du projet : ils n’ajoutent jamais un dépôt, un connecteur ni une durée de conservation.': 'These settings narrow Sténo’s for the project’s meetings: they never add a repository, a connector or a longer retention.',
   'Dossiers lisibles': 'Readable folders',
@@ -504,8 +519,8 @@ const en: Record<string, string> = {
   'Comme les réglages (sans limite)': 'Same as the settings (no limit)',
   '{n} jours': '{n} days',
   'Projet confidentiel': 'Confidential project',
-  'Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.': 'The project’s meetings are confidential: no AI call. If you untick this, the existing ones stay confidential.',
-  'Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.': 'No AI call for the project’s meetings, and they are left out of history questions and steno mcp.',
+  "Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.": "The project’s meetings are confidential: no call to an AI that leaves the computer (a summary by the local AI only). If you untick this, existing ones stay confidential.",
+  "Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.": "No call to an AI that leaves the computer for the project’s meetings (a summary by the local AI only), and they are left out of history questions and steno mcp.",
   'Par usage, pour les réunions du projet. Vide : comme les réglages. Un connecteur reste désactivé si l’agent choisi ne sait pas bloquer ses outils d’écriture.': 'Per use, for the project’s meetings. Blank: same as the settings. A connector stays off if the chosen agent cannot block its write tools.',
   'Agent : {use}': 'Agent: {use}',
   'Comme les réglages': 'Same as the settings',
@@ -529,13 +544,16 @@ const en: Record<string, string> = {
   'Écarter la vérification de « {text} »': 'Dismiss the check of “{text}”',
   'Écarter': 'Dismiss',
   'Mise à jour…': 'Updating…',
+  'Échec de la dernière mise à jour : {error}': 'Last update failed: {error}',
+  'Échec de la dernière vérification : {error}': 'Last check failed: {error}',
+  'En attente : {error}': 'Waiting: {error}',
   'Mis à jour {when}': 'Updated {when}',
   'Nouveau compte rendu depuis': 'New summary since',
   'État du projet': 'Project status',
   'Rédigé par l’agent à partir des comptes rendus, actions et décisions du projet ; mis à jour après chaque nouveau compte rendu.': 'Written by the agent from the project’s summaries, actions and decisions; updated after each new summary.',
   'Pas encore d’état du projet.': 'No project status yet.',
   'L’agent résume où en est le projet à partir de ses comptes rendus, actions et décisions, puis le tient à jour après chaque nouveau compte rendu. Il peut aussi proposer de compléter le contexte de base.': 'The agent sums up where the project stands from its summaries, actions and decisions, then keeps it up to date after each new summary. It can also suggest additions to the base context.',
-  'Projet confidentiel : aucun appel à l’IA.': 'Confidential project: no AI calls.',
+  "Projet confidentiel : aucun appel à une IA qui quitte l’ordinateur.": "Confidential project: no call to an AI that leaves the computer.",
   'Rédiger l’état du projet': 'Write the project status',
   'Il faut au moins un compte rendu dans le projet.': 'The project needs at least one summary.',
   'Contexte de base mis à jour.': 'Base context updated.',
@@ -591,5 +609,45 @@ const en: Record<string, string> = {
   'Fusionner dans…': 'Merge into…',
   'Importer un modèle de projet (TOML)': 'Import a project template (TOML)',
   'Importer un modèle de projet': 'Import a project template',
+  "Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni corrélation, ni demande ; son compte rendu sera rédigé par l’IA locale.": "No more calls to an AI that leaves the computer for this meeting: no correlation, no request; its summary will be written by the local AI.",
+  "Réunion confidentielle : aucun appel à une IA qui quitte l’ordinateur.": "Confidential meeting: no call to an AI that leaves the computer.",
+  "Relancer le compte rendu avec l’IA locale (nouvelle version)": "Rerun the summary with the local AI (new version)",
+  "Le compte rendu est rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi.": "The summary is written on this computer by the local AI, never by the chosen AI agent.",
+  "Générer le compte rendu avec l’IA locale": "Write the summary with the local AI",
+  "Plus aucun appel à une IA qui quitte l’ordinateur pour cette réunion : ni corrélation, ni demande. Le compte rendu existant, déjà rédigé par votre agent IA, reste consultable ; une nouvelle version ne pourra l’être que par l’IA locale.": "No more calls to an AI that leaves the computer for this meeting: no correlation, no request. The existing summary, already written by your AI agent, stays available; a new version can only be written by the local AI.",
+  // Island (macOS, top centre of the screen while listening)
+  'Sténo : {state}': 'Sténo: {state}',
+  'Aparté : rien de ce qui est dit n’est affiché.': 'Aside: nothing that is said is shown.',
+  'Réunion confidentielle : rien de ce qui est dit n’est affiché.': 'Confidential meeting: nothing that is said is shown.',
+  'Ouvrir la transcription en direct': 'Open the live transcript',
+  'Les dernières phrases s’afficheront ici.': 'The latest sentences will show here.',
+  'Sténo cherche…': 'Sténo is looking…',
+  // Meetings received as `.steno` files.
+  'Ouvrir une réunion, un projet ou une archive reçus en fichiers Sténo (.steno, .zip)': 'Open a meeting, a project or an archive received as Sténo files (.steno, .zip)',
+  'Réunion mise à jour.': 'Meeting updated.',
+  'Cette réunion est déjà à jour.': 'This meeting is already up to date.',
+  'Importée de {sender} le {date} (exportée le {exported})': 'Imported from {sender} on {date} (exported on {exported})',
+  'Importée le {date} (exportée le {exported})': 'Imported on {date} (exported on {exported})',
+  'Une version plus récente de cette réunion a été reçue de {sender}.': 'A newer version of this meeting was received from {sender}.',
+  'Une version plus récente de cette réunion a été reçue (expéditeur non indiqué).': 'A newer version of this meeting was received (sender not given).',
+  'Import précédent : {sender}.': 'Earlier import: {sender}.',
+  'Import précédent : expéditeur non indiqué.': 'Earlier import: sender not given.',
+  'Noms saisis par les expéditeurs, non vérifiés. Le titre, le projet et la confidentialité restent les vôtres.': 'Names typed by the senders, not verified. The title, project and confidentiality stay yours.',
+  'Une version plus récente du fichier fusionné dans cette réunion a été reçue de {sender}.':
+    'A newer version of the file merged into this meeting was received from {sender}.',
+  'Une version plus récente du fichier fusionné dans cette réunion a été reçue (expéditeur non indiqué).':
+    'A newer version of the file merged into this meeting was received (sender not given).',
+  'Fusion précédente : {sender}.': 'Earlier merge: {sender}.',
+  'Fusion précédente : expéditeur non indiqué.': 'Earlier merge: sender not given.',
+  'Noms saisis par les expéditeurs, non vérifiés. Seul son nouveau contenu est ajouté : rien de la réunion n’est retiré.':
+    'Names typed by the senders, not verified. Only its new content is added: nothing of the meeting is removed.',
+  'Ignorer': 'Ignore',
+
+  // Selection of several meetings or projects in their list
+  '{n} réunion sélectionnée': '{n} meeting selected',
+  '{n} réunions sélectionnées': '{n} meetings selected',
+  '{n} projet sélectionné': '{n} project selected',
+  '{n} projets sélectionnés': '{n} projects selected',
+  'Sélectionner « {title} »': 'Select “{title}”',
 };
 export default en;

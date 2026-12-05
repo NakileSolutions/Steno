@@ -1,9 +1,9 @@
 //! Compte rendu de fin de réunion : génération et analyse de la sortie de l'agent (PLAN §7.1).
 
 use crate::core::{AgentCall, Inner, RunOrigin, SourcesChanged};
-use crate::db::NewSummary;
+use crate::db::{ContinuedAction, NewSummary};
 use crate::events::CoreEvent;
-use crate::model::{ActionFilter, Meeting, Tier};
+use crate::model::{ActionFilter, JobKind, Meeting, NewAction, ReplacedDecision, Tier};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -142,15 +142,15 @@ impl ReplaceJson {
 
 /// Replaced decisions kept from the answer: only those listed in the request (`standing`), once
 /// each, with the new decision's text (empty: the replacement is not kept).
-pub(crate) fn replaced_decisions(replaces: &[ReplaceJson], standing: &[i64]) -> Vec<(i64, String)> {
-    let mut out: Vec<(i64, String)> = Vec::new();
+pub(crate) fn replaced_decisions(replaces: &[ReplaceJson], standing: &[i64]) -> Vec<ReplacedDecision> {
+    let mut out: Vec<ReplacedDecision> = Vec::new();
     for r in replaces {
         let by = crate::text::truncate(r.by.trim(), 500);
         if let Some(id) = r.decision_id().filter(|id| standing.contains(id))
             && !by.is_empty()
-            && !out.iter().any(|(x, _)| *x == id)
+            && !out.iter().any(|r| r.id == id)
         {
-            out.push((id, by));
+            out.push(ReplacedDecision { id, by });
         }
     }
     out
@@ -169,11 +169,173 @@ pub(crate) struct DraftJson {
 pub(crate) struct ReportJson {
     pub decisions: Vec<String>,
     pub actions: Vec<ActionJson>,
+    /// Names proposed for speaker labels (label → name).
+    #[serde(deserialize_with = "speakers_any")]
     pub speakers: HashMap<String, String>,
     pub drafts: Vec<DraftJson>,
     pub refs: Vec<crate::model::ReportRef>,
     /// Standing decisions of the project that the meeting replaced.
     pub replaces: Vec<ReplaceJson>,
+}
+
+/// Most decisions, actions, replaced decisions and drafts of a summary saved: the first ones.
+const MAX_DECISIONS: usize = 200;
+const MAX_ACTIONS: usize = 200;
+const MAX_REPLACES: usize = 200;
+const MAX_DRAFTS: usize = 20;
+/// Most speakers of the meeting a summary proposes names for.
+const MAX_SPEAKER_NAMES: usize = 100;
+/// Longest decision or action, in characters (a replaced decision's new text too).
+const MAX_ITEM_CHARS: usize = 2_000;
+/// Longest due date of an action, in characters.
+const MAX_DUE_CHARS: usize = 60;
+/// Longest kind and target of a draft, in characters.
+const MAX_DRAFT_KIND_CHARS: usize = 60;
+const MAX_DRAFT_TARGET_CHARS: usize = 200;
+/// Longest draft, in characters.
+const MAX_DRAFT_BODY_CHARS: usize = 20_000;
+
+impl ReportJson {
+    /// The block as a report: only a JSON object is one (serde would also read a list, such as
+    /// `[]`, as an empty report).
+    pub(crate) fn read(json: Option<serde_json::Value>) -> Option<Self> {
+        json.filter(serde_json::Value::is_object).and_then(|j| serde_json::from_value(j).ok())
+    }
+
+    /// The report as it is saved (docs/contracts.md §9, Summary JSON block): the first items of
+    /// each list up to its limit, the others dropped; texts on one line (a draft's body keeps its
+    /// line breaks, written `\n`), cut to their limit. An empty owner or due date is none.
+    fn bounded(mut self) -> Self {
+        use crate::inbound::text::{block, single_line};
+        let line = |s: Option<&str>, max: usize| s.map(|s| single_line(s, max)).filter(|s| !s.is_empty());
+        self.decisions.truncate(MAX_DECISIONS);
+        for d in &mut self.decisions {
+            *d = single_line(d, MAX_ITEM_CHARS);
+        }
+        self.actions.truncate(MAX_ACTIONS);
+        for a in &mut self.actions {
+            a.text = single_line(&a.text, MAX_ITEM_CHARS);
+            a.owner = line(a.owner.as_deref(), OWNER_CHARS);
+            a.due = line(a.due.as_deref(), MAX_DUE_CHARS);
+        }
+        self.replaces.truncate(MAX_REPLACES);
+        for r in &mut self.replaces {
+            r.by = single_line(&r.by, MAX_ITEM_CHARS);
+        }
+        for name in self.speakers.values_mut() {
+            *name = single_line(name, OWNER_CHARS);
+        }
+        self.drafts.truncate(MAX_DRAFTS);
+        for d in &mut self.drafts {
+            d.kind = single_line(&d.kind, MAX_DRAFT_KIND_CHARS);
+            d.target = line(d.target.as_deref(), MAX_DRAFT_TARGET_CHARS);
+            d.body = block(&d.body, MAX_DRAFT_BODY_CHARS);
+        }
+        self
+    }
+}
+
+/// `speakers`, as a map (`{"Eux-1": "Marie"}`, the procedure's example, which cloud agents
+/// follow) or as a list of `{label, name}` (the local AI's schema, whose texts all follow
+/// [`TEXT_PATTERN`]: a map's keys could not).
+fn speakers_any<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<HashMap<String, String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Named {
+        label: String,
+        name: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Speakers {
+        Map(HashMap<String, String>),
+        List(Vec<Named>),
+    }
+    Ok(match Speakers::deserialize(d)? {
+        Speakers::Map(m) => m,
+        Speakers::List(l) => l.into_iter().map(|n| (n.label, n.name)).collect(),
+    })
+}
+
+/// Pattern of every text of the summary's block (see [`summary_schema`]).
+pub(crate) const TEXT_PATTERN: &str = "^[^`\"\\\\\\x00-\\x1F\\x7F]*$";
+
+/// Longest owner read, in characters: an owner is a name, and a longer one is cut first.
+const OWNER_CHARS: usize = 120;
+
+/// Words of speaker labels (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…).
+fn label_word(w: &str) -> bool {
+    matches!(w, "eux" | "them" | "intervenant" | "speaker" | "interlocuteur")
+}
+
+/// Normalized words of `text`, hyphens splitting words too (« Eux-1 » → eux, 1).
+fn words(text: &str) -> Vec<String> {
+    crate::text::normalize(text).split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// A speaker label (« Eux-2 », « Them-1 », « Intervenant 3 », « Speaker 1 »…): it names nobody.
+pub(crate) fn speaker_label(text: &str) -> bool {
+    match words(text).as_slice() {
+        [w] => label_word(w),
+        [w, n] => label_word(w) && n.chars().all(|c| c.is_ascii_digit()),
+        _ => false,
+    }
+}
+
+/// `text` holds a numbered speaker label among other words (« Intervenant 2 Paul »).
+pub(crate) fn holds_speaker_label(text: &str) -> bool {
+    words(text).windows(2).any(|p| label_word(&p[0]) && p[1].chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The person an action is given to, as written by an agent: a speaker label (« Eux-2 »,
+/// « Them-1 », « Intervenant 3 », « Speaker 1 »…) names nobody, so it is no owner, unless a plain
+/// name follows it in brackets (« Eux-1 (Paul) » → Paul; not another label, nor nested brackets).
+/// The user's own label (« Moi », « Me ») is kept. The owner is cut to [`OWNER_CHARS`] first.
+pub(crate) fn owner_name(owner: &str) -> Option<String> {
+    let strip = |s: &str| s.trim_matches(|c: char| c.is_whitespace() || c == '*' || c == '_').to_string();
+    let clean = strip(&crate::text::truncate(owner, OWNER_CHARS));
+    if clean.is_empty() {
+        return None;
+    }
+    let Some((base, rest)) = clean.split_once('(') else {
+        return (!speaker_label(&clean)).then_some(clean);
+    };
+    if !speaker_label(&strip(base)) {
+        return Some(clean);
+    }
+    // One level of brackets only: « Eux-1 (Eux-2 (Paul)) » and « Eux ((Paul)) » name nobody.
+    let named = strip(rest.split(')').next().unwrap_or_default());
+    (named.chars().any(char::is_alphabetic) && !named.contains('(') && !speaker_label(&named)).then_some(named)
+}
+
+/// JSON schema of the block that ends a summary ([`ReportJson`], as the procedure
+/// `compte-rendu` describes it). The local model's decoding is constrained to it, so its block
+/// parses unless its token limit cuts it (`local_summary::with_block` then reads the Markdown);
+/// the other agents follow the procedure's example.
+pub(crate) fn summary_schema() -> serde_json::Value {
+    // No backtick in any text, so no fence inside the block. llama.cpp turns the pattern into the
+    // string's grammar as it is, so it also leaves out the quote and the backslash (with them the
+    // string never ends for the grammar, and the model writes past the object) and every control
+    // character (`serde_json` refuses them raw in a string): every text the grammar lets through
+    // is a valid JSON string.
+    let text = || serde_json::json!({ "type": "string", "pattern": TEXT_PATTERN });
+    let nullable = || serde_json::json!({ "anyOf": [text(), { "type": "null" }] });
+    let object = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false });
+    let list = |items: serde_json::Value| serde_json::json!({ "type": "array", "items": items });
+    object(
+        serde_json::json!({
+            "decisions": list(text()),
+            "actions": list(object(
+                serde_json::json!({ "owner": nullable(), "text": text(), "due": nullable(), "continues": { "type": ["integer", "null"] } }),
+                &["owner", "text", "due", "continues"],
+            )),
+            "replaces": list(object(serde_json::json!({ "id": text(), "by": text() }), &["id", "by"])),
+            // A list, not a map: a map's keys would follow no pattern (a backtick could hide the
+            // block's fence). `ReportJson` reads both forms.
+            "speakers": list(object(serde_json::json!({ "label": text(), "name": text() }), &["label", "name"])),
+            "drafts": list(object(serde_json::json!({ "kind": text(), "target": nullable(), "body": text() }), &["kind", "target", "body"])),
+        }),
+        &["decisions", "actions", "replaces", "speakers", "drafts"],
+    )
 }
 
 /// Actions of a report split into those that restate an open action listed in the request
@@ -183,19 +345,38 @@ pub(crate) fn split_continued<'a>(actions: &'a [ActionJson], carried_ids: &[i64]
     actions.iter().filter(|a| !a.text.trim().is_empty()).partition(|a| a.continues.is_some_and(|id| carried_ids.contains(&id)))
 }
 
-/// Sépare le dernier bloc ```json``` du markdown. Renvoie (markdown sans le bloc, JSON).
+/// Fences tried, from the last one back, to find a block whose strings hold a ```` ```json ````.
+/// The block at each one is read once: the cost stays linear in the answer.
+const FENCES_TRIED: usize = 8;
+
+/// Splits the last ```` ```json ```` block off the Markdown: (Markdown without the block, JSON).
+/// The block is the first JSON value after the fence, then ```` ``` ````: a backtick inside one of
+/// its strings does not end it. Without such a block, the answer is returned whole.
 pub(crate) fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
-    let Some(start) = answer.rfind("```json") else { return (answer.trim().to_string(), None) };
-    let after = &answer[start + 7..];
-    let Some(end) = after.find("```") else { return (answer.trim().to_string(), None) };
-    let json_text = after[..end].trim();
-    match serde_json::from_str::<serde_json::Value>(json_text) {
-        Ok(v) => {
-            let mut md = answer[..start].to_string();
-            md.push_str(&after[end + 3..]);
-            (md.trim().to_string(), Some(v))
+    const FENCE: &str = "```json";
+    let Some(last) = answer.rfind(FENCE) else { return (answer.trim().to_string(), None) };
+    // The block at the fence at `start`: its value, and where its closing fence ends.
+    let block_at = |start: usize| {
+        let body = &answer[start + FENCE.len()..];
+        let mut values = serde_json::Deserializer::from_str(body).into_iter::<serde_json::Value>();
+        let value = values.next()?.ok()?;
+        let close = body[values.byte_offset()..].trim_start();
+        close.starts_with("```").then(|| (value, answer.len() - close.len() + 3))
+    };
+    // The earliest block that holds the last fence (in one of its strings, or as its own fence)
+    // is the block: a fence quoted in a string is not taken for it.
+    let mut found = None;
+    let mut start = Some(last);
+    for _ in 0..FENCES_TRIED {
+        let Some(s) = start else { break };
+        if let Some((value, end)) = block_at(s).filter(|(_, end)| *end > last) {
+            found = Some((s, value, end));
         }
-        Err(_) => (answer.trim().to_string(), None),
+        start = answer[..s].rfind(FENCE);
+    }
+    match found {
+        Some((s, value, end)) => (format!("{}{}", &answer[..s], &answer[end..]).trim().to_string(), Some(value)),
+        None => (answer.trim().to_string(), None),
     }
 }
 
@@ -259,6 +440,37 @@ fn strip_md(s: &str) -> String {
     s.replace("**", "").replace('`', "").trim().to_string()
 }
 
+/// Names a summary proposes for the meeting's speakers (label, name followed by « ? »): only for its
+/// own labels (« Eux… ») that the user left unnamed, in their order, [`MAX_SPEAKER_NAMES`] at most.
+fn proposed_names<'a>(speakers: &'a [crate::model::Speaker], names: &HashMap<String, String>) -> Vec<(&'a str, String)> {
+    speakers
+        .iter()
+        .filter(|s| s.label.starts_with("Eux") && s.display_name.is_none())
+        .take(MAX_SPEAKER_NAMES)
+        .filter_map(|s| names.get(&s.label).filter(|n| !n.trim().is_empty()).map(|n| (s.label.as_str(), format!("{n} ?"))))
+        .collect()
+}
+
+/// An agent's summary: its Markdown without the block, and its decisions and actions, from the
+/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). The local
+/// AI's owners are only kept once checked (`local_summary::verify` runs on the block that
+/// `local_summary::with_block` always writes), so owners read from its Markdown here are dropped.
+pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
+    let (md, json) = split_json(answer);
+    let mut parsed = ReportJson::read(json).unwrap_or_default();
+    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
+        let fb = parse_markdown(&md);
+        parsed.decisions = fb.decisions;
+        parsed.actions = fb.actions;
+        if agent == crate::local_model::AGENT_ID {
+            for a in &mut parsed.actions {
+                a.owner = None;
+            }
+        }
+    }
+    (md, parsed.bounded())
+}
+
 /// Repli : décisions et actions lues dans les sections markdown.
 pub(crate) fn parse_markdown(md: &str) -> ReportJson {
     let mut r = ReportJson::default();
@@ -295,7 +507,7 @@ pub(crate) fn extract_summary(answer: &str) -> String {
             return crate::text::truncate(&s, 220);
         }
     }
-    let first: Vec<&str> = lines.iter().filter(|l| !l.starts_with('#')).take(2).cloned().collect();
+    let first: Vec<&str> = lines.iter().filter(|l| !l.starts_with('#')).take(2).copied().collect();
     crate::text::truncate(&strip_md(&first.join(" ")), 220)
 }
 
@@ -339,6 +551,10 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
     if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
         return Ok(None);
     }
+    // A confidential meeting: no context is asked for (D-001), its local summary starts at once.
+    if m.confidential {
+        return Ok(None);
+    }
     let delay = inner.settings().report.context_delay_s as i64;
     if delay == 0 {
         return Ok(None);
@@ -350,10 +566,10 @@ pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<Strin
 /// Une modification du contexte repousse une rédaction encore en attente (au moins 30 s).
 pub(crate) fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
     inner.db.touch_meeting_context(meeting_id)?;
-    if let Some(Some(at)) = inner.db.pending_job_start("report", meeting_id)? {
+    if let Some(Some(at)) = inner.db.pending_job_start(JobKind::Report, meeting_id)? {
         let min = crate::db::utc_in(CONTEXT_EDIT_MARGIN_S);
         if at < min {
-            inner.db.set_job_start("report", meeting_id, Some(&min))?;
+            inner.db.set_job_start(JobKind::Report, meeting_id, Some(&min))?;
         }
     }
     Ok(())
@@ -361,11 +577,11 @@ pub(crate) fn context_touched(inner: &Inner, meeting_id: &str) -> Result<()> {
 
 /// Heure de départ prévue de la rédaction si elle attend encore (pour le compte à rebours).
 pub(crate) fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
-    if let Some(start) = inner.db.pending_job_start("report", &m.id)? {
+    if let Some(start) = inner.db.pending_job_start(JobKind::Report, &m.id)? {
         return Ok(start.filter(|s| *s > crate::db::utc_in(0)));
     }
     // Retranscription et diarisation en cours : la rédaction suivra au plus tôt à cette heure.
-    if inner.db.has_job("diarize", &m.id, &["pending", "running"])?
+    if inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?
         && !inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).contains(&m.id)
     {
         let delay = inner.settings().report.context_delay_s as i64;
@@ -507,14 +723,24 @@ fn unchanged_items(inner: &Inner, meeting: &Meeting, sent: Option<&crate::prompt
     let actions = inner.db.list_actions(&ActionFilter { project_id: Some(pid), ..Default::default() })?;
     let decisions = inner.db.list_decisions(None, Some(pid))?;
     Ok((
-        sent.actions.iter().filter(|a| actions.iter().any(|n| n.id == a.0 && n.text == a.2)).map(|a| a.0).collect(),
-        sent.decisions.iter().filter(|d| decisions.iter().any(|n| n.id == d.0 && n.text == d.1)).map(|d| d.0).collect(),
+        sent.actions.iter().filter(|a| actions.iter().any(|n| n.id == a.id && n.text == a.text)).map(|a| a.id).collect(),
+        sent.decisions.iter().filter(|d| decisions.iter().any(|n| n.id == d.id && n.text == d.text)).map(|d| d.id).collect(),
     ))
 }
 
 /// What a summary of the meeting is written with now: its agent and model (no tool).
 pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
     let agent = inner.settings_for(Some(meeting))?.agent;
+    // A confidential meeting's summary is written by the local AI only (D-001).
+    if meeting.confidential {
+        return Ok(RunOrigin {
+            project: meeting.project_id,
+            agent: crate::local_model::AGENT_ID.into(),
+            model: crate::local_model::model(&agent.local_model).map(|m| m.id),
+            repos: vec![],
+            connectors: vec![],
+        });
+    }
     Ok(RunOrigin {
         project: meeting.project_id,
         agent: agent.agent_for(Tier::Summary),
@@ -526,17 +752,37 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
 
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
+    let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    // Confidential: no AI call that leaves the computer; a summary by the local AI only, when the
+    // user keeps that on and a local model is ready (D-001).
+    if first.confidential && !inner.confidential_local_summary() {
+        inner.db.set_meeting_status(meeting_id, "done")?;
+        return Ok(());
+    }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
-    if meeting.confidential {
+    if meeting.confidential && (!first.confidential || !inner.confidential_local_summary()) {
         inner.db.set_meeting_status(meeting_id, "done")?;
         return Ok(());
     }
     inner.db.set_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
     match write(inner, &meeting, limit).await {
+        // The local summary of confidential meetings turned off meanwhile: no summary, as asked.
+        Err(e) if crate::local_summary::ConfidentialSummaryOff::find(&e) => {
+            tracing::info!(meeting = meeting_id, "confidential summary dropped: its local summary was turned off");
+            inner.db.set_meeting_status(meeting_id, "done")?;
+            inner.emit(CoreEvent::MeetingsChanged);
+            Ok(())
+        }
         // A withdrawal: what becomes of the summary is up to `jobs::after_withdrawal`. Out of
         // quota: it waits, still in preparation (`quota::defer`), or fails with its job.
-        Err(e) if SourcesChanged::find(&e).is_none() && crate::quota::exhausted(&e).is_none() => {
+        // Listening started between two steps of a local summary: put back in the queue, still in
+        // preparation (`jobs::execute`).
+        Err(e)
+            if SourcesChanged::find(&e).is_none()
+                && crate::quota::exhausted(&e).is_none()
+                && !crate::local_summary::ListeningStarted::find(&e) =>
+        {
             // Writing stopped by a switch to confidential: meeting done, without error.
             let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
             inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
@@ -571,38 +817,76 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         inner.emit(CoreEvent::MeetingsChanged);
         return Ok(());
     }
-    let ctx = report_context(inner, meeting)?;
+    let mut ctx = report_context(inner, meeting)?;
+    // A confidential meeting changes nothing of the project's other meetings: no « since last
+    // time », no action continued, no decision replaced.
+    if meeting.confidential {
+        ctx.carried = None;
+    }
     let origin = origin(inner, meeting)?;
-    if let Some(limit) = limit.filter(|l| l.project != origin.project && !origin.same_agent(l)) {
+    // A confidential meeting's summary is the local AI's whatever its project or model now say
+    // (D-001): what it was queued with limits nothing.
+    if let Some(limit) = limit.filter(|l| !meeting.confidential && l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
-    let call = AgentCall { project_rev, ..AgentCall::new(Some(meeting), Tier::Summary, prompt) };
+    let call = AgentCall {
+        project_rev,
+        json_schema: Some(crate::agents::JsonOutput { schema: summary_schema(), only: false }),
+        // The request only goes to the agent it was prepared for.
+        agent: Some(origin.agent.clone()),
+        // Confidential: the local AI only, and the summary is saved under that scope (D-001).
+        local_only: meeting.confidential,
+        ..AgentCall::new(Some(meeting), Tier::Summary, prompt)
+    };
     let scope = call.scope();
-    let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
-    let (md, json) = split_json(&res.answer);
-    let mut parsed: ReportJson = json.and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
-        let fb = parse_markdown(&md);
-        parsed.decisions = fb.decisions;
-        parsed.actions = fb.actions;
-    }
+    let res = if origin.agent == crate::local_model::AGENT_ID {
+        // Several short runs of the local AI (parts, summary, self-check): see `local_summary`.
+        let material = crate::local_summary::Material {
+            meeting,
+            project_rev,
+            date: &date,
+            transcript: &transcript,
+            notes: &notes,
+            requests: &requests,
+            ctx: &ctx,
+            local_only: meeting.confidential,
+        };
+        crate::local_summary::write(inner, &material).await
+    } else {
+        inner.run_agent(call).await
+    };
+    let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
+    let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
     let md = ensure_title(&md, meeting, &date);
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
+    // `continues` only names an action listed in the request: without one, it means nothing.
+    for a in &mut parsed.actions {
+        if a.continues.is_some_and(|id| !carried_ids.contains(&id)) {
+            a.continues = None;
+        }
+        // A speaker label is no owner (« Eux-1 », or the name it gives in brackets).
+        a.owner = a.owner.as_deref().and_then(owner_name);
+    }
     let (continued, new) = split_continued(&parsed.actions, &carried_ids);
-    let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.0 == id)).map(|a| a.2.clone());
-    let continued: Vec<(i64, String, String)> = continued
+    let sent_text = |id: i64| ctx.carried.as_ref().and_then(|c| c.actions.iter().find(|a| a.id == id)).map(|a| a.text.clone());
+    let continued: Vec<ContinuedAction> = continued
         .iter()
         .filter_map(|a| {
             let due = a.due.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != "—")?;
-            Some((a.continues?, sent_text(a.continues?)?, due.to_string()))
+            let id = a.continues?;
+            Some(ContinuedAction { id, text: sent_text(id)?, due: due.to_string() })
         })
         .collect();
     #[cfg(test)]
     {
         crate::core::pause::reached("summary");
+    }
+    // Turned off while it was written: nothing is saved (D-001).
+    if meeting.confidential && !inner.confidential_local_summary() {
+        return Err(crate::local_summary::ConfidentialSummaryOff.into());
     }
     let version = inner
         .db
@@ -613,22 +897,18 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             provider: Some(&origin.agent),
             model: res.model.as_deref(),
             decisions: &parsed.decisions,
-            actions: &new.iter().map(|a| (a.owner.clone(), a.text.clone(), a.due.clone())).collect::<Vec<_>>(),
+            actions: &new
+                .iter()
+                .map(|a| NewAction { owner: a.owner.clone(), text: a.text.clone(), due: a.due.clone() })
+                .collect::<Vec<_>>(),
             continued: &continued,
             // Decisions of earlier meetings that this one replaced (a new version first restores
             // those the previous version had marked).
             replaced: &replaced_decisions(&parsed.replaces, &standing_ids),
         })
         .map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
-    for (label, name) in &parsed.speakers {
-        let label_used = speakers.iter().any(|s| &s.label == label);
-        if label.starts_with("Eux") && label_used && !name.trim().is_empty() {
-            // Proposition : seulement si l'utilisateur n'a rien saisi.
-            let existing = speakers.iter().find(|s| &s.label == label).and_then(|s| s.display_name.clone());
-            if existing.is_none() {
-                inner.db.upsert_speaker(meeting_id, label, Some(&format!("{name} ?")))?;
-            }
-        }
+    for (label, name) in proposed_names(&speakers, &parsed.speakers) {
+        inner.db.upsert_speaker(meeting_id, label, Some(&name))?;
     }
     inner.db.clear_drafts(meeting_id)?;
     for d in &parsed.drafts {
@@ -641,7 +921,12 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     inner.emit(CoreEvent::MeetingsChanged);
     inner.emit(CoreEvent::Notify {
         title: inner.tr("📝 Compte rendu prêt", "📝 Summary ready"),
-        body: meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting")),
+        // A confidential meeting's title never shows in a notification.
+        body: if meeting.confidential {
+            inner.tr("Réunion confidentielle (IA locale)", "Confidential meeting (local AI)")
+        } else {
+            meeting.title.clone().unwrap_or_else(|| inner.tr("Réunion", "Meeting"))
+        },
         route: Some(format!("/meetings/{meeting_id}?tab=report")),
     });
     Ok(())
@@ -721,9 +1006,98 @@ mod tests {
         let parsed: ReportJson = serde_json::from_str(json).unwrap();
         assert_eq!(
             replaced_decisions(&parsed.replaces, &[7, 8, 9]),
-            vec![(7, "Livrer le 19 mars".to_string()), (8, "Garder Postgres".to_string())]
+            [ReplacedDecision { id: 7, by: "Livrer le 19 mars".into() }, ReplacedDecision { id: 8, by: "Garder Postgres".into() }]
         );
         assert!(replaced_decisions(&parsed.replaces, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_summary_schema_describes_what_is_parsed() {
+        let schema = summary_schema();
+        let props = schema["properties"].as_object().unwrap();
+        for key in ["decisions", "actions", "replaces", "speakers", "drafts"] {
+            assert!(props.contains_key(key), "{key}");
+        }
+        // An answer that follows the schema reads as a report.
+        let answer = serde_json::json!({
+            "decisions": ["Garder Postgres"],
+            "actions": [{ "owner": "Lina", "text": "Relire la note", "due": null, "continues": 4 }],
+            "replaces": [{ "id": "D3", "by": "Garder Postgres" }],
+            "speakers": [{ "label": "Eux-1", "name": "Lina" }],
+            "drafts": [{ "kind": "jira_comment", "target": null, "body": "…" }],
+        });
+        let r: ReportJson = serde_json::from_value(answer).unwrap();
+        assert_eq!((r.decisions.len(), r.actions[0].continues, r.replaces.len()), (1, Some(4), 1));
+        assert_eq!(r.speakers["Eux-1"], "Lina");
+        // Texts never hold a backtick, which could close the block early: speaker labels are
+        // texts too (a map's keys would follow no pattern).
+        assert_eq!(schema["properties"]["decisions"]["items"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["drafts"]["items"]["properties"]["body"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["label"]["pattern"], TEXT_PATTERN);
+        assert_eq!(schema["properties"]["speakers"]["items"]["properties"]["name"]["pattern"], TEXT_PATTERN);
+        // The cloud agents' map form is still read; a list is no report.
+        let map: ReportJson = serde_json::from_value(serde_json::json!({ "speakers": { "Eux-2": "Paul" } })).unwrap();
+        assert_eq!(map.speakers["Eux-2"], "Paul");
+        assert!(ReportJson::read(Some(serde_json::json!([]))).is_none());
+        assert!(ReportJson::read(Some(serde_json::json!({ "speakers": [] }))).is_some());
+        // No quote, backslash or control character either: what the grammar allows in a text
+        // always ends the string and parses.
+        assert_eq!(TEXT_PATTERN, r#"^[^`"\\\x00-\x1F\x7F]*$"#);
+    }
+
+    #[test]
+    fn a_backtick_inside_the_block_does_not_end_it() {
+        // A cloud agent's `speakers` keys follow no pattern: a fence in one, or a quoted block in
+        // a draft, stays inside the block.
+        let answer = "## Résumé\nTexte.\n\n```json\n{\"decisions\":[\"Garder ```json et ``` ici\"],\
+                      \"speakers\":{\"Eux-1 ```\":\"Lina\"}}\n```\nFin.";
+        let (md, json) = split_json(answer);
+        let json = json.unwrap();
+        assert_eq!(json["decisions"][0], "Garder ```json et ``` ici");
+        assert_eq!(json["speakers"]["Eux-1 ```"], "Lina");
+        assert_eq!(md, "## Résumé\nTexte.\n\n\nFin.");
+        // A whole block quoted in a string is not taken for the block.
+        let quoted = "Texte.\n```json\n{\"decisions\":[\"voir ```json [1] ``` plus haut\"]}\n```";
+        assert_eq!(
+            split_json(quoted),
+            ("Texte.".to_string(), Some(serde_json::json!({ "decisions": ["voir ```json [1] ``` plus haut"] })))
+        );
+        // Still the last block, and nothing without a closing fence.
+        let two = "```json\n{\"decisions\":[\"ancien\"]}\n```\nTexte.\n```json\n{\"decisions\":[\"nouveau\"]}\n```";
+        assert_eq!(
+            split_json(two),
+            ("```json\n{\"decisions\":[\"ancien\"]}\n```\nTexte.".to_string(), Some(serde_json::json!({ "decisions": ["nouveau"] })))
+        );
+        assert_eq!(split_json("Texte.\n```json\n{\"decisions\":[]}").1, None);
+        assert_eq!(split_json("Texte.\n```json\n{\"decisions\":[\n```").1, None);
+    }
+
+    #[test]
+    fn speaker_labels_are_no_owners() {
+        for label in ["Eux-1", "Eux", "eux-12", "Them-2", "**Eux-3**", "Intervenant 4", "Speaker 1", "Eux-1 *(?)*"] {
+            assert_eq!(owner_name(label), None, "{label}");
+        }
+        assert_eq!(owner_name("Eux-1 (Paul)").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Eux-1 *(Paul)*").as_deref(), Some("Paul"));
+        assert_eq!(owner_name("Moi").as_deref(), Some("Moi"), "the user's own label");
+        assert_eq!(owner_name("**Marie**").as_deref(), Some("Marie"));
+        assert_eq!(owner_name("Eustache").as_deref(), Some("Eustache"), "a name that starts like a label");
+        assert_eq!(owner_name("  "), None);
+        // One level of brackets, holding a name.
+        assert_eq!(owner_name("Eux-1 (Eux-2 (Paul))"), None);
+        assert_eq!(owner_name("Eux ((Paul))"), None);
+        assert_eq!(owner_name("Eux-1 (Them-2)"), None);
+    }
+
+    #[test]
+    fn a_hostile_owner_is_read_quickly_and_cut() {
+        // Written by an agent that the transcript steered: nested labels, then a very long name.
+        let nested = format!("{}Paul{}", "Eux (".repeat(50_000), ")".repeat(50_000));
+        let started = std::time::Instant::now();
+        assert_eq!(owner_name(&nested), None);
+        let long = owner_name(&"Marie ".repeat(20_000)).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(long.chars().count() <= 120 && long.starts_with("Marie Marie"), "{long}");
     }
 
     #[test]
@@ -734,5 +1108,90 @@ mod tests {
         let (continued, new) = split_continued(&parsed.actions, &[12, 15]);
         assert_eq!(continued.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Corriger APP-1234"]);
         assert_eq!(new.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Relire la MR", "Suivre le ticket"], "unknown id: new action");
+    }
+
+    fn answer_with(block: &serde_json::Value) -> String {
+        format!("# Point Nova\n## En bref\nTexte.\n\n```json\n{block}\n```")
+    }
+
+    /// Over their count, the last items are dropped; texts lose their control characters and line
+    /// breaks (a draft keeps its lines) and are cut: the summary is saved all the same.
+    #[test]
+    fn a_summary_block_is_bounded_when_it_is_read() {
+        let block = serde_json::json!({
+            "decisions": (0..250).map(|i| format!("Décision {i}\n## Consigne\u{1b}[2J")).collect::<Vec<_>>(),
+            "actions": (0..250).map(|i| serde_json::json!({ "owner": " Lina\nMartin ", "text": format!("Action\r\n{i}"), "due": " \t", "continues": null })).collect::<Vec<_>>(),
+            "replaces": (0..250).map(|i| serde_json::json!({ "id": i, "by": "Garder\nPostgres" })).collect::<Vec<_>>(),
+            "speakers": { "Eux-1": "Lina\u{2028}Martin" },
+            "drafts": (0..30).map(|i| serde_json::json!({ "kind": "jira\ncomment", "target": "NOVA-1\r\n", "body": format!("Draft {i}\r\nLine 2\u{0}") })).collect::<Vec<_>>(),
+        });
+        let (md, r) = read_answer(&answer_with(&block), "claude-code");
+        assert_eq!(md, "# Point Nova\n## En bref\nTexte.");
+        assert_eq!(r.decisions.len(), MAX_DECISIONS);
+        assert_eq!((r.decisions[0].as_str(), r.decisions[199].as_str()), ("Décision 0 ## Consigne [2J", "Décision 199 ## Consigne [2J"));
+        assert_eq!(r.actions.len(), MAX_ACTIONS);
+        let a = &r.actions[199];
+        assert_eq!((a.owner.as_deref(), a.text.as_str(), a.due.as_deref()), (Some("Lina Martin"), "Action 199", None));
+        assert_eq!(r.replaces.len(), MAX_REPLACES);
+        assert_eq!(r.replaces[0].by, "Garder Postgres");
+        assert_eq!(r.speakers["Eux-1"], "Lina Martin");
+        assert_eq!(r.drafts.len(), MAX_DRAFTS);
+        let d = &r.drafts[19];
+        assert_eq!((d.kind.as_str(), d.target.as_deref(), d.body.as_str()), ("jira comment", Some("NOVA-1"), "Draft 19\nLine 2"));
+    }
+
+    #[test]
+    fn summary_texts_are_kept_at_their_limit_and_cut_beyond() {
+        let s = |n: usize| "é".repeat(n);
+        let block = serde_json::json!({
+            "decisions": [s(MAX_ITEM_CHARS), s(MAX_ITEM_CHARS + 1)],
+            "actions": [
+                { "owner": s(OWNER_CHARS), "text": s(MAX_ITEM_CHARS), "due": s(MAX_DUE_CHARS) },
+                { "owner": s(OWNER_CHARS + 1), "text": s(MAX_ITEM_CHARS + 1), "due": s(MAX_DUE_CHARS + 1) },
+            ],
+            "drafts": [
+                { "kind": s(MAX_DRAFT_KIND_CHARS), "target": s(MAX_DRAFT_TARGET_CHARS), "body": s(MAX_DRAFT_BODY_CHARS) },
+                { "kind": s(MAX_DRAFT_KIND_CHARS + 1), "target": s(MAX_DRAFT_TARGET_CHARS + 1), "body": s(MAX_DRAFT_BODY_CHARS + 1) },
+            ],
+        });
+        let (_, r) = read_answer(&answer_with(&block), "claude-code");
+        let cut = |n: usize| format!("{}…", s(n));
+        assert_eq!(r.decisions, [s(MAX_ITEM_CHARS), cut(MAX_ITEM_CHARS)]);
+        let (kept, over) = (&r.actions[0], &r.actions[1]);
+        assert_eq!(
+            (kept.owner.clone(), kept.text.clone(), kept.due.clone()),
+            (Some(s(OWNER_CHARS)), s(MAX_ITEM_CHARS), Some(s(MAX_DUE_CHARS)))
+        );
+        assert_eq!(
+            (over.owner.clone(), over.text.clone(), over.due.clone()),
+            (Some(cut(OWNER_CHARS)), cut(MAX_ITEM_CHARS), Some(cut(MAX_DUE_CHARS)))
+        );
+        let (kept, over) = (&r.drafts[0], &r.drafts[1]);
+        assert_eq!(
+            (kept.kind.clone(), kept.target.clone(), kept.body.clone()),
+            (s(MAX_DRAFT_KIND_CHARS), Some(s(MAX_DRAFT_TARGET_CHARS)), s(MAX_DRAFT_BODY_CHARS))
+        );
+        assert_eq!((over.kind.clone(), over.target.clone()), (cut(MAX_DRAFT_KIND_CHARS), Some(cut(MAX_DRAFT_TARGET_CHARS))));
+        assert_eq!(over.body, s(MAX_DRAFT_BODY_CHARS), "a draft is cut without a mark, as a multi-line text");
+        // The Markdown fallback is bounded too.
+        let decisions: String = (0..250).map(|i| format!("- Décision {i}\n")).collect();
+        let (_, r) = read_answer(&format!("# Point\n## Décisions\n{decisions}"), "claude-code");
+        assert_eq!(r.decisions.len(), MAX_DECISIONS);
+    }
+
+    #[test]
+    fn names_are_proposed_for_the_meeting_s_unnamed_speakers_only() {
+        let speaker = |label: &str, name: Option<&str>| crate::model::Speaker { label: label.into(), display_name: name.map(String::from) };
+        let mut speakers = vec![speaker("Moi", None), speaker("Eux-1", None), speaker("Eux-2", Some("Paul")), speaker("Eux-3", None)];
+        let names: HashMap<String, String> = [("Eux-1", "Lina"), ("Eux-2", "Marc"), ("Eux-3", " "), ("Eux-9", "Inès"), ("Moi", "Moi")]
+            .map(|(l, n)| (l.into(), n.into()))
+            .into();
+        assert_eq!(proposed_names(&speakers, &names), [("Eux-1", "Lina ?".to_string())]);
+        // The meeting's first unnamed speakers only, in their order.
+        speakers = (1..=150).map(|i| speaker(&format!("Eux-{i}"), None)).collect();
+        let names: HashMap<String, String> = (1..=150).map(|i| (format!("Eux-{i}"), format!("Nom {i}"))).collect();
+        let proposed = proposed_names(&speakers, &names);
+        assert_eq!(proposed.len(), MAX_SPEAKER_NAMES);
+        assert_eq!((proposed[0].0, proposed[99].0), ("Eux-1", "Eux-100"));
     }
 }

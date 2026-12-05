@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, openExternal } from '../lib/api';
+  import { api, isTauri, onEvent, openExternal } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
-  import { withLocalizedConsent } from '../lib/listening';
-  import { router, setQuery } from '../lib/router.svelte';
+  import { normalizeSettings, withLocalizedConsent } from '../lib/listening';
+  import { mergeEdits } from '../lib/merge';
+  import { router, setLeaveGuard, setQuery } from '../lib/router.svelte';
   import { SETTINGS_SECTIONS } from '../lib/sections';
   import type { Settings } from '../lib/types';
-  import { toast, toastError } from '../lib/ui.svelte';
+  import { choiceDialog, toast, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import AgentSection from './settings/AgentSection.svelte';
   import ReposSection from './settings/ReposSection.svelte';
@@ -29,11 +30,18 @@
   let settings = $state<Settings | null>(null);
   let saved = $state('');
   let saving = $state(false);
+  /** Settings changed elsewhere also changed a field being edited here (the user's value was kept). */
+  let conflict = $state(false);
+  /** Settings announced by the core while a save was in progress, handled once it ends. */
+  let pending: Settings | null = null;
 
   const section = $derived(SETTINGS_SECTIONS.find((s) => s.id === router.route.query.section) ?? SETTINGS_SECTIONS[0]);
   const dirty = $derived(!!settings && JSON.stringify(settings) !== saved);
   /** Sections enregistrées immédiatement (tables à part), sans bouton Enregistrer. */
   const immediate = $derived(section.id === 'repos' || section.id === 'connectors' || section.id === 'import' || section.id === 'permissions');
+  $effect(() => {
+    if (!dirty) conflict = false;
+  });
 
   onMount(async () => {
     try {
@@ -45,9 +53,68 @@
       toastError(e);
     }
   });
+  onMount(() => onEvent('steno://settings', external));
+  // Leaving the screen would throw the changes away: ask first (moving between sections keeps them).
+  onMount(() => setLeaveGuard((next) => next.parts[0] === 'settings' || !dirty || leave()));
 
-  async function save() {
-    if (!settings) return;
+  /** Whether to leave the screen with unsaved changes: saved first, or thrown away. */
+  async function leave(): Promise<boolean> {
+    // "Enregistrer" clicked just before leaving: once saved, nothing is lost.
+    if (saveRun) {
+      await saveRun;
+      if (!dirty) return true;
+    }
+    const choice = await choiceDialog({
+      title: t('Enregistrer les modifications des réglages ?'),
+      message: t('Si vous quittez les réglages sans les enregistrer, vos modifications seront perdues.'),
+      confirm: t('Enregistrer'),
+      alternative: t('Ne pas enregistrer'),
+    });
+    if (choice === 'alternative') return true;
+    return choice === 'confirm' && (await save());
+  }
+
+  /**
+   * Settings applied by the core: this screen's own save, or settings changed elsewhere (another
+   * window, `steno settings import`) while this screen is open. Without edits, they are shown as
+   * they are. With edits, the fields the user did not touch take the new values and the edited
+   * fields keep the user's, so the next save neither loses the edits nor overwrites the outside
+   * change of the other fields; a field changed on both sides shows a notice.
+   */
+  function external(raw: Settings) {
+    if (saving) {
+      pending = raw;
+      return;
+    }
+    const s = withLocalizedConsent(normalizeSettings(raw));
+    const json = JSON.stringify(s);
+    if (!settings || json === saved) return;
+    if (!dirty) {
+      settings = s;
+    } else {
+      const m = mergeEdits(JSON.parse(saved) as Settings, $state.snapshot(settings) as Settings, s);
+      settings = m.value;
+      if (m.conflicts.length) conflict = true;
+    }
+    saved = json;
+  }
+
+  /** The save in progress, waited for before asking whether to leave. */
+  let saveRun: Promise<boolean> | null = null;
+
+  /** Saves the changes; `false` when they could not be saved (the error is shown). */
+  async function save(): Promise<boolean> {
+    const run = persist();
+    saveRun = run;
+    try {
+      return await run;
+    } finally {
+      if (saveRun === run) saveRun = null;
+    }
+  }
+
+  async function persist(): Promise<boolean> {
+    if (!settings) return false;
     saving = true;
     try {
       const r = await api.saveSettings($state.snapshot(settings) as Settings);
@@ -56,10 +123,15 @@
       settings = s;
       saved = JSON.stringify(s);
       toast(t('Réglages enregistrés.'));
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
     } finally {
       saving = false;
+      const p = pending;
+      pending = null;
+      if (p) external(p);
     }
   }
   function revert() {
@@ -78,9 +150,14 @@
       if (dirty) save();
     }
   }
+
+  /** In a browser (HTTP backend), closing or reloading the page with unsaved changes asks first. */
+  function onbeforeunload(e: BeforeUnloadEvent) {
+    if (dirty && !isTauri) e.preventDefault();
+  }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onbeforeunload} />
 
 <div class="settings">
   <header class="shead row">
@@ -97,6 +174,12 @@
       <button class="btn primary" onclick={save} disabled={!dirty || saving} title={t('Enregistrer ({k})', { k: `${modKey}S` })}>{saving ? t('Enregistrement…') : t('Enregistrer')}</button>
     {/if}
   </header>
+  {#if conflict}
+    <div class="conflict small row" role="status" data-settings-conflict>
+      <span class="grow">{t('Certains réglages que vous modifiez ont aussi changé ailleurs : enregistrer gardera vos valeurs.')}</span>
+      <button class="btn" onclick={revert} title={t('Abandonner vos modifications et afficher les réglages actuels')}>{t('Recharger')}</button>
+    </div>
+  {/if}
 
   <div class="sbody scroll">
     <div class="inner">
@@ -144,6 +227,7 @@
   .secsel { width: auto; height: 28px; font-size: 12.5px; display: none; }
   :global(.shell.collapsed) .secsel { display: block; }
   .unsaved { display: inline-flex; align-items: center; gap: 7px; color: var(--warn); font-weight: 500; animation: appear var(--t) var(--ease); }
+  .conflict { gap: 12px; padding: 8px 40px; border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--text-2); flex: none; }
   .udot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .sbody { flex: 1; min-height: 0; }
   .inner { max-width: 880px; padding: 4px 40px 64px; }

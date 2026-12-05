@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
-default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "app/src-tauri"]
+members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "crates/steno-llm", "app/src-tauri"]
+default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "crates/steno-llm", "app/src-tauri"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.9.1"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT"
@@ -36,7 +36,10 @@ steno-protocol = { path = "crates/steno-protocol" }
 unsafe_code = "deny"
 unreachable_pub = "warn"
 unused_qualifications = "warn"
-rust_2018_idioms = { level = "warn", priority = -1 }
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+missing_debug_implementations = "warn"
+unused_extern_crates = "warn"
 
 [workspace.lints.rustdoc]
 bare_urls = "deny"
@@ -53,6 +56,12 @@ panic = "deny"
 allow_attributes_without_reason = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+cloned_instead_of_copied = "warn"
+map_err_ignore = "warn"
+semicolon_if_nothing_returned = "warn"
 
 [profile.release]
 lto = "thin"

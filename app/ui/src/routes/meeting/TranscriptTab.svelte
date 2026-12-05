@@ -1,16 +1,18 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { api, onEvent } from '../../lib/api';
+  import { api, onEvent, onResync } from '../../lib/api';
   import type { MeetingDetail, Segment } from '../../lib/types';
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
   import { setQuery } from '../../lib/router.svelte';
   import { copyText, slug, toast, toastError } from '../../lib/ui.svelte';
   import { saveExport, type ExportFormat } from '../../lib/exporting';
+  import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tn } from '../../lib/i18n.svelte';
+  import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
 
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
@@ -46,8 +48,13 @@
       onEvent('steno://segment_deleted', ({ meeting_id, id }) => {
         if (meeting_id === m.id) segments = segments.filter((x) => x.id !== id);
       }),
+      // Sentences sent while the event stream was down were missed.
+      onResync(() => void load()),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      uns.forEach((u) => u());
+      deletes.flush();
+    };
   });
 
   const baseName = $derived(`${m.started_at.slice(0, 10)}-${slug(m.title ?? m.id)}-transcription`);
@@ -71,22 +78,17 @@
     { label: t('Enregistrer en texte…'), icon: 'download', hint: '.txt', action: () => save('txt'), separatorBefore: true },
     { label: t('Sous-titres SRT…'), icon: 'download', hint: '.srt', action: () => save('srt') },
     { label: t('Sous-titres WebVTT…'), icon: 'download', hint: '.vtt', action: () => save('vtt') },
+    stenoShareItem(m),
   ]);
 
-  /** Retire une phrase qui n'a pas été dite (erreur de transcription). */
-  async function removeSegment(s: Segment) {
-    try {
-      await api.deleteSegment(s.id);
-      segments = segments.filter((x) => x.id !== s.id);
-    } catch (e) {
-      toastError(e);
-    }
-  }
+  /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
+  const deletes = new SegmentDeletes();
 
-  const visible = $derived(segments.filter((s) => !s.is_echo));
-  const echoCount = $derived(segments.length - visible.length);
-  const privateCount = $derived(segments.filter((s) => s.private).length);
-  const labels = $derived([...new Set([...detail.speakers.map((s) => s.label), ...segments.map((s) => s.speaker)])]);
+  const kept = $derived(segments.filter((s) => !deletes.hidden.has(s.id)));
+  const visible = $derived(kept.filter((s) => !s.is_echo));
+  const echoCount = $derived(kept.length - visible.length);
+  const privateCount = $derived(kept.filter((s) => s.private).length);
+  const labels = $derived([...new Set([...detail.speakers.map((s) => s.label), ...kept.map((s) => s.speaker)])]);
 
   async function startEdit(label: string, key: string) {
     editing = { label, key };
@@ -187,7 +189,7 @@
             {/if}
           </p>
         </div>
-        <button class="del" onclick={() => removeSegment(s)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+        <button class="del" onclick={() => deletes.remove(s.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}
   </ol>

@@ -1,14 +1,25 @@
 <script lang="ts">
+  import AgentGate from '../../lib/components/AgentGate.svelte';
   // Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso.
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
   import type { ReportTemplate, Settings } from '../../lib/types';
   import Icon from '../../lib/components/Icon.svelte';
-  import { t } from '../../lib/i18n.svelte';
+  import { t, tk } from '../../lib/i18n.svelte';
+  import { secondsDuration } from '../../lib/format';
   import { toastError } from '../../lib/ui.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
   let builtins = $state<ReportTemplate[]>([]);
+  // A delay set elsewhere (team settings file, older version) may match no preset: it gets its
+  // own option, or the select would be blank and the first change would silently replace it.
+  const DELAY_PRESETS: [number, string][] = [[0, tk('Aucun (rédaction immédiate)')], [30, tk('30 secondes')], [60, tk('1 minute')], [120, tk('2 minutes')], [300, tk('5 minutes')]];
+  const delayOptions = $derived.by(() => {
+    const opts = DELAY_PRESETS.map(([v, l]): [number, string] => [v, t(l)]);
+    const cur = settings.report.context_delay_s;
+    if (!opts.some(([v]) => v === cur)) opts.push([cur, secondsDuration(cur)]);
+    return opts.sort((a, b) => a[0] - b[0]);
+  });
   onMount(async () => {
     try {
       builtins = (await api.listReportTemplates()).filter((tp) => tp.builtin);
@@ -68,7 +79,7 @@
   <label class="field-label" for="rep-delay">{t('Délai avant la rédaction')}<span class="hint">{t('Temps laissé après la réunion pour ajouter contexte et documents. « Rédiger maintenant » le court-circuite.')}</span></label>
   <div class="field-body">
     <select id="rep-delay" class="input w" bind:value={settings.report.context_delay_s}>
-      {#each [[0, t('Aucun (rédaction immédiate)')], [30, t('30 secondes')], [60, t('1 minute')], [120, t('2 minutes')], [300, t('5 minutes')]] as [v, l] (v)}<option value={v}>{l}</option>{/each}
+      {#each delayOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
     </select>
   </div>
 </div>
@@ -86,10 +97,10 @@
     {#each settings.report.templates as tp, i (i)}
       <div class="tpl">
         <div class="row">
-          <input class="input grow" bind:value={tp.name} placeholder={t('Nom (ex. Note COMEX)')} aria-label={t('Nom du format')} />
+          <input class="input grow" maxlength="120" bind:value={tp.name} placeholder={t('Nom (ex. Note COMEX)')} aria-label={t('Nom du format')} />
           <button class="btn ghost sm icon" onclick={() => remove(i)} title={t('Supprimer ce format')} aria-label={t('Supprimer le format {name}', { name: tp.name })}><Icon name="trash" size={14} /></button>
         </div>
-        <textarea class="input" rows="3" bind:value={tp.instructions} placeholder={t('Consignes : structure, sections, ton, longueur… Ex. « Trois puces au plus, ton exécutif, chiffres en gras ».')} aria-label={t('Consignes du format {name}', { name: tp.name })}></textarea>
+        <textarea class="input" rows="3" maxlength="4000" bind:value={tp.instructions} placeholder={t('Consignes : structure, sections, ton, longueur… Ex. « Trois puces au plus, ton exécutif, chiffres en gras ».')} aria-label={t('Consignes du format {name}', { name: tp.name })}></textarea>
       </div>
     {/each}
     {#if fromExample}
@@ -103,7 +114,13 @@
     {/if}
     <div class="row">
       <button class="btn sm" onclick={add}><Icon name="plus" size={14} />{t('Nouveau format')}</button>
-      {#if !fromExample}<button class="btn sm" onclick={() => (fromExample = true)}><Icon name="agent" size={14} />{t('À partir d’un exemple')}</button>{/if}
+      {#if !fromExample}
+        <AgentGate>
+          {#snippet children(off)}
+            <button class="btn sm" onclick={() => (fromExample = true)} disabled={off}><Icon name="agent" size={14} />{t('À partir d’un exemple')}</button>
+          {/snippet}
+        </AgentGate>
+      {/if}
     </div>
     <p class="faint small">{t('Une réunion sans format choisi reprend celui de la dernière réunion du même titre (ex. chaque « Daily équipe »), sinon le format par défaut.')}</p>
     <p class="faint small">{t('Prédéfinis : {list}.', { list: builtins.map((tp) => tp.name).join(', ') })}</p>

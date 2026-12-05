@@ -15,6 +15,7 @@
   import { buildGroups, filterItems, flatten, mergeById, moveIndex, type PaletteItem } from '../palette';
   import type { MeetingSummary } from '../types';
   import { pickable, projects } from '../projects.svelte';
+  import { pickStenoFile } from '../stenoFiles.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
 
@@ -156,6 +157,13 @@
         shortcut: s.id === 'agent' ? `${mod},` : undefined,
         run: () => go(`/settings?section=${s.id}`),
       })),
+      {
+        id: 'open-steno',
+        title: t('Ouvrir un fichier Sténo…'),
+        keywords: t('importer réunion projet reçu partagé steno'),
+        icon: 'file',
+        run: pickStenoFile,
+      },
       {
         id: 'sidebar',
         title: sidebarCollapsed ? t('Afficher la barre latérale') : t('Réduire la barre latérale'),
@@ -453,6 +461,8 @@
   .osub { font-size: 11.5px; color: var(--text-3); }
   .sc { font-family: var(--font); font-size: 11px; height: 22px; min-width: 24px; padding: 0 7px; background: var(--surface-2); flex: none; }
   .hint { font-size: 11.5px; color: var(--text-3); flex: none; }
+  /* --text-3 drops under 4.5:1 on the row tint (WCAG 1.4.3, #278). */
+  .opt[aria-selected='true'] .osub, .opt[aria-selected='true'] .hint { color: var(--text-2); }
   .none { padding: 36px 16px; text-align: center; color: var(--text-3); }
 
   .foot {

@@ -102,9 +102,10 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
         Some(m) => crate::report::meeting_language(inner, &m)?.unwrap_or(language),
         None => language,
     };
-    let dir = crate::paths::cache_dir().join(meeting_id);
+    let Some(dir) = crate::paths::meeting_subdir(&crate::paths::cache_dir(), meeting_id) else { return Ok(0) };
     let segs = inner.db.segments(meeting_id, true, false)?;
-    let items = retranscribe_items(&segs, dir.join("me.wav").exists(), dir.join("them.wav").exists());
+    let items =
+        retranscribe_items(&segs, recording::has_readable_wav(&dir.join("me.wav")), recording::has_readable_wav(&dir.join("them.wav")));
     if items.is_empty() {
         return Ok(0);
     }
@@ -112,10 +113,10 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
     if !inner.send_live(LiveCmd::Retranscribe { meeting_id: meeting_id.into(), language, items, reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let done = tokio::time::timeout(Duration::from_secs(3600), rx)
-        .await
-        .map_err(|_| anyhow!("retranscription : délai dépassé"))?
-        .context("retranscription interrompue")??;
+    let Ok(done) = tokio::time::timeout(Duration::from_secs(3600), rx).await else {
+        bail!("retranscription : délai dépassé");
+    };
+    let done = done.context("retranscription interrompue")??;
     let mut n = 0;
     for it in done {
         let Some(old) = segs.iter().find(|s| s.id == it.id) else { continue };
@@ -135,18 +136,18 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
 pub(crate) async fn diarize(inner: &Inner, meeting_id: &str) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     let channel = if meeting.in_person() { "me" } else { "them" };
-    let wav = crate::paths::cache_dir().join(meeting_id).join(diarize_file(&meeting));
-    if !wav.exists() {
+    let wav = crate::paths::meeting_subdir(&crate::paths::cache_dir(), meeting_id).map(|d| d.join(diarize_file(&meeting)));
+    if !wav.as_deref().is_some_and(recording::has_readable_wav) {
         bail!("pas d'audio conservé pour cette réunion");
     }
     let (tx, rx) = oneshot::channel();
     if !inner.send_live(LiveCmd::Diarize { meeting_id: meeting_id.into(), reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let turns = tokio::time::timeout(Duration::from_secs(900), rx)
-        .await
-        .map_err(|_| anyhow!("diarisation : délai dépassé"))?
-        .context("diarisation interrompue")??;
+    let Ok(turns) = tokio::time::timeout(Duration::from_secs(900), rx).await else {
+        bail!("diarisation : délai dépassé");
+    };
+    let turns = turns.context("diarisation interrompue")??;
     let segs = inner.db.segments(meeting_id, true, true)?;
     let assigned = reconcile_with_live(&segs, &assign_speakers_on(&segs, &turns, channel));
     let distinct: HashSet<&String> = assigned.iter().map(|(_, l)| l).collect();

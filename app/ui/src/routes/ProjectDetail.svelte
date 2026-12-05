@@ -1,10 +1,11 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
   import { onMount } from 'svelte';
-  import { api, onEvent, openExternal } from '../lib/api';
+  import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -19,6 +20,7 @@
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
+  import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
 
@@ -117,6 +119,17 @@
     }
   }
 
+  async function refreshAnswer() {
+    const rid = answer?.id;
+    if (!rid) return;
+    try {
+      const r = (await api.recentRequests(200)).find((x) => x.id === rid);
+      if (r && answer?.id === rid) answer = r;
+    } catch {
+      // The next event or reconnection updates it.
+    }
+  }
+
   onMount(() => {
     load();
     const uns = [
@@ -125,6 +138,8 @@
       onEvent('steno://request', (r) => {
         if (answer && r.id === answer.id) answer = r;
       }),
+      // The answer may have arrived while the event stream was down.
+      onResync(() => void refreshAnswer()),
     ];
     return () => uns.forEach((u) => u());
   });
@@ -255,7 +270,7 @@
     if (patch.confidential && !latest().confidential) {
       const ok = await confirmDialog({
         title: t('Rendre le projet confidentiel ?'),
-        message: t('Ses réunions deviennent confidentielles : aucun appel à l’IA (ni compte rendu, ni corrélation, ni demande), et elles restent confidentielles si vous changez d’avis.'),
+        message: t('Ses réunions deviennent confidentielles : aucun appel à une IA qui quitte l’ordinateur (ni corrélation, ni demande ; un compte rendu par l’IA locale seulement), et elles restent confidentielles si vous changez d’avis.'),
         confirm: t('Rendre confidentiel'),
       });
       if (!ok) return;
@@ -397,6 +412,7 @@
     { label: t('Exporter en Markdown'), icon: 'download', action: exportMarkdown },
     ...(mergeTargets.length ? [{ label: t('Fusionner dans un autre projet…'), icon: 'swap', action: () => { mergeInto = ''; } }] : []),
     { label: t('Exporter comme modèle'), icon: 'share', action: exportTemplate },
+    ...(project ? [projectShareItem(project)] : []),
     { label: t('Supprimer le projet'), icon: 'trash', action: () => remove(false), separatorBefore: true },
     { label: t('Supprimer le projet et ses réunions…'), icon: 'trash', action: () => remove(true) },
   ]);
@@ -432,23 +448,32 @@
     }
   }
 
-  // Project status written by the agent, rewritten after each new summary once asked for.
-  let refreshingSince = $state<number | null>(null);
-  const refreshing = $derived(
-    refreshingSince !== null && !(project?.status && Date.parse(project.status.updated_at) >= refreshingSince - 2000),
-  );
-  async function refreshStatus() {
+  // A project job is in progress while the core says so (it survives leaving the page), and
+  // while the command that queues it has not answered yet. The core tells when it ends
+  // (`steno://meetings`), success or failure: no timer.
+  const inProgress = (job: ProjectJob | null | undefined) => job?.state === 'pending' || job?.state === 'running';
+  async function startJob(queue: () => Promise<unknown>, setStarting: (on: boolean) => void): Promise<boolean> {
+    setStarting(true);
     try {
-      await api.refreshProjectStatus(id);
-      const since = Date.now();
-      refreshingSince = since;
-      // The job may fail (a notification says why): the button comes back after a while.
-      setTimeout(() => {
-        if (refreshingSince === since) refreshingSince = null;
-      }, 180_000);
+      await queue();
+      await load();
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
+    } finally {
+      setStarting(false);
     }
+  }
+
+  const STATUS_FAILED = tk('Échec de la dernière mise à jour : {error}');
+  const CHECK_FAILED = tk('Échec de la dernière vérification : {error}');
+
+  // Project status written by the agent, rewritten after each new summary once asked for.
+  let startingStatus = $state(false);
+  const refreshing = $derived(startingStatus || inProgress(project?.status_job));
+  async function refreshStatus() {
+    await startJob(() => api.refreshProjectStatus(id), (on) => (startingStatus = on));
   }
   async function applyProposal() {
     const shown = project?.status?.context_proposal;
@@ -478,22 +503,11 @@
     not_started: tk('Pas commencée'),
     unknown: tk('Rien trouvé'),
   };
-  let checkingSince = $state<number | null>(null);
-  const checking = $derived(
-    checkingSince !== null && !openActions.some((a) => a.check && Date.parse(a.check.checked_at) >= checkingSince! - 2000),
-  );
+  let startingCheck = $state(false);
+  const checking = $derived(startingCheck || inProgress(project?.check_job));
   async function checkActions() {
-    try {
-      await api.checkProjectActions(id);
-      const since = Date.now();
-      checkingSince = since;
-      // The job may fail (a notification says why): the button comes back after a while.
-      setTimeout(() => {
-        if (checkingSince === since) checkingSince = null;
-      }, 180_000);
+    if (await startJob(() => api.checkProjectActions(id), (on) => (startingCheck = on))) {
       toast(t('L’agent vérifie les actions en attente, en lecture seule. Ses propositions s’affichent ici.'));
-    } catch (e) {
-      toastError(e);
     }
   }
   async function dismissCheck(a: Action) {
@@ -646,8 +660,12 @@
       {:else if tab === 'status'}
         {#if !project.confidential}
           <form class="row ask" onsubmit={(e) => { e.preventDefault(); askProject(); }}>
-            <input class="input grow" bind:value={question} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
-            <button class="btn" type="submit" disabled={!question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+            <AgentGate block align="start">
+              {#snippet children(off)}
+                <input class="input grow" bind:value={question} disabled={off} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
+                <button class="btn" type="submit" disabled={off || !question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+              {/snippet}
+            </AgentGate>
           </form>
           {#if answer}
             <section class="answer" aria-label={t('Réponse sur le projet')}>
@@ -664,9 +682,14 @@
           <div class="row filters">
             <span class="small faint grow">{t('Mis à jour {when}', { when: relDay(project.status.updated_at).toLowerCase() })}{#if project.status.stale} · <span class="pill-stale">{t('Nouveau compte rendu depuis')}</span>{/if}</span>
             {#if !project.confidential}
-              <button class="btn sm" onclick={refreshStatus} disabled={refreshing}><Icon name="refresh" size={13} />{refreshing ? t('Mise à jour…') : t('Mettre à jour')}</button>
+              <AgentGate align="end">
+                {#snippet children(off)}
+                  <button class="btn sm" onclick={refreshStatus} disabled={off || refreshing}><Icon name="refresh" size={13} />{refreshing ? t('Mise à jour…') : t('Mettre à jour')}</button>
+                {/snippet}
+              </AgentGate>
             {/if}
           </div>
+          {@render jobNote(project.status_job, STATUS_FAILED)}
           {@render proposal()}
           <article class="rcard" aria-label={t('État du projet')}>
             <Markdown source={project.status.markdown} compact />
@@ -678,9 +701,14 @@
             <p>{t('Pas encore d’état du projet.')}</p>
             <p class="small faint">{t('L’agent résume où en est le projet à partir de ses comptes rendus, actions et décisions, puis le tient à jour après chaque nouveau compte rendu. Il peut aussi proposer de compléter le contexte de base.')}</p>
             {#if project.confidential}
-              <p class="small faint">{t('Projet confidentiel : aucun appel à l’IA.')}</p>
+              <p class="small faint">{t('Projet confidentiel : aucun appel à une IA qui quitte l’ordinateur.')}</p>
             {:else if reports.length}
-              <button class="btn sm primary" onclick={refreshStatus} disabled={refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
+              <AgentGate>
+                {#snippet children(off)}
+                  <button class="btn sm primary" onclick={refreshStatus} disabled={off || refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
+                {/snippet}
+              </AgentGate>
+              {@render jobNote(project.status_job, STATUS_FAILED)}
             {:else}
               <p class="small faint">{t('Il faut au moins un compte rendu dans le projet.')}</p>
             {/if}
@@ -707,11 +735,16 @@
           </select>
           <span class="grow"></span>
           {#if openActions.length}
-            <button class="btn sm" onclick={checkActions} disabled={checking} title={t('L’agent cherche dans les dépôts et connecteurs du projet si chaque action est faite. Il ne modifie rien.')}>
-              <Icon name="search" size={13} />{checking ? t('Vérification…') : t('Vérifier avec l’agent')}
-            </button>
+            <AgentGate align="end">
+              {#snippet children(off)}
+                <button class="btn sm" onclick={checkActions} disabled={off || checking} title={off ? undefined : t('L’agent cherche dans les dépôts et connecteurs du projet si chaque action est faite. Il ne modifie rien.')}>
+                  <Icon name="search" size={13} />{checking ? t('Vérification…') : t('Vérifier avec l’agent')}
+                </button>
+              {/snippet}
+            </AgentGate>
           {/if}
         </div>
+        {#if openActions.length}{@render jobNote(project.check_job, CHECK_FAILED)}{/if}
         {#if shownActions.length}
           <ul class="list">
             {#each shownActions as a (a.id)}
@@ -733,7 +766,7 @@
                   {/if}
                 </div>
                 <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
-                <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
+                <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{#if isOverdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{a.due ? shortDate(a.due) : ''}</span>
               </li>
             {/each}
           </ul>
@@ -843,7 +876,7 @@
           {/if}
 
           <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
-          <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à l’IA. Si vous décochez, celles qui existent le restent.') : t('Aucun appel à l’IA pour les réunions du projet, et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
+          <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.') : t('Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
         {@render proposal()}
@@ -933,6 +966,16 @@
   </div>
 {/if}
 
+<!-- Why the project's last job failed, or why it waits: shown on the page, not only in a
+     notification that goes away (or never shows). -->
+{#snippet jobNote(job: ProjectJob | null | undefined, failed: string)}
+  {#if job?.state === 'error'}
+    <p class="jobnote err small" role="status"><Icon name="warn" size={13} />{t(failed, { error: job.error ?? '' })}</p>
+  {:else if job?.state === 'pending' && job.error}
+    <p class="jobnote small faint" role="status"><Icon name="clock" size={13} />{t('En attente : {error}', { error: job.error })}</p>
+  {/if}
+{/snippet}
+
 {#snippet proposal()}
   {#if project?.status?.context_proposal}
     <section class="proposal" aria-label={t('Mise à jour du contexte de base proposée')}>
@@ -984,6 +1027,8 @@
   .evidence { color: var(--text-2); flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
   .cacts { display: inline-flex; gap: 4px; margin-left: auto; }
   .filters .input { width: auto; height: 30px; font-size: 12.5px; }
+  .jobnote { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+  .jobnote.err { color: var(--err); }
   .list { list-style: none; margin: 0; padding: 4px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
   .list li { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
   .list li:first-child { border-top: 0; }
@@ -993,7 +1038,7 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
   .due.none { background: transparent; }
-  .due.late { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
   .ctx { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
   .lbl { font-weight: 600; font-size: var(--fs-ui); margin-top: 6px; }

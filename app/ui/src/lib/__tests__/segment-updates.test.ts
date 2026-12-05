@@ -5,10 +5,14 @@ import { live } from '../live.svelte';
 import Live from '../../routes/Live.svelte';
 import TranscriptTab from '../../routes/meeting/TranscriptTab.svelte';
 
-const bus = vi.hoisted(() => ({ handlers: new Map<string, (payload: Segment) => void>() }));
+const bus = vi.hoisted(() => ({
+  handlers: new Map<string, (payload: Segment) => void>(),
+  resync: new Set<() => void>(),
+  transcript: [] as Segment[],
+}));
 vi.mock('../api', () => ({
   api: {
-    getTranscript: async () => [],
+    getTranscript: async () => bus.transcript,
     getMeeting: async () => ({ speakers: [], requests: [] }),
     listProjects: async () => [],
     suggestProject: async () => null,
@@ -16,6 +20,10 @@ vi.mock('../api', () => ({
   onEvent: (name: string, handler: (payload: Segment) => void) => {
     bus.handlers.set(name, handler);
     return () => bus.handlers.delete(name);
+  },
+  onResync: (cb: () => void) => {
+    bus.resync.add(cb);
+    return () => bus.resync.delete(cb);
   },
 }));
 
@@ -43,27 +51,45 @@ afterEach(async () => {
   component = undefined;
   target?.remove();
   bus.handlers.clear();
+  bus.resync.clear();
+  bus.transcript = [];
   live.s = { ...live.s, meeting: null, state: 'idle' };
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
 });
 
 describe('segment updates', () => {
+  async function mountView(view: 'live' | 'transcript') {
+    target = document.createElement('div');
+    document.body.appendChild(target);
+    live.s = { ...live.s, meeting, state: 'listening' };
+    if (view === 'live') {
+      component = mount(Live, { target });
+    } else {
+      const detail: MeetingDetail = { meeting, speakers: [], requests: [], report: null, report_versions: [], refs: [],
+        notes: [], actions: [], decisions: [], drafts: [] };
+      component = mount(TranscriptTab, { target, props: { detail } });
+    }
+    flushSync();
+    await tick();
+    await tick();
+  }
+
   for (const view of ['live', 'transcript'] as const) {
+    it(`${view} reloads the transcript once the event stream reconnects`, async () => {
+      await mountView(view);
+      expect(bus.resync.size).toBe(1);
+      expect(target.textContent).not.toContain(segment.text);
+      // Sentence sent while the stream was down: only a reload shows it.
+      bus.transcript = [segment];
+      bus.resync.forEach((cb) => cb());
+      await new Promise((r) => setTimeout(r, 0));
+      await tick();
+      expect(target.textContent?.split(segment.text)).toHaveLength(2);
+    });
+
     it(`${view} replaces an existing ID and hides a retroactive echo without duplicates`, async () => {
-      target = document.createElement('div');
-      document.body.appendChild(target);
-      live.s = { ...live.s, meeting, state: 'listening' };
-      if (view === 'live') {
-        component = mount(Live, { target });
-      } else {
-        const detail: MeetingDetail = { meeting, speakers: [], requests: [], report: null, report_versions: [], refs: [],
-          notes: [], actions: [], decisions: [], drafts: [] };
-        component = mount(TranscriptTab, { target, props: { detail } });
-      }
-      flushSync();
-      await tick();
-      await tick();
+      await mountView(view);
       const emit = async (s: Segment) => {
         bus.handlers.get('steno://segment')!(s);
         await tick();

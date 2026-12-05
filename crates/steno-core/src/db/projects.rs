@@ -78,6 +78,44 @@ pub(crate) struct NewProject<'a> {
     pub settings: &'a ProjectSettings,
 }
 
+/// Finished meeting whose title was given (by the user, the calendar or the call window), without a
+/// project.
+#[derive(Debug)]
+pub(crate) struct TitledMeeting {
+    pub id: String,
+    pub title: String,
+    pub started_at: String,
+}
+
+/// Meeting of a project, as compared with a new meeting to suggest its project.
+#[derive(Debug)]
+pub(crate) struct RecentProjectMeeting {
+    pub id: String,
+    pub title: Option<String>,
+    pub call_app: Option<String>,
+    pub started_at: String,
+    pub project_id: i64,
+    pub planned: bool,
+}
+
+/// Open action of an earlier meeting of the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CarriedAction {
+    pub id: i64,
+    pub owner: Option<String>,
+    pub text: String,
+    pub due: Option<String>,
+    pub meeting_start: String,
+}
+
+/// Summary in the Markdown export of a project.
+#[derive(Debug)]
+pub(crate) struct ExportedReport {
+    pub title: Option<String>,
+    pub started_at: String,
+    pub markdown: String,
+}
+
 /// What a project status is about to be written from: the project's source revision, and the
 /// summaries as `<count>:<sum of versions>`. Between two revisions, a summary written, rewritten
 /// or joining the project only makes the second one grow, so a different value means a summary
@@ -122,29 +160,35 @@ impl Db {
     /// Creates a project with its context, format, language and settings, all at once.
     pub(crate) fn insert_project_with(&self, p: &NewProject<'_>) -> Result<i64> {
         let json = SettingsJson::new(p.settings)?;
-        let s = p.settings;
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO projects (name, context, template, language, repo_ids, connectors, correlation, confidential, \
-                 retention_days, agent, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
-                params![
-                    p.name,
-                    p.context,
-                    p.template,
-                    p.language,
-                    json.repo_ids,
-                    json.connectors,
-                    s.correlation,
-                    s.confidential,
-                    s.retention_days,
-                    json.agent,
-                    now_iso()
-                ],
-            )?;
-            Ok(c.last_insert_rowid())
-        })
+        self.with(|c| insert_project(c, p, &json))
     }
+}
 
+/// [`Db::insert_project_with`] on a connection (a transaction that writes more with it); `json`:
+/// the JSON columns of `p.settings`.
+pub(super) fn insert_project(c: &rusqlite::Connection, p: &NewProject<'_>, json: &SettingsJson) -> rusqlite::Result<i64> {
+    let s = p.settings;
+    c.execute(
+        "INSERT INTO projects (name, context, template, language, repo_ids, connectors, correlation, confidential, \
+         retention_days, agent, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+        params![
+            p.name,
+            p.context,
+            p.template,
+            p.language,
+            json.repo_ids,
+            json.connectors,
+            s.correlation,
+            s.confidential,
+            s.retention_days,
+            json.agent,
+            now_iso()
+        ],
+    )?;
+    Ok(c.last_insert_rowid())
+}
+
+impl Db {
     pub fn get_project(&self, id: i64) -> Result<Option<Project>> {
         self.with(|c| c.query_row(&format!("SELECT {PROJECT_COLS} FROM projects p WHERE p.id=?1"), [id], project_row).optional())
             .map_err(name_unreadable)
@@ -248,9 +292,13 @@ impl Db {
         })
     }
 
-    /// Finished meetings without a project whose title was given (by the user, the calendar or
-    /// the call window, not inferred): (id, title, started_at), newest first.
-    pub(crate) fn titled_meetings_without_project(&self) -> Result<Vec<(String, String, String)>> {
+    /// Whether one of the project's meetings is being listened to (status `live`).
+    pub(crate) fn project_has_live_meeting(&self, id: i64) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM meetings WHERE project_id=?1 AND status='live')", [id], |r| r.get(0)))
+    }
+
+    /// Finished meetings without a project whose title was given, not inferred, newest first.
+    pub(crate) fn titled_meetings_without_project(&self) -> Result<Vec<TitledMeeting>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT id, title, started_at FROM meetings WHERE project_id IS NULL AND title IS NOT NULL \
@@ -258,30 +306,37 @@ impl Db {
                  AND COALESCE(title_source, '') IN ('user', 'calendar', 'call_window') \
                  ORDER BY started_at DESC LIMIT 2000",
             )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = st.query_map([], |r| Ok(TitledMeeting { id: r.get(0)?, title: r.get(1)?, started_at: r.get(2)? }))?;
             rows.collect()
         })
     }
 
-    /// Recent meetings in a non-archived project, planned ones included:
-    /// (id, title, call_app, started_at, project_id, planned), newest first. Used to suggest the
-    /// project of a new meeting.
-    #[expect(clippy::type_complexity, reason = "one row of a private query, read once by the caller")]
-    pub(crate) fn recent_project_meetings(&self) -> Result<Vec<(String, Option<String>, Option<String>, String, i64, bool)>> {
+    /// Recent meetings in a non-archived project, planned ones included, newest first. Used to suggest
+    /// the project of a new meeting.
+    pub(crate) fn recent_project_meetings(&self) -> Result<Vec<RecentProjectMeeting>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT m.id, m.title, m.call_app, m.started_at, m.project_id, m.status = 'planned' FROM meetings m \
                  JOIN projects p ON p.id = m.project_id WHERE p.archived = 0 \
                  ORDER BY m.started_at DESC LIMIT 500",
             )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+            let rows = st.query_map([], |r| {
+                Ok(RecentProjectMeeting {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    call_app: r.get(2)?,
+                    started_at: r.get(3)?,
+                    project_id: r.get(4)?,
+                    planned: r.get(5)?,
+                })
+            })?;
             rows.collect()
         })
     }
 
     /// Open actions of the project's non-confidential meetings held before `meeting_id`, newest
-    /// meeting first (30 at most): (id, owner, text, due, meeting start).
-    pub(crate) fn open_actions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<crate::prompts::CarriedAction>> {
+    /// meeting first (30 at most).
+    pub(crate) fn open_actions_before(&self, project_id: i64, meeting_id: &str) -> Result<Vec<CarriedAction>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.owner, a.text, a.due, m.started_at FROM actions a JOIN meetings m ON m.id = a.meeting_id \
@@ -289,7 +344,9 @@ impl Db {
                    AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
                  ORDER BY m.started_at DESC, a.id LIMIT 30",
             )?;
-            let rows = st.query_map(params![project_id, meeting_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+            let rows = st.query_map(params![project_id, meeting_id], |r| {
+                Ok(CarriedAction { id: r.get(0)?, owner: r.get(1)?, text: r.get(2)?, due: r.get(3)?, meeting_start: r.get(4)? })
+            })?;
             rows.collect()
         })
     }
@@ -347,15 +404,15 @@ impl Db {
         })
     }
 
-    /// Every report of the project's meetings, confidential ones included (a local export for
-    /// the user, never sent anywhere), oldest first: (title, start, markdown).
-    pub(crate) fn project_reports_for_export(&self, id: i64) -> Result<Vec<(Option<String>, String, String)>> {
+    /// Every report of the project's meetings but the confidential ones (the export is made to be
+    /// shared), oldest first.
+    pub(crate) fn project_reports_for_export(&self, id: i64) -> Result<Vec<ExportedReport>> {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT m.title, m.started_at, COALESCE(r.markdown, '') FROM reports r JOIN meetings m ON m.id = r.meeting_id \
-                 WHERE m.project_id = ?1 ORDER BY m.started_at",
+                 WHERE m.project_id = ?1 AND m.confidential = 0 ORDER BY m.started_at",
             )?;
-            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = st.query_map([id], |r| Ok(ExportedReport { title: r.get(0)?, started_at: r.get(1)?, markdown: r.get(2)? }))?;
             rows.collect()
         })
     }

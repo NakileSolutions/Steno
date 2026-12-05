@@ -25,7 +25,8 @@ Only the latest version of the main branch receives security fixes.
 - **Audio**: captured and transcribed locally (Neural Engine / GPU on a Mac, CPU on Linux).
   Never sent over the network. Temporary files (`~/Library/Caches/Steno/<meeting>` on macOS,
   `~/.cache/Steno/<meeting>` on Linux) are deleted once the meeting is processed (after the
-  summary, written or failed, or as soon as a confidential meeting ends), unless you chose a
+  summary, written or failed, or as soon as a confidential meeting without a local summary
+  ends), unless you chose a
   retention period (0 days by default).
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
   `~/.local/share/Steno/steno.db` on Linux, mode 600). No Sténo server, no telemetry.
@@ -70,6 +71,26 @@ Only the latest version of the main branch receives security fixes.
   working directory), never a symbolic link. It is best effort: other files of the CLI (indexes,
   debug logs), the other agents' history, a meeting made confidential or whose transcript the
   retention deleted are not cleaned; the CLI's own retention applies (see `docs/adapters.md`).
+- **Summaries written by the local AI** (optional, Settings → AI agent → Local AI): the model
+  runs in a separate helper process (`steno-llm`, llama.cpp) started by the core at a lower
+  priority. It gets the same text a cloud agent would get for the summary, has no tool, no
+  connector, no shell and no network access, and its answer goes back to the core only. Nothing
+  leaves the computer. It writes summaries only: the core refuses to run it for anything else
+  (questions, correlation, action checks, project status), whatever asks (app, menu bar panel,
+  CLI, HTTP backend).
+  - The helper holds no network code (CI checks its symbols and libraries), receives the request
+    on its standard input (no file keeps it), runs at a lower priority and is the first process
+    the kernel stops when memory runs out (Linux). Text written in a transcript, a title or a
+    document can never become a control token of the model's chat template (`[INST]`,
+    `[SYSTEM_PROMPT]`…): only the template's own text is read as such.
+  - A release build only runs the helper installed with Sténo (next to the app, or in its install
+    folder), never one found through an environment variable or the `PATH`.
+  - A model file is used only with the size, SHA-256 and modification time recorded when it was
+    downloaded and checked; Settings and `steno doctor` warn when the catalogue is replaced by
+    `agent/local-models.json` in the data folder.
+  - **Only the summaries are local when the summary is the only use set to the local AI**: with a
+    cloud agent for searches, automatic correlation and the project status still send those
+    summaries to that agent, as with any other summary.
 
 ### What leaves your computer, and to whom
 
@@ -77,9 +98,17 @@ Only the latest version of the main branch receives security fixes.
   only to the **AI agent CLI you chose**, which forwards it to its vendor under its own terms.
   This happens: when you ask (spoken or typed command), at the end of the meeting (summary),
   and for correlation if it is enabled.
-- **Confidential meeting**: no AI call at all, neither search nor summary; its excerpts are
-  never used as context for questions about past meetings, and the local MCP server
-  (`steno mcp`, opened read-only) neither lists nor returns it.
+- **Confidential meeting** (or project): no AI call that leaves the computer, neither search nor
+  summary; its excerpts are never used as context for questions about past meetings, and the
+  local MCP server (`steno mcp`, opened read-only) neither lists nor returns it. With a local
+  model downloaded and « Compte rendu local pour les réunions confidentielles » on (Settings →
+  Privacy, on by default), its summary is written by the local model, never by the agent you
+  picked nor by the quota backup agent (D-001 in `docs/decisions.md`). The core checks this
+  right before the run, on the adapter it resolved: a confidential summary that would reach any
+  other adapter is refused. Correlation, questions, action checks, project status and the
+  automatic export stay off, and its actions and decisions are never carried into the project's
+  other meetings. The project's Markdown export (Projects → Export) leaves confidential meetings
+  out, and a notification never shows a confidential meeting's title.
 - **Asides**: the private transcript and the requests made in an aside appear neither in the
   summary, nor in the export, nor in `steno mcp`, nor in the menu bar's recent requests; they
   do not resume the meeting's agent session, are never replayed to a public request, a note
@@ -87,12 +116,75 @@ Only the latest version of the main branch receives security fixes.
 - **Switching to confidential mid-meeting**: the meeting's pending jobs (summary, correlation,
   export, requests) are cancelled, running agent runs are stopped, and automatic export never
   writes a confidential meeting.
+- **Shared meetings (`.steno` files)**: Sténo only writes the file (`steno export <id> --format
+  steno`) and reads one you give it (`steno import`); nothing is sent anywhere, you pass the file
+  on yourself. A confidential meeting is never exported; the file holds no audio, notes, requests,
+  context, documents, asides, echoes or participants' emails, and the transcript only when asked.
+  The summary's links to code and tools and the actions' checks are in it with https links only: a
+  link to code or a tool without one is left out.
+  A whole project may be shared the same way (`steno export-project`, "Share the project" in the
+  app): its template (never repositories, connectors or documents) and its non-confidential
+  meetings, written as above; its confidential meetings are left out and named to you before the
+  file is written, and a confidential project is never exported. On import, a project's template
+  never widens your own settings (no automatic correlation, never the template's agent, a retention
+  only within yours), exactly as a TOML project template.
+  A received file is untrusted input: its size (32 MB), number of entries (2,100) and of meetings
+  (one, or 2,000 for a project) and what it decompresses (128 MB, each entry read with a bound) are
+  limited, every field is checked
+  (identifiers, dates, counts, lengths, links: https only) and names lose their line breaks and
+  control characters before they can reach an agent prompt (longer texts keep only line breaks and
+  tabs); nothing in
+  it is run, and the import makes no AI call and queues no job. Imported meetings keep the
+  confidential flag you choose (or their project's). A meeting file you merge into one of your
+  meetings instead (`steno import --merge-into`, "Merge with an existing meeting" in the app) only
+  adds to it (nothing of your meeting is removed, its confidentiality stays yours, and a file whose
+  title has one of your excluded words only goes into a confidential meeting); the merge itself makes
+  no AI call and then queues a new summary of that meeting exactly as "Regenerate" does: for a
+  confidential meeting, only the local AI writes it. The sender's name in a file is free text and
+  proves nothing and nothing depends on it: a newer file replaces a meeting imported before, or adds
+  its new content to the meeting it was merged into, only when you explicitly ask for it (`steno
+  import --update`, "Update" in the app).
+  A file opened from the OS (double-click, "Open with") is checked like any `.steno` file: only a
+  regular `*.steno` file is read, with the same bound, and nothing is imported without a click in
+  the window that shows what it holds.
+  **Several at once (`.zip`)**: sharing the meetings or projects checked in a list (`steno
+  export-selection`, "Share…" in the selection bar) writes one `.steno` file per meeting or project,
+  each exactly as when it is shared alone (same exclusions; the optional password protects each
+  file on its own), in one zip archive; what cannot be shared is left out and named before the
+  archive is written. A received archive is untrusted input too: its size (32 MB), its number of
+  entries (1,100) and of files (500), and what its entries and their files decompress (64 MB and
+  512 MB in all) are limited; only its `*.steno` entries are read (an archive inside it refuses
+  it), each one is checked like a file received alone, nothing is imported without a click, and it
+  is never merged into your meetings. With a password, the names of the files in the archive
+  (`<meeting id>.steno`, a project's name) stay readable without it, as a single file's name does.
+  **Optional password**: the sender may protect the file with a password (8 to 1,024 characters,
+  used as typed; `--password-file` in the CLI, never on the command line). The whole file is then
+  encrypted with XChaCha20-Poly1305 under a key derived with Argon2id (64 MiB, 3 iterations, a
+  random salt and nonce each time), its header authenticated with it (`docs/contracts.md` §5,
+  Protected files). What it protects: the file's content in transit, wherever the file goes before
+  the recipient opens it (email, chat, a shared folder, a lost USB stick). What it does not protect:
+  the recipient's copy once imported, which is stored like any other meeting in their database; the
+  sender's own meeting; the file's name (`<meeting id>.steno`, which holds the date and the title's
+  first words; a project's name for a project file) and its approximate size; and the password
+  itself if it travels with the file. There
+  is no recovery: a forgotten password leaves the file unreadable, and the sender must share it again.
+  A wrong password and a damaged file get the same answer. The costs written in a received file's
+  header are checked before anything is derived (at most 256 MiB, 10 iterations, 4 lanes), so a
+  crafted file can neither make Sténo allocate nor compute for long. The password is never stored or
+  logged; the derived key and the password buffers Sténo holds are wiped from memory once used (the
+  interface keeps the password only until the file is imported or its window closed).
 - **Automatic export**: a meeting made confidential (directly or through its project) or deleted,
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the
   folder is removed. Making it non-confidential again exports it again.
 - The **audio models** are downloaded from Hugging Face on first use; no data is sent during
   this download.
+- **Local AI models** are downloaded from Hugging Face only when you ask for one in Settings
+  (never at install time), with `curl` (your system's proxy and certificate settings apply);
+  their SHA-256 is checked against the catalogue (`agent/local-models.json`) before the file is
+  kept, and a file that does not match is deleted. `curl` runs with https only (redirects
+  included), without the user's `.curlrc`, and stops beyond the catalogue's size; the download is
+  refused when the disk lacks room. No data is sent during this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version
   from GitHub's public API (`api.github.com`), with no authentication and no personal data.
   This can be turned off in Settings → Updates. Installing fetches the version's tag into your
@@ -111,7 +203,12 @@ Only the latest version of the main branch receives security fixes.
 ### The agent only reads
 
 - The agent runs read-only: write tools denied, shell commands limited to an allowlist, reads
-  limited to the repositories you ticked.
+  limited to the repositories you ticked. Claude Code enforces all of this through the hook
+  below. Other agents get what their CLI can enforce: OpenCode runs without any shell (its
+  permissions match the command text, so they cannot refuse `find -exec` once `find` is
+  allowed), and their read tools may reach files outside the ticked repositories.
+- Grok and Antigravity take the prompt in a mode 600 file of the run folder, not on their
+  command line, where other accounts of the computer could read it.
 - For Claude Code, every tool call goes through a hook (`steno policy-hook`) that denies write
   MCP tools (`*send*`, `*create*`, `*comment*`, `executeWrite`…) and those of a server you did
   not tick (exact name), options that run a program or write a file (`rg --pre`,
@@ -149,7 +246,10 @@ meetings, actions, repositories or connectors, delete data, install an update, w
 request a permission are only accepted from the main window. Besides read-only commands, the
 menu bar panel can start, pause and stop listening, mute the microphone, make the current
 meeting confidential, ask about the current meeting, cancel a request and open the main window
-(full list in `docs/contracts.md` §5).
+(full list in `docs/contracts.md` §5). The island at the top centre of the screen (macOS) can only
+stop listening, ask about the current meeting and open the main window on the live transcript; it reads the transcript without the private
+sentences, shows no text during an aside or a confidential meeting, and is excluded from screen
+capture where macOS honours it.
 
 ### macOS permissions
 
@@ -170,8 +270,21 @@ your session's sound server (PipeWire or PulseAudio).
 ### Signing
 
 The app is built on your machine, without an Apple developer account. On macOS,
-`make install` creates once, in your login keychain, a self-signed "Steno Local Signing"
+`make install` creates once, in your login keychain, a self-signed "Steno Local Signing 2"
 certificate (`scripts/local-signing.sh`) and signs the app with it, so macOS keeps its
 permissions from one version to the next. This certificate never leaves your Mac and is only
 used for apps built there; you can delete it in Keychain Access (the signature then reverts
 to "ad hoc"). Build from a trusted source and review the repository before `make install`.
+
+macOS grants Sténo's permissions (microphone, system audio, calendars, accessibility) to any
+app that carries Sténo's identifier and is signed with this key. So no program may use the key
+silently: at each install or update, macOS asks to let `codesign` use it. Choose "Allow", never
+"Always Allow", and refuse a request you did not expect.
+
+Earlier versions created a "Steno Local Signing" identity that `codesign` could use without a
+prompt, so any program running as you could sign an app as Sténo and get its permissions. The
+next install or update deletes it, resets the permissions macOS recorded for it
+(`tccutil reset All app.getsteno.steno`: macOS asks for them once more), and creates the new
+identity. `install.sh` signs ad hoc any older version whose signing script still
+pre-authorizes `codesign`. Without updating, do it by hand: delete "Steno Local Signing" in
+Keychain Access, then run `tccutil reset All app.getsteno.steno`.

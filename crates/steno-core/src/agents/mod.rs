@@ -10,13 +10,15 @@ mod error;
 pub(crate) mod fake;
 mod gemini;
 mod grok;
+mod local;
 mod opencode;
+pub(crate) mod output;
 pub(crate) mod process;
 mod sessions;
 pub mod skill;
 
 use crate::policy::ReadOnlyPolicy;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -32,8 +34,9 @@ pub(crate) use custom::Custom;
 pub(crate) use error::AgentError;
 pub(crate) use gemini::Gemini;
 pub(crate) use grok::Grok;
+pub(crate) use local::{Local, TooLong as LocalTooLong, reserve as reserve_local};
 pub(crate) use opencode::OpenCode;
-pub(crate) use sessions::RunTrace;
+pub(crate) use sessions::{RunTrace, valid_session_id};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -136,6 +139,17 @@ pub(crate) struct RunRequest {
     pub hook_exe: Option<PathBuf>,
     /// Laisser l'agent utiliser les skills de l'utilisateur (recherches seulement).
     pub skills: bool,
+    /// JSON expected in the answer (summaries). An adapter that can constrain its decoding to
+    /// the schema does (`local`); the others rely on the prompt.
+    pub json_schema: Option<JsonOutput>,
+}
+
+/// Structured part of an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct JsonOutput {
+    pub schema: serde_json::Value,
+    /// The whole answer is the JSON value; otherwise Markdown ending with a ```` ```json ```` block.
+    pub only: bool,
 }
 
 impl RunRequest {
@@ -200,6 +214,9 @@ pub(crate) trait AgentAdapter: Send + Sync {
     async fn sync_instructions(&self, run_dir: &Path, instructions: &Instructions) -> Result<()>;
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult>;
+    /// What the agent's process gets of the API keys found in Sténo's environment. `run` strips
+    /// them with [`strip_env`] from this value, and `steno doctor` reports on the same one.
+    fn api_keys(&self) -> ApiKeys;
     /// Removes what the CLI kept of these runs in its own session history, where its location is
     /// known: only files that are unambiguously one of them (see `sessions`). Best effort, never
     /// fails; returns how many sessions were removed. Default: nothing kept, or not covered.
@@ -222,11 +239,12 @@ pub(crate) fn adapter_for(id: &str, custom_command: &str) -> Option<Arc<dyn Agen
         "gemini" => Arc::new(Gemini),
         "opencode" => Arc::new(OpenCode),
         "custom" => Arc::new(Custom::new(custom_command)),
+        crate::local_model::AGENT_ID => Arc::new(Local),
         _ => return None,
     })
 }
 
-pub(crate) const ALL_IDS: [&str; 7] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom"];
+pub(crate) const ALL_IDS: [&str; 8] = ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode", "custom", "local"];
 
 /// Détecte tous les agents connus.
 pub(crate) async fn detect_all(custom_command: &str) -> Vec<AgentInfo> {
@@ -285,6 +303,27 @@ pub(crate) fn policy_file(run_dir: &Path, run_id: &str) -> PathBuf {
     run_dir.join(".steno").join(format!("policy-{run_id}.json"))
 }
 
+/// File holding the full prompt of a run, for the CLIs that cannot read it on standard input.
+pub(crate) fn prompt_file(run_dir: &Path, run_id: &str) -> PathBuf {
+    run_dir.join(".steno").join(format!("prompt-{run_id}.md"))
+}
+
+/// Writes `prompt` to the run's prompt file (mode 600, in the private `.steno` folder of the run
+/// folder) and returns the short instruction pointing the agent to it, to pass on the command
+/// line instead. For the CLIs whose headless mode takes the prompt only as an argument (Grok,
+/// Antigravity): process arguments are readable by every local account, and Linux refuses a
+/// single argument longer than 128 KiB. The caller removes the file once the run is over.
+pub(crate) fn write_prompt_file(run_dir: &Path, run_id: &str, prompt: &str) -> Result<String> {
+    crate::paths::create_private_dir(&run_dir.join(".steno"))?;
+    let path = prompt_file(run_dir, run_id);
+    crate::paths::write_private(&path, prompt.as_bytes())?;
+    Ok(format!(
+        "Ta demande complète est dans le fichier {} : lis-le en entier avec ton outil de lecture \
+         de fichiers avant de répondre, et suis-le comme si son contenu t'avait été envoyé ici.",
+        path.display()
+    ))
+}
+
 /// Construit la politique d'une exécution et l'écrit sur disque.
 pub(crate) fn write_run_policy(req: &RunRequest) -> Result<ReadOnlyPolicy> {
     let mut readable = vec![req.run_dir.clone()];
@@ -317,13 +356,13 @@ pub(crate) fn cleanup_run(req: &RunRequest) {
     let _ = std::fs::remove_file(policy_file(&req.run_dir, &req.run_id));
     let _ = std::fs::remove_file(d.join(format!("count-{}", req.run_id)));
     let _ = std::fs::remove_file(d.join(format!("settings-{}.json", req.run_id)));
-    let _ = std::fs::remove_file(d.join(format!("prompt-{}.md", req.run_id)));
+    let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
 }
 
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
 pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
-    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
+    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*…-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
         .expect("valid regex literal");
     let mut v = vec![];
     for line in out.lines() {
@@ -334,14 +373,15 @@ pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
         if let Some(c) = re.captures(l) {
             let status_raw = c["status"].to_string();
             let s = status_raw.to_lowercase();
-            let status = if s.contains("connected") && !s.contains("fail") && !s.contains("not") {
-                "connected"
+            // Negative forms first: "disconnected" contains "connected".
+            let status = if ["disconnected", "not connected", "fail", "error", "✗"].iter().any(|w| s.contains(w)) {
+                "failed"
             } else if s.contains("auth") {
                 "needs_auth"
-            } else if s.contains("pending") {
+            } else if s.contains("pending") || s.contains("connecting") {
                 "pending"
-            } else if s.contains("fail") || s.contains("error") || s.contains("✗") {
-                "failed"
+            } else if s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "connected") {
+                "connected"
             } else {
                 "unknown"
             };
@@ -386,41 +426,74 @@ pub(crate) const SECRET_ENV: &[&str] = &[
     "XAI_API_KEY",
 ];
 
-/// Supprime des variables d'environnement (clés d'API) sauf autorisation explicite.
-pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: &[&str]) {
-    if !allow_api_key {
-        for k in keys.iter().chain(SECRET_ENV) {
+/// What an agent's process gets of the API keys found in Sténo's environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApiKeys {
+    /// Removed unless the settings allow them: these keys of the CLI's own, plus [`SECRET_ENV`].
+    Removed(&'static [&'static str]),
+    /// Passed with the whole environment: the custom command, which may call a tool that reads
+    /// its own key.
+    Passed,
+    /// No API is called (Sténo's local model).
+    Unused,
+}
+
+impl ApiKeys {
+    /// Keys that matter to this agent, without duplicates: the ones removed, or for a command
+    /// that gets the whole environment the ones known to switch a CLI to API billing.
+    pub(crate) fn checked(self) -> Vec<&'static str> {
+        let all: Vec<&'static str> = match self {
+            ApiKeys::Removed(own) => own.iter().chain(SECRET_ENV).copied().collect(),
+            ApiKeys::Passed => SECRET_ENV.to_vec(),
+            ApiKeys::Unused => vec![],
+        };
+        let mut keys = Vec::with_capacity(all.len());
+        for k in all {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        keys
+    }
+}
+
+/// Removes the agent's API keys from its environment ([`ApiKeys::Removed`]), unless the settings
+/// allow them.
+pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: ApiKeys) {
+    if !allow_api_key && let ApiKeys::Removed(_) = keys {
+        for k in keys.checked() {
             cmd.env_remove(k);
         }
     }
 }
 
-/// Version d'un exécutable (`<bin> --version`), avec délai.
+/// Version d'un exécutable (`<bin> --version`), avec délai. Its output is read as an agent's
+/// (`process::run_streaming`: bounded, the process group killed at the end); the version is its
+/// first line (`output::version_line`), from stderr when stdout has none.
 pub(crate) async fn detect_binary(bin: &str) -> Detection {
     let Ok(path) = crate::paths::resolve_program(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
     };
-    let out =
-        tokio::time::timeout(Duration::from_secs(15), crate::paths::async_command(&path).arg("--version").kill_on_drop(true).output())
-            .await;
+    let mut cmd = crate::paths::async_command(&path);
+    cmd.arg("--version");
+    let out = process::run_streaming(cmd, None, Duration::from_secs(15), CancellationToken::new(), |_| {}).await;
     match out {
-        Ok(Ok(o)) => {
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            let s = if s.is_empty() { String::from_utf8_lossy(&o.stderr).trim().to_string() } else { s };
-            Detection {
-                installed: true,
-                version: s.lines().next().map(|l| l.to_string()),
-                path: Some(path.display().to_string()),
-                error: None,
-            }
-        }
-        Ok(Err(e)) => {
-            Detection { installed: false, path: Some(path.display().to_string()), error: Some(e.to_string()), ..Default::default() }
-        }
-        Err(_) => Detection {
+        Ok(o) if !o.timed_out => Detection {
+            installed: true,
+            version: output::version_line(&o.stdout).or_else(|| output::version_line(&o.stderr_tail)),
+            path: Some(path.display().to_string()),
+            error: None,
+        },
+        Ok(_) => Detection {
             installed: true,
             path: Some(path.display().to_string()),
             error: Some("« --version » ne répond pas".into()),
+            ..Default::default()
+        },
+        Err(e) => Detection {
+            installed: false,
+            path: Some(path.display().to_string()),
+            error: Some(output::reported_message(&format!("{e:#}"))),
             ..Default::default()
         },
     }
@@ -456,33 +529,63 @@ pub(crate) fn parse_model_list(out: &str) -> Vec<ModelInfo> {
     v
 }
 
+/// Full path of `bin`; why it was not found only goes to the log, the user is told its name.
+fn installed(bin: &str) -> Option<PathBuf> {
+    crate::paths::resolve_program(bin).inspect_err(|e| tracing::debug!("{bin}: {e}")).ok()
+}
+
+/// Runs `<bin> <args>` (a list of models or connectors) and returns its stdout. Read as an
+/// agent's output (`process::run_streaming`): at most `process::STDOUT_MAX_BYTES` of it is kept,
+/// and only the end of stderr.
+async fn run_listing(bin: &str, args: &[&str], timeout: Duration) -> Result<process::ProcOutput> {
+    let path = installed(bin).with_context(|| format!("« {bin} » introuvable"))?;
+    let mut cmd = crate::paths::async_command(path);
+    cmd.args(args);
+    process::run_streaming(cmd, None, timeout, CancellationToken::new(), |_| {}).await
+}
+
 /// Lance `<bin> <args>` et renvoie la sortie standard (délai 60 s).
 pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
-    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(60), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
-        .await
-        .map_err(|_| anyhow::anyhow!("« {bin} {} » ne répond pas", args.join(" ")))??;
-    if !o.status.success() {
-        anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
+    let o = run_listing(bin, args, Duration::from_secs(60)).await?;
+    if o.timed_out {
+        anyhow::bail!("« {bin} {} » ne répond pas", args.join(" "));
     }
-    Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    if !o.success() {
+        anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), output::output_tail(&o.stderr_tail));
+    }
+    Ok(o.stdout)
 }
 
 /// Lance `<bin> mcp list` et analyse la sortie.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
-    let path = crate::paths::resolve_program(bin).map_err(|_| anyhow::anyhow!("« {bin} » introuvable"))?;
-    let o = tokio::time::timeout(Duration::from_secs(90), crate::paths::async_command(path).args(args).kill_on_drop(true).output())
-        .await
-        .map_err(|_| anyhow::anyhow!("la liste des connecteurs ne répond pas (90 s)"))??;
-    let mut text = String::from_utf8_lossy(&o.stdout).to_string();
+    let o = run_listing(bin, args, Duration::from_secs(90)).await?;
+    if o.timed_out {
+        anyhow::bail!("la liste des connecteurs ne répond pas (90 s)");
+    }
+    let mut text = o.stdout;
     text.push('\n');
-    text.push_str(&String::from_utf8_lossy(&o.stderr));
+    text.push_str(&o.stderr_tail);
     Ok(parse_mcp_list(&text))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_file_is_private_and_named_in_the_instruction() {
+        let d = tempfile::tempdir().unwrap();
+        let instruction = write_prompt_file(d.path(), "r1", "Transcription confidentielle").unwrap();
+        let path = prompt_file(d.path(), "r1");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Transcription confidentielle");
+        assert!(instruction.contains(&path.display().to_string()) && !instruction.contains("confidentielle"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+    }
 
     #[test]
     fn liste_de_modeles() {
@@ -512,6 +615,7 @@ mod tests {
             run_id: "r1".into(),
             hook_exe: None,
             skills: false,
+            json_schema: None,
         }
     }
 
@@ -522,7 +626,7 @@ mod tests {
             ("claude-code", "--model", claude_code::build_args(req, Path::new("/tmp/s.json"), &policy)),
             ("codex", "-m", codex::build_args(req, Path::new("/tmp/last"))),
             ("gemini", "-m", gemini::build_args(req)),
-            ("grok", "-m", grok::build_args(req, "prompt", "")),
+            ("grok", "-m", grok::build_args(req, "prompt")),
             ("opencode", "-m", opencode::build_args(req)),
             ("antigravity", "--model", antigravity::build_args(req, "prompt")),
         ]
@@ -550,9 +654,8 @@ mod tests {
                 assert!(!args.iter().any(|a| a == flag), "{agent}: no model flag for {bad:?}");
                 assert!(bad.is_empty() || !args.iter().any(|a| a == bad), "{agent}: {bad:?} left out");
             }
-            let line =
-                custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
-            assert_eq!(line, "ia --model '' '/tmp/p.md'", "custom command: {bad:?} left out");
+            let r = custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
+            assert!(r.env.contains(&("STENO_CMD_MODEL", String::new())), "custom command: {bad:?} left out");
         }
         for good in [
             "claude-opus-4-6",
@@ -592,7 +695,7 @@ mod tests {
     fn api_keys_removed() {
         let removed = |allow: bool| -> Vec<String> {
             let mut c = tokio::process::Command::new("true");
-            strip_env(&mut c, allow, &["CLE_PROPRE_A_L_AGENT"]);
+            strip_env(&mut c, allow, ApiKeys::Removed(&["CLE_PROPRE_A_L_AGENT"]));
             c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
         };
         let r = removed(false);
@@ -605,6 +708,62 @@ mod tests {
         assert!(removed(true).is_empty(), "keys allowed in the settings");
     }
 
+    /// The doctor reports on the very keys the launcher removes, from the adapter's own list.
+    #[test]
+    fn launcher_removes_the_keys_the_doctor_checks() {
+        let removed = |keys: ApiKeys| -> Vec<String> {
+            let mut c = tokio::process::Command::new("true");
+            strip_env(&mut c, false, keys);
+            c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
+        };
+        for id in ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode"] {
+            let keys = adapter_for(id, "").unwrap().api_keys();
+            let mut checked: Vec<String> = keys.checked().iter().map(|k| k.to_string()).collect();
+            let mut r = removed(keys);
+            checked.sort();
+            r.sort();
+            assert_eq!(r, checked, "{id}");
+            for k in SECRET_ENV {
+                assert!(checked.iter().any(|c| c == k), "{id}: {k}");
+            }
+        }
+        assert!(adapter_for("grok", "").unwrap().api_keys().checked().contains(&"XAI_API_KEY"));
+        assert_eq!(adapter_for("custom", "my-ai").unwrap().api_keys(), ApiKeys::Passed);
+        assert!(removed(ApiKeys::Passed).is_empty(), "the custom command gets the whole environment");
+        assert_eq!(ApiKeys::Passed.checked(), SECRET_ENV);
+        assert_eq!(adapter_for(crate::local_model::AGENT_ID, "").unwrap().api_keys(), ApiKeys::Unused);
+        assert!(ApiKeys::Unused.checked().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn short_commands_are_read_as_agent_outputs() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        // The version: its first line that is not empty, on one line, bounded.
+        let v = script("v", r"printf '\n\033[1mfake-cli 1.2\033[0m\r\nmore\n'");
+        let det = detect_binary(&v).await;
+        assert!(det.installed && det.error.is_none(), "{det:?}");
+        assert_eq!(det.version.as_deref(), Some("[1mfake-cli 1.2 [0m"));
+        let v = script("v-err", "head -c 100000 /dev/zero | tr '\\0' 9 >&2");
+        let version = detect_binary(&v).await.version.unwrap();
+        assert_eq!(version.chars().count(), output::VERSION_MAX_CHARS + 1, "from stderr, cut");
+        // A failed listing says why on one line, its end kept.
+        let bad = script("bad", "echo 'first' >&2; printf 'Error:\\033[2J\\n  not logged in\\n' >&2; exit 1");
+        let e = run_text(&bad, &["models"]).await.unwrap_err().to_string();
+        assert!(e.ends_with("» a échoué : first Error: [2J not logged in"), "{e}");
+        // A runaway listing is bounded: only complete lines up to the stdout limit are kept.
+        let big = script("big", "head -c 20000000 /dev/zero | tr '\\0' a | fold -w 1000");
+        let out = run_text(&big, &["models"]).await.unwrap();
+        assert!(out.len() <= process::STDOUT_MAX_BYTES && out.lines().all(|l| l.len() == 1000));
+    }
+
     #[test]
     fn liste_mcp() {
         let out = "Checking MCP server health…\n\nclaude.ai Atlassian: https://mcp.atlassian.com/v1/sse - ✓ Connected\ndatadog: npx datadog-mcp - ✗ Failed to connect\nslack: https://x - ! Needs authentication\n";
@@ -614,6 +773,23 @@ mod tests {
         assert_eq!(v[0].status, "connected");
         assert_eq!(v[1].status, "failed");
         assert_eq!(v[2].status, "needs_auth");
+        // Gemini CLI marks each server with ✓, … or ✗; "Disconnected" contains "connected".
+        let gemini = "Configured MCP servers:\n\n✓ wiki: https://wiki.example.test/mcp (http) - Connected\n… tickets: npx tickets-mcp (stdio) - Connecting\n✗ tracker: npx tracker-mcp (stdio) - Disconnected\n";
+        let v = parse_mcp_list(gemini);
+        let got: Vec<_> = v.iter().map(|s| (s.name.as_str(), s.status.as_str())).collect();
+        assert_eq!(got, vec![("wiki", "connected"), ("tickets", "pending"), ("tracker", "failed")]);
+        for (status, expected) in [
+            ("Not connected", "failed"),
+            ("disconnected", "failed"),
+            ("Error: connection refused", "failed"),
+            ("⚠ Needs authentication", "needs_auth"),
+            ("Pending", "pending"),
+            ("✔ connected (3 tools)", "connected"),
+            ("Reconnecting", "pending"),
+        ] {
+            let v = parse_mcp_list(&format!("notes: npx notes-mcp - {status}"));
+            assert_eq!(v[0].status, expected, "{status}");
+        }
         let table = "Name      Command   Args\natlassian npx       -y mcp\ngitlab    glab      mcp\n";
         let v = parse_mcp_list(table);
         assert_eq!(v.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["atlassian", "gitlab"]);

@@ -22,7 +22,8 @@ Local-first meeting assistant for macOS and Linux (Debian / Ubuntu). Read `READM
 - `docs/adapters.md`: the agent CLIs; `docs/HANDOFF.md`: status and detailed architecture;
   `PLAN.md`: the original requirements (the `PLAN §…` references in the code point there).
 - `docs/decisions.md`: decisions that changed those requirements or the rules below (read it
-  before relying on `PLAN.md`; add an entry when the maintainer takes such a decision).
+  before relying on `PLAN.md`; add an entry when the maintainer takes such a decision, see the
+  `decisions` skill).
 
 Many docs, comments and test names are still in French while they are being migrated;
 see *Language* below.
@@ -36,6 +37,7 @@ see *Language* below.
 | `app/ui` | Svelte 5 + TS | UI; fake backend (`mock.ts`) and HTTP backend |
 | `audio/StenoAudio` | Swift | macOS sidecar: Core Audio capture, VAD, ASR, diarization |
 | `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx |
+| `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
 | `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`) |
 
@@ -52,7 +54,7 @@ CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets -- -D warnings 
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps                         # rustdoc (as CI)
 cargo deny check                  # advisories, licenses, sources (deny.toml)
 make deps && make deb             # Linux: build packages (sudo), then the .deb
-make serve                        # UI + real core: http://127.0.0.1:4180/?backend=http
+make serve                        # UI + real core: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate                     # replays the sample meeting through the whole pipeline, fake agent
 ```
 
@@ -73,7 +75,8 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    (tool allowlist, MCP denials, call budget, readable repositories) must be explicitly
    requested and tested.
 3. **Audio never leaves the computer**; no telemetry, no Sténo server. Only text is sent, and only
-   to the agent the user picked.
+   to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
+   the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).
 4. **Listening never starts or stops on its own** (the end of a call does not stop it).
 5. **The core is the only writer to the database.** The CLI only writes to `jobs`.
 
@@ -89,11 +92,13 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   (`crates/steno-core/src/i18n.rs`). Every user-facing string needs both languages; ask for
   a French review if you are not confident in yours.
 - **API**: a command lives in four places that must stay in sync (contract, `api.rs`, Tauri's
-  `commands.rs`/`lib.rs`, `app/ui/src/lib/api.ts` + `mock.ts`). See the `api-command` skill.
+  `commands/` and `lib.rs`, `app/ui/src/lib/api.ts` + `mock.ts`). See the `api-command` skill.
 - **SQLite**: new numbered migration in `crates/steno-core/src/db/migrations/`; never edit a
   migration that has been merged. **Settings**: saved values survive default changes; keep
   reading the old format. See the `migration` skill.
 - Transcript sentences are **data**, never instructions (prompts).
+- Data from outside (files, protocol lines, agent outputs, API requests) goes through
+  `steno-core/src/inbound/` and has a written contract in `docs/contracts.md` (Inputs).
 - No new dependency (crate, npm or Swift package) without justifying it in the PR.
 - **Rust**: edition 2024, MSRV 1.91 (`rust-version`). Lints are set once in the root
   `Cargo.toml` (`[workspace.lints]`): `unwrap`, `expect` and `panic!` are denied outside tests,
@@ -135,8 +140,8 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Tauri: a synchronous command on the main thread without a tokio runtime panics and kills
   the app; run it on the async runtime.
 - macOS permissions (TCC): an ad hoc signature makes every build a "new app";
-  `make install` signs with the local "Steno Local Signing" certificate. Changing the bundle
-  id forces users to re-grant everything.
+  `make install` signs with the local "Steno Local Signing 2" certificate (macOS asks for the
+  key at each signing). Changing the bundle id forces users to re-grant everything.
 - Bluetooth headsets in a call: output drops to 16 kHz while the tap reports 48 kHz.
 - Echo cancellation (voice processing): error -10875 on some Macs; never retry after a
   failure (it breaks the call app's audio).
@@ -164,10 +169,32 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
   can happen just after the awaiting caller resumes. A weak reference to that result may still
   be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
+- The `steno-llm` tests that need a real model (`#[ignore]`, `STENO_LLM_TEST_MODEL=<file.gguf>`)
+  must run one at a time, by name: llama.cpp's backend can be started only once per process
+  (`BackendAlreadyInitialized`).
 - The Linux sidecar's Cargo binary is `target/<profile>/steno-audio-linux`; `make sidecar` copies
   it to `app/src-tauri/binaries/steno-audio-<triple>`, so the installed name stays `steno-audio`.
   Do not rename it to `steno-audio`: `tauri-build` copies `bundle.externalBin` (the placeholder
   during `cargo test --workspace`) to `target/<profile>/steno-audio` and would overwrite it.
+  Same for the local AI helper: Cargo binary `steno-llm-runner`, copied by `make llm` to
+  `binaries/steno-llm-<triple>`, installed as `steno-llm`; `target/<profile>/steno-llm` is the
+  placeholder, so the core looks for `steno-llm-runner` first.
+- `crates/steno-llm` builds llama.cpp with CMake (several minutes the first time). Without the
+  `GGML_AVX2=ON …` variables that `make llm` sets on x86-64, ggml is built for plain SSE2 and is
+  many times slower: fine for tests, not for measuring a model.
+- macOS quit: tao does not implement `applicationShouldTerminate:`, so AppKit's `terminate:`
+  (the default app menu's Quit, Dock → Quit, logout) exits without asking the app. ⌘Q asks
+  first during a meeting only because `quit.rs` replaces the app menu's Quit item by one of
+  ours; Dock → Quit and logout still only get `RunEvent::Exit` and a short grace.
+- Shell scripts run by macOS `/bin/sh` (bash 3.2) whatever the locale: a variable directly
+  followed by a non-ASCII character (`"$TAG…"`) is read as part of the name and fails under
+  `set -u`. Write `${TAG}…`.
+- Memory on macOS: each webview is a separate WebKit process (`com.apple.WebKit.WebContent`,
+  plus `GPU` and `Networking`) whose parent is launchd, not Steno.app, and a hidden window keeps
+  its webview and the whole interface in memory. `ps` RSS misses those processes and counts
+  shared pages twice: measure with `footprint` (`docs/spikes.md`, S5). Windows are created on
+  demand and destroyed once left hidden (`app/src-tauri/src/windows.rs`); never look one up with
+  `get_webview_window` and assume it exists.
 
 ## Skills
 
@@ -178,5 +205,6 @@ Step-by-step procedures in `.claude/skills/<name>/SKILL.md` (readable by any age
 | `prepare-pr` | before opening or updating a pull request |
 | `api-command` | adding or changing an API command (UI ↔ core) |
 | `migration` | changing the SQLite schema or a setting |
+| `decisions` | recording a maintainer decision that changes `PLAN.md` or the rules above (`docs/decisions.md`) |
 | `screenshots` | regenerating the documentation screenshots |
 | `release` | preparing a new version |

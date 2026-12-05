@@ -39,14 +39,28 @@
   let wakeTesting = $state(false);
   let saving = $state(false);
 
-  onMount(async () => {
+  // Error from reading the settings: the steps need them, so the pane offers a retry or a skip.
+  let loadError = $state<string | null>(null);
+  let loading = $state(false);
+
+  async function loadSettings() {
+    loading = true;
     try {
       settings = await api.getSettings();
-      agents = await api.detectAgents();
-      repos = await api.listRepos();
+      loadError = null;
     } catch (e) {
-      toastError(e);
+      loadError = e instanceof Error ? e.message : String(e);
+    } finally {
+      loading = false;
     }
+  }
+
+  // The three reads are independent: a failing (or slow) agent CLI neither hides the
+  // repositories nor holds back the steps.
+  onMount(() => {
+    loadSettings();
+    api.detectAgents().then((a) => (agents = a), toastError);
+    api.listRepos().then((r) => (repos = r), toastError);
   });
 
   async function testAgent() {
@@ -296,6 +310,17 @@
           <button class="btn primary nextbtn" onclick={next} disabled={saving}>{step === STEPS.length - 1 ? t('Terminer') : t('Suivant')}{#if step < STEPS.length - 1}<Icon name="chevron" size={14} stroke={2} />{/if}</button>
         </div>
       </div>
+    {:else if loadError}
+      <div class="empty full" role="alert">
+        <Icon name="warn" size={28} />
+        <h2>{t('Impossible de lire les réglages')}</h2>
+        <p class="mono small">{loadError}</p>
+        <p>{t('Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.')}</p>
+        <div class="row">
+          <button class="btn primary" onclick={loadSettings} disabled={loading}>{t('Réessayer')}</button>
+          <button class="btn ghost" onclick={skip}>{t('Passer l’assistant')}</button>
+        </div>
+      </div>
     {/if}
   </main>
 </div>
@@ -335,7 +360,7 @@
   .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18); flex: none; font-variant-numeric: tabular-nums; transition: background var(--t) var(--ease); }
   .cur .num { background: #7d89ff; color: #fff; box-shadow: 0 0 0 4px rgba(125, 137, 255, 0.2); }
   .done .num { background: rgba(125, 137, 255, 0.22); color: #c9ceff; box-shadow: none; }
-  .note { color: var(--side-text-3); padding: 0 6px; line-height: 1.5; }
+  .note { color: var(--side-text-2); padding: 0 6px; line-height: 1.5; }
   .pane { background: var(--surface); margin: 8px 8px 8px 0; border-radius: 12px; box-shadow: var(--content-ring); }
   .inner { max-width: 640px; padding: 64px 56px 48px; display: flex; flex-direction: column; gap: 16px; }
   .illus {
@@ -375,4 +400,6 @@
   .inner > :global(.btn) { align-self: flex-start; }
   .nav { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); gap: 8px; }
   .nextbtn { min-width: 112px; gap: 4px; }
+  .empty.full { height: 100%; }
+  .empty .row { gap: 8px; margin-top: 8px; }
 </style>

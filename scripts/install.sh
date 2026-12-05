@@ -8,7 +8,7 @@
 #   sh install.sh 0.4.1      # a given version
 #
 # macOS (Apple Silicon): Steno.app goes to /Applications (APP_DIR), and is signed on this Mac
-# with the local "Steno Local Signing" identity, so macOS keeps its permissions across
+# with the local "Steno Local Signing 2" identity, so macOS keeps its permissions across
 # versions. The `steno` CLI goes to ~/.local/bin (BIN_DIR).
 # Debian / Ubuntu (amd64): installs the .deb with apt (asks for sudo).
 #
@@ -28,6 +28,9 @@ FIRST_SIGNED=0.7.1
 # Oldest glibc the prebuilt .deb runs on: the libc6 dependency in app/src-tauri/tauri.conf.json
 # (a test keeps them identical), set by the system the Release workflow builds it on.
 MIN_GLIBC=2.35
+# Oldest macOS the app runs on (system audio capture): minimumSystemVersion in
+# app/src-tauri/tauri.conf.json (a test keeps them identical).
+MIN_MACOS=14.2
 # Linux: how to get root for apt (the app passes `pkexec`, which asks graphically).
 SUDO=${STENO_SUDO:-sudo}
 
@@ -61,6 +64,11 @@ glibc_version() {
   printf '%s\n' "$v" | grep -Eo '^[0-9]+\.[0-9]+' || true
 }
 
+# macos_version: this Mac's macOS version (X.Y), empty when unknown.
+macos_version() {
+  sw_vers -productVersion 2>/dev/null | grep -Eo '^[0-9]+(\.[0-9]+)?' | awk -F. '{print $1 "." ($2 + 0)}' || true
+}
+
 # Version: argument, otherwise the latest published release.
 VERSION=${1:-}
 if [ -z "$VERSION" ]; then
@@ -76,6 +84,12 @@ ARCH=$(uname -m)
 case "$OS" in
   Darwin)
     [ "$ARCH" = arm64 ] || fail "prebuilt packages are for Apple Silicon Macs only; on this Mac, build from source (README)."
+    # Checked before downloading: the app and its audio sidecar do not start on an older macOS.
+    MACOS=$(macos_version)
+    if [ -n "$MACOS" ] && older "$MACOS.0" "$MIN_MACOS.0"; then
+      fail "macOS $MIN_MACOS or later is required (system audio capture), this Mac has macOS $MACOS.
+  Update macOS first (System Settings, General, Software Update)."
+    fi
     FILE="Steno-$VERSION-macos-arm64.tar.gz" ;;
   Linux)
     [ "$ARCH" = x86_64 ] || fail "prebuilt packages are for amd64 only; on this machine, build from source (README)."
@@ -140,6 +154,11 @@ if [ "$OS" = Linux ]; then
     rm -rf "$HOME/.local/lib/steno"
     rm -f "$HOME/.local/bin/steno" "$HOME/.local/bin/steno-app" "$HOME/.local/share/applications/steno.desktop"
     for s in 32x32 128x128 256x256; do rm -f "$HOME/.local/share/icons/hicolor/$s/apps/steno.png"; done
+    # Its `.steno` MIME type: the package installs its own in /usr/share/mime.
+    if [ -e "$HOME/.local/share/mime/packages/steno.xml" ]; then
+      rm -f "$HOME/.local/share/mime/packages/steno.xml"
+      command -v update-mime-database >/dev/null && update-mime-database "$HOME/.local/share/mime" || true
+    fi
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
   fi
   say ""
@@ -159,7 +178,14 @@ cp -R "$TMP/pkg/Steno.app" "$NEW"
 # Verified above: drop the "downloaded from the Internet" flag a browser may have set.
 xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
 # Same signature as `make install`: the stable local identity, otherwise ad hoc.
-ID=$(sh "$TMP/pkg/local-signing.sh" 2>/dev/null) || ID=-
+# The signing script of older versions imports its key with `-T /usr/bin/codesign`, which lets
+# any program of the user sign as Sténo without a prompt: never run it, sign ad hoc instead.
+if grep -q -- '-T /usr/bin/codesign' "$TMP/pkg/local-signing.sh"; then
+  say "This version's signing script pre-authorizes codesign: signing ad hoc instead."
+  ID=-
+else
+  ID=$(sh "$TMP/pkg/local-signing.sh") || ID=-
+fi
 if ! codesign --force --deep --sign "$ID" "$NEW" 2>/dev/null; then
   ID=-
   codesign --force --deep --sign - "$NEW"
@@ -174,10 +200,26 @@ else
   say "Signed with $ID: permissions are kept across versions."
 fi
 
-say "Downloading the speech models (first install only, a few minutes)…"
-"$APP_DIR/Steno.app/Contents/MacOS/steno-audio" --prefetch-models \
-  || say "Model download failed: Sténo will retry on first use."
+AUDIO="$APP_DIR/Steno.app/Contents/MacOS/steno-audio"
+AUDIO_OK=1
+if ! "$AUDIO" --version >/dev/null; then
+  # When steno-audio refuses to run (exit 2, e.g. macOS too old), its message above says why.
+  # If the system stops it instead (signature, loader), there may be no message: steno doctor checks it.
+  # A model download would fail the same way, so skip it.
+  AUDIO_OK=0
+else
+  say "Downloading the speech models (first install only, a few minutes)…"
+  "$AUDIO" --prefetch-models \
+    || say "Model download failed: Sténo will retry on first use."
+fi
 
 say ""
-say "✅ Sténo $VERSION is installed. CLI: $BIN_DIR/steno (add this directory to your PATH if needed)."
-say "   Launch Sténo from $APP_DIR, then check with: steno doctor"
+if [ "$AUDIO_OK" = 1 ]; then
+  say "✅ Sténo $VERSION is installed. CLI: $BIN_DIR/steno (add this directory to your PATH if needed)."
+  say "   Launch Sténo from $APP_DIR, then check with: steno doctor"
+else
+  # Exit 0 on purpose: the app is already replaced, and the in-app updater reports any
+  # non-zero exit as a failed install (updates/install.rs, run_prebuilt).
+  say "⚠️  Sténo $VERSION is installed, but its audio component (steno-audio) could not start: recording will not work and the speech models were not downloaded."
+  say "   Check with: $BIN_DIR/steno doctor"
+fi

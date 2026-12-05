@@ -163,9 +163,153 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
             "Modèles audio",
             "error",
             format!("modèle de transcription Parakeet absent de {}", models.display()),
-            Some("Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR."),
+            Some("Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR."),
         )
     });
+}
+
+/// One item per API key of the environment (`env`) that matters to the selected agent: the
+/// keys its launcher removes unless the settings allow them, or, for the custom command, which
+/// gets the whole environment, the keys known to switch a CLI to API billing.
+pub(crate) fn api_key_items(
+    keys: crate::agents::ApiKeys,
+    allow_api_key: bool,
+    lang: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<DoctorItem> {
+    use crate::agents::ApiKeys;
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    let name = tr("Clé d'API", "API key");
+    keys.checked()
+        .into_iter()
+        .filter(|k| env(k).is_some_and(|x| !x.is_empty()))
+        .map(|k| match keys {
+            ApiKeys::Passed => item(
+                &name,
+                "warn",
+                tr(
+                    &format!("{k} présente et transmise à votre commande (elle reçoit tout votre environnement)"),
+                    &format!("{k} present and passed to your command (it gets your whole environment)"),
+                ),
+                None,
+            ),
+            _ if allow_api_key => item(
+                &name,
+                "warn",
+                tr(
+                    &format!("{k} présente et autorisée : appels facturés hors abonnement"),
+                    &format!("{k} present and allowed: calls billed outside the subscription"),
+                ),
+                None,
+            ),
+            _ => item(
+                &name,
+                "ok",
+                tr(
+                    &format!("{k} présente mais ignorée (non transmise à l'agent)"),
+                    &format!("{k} present but ignored (not passed to the agent)"),
+                ),
+                None,
+            ),
+        })
+        .collect()
+}
+
+/// Local models for the summaries: which entries of the catalogue this machine can run (memory,
+/// processor) with the estimated time per meeting, and whether the chosen one is ready when the
+/// settings use it.
+fn local_model_items(core: &Core) -> Vec<DoctorItem> {
+    let inner = &core.inner;
+    let st = crate::local_model::status(inner);
+    let used = inner.agent_capabilities().local_summary;
+    let hw = &st.machine;
+    let ram = hw.ram_gb.map(|r| format!("{r} Go")).unwrap_or_else(|| inner.tr("mémoire inconnue", "unknown memory"));
+    let ram_en = hw.ram_gb.map(|r| format!("{r} GB")).unwrap_or_else(|| "unknown memory".into());
+    let machine = if hw.apple_silicon {
+        "Apple Silicon (GPU)".to_string()
+    } else {
+        inner.tr(&format!("processeur, {} cœurs", hw.cores), &format!("CPU, {} cores", hw.cores))
+    };
+    let name = inner.tr("IA locale (comptes rendus)", "Local AI (summaries)");
+    let runnable: Vec<String> = st
+        .models
+        .iter()
+        .filter(|e| e.verdict != "insufficient")
+        .map(|e| {
+            let mark = if e.installed { " ✓" } else { "" };
+            format!("{}{mark} ~{} min", e.model.name, e.minutes_per_meeting.unwrap_or(0))
+        })
+        .collect();
+    let mut v = vec![if runnable.is_empty() {
+        item(
+            &name,
+            if used { "error" } else { "warn" },
+            inner.tr(
+                &format!("aucun modèle du catalogue ne peut tourner ici ({ram}, {machine})"),
+                &format!("no model of the catalogue can run here ({ram_en}, {machine})"),
+            ),
+            None,
+        )
+    } else {
+        item(
+            &name,
+            "ok",
+            inner.tr(
+                &format!("{ram}, {machine} — par réunion de 45 min : {}", runnable.join(", ")),
+                &format!("{ram_en}, {machine} — per 45-minute meeting: {}", runnable.join(", ")),
+            ),
+            None,
+        )
+    }];
+    if st.catalog_overridden {
+        v.push(item(
+            &name,
+            "warn",
+            inner.tr(
+                "catalogue des modèles remplacé par agent/local-models.json du dossier des données",
+                "model catalogue replaced by agent/local-models.json in the data folder",
+            ),
+            None,
+        ));
+    }
+    if used {
+        if !st.helper {
+            v.push(item(
+                &name,
+                "error",
+                inner.tr("programme steno-llm introuvable", "steno-llm program not found"),
+                Some(&inner.tr(
+                    "Réinstaller Sténo : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                    "Reinstall Sténo: run the install script again, or `make install` if Sténo is built from source.",
+                )),
+            ));
+        }
+        match st.models.iter().find(|e| e.model.id == st.active) {
+            Some(e) if !e.installed => v.push(item(
+                &name,
+                "error",
+                inner.tr(
+                    &format!("{} non téléchargé ({:.1} Go)", e.model.name, e.model.size as f64 / 1e9),
+                    &format!("{} not downloaded ({:.1} GB)", e.model.name, e.model.size as f64 / 1e9),
+                ),
+                Some(&inner.tr("Réglages → Agent IA → IA locale → Télécharger.", "Settings → AI agent → Local AI → Download.")),
+            )),
+            Some(e) if e.verdict == "insufficient" => v.push(item(
+                &name,
+                "error",
+                inner.tr(
+                    &format!("{} demande {} Go de mémoire et un processeur récent", e.model.name, e.model.min_ram_gb),
+                    &format!("{} needs {} GB of memory and a recent CPU", e.model.name, e.model.min_ram_gb),
+                ),
+                Some(&inner.tr(
+                    "Choisir un modèle plus petit dans Réglages → Agent IA → IA locale.",
+                    "Pick a smaller model in Settings → AI agent → Local AI.",
+                )),
+            )),
+            _ => {}
+        }
+    }
+    v
 }
 
 /// Daily backups of a database file: failing since when and why (a full disk, a `backups/`
@@ -266,9 +410,9 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             "error",
             "sidecar steno-audio introuvable",
             Some(if cfg!(target_os = "macos") {
-                "Recompiler avec `make install` (il est embarqué dans Steno.app)."
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             } else {
-                "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app."
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             }),
         ),
         "starting" => item("Capture audio", "warn", "sidecar en cours de démarrage", None),
@@ -362,20 +506,11 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
         }
         Err(e) => v.push(item("Agent IA", "error", e.to_string(), None)),
     }
-    for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"] {
-        if std::env::var(k).map(|x| !x.is_empty()).unwrap_or(false) {
-            v.push(item(
-                "Clé d'API",
-                if s.agent.allow_api_key { "warn" } else { "ok" },
-                if s.agent.allow_api_key {
-                    format!("{k} présente et autorisée : appels facturés hors abonnement")
-                } else {
-                    format!("{k} présente mais ignorée (non transmise à l'agent)")
-                },
-                None,
-            ));
-        }
+    if let Ok(a) = inner.adapter() {
+        v.extend(api_key_items(a.api_keys(), s.agent.allow_api_key, s.lang(), |k| std::env::var(k).ok()));
     }
+
+    v.extend(local_model_items(core));
 
     // Politique lecture seule
     v.push(match policy_self_test() {
@@ -387,7 +522,8 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             Some(format!("Vérifier {}.", crate::paths::home().join("policy.toml").display()).as_str()),
         ),
     });
-    if live_policy_test {
+    // The local model has no tool: there is nothing to test, and it writes no answer.
+    if live_policy_test && !s.agent.local_only() {
         let connectors = inner.sources(true).map(|s| s.connectors).unwrap_or_default();
         let call = AgentCall {
             tools: ToolAccess::ReadOnly { connectors },
@@ -453,6 +589,54 @@ mod tests {
         assert!(linux_app_installed(&b(&["slack", "com.slack.slack"]), &flatpaks, path), "préfixe sans casse");
         assert!(linux_app_installed(&b(&["zoom", "us.zoom"]), &flatpaks, path));
         assert!(!linux_app_installed(&b(&["discord", "com.discordapp.Discord"]), &flatpaks, path));
+    }
+
+    /// Environment holding only these variables, with a made-up value.
+    fn env_with(keys: &'static [&'static str]) -> impl Fn(&str) -> Option<String> {
+        move |k| keys.contains(&k).then(|| "sk-made-up-0000".to_string())
+    }
+
+    fn api_keys_of(id: &str) -> crate::agents::ApiKeys {
+        crate::agents::adapter_for(id, "my-ai {prompt_file}").unwrap().api_keys()
+    }
+
+    #[test]
+    fn api_key_check_covers_every_key_the_agent_loses() {
+        let items = api_key_items(api_keys_of("grok"), true, "en", env_with(&["XAI_API_KEY"]));
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].status, "warn");
+        assert_eq!(items[0].name, "API key");
+        assert_eq!(items[0].message, "XAI_API_KEY present and allowed: calls billed outside the subscription");
+
+        // Every key the launcher removes is checked, for every agent that removes keys.
+        for id in ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode"] {
+            let keys = api_keys_of(id);
+            let crate::agents::ApiKeys::Removed(own) = keys else { panic!("{id} removes keys") };
+            for k in own.iter().chain(crate::agents::SECRET_ENV) {
+                let env = |name: &str| (name == *k).then(|| "sk-made-up-0000".to_string());
+                let items = api_key_items(keys, false, "fr", env);
+                assert_eq!(items.len(), 1, "{id}: {k} checked once: {items:?}");
+                assert_eq!(items[0].status, "ok", "{id}: {k}");
+                assert_eq!(items[0].message, format!("{k} présente mais ignorée (non transmise à l'agent)"));
+            }
+        }
+        assert!(api_key_items(api_keys_of("grok"), false, "en", |_| Some(String::new())).is_empty(), "empty value: no key");
+        assert!(api_key_items(api_keys_of("grok"), false, "en", |_| None).is_empty());
+    }
+
+    #[test]
+    fn api_key_check_says_the_custom_command_gets_the_key() {
+        for allow in [false, true] {
+            let items = api_key_items(api_keys_of("custom"), allow, "fr", env_with(&["ANTHROPIC_API_KEY"]));
+            assert_eq!(items.len(), 1, "{items:?}");
+            assert_eq!(items[0].status, "warn");
+            assert!(!items[0].message.contains("non transmise"), "{}", items[0].message);
+            assert_eq!(items[0].message, "ANTHROPIC_API_KEY présente et transmise à votre commande (elle reçoit tout votre environnement)");
+            let en = api_key_items(api_keys_of("custom"), allow, "en", env_with(&["XAI_API_KEY"]));
+            assert_eq!(en[0].message, "XAI_API_KEY present and passed to your command (it gets your whole environment)");
+        }
+        let local = api_key_items(api_keys_of(crate::local_model::AGENT_ID), false, "en", env_with(&["ANTHROPIC_API_KEY"]));
+        assert!(local.is_empty(), "the local model calls no API: {local:?}");
     }
 
     #[test]

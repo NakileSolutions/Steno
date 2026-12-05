@@ -201,6 +201,10 @@ pub struct AudioSettings {
     /// (code ISO, ex. `fr`) ; `off` pour garder la transcription du direct.
     /// `auto` (default) follows the interface language (see `Settings::final_language`).
     pub final_transcription: String,
+    /// macOS: while listening, show the island at the top centre of the screen (below the camera
+    /// notch on Macs that have one): state and elapsed time, and on hover the last sentences,
+    /// Stop and Ask. Personal (not in team exports).
+    pub island: bool,
 }
 
 impl AudioSettings {
@@ -221,6 +225,7 @@ impl Default for AudioSettings {
             end_grace_s: 60,
             shortcuts: Shortcuts::default(),
             final_transcription: FINAL_TRANSCRIPTION_AUTO.into(),
+            island: true,
         }
     }
 }

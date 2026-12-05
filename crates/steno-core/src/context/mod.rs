@@ -116,6 +116,23 @@ pub struct MeetingContext {
     /// and the next try.
     #[serde(default)]
     pub quota: Option<crate::quota::QuotaWait>,
+    /// Summary and correlation being written, or queued to start now (`report`, `correlate`).
+    /// One waiting for the delay to add context or for the agent's quota is not listed: `report_at`
+    /// and `quota` tell that wait.
+    #[serde(default)]
+    pub in_progress: Vec<crate::model::JobKind>,
+    /// The meeting's last summary or correlation, when it failed: which, and why.
+    #[serde(default)]
+    pub failure: Option<JobFailure>,
+}
+
+/// The meeting's last summary or correlation failed (`MeetingContext.failure`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobFailure {
+    /// `report` or `correlate`.
+    pub kind: crate::model::JobKind,
+    /// Why, in the user's language.
+    pub error: String,
 }
 
 fn extension(name: &str) -> String {

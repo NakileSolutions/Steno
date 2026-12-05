@@ -37,12 +37,13 @@ Product rules added after the initial plan (applied everywhere):
 |---|---|---|
 | `crates/steno-core` | Rust lib: SQLite database, settings, job queue, live session, wake word, echo suppression, agent adapters, read-only policy, report, correlation, diagnostics, API dispatcher | ~8,700 lines |
 | `crates/steno-protocol` | Rust lib: wire types of the sidecar protocol, shared by `steno-core` and `steno-audio-linux` | ~500 lines, tests included |
-| `crates/steno-cli` | `steno` bin: ask, doctor, init, export, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
+| `crates/steno-cli` | `steno` bin: ask, doctor, init, export, import, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
 | `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command | ~800 lines |
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests | ~7,500 lines |
 | `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes | ~3,700 lines + 500 of tests |
 | `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx (Parakeet, Canary, Silero, pyannote), EDS / .ics calendar | ~5,000 lines, tests included |
-| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml` | |
+| `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar | ~400 lines, tests included |
+| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, local model catalogue `local-models.json` | |
 | `fixtures/` | synthetic 45-min daily, expected results, fake `claude` | |
 | `docs/` | contracts, adapters, spikes, screenshots, this document | |
 
@@ -60,7 +61,7 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
-  (`app/src-tauri/src/commands.rs`) and `steno serve` (`steno_core::api::dispatch`) expose
+  (`app/src-tauri/src/commands/`, one file per domain) and `steno serve` (`steno_core::api::dispatch`) expose
   exactly the same commands (110 in November 2026). Two tests check this:
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
@@ -104,6 +105,13 @@ AppIndicator icon, clicking on notifications.
 | Manual listening only; end of Teams call has no effect; voice stop | ✅ | `appel_teams_propose_sans_demarrer_et_arret_a_la_voix`, `daily_complete…` |
 | CLI (ask, export, mcp, settings, policy-hook, serve, simulate) | ✅ | `crates/steno-cli/tests/cli.rs` (binary as a subprocess) |
 | Read-only MCP server | ✅ | `cli::serveur_mcp_lecture_seule` |
+| `.steno` files, step 1 (issue #539): one meeting exported to a file and imported on another install (already imported recognised, newer export updates it), API, CLI (`steno export --format steno`, `steno import`) | ✅ | `share::tests::*`, `db::tests::shared_meetings_migration`, `cli::steno_file_to_another_install` |
+| `.steno` files, step 2 (issue #539): in the app, "Share as a Sténo file…" (transcript or not, save window), "Open a Sténo file…" (meeting list, ⌘K), confirmation window (project, confidential), imported meeting line, "Update" banner for a newer export; double-click on a file (macOS UTI `app.getsteno.steno.meeting`, Linux MIME type `application/x-steno`), also while Sténo runs | 🟡 tested without a real double-click in the Finder or a file manager, nor a real `.deb` install | `share::tests::*` (saving, reading from a path, `api_open_from_a_path`), `opened::tests::*` (app), Vitest `steno-files.test.ts`, Playwright `fichiers .steno` |
+| Selection and bulk delete, step 1 (issue #552): checkboxes, "Select all" on the rows shown, Escape, action bar in the Meetings and Projects lists; one confirmation from the core's preview naming what is left out (live or planned meeting, unknown id; project with a live meeting when its meetings would be deleted), detach or delete the projects' meetings (deleting them asks to type how many, in the same window); API (`delete_meetings`, `delete_projects` and their previews), CLI `steno meetings delete <id>… [--yes]` (the CLI has no projects command) | ✅ | `core::bulk::tests::*`, `api::tests::bulk_deletion_reads_bounded_ids`, `inbound::list::tests::ids_are_bounded_checked_and_kept_once_in_order`, `cli::meetings_delete_asks_for_yes_then_deletes`, Vitest `bulk-delete.test.ts`, Playwright `sélectionner deux réunions et les supprimer` (mock) |
+| `.steno` files, step 3 (issue #539): optional password. Container `STENOENC` v1 (`share/crypt.rs`): XChaCha20-Poly1305 of the whole zip, header (Argon2id costs, salt, nonce) as associated data, Argon2id 64 MiB / 3 iterations / 1 lane, costs bounded before any derivation; typed `PasswordRequired` error (code `password_required`: HTTP 422, Tauri `{message, code}`); share window checkbox with password and confirmation, password window when opening (retry, cancel); CLI `--password-file` | 🟡 not tried in the built app (save window, double-click on a protected file) | `share::tests::*` (protected files, `api_protected_file_with_the_export_costs` with the real costs), `serve::tests::a_protected_file_without_its_password_answers_its_code`, `cli::protected_steno_file_to_another_install`, Vitest `steno-files.test.ts`, `http-backend.test.ts`, Playwright `fichiers .steno` (fake backend) |
+| `.steno` files, step 4 (issue #539): project files. `kind: "project"` (same container and version), `project.json` (share id and the `export_project` template), up to 2,000 meetings (zip entries raised to 2,100), `project_shares` (migration 018); export leaves out confidential and live meetings, named before writing (`preview_project_file`), refuses a confidential project; import into a new project (template narrowed as `import_project`) or an existing one, meetings already there not duplicated, newer exports updated on request, a later file of the same project recognised; API `preview_project_file`, `export_project_file`, `save_project_file`, `import_project_file` (inspection and opening through `inspect_meeting_file` / `open_meeting_file`, either kind); CLI `steno export-project`, `steno import` for both kinds; app: "Share the project (Sténo file)…" on the project page, "Import a project" confirmation window | 🟡 not tried in the built app (save window, double-click on a project file) | `share::project_tests::*`, `db::tests::shared_projects_migration`, `cli::project_steno_file_to_another_install`, Vitest `project-files.test.ts`, Playwright `partager un projet, puis importer un projet reçu` (fake backend) |
+| `.steno` files, step 5 (issue #539): merge a received meeting into an existing one. `merge_meeting_file` (`share/merge.rs` rules, `db/merges.rs`, migration 019 `meeting_merges` and `merged_from` on decisions, actions and references): both transcripts in wall-clock order without the sentences on both sides (the echo filter's rules within 10 s, the recipient's kept), the file's labels never mixed with the recipient's, its sentences placed on the recipient's recording clock; decisions and actions without duplicates (normalized equality, or 60 % of a text's 4-grams in one of the meeting's), links by URL, kept when the summary or correlation is written again; nothing of the meeting removed; target neither live nor planned nor with a summary being written, keeps its id, title, project and confidentiality, a file with an excluded title word only into a confidential meeting; the file's share id recorded (opened again it opens the merged meeting, a newer export merges only what the meeting does not have, also through `import_meeting_file` with `update` and project files); then the summary queued as `regenerate_report` (local AI only for a confidential meeting); `SharePreview.merge_candidates` (overlap in time, best first). CLI `steno import <file> --merge-into <id>`; app: « Nouvelle réunion » / « Fusionner avec une réunion existante » in the import window (meeting at the same time preselected, recent meetings searchable by title), result message, update banner of a merged file. Project files are not merged meeting by meeting | 🟡 not tried in the built app | `share::merge::tests::*`, `share::merge_tests::*`, `db::tests::meeting_merges_migration`, `cli::steno_file_merged_into_a_meeting_of_another_install`, Vitest `steno-files.test.ts` (merging a received meeting), Playwright `fusionner une réunion reçue avec celle du même moment` (fake backend) |
+| Selection, step 2 (issue #552): share the meetings or projects checked as one `.zip` of `.steno` files (`share/archive.rs`, `core/share_selection.rs`): one file per meeting (or per project, with its meetings) written exactly as alone, stored, names made unique; transcripts chosen once, one optional password protecting each file on its own; confidential, planned or live meetings, confidential projects and unknown ids left out and named before writing (`preview_share_selection`), so are the meetings left out of each project's file; at most 500 files and 32 MB. Reading: 32 MB, 1,100 entries, only `*.steno` entries read (folders, notes, `__MACOSX` copies ignored), an inner `*.zip` refuses the archive, 64 MB decompressed from the entries and 512 MB from their contents in all, each file checked as one received alone, an unreadable file listed with its reason; the password must open the first protected file. Import one transaction per file: the meetings into one project or none, each project into a new one or the one already imported from it, already there not duplicated, never merged. API `preview_share_selection`, `export_selection_archive`, `save_selection_archive`, `inspect_archive`, `import_archive`; CLI `steno export-selection`, `steno import <file>.zip`; app: « Partager… » in the selection bar, the share window listing what is left out, « Ouvrir un fichier Sténo… » taking a `.zip`, « Importer une archive » confirmation window. `.zip` is not registered with the OS | 🟡 not tried in the built app (save window, a `.zip` made by the Finder or a file manager) | `share::archive_tests::*`, `inbound::zip::tests::entries_are_listed_by_index_and_failed_reads_are_counted`, `cli::selection_archive_to_another_install`, Vitest `selection-share.test.ts`, Playwright `partager deux réunions en une archive, puis l’ouvrir` (fake backend) |
 | Search performance (500 meetings, 150,000 sentences) | ✅ 16 to 75 ms | `cargo test -p steno-core --release --test perf -- --ignored` |
 | Tauri app (commands, events, status bar, shortcuts) | 🟡 compiled and launched on Linux; native macOS menu never seen | command conformance test; manual run under Xvfb |
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
@@ -159,8 +167,9 @@ On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once
 
 Status on 30 November 2026, from the maintainer's runs on a Mac: S1 passes with Teams and Slack
 (Zoom still to do), S3 with Claude Code (Codex still to do), S4 passes, S2 is mostly fine
-(latency and French/English mixing are not right yet), **S5 is still to measure**. The list
-below keeps what each spike covers.
+(latency and French/English mixing are not right yet). S5 was measured on 4 December 2026: 35 MB
+at idle once windows are created on demand and destroyed when left hidden (174 MB before, 939 MB
+after a day of meetings). The list below keeps what each spike covers.
 
 1. ~~**Compile the sidecar**~~: done, `swift build -c release && swift test` pass on a Mac
    (FluidAudio is pinned to 0.18.x in `Package.swift`). Points still marked `À VÉRIFIER`
@@ -171,7 +180,7 @@ below keeps what each spike covers.
 5. **S3**: `steno doctor --live` with the real Claude Code then Codex:
    - are the account's connectors available in `-p`?
    - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid?
-6. **S5**: idle RAM < 120 MB. Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them.
+6. ~~**S5**~~: idle RAM < 120 MB, passed (35 MB). Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them. Still to look at: webview growth over a day, memory the sidecar and the core keep after a meeting (`docs/spikes.md`).
 
 ### P1 — App checks on macOS
 - `make install`, then the first-run wizard end to end.
@@ -179,8 +188,19 @@ below keeps what each spike covers.
 - Global shortcuts: ⌃⌥S, ⌃⌥Space held (aside, with press and release events), ⌃⌥N.
 - macOS notifications. Clicking a notification that carries a route (answer ready, report…) opens Sténo on it (`app/src-tauri/src/notify.rs`: `mac-notification-sys` on macOS, D-Bus on Linux).
 - Dock: the icon appears when the window is open and disappears when it closes (`ActivationPolicy`).
-- Signing: `make install` signs with the local identity "Steno Local Signing" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build.
+- Signing: `make install` signs with the local identity "Steno Local Signing 2" (scripts/local-signing.sh); the signing requirement (identifier + certificate) is stable, so TCC permissions survive from one build to the next. When signed ad hoc, the app lost them on every build. The key is imported without pre-authorizing `codesign` (macOS asks at each signing: any app signed with it would get Sténo's permissions); the older "Steno Local Signing" identity, which `codesign` could use silently, is deleted at the next install along with its TCC grants (`tccutil reset All app.getsteno.steno`). Not tested on a Mac yet.
 - Audio feedback when a command is detected (`afplay`): must never be injected into the Teams audio.
+
+**Local AI for the summaries (#507, experimental)**: `local` adapter and `steno-llm` helper
+(llama.cpp), catalogue of downloadable models (`agent/local-models.json`, checksum verified),
+capability gating (`agent_capabilities`: greyed-out buttons with their reason, API refusal
+`Unavailable` / HTTP 409, voice commands refused, native menu), doctor estimate. Verified on
+Linux x86-64 (CPU); not yet run on a Mac (Metal) — to check: `make app` with the Metal build,
+speed of a summary, signing of `steno-llm` inside the bundle.
+Confidential meetings and projects (D-001): summary by the local AI only, setting
+`privacy.confidential_local_summary` (on by default), local-only runs checked on the resolved
+adapter right before they start (`confidential_meeting_summary_is_local_only`,
+`core::capabilities::tests::confidential_runs_reach_the_local_ai_only`).
 
 ### P2 — Features to refine
 - Wake word: tune the verbs and variants on real Parakeet transcripts, and run through the voice test on the Voice screen on a Mac.
@@ -228,7 +248,7 @@ below keeps what each spike covers.
 
 ```bash
 make test                     # all tests
-make serve                    # UI + real core in the browser: http://127.0.0.1:4180/?backend=http
+make serve                    # UI + real core in the browser: the address it prints (http://127.0.0.1:4180/?backend=http&token=…)
 make simulate                 # sample daily through the whole pipeline, text output
 make dev                      # Tauri app in development (simulated sidecar, fake agent)
 make install                  # on a Mac: build, sign, install Steno.app + CLI + models

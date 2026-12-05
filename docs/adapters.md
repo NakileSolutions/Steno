@@ -13,6 +13,7 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 | `gemini` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | non (résumé rejoué) |
 | `opencode` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`--session`) |
 | `custom` | générique | — | non → connecteurs grisés | non (résumé rejoué) |
+| `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
 ## Principe commun
 
@@ -21,6 +22,11 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   `agent/playbooks/*.md`, complétées par le profil) y sont écrites au format du CLI :
   `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` ou `INSTRUCTIONS.md`.
 - L'invite est envoyée sur l'**entrée standard** (pas de limite de taille de ligne de commande).
+  Grok and Antigravity document no way to read a single prompt from standard input: their
+  full prompt, instructions included, goes to a mode 600 file of the run folder
+  (`.steno/prompt-<run>.md`, removed after the run), and `-p` only names that file. The prompt
+  never goes through the command line, whose arguments every local account can read and
+  whose single argument Linux limits to 128 KiB.
 - Les clés d'API présentes dans l'environnement (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY`…) sont **retirées** de l'environnement de l'agent, sauf si « Autoriser
   l'utilisation d'une clé API » est coché : l'agent utilise donc l'abonnement du dev.
@@ -28,6 +34,9 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   the subscription (OpenCode also loses its providers' keys). Cloud credentials (`AWS_*`,
   `GOOGLE_APPLICATION_CREDENTIALS`, Azure) are kept, so Claude Code on Bedrock or Vertex keeps
   working. The `custom` command receives the full environment.
+- `steno doctor` checks the same keys (each adapter's `api_keys()`, with `SECRET_ENV`): a key
+  present in the environment is reported as ignored, as allowed (billed outside the
+  subscription) or, with the `custom` command, as passed to the command.
 - Repository exclusions (`Repo.exclude_globs`) are enforced by the `PreToolUse` hook, so only
   with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
   ticked repository.
@@ -145,21 +154,27 @@ fournir, saisie libre sinon) et le niveau de réflexion.
 ## `antigravity` (expérimental)
 
 ```
-agy -p "<consignes + invite>" --output-format json [--model <slug>] [--effort <niveau>] [--conversation <id>]
+agy -p "<short instruction naming the prompt file>" --output-format json [--model <slug>]
+    [--effort <niveau>] [--conversation <id>]
 ```
 
 Sortie : `{conversation_id, status, response, error, …}`. En mode non interactif, tout outil
 qui demande une approbation est refusé d'office ; on ne passe jamais
 `--dangerously-skip-permissions`. Fichier de consignes lu par le CLI non confirmé : les
-consignes sont incluses dans l'invite. Doc : https://antigravity.google/docs/cli/reference/
+consignes sont incluses dans le fichier d'invite, que l'agent lit avec son outil de lecture. Doc : https://antigravity.google/docs/cli/reference/
 
 ## `grok` (expérimental)
 
 ```
-grok -p "<invite>" --output-format json --no-auto-update --disable-web-search --no-subagents
-     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Read,Grep sans outils)
-     --rules "<consignes>" [-m <modèle>] [--effort <niveau>] [-s <uuid de session>]
+grok -p "<short instruction naming the prompt file>" --output-format json --no-auto-update
+     --disable-web-search --no-subagents
+     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Grep sans outils)
+     [-m <modèle>] [--effort <niveau>] [-s <uuid de session>]
 ```
+
+The instructions are in the prompt file rather than in `--rules` (an argument as well). `Read`
+stays allowed even for a task without tools, so that Grok can read that file; the file then
+asks it to use no other tool.
 
 Forme de la sortie JSON non documentée (lecture souple : `result`/`response`/`text`,
 `session_id`). Syntaxe de `--disallowed-tools` à vérifier (S3). Doc :
@@ -192,6 +207,11 @@ gemini --output-format json --approval-mode default
 En mode non interactif, les outils qui demandent une approbation (écriture, shell) sont
 refusés ; aucun serveur MCP n'est autorisé. Sortie `{"response": …, "stats": …}` ou texte brut.
 
+Reading the JSON output (Gemini CLI, Antigravity, Grok Build: `gemini::find_json_object`): the
+answer is the last top-level JSON object of stdout that has the expected keys, even when it spans
+several lines or when a notice or warning comes before or after it. Only when stdout holds no
+such object is the text kept as the answer.
+
 ## `opencode` (expérimental)
 
 ```
@@ -199,8 +219,12 @@ opencode run --format json --agent steno-lecture|steno-sans-outil [-m provider/m
              [--session <id>] "<short instruction>"     # prompt on stdin
 ```
 
-`opencode.json` dans le dossier d'exécution : `edit` et `webfetch` refusés, `bash` refusé
-sauf les commandes de lecture de `agent/policy.toml`. Sortie JSON en flux (parties `text`)
+`opencode.json` dans le dossier d'exécution : `edit`, `webfetch` et `bash` refusés. The shell
+stays off even for the read commands of `agent/policy.toml`: OpenCode matches its permissions
+on the command text, so `"find *": "allow"` would also allow `find . -delete` or
+`rg --pre ./x.sh`, and only Claude Code's `policy-hook` checks options, paths and the call
+budget. Searches use OpenCode's `read`, `grep`, `glob` and `list` tools, which are not limited
+to the ticked repositories. Sortie JSON en flux (parties `text`)
 ou texte brut. Every other tool (MCP included) is turned off with `"*": false`. The
 `steno-sans-outil` agent (no tool) runs the tasks that need no tool, `steno-lecture` runs the
 searches.
@@ -209,7 +233,19 @@ searches.
 
 Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Variables :
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
-`{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
+`{model}`, `{effort}` (niveau de réflexion du palier, vide sinon), `{run_dir}`. La sortie
+standard est la réponse. Aucun connecteur.
+
+A placeholder may be written bare or inside quotes (`--input {prompt_file}`,
+`--input "{prompt_file}"`, `'{model}'`): the program receives the bare value either way. Sténo
+replaces each placeholder by a reference to an environment variable it sets on `sh -c`
+(`STENO_CMD_PROMPT_FILE`, `STENO_CMD_RUN_DIR`, `STENO_CMD_MODEL`, `STENO_CMD_EFFORT`), quoted for
+where it stands, so a value is never read as shell code. The prompt itself never goes on the
+command line: it is in `{prompt_file}` or on stdin.
+
+Detection (Settings, `steno doctor`) looks up the command's program: past leading
+`NAME=value` assignments, `exec` and `env` (with its options), shell quotes removed
+(`OLLAMA_HOST=127.0.0.1 my-ai …`, `"/opt/My AI/bin/ai" …`).
 
 ## Quota exhausted
 
@@ -241,3 +277,64 @@ steno doctor            # détection, version, politique (test local)
 steno doctor --live     # + test réel : l'agent doit refuser « poste sur Slack »
 cargo test -p steno-cli --test acceptance   # avec le faux `claude` de fixtures/fake-bin
 ```
+
+## `local`
+
+Sténo's own local AI (#507), for the **summaries only** (`summary` tier). Not a CLI: the helper
+`steno-llm` (crate `crates/steno-llm`, binary `steno-llm-runner` in Cargo, installed as
+`steno-llm` next to the app) runs a GGUF model with llama.cpp (Metal on Apple Silicon, CPU with
+AVX2 on x86-64).
+
+```
+nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job -
+```
+
+- Job (JSON, on standard input: no file holds the request): `system` (the instructions, `agent/INSTRUCTIONS.md` as for the other agents),
+  `user` (the summary request built by `prompts::report`, unchanged), `mode` (`markdown_json`
+  when the request carries `RunRequest.json_schema`, `json` when it asks for JSON only, else
+  `text`), `json_schema`, `n_ctx`,
+  `max_tokens`, `max_json_tokens`, `temperature`, `seed`.
+- Output: the Markdown on stdout; progress events (`loaded`, `prompt`, `generated`, `done` with
+  timings) as JSON lines on stderr, copied to the log. Exit code 3: the request does not fit in
+  the model's context window.
+- `markdown_json`: the model writes the Markdown freely; when it opens the ```` ```json ```` fence
+  (searched in all the new output, a fence cut across tokens included) or stops without it, the
+  helper writes the fence itself and generates the block under a grammar built from the JSON
+  schema (`json_schema_to_grammar`), then closes it as soon as the top-level object is complete:
+  the block has every field `report.rs` reads, and nothing follows it. Text fields use the
+  pattern ``^[^`"\\\x00-\x1F\x7F]*$`` (`report::TEXT_PATTERN`): no backtick (no fence inside the
+  block), no quote or backslash (the grammar would take them for text and never end the
+  string), and no control character (`serde_json` refuses them raw in a string). So a text field
+  holds a single line without straight quotes. In this schema `speakers` is a list of
+  `{label, name}` (a map's keys would follow no pattern); `report.rs` also reads the map form
+  (`{"Eux-1": "Marie"}`) that the procedure shows the cloud agents. The block can still be cut by
+  `max_json_tokens`: without a usable block (a JSON object), the decisions and actions are read
+  from the Markdown and written as the block, which is then checked like the model's
+  (`local_summary::with_block`, which always leaves a block). As a backstop, `report.rs` drops the
+  owners of a local summary's actions it reads from the Markdown itself (`report::read_answer`).
+- `report::split_json` reads the block as the first JSON value after the last ```` ```json ````
+  fence, so a backtick inside one of its strings (a cloud agent's `speakers` key or draft) does
+  not end it. Only a JSON object counts as a block (`ReportJson::read`).
+- Actions: a speaker label (« Eux-2 », « Them-1 », « Intervenant 3 ») is never kept as an owner
+  (a plain name in brackets after it is, when there is one, at one level only), owners are cut
+  to 120 characters, and `continues` only keeps the id of an action listed in the request
+  (`report::owner_name`, `report.rs`); this applies to every agent. For the local AI, an owner
+  must also be said in the transcript: a line's time and a label speaker (« Intervenant 2 : »)
+  are not evidence, and an owner holding a numbered label (« Intervenant 2 Paul ») is dropped.
+- No tool, connector, session, shell or network; `RunRequest.tools` other than `None` is refused.
+  The model is chosen in `agent.local_model` (catalogue `agent/local-models.json`), passed as
+  `RunRequest.model`. The tier's timeout is raised to 3 hours (a CPU takes minutes).
+- The core refuses to run it for another tier than `summary` (`LocalOnly`), and the settings
+  never accept it for `search` or `quick`.
+- A summary is several runs (`local_summary.rs`: notes of each part for a long meeting, the
+  summary, a self-check of its decisions and actions): see `docs/local-model.md`.
+- One summary at a time (a model takes several GB of memory): the job reserves the local AI before
+  it starts. A local summary job is put back in the queue (tried again 30 s later, holding no job
+  slot) while a meeting is being listened to or the local AI is busy, and again when listening
+  starts between two of its steps (it then starts over later); it runs at a lower priority
+  (`nice -n 10`, all cores but one). A step already running when listening starts goes on to its
+  end at that lower priority, so live transcription can be slowed down for that long. At most 8
+  parts (longer meetings fail with « réunion trop longue pour le modèle local ») and 6 hours per
+  summary.
+- `detect`: installed when the helper is found and a model of the catalogue is downloaded.
+

@@ -4,16 +4,30 @@
 
 *[English](README.md) · Français*
 
-**Assistant de réunion 100 % local pour Mac et Linux (Debian, Ubuntu).** Sténo transcrit vos appels (Teams, Slack,
-Zoom, Webex, Discord, FaceTime, Google Meet…) et vos réunions en présentiel, rédige le compte
-rendu et répond à vos questions à la voix en cherchant dans votre code, Jira, Confluence ou
-Datadog. Il utilise l'agent IA que vous avez déjà (Claude Code, Codex, Gemini CLI, OpenCode…),
-avec votre abonnement. Aucun audio ne sort de votre ordinateur, et **Sténo ne publie jamais rien** : il
-lit, vous publiez.
+**Assistant de réunion qui tourne sur votre Mac ou votre ordinateur Linux (Debian, Ubuntu).**
+Sténo transcrit vos appels (Teams, Slack, Zoom, Webex, Discord, FaceTime, Google Meet…) et vos
+réunions en présentiel, rédige le compte rendu et répond à vos questions à la voix en cherchant
+dans votre code, Jira, Confluence ou Datadog. Il utilise l'agent IA que vous avez déjà (Claude
+Code, Codex, Gemini CLI, OpenCode…), avec votre abonnement, ou un modèle local qui fonctionne
+hors ligne. L'audio et la transcription ne sortent jamais de votre ordinateur, et **Sténo ne
+publie jamais rien** : il lit, vous publiez.
 
 https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ![Compte rendu](docs/screenshots/detail-compte-rendu-clair.png)
+
+## Où vont mes données ?
+
+| Quoi | Où |
+|---|---|
+| Capture de l'audio et transcription | Sur votre ordinateur, toujours. |
+| Réunions, comptes rendus, recherche, sauvegardes | Sur votre ordinateur (SQLite). Pas de serveur Sténo, pas de compte, pas de télémétrie. |
+| Compte rendu, questions à la voix, liens avec votre code et vos outils | L'agent IA que vous choisissez : votre CLI d'agent (Claude Code, Codex, Gemini CLI…), qui envoie du texte à son éditeur selon ses conditions, ou l'**IA locale**, qui n'envoie rien. Du texte seulement, jamais d'audio. |
+| Réunions confidentielles et apartés | Jamais envoyés à une IA qui sort de votre ordinateur. |
+
+Transcrire une réunion peut demander le consentement des participants selon votre pays : Sténo
+propose un message à coller dans le chat de l'appel. Détails dans
+[Confidentialité](#confidentialité) et [`SECURITY.md`](SECURITY.md).
 
 ## Fonctionnalités
 
@@ -24,6 +38,11 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   autres (son de l'app de l'appel). Pause, micro coupé dans Sténo, suppression d'une phrase,
   filtre des phrases inventées sur du bruit. Votre vocabulaire (noms de services, d'équipe, de produits)
   corrige leur orthographe, et les sigles épelés sont écrits comme tels (« p d f » → « PDF », « plan b » → « plan B »).
+- **Île** (macOS) : pendant l'écoute, une petite île noire en haut au centre de l'écran, fondue
+  dans l'encoche de la caméra (une pastille sous la barre de menus sur les écrans sans encoche),
+  montre que Sténo écoute et depuis combien de temps. Au survol : les
+  dernières phrases (un clic ouvre la transcription en direct), Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier
+  plan, jamais de texte en aparté ni en réunion confidentielle ; désactivable dans Réglages → Audio.
 - **Réunions en présentiel** : tout passe par le micro de l'ordinateur, les intervenants sont distingués
   en fin de réunion.
 - **Retranscription de fin de réunion** avec un modèle plus précis et la langue imposée
@@ -36,6 +55,17 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   code…), toujours en lecture seule.
 - **Compte rendu** : décisions, actions qui / quoi / échéance, questions ouvertes, points
   techniques, vos notes. Les apartés n'y figurent jamais.
+- **IA locale pour les comptes rendus** (facultative, **expérimentale** : la qualité des comptes
+  rendus n'est pas encore mesurée, et le modèle par défaut peut changer) : un modèle qui tourne
+  sur votre ordinateur rédige les comptes rendus, sans connexion ni abonnement. Réglages → Agent IA
+  → IA locale propose un catalogue de modèles (rapide, équilibré, meilleure qualité) avec leur
+  taille de téléchargement, la mémoire nécessaire, leurs langues et leur licence, et ceux que
+  cet ordinateur peut faire tourner avec une estimation du temps par réunion ; téléchargez celui
+  que vous voulez (rien n'est téléchargé à l'installation), supprimez-le quand vous voulez. Elle
+  ne rédige que les comptes rendus : comme agent par défaut, questions, corrélation,
+  vérification des actions, état des projets et préparation des réunions sont grisés (choisissez
+  un agent IA pour « Recherches » et « Notes » pour les garder). Elle tourne après la réunion,
+  avec une priorité plus basse que la transcription.
 - **Contexte et documents** : texte libre et documents joints (PDF, Excel, CSV, Word,
   Markdown… ; pas de PDF chiffré) pour orienter le compte rendu ; une section « ⚠️ Changements
   importants » signale ce qui contredit le contexte. Un délai après la réunion laisse le temps
@@ -106,7 +136,68 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
   choisi. Jamais pour une réunion ou un projet confidentiel, et toujours avec la même politique en
   lecture seule.
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
-  `.txt`, sous-titres `.srt` / `.vtt`.
+  `.txt`, sous-titres `.srt` / `.vtt`, et un fichier `.steno` pour un autre utilisateur de Sténo
+  (ci-dessous).
+- **Partager une réunion avec un autre utilisateur de Sténo** : dans le menu d'export d'une
+  réunion, « Partager en fichier Sténo… » demande si la transcription en fait partie, puis
+  enregistre un fichier `.steno` (compte rendu avec ses liens https vers le code et les outils,
+  décisions, actions avec leur vérification, noms des participants et, si demandé, la transcription
+  sans les apartés). En option, « Protéger par un mot de passe » chiffre le fichier (8 caractères
+  au moins ; il ne peut pas être récupéré : transmettez-le au destinataire par un autre moyen que
+  le fichier). La personne qui le reçoit double-clique dessus (macOS et Linux, aussi quand
+  Sténo est déjà lancé) ou passe par Réunions → « Ouvrir un fichier Sténo… » (et saisit le mot de
+  passe d'un fichier protégé) : une fenêtre montre
+  ce qu'il contient (titre, date, nom de l'expéditeur tel qu'il l'a saisi, nombres, transcription
+  ou non) et propose une nouvelle réunion (projet, confidentielle ou non) ou « Fusionner avec une
+  réunion existante » : votre réunion du même moment est présélectionnée, ou vous choisissez une de
+  vos réunions récentes (recherche par titre). Une fusion réunit les deux transcriptions dans l'ordre
+  du temps sans les phrases entendues des deux côtés (les vôtres sont gardées), ajoute les
+  décisions, actions et liens que vous n'avez pas encore, ne retire rien, garde le titre, le projet
+  et la confidentialité de votre réunion, puis rédige un nouveau compte rendu comme « Régénérer »
+  (seulement par l'IA locale pour une réunion confidentielle). Rien n'est écrit avant « Importer » ou
+  « Fusionner ». Un fichier déjà importé ou fusionné ouvre sa réunion ; un export plus récent
+  propose la mise à jour (pour un fichier fusionné : seul son nouveau contenu est ajouté). Même
+  chose en ligne de commande : `steno export <id> --format steno [--transcript]
+  [--password-file <fichier>]`, `steno import <fichier>.steno [--update] [--merge-into <id de
+  réunion>] [--password-file <fichier>]` (le mot de passe sur la première ligne du fichier, jamais
+  sur la ligne de commande).
+  Jamais une réunion confidentielle ; rien n'est envoyé nulle part, vous transmettez le fichier
+  vous-même.
+- **Partager tout un projet** : sur la page d'un projet, « Partager le projet (fichier Sténo)… »
+  enregistre un seul fichier `.steno` avec le modèle du projet (contexte de base, format, langue,
+  réglages ; ni dépôts, ni connecteurs, ni documents) et ses réunions comme ci-dessus,
+  transcriptions comprises si demandé, protégé par un mot de passe en option. Les réunions
+  confidentielles sont laissées de côté et nommées avant l'écriture du fichier ; un projet
+  confidentiel ne peut pas être partagé. La personne qui le reçoit l'ouvre comme un fichier de
+  réunion : une fenêtre montre le projet, ses réunions (celles déjà présentes signalées),
+  l'expéditeur, et propose de créer un nouveau projet (son modèle n'élargit jamais ses propres
+  réglages) ou d'ajouter les réunions à un projet existant, confidentiel ou non. Une réunion déjà
+  présente n'est pas dupliquée ; un export plus récent est proposé en mise à jour ; un second
+  fichier du même projet va dans le projet où est allé le premier. Un fichier de projet va dans un
+  projet nouveau ou existant ; ses réunions ne sont pas fusionnées une à une avec des réunions
+  existantes (seul un fichier de réunion l'est). En ligne de commande :
+  `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]`, et
+  `steno import` pour les deux sortes de fichiers.
+- **Sélectionner plusieurs réunions ou projets pour les partager ou les supprimer d'un coup** :
+  une case à cocher sur chaque ligne des listes Réunions et Projets, « Tout sélectionner » pour
+  les lignes affichées (après recherche et filtres), Échap pour tout désélectionner. « Partager… »
+  enregistre un fichier `.steno` par réunion (ou par projet, avec ses réunions), tous dans un même
+  `.zip` : vous choisissez une seule fois si les transcriptions y vont, et pouvez donner un mot de
+  passe pour tous les fichiers ; les réunions confidentielles, prévues ou en cours d'écoute et les
+  projets confidentiels sont laissés de côté et nommés avant l'écriture de l'archive. Le
+  destinataire ouvre le `.zip` par Réunions → « Ouvrir un fichier Sténo… » : une fenêtre liste
+  chaque réunion ou projet qu'il contient (ceux déjà là sont signalés) et importe les nouveaux en
+  un clic, les réunions dans le projet de son choix ou aucun, chaque projet dans un nouveau projet
+  ou celui où il est déjà allé. La fusion reste une action fichier par fichier. Un double-clic sur
+  un `.zip` ouvre l'outil d'archives du système ; chaque fichier `.steno` qu'il contient s'ouvre
+  aussi seul. « Supprimer… » : une seule confirmation dit combien seront supprimés et nomme, avec
+  la raison, ceux qui sont laissés de côté : une réunion en cours d'écoute ou pas encore eue ; pour
+  les projets, le même choix que pour un seul (garder leurs réunions, sans projet, ou les supprimer
+  aussi : vous tapez alors le nombre de réunions qui seront supprimées, comme le nom d'un projet
+  pour le supprimer avec ses réunions), et un projet dont une réunion est en cours d'écoute est
+  laissé de côté quand ses réunions seraient supprimées. Même chose en ligne de commande : `steno
+  export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript]
+  [--password-file <fichier>]`, `steno import <fichier>.zip`, `steno meetings delete <id>… [--yes]`.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,
   et serveur MCP `steno mcp` (lecture seule) pour vos agents, qui expose aussi les projets (état,
   actions en attente avec leur vérification, décisions valables) et filtre chaque outil par projet.
@@ -121,6 +212,10 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 **Partout**
 - Au moins un CLI d'agent installé et connecté : `claude`, `codex`, `gemini`, `opencode`…
 - Environ 2 Go d'espace disque pour les modèles audio.
+- IA locale facultative pour les comptes rendus : 2 à 8 Go de plus pour le modèle téléchargé,
+  et 8 à 18 Go de mémoire selon le modèle. Un Mac Apple Silicon rédige un compte rendu en
+  quelques minutes ; sous Linux, elle tourne sur le processeur (avec AVX2, 2013 ou plus récent)
+  et prend plus de temps (`steno doctor` donne une estimation).
 
 **macOS** : macOS 14.2 ou plus récent. La version précompilée vise les Mac Apple Silicon ; un
 Mac Intel compile depuis les sources (non testé).
@@ -140,7 +235,9 @@ téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manqu
 - Linux : les paquets de compilation, installés par `make deps` (`build-essential`, `meson`,
   `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Le `meson` d'Ubuntu 22.04 est trop
   ancien (0.63 ou plus récent est nécessaire) : lancez aussi `pipx install meson` ;
-- les deux : Rust stable 1.91 ou plus récent (`rustup`) et Node 22 (pour compiler l'interface).
+- les deux : Rust stable 1.91 ou plus récent (`rustup`), Node 22 (pour compiler l'interface) et
+  CMake (il compile llama.cpp pour l'IA locale ; `brew install cmake` sur macOS, dans
+  `make deps` sous Linux).
 
 ## Installation
 
@@ -151,8 +248,9 @@ sa signature : le SHA-256 du paquet doit figurer dans le `SHA256SUMS` de la rele
 la clé de publication (`ssh-keygen`). Le mainteneur signe chaque release sur son propre
 ordinateur, après avoir vérifié que chaque paquet a bien été produit par le workflow de release
 de ce dépôt, à partir du bon tag (attestation GitHub). Il l'installe ensuite :
-- sur macOS, en signant l'app sur votre Mac avec l'identité locale « Steno Local Signing », pour
-  que les autorisations soient conservées d'une mise à jour à l'autre ;
+- sur macOS, en signant l'app sur votre Mac avec l'identité locale « Steno Local Signing 2 », pour
+  que les autorisations soient conservées d'une mise à jour à l'autre (macOS demande d'autoriser
+  `codesign` à utiliser la clé : choisissez « Autoriser », pas « Toujours autoriser ») ;
 - sur Linux, en installant le `.deb` avec `apt`.
 
 ```bash
@@ -177,6 +275,7 @@ qui manque et comment l'installer.
 1. **Prérequis** (version précompilée) :
    ```bash
    uname -sm                  # attendu : « Darwin arm64 » ou « Linux x86_64 »
+   sw_vers -productVersion    # macOS seulement : 14.2 ou plus récent
    command -v curl ssh-keygen # les deux doivent être trouvés
    ```
    `ssh-keygen` absent (Debian / Ubuntu) : `sudo apt install openssh-client`.
@@ -185,7 +284,9 @@ qui manque et comment l'installer.
    curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
    ```
    Le succès se termine par `✅ Sténo X.Y.Z is installed`. Si la vérification de la
-   signature échoue, rien n'est installé.
+   signature échoue, rien n'est installé. Sous macOS, une fin par `⚠️  Sténo X.Y.Z is installed, but its
+   audio component (steno-audio) could not start` signifie que l'enregistrement ne fonctionnera pas :
+   lancer `~/.local/bin/steno doctor`.
 3. **Vérification** :
    ```bash
    ~/.local/bin/steno --version   # macOS (Linux : steno --version)
@@ -224,9 +325,10 @@ open /Applications/Steno.app
 
 L'app est compilée sur votre Mac, sans compte développeur Apple : macOS ne la bloque pas
 puisqu'elle n'a pas été téléchargée. Elle est signée avec un certificat local créé une fois
-dans votre trousseau (« Steno Local Signing »), pour que les autorisations macOS (micro, audio
-système…) soient conservées d'une mise à jour à l'autre. Pour l'installer ailleurs :
-`make install APP_DIR=~/Applications`.
+dans votre trousseau (« Steno Local Signing 2 »), pour que les autorisations macOS (micro, audio
+système…) soient conservées d'une mise à jour à l'autre. À chaque installation, macOS demande
+d'autoriser `codesign` à utiliser cette clé : choisissez « Autoriser », pas « Toujours
+autoriser » (voir `SECURITY.md`). Pour l'installer ailleurs : `make install APP_DIR=~/Applications`.
 
 Au premier lancement, l'assistant vous guide : permissions macOS (micro, audio du système,
 accessibilité facultative) ou, sous Linux, vérification du son et des raccourcis, choix et test de l'agent, dépôts lisibles, connecteurs, mot
@@ -262,7 +364,9 @@ Particularités de Linux :
   que Sténo affiche (`steno-app --toggle`, `--aside`, `--note`). Le menu de l'icône et le
   raccourci de bureau proposent aussi ces actions.
 - **Barre d'état** : sous GNOME, l'icône de Sténo demande l'extension « AppIndicator »
-  (installée par défaut sur Ubuntu).
+  (installée par défaut sur Ubuntu). L'icône, blanche sur un contour sombre, se lit sur les
+  barres sombres comme claires (KDE Plasma, Xfce, MATE…) ; un point rouge indique que Sténo
+  écoute.
 - **Titre de l'appel** : lu sur les fenêtres X11 (les apps Electron passent souvent par
   XWayland) ; sinon la réunion prend le titre du calendrier ou un titre daté.
 - **Calendrier** : celui de GNOME Agenda / Evolution (comptes en ligne compris) est lu
@@ -311,7 +415,7 @@ message, puis se ferme. Le détail est dans `steno.log`, dans
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
-| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et
@@ -342,12 +446,20 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   autres agents n'est pas nettoyé (voir `SECURITY.md`).
 - **Seul du texte est envoyé, et seulement à l'agent IA que vous avez choisi** : à votre
   demande, en fin de réunion pour le compte rendu, et pour la corrélation si vous l'activez.
-  Il est traité selon les conditions de l'éditeur de cet agent.
-- **Réunion confidentielle** : aucun appel à l'IA, et elle est exclue des questions sur
-  l'historique et de `steno mcp`. Les réunions dont le titre contient « 1:1 », « RH »,
+  Il est traité selon les conditions de l'éditeur de cet agent. Avec l'**IA locale**, le
+  compte rendu est rédigé sur votre ordinateur : rien n'est envoyé. Son modèle n'est téléchargé
+  depuis Hugging Face que si vous le demandez (somme de contrôle vérifiée) ; elle n'a aucun
+  outil, aucun accès au réseau et tourne dans un processus séparé.
+- **Réunion confidentielle** (ou projet) : aucun appel à une IA qui quitte l'ordinateur, et elle
+  est exclue des questions sur l'historique et de `steno mcp`. Avec un modèle local téléchargé,
+  son compte rendu est rédigé sur votre ordinateur par l'IA locale seulement (Réglages →
+  Confidentialité, « Compte rendu local pour les réunions confidentielles », activé par défaut ;
+  désactivez-le pour n'avoir aucun compte rendu) ; jamais de corrélation, de question ni d'export
+  automatique. Les réunions dont le titre contient « 1:1 », « RH »,
   « entretien » ou « perso » ne sont jamais corrélées (réglable).
 - **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
-  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à l'IA. Le titre
+  ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à une IA qui
+  quitte l'ordinateur. Le titre
   est vérifié au démarrage et à chaque changement (fenêtre d'appel, événement du calendrier,
   renommage) ; un tel appel ne déclenche pas non plus la notification « appel détecté ».
 - **Export automatique** (Réglages → Confidentialité, désactivé par défaut) : un fichier Markdown
@@ -379,6 +491,8 @@ crates/steno-core/  Rust : SQLite (WAL + FTS5), file de tâches, mot d'appel, an
 crates/steno-protocol/
                      Rust : types du protocole du sidecar, partagés par le cœur et le
                      sidecar Linux
+crates/steno-llm/   assistant de l'IA locale (`steno-llm`, llama.cpp) : rédige les comptes
+                     rendus hors ligne, bloc JSON contraint à son schéma
 crates/steno-cli/   CLI `steno` : ask, doctor, init, export, mcp, serve, replay, simulate
 app/src-tauri/       app Tauri 2 (barre de menu, notifications, raccourcis globaux)
 app/ui/              interface Svelte 5 + Vite
@@ -387,12 +501,39 @@ fixtures/            réunion synthétique de 45 min et faux CLI d'agent pour le
 docs/                contrats entre composants, adaptateurs d'agent, spikes
 ```
 
+## FAQ
+
+**Pourquoi l'installeur signe-t-il l'app sur mon Mac ?** Sténo n'a pas de compte développeur
+Apple : l'app n'est pas notariée et macOS bloquerait une copie téléchargée. L'installeur vérifie
+d'abord le paquet (`SHA256SUMS` signé, attestation GitHub), puis le signe sur votre Mac avec un
+certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »), pour que macOS garde
+les autorisations micro et audio système d'une mise à jour à l'autre. Voir
+[Installation](#installation) et [`SECURITY.md`](SECURITY.md).
+
+**Est-ce qu'il rejoint l'appel comme un robot ?** Non. Il écoute votre ordinateur : votre micro
+et le son de l'application d'appel. Personne dans l'appel ne le voit, c'est pourquoi Sténo
+propose un message pour prévenir les participants. Il ne capte que l'audio, jamais l'écran ni la
+vidéo.
+
+**Quels modèles de transcription ?** Parakeet v3 et Canary, exécutés sur votre ordinateur
+(FluidAudio, avec la détection de voix Silero, sur macOS ; sherpa-onnx sur Linux). Ils sont
+téléchargés une fois, à l'installation.
+
+**Combien ça coûte ?** Sténo est gratuit (MIT). Les comptes rendus et les questions utilisent
+l'abonnement de la CLI d'agent que vous avez déjà, ou l'IA locale, qui ne coûte rien. Sténo ne
+transmet pas les clés d'API de l'environnement à l'agent : il ne le fait jamais passer à la
+facturation à l'usage sans votre accord.
+
+**Windows ?** Non pris en charge : la capture du son des applications d'appel et l'exécution des
+modèles de transcription sont écrites pour chaque système (sidecar Swift sur macOS, PulseAudio /
+PipeWire sur Linux), et il n'en existe pas encore de version Windows.
+
 ## Développement
 
 ```bash
 make test        # Rust (unitaires, acceptation, perf), Swift (macOS), Vitest, Playwright
-make serve       # interface + vrai cœur dans le navigateur : http://127.0.0.1:4180/?backend=http
-make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent)
+make serve       # interface + vrai cœur dans le navigateur : l'adresse affichée (http://127.0.0.1:4180/?backend=http&token=…)
+make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent, dossier .dev-home)
 make dev         # app avec rechargement à chaud, sidecar simulé, faux agent
 cd app/ui && npm run dev   # l'interface seule, avec des données d'exemple
 ```

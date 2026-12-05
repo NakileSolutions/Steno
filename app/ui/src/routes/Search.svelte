@@ -1,13 +1,14 @@
 <script lang="ts">
+  import AgentGate from '../lib/components/AgentGate.svelte';
   import { onMount, untrack } from 'svelte';
-  import { api, onEvent } from '../lib/api';
+  import { api, onEvent, onResync } from '../lib/api';
   import { router, href, setQuery } from '../lib/router.svelte';
   import type { Request, SearchHit } from '../lib/types';
   import { cleanSnippet, debounce, highlight, shortDate, time, dayLabel } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
-  import { groupHits } from '../lib/group';
+  import { SEARCH_LIMIT, dateRange, groupHits, searchCapped } from '../lib/group';
   import { projects, loadProjects } from '../lib/projects.svelte';
   import { t, tn } from '../lib/i18n.svelte';
 
@@ -20,9 +21,13 @@
   let aiReq = $state<Request | null>(null);
   let input: HTMLInputElement | undefined = $state();
 
+  // Each call to `run` takes a number: an answer (hits or error) is only shown if no newer
+  // search, other query or other project, started meanwhile. An older, slower one is dropped.
+  let seq = 0;
   async function run() {
     // Recherche différée arrivée après avoir quitté la page : ne pas toucher à l'URL.
     if (router.route.path !== '/search') return;
+    const my = ++seq;
     const q = query.trim();
     setQuery({ q: q || null, project: projectId || null });
     if (!q) {
@@ -31,10 +36,12 @@
       return;
     }
     try {
-      hits = await api.search(q, scope);
+      const h = await api.search(q, scope);
+      if (my !== seq) return;
+      hits = h;
       searched = q;
     } catch (e) {
-      toastError(e);
+      if (my === seq) toastError(e);
     }
   }
   const runSoon = debounce(run, 200);
@@ -58,10 +65,26 @@
     if (!projects.loaded) loadProjects();
     if (query) run();
     input?.focus();
-    return onEvent('steno://request', (r) => {
-      if (aiReq && r.id === aiReq.id) aiReq = r;
-    });
+    const uns = [
+      onEvent('steno://request', (r) => {
+        if (aiReq && r.id === aiReq.id) aiReq = r;
+      }),
+      // The answer may have arrived while the event stream was down.
+      onResync(() => void refreshAiReq()),
+    ];
+    return () => uns.forEach((u) => u());
   });
+
+  async function refreshAiReq() {
+    const id = aiReq?.id;
+    if (!id) return;
+    try {
+      const r = (await api.recentRequests(200)).find((x) => x.id === id);
+      if (r && aiReq?.id === id) aiReq = r;
+    } catch {
+      // The next event or reconnection updates it.
+    }
+  }
 
   function closeAi() {
     aiReq = null;
@@ -79,6 +102,8 @@
   }
 
   const groups = $derived(groupHits(hits));
+  const range = $derived(dateRange(groups));
+  const capped = $derived(searchCapped(hits));
 </script>
 
 <div class="page scroll">
@@ -107,9 +132,13 @@
           {#each projects.list as p (p.id)}<option value={String(p.id)}>{p.name}</option>{/each}
         </select>
       {/if}
-      <button type="button" class="btn aibtn" onclick={askAi} disabled={!query.trim()} title={t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
-        <Icon name="ask" size={15} />{t('Demander à l’IA')}
-      </button>
+      <AgentGate align="end">
+        {#snippet children(off)}
+          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim()} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
+            <Icon name="ask" size={15} />{t('Demander à l’IA')}
+          </button>
+        {/snippet}
+      </AgentGate>
     </form>
 
     {#if aiReq}
@@ -121,6 +150,7 @@
 
     {#if searched}
       <p class="faint small count tnum">{tn(hits.length, '{n} résultat', '{n} résultats')} {tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}</p>
+      {#if capped}<p class="faint small count">{t('Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.', { n: SEARCH_LIMIT })}</p>{/if}
     {/if}
 
     {#each groups as g (g.id)}
@@ -157,7 +187,7 @@
         </div>
       {/if}
     {/each}
-    {#if groups.length}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(groups.at(-1)!.started_at), to: shortDate(groups[0].started_at) })}</p>{/if}
+    {#if range}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(range.from), to: shortDate(range.to) })}</p>{/if}
   </div>
 </div>
 

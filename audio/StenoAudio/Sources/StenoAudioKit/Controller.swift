@@ -56,7 +56,7 @@ actor Controller {
 
         await models.setRecognizerFailureHandler { error in
             output.send(.error(code: .modelMissing,
-                               message: "Modèle de transcription indisponible : \(error). Lancez `make install` (téléchargement des modèles) puis réessayez.",
+                               message: "Modèle de transcription indisponible : \(error). Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.",
                                recoverable: false))
         }
 
@@ -321,7 +321,8 @@ actor Controller {
             items: items,
             audioDir: URL(fileURLWithPath: audioDir, isDirectory: true),
             recognizer: recognizer,
-            corrector: VocabularyCorrector(vocabulary: vocabulary)
+            corrector: VocabularyCorrector(vocabulary: vocabulary),
+            language: language
         )
         output.send(.retranscription(meetingId: meetingId, items: result))
     }

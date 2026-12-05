@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Steno",
-  "version": "0.7.0",
+  "version": "0.9.1",
   "identifier": "app.getsteno.steno",
   "build": {
     "beforeDevCommand": "npm --prefix ../ui run dev",
@@ -15,6 +15,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Sténo",
         "url": "index.html",
         "width": 1200,
@@ -34,6 +35,7 @@
       },
       {
         "label": "tray",
+        "create": false,
         "title": "Sténo",
         "url": "index.html#/tray",
         "width": 360,
@@ -76,9 +78,24 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/steno-audio"
+      "binaries/steno-audio",
+      "binaries/steno-llm"
     ],
     "resources": [],
+    "fileAssociations": [
+      {
+        "ext": ["steno"],
+        "name": "Sténo meeting",
+        "description": "Sténo meeting",
+        "role": "Viewer",
+        "rank": "Owner",
+        "mimeType": "application/x-steno",
+        "exportedType": {
+          "identifier": "app.getsteno.steno.meeting",
+          "conformsTo": ["public.data"]
+        }
+      }
+    ],
     "macOS": {
       "minimumSystemVersion": "14.2",
       "signingIdentity": "-",
@@ -95,7 +112,8 @@
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",
         "files": {
-          "/usr/bin/steno": "../../target/release/steno"
+          "/usr/bin/steno": "../../target/release/steno",
+          "/usr/share/mime/packages/steno.xml": "../../packaging/linux/steno-mime.xml"
         }
       }
     },

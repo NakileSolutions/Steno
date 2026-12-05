@@ -46,7 +46,10 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),
-    ("CLI « steno » introuvable : installez Sténo avec « make install »", "“steno” CLI not found: install Sténo with “make install”"),
+    (
+        "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+        "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+    ),
     ("aucun agent compatible trouvé (Claude Code, Codex…)", "no compatible agent found (Claude Code, Codex…)"),
     ("nom de fichier manquant", "missing file name"),
     ("contenu du fichier illisible (base64 attendu)", "unreadable file content (base64 expected)"),
@@ -55,11 +58,13 @@ static TABLE: &[(&str, &str)] = &[
     ("corrélation impossible : {}", "cannot correlate: {}"),
     ("aucun compte rendu à corréler", "no summary to correlate"),
     ("une corrélation est déjà en cours", "a correlation is already in progress"),
+    ("un compte rendu est déjà en cours de rédaction", "a summary is already being written"),
     ("écriture de {}", "writing {}"),
     ("aucune réunion en cours pour cette note", "no meeting in progress for this note"),
     ("identifiant de réunion invalide", "invalid meeting identifier"),
     ("projet introuvable", "project not found"),
     ("le nom du projet est vide", "the project name is empty"),
+    ("modèle de projet trop volumineux (plus de {} Ko)", "project template too large (over {} KB)"),
     ("ce projet est archivé", "this project is archived"),
     ("projet illisible", "unreadable project"),
     ("tâche illisible", "unreadable job"),
@@ -108,6 +113,97 @@ static TABLE: &[(&str, &str)] = &[
     ("action introuvable", "action not found"),
     // ------------------------------------------------------------ export.rs
     ("format d'export inconnu : {}", "unknown export format: {}"),
+    // ------------------------------------------------------------ inbound/ (checks of the data from outside)
+    ("contenu trop volumineux (plus de {} Mo)", "content too large (over {} MB)"),
+    ("contenu trop volumineux (plus de {} Ko)", "content too large (over {} KB)"),
+    ("contenu trop volumineux (plus de {} octets)", "content too large (over {} bytes)"),
+    ("archive trop complexe ({} fichiers internes)", "archive too complex ({} internal files)"),
+    ("archive zip attendue", "zip archive expected"),
+    ("date trop tardive dans {}", "date too late in {}"),
+    ("version de format invalide ({})", "invalid format version ({})"),
+    // ------------------------------------------------------------ share/, core/share.rs (.steno files)
+    ("ce fichier n'est pas un fichier Sténo", "this file is not a Sténo file"),
+    (
+        "ce fichier vient d'une version plus récente de Sténo : mettez Sténo à jour",
+        "this file was made by a newer version of Sténo: update Sténo",
+    ),
+    ("ce type de fichier Sténo n'est pas encore pris en charge", "this kind of Sténo file is not supported yet"),
+    ("fichier Sténo trop volumineux (plus de {} Mo)", "Sténo file too large (over {} MB)"),
+    ("fichier Sténo trop complexe ({} fichiers internes)", "Sténo file too complex ({} internal files)"),
+    ("fichier Sténo trop volumineux une fois décompressé (plus de {} Mo)", "Sténo file too large once decompressed (over {} MB)"),
+    ("fichier Sténo invalide : {}", "invalid Sténo file: {}"),
+    ("un fichier de réunion contient une seule réunion", "a meeting file holds exactly one meeting"),
+    ("réunion {} absente", "meeting {} missing"),
+    ("contenu de {} illisible ({})", "unreadable content of {} ({})"),
+    ("identifiant de partage invalide", "invalid share identifier"),
+    ("date invalide dans {}", "invalid date in {}"),
+    ("date d'export dans le futur", "export date in the future"),
+    ("fin de réunion avant son début", "meeting ends before it starts"),
+    ("horodatage invalide dans {}", "invalid timestamp in {}"),
+    ("lien invalide dans {}", "invalid link in {}"),
+    ("statut inconnu dans {}", "unknown status in {}"),
+    ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
+    ("identifiant invalide dans {} : « {} »", "invalid identifier in {}: “{}”"),
+    ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
+    ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),
+    ("écriture du fichier Sténo", "writing the Sténo file"),
+    ("réunion confidentielle : partage impossible", "confidential meeting: it cannot be shared"),
+    ("cette réunion n'a pas encore eu lieu", "this meeting has not taken place yet"),
+    ("impossible de lire {}", "cannot read {}"),
+    ("ce fichier Sténo est protégé par un mot de passe", "this Sténo file is protected by a password"),
+    ("mot de passe incorrect ou fichier endommagé", "wrong password or damaged file"),
+    ("mot de passe trop court (au moins {} caractères)", "password too short (at least {} characters)"),
+    ("mot de passe trop long (plus de {} caractères)", "password too long (over {} characters)"),
+    ("fichier chiffré tronqué", "truncated encrypted file"),
+    ("paramètres de chiffrement hors limites", "encryption parameters out of bounds"),
+    ("générateur aléatoire du système indisponible", "the system's random generator is unavailable"),
+    ("chiffrement du fichier Sténo impossible", "cannot encrypt the Sténo file"),
+    ("dérivation de la clé impossible : {}", "cannot derive the key: {}"),
+    ("fichier de mot de passe illisible ({} n'est pas en UTF-8)", "unreadable password file ({} is not UTF-8)"),
+    ("réunion {} listée deux fois", "meeting {} listed twice"),
+    ("project.json absent", "project.json missing"),
+    ("nom du projet vide", "empty project name"),
+    ("projet confidentiel : partage impossible", "confidential project: it cannot be shared"),
+    ("trop de réunions pour un seul fichier Sténo (plus de {})", "too many meetings for one Sténo file (over {})"),
+    (
+        "une réunion du projet est devenue confidentielle pendant l'écriture du fichier : recommencez",
+        "a meeting of the project became confidential while the file was being written: try again",
+    ),
+    ("ce fichier Sténo contient un projet, pas une réunion", "this Sténo file holds a project, not a meeting"),
+    ("ce fichier Sténo contient une réunion, pas un projet", "this Sténo file holds a meeting, not a project"),
+    ("ce fichier est déjà cette réunion", "this file already is this meeting"),
+    ("ce fichier est déjà une autre réunion : ouvrez-la", "this file already is another meeting: open it"),
+    ("ce fichier a déjà été fusionné dans une autre réunion", "this file was already merged into another meeting"),
+    (
+        "ce fichier serait confidentiel (mot exclu dans son titre) : fusionnez-le dans une réunion confidentielle",
+        "this file would be confidential (excluded word in its title): merge it into a confidential meeting",
+    ),
+    // ------------------------------------------------------------ share/archive.rs, core/share_selection.rs (archives)
+    ("précisez meetingIds ou projectIds, l'un des deux", "give meetingIds or projectIds, one of them"),
+    ("aucun élément à partager", "nothing to share"),
+    ("écriture de l'archive", "writing the archive"),
+    (
+        "archive trop volumineuse (plus de {} Mo) : partagez moins d'éléments à la fois, ou sans les transcriptions",
+        "archive too large (over {} MB): share fewer items at a time, or without the transcripts",
+    ),
+    ("trop de fichiers Sténo dans l'archive (plus de {})", "too many Sténo files in the archive (over {})"),
+    ("archive trop volumineuse (plus de {} Mo)", "archive too large (over {} MB)"),
+    ("ce fichier n'est pas une archive de fichiers Sténo", "this file is not an archive of Sténo files"),
+    (
+        "archive dans l'archive : décompressez-la, puis ouvrez ses fichiers Sténo",
+        "archive inside the archive: unzip it, then open its Sténo files",
+    ),
+    (
+        "ce fichier est un fichier Sténo, pas une archive : renommez-le en .steno pour l'ouvrir",
+        "this file is a Sténo file, not an archive: rename it to .steno to open it",
+    ),
+    ("aucun fichier Sténo dans cette archive", "no Sténo file in this archive"),
+    ("fichier endommagé dans l'archive", "damaged file in the archive"),
+    ("archive trop volumineuse une fois décompressée (plus de {} Mo)", "archive too large once decompressed (over {} MB)"),
+    (
+        "fichiers de l'archive trop volumineux une fois décompressés (plus de {} Mo)",
+        "files of the archive too large once decompressed (over {} MB)",
+    ),
     // ------------------------------------------------------------ updates/
     ("réponse GitHub illisible", "unreadable GitHub response"),
     ("curl introuvable", "curl not found"),
@@ -223,6 +319,38 @@ static TABLE: &[(&str, &str)] = &[
     ("aucune commande personnalisée n'est configurée", "no custom command is configured"),
     ("la commande personnalisée ne peut pas utiliser de connecteurs", "the custom command cannot use connectors"),
     ("La commande personnalisée", "The custom command"),
+    // ------------------------------------------------------------ local model (local_model.rs, agents/local.rs)
+    (
+        "indisponible avec l'IA locale : elle ne rédige que les comptes rendus. Choisissez un agent IA dans Réglages → Agent pour poser des questions, corréler avec le code ou vérifier les actions",
+        "unavailable with the local AI: it only writes summaries. Choose an AI agent in Settings → Agent to ask questions, correlate with the code or check actions",
+    ),
+    (
+        "l'IA locale ne rédige que les comptes rendus : choisissez un autre agent pour les questions et les recherches",
+        "the local AI only writes summaries: choose another agent for questions and searches",
+    ),
+    ("Le modèle local", "The local model"),
+    ("programme steno-llm introuvable : réinstallez Sténo", "steno-llm program not found: reinstall Sténo"),
+    ("modèle local non téléchargé : Réglages → Agent IA → Modèle local", "local model not downloaded: Settings → AI agent → Local model"),
+    ("ce processeur ne peut pas faire tourner le modèle local (AVX2 requis)", "this processor cannot run the local model (AVX2 required)"),
+    ("le modèle local n'a accès à aucun outil", "the local model has no access to any tool"),
+    ("réunion trop longue pour le modèle local", "meeting too long for the local model"),
+    ("écoute en cours : compte rendu local repris après la réunion", "listening in progress: local summary resumed after the meeting"),
+    ("compte rendu local des réunions confidentielles désactivé", "local summary of confidential meetings turned off"),
+    ("sources modifiées pendant chaque rédaction : relancez-la", "sources changed during every attempt: start it again"),
+    ("compte rendu local trop long à rédiger : plus de 6 h", "local summary took too long to write: over 6 h"),
+    ("le modèle local n'a pas pu résumer une partie de la réunion", "the local model could not summarize part of the meeting"),
+    ("modèle local inconnu : {}", "unknown local model: {}"),
+    ("téléchargement du modèle local impossible", "cannot download the local model"),
+    ("téléchargement du modèle local impossible : {}", "cannot download the local model: {}"),
+    ("téléchargement annulé", "download cancelled"),
+    ("aucun modèle local dans le catalogue", "no local model in the catalogue"),
+    ("suppression de {}", "deleting {}"),
+    ("espace disque insuffisant pour le modèle local ({} Go nécessaires)", "not enough disk space for the local model ({} GB needed)"),
+    ("un autre modèle local est en cours de téléchargement", "another local model is being downloaded"),
+    (
+        "fichier du modèle local corrompu (somme de contrôle différente) : téléchargez-le à nouveau",
+        "local model file corrupted (checksum mismatch): download it again",
+    ),
     ("« {} » introuvable", "“{}” not found"),
     ("« {} » introuvable dans le PATH", "“{}” not found in PATH"),
     ("« {} {} » ne répond pas", "“{} {}” is not responding"),
@@ -280,11 +408,11 @@ static TABLE: &[(&str, &str)] = &[
     ("motif des clés Jira invalide", "invalid Jira key pattern"),
     ("TOML invalide", "invalid TOML"),
     ("réglages importés invalides", "invalid imported settings"),
+    ("réglages trop volumineux (plus de {} Mo)", "settings too large (over {} MB)"),
     ("niveau de réflexion invalide : {}", "invalid reasoning level: {}"),
     ("modèle invalide : {}", "invalid model: {}"),
     ("motif des clés Jira trop long ({} caractères au plus)", "Jira key pattern too long ({} characters at most)"),
     // ------------------------------------------------------------ jobs.rs
-    ("type de tâche inconnu : {}", "unknown job type: {}"),
     ("request_id manquant", "missing request_id"),
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
@@ -324,8 +452,9 @@ static TABLE: &[(&str, &str)] = &[
         "PDF protégé par chiffrement non pris en charge : enregistrez-en une copie sans protection",
         "encrypted PDF not supported: save an unprotected copy of it",
     ),
-    // ------------------------------------------------------------ api.rs, commands.rs
+    // ------------------------------------------------------------ api.rs, commands/
     ("argument « {} » invalide : {}", "invalid argument “{}”: {}"),
+    ("texte attendu", "text expected"),
     ("version introuvable", "version not found"),
     ("statut inconnu", "unknown status"),
     ("dossier introuvable : {}", "folder not found: {}"),
@@ -344,7 +473,6 @@ static TABLE: &[(&str, &str)] = &[
     ("Accessibilité", "Accessibility"),
     ("Agent IA", "AI agent"),
     ("Connecteurs", "Connectors"),
-    ("Clé d'API", "API key"),
     ("Politique lecture seule", "Read-only policy"),
     ("Test réel « poste sur Slack »", "Live test “post on Slack”"),
     ("Serveur son", "Sound server"),
@@ -384,8 +512,6 @@ static TABLE: &[(&str, &str)] = &[
     ("état inconnu (vérifié au premier appel)", "unknown status (checked on the first call)"),
     ("{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés", "{} cannot block write MCP tools: connectors disabled"),
     ("{} détecté(s), {} activé(s)", "{} detected, {} enabled"),
-    ("{} présente et autorisée : appels facturés hors abonnement", "{} present and allowed: calls billed outside the subscription"),
-    ("{} présente mais ignorée (non transmise à l'agent)", "{} present but ignored (not passed to the agent)"),
     ("les outils d'écriture et commandes dangereuses sont refusés", "write tools and dangerous commands are refused"),
     ("la politique laisse passer {}", "the policy lets {} through"),
     ("la politique laisse passer « {} »", "the policy lets “{}” through"),
@@ -395,12 +521,15 @@ static TABLE: &[(&str, &str)] = &[
     // ------------------------------------------------------------ doctor.rs : marche à suivre
     ("Mettre à jour macOS.", "Update macOS."),
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
-    ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
+    (
+        "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+    ),
     ("Voir les journaux dans {}.", "See the logs in {}."),
     ("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", "Free up disk space and check that {} is writable."),
     (
-        "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
-        "Reinstall with `make install`: steno-audio must be next to steno-app.",
+        "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
     ),
     (
         "Installer pipewire-pulse (`sudo apt install pipewire-pulse`), puis se reconnecter.",
@@ -415,8 +544,8 @@ static TABLE: &[(&str, &str)] = &[
         "Settings → Keyboard → Custom Shortcuts: “{} --toggle” (start/stop listening), “{} --aside” (aside), “{} --note” (quick note).",
     ),
     (
-        "Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR.",
-        "Run `make install` (downloads the audio models), or set their folder with STENO_MODELS_DIR.",
+        "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+        "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
     ),
     (
         "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
@@ -447,8 +576,8 @@ static TABLE: &[(&str, &str)] = &[
     ("Désactiver tous les connecteurs et signaler le problème.", "Disable all connectors and report the problem."),
     // ------------------------------------------------------------ sidecar audio (Swift)
     (
-        "Modèle de transcription indisponible : {}. Lancez `make install` (téléchargement des modèles) puis réessayez.",
-        "Transcription model unavailable: {}. Run `make install` (downloads the models), then try again.",
+        "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.",
+        "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.",
     ),
     ("Accès au micro refusé : test impossible.", "Microphone access denied: cannot run the test."),
     ("Micro indisponible pour le test : {}", "Microphone unavailable for the test: {}"),
@@ -725,7 +854,7 @@ pub(crate) mod tests {
     /// a run was dropped.
     #[test]
     fn blocked_reasons_are_translated() {
-        use crate::model::{Meeting, ProjectSettings};
+        use crate::model::{CorrelationMode, Meeting, ProjectSettings};
         let core = crate::core::Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
         let project = core.create_project("Nova").unwrap().project.id;
         let m = Meeting {
@@ -750,10 +879,10 @@ pub(crate) mod tests {
             seen.push(fr);
         };
         check(&Meeting { confidential: true, ..m.clone() }, "confidential meeting: no AI calls");
-        check(&Meeting { correlation: Some("off".into()), ..m.clone() }, "correlation is disabled");
+        check(&Meeting { correlation: Some(CorrelationMode::Off), ..m.clone() }, "correlation is disabled");
         check(&Meeting { project_id: Some(9999), ..m.clone() }, "unreadable project");
         let mut s = core.settings();
-        s.correlation.mode = "on_demand".into();
+        s.correlation.mode = CorrelationMode::OnDemand;
         s.correlation.exclude_words = vec!["entretien".into()];
         core.save_settings(s).unwrap();
         check(&m, "the title contains an exclusion word");
@@ -767,7 +896,7 @@ pub(crate) mod tests {
             localize("en", &format!("Vérification des actions impossible : {reason}")),
             "Cannot check the actions: confidential project: no AI calls"
         );
-        let off = crate::model::Project { confidential: false, correlation: Some("off".into()), ..p };
+        let off = crate::model::Project { confidential: false, correlation: Some(CorrelationMode::Off), ..p };
         assert_translated(&crate::action_check::blocked_reason(&core.inner, &off).unwrap());
         assert_translated(&crate::core::SourcesChanged::default().to_string());
     }
@@ -791,6 +920,69 @@ pub(crate) mod tests {
             assert_translated(&err.to_string());
         }
         assert_translated(&unknown.to_string());
+    }
+
+    /// The `model_missing` error of both sidecars: advice that works for a packaged install (the
+    /// model downloads when listening starts), and the same French text in Swift and on Linux.
+    #[test]
+    fn model_missing_error_gives_packaged_install_advice() {
+        let fr = "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.";
+        let en = "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.";
+        assert!(TABLE.contains(&(fr, en)), "missing table entry: {fr}");
+        let cause = "error sending request for url (https://example.invalid/model.tar.bz2)";
+        assert_eq!(localize("en", &fr.replace("{}", cause)), en.replace("{}", cause));
+        assert_eq!(
+            localize("en", &format!("model_missing : {}", fr.replace("{}", cause))),
+            format!("model_missing: {}", en.replace("{}", cause))
+        );
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, placeholder) in [
+            ("audio/StenoAudio/Sources/StenoAudioKit/Controller.swift", "\\(error)"),
+            ("crates/steno-audio-linux/src/pipeline.rs", "{msg}"),
+        ] {
+            let src = std::fs::read_to_string(root.join(file)).unwrap();
+            assert!(src.contains(&fr.replace("{}", placeholder)), "{file} does not send: {fr}");
+            assert!(!src.contains("Lancez `make install`"), "{file} still tells users to run `make install`");
+        }
+    }
+
+    /// Doctor fixes and errors that every install can show: a packaged install has no `make`.
+    #[test]
+    fn reinstall_advice_covers_packaged_installs() {
+        for (fr, en) in [
+            (
+                "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+                "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+                "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+            ),
+        ] {
+            assert_eq!(localize("en", fr), en);
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let doctor = std::fs::read_to_string(root.join("src/doctor.rs")).unwrap();
+        for old in [
+            "Lancer `make install`",
+            "Recompiler avec `make install`",
+            "Réinstaller avec `make install`",
+            "Réinstaller Sténo (`make install`)",
+        ] {
+            assert!(!doctor.contains(old), "doctor.rs still says: {old}");
+        }
+        assert!(doctor.contains("relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources"));
+        let skill = std::fs::read_to_string(root.join("src/agents/skill.rs")).unwrap();
+        assert!(!skill.contains("installez Sténo avec « make install »"), "skill.rs still says: make install");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! Sous Linux, le clic sur l'icône n'est pas remonté à l'app (seul le menu s'ouvre) : tout ce
 //! que propose le panneau rapide (`#/tray`) doit donc aussi être dans le menu.
 
+use crate::actions::Action;
 use std::sync::atomic::{AtomicBool, Ordering};
 use steno_core::events::LiveState;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -41,6 +42,9 @@ pub(crate) struct TrayItems {
     was_live: AtomicBool,
     /// Last content of "Latest answers" (language, ids and labels): rebuilt only if it changes.
     answers_shown: std::sync::Mutex<String>,
+    /// Linux: the tray shows the listening icon (switched only when listening starts or stops).
+    #[cfg(not(target_os = "macos"))]
+    icon_listening: AtomicBool,
 }
 
 /// Fixed menu labels, in the settings language.
@@ -57,14 +61,20 @@ struct StaticLabels {
     quit: String,
 }
 
-fn static_labels(lang: &str) -> StaticLabels {
+/// `local_only`: the local model is the main engine, so the panel can start and stop listening
+/// but not take questions (`AgentCapabilities`): the item says so.
+fn static_labels(lang: &str, local_only: bool) -> StaticLabels {
     StaticLabels {
         aside: l(lang, "Aparté (hors compte rendu)", "Aside (left out of the summary)"),
         confidential: l(lang, "Réunion confidentielle (aucune IA)", "Confidential meeting (no AI)"),
         room: l(lang, "Démarrer une réunion en présentiel", "Start an in-person meeting"),
         mute: l(lang, "Couper mon micro dans Sténo", "Mute my mic in Sténo"),
         answers: l(lang, "Dernières réponses", "Latest answers"),
-        quick: l(lang, "Demande rapide…", "Quick request…"),
+        quick: if local_only {
+            l(lang, "Panneau rapide (questions indisponibles avec l'IA locale)…", "Quick panel (no questions with the local AI)…")
+        } else {
+            l(lang, "Demande rapide…", "Quick request…")
+        },
         live: l(lang, "Voir la transcription en direct", "Show live transcript"),
         open: l(lang, "Ouvrir Sténo", "Open Sténo"),
         settings: l(lang, "Réglages…", "Settings…"),
@@ -75,7 +85,8 @@ fn static_labels(lang: &str) -> StaticLabels {
 /// Settings saved (language, shortcut): rewrites every menu label.
 pub(crate) fn relabel(app: &AppHandle) {
     let Some(items) = app.try_state::<TrayItems>() else { return };
-    let t = static_labels(core_lang(app));
+    let local_only = app.state::<crate::AppState>().core.agent_capabilities().local_only;
+    let t = static_labels(core_lang(app), local_only);
     let _ = items.aside.set_text(t.aside);
     let _ = items.confidential.set_text(t.confidential);
     let _ = items.room.set_text(t.room);
@@ -86,6 +97,7 @@ pub(crate) fn relabel(app: &AppHandle) {
     let _ = items.open.set_text(t.open);
     let _ = items.settings.set_text(t.settings);
     let _ = items.quit.set_text(t.quit);
+    crate::quit::relabel(app);
     // State-dependent labels (status, pause): force the menu to be rewritten.
     items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let core = app.state::<crate::AppState>().core.clone();
@@ -227,7 +239,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let lang = core.settings().lang();
     let st = core.live_state();
     let (status_txt, toggle_txt) = labels_in(&st, &shortcut, lang);
-    let t = static_labels(lang);
+    let t = static_labels(lang, core.agent_capabilities().local_only);
     let status = MenuItem::with_id(app, "status", status_txt, false, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", toggle_txt, true, None::<&str>)?;
     let listening = st.meeting.is_some();
@@ -281,17 +293,13 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         shown: std::sync::Mutex::new(String::new()),
         was_live: AtomicBool::new(false),
         answers_shown: std::sync::Mutex::new(String::new()),
+        #[cfg(not(target_os = "macos"))]
+        icon_listening: AtomicBool::new(false),
     });
     refresh_answers(app);
 
-    // macOS : icône « modèle » (noire, recolorée par le système). Linux : la barre du haut de
-    // GNOME est sombre, en thème clair comme en thème sombre : icône blanche.
-    #[cfg(target_os = "macos")]
-    let icon = include_bytes!("../icons/tray@2x.png").as_slice();
-    #[cfg(not(target_os = "macos"))]
-    let icon = include_bytes!("../icons/tray-light@2x.png").as_slice();
     TrayIconBuilder::with_id("steno")
-        .icon(tauri::image::Image::from_bytes(icon)?)
+        .icon(tauri::image::Image::from_bytes(tray_icon(false))?)
         .icon_as_template(true)
         .tooltip("Sténo")
         .menu(&menu)
@@ -300,44 +308,41 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, ev| {
             let core = app.state::<crate::AppState>().core.clone();
             match ev.id().as_ref() {
-                "toggle" => {
-                    tauri::async_runtime::spawn(async move {
-                        let r = if core.live_state().meeting.is_some() {
-                            core.stop_meeting().await
-                        } else {
-                            core.start_meeting(None).await.map(|_| ())
-                        };
-                        if let Err(e) = r {
-                            tracing::warn!("{e:#}");
-                        }
-                    });
-                }
+                "toggle" => crate::shortcuts::toggle_listening(app, &core),
                 "room" => {
+                    let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(e) = core.start_meeting_with(None, true).await {
-                            tracing::warn!("{e:#}");
-                        }
+                        let r = core.start_meeting_with(None, true).await.map(|_| ());
+                        crate::actions::finish(&app, Action::StartInPerson, r);
                     });
                 }
                 "pause" => {
                     let paused = core.live_state().state == "paused";
-                    if let Err(e) = core.pause_meeting(!paused) {
-                        tracing::warn!("{e:#}");
-                    }
+                    let action = if paused { Action::Resume } else { Action::Pause };
+                    crate::actions::finish(app, action, core.pause_meeting(!paused));
                 }
+                // The toolkit has already toggled a check item when it is clicked: the menu is
+                // rewritten from the core's state afterwards (`resync`, also in `finish`).
                 "aside" => {
                     let checked = app.state::<TrayItems>().aside.is_checked().unwrap_or(false);
                     core.set_aside(checked);
+                    resync(app);
                 }
                 "confidential" => {
-                    let checked = app.state::<TrayItems>().confidential.is_checked().unwrap_or(false);
-                    if let Err(e) = core.set_live_confidential(checked) {
-                        tracing::warn!("{e:#}");
+                    let items = app.state::<TrayItems>();
+                    let checked = items.confidential.is_checked().unwrap_or(false);
+                    let r = core.set_live_confidential(checked);
+                    if r.is_err() {
+                        // Outside a meeting the checkbox holds the next meeting's choice, which
+                        // `resync` does not rewrite.
+                        let _ = items.confidential.set_checked(!checked);
                     }
+                    crate::actions::finish(app, Action::Confidential(checked), r);
                 }
                 "mute" => {
                     let checked = app.state::<TrayItems>().mute.is_checked().unwrap_or(false);
                     core.set_mic_muted(checked);
+                    resync(app);
                 }
                 "quick" => show_panel(app),
                 id if id.starts_with("req:") => {
@@ -349,12 +354,38 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
                 "live" => show_main(app, Some("/live")),
                 "open" => show_main(app, None),
                 "settings" => show_main(app, Some("/settings")),
-                "quit" => crate::quit(app),
+                "quit" => crate::quit::request_quit(app),
                 _ => {}
             }
         })
         .build(app)?;
     Ok(())
+}
+
+/// The tray icon (PNG) for the listening state.
+///
+/// macOS: the template icon (black, recoloured by the system); listening shows as the title.
+#[cfg(target_os = "macos")]
+fn tray_icon(_listening: bool) -> &'static [u8] {
+    include_bytes!("../icons/tray@2x.png")
+}
+
+/// Linux: StatusNotifier / AppIndicator hosts show the pixmap as it is, on a dark panel (GNOME) or
+/// a light one (KDE Plasma light theme, Xfce, MATE…), and some do not show the title. The icon is
+/// the glyph in white over a dark plate, which reads on both, and carries a red dot while
+/// listening. Generated from the template by `scripts/tray-icons.py`.
+#[cfg(not(target_os = "macos"))]
+fn tray_icon(listening: bool) -> &'static [u8] {
+    if listening { include_bytes!("../icons/tray-linux-listening@2x.png") } else { include_bytes!("../icons/tray-linux@2x.png") }
+}
+
+/// Rewrites the menu from the core's state, even when it looks unchanged: after a click, the
+/// toolkit has already toggled the check item, and a refused change sends no `Live` event.
+pub(crate) fn resync(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let core = app.state::<crate::AppState>().core.clone();
+    refresh(app, &core.live_state());
 }
 
 /// Met à jour le menu et l'icône selon l'état en direct.
@@ -398,14 +429,22 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
         let _ = tray.set_tooltip(Some(format!("Sténo — {status}")));
         // Point rouge à côté de l'icône pendant l'écoute.
         let _ = tray.set_title(if st.meeting.is_some() { Some("●") } else { None });
+        // Linux: the icon itself shows listening (macOS keeps its template icon).
+        #[cfg(not(target_os = "macos"))]
+        if let Some(items) = app.try_state::<TrayItems>()
+            && items.icon_listening.swap(listening, Ordering::SeqCst) != listening
+            && let Ok(icon) = tauri::image::Image::from_bytes(tray_icon(listening))
+        {
+            let _ = tray.set_icon(Some(icon));
+        }
     }
 }
 
 /// Panneau rapide (demande, 5 dernières réponses), en haut à droite de l'écran.
 pub(crate) fn show_panel(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("tray") else { return };
+    let Some((w, _)) = crate::windows::get_or_create(app, "tray", None) else { return };
     let scale = w.scale_factor().unwrap_or(1.0);
-    let size = w.outer_size().unwrap_or(tauri::PhysicalSize::new((360.0 * scale) as u32, (540.0 * scale) as u32));
+    let size = w.outer_size().unwrap_or_else(|_| tauri::LogicalSize::new(360.0, 540.0).to_physical(scale));
     // Monitor under the pointer (the menu bar that was clicked), else the window's monitor.
     let monitor =
         w.cursor_position().ok().and_then(|p| w.monitor_from_point(p.x, p.y).ok().flatten()).or_else(|| w.current_monitor().ok().flatten());
@@ -427,11 +466,15 @@ fn panel_position(origin_x: f64, origin_y: f64, monitor_w: f64, panel_w: f64, sc
 pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-    if let Some(w) = app.get_webview_window("main") {
+    // A window created now opens at `route`, or on the first-run wizard while it is not finished
+    // (the window may have been destroyed during it); one already loaded is told to go there.
+    let onboarded = app.try_state::<crate::AppState>().is_none_or(|s| s.core.onboarded().unwrap_or(true));
+    let initial = route.or(if onboarded { None } else { Some("/onboarding") });
+    if let Some((w, created)) = crate::windows::get_or_create(app, "main", initial) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        if let Some(r) = route {
+        if let (false, Some(r)) = (created, route) {
             let _ = app.emit_to("main", "steno://navigate", serde_json::json!({ "route": r }));
         }
     }
@@ -441,6 +484,8 @@ pub(crate) fn hide_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }
+    // A hidden window may not report losing the focus: the island can show again.
+    crate::island::main_focused(app, false);
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
@@ -490,9 +535,17 @@ mod tests {
 
     #[test]
     fn fixed_labels_follow_settings_language() {
-        assert_eq!(static_labels("fr").quit, "Quitter Sténo");
-        assert_eq!(static_labels("en").quit, "Quit Sténo");
-        assert_eq!(static_labels("en").settings, "Settings…");
+        assert_eq!(static_labels("fr", false).quit, "Quitter Sténo");
+        assert_eq!(static_labels("en", false).quit, "Quit Sténo");
+        assert_eq!(static_labels("en", false).settings, "Settings…");
+    }
+
+    /// With the local model as the main engine, the quick panel item says it takes no question.
+    #[test]
+    fn quick_item_says_when_questions_are_unavailable() {
+        assert_eq!(static_labels("fr", false).quick, "Demande rapide…");
+        assert!(static_labels("fr", true).quick.contains("questions indisponibles avec l'IA locale"));
+        assert!(static_labels("en", true).quick.contains("no questions with the local AI"));
     }
 
     #[test]
@@ -501,5 +554,79 @@ mod tests {
         assert_eq!(panel_position(0.0, 0.0, 2880.0, 720.0, 2.0), (2136.0, 60.0));
         // Secondary monitor on the right (origin x = 2880), shifted upwards.
         assert_eq!(panel_position(2880.0, -200.0, 1920.0, 360.0, 1.0), (4428.0, -170.0));
+    }
+
+    /// Linux tray icons: only built where they are used, so macOS has no unused helpers.
+    #[cfg(not(target_os = "macos"))]
+    mod linux_icon {
+        use super::super::tray_icon;
+
+        /// Decoded icon: width and straight (not premultiplied) RGBA bytes.
+        fn rgba(png: &[u8]) -> (usize, Vec<u8>) {
+            let img = tauri::image::Image::from_bytes(png).unwrap();
+            (img.width() as usize, img.rgba().to_vec())
+        }
+
+        /// Relative luminance (0 to 1, sRGB approximated by gamma 2.2) of `fg` with opacity `a`
+        /// over the opaque background `bg`.
+        fn luminance_over(fg: [u8; 3], a: u8, bg: [u8; 3]) -> f64 {
+            let a = f64::from(a) / 255.0;
+            let channel = |i: usize| (f64::from(fg[i]) * a + f64::from(bg[i]) * (1.0 - a)) / 255.0;
+            0.2126 * channel(0).powf(2.2) + 0.7152 * channel(1).powf(2.2) + 0.0722 * channel(2).powf(2.2)
+        }
+
+        /// Number of pixels of `png` that stand out from the panel colour `bg`: contrast ratio of at
+        /// least 3:1, the WCAG minimum for graphical objects (1.4.11).
+        fn visible_pixels(png: &[u8], bg: [u8; 3]) -> usize {
+            let bg_lum = luminance_over(bg, 255, bg);
+            let contrast = |l: f64| (l.max(bg_lum) + 0.05) / (l.min(bg_lum) + 0.05);
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| contrast(luminance_over([p[0], p[1], p[2]], p[3], bg)) >= 3.0).count()
+        }
+
+        /// Pixels drawn by the glyph itself (the macOS template icon, the source of the others).
+        fn glyph_pixels() -> usize {
+            rgba(include_bytes!("../icons/tray@2x.png")).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count()
+        }
+
+        /// Linux: StatusNotifier / AppIndicator hosts show the pixmap as it is, on a panel that may be
+        /// dark (GNOME) or light (KDE Plasma light theme, Xfce, MATE…). Every variant of the icon must
+        /// keep the whole glyph visible on both.
+        #[test]
+        fn linux_tray_icon_reads_on_light_and_dark_panels() {
+            let glyph = glyph_pixels();
+            assert!(glyph > 100, "{glyph}");
+            let panels = [[255, 255, 255], [0xd6, 0xd6, 0xd6], [0xef, 0xf0, 0xf1], [0x3c, 0x3c, 0x3c], [0x1e, 0x1e, 0x1e], [0, 0, 0]];
+            for listening in [false, true] {
+                for bg in panels {
+                    let seen = visible_pixels(tray_icon(listening), bg);
+                    assert!(seen >= glyph, "listening={listening}, panel {bg:?}: {seen} visible pixels, glyph {glyph}");
+                }
+            }
+        }
+
+        /// Count of clearly red pixels (the listening dot).
+        fn red_pixels(png: &[u8]) -> usize {
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 200 && p[0] >= 160 && p[1] <= 90 && p[2] <= 90).count()
+        }
+
+        /// Linux: some hosts (KDE Plasma) do not show the tray title, so the "●" next to the icon is not
+        /// enough: the icon itself carries a red dot while listening.
+        #[test]
+        fn linux_tray_icon_shows_listening() {
+            assert_eq!(red_pixels(tray_icon(false)), 0);
+            assert!(red_pixels(tray_icon(true)) >= 30, "{}", red_pixels(tray_icon(true)));
+            // Same size, so the panel does not shift when listening starts.
+            assert_eq!(rgba(tray_icon(false)).0, rgba(tray_icon(true)).0);
+        }
+    }
+
+    /// macOS: unchanged, the template icon recoloured by the system in both states (the title
+    /// shows listening).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_tray_icon_is_the_template() {
+        let template = include_bytes!("../icons/tray@2x.png").as_slice();
+        assert_eq!(tray_icon(false), template);
+        assert_eq!(tray_icon(true), template);
     }
 }

@@ -140,7 +140,175 @@ export type MeetingDetail = {
   decisions: Decision[];
   actions: Action[];
   drafts: Draft[];
+  /** Origin of a meeting imported from a `.steno` file; absent for the user's own meetings. */
+  import?: MeetingImport | null;
 };
+
+export type MeetingImport = {
+  /** Name of the person who shared it, when the file gives one. */
+  from: string | null;
+  imported_at: string;
+  /** When the file was written (its revision), RFC 3339 UTC. */
+  exported_at: string;
+};
+
+/** What a `.steno` file holds, a meeting or a project (`inspect_meeting_file`); nothing is written. */
+export type SharePreview = {
+  kind: 'meeting' | 'project';
+  sender: string | null;
+  exported_at: string;
+  transcript: boolean;
+  meetings: SharedMeetingPreview[];
+  /** A meeting file: the local meeting it already is. Always `null` for a project file (each meeting says it). */
+  existing: ExistingMeeting | null;
+  /** A project file: its project, and the local project that has its share id; `null` for a meeting file. */
+  project?: SharedProjectPreview | null;
+  /**
+   * A meeting file not here yet: the user's meetings that took place at the same time, where it may
+   * be merged (the longest overlap first). Empty otherwise.
+   */
+  merge_candidates?: MergeCandidate[];
+};
+
+/**
+ * The local meeting a shared one already is (the user's own, one imported before, or the one it was
+ * merged into: `merged`). `from`: sender named by the file it was imported (or merged) from (`null`
+ * for the user's own meeting). Names are free text, informative only: show both before the user
+ * chooses to update.
+ */
+export type ExistingMeeting = { meeting_id: string; newer: boolean; from: string | null; merged?: boolean };
+
+/** A meeting of the user's that took place while the file's meeting did: where it may be merged. */
+export type MergeCandidate = {
+  meeting_id: string;
+  title: string | null;
+  started_at: string;
+  ended_at: string | null;
+  /** Whole seconds both meetings lasted at the same time. */
+  overlap_seconds: number;
+  confidential: boolean;
+};
+
+/** A meeting file merged into one of the user's meetings (`merge_meeting_file`). */
+export type MergeOutcome = {
+  meeting_id: string;
+  sentences_added: number;
+  /** Sentences of the file the meeting already had (its own kept). */
+  sentences_skipped_as_duplicates: number;
+  actions_added: number;
+  decisions_added: number;
+  refs_added: number;
+  /** A new summary is queued (as « Régénérer » does). */
+  summary_queued: boolean;
+};
+
+export type SharedMeetingPreview = {
+  share_id: string;
+  title: string;
+  started_at: string;
+  ended_at: string | null;
+  segments: number;
+  decisions: number;
+  actions: number;
+  /** The summary's links to code and tools. */
+  refs: number;
+  /** The local meeting it already is. */
+  existing?: ExistingMeeting | null;
+};
+
+/** The project of a `.steno` project file, and the local project that has its share id (where its meetings go by default). */
+export type SharedProjectPreview = {
+  share_id: string;
+  name: string;
+  existing: { project_id: number; name: string; archived: boolean } | null;
+};
+
+export type ImportOutcome = { meeting_id: string; status: 'created' | 'existing' | 'updated' };
+
+/** A meeting of a project left out of its `.steno` file, named before the file is written. */
+export type LeftOutMeeting = { meeting_id: string; title: string | null; started_at: string; reason: 'confidential' | 'live' };
+
+/** What a project's `.steno` file would hold now (`preview_project_file`); nothing is written. */
+export type ProjectFilePreview = { meetings: number; left_out: LeftOutMeeting[] };
+
+/** A project's `.steno` file (`export_project_file`): the file in base64 and the meetings left out of it. */
+export type ProjectFileExport = { data: string; left_out: LeftOutMeeting[] };
+
+/** A project file imported: the project (`project_created`: made by this import) and each of its meetings. */
+export type ProjectImportOutcome = { project_id: number; project_created: boolean; meetings: ImportOutcome[] };
+
+/** Why an item of a bulk deletion is left out. */
+export type BulkSkipReason = 'live' | 'planned' | 'not_found' | 'failed';
+
+/** An item left out of a bulk deletion: never deleted, never silently. */
+export type BulkSkipped<Id> = {
+  id: Id;
+  /** The meeting's title or the project's name; `null` when there is none, or not found. */
+  title: string | null;
+  reason: BulkSkipReason;
+};
+
+/**
+ * Several meetings (`Id` = string) or projects (`Id` = number) deleted at once, or what would be
+ * (preview): `deleted` in the order given, `skipped` with the reason.
+ */
+export type BulkOutcome<Id> = {
+  deleted: Id[];
+  skipped: BulkSkipped<Id>[];
+  /** Projects only: meetings of the deleted projects, deleted with them or detached. */
+  meetings?: number;
+};
+
+/** A `.steno` file read from a path (`open_meeting_file`): its content, imported as previewed. */
+export type OpenedMeetingFile = {
+  /** The file as read, in base64: what `import_meeting_file` takes. */
+  data: string;
+  preview: SharePreview;
+};
+
+/** The items shared at once in one archive: meetings, or projects (with their meetings). */
+export type ShareSelection = { meetingIds: string[] } | { projectIds: number[] };
+
+/** A selected item left out of the archive, named before it is written. */
+export type SelectionLeftOut = {
+  /** The meeting's id, or the project's. */
+  id: string | number;
+  /** The meeting's title or the project's name; `null` when there is none, or not found. */
+  title: string | null;
+  reason: 'confidential' | 'planned' | 'live' | 'not_found';
+};
+
+/** What sharing a selection does (`preview_share_selection`: nothing written; or once written). */
+export type SelectionShare = {
+  /** `.steno` files in the archive: one per meeting, or per project. */
+  files: number;
+  left_out: SelectionLeftOut[];
+  /** Projects only: their meetings left out of their files. */
+  meetings_left_out: LeftOutMeeting[];
+};
+
+/** The archive of a selection (`export_selection_archive`), in base64, with its proposed name. */
+export type SelectionArchive = SelectionShare & { data: string; name: string };
+
+/** The archive of a selection saved by the app (`save_selection_archive`). */
+export type SavedSelectionArchive = SelectionShare & { path: string };
+
+/** A `.steno` file of an archive (`inspect_archive`): what it holds, or why it cannot be read. */
+export type ArchiveFilePreview = { name: string; preview: SharePreview | null; error: string | null };
+
+/** What an archive of `.steno` files holds, file by file, in its order. */
+export type ArchivePreview = { files: ArchiveFilePreview[] };
+
+/** What importing a file of an archive did: a meeting file, a project file, or why it was not imported. */
+export type ArchiveFileOutcome = {
+  name: string;
+  meeting: ImportOutcome | null;
+  project: ProjectImportOutcome | null;
+  error: string | null;
+};
+
+/** What importing an archive did (`import_archive`), file by file. */
+export type ArchiveImportOutcome = { files: ArchiveFileOutcome[] };
 
 export type SearchHit = {
   meeting_id: string;
@@ -309,6 +477,8 @@ export type Settings = {
     use_skills: boolean;
     /** Agent de secours quand le quota de l'agent choisi est épuisé (identifiant ; vide = désactivé). */
     quota_backup?: string;
+    /** Modèle local (identifiant du catalogue) qui rédige les comptes rendus avec l'agent `local` ; vide = celui par défaut. */
+    local_model: string;
   };
   voice: {
     wake_word: string;
@@ -336,6 +506,8 @@ export type Settings = {
     shortcuts: { toggle: string; aside: string; quick_note: string };
     /** Retranscription de fin de réunion, langue imposée (`fr`…) ; `off` = transcription du direct. `auto` (default): the interface language. */
     final_transcription?: string;
+    /** macOS: island at the top centre of the screen while listening (the core fills it in: on by default). */
+    island: boolean;
   };
   correlation: { mode: 'off' | 'on_demand' | 'auto'; budget: number; exclude_words: string[] };
   privacy: {
@@ -347,6 +519,8 @@ export type Settings = {
     consent_reminder: boolean;
     /** Message d'information à coller dans le chat de l'appel. */
     consent_message: string;
+    /** Compte rendu par l'IA locale pour les réunions confidentielles (D-001), si un modèle est téléchargé. */
+    confidential_local_summary: boolean;
   };
   profile: { name: string; role: string; team: string; jira_key_pattern: string; theme?: 'auto' | 'light' | 'dark'; language?: 'auto' | 'fr' | 'en' };
   /** Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso (enregistrés sur cet ordinateur). */
@@ -399,6 +573,15 @@ export type MeetingContext = {
   series_project_id?: number | null;
   /** Le compte rendu ou la corrélation attend le retour du quota de l'agent. */
   quota?: QuotaWait | null;
+  /** Summary and correlation being written, or queued to start now (not those waiting for `report_at` or `quota`). */
+  in_progress?: ('report' | 'correlate')[];
+  /** The meeting's last summary or correlation, when it failed: which, and why (in the user's language). */
+  failure?: JobFailure | null;
+};
+
+export type JobFailure = {
+  kind: 'report' | 'correlate';
+  error: string;
 };
 
 /** Tâche en attente du quota de l'agent : laquelle, l'agent (nom affiché) et le prochain essai (UTC). */
@@ -414,6 +597,8 @@ export type MeetingFilter = {
   to?: string;
   correlated?: boolean;
   openActions?: boolean;
+  /** `false`: leaves out the planned meetings; `true`: only them. */
+  planned?: boolean;
   /** Réunions de ce projet seulement. */
   projectId?: number;
   /** Réunions sans projet seulement (ignoré avec `projectId`). */
@@ -521,6 +706,18 @@ export type ProjectDetail = Project & {
   status?: ProjectStatus | null;
   /** Séries du calendrier dont les occurrences rejoignent le projet. */
   series?: { series: string; title: string }[];
+  /** Last status update while it waits or runs, or when it failed. */
+  status_job?: ProjectJob | null;
+  /** Last check of the open actions while it waits or runs, or when it failed. */
+  check_job?: ProjectJob | null;
+};
+/** A project's job, shown until a run of it ends well (or is cancelled). */
+export type ProjectJob = {
+  state: 'pending' | 'running' | 'error';
+  /** Why it failed (`error`), or why it waits (`pending`: agent out of quota), in the user's language. */
+  error: string | null;
+  /** When it failed. */
+  finished_at: string | null;
 };
 /** Brief avant une réunion du projet, sans IA. */
 export type ProjectBrief = {
@@ -559,6 +756,67 @@ export type ProjectReport = {
   markdown: string;
 };
 
+// --- IA locale (comptes rendus) ---
+
+/** Ce que permettent les agents des réglages (`agent_capabilities`). */
+export type AgentCapabilities = {
+  /** L'IA locale est le moteur principal : elle ne rédige que les comptes rendus. */
+  local_only: boolean;
+  /** Questions, corrélation, vérification des actions, état du projet, formats, préparation. */
+  agent_features: boolean;
+  /** Les comptes rendus sont rédigés par l'IA locale. */
+  local_summary: boolean;
+  /** Une réunion confidentielle a un compte rendu rédigé par l'IA locale (D-001). */
+  confidential_summary: boolean;
+};
+
+export type LocalModelQuality = { score: number; passed: boolean; minutes: number | null; measured_on: string };
+
+/** Entrée du catalogue (`agent/local-models.json`) et son état sur cette machine. */
+export type LocalModelEntry = {
+  id: string;
+  name: string;
+  /** Famille du modèle (Ministral 3, Qwen3…) : les réglages regroupent le catalogue par famille. */
+  family: string;
+  size_class: 'fast' | 'balanced' | 'best' | string;
+  file: string;
+  url: string;
+  sha256: string;
+  /** Octets. */
+  size: number;
+  license: string;
+  author: string;
+  languages: string[];
+  params_b: number;
+  min_ram_gb: number;
+  n_ctx: number;
+  quality: LocalModelQuality | null;
+  installed: boolean;
+  /** `ok`, `slow` (sur le processeur) ou `insufficient`. */
+  verdict: 'ok' | 'slow' | 'insufficient';
+  minutes_per_meeting: number | null;
+};
+
+export type LocalDownload = {
+  model: string;
+  received: number;
+  total: number;
+  state: 'downloading' | 'verifying' | 'done' | 'failed' | 'cancelled';
+  error: string | null;
+};
+
+export type LocalModelStatus = {
+  /** Modèle choisi dans les réglages. */
+  active: string;
+  models: LocalModelEntry[];
+  /** Le programme `steno-llm` (livré avec l'app) est présent. */
+  helper: boolean;
+  machine: { ram_gb: number | null; cores: number; apple_silicon: boolean; cpu_supported: boolean };
+  download: LocalDownload | null;
+  /** Le catalogue vient de `agent/local-models.json` du dossier des données, pas de Sténo. */
+  catalog_overridden: boolean;
+};
+
 // --- Événements ---
 
 export type EventMap = {
@@ -571,5 +829,10 @@ export type EventMap = {
   'steno://update': UpdateStatus;
   'steno://navigate': { route: string };
   'steno://settings': Settings;
+  'steno://local-model': LocalDownload;
+  /** `.steno` files received from the OS wait for the main window (`take_opened_files`). */
+  'steno://opened-files': null;
+  /** Sent to the island window (macOS): expanded or not, and the camera notch it merges with (points). */
+  'steno://island': { expanded: boolean; notch?: { width: number; height: number } | null };
 };
 export type EventName = keyof EventMap;

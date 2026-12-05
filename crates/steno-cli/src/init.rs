@@ -3,6 +3,7 @@
 use anyhow::Result;
 use std::io::Write;
 use steno_core::core::Core;
+use steno_core::model::CorrelationMode;
 
 fn ask(q: &str, default: &str) -> std::io::Result<String> {
     out!("{q}{} ", if default.is_empty() { String::new() } else { format!(" [{default}]") })?;
@@ -60,7 +61,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
         s.agent.provider = choice.clone();
     }
     if choice == "custom" {
-        s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {run_dir})", &s.agent.custom_command)?;
+        s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {effort}, {run_dir})", &s.agent.custom_command)?;
     }
     s = core.save_settings(s)?;
     if yes("   Tester l'agent maintenant (un petit appel) ?", true)? {
@@ -146,9 +147,9 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
 
     // 6. Corrélation
     outln!("6/6 — Corrélation avec la codebase et les connecteurs")?;
-    let m = ask("   Mode : off / on_demand / auto", &s.correlation.mode)?;
-    if ["off", "on_demand", "auto"].contains(&m.as_str()) {
-        s.correlation.mode = m;
+    let m = ask("   Mode : off / on_demand / auto", s.correlation.mode.as_str())?;
+    if let Some(mode) = CorrelationMode::parse(&m) {
+        s.correlation.mode = mode;
     }
     core.save_settings(s)?;
     outln!("\n✅ Terminé. Lancez `steno doctor` pour tout vérifier.")?;

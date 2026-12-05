@@ -15,11 +15,25 @@ const O_TIME_S: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit
 const O_DAY: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
 const O_SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
 const O_FULL: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+const O_LONG: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
+
+/**
+ * A date-only `YYYY-MM-DD` (an action's due date) is a calendar day: built at local midnight,
+ * whereas `new Date()` reads it as UTC midnight, the day before west of UTC (#428). An
+ * impossible day gives an invalid date. Any other value is parsed by `new Date()`.
+ */
+export function calendarDate(s: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return new Date(s);
+  const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const date = new Date(y, mo, d);
+  return date.getFullYear() === y && date.getMonth() === mo && date.getDate() === d ? date : new Date(NaN);
+}
 
 /** Formate une date ISO ; une valeur qui n'est pas une date (ex. « vendredi ») est rendue telle quelle. */
 function safe(o: Intl.DateTimeFormatOptions, iso: string | null | undefined): string {
   if (!iso) return '';
-  const d = new Date(iso);
+  const d = calendarDate(iso);
   return Number.isFinite(d.getTime()) ? dtf(o).format(d) : String(iso);
 }
 
@@ -27,6 +41,8 @@ export const time = (iso: string | null | undefined) => safe(O_TIME, iso);
 export const timeS = (iso: string | null | undefined) => safe(O_TIME_S, iso);
 export const shortDate = (iso: string) => safe(O_SHORT, iso);
 export const fullDate = (iso: string) => cap(safe(O_FULL, iso));
+/** « 24 novembre 2026 », within a sentence. */
+export const longDate = (iso: string) => safe(O_LONG, iso);
 
 export function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -66,6 +82,11 @@ export function shortDuration(fromIso: string | null, toIso: string | null): str
   if (!fromIso || !toIso) return null;
   const s = Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000);
   if (!Number.isFinite(s) || s < 0) return null;
+  return secondsDuration(s);
+}
+
+/** Short duration from a number of seconds: "45 s", "1 min 30 s", "10 min". */
+export function secondsDuration(s: number): string {
   if (s < 60) return t('{s} s', { s });
   const m = Math.floor(s / 60);
   return s % 60 ? t('{m} min {s} s', { m, s: s % 60 }) : t('{m} min', { m });
