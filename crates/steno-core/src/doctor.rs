@@ -62,10 +62,88 @@ fn flatpak_apps() -> Vec<String> {
 /// (Snap compris, via `/snap/bin`) ou le préfixe (sans casse) d'une app Flatpak installée.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
 pub(crate) fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: impl Fn(&str) -> bool) -> bool {
-    bundles.iter().any(|b| {
-        let lower = b.to_lowercase();
-        (!b.contains('/') && in_path(b)) || flatpaks.iter().any(|f| f.to_lowercase().starts_with(&lower))
-    })
+    bundles.iter().any(|b| !b.contains('/') && in_path(b)) || matches_installed_app(bundles, flatpaks)
+}
+
+/// One of the installed apps' identifiers (macOS bundle identifiers, Flatpak application ids)
+/// belongs to the call app whose `bundles` are given, by the rule call detection uses: a
+/// prefix, case ignored ([`steno_protocol::bundle_match_length`]).
+pub(crate) fn matches_installed_app(bundles: &[String], installed: &[String]) -> bool {
+    installed.iter().any(|id| steno_protocol::bundle_match_length(bundles, id).is_some())
+}
+
+/// Spotlight query for the apps whose bundle identifier starts with one of `prefixes`, case
+/// ignored (`None` without a non-empty prefix). `\`, `'` and `*` are escaped, so a prefix is
+/// matched as written.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+pub(crate) fn spotlight_query(prefixes: &[String]) -> Option<String> {
+    let terms: Vec<String> = prefixes
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let escaped = p.replace('\\', "\\\\").replace('\'', "\\'").replace('*', "\\*");
+            format!("kMDItemCFBundleIdentifier == '{escaped}*'c")
+        })
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" || "))
+}
+
+/// App bundles (`*.app` folders) directly in each of `dirs`, or in one of their subfolders that
+/// is not itself an app (`/Applications/Utilities`); a missing folder is skipped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+pub(crate) fn app_bundles_in(dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    fn is_app(p: &std::path::Path) -> bool {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    }
+    fn subdirs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+    }
+    let mut apps = vec![];
+    for dir in dirs {
+        for p in subdirs(dir) {
+            if is_app(&p) {
+                apps.push(p);
+            } else {
+                apps.extend(subdirs(&p).into_iter().filter(|q| is_app(q)));
+            }
+        }
+    }
+    apps
+}
+
+/// Bundle identifier of an installed app (`CFBundleIdentifier` of its `Info.plist`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+fn bundle_identifier(app: &std::path::Path) -> Option<String> {
+    let out = crate::paths::command("plutil")
+        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+        .arg(app.join("Contents").join("Info.plist"))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
+/// Bundle identifiers of the installed apps that may belong to a call app with one of
+/// `prefixes`: those Spotlight finds by prefix, or, when it finds none (indexing off, as on
+/// some managed Macs), those of every app in the usual application folders.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+fn macos_installed_bundle_ids(prefixes: &[String]) -> Vec<String> {
+    let Some(query) = spotlight_query(prefixes) else { return vec![] };
+    let mut apps: Vec<std::path::PathBuf> = crate::paths::command("mdfind")
+        .arg(query)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(Into::into).collect())
+        .unwrap_or_default();
+    if apps.is_empty() {
+        let mut folders = vec![std::path::PathBuf::from("/Applications"), std::path::PathBuf::from("/System/Applications")];
+        folders.extend(dirs::home_dir().map(|h| h.join("Applications")));
+        apps = app_bundles_in(&folders);
+    }
+    apps.iter().filter_map(|a| bundle_identifier(a)).collect()
 }
 
 /// Le dossier des modèles contient Parakeet (sous-dossier dont le nom contient « parakeet »).
@@ -327,16 +405,10 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             )),
             None => v.push(item("macOS", "warn", "version inconnue", None)),
         }
-        // Apps de visio surveillées : lesquelles sont installées (recherche Spotlight par bundle).
-        v.push(call_apps_item(core, |app| {
-            app.bundles.iter().any(|b| {
-                crate::paths::command("mdfind")
-                    .arg(format!("kMDItemCFBundleIdentifier == '{b}'"))
-                    .output()
-                    .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
-                    .unwrap_or(false)
-            })
-        }));
+        // Watched call apps: which are installed, matched by bundle prefix as call detection does.
+        let prefixes: Vec<String> = core.settings().audio.call_apps.into_iter().filter(|a| a.enabled).flat_map(|a| a.bundles).collect();
+        let installed = macos_installed_bundle_ids(&prefixes);
+        v.push(call_apps_item(core, |app| matches_installed_app(&app.bundles, &installed)));
     }
     #[cfg(target_os = "linux")]
     linux_checks(core, &mut v);
@@ -550,6 +622,46 @@ mod tests {
         assert!(linux_app_installed(&b(&["slack", "com.slack.slack"]), &flatpaks, path), "préfixe sans casse");
         assert!(linux_app_installed(&b(&["zoom", "us.zoom"]), &flatpaks, path));
         assert!(!linux_app_installed(&b(&["discord", "com.discordapp.Discord"]), &flatpaks, path));
+    }
+
+    #[test]
+    fn macos_call_app_installed_by_bundle_prefix() {
+        let b = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let installed = b(&["com.example.meet.desktop", "org.example.Chat"]);
+        assert!(matches_installed_app(&b(&["com.example.meet"]), &installed), "prefix of an installed app's identifier");
+        assert!(matches_installed_app(&b(&["com.example.nope", "org.example.chat"]), &installed), "case ignored, as the sidecar");
+        assert!(!matches_installed_app(&b(&["com.example.meet.desktop.helper"]), &installed));
+        assert!(!matches_installed_app(&b(&[""]), &installed), "an empty prefix matches nothing");
+        assert!(!matches_installed_app(&b(&["com.example.meet"]), &[]));
+    }
+
+    #[test]
+    fn spotlight_query_matches_bundle_prefixes() {
+        let b = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(spotlight_query(&b(&["com.example.meet"])).as_deref(), Some("kMDItemCFBundleIdentifier == 'com.example.meet*'c"));
+        assert_eq!(
+            spotlight_query(&b(&["com.example.it's", "", r"org.example\x*"])).as_deref(),
+            Some(r"kMDItemCFBundleIdentifier == 'com.example.it\'s*'c || kMDItemCFBundleIdentifier == 'org.example\\x\**'c"),
+            "quote, backslash and star escaped, empty prefixes skipped"
+        );
+        assert_eq!(spotlight_query(&b(&["", ""])), None);
+    }
+
+    #[test]
+    fn app_bundles_listed_in_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let apps = d.path().join("Applications");
+        std::fs::create_dir_all(apps.join("Example Meet.app/Contents")).unwrap();
+        std::fs::create_dir_all(apps.join("Utilities/Example Chat.APP")).unwrap();
+        std::fs::create_dir_all(apps.join("Example Suite.app/Contents/Helpers/Inner.app")).unwrap();
+        std::fs::write(apps.join("notes.app"), b"").unwrap();
+        let mut found = app_bundles_in(&[apps.clone(), d.path().join("absent")]);
+        found.sort();
+        assert_eq!(
+            found,
+            vec![apps.join("Example Meet.app"), apps.join("Example Suite.app"), apps.join("Utilities/Example Chat.APP")],
+            "apps one folder deep, not inside another app, not files"
+        );
     }
 
     #[test]
