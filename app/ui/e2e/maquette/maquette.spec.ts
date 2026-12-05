@@ -300,6 +300,33 @@ test.describe('écoute', () => {
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
   });
 
+  test('live feed: "Afficher la réponse" keeps the focus and toggles the answer (#290)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await live.getByLabel('Demander à Sténo').fill('Où en est le ticket APP-1234 ?');
+    await live.getByRole('button', { name: 'Envoyer' }).click();
+    const card = live.locator('article.req', { hasText: 'Où en est le ticket APP-1234 ?' });
+    await expect(card.getByText('Terminée', { exact: true })).toBeVisible({ timeout: 8000 });
+
+    const toggle = card.getByRole('button', { name: /Afficher la réponse/ });
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    const hide = card.getByRole('button', { name: /Masquer la réponse/ });
+    await expect(hide).toBeFocused();
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    // The next Tab goes into the answer just opened, not back to the sidebar.
+    await page.keyboard.press('Tab');
+    await expect(card.getByRole('link', { name: 'APP-1251', exact: true })).toBeFocused();
+
+    await hide.focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { name: /Afficher la réponse/ })).toBeFocused();
+    await expect(card.getByRole('link', { name: 'APP-1251', exact: true })).toHaveCount(0);
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
   test('sidebar: listening, pending requests and the live meeting have text for screen readers (#269)', async ({ page }) => {
     await open(page, '/live');
     await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
