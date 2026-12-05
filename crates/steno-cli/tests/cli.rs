@@ -683,6 +683,42 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// `steno simulate --speed N` records every segment of the file, even after a pause longer than
+/// a few seconds of real time, and ends the meeting once the file is finished (#339).
+#[test]
+fn simulate_at_a_real_pace_records_segments_after_a_long_pause() {
+    let h = std::env::temp_dir().join(format!("steno-cli-simulate-pace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    // A 10 s gap in the file: 5 s of real time at speed 2.
+    let file = h.join("pause.jsonl");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"type": "teams_call", "active": true, "title": "Point Tortue"}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:01+01:00", "t0": 0.0, "t1": 1.0, "channel": "them", "text": "Le prototype du jardin partagé est prêt.", "private": false}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:11+01:00", "t0": 10.0, "t1": 11.0, "channel": "them", "text": "Les arrosoirs arrivent jeudi matin.", "private": false}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:12+01:00", "t0": 11.2, "t1": 12.0, "channel": "them", "text": "La serre ouvre lundi prochain.", "private": false}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let out = steno(&h).args(["simulate", file.to_str().unwrap(), "--speed", "2", "--timeout", "60"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "simulate: {err}");
+    let id = meeting_id(&h);
+    let out = steno(&h).args(["export", &id, "--format", "txt"]).output().unwrap();
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let sentences = ["Le prototype du jardin partagé est prêt.", "Les arrosoirs arrivent jeudi matin.", "La serre ouvre lundi prochain."];
+    for sentence in sentences {
+        assert!(txt.contains(sentence), "missing {sentence:?}: {txt}\n{err}");
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// Back on an older Sténo after a migration: the CLI says, in the user's language, that the
 /// database comes from a newer version and that the data is intact, not a migration library error.
 #[test]

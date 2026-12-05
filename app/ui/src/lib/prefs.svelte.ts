@@ -2,8 +2,8 @@
 // noms des apps de visio).
 
 import { api, onEvent } from './api';
-import { DEFAULT_CALL_APPS, consentMessage, formatShortcut, normalizeSettings, notePhrase, searchPhrase, stopPhrase } from './listening';
-import type { CallApp, Settings } from './types';
+import { DEFAULT_CALL_APPS, consentMessage, formatShortcut, globalShortcutsUsable, normalizeSettings, notePhrase, searchPhrase, stopPhrase } from './listening';
+import type { CallApp, Permissions, Settings } from './types';
 import { setLang, t } from './i18n.svelte';
 
 export const prefs = $state({
@@ -22,6 +22,8 @@ export const prefs = $state({
   consentReminder: true,
   /** Saved message; read it through `consentMessage()` so a never-edited default follows the language. */
   consentMessage: '',
+  /** The global toggle shortcut works (false under Wayland or when registration failed). */
+  globalShortcuts: true,
 });
 
 export function setPrefs(s: Settings): void {
@@ -38,14 +40,28 @@ export function setPrefs(s: Settings): void {
   if (Array.isArray(s.audio.call_apps)) prefs.callApps = s.audio.call_apps.map((a) => ({ ...a }));
 }
 
+/** Records whether the app's global shortcuts work (`get_permissions`); `null`: unknown. */
+export function setShortcutPermissions(p: Pick<Permissions, 'session' | 'global_shortcuts'> | null): void {
+  prefs.globalShortcuts = globalShortcutsUsable(p);
+}
+
+function loadShortcutPermissions(): void {
+  api.getPermissions().then(setShortcutPermissions).catch(() => {});
+}
+
 let started = false;
 export function loadPrefs(): void {
   if (started) return;
   started = true;
   api.getSettings().then(setPrefs).catch(() => {});
+  loadShortcutPermissions();
   // Settings saved in another window (main window ↔ menu bar panel, which stays loaded in
-  // the background): language, wake word and shortcuts follow.
-  onEvent('steno://settings', (s) => setPrefs(normalizeSettings(s)));
+  // the background): language, wake word and shortcuts follow. Saved shortcuts are registered
+  // again, so whether they work is asked again too.
+  onEvent('steno://settings', (s) => {
+    setPrefs(normalizeSettings(s));
+    loadShortcutPermissions();
+  });
 }
 
 /** Consent message to copy into the call's chat, in the interface language unless edited. */
@@ -54,9 +70,14 @@ export function consentToCopy(lang?: string | null): string {
   return consentMessage(prefs.consentMessage, lang);
 }
 
+/** The toggle shortcut to show (« ⌃⌥S »), or `''` when none is set or global shortcuts do not work. */
+export function toggleShortcut(): string {
+  return prefs.globalShortcuts ? formatShortcut(prefs.toggle) : '';
+}
+
 /** « Pour arrêter : bouton, ⌃⌥S, ou dites « Sténo, arrête l’écoute » ». */
 export function stopHint(): string {
-  const sc = formatShortcut(prefs.toggle);
+  const sc = toggleShortcut();
   const phrase = stopPhrase(prefs.wake, { stop: prefs.stopVerbs });
   return sc
     ? t('Pour arrêter : bouton, {shortcut}, ou dites « {phrase} »', { shortcut: sc, phrase })
