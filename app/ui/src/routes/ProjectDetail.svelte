@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
   import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
@@ -448,23 +448,32 @@
     }
   }
 
-  // Project status written by the agent, rewritten after each new summary once asked for.
-  let refreshingSince = $state<number | null>(null);
-  const refreshing = $derived(
-    refreshingSince !== null && !(project?.status && Date.parse(project.status.updated_at) >= refreshingSince - 2000),
-  );
-  async function refreshStatus() {
+  // A project job is in progress while the core says so (it survives leaving the page), and
+  // while the command that queues it has not answered yet. The core tells when it ends
+  // (`steno://meetings`), success or failure: no timer.
+  const inProgress = (job: ProjectJob | null | undefined) => job?.state === 'pending' || job?.state === 'running';
+  async function startJob(queue: () => Promise<unknown>, setStarting: (on: boolean) => void): Promise<boolean> {
+    setStarting(true);
     try {
-      await api.refreshProjectStatus(id);
-      const since = Date.now();
-      refreshingSince = since;
-      // The job may fail (a notification says why): the button comes back after a while.
-      setTimeout(() => {
-        if (refreshingSince === since) refreshingSince = null;
-      }, 180_000);
+      await queue();
+      await load();
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
+    } finally {
+      setStarting(false);
     }
+  }
+
+  const STATUS_FAILED = tk('Échec de la dernière mise à jour : {error}');
+  const CHECK_FAILED = tk('Échec de la dernière vérification : {error}');
+
+  // Project status written by the agent, rewritten after each new summary once asked for.
+  let startingStatus = $state(false);
+  const refreshing = $derived(startingStatus || inProgress(project?.status_job));
+  async function refreshStatus() {
+    await startJob(() => api.refreshProjectStatus(id), (on) => (startingStatus = on));
   }
   async function applyProposal() {
     const shown = project?.status?.context_proposal;
@@ -494,22 +503,11 @@
     not_started: tk('Pas commencée'),
     unknown: tk('Rien trouvé'),
   };
-  let checkingSince = $state<number | null>(null);
-  const checking = $derived(
-    checkingSince !== null && !openActions.some((a) => a.check && Date.parse(a.check.checked_at) >= checkingSince! - 2000),
-  );
+  let startingCheck = $state(false);
+  const checking = $derived(startingCheck || inProgress(project?.check_job));
   async function checkActions() {
-    try {
-      await api.checkProjectActions(id);
-      const since = Date.now();
-      checkingSince = since;
-      // The job may fail (a notification says why): the button comes back after a while.
-      setTimeout(() => {
-        if (checkingSince === since) checkingSince = null;
-      }, 180_000);
+    if (await startJob(() => api.checkProjectActions(id), (on) => (startingCheck = on))) {
       toast(t('L’agent vérifie les actions en attente, en lecture seule. Ses propositions s’affichent ici.'));
-    } catch (e) {
-      toastError(e);
     }
   }
   async function dismissCheck(a: Action) {
@@ -691,6 +689,7 @@
               </AgentGate>
             {/if}
           </div>
+          {@render jobNote(project.status_job, STATUS_FAILED)}
           {@render proposal()}
           <article class="rcard" aria-label={t('État du projet')}>
             <Markdown source={project.status.markdown} compact />
@@ -709,6 +708,7 @@
                   <button class="btn sm primary" onclick={refreshStatus} disabled={off || refreshing}><Icon name="agent" size={13} />{refreshing ? t('Rédaction…') : t('Rédiger l’état du projet')}</button>
                 {/snippet}
               </AgentGate>
+              {@render jobNote(project.status_job, STATUS_FAILED)}
             {:else}
               <p class="small faint">{t('Il faut au moins un compte rendu dans le projet.')}</p>
             {/if}
@@ -744,6 +744,7 @@
             </AgentGate>
           {/if}
         </div>
+        {#if openActions.length}{@render jobNote(project.check_job, CHECK_FAILED)}{/if}
         {#if shownActions.length}
           <ul class="list">
             {#each shownActions as a (a.id)}
@@ -965,6 +966,16 @@
   </div>
 {/if}
 
+<!-- Why the project's last job failed, or why it waits: shown on the page, not only in a
+     notification that goes away (or never shows). -->
+{#snippet jobNote(job: ProjectJob | null | undefined, failed: string)}
+  {#if job?.state === 'error'}
+    <p class="jobnote err small" role="status"><Icon name="warn" size={13} />{t(failed, { error: job.error ?? '' })}</p>
+  {:else if job?.state === 'pending' && job.error}
+    <p class="jobnote small faint" role="status"><Icon name="clock" size={13} />{t('En attente : {error}', { error: job.error })}</p>
+  {/if}
+{/snippet}
+
 {#snippet proposal()}
   {#if project?.status?.context_proposal}
     <section class="proposal" aria-label={t('Mise à jour du contexte de base proposée')}>
@@ -1016,6 +1027,8 @@
   .evidence { color: var(--text-2); flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
   .cacts { display: inline-flex; gap: 4px; margin-left: auto; }
   .filters .input { width: auto; height: 30px; font-size: 12.5px; }
+  .jobnote { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+  .jobnote.err { color: var(--err); }
   .list { list-style: none; margin: 0; padding: 4px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
   .list li { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
   .list li:first-child { border-top: 0; }

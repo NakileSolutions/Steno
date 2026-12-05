@@ -926,7 +926,14 @@ type ProjectFile = { id: number; project_id: number; name: string; kind: string;
 type ProjectDetail = Project & { files: ProjectFile[]; doc_chars: number;
   doc_limit: number /* characters of documents sent with each report; beyond, the last ones are left out */;
   status?: ProjectStatus | null /* absent until the user first asks for it */;
-  series?: { series: string; title: string }[] /* calendar series whose occurrences join it */ };
+  series?: { series: string; title: string }[] /* calendar series whose occurrences join it */;
+  status_job?: ProjectJob | null /* last `project_status` job while it waits or runs, or when it failed */;
+  check_job?: ProjectJob | null /* last `check_actions` job, the same way */ };
+// A project's job, shown until a run of it ends well or is cancelled (then `null`). The core emits
+// `steno://meetings` each time a run of it ends, whatever the outcome, once the job is recorded.
+type ProjectJob = { state: "pending" | "running" | "error";
+  error: string | null /* why it failed, or why it waits (agent out of quota), in the user's language */;
+  finished_at: string | null /* when it failed */ };
 type ProjectBrief = { last_meeting: { id: string; title: string | null; started_at: string } | null;
   decisions: Decision[] /* standing ones */; questions: string /* markdown */; actions: Action[] };
 type ProjectStatus = { markdown: string; updated_at: string;
@@ -1021,7 +1028,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `import_archive` | `data: string` (base64, 32 MB at most), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ArchiveImportOutcome`: each file imported in its own transaction ("`.steno` files", Archives): a meeting file as by `import_meeting_file`, into `projectId` (none: no project); a project file as by `import_project_file`, into the project already imported from a file of the same project when it is not archived, otherwise into a new one; `confidential` and `update` as there. A file that cannot be read, or whose import fails, is listed with its reason and nothing of it is written; the others are imported. Never merged. One `steno://meetings` at the end, when something was written. Refused, writing nothing, for an unknown or archived `projectId`, and as `inspect_archive` refuses the archive |
 | `print_window` | — | `null` (app : impression de la fenêtre, donc PDF ; hors app : `window.print()` côté interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
-| `search` | `query, projectId?: number` | `SearchHit[]`. With `projectId`: that project's meetings only |
+| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 summary hits (`report`), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
 | `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
 | `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |
