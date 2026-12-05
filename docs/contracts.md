@@ -2029,6 +2029,12 @@ on a single line (`steno_core::checked_line`). Unknown arguments are ignored. Th
 `to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
 `null` or empty) but does not parse is a tool error, never dropped.
 
+A successful tool result's `content` holds its value as compact JSON (also in `structuredContent`).
+`get_transcript` answers one page of segments: `offset` (default 0) and `limit` (default 150, at
+most 500, a larger one is lowered to 500; 0 is refused) are non-negative integers (a string of
+digits is accepted); the result carries `total` (segments in the window) and `next_offset`, the
+`offset` of the next page, `null` on the last one.
+
 `list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
 before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.
 `offset` (default 0) and `limit` (default 100, at most 500, a larger one is lowered to 500; 0 is

@@ -18,6 +18,12 @@ const SUPPORTED: &[&str] = &[PROTOCOL];
 /// Longest message read, in bytes: a request is far shorter. A longer line is answered with an
 /// error, and the next one is read.
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// Segments of a `get_transcript` page when the call gives no `limit`: about 20 KB of JSON, so
+/// that an answer stays well under what MCP clients accept from a tool (Claude Code warns above
+/// 10,000 tokens).
+const TRANSCRIPT_PAGE: usize = 150;
+/// Most segments of a `get_transcript` page, whatever `limit` asks for.
+const MAX_TRANSCRIPT_PAGE: usize = 500;
 /// Actions or decisions of a `list_actions` / `list_decisions` page when the call gives no
 /// `limit`: a long history in one answer would go past what MCP clients accept from a tool.
 const LIST_PAGE: usize = 100;
@@ -41,8 +47,10 @@ fn tools() -> Value {
          "annotations": {"readOnlyHint": true}},
         {"name": "get_meeting", "description": "Détails d'une réunion : titre, dates, intervenants, notes, demandes, décisions, actions.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
-        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages RFC 3339 (bornes incluses).",
-         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string", "description": TS}, "to_ts": {"type": "string", "description": TS}}), &["id"]),
+        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages RFC 3339 (bornes incluses). Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string", "description": TS}, "to_ts": {"type": "string", "description": TS},
+             "offset": {"type": "integer", "minimum": 0, "description": "premier segment renvoyé (0 par défaut ; next_offset de la page précédente)"},
+             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TRANSCRIPT_PAGE, "description": format!("segments par page ({TRANSCRIPT_PAGE} par défaut)")}}), &["id"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_report", "description": "Compte rendu (markdown) d'une réunion.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
@@ -239,7 +247,17 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
                 })
                 .map(|s| json!({"ts": s.ts, "speaker": s.speaker, "text": s.text}))
                 .collect();
-            json!({"id": id, "segments": segs})
+            let offset = count_arg(a, "offset")?.unwrap_or(0);
+            let limit = match count_arg(a, "limit")? {
+                Some(0) => anyhow::bail!("limit : au moins 1"),
+                Some(n) => n.min(MAX_TRANSCRIPT_PAGE),
+                None => TRANSCRIPT_PAGE,
+            };
+            let total = segs.len();
+            let page: Vec<Value> = segs.into_iter().skip(offset).take(limit).collect();
+            let end = offset.saturating_add(page.len());
+            let next_offset = (end < total).then_some(end);
+            json!({"id": id, "segments": page, "total": total, "next_offset": next_offset})
         }
         "get_report" => {
             let id = public_meeting(db, a)?;
@@ -303,7 +321,8 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
         "tools/call" => match tool_call(msg) {
             Err(invalid) => Err((-32602, invalid)),
             Ok((name, args)) => match checked_args(args).and_then(|args| call_tool(db, name, &args)) {
-                Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
+                // Compact: the value is also in `structuredContent`, and a client caps a tool's answer.
+                Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
                                    "structuredContent": v, "isError": false})),
                 Err(e) => Ok(json!({"content": [{"type": "text", "text": format!("Erreur : {e}")}], "isError": true})),
             },
@@ -539,6 +558,65 @@ mod tests {
         ] {
             let err = call_tool(&db, "get_transcript", &json!({"id": "pub", key: bad})).unwrap_err().to_string();
             assert!(err.starts_with(&format!("{key} : ")) && err.contains("2026-11-26T10:40:00+01:00"), "{key} {bad}: {err}");
+        }
+    }
+
+    /// A long transcript comes in pages: walking them returns every segment once, in order, and
+    /// each answer stays far below what MCP clients accept from a tool.
+    #[test]
+    fn transcript_comes_in_pages() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("long", "Revue ORION")).unwrap();
+        for i in 0..1000 {
+            db.insert_segment(&steno_core::db::NewSegment {
+                meeting_id: "long".into(),
+                ts: format!("2026-11-26T{:02}:{:02}:{:02}+01:00", 10 + i / 3600, i / 60 % 60, i % 60),
+                t0: Some(f64::from(i)),
+                t1: Some(f64::from(i) + 0.5),
+                channel: "them".into(),
+                speaker: "Marie".into(),
+                text: format!("phrase {i} : on garde le verrou de créneau et on relance la recette de l'export vendredi"),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        }
+        let page = |args: Value| {
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_transcript","arguments":args}});
+            let line = serde_json::to_string(&handle(&db, &msg).unwrap()).unwrap();
+            let r: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(r["result"]["isError"], false, "{line}");
+            (r["result"]["structuredContent"].clone(), line.len())
+        };
+        let (mut seen, mut offset, mut pages) = (Vec::new(), json!(null), 0);
+        loop {
+            let (p, bytes) = page(json!({"id": "long", "offset": offset}));
+            assert!(bytes < 60_000, "page {pages}: {bytes} bytes");
+            assert_eq!(p["total"], 1000);
+            seen.extend(p["segments"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()));
+            pages += 1;
+            offset = p["next_offset"].clone();
+            if offset.is_null() {
+                break;
+            }
+            assert_eq!(offset, seen.len(), "the next page starts after this one");
+        }
+        assert!(pages > 1);
+        assert_eq!(seen.len(), 1000);
+        assert!(seen.iter().enumerate().all(|(i, t)| t.starts_with(&format!("phrase {i} :"))), "every segment once, in order");
+
+        let (p, _) = page(json!({"id": "long", "offset": 990, "limit": 5}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (5, &json!(995)));
+        let (p, _) = page(json!({"id": "long", "offset": 998, "limit": 5}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (2, &Value::Null));
+        let (p, _) = page(json!({"id": "long", "offset": "5000"}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (0, &Value::Null));
+        let (p, _) = page(json!({"id": "long", "limit": 100_000}));
+        assert_eq!(p["segments"].as_array().unwrap().len(), MAX_TRANSCRIPT_PAGE, "limit capped");
+        for bad in [json!({"limit": 0}), json!({"limit": -3}), json!({"offset": "dix"}), json!({"offset": 1.5})] {
+            let mut args = bad.clone();
+            args["id"] = json!("long");
+            assert!(call_tool(&db, "get_transcript", &args).is_err(), "{bad}");
         }
     }
 
