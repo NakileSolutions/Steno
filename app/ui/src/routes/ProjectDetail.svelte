@@ -294,6 +294,24 @@
     if (!draft) await loadProjects();
   }
 
+  /**
+   * Saves a change made with a checkbox or radio, then makes it show the settings again. Svelte
+   * writes `checked` only when the saved value changes: after a cancelled confirmation or a failed
+   * save, the box would keep the state the user clicked. `on` reads the box's state from settings.
+   */
+  async function saveCheck(e: Event, patch: Partial<ProjectSettings>, on: (s: ProjectSettings) => boolean) {
+    const input = e.currentTarget as HTMLInputElement;
+    await saveSettings(patch);
+    const shown = on(latest());
+    if (input.type === 'radio' && !shown) {
+      // Each choice here is a pair: the other radio is the one to check again.
+      const other = [...document.getElementsByName(input.name)].find((r) => r !== input);
+      if (other instanceof HTMLInputElement) other.checked = true;
+    } else {
+      input.checked = shown;
+    }
+  }
+
   function toggleIn<T>(list: T[] | null | undefined, all: T[], item: T, on: boolean): T[] {
     const cur = list ?? all;
     return on ? [...new Set([...cur, item])] : cur.filter((x) => x !== item);
@@ -800,12 +818,12 @@
           <p class="faint small">{t('Ces réglages restreignent ceux de Sténo pour les réunions du projet : ils n’ajoutent jamais un dépôt, un connecteur ni une durée de conservation.')}</p>
 
           <span class="lbl">{t('Dossiers lisibles')}</span>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={() => saveSettings({ repoIds: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={() => saveSettings({ repoIds: repos.map((r) => r.id) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={(e) => saveCheck(e, { repoIds: null }, (s) => s.repoIds == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={(e) => saveCheck(e, { repoIds: repos.map((r) => r.id) }, (s) => s.repoIds != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.repo_ids != null}
             <div class="picks">
               {#each repos as r (r.id)}
-                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
+                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveCheck(e, { repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) }, (s) => !!s.repoIds?.includes(r.id))} /> {r.label || r.path}</label>
               {:else}
                 <p class="faint small">{t('Aucun dépôt coché dans les réglages.')}</p>
               {/each}
@@ -813,12 +831,12 @@
           {/if}
 
           <span class="lbl">{t('Connecteurs')}</span>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={() => saveSettings({ connectors: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={() => saveSettings({ connectors: connectors.map((c) => c.name) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={(e) => saveCheck(e, { connectors: null }, (s) => s.connectors == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={(e) => saveCheck(e, { connectors: connectors.map((c) => c.name) }, (s) => s.connectors != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.connectors != null}
             <div class="picks">
               {#each connectors as c (c.id)}
-                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
+                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveCheck(e, { connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) }, (s) => !!s.connectors?.includes(c.name))} /> {c.name}</label>
               {:else}
                 <p class="faint small">{t('Aucun connecteur coché dans les réglages.')}</p>
               {/each}
@@ -874,7 +892,7 @@
             <p class="faint small">{t('Aucune. Depuis une réunion issue d’un événement récurrent du calendrier, « Rattacher toute la série » y fait entrer toutes ses occurrences.')}</p>
           {/if}
 
-          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
+          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveCheck(e, { confidential: e.currentTarget.checked }, (s) => s.confidential)} /> {t('Projet confidentiel')}</label>
           <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.') : t('Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
