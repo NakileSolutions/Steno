@@ -568,6 +568,10 @@ static TABLE: &[(&str, &str)] = &[
         "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
     ),
     (
+        "Lancer `{}` (téléchargement des modèles audio, ≈ 700 Mo, une seule fois), ou indiquer leur dossier avec STENO_MODELS_DIR.",
+        "Run `{}` (downloads the audio models, ≈ 700 MB, only once), or set their folder with STENO_MODELS_DIR.",
+    ),
+    (
         "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
         "Check the selected microphone in the sound settings (gnome-control-center sound or pavucontrol), and that Sténo is not sandboxed (Flatpak, Snap).",
     ),
@@ -652,6 +656,10 @@ static TABLE: &[(&str, &str)] = &[
     ("{} a échoué (OSStatus {} « {} »)", "{} failed (OSStatus {} “{}”)"),
     // ------------------------------------------------------------ sidecar audio (Linux)
     ("Modèle de transcription indisponible : {}", "Transcription model unavailable: {}"),
+    (
+        "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.",
+        "First use: downloading the transcription model (≈ 490 MB, only once). Live transcription will start when the download ends, in a few minutes.",
+    ),
     ("Démarrage du micro impossible ({}). Nouvel essai toutes les 5 s.", "Could not start the microphone ({}). Retrying every 5 s."),
     (
         "Aucun flux audio de {} : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que {} jouera du son.",
@@ -987,6 +995,21 @@ pub(crate) mod tests {
         let off = crate::model::Project { confidential: false, correlation: Some(CorrelationMode::Off), ..p };
         assert_translated(&crate::action_check::blocked_reason(&core.inner, &off).unwrap());
         assert_translated(&crate::core::SourcesChanged::default().to_string());
+    }
+
+    /// Issue #327: what the Linux sidecar sends at `start` while the live model downloads, and the
+    /// `steno doctor` advice for a missing model.
+    #[test]
+    fn model_download_messages_are_translated() {
+        let notice = "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.";
+        assert_eq!(
+            localize("en", notice),
+            "First use: downloading the transcription model (≈ 490 MB, only once). Live transcription will start when the download ends, in a few minutes."
+        );
+        assert_eq!(
+            localize("en", &crate::doctor::models_fix(Some(std::path::Path::new("/usr/bin/steno-audio")))),
+            "Run `/usr/bin/steno-audio --prefetch-models` (downloads the audio models, ≈ 700 MB, only once), or set their folder with STENO_MODELS_DIR."
+        );
     }
 
     #[tokio::test]

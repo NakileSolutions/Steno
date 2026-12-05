@@ -124,6 +124,18 @@ fn embedded_install_script_verifies_the_release() {
     }
 }
 
+/// Issue #327: on Linux too, the speech models are downloaded right after the package, so that
+/// the first meeting transcribes at once. A failed download does not fail the install.
+#[test]
+fn install_script_prefetches_the_speech_models_on_linux() {
+    let start = INSTALL_SCRIPT.find("if [ \"$OS\" = Linux ]; then").expect("no Linux install branch");
+    let linux = &INSTALL_SCRIPT[start..];
+    let linux = &linux[..linux.find("exit 0").expect("the Linux branch no longer ends with exit 0")];
+    assert!(linux.contains("/usr/bin/steno-audio"), "the packaged sidecar is not used");
+    assert!(linux.contains("--prefetch-models \\\n"), "the models are not downloaded after the package");
+    assert!(linux.contains("|| say \"Model download failed"), "a failed download must not fail the install");
+}
+
 /// Value of `NAME='…'` (or `NAME=…`) in the install script.
 fn install_script_value(name: &str) -> String {
     let start = INSTALL_SCRIPT.find(&format!("\n{name}=")).map(|i| i + name.len() + 2).unwrap_or_else(|| panic!("no {name} in install.sh"));

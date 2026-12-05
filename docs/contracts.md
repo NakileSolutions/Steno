@@ -316,6 +316,12 @@ command and every message against both sides. How the core reads the sidecar's l
   `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
   message: for one release the core still recognises those by the words « retranscription »,
   « diarisation » and « test » in the message, and only under these codes.
+- `model_missing` with `recoverable: true` during capture (Linux sidecar, right after
+  `state: listening`): the live transcription model is not on disk yet and is being downloaded
+  (first use, ≈ 490 MB), so no `segment` comes for a few minutes; `message` says so with the size.
+  The core shows `message` in `LiveState.last_error` without the code, sends a notification, and
+  clears it at the next `segment`. A failed download still ends with a non-recoverable
+  `model_missing`. The macOS sidecar does not send it.
 
 ### Cœur → sidecar
 

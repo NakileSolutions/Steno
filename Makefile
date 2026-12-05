@@ -195,7 +195,8 @@ else
 endif
 
 # Linux: Debian / Ubuntu package (app, sidecar, local AI helper, CLI, desktop entry). The audio
-# models are downloaded on first launch (or with `steno-audio --prefetch-models`); local AI
+# models are downloaded by scripts/install.sh after the package (`steno-audio --prefetch-models`),
+# otherwise at the first meeting, which says so (docs/contracts.md §2, `model_missing`); local AI
 # models only when the user asks for one in Settings.
 deb: check-prereqs ui sidecar llm cli
 	cd app && ui/node_modules/.bin/tauri build --bundles deb

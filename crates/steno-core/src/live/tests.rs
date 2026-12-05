@@ -858,6 +858,51 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }
 
+/// What the Linux sidecar sends at `start` when the live model must be downloaded first.
+const MODEL_DOWNLOAD_NOTICE: &str = "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.";
+
+/// Issue #327: during the first download of the live model, the user is told why nothing is
+/// transcribed yet (screen and notification), and the notice goes away with the first sentence.
+#[tokio::test]
+async fn model_download_notice_is_shown_until_the_first_sentence() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    session.inner.set_live_state(|s| s.sidecar = "running".into());
+    let mut events = core.subscribe();
+    session.on_event(SidecarEvent::Error { code: "model_missing".into(), message: MODEL_DOWNLOAD_NOTICE.into(), recoverable: true }).await;
+    let live = core.live_state();
+    assert_eq!(live.last_error.as_deref(), Some(MODEL_DOWNLOAD_NOTICE), "shown as is, without the error code");
+    assert_eq!(live.sidecar, "running");
+    let notified =
+        std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CoreEvent::Notify { body, .. } if body == MODEL_DOWNLOAD_NOTICE));
+    assert!(notified, "a notification says the model is being downloaded");
+
+    my_sentence(&mut session, "The synthetic model is ready").await;
+    assert_eq!(core.live_state().last_error, None);
+}
+
+/// A sentence does not hide an error that came after the download notice.
+#[tokio::test]
+async fn a_sentence_keeps_a_later_error() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    session.on_event(SidecarEvent::Error { code: "model_missing".into(), message: MODEL_DOWNLOAD_NOTICE.into(), recoverable: true }).await;
+    session
+        .on_event(SidecarEvent::Error {
+            code: "tap_failed".into(),
+            message: "Capture du son du système impossible (x). Nouvel essai en cours.".into(),
+            recoverable: true,
+        })
+        .await;
+    my_sentence(&mut session, "The synthetic microphone still works").await;
+    assert_eq!(
+        core.live_state().last_error.as_deref(),
+        Some("tap_failed : Capture du son du système impossible (x). Nouvel essai en cours.")
+    );
+}
+
 /// Issue #190: deleting the meeting being listened to, alone or with "Delete everything", is
 /// refused: listening never stops on its own (AGENTS.md rule 4), and a deleted meeting left
 /// recording would lose every new sentence and its audio. Once it has ended, it can be deleted.

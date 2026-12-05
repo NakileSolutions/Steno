@@ -161,6 +161,14 @@ if [ "$OS" = Linux ]; then
     fi
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
   fi
+  # As on macOS: the speech models now (as this user, into ~/.local/share/Steno/models), not at
+  # the first meeting, which would transcribe nothing for minutes. Quick when already there.
+  AUDIO=/usr/bin/steno-audio
+  if "$AUDIO" --version >/dev/null 2>&1; then
+    say "Downloading the speech models (first install only, about 700 MB, a few minutes)…"
+    "$AUDIO" --prefetch-models \
+      || say "Model download failed: Sténo will retry at the first meeting (or run: $AUDIO --prefetch-models)."
+  fi
   say ""
   say "✅ Sténo $VERSION is installed. Launch it from your applications, then check with: steno doctor"
   exit 0

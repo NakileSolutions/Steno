@@ -155,6 +155,47 @@ pub(crate) fn parakeet_present(dir: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// First of `candidates` that is a file: the installed audio sidecar.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn installed_sidecar(candidates: impl IntoIterator<Item = std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Advice for missing audio models: the installed sidecar downloads them (`--prefetch-models`);
+/// with none found, the sidecar downloads them when listening starts.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
+pub(crate) fn models_fix(sidecar: Option<&std::path::Path>) -> String {
+    match sidecar {
+        Some(p) => format!(
+            "Lancer `{} --prefetch-models` (téléchargement des modèles audio, ≈ 700 Mo, une seule fois), ou indiquer leur dossier avec STENO_MODELS_DIR.",
+            p.display()
+        ),
+        None => "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.".into(),
+    }
+}
+
+/// Where the audio sidecar may be installed: the app's (`STENO_SIDECAR` excepted), next to this
+/// program (the `.deb` puts `steno` and `steno-audio` in /usr/bin), where `make install` puts it,
+/// then the PATH.
+#[cfg(target_os = "linux")]
+fn sidecar_candidates(core: &Core) -> Vec<std::path::PathBuf> {
+    let mut v: Vec<std::path::PathBuf> = vec![];
+    if let Some(spec) = &core.inner.sidecar_spec {
+        v.push(spec.program.clone().into());
+    }
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+        v.push(dir.join("steno-audio"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        v.push(home.join(".local/lib/steno/steno-audio"));
+    }
+    if let Ok(p) = crate::paths::resolve_program("steno-audio") {
+        v.push(p);
+    }
+    v.retain(|p| p.is_absolute() && p.file_name().is_some_and(|n| n == "steno-audio"));
+    v
+}
+
 /// Commande à lier à un raccourci personnalisé du bureau (Wayland) : `<app> --toggle`…
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
 pub(crate) fn app_command(db: &crate::Db) -> String {
@@ -242,7 +283,7 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
             "Modèles audio",
             "error",
             format!("modèle de transcription Parakeet absent de {}", models.display()),
-            Some("Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR."),
+            Some(models_fix(installed_sidecar(sidecar_candidates(core)).as_deref()).as_str()),
         )
     });
 }
@@ -932,6 +973,28 @@ mod tests {
         std::fs::create_dir(d.path().join("Parakeet-TDT-0.6b-v3")).unwrap();
         assert!(parakeet_present(d.path()));
         assert!(!parakeet_present(&d.path().join("absent")));
+    }
+
+    /// Issue #327: the advice for a missing model names the installed sidecar (the `.deb` one, or
+    /// the `make install` one), not `make install`, which does not apply to a package install.
+    #[test]
+    fn missing_models_advice_names_the_installed_sidecar() {
+        let d = tempfile::tempdir().unwrap();
+        let (deb, home) = (d.path().join("usr-bin/steno-audio"), d.path().join("local-lib/steno-audio"));
+        assert_eq!(installed_sidecar([deb.clone(), home.clone()]), None);
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        std::fs::write(&home, b"").unwrap();
+        assert_eq!(installed_sidecar([deb.clone(), home.clone()]), Some(home.clone()));
+        std::fs::create_dir_all(deb.parent().unwrap()).unwrap();
+        std::fs::write(&deb, b"").unwrap();
+        assert_eq!(installed_sidecar([deb.clone(), home]), Some(deb.clone()), "first found wins");
+        std::fs::create_dir_all(d.path().join("dir/steno-audio")).unwrap();
+        assert_eq!(installed_sidecar([d.path().join("dir/steno-audio")]), None, "a folder is not the sidecar");
+
+        let fix = models_fix(Some(&deb));
+        assert!(fix.contains(&format!("`{} --prefetch-models`", deb.display())), "{fix}");
+        assert!(!fix.contains("make install"), "{fix}");
+        assert!(!models_fix(None).contains("make install"), "no sidecar found: no `make install` advice");
     }
 
     use crate::agents::Detection;
