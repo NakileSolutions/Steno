@@ -69,6 +69,8 @@
   let loadSeq = 0;
   let saveSeq = 0;
   async function load() {
+    // An explicit reload makes a pending event-driven one useless.
+    clearTimeout(reloadTimer);
     const mine = ++loadSeq;
     const saves = saveSeq;
     try {
@@ -102,8 +104,20 @@
       unassigned = free.filter((m) => m.status !== 'live');
       error = null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Only the first load replaces the page with the error: a failed reload keeps the page the
+      // user is reading and editing, and says why. A reload overtaken by a later one says nothing.
+      if (!project) error = e instanceof Error ? e.message : String(e);
+      else if (mine === loadSeq) toastError(e);
     }
+  }
+
+  // Core events come in bursts (a summary written, a job ended, several meetings changed): they
+  // are coalesced into one reload.
+  const RELOAD_DELAY_MS = 300;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void load(), RELOAD_DELAY_MS);
   }
 
   // Question to the AI about this project's meetings only.
@@ -133,15 +147,21 @@
   onMount(() => {
     load();
     const uns = [
-      onEvent('steno://meetings', () => load()),
-      onEvent('steno://report', () => load()),
+      onEvent('steno://meetings', scheduleReload),
+      // A report of another project's meeting changes nothing here.
+      onEvent('steno://report', (r) => {
+        if (meetings.some((m) => m.id === r.meeting_id)) scheduleReload();
+      }),
       onEvent('steno://request', (r) => {
         if (answer && r.id === answer.id) answer = r;
       }),
       // The answer may have arrived while the event stream was down.
       onResync(() => void refreshAnswer()),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      clearTimeout(reloadTimer);
+      uns.forEach((u) => u());
+    };
   });
 
   const planned = $derived(meetings.filter((m) => m.status === 'planned').sort((a, b) => a.started_at.localeCompare(b.started_at)));
