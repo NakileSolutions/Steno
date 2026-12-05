@@ -36,6 +36,8 @@ const en: Record<string, string> = {
   'Commande': 'Command',
   'Modèle de commande :': 'Command template:',
   '= fichier contenant la demande (sinon envoyée sur l\'entrée standard),': '= file containing the request (otherwise sent on standard input),',
+  '(niveau de réflexion),': '(reasoning level),',
+  'Avec ou sans guillemets.': 'With or without quotes.',
   'Modèles et réflexion': 'Models and reasoning',
   'Les recherches consomment le plus : un modèle rapide avec une réflexion moyenne convient souvent en direct. Le compte rendu peut viser plus haut.': 'Searches use the most: a fast model with medium reasoning is often enough live. The summary can aim higher.',
   'Limites': 'Limits',

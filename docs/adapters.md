@@ -230,7 +230,19 @@ searches.
 
 Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Variables :
 `{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
-`{model}`, `{run_dir}`. La sortie standard est la réponse. Aucun connecteur.
+`{model}`, `{effort}` (niveau de réflexion du palier, vide sinon), `{run_dir}`. La sortie
+standard est la réponse. Aucun connecteur.
+
+A placeholder may be written bare or inside quotes (`--input {prompt_file}`,
+`--input "{prompt_file}"`, `'{model}'`): the program receives the bare value either way. Sténo
+replaces each placeholder by a reference to an environment variable it sets on `sh -c`
+(`STENO_CMD_PROMPT_FILE`, `STENO_CMD_RUN_DIR`, `STENO_CMD_MODEL`, `STENO_CMD_EFFORT`), quoted for
+where it stands, so a value is never read as shell code. The prompt itself never goes on the
+command line: it is in `{prompt_file}` or on stdin.
+
+Detection (Settings, `steno doctor`) looks up the command's program: past leading
+`NAME=value` assignments, `exec` and `env` (with its options), shell quotes removed
+(`OLLAMA_HOST=127.0.0.1 my-ai …`, `"/opt/My AI/bin/ai" …`).
 
 ## Quota exhausted
 

@@ -619,9 +619,8 @@ mod tests {
                 assert!(!args.iter().any(|a| a == flag), "{agent}: no model flag for {bad:?}");
                 assert!(bad.is_empty() || !args.iter().any(|a| a == bad), "{agent}: {bad:?} left out");
             }
-            let line =
-                custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
-            assert_eq!(line, "ia --model '' '/tmp/p.md'", "custom command: {bad:?} left out");
+            let r = custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
+            assert!(r.env.contains(&("STENO_CMD_MODEL", String::new())), "custom command: {bad:?} left out");
         }
         for good in [
             "claude-opus-4-6",

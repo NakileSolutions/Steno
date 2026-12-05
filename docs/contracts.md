@@ -526,7 +526,7 @@ Structure (valeurs par défaut) :
       "quick":   { "agent": "", "model": "", "effort": "" }
     },
     "models": { "quick": "", "search": "", "summary": "" },
-    "custom_command": "",
+    "custom_command": "",          // `custom` agent's command template: {prompt_file}, {model}, {effort}, {run_dir} (docs/adapters.md)
     "allow_api_key": false,
     "max_parallel": 2,
     "timeouts_s": { "quick": 90, "search": 240, "summary": 300 },
