@@ -316,6 +316,14 @@ async fn daily_complete_compte_rendu_et_correlation() {
     assert_eq!(reqs.len(), 2, "{reqs:?}");
     assert!(reqs.iter().any(|r| r.intent == "search" && r.query.contains("erreurs Datadog sur ms-booking")));
     assert!(reqs.iter().any(|r| r.intent == "note" && r.query.contains("Marie relance le support Brindille")));
+    // The replay dates its sentences when it sends them, as a real sidecar would (#351): the
+    // search said during the meeting reaches the agent with the sentences said just before it.
+    let search = reqs.iter().find(|r| r.intent == "search").unwrap();
+    assert_eq!(wait_request(&c, &search.id).await.status, "done");
+    let prompt = last_prompt_with("erreurs Datadog sur ms-booking").expect("search prompt");
+    let context = prompt.split("## Contexte : dernières phrases de la réunion").nth(1).unwrap();
+    let context = context.split("## Notes de l'utilisateur").next().unwrap();
+    assert!(context.contains("La revue de code de la MR 482 est en cours"), "{context}");
     let segs = c.db().segments(&id, true, true).unwrap();
     assert_eq!(segs.iter().filter(|s| s.is_echo).count(), 1);
     assert_eq!(segs.iter().filter(|s| s.private).count(), 2);

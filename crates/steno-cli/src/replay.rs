@@ -33,6 +33,18 @@ fn is_type(v: &Value, kind: &str) -> bool {
     v.get("type").and_then(|t| t.as_str()) == Some(kind)
 }
 
+/// Dates a replayed line `now` (`steno_core::now_iso`), when it is sent, rather than with the
+/// file's own date. A real sidecar dates a sentence when it was heard (start of the capture plus
+/// `t1`, local time): a line is sent once its `t1` is due, so the file's spacing is kept, divided
+/// by the speed (all at once at speed 0). Without this, a meeting replayed on another day holds
+/// sentences dated days before it started, and a voice request gets no sentence said just before
+/// it as context.
+fn dated(ev: &mut Value, now: &str) {
+    if ev.get("ts").is_some() {
+        ev["ts"] = json!(now);
+    }
+}
+
 /// Answer to `calendar_events`: like the real sidecars, only the events that overlap
 /// [`from`, `to`) (each bound optional). An event or a bound that does not parse as RFC 3339
 /// does not filter anything out.
@@ -201,6 +213,7 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
         if aside && ev.get("channel").and_then(|c| c.as_str()) == Some("me") {
             ev["private"] = json!(true);
         }
+        dated(&mut ev, &steno_core::now_iso());
         emit(&ev);
         idx += 1;
     }
@@ -215,4 +228,25 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A replayed sentence carries the time it is sent at; the other
+    /// fields are kept, and a line without a date gets none.
+    #[test]
+    fn replayed_lines_are_dated_when_sent() {
+        let now = "2026-12-05T14:03:09+01:00";
+        let mut segment = json!({"type": "segment", "ts": "2026-11-26T10:40:44+01:00", "t0": 641.1, "t1": 644.6,
+                                 "channel": "me", "text": "Sténo, cherche les erreurs.", "private": false});
+        dated(&mut segment, now);
+        assert_eq!(segment["ts"], "2026-12-05T14:03:09+01:00");
+        assert_eq!((segment["t0"].as_f64(), segment["t1"].as_f64()), (Some(641.1), Some(644.6)));
+        assert_eq!(segment["text"], "Sténo, cherche les erreurs.");
+        let mut call = json!({"type": "teams_call", "active": true, "title": "Daily ORION"});
+        dated(&mut call, now);
+        assert!(call.get("ts").is_none());
+    }
 }
