@@ -1077,7 +1077,7 @@
   .tabs button { position: relative; border: 0; background: none; height: 36px; padding: 0 10px 2px; font: inherit; font-weight: 500; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
   .tabs button:hover { color: var(--text); }
   .tabs button[aria-selected='true'] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-  .cnt { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-micro); color: var(--text-3); font-weight: 600; display: inline-grid; place-items: center; }
+  .cnt { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-micro); color: var(--text-2); font-weight: 600; display: inline-grid; place-items: center; }
   .tabs button[aria-selected='true'] .cnt { background: var(--accent-soft); color: var(--accent-text); }
   .panel { flex: 1; min-height: 0; padding: 20px 32px 48px; animation: appear var(--t) var(--ease); }
   .day { padding: 14px 0 6px; }
@@ -1114,7 +1114,7 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
   .due.none { background: transparent; }
-  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn-text); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
   .ctx { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
   .lbl { font-weight: 600; font-size: var(--fs-ui); margin-top: 6px; }

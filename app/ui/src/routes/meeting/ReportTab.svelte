@@ -496,11 +496,11 @@
   }
   .ver { width: auto; height: 28px; font-size: var(--fs-meta); max-width: 260px; font-weight: 500; }
   .gen { display: flex; align-items: center; gap: 6px; margin: -8px 0 18px; }
-  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-weight: 500; font-size: var(--fs-micro); }
-  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn-text); font-weight: 500; font-size: var(--fs-micro); }
+  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn-text); }
   .quota { flex-wrap: wrap; }
   .quota p { margin: 0; color: var(--text); }
-  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err-text); }
   .failed p { margin: 0; color: var(--text); }
   .why { white-space: pre-wrap; overflow-wrap: anywhere; }
   .alt { margin: 14px 0 6px; }
@@ -608,7 +608,7 @@
   .ctxempty .hint { margin: -4px 0 10px; }
   .block { margin-top: 34px; }
   .bh { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 10px; }
-  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-3); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
+  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
   .actions, .refs { list-style: none; margin: 0; padding: 4px 0; overflow: hidden; }
   .actions { padding: 0; }
   .actions li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); transition: background var(--t-fast) var(--ease); }
