@@ -35,8 +35,14 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   `GOOGLE_APPLICATION_CREDENTIALS`, Azure) are kept, so Claude Code on Bedrock or Vertex keeps
   working. The `custom` command receives the full environment.
 - Repository exclusions (`Repo.exclude_globs`) are enforced by the `PreToolUse` hook, so only
-  with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
-  ticked repository.
+  with Claude Code: Codex (read-only sandbox), Gemini CLI, OpenCode, Grok Build and Antigravity
+  can still read excluded files in a ticked repository, and files outside the ticked
+  repositories.
+- The tool-call budget (`agent.live_tool_budget`, `correlation.budget`) is counted by the same
+  hook, so only with Claude Code; every other adapter gets it as a line of the prompt only
+  (« Budget : N appels d'outils au maximum »). Settings says so next to both fields when
+  « Recherches et corrélation » uses another agent. Per-agent summary: `SECURITY.md`, "The agent
+  only reads".
 - Le processus est lancé dans son propre groupe et tué entièrement au délai ou à l'annulation.
 - **Session history kept by the CLI**: when a meeting is deleted (alone, with its project, or by
   "Delete all data"), each adapter's `forget_sessions` removes what its CLI kept of the meeting's

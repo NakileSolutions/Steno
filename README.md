@@ -439,7 +439,9 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it
-  from your subscription to API billing, unless explicitly enabled.
+  from your subscription to API billing, unless explicitly enabled. Limiting its reads to the
+  ticked repositories and the tool-call budget are enforced with Claude Code only (per-agent
+  table in [`SECURITY.md`](SECURITY.md#the-agent-only-reads)).
 - **Tell participants** the meeting is being transcribed: Sténo offers a message ready to paste
   into the call chat (in the interface language until you edit it). Depending on your country and context, their consent may be required
   (GDPR in Europe).
