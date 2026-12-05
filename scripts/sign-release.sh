@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$VERSION" ] || fail "usage: scripts/sign-release.sh X.Y.Z [--key path] [--yes]"
-echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || fail "invalid version: $VERSION (expected X.Y.Z or X.Y.Z-suffix)"
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "invalid version: $VERSION (expected X.Y.Z)"
 TAG="v$VERSION"
 
 for tool in gh git ssh-keygen; do
@@ -110,7 +110,8 @@ fi
 case "$KEY" in
   key::*) printf '%s\n' "${KEY#key::}" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
   ssh-*|sk-ssh-*|ecdsa-*|sk-ecdsa-*) printf '%s\n' "$KEY" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
-  "~/"*) KEY="$HOME/${KEY#\~/}" ;;
+  # A literal "~/": git config and --key values are not expanded by a shell.
+  \~/*) KEY="$HOME/${KEY#\~/}" ;;
 esac
 [ -f "$KEY" ] || fail "key not found: $KEY"
 

@@ -24,6 +24,21 @@ fn section_partielle() {
     assert_eq!(s.voice.verbs, default_verbs());
 }
 
+/// `audio.end_grace_s` was removed (#235): settings saved with it, and team files exported with
+/// it, still load with their other values, and it is neither returned nor saved again.
+#[test]
+fn removed_end_grace_setting_is_still_read() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("audio", r#"{"end_grace_s":60,"silence_ms":1200}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.audio.silence_ms, 1200);
+    assert!(serde_json::to_value(&s).unwrap().pointer("/audio/end_grace_s").is_none());
+    s.save(&db).unwrap();
+    assert!(!db.get_setting("audio").unwrap().unwrap().contains("end_grace_s"));
+    let merged = Settings::default().merge_team_toml("[audio]\nend_grace_s = 60\nsilence_ms = 1500\n").unwrap();
+    assert_eq!(merged.audio.silence_ms, 1500);
+}
+
 #[test]
 fn toml_equipe_sans_donnees_perso() {
     let mut s = Settings::default();
@@ -55,7 +70,6 @@ const TEAM_FIELDS: &[&str] = &[
     "agent.use_skills",
     "audio.auto_detect_calls",
     "audio.call_apps",
-    "audio.end_grace_s",
     "audio.final_transcription",
     "audio.silence_ms",
     "audio.vocabulary",

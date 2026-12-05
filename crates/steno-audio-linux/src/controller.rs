@@ -538,7 +538,8 @@ fn finish_wake_test(recognizer: Result<Arc<models::Recognizer>, (String, bool)>,
             log::send(&Outgoing::Error {
                 code: ErrorCode::WakeTestFailed,
                 message: format!("Modèle de transcription indisponible : {msg}"),
-                recoverable: false,
+                // The next test or `start` tries the model again.
+                recoverable: true,
             });
             return;
         }

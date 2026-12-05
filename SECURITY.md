@@ -310,10 +310,13 @@ agents, the limits on what they read and the tool-call budget are only stated in
 `steno serve` (tests and development) only listens on `127.0.0.1` and refuses requests from
 another origin or another host name (DNS rebinding). In the app, commands that edit settings,
 meetings, actions, repositories or connectors, delete data, install an update, write a file or
-request a permission are only accepted from the main window. Besides read-only commands, the
-menu bar panel can start, pause and stop listening, mute the microphone, make the current
-meeting confidential, ask about the current meeting, cancel a request and open the main window
-(full list in `docs/contracts.md` §5). The island at the top centre of the screen (macOS) can only
+request a permission are only accepted from the main window. The menu bar panel and the island
+may only call the commands listed for them in `app/src-tauri/src/window_commands.rs`, checked
+before any command runs, so a new command is refused to them until it is listed on purpose.
+Besides reading the live state, the settings and its last requests, the menu bar panel can
+start, pause and stop listening, mute the microphone, make the current meeting confidential,
+ask about the current meeting, pick its project and open the main window (full list in
+`docs/contracts.md` §5). The island at the top centre of the screen (macOS) can only
 stop listening, ask about the current meeting and open the main window on the live transcript; it reads the transcript without the private
 sentences, shows no text during an aside or a confidential meeting, and is excluded from screen
 capture where macOS honours it.
