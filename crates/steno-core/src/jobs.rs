@@ -319,7 +319,7 @@ pub(crate) fn recover_jobs(inner: &Inner) {
                 Err(e) => tracing::error!(job = job.id, "cannot tell whether meeting {mid} still exists: {e:#}"),
             }
         }
-        meetings_changed |= meeting_settled;
+        meetings_changed |= meeting_settled || is_project_job(job.kind);
         notify_failure(inner, &job, ABANDONED);
         release_audio(inner, &job);
     }
@@ -440,8 +440,18 @@ pub(crate) async fn execute(inner: &Inner, job: Job) {
     if let Err(e) = ended {
         tracing::error!(job = id, kind = %kind, "cannot record the end of the job: {e:#}");
     }
+    // The project page shows its jobs (`ProjectDetail::status_job`, `check_job`): it hears that this
+    // run is over, whatever the outcome, once the job says so.
+    if is_project_job(kind) {
+        inner.emit(CoreEvent::MeetingsChanged);
+    }
     refresh_report_tab(inner, &job);
     release_audio(inner, &job);
+}
+
+/// A job of a project rather than of a meeting, which the project page follows.
+fn is_project_job(kind: JobKind) -> bool {
+    matches!(kind, JobKind::CheckActions | JobKind::ProjectStatus)
 }
 
 /// After a summary or a correlation ended, whatever the outcome: the meeting window reads again
@@ -1542,6 +1552,51 @@ mod tests {
         assert_eq!(told, [("⚠️ Request failed".to_string(), r.error.clone().unwrap())]);
         assert!(crate::quota::waits_for_quota(JobKind::Correlate));
         assert!(!crate::quota::waits_for_quota(JobKind::Request));
+    }
+
+    /// The project page follows its status update from the core, not from a timer: the job shows
+    /// while it waits and runs, its failure stays readable, and the page hears when it ended,
+    /// after the job is recorded as over (issue #468).
+    #[tokio::test]
+    async fn project_status_job_shows_on_the_project_until_it_ends() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        let p = core.create_project("Nova").unwrap().project.id;
+        insert_meeting(&core, "m1", "done", false);
+        core.set_meeting_project("m1", Some(p)).unwrap();
+        core.db().save_report("m1", "# Point Nova\n\n## En bref\nExport CSV livré.\n", Some("fake"), None, false).unwrap();
+        assert_eq!(core.project_detail(p).unwrap().status_job, None);
+
+        core.refresh_project_status(p).unwrap();
+        let job = core.project_detail(p).unwrap().status_job.expect("queued");
+        assert_eq!((job.state.as_str(), job.error.as_deref()), ("pending", None));
+        assert_eq!(core.project_detail(p).unwrap().check_job, None, "the other job of the project");
+
+        let mut events = core.subscribe();
+        let jobs = run_jobs(&core);
+        agent.run().await.fail(AgentError::exited("Codex", Some(1), "Not logged in".into()));
+        ended(jobs).await;
+        let job = core.project_detail(p).unwrap().status_job.expect("failed");
+        assert_eq!(job.state, "error");
+        assert!(job.error.as_deref().is_some_and(|e| e.contains("Not logged in")), "{job:?}");
+        assert!(job.finished_at.is_some());
+        let refreshed = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e, CoreEvent::MeetingsChanged)).count();
+        assert_eq!(refreshed, 1, "the page hears that the job ended");
+
+        // Asked again and written: nothing left to show, and the page hears it once the job is
+        // over (the status itself is saved while the job still runs).
+        core.refresh_project_status(p).unwrap();
+        let jobs = run_jobs(&core);
+        let run = agent.run().await;
+        let mut events = core.subscribe();
+        run.answer("## Où en est le projet\n- Export livré\n");
+        ended(jobs).await;
+        assert_eq!(core.project_detail(p).unwrap().status_job, None);
+        let last = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| matches!(e, CoreEvent::MeetingsChanged)).count();
+        assert_eq!(last, 2, "status saved, then job over");
     }
 
     fn quota(agent: &'static str) -> AgentError {

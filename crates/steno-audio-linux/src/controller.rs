@@ -404,6 +404,8 @@ impl Controller {
     fn stop_session(&mut self) -> Option<Arc<StopSignal>> {
         let s = self.session.take()?;
         self.session_active.store(false, Ordering::SeqCst);
+        // The end of the session must not wait for a model download (minutes on a slow link).
+        self.models.interrupt_waits();
         let done = Arc::new(StopSignal::default());
         self.pending_stop = Some(done.clone());
         let d = done.clone();
