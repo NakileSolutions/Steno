@@ -24,6 +24,14 @@ impl Session {
                 if let Err(e) = self.on_segment(segment) {
                     tracing::error!("segment non enregistré : {e:#}");
                 }
+                // A sentence means the live model is ready: its download notice is over.
+                if let Some(notice) = self.model_notice.take() {
+                    self.inner.set_live_state(|s| {
+                        if s.last_error.as_ref() == Some(&notice) {
+                            s.last_error = None;
+                        }
+                    });
+                }
             }
             SidecarEvent::Devices { inputs, outputs } => {
                 *self.inner.audio_devices.lock().unwrap_or_else(|e| e.into_inner()) = crate::sidecar::AudioDevices { inputs, outputs };
@@ -105,6 +113,18 @@ impl Session {
                     for w in self.wake_waiters.drain(..) {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
+                }
+                if code == "model_missing" && recoverable {
+                    // The live model is being downloaded (Linux, first use): a notice, not an
+                    // error, shown without its code until the first sentence (issue #327).
+                    self.inner.set_live_state(|s| s.last_error = Some(message.clone()));
+                    self.inner.emit(CoreEvent::Notify {
+                        title: self.inner.tr("⏳ Préparation de la transcription", "⏳ Preparing transcription"),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
+                        route: Some("/live".into()),
+                    });
+                    self.model_notice = Some(message);
+                    return;
                 }
                 self.inner.set_live_state(|s| {
                     s.last_error = Some(msg.clone());

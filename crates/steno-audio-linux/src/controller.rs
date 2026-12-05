@@ -384,6 +384,10 @@ impl Controller {
         };
         // Acknowledge the new session before its audio callbacks can emit segments.
         log::send(&Outgoing::State(CaptureState::Listening));
+        if let Some(message) = live_model_notice(&models::models_dir()) {
+            log::info("live transcription model missing: downloading it before the first sentence");
+            log::send(&Outgoing::Error { code: ErrorCode::ModelMissing, message, recoverable: true });
+        }
         let session = Session::start(cfg, self.pulse.clone(), self.models.clone(), self.mic_muted, &self.devices, targets);
         self.session = Some(Arc::new(session));
         self.session_active.store(true, Ordering::SeqCst);
@@ -617,4 +621,37 @@ fn retranscribe(
         crate::wav::WavClipReader::open,
     );
     log::send(&Outgoing::Retranscription { meeting_id, items: out });
+}
+
+/// What `start` tells the core when the live transcription model is not on disk yet: its first
+/// download (≈ 490 MB) takes minutes, during which nothing is transcribed. `None` when it is there.
+/// Sent as a recoverable `model_missing` (docs/contracts.md §2); the core shows it until the first
+/// sentence. `--prefetch-models` (run by the install script) avoids it.
+fn live_model_notice(dir: &std::path::Path) -> Option<String> {
+    (!models::Asset::Parakeet.present(dir)).then(|| {
+        "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). \
+         La transcription en direct commencera à la fin du téléchargement, dans quelques minutes."
+            .to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #327: the first meeting after a package install downloaded the model without a word.
+    #[test]
+    fn start_says_when_the_live_model_must_be_downloaded_first() {
+        let d = tempfile::tempdir().unwrap();
+        let notice = live_model_notice(d.path()).expect("no notice while the model is missing");
+        assert!(notice.contains("490 Mo"), "the size is shown: {notice}");
+        assert!(!notice.to_lowercase().contains("retranscription"), "the core would take it for a retranscription error");
+
+        let parakeet = d.path().join(models::PARAKEET);
+        std::fs::create_dir_all(&parakeet).unwrap();
+        for f in ["encoder.int8.onnx", "tokens.txt"] {
+            std::fs::write(parakeet.join(f), b"").unwrap();
+        }
+        assert_eq!(live_model_notice(d.path()), None);
+    }
 }

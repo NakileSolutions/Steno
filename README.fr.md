@@ -264,7 +264,10 @@ lisez-le avant de le lancer si vous le souhaitez. Une version précise : `sh ins
 
 Ce qu'il installe : sur macOS, `/Applications/Steno.app` (`APP_DIR=…` pour changer) et le CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), puis les modèles de transcription ; sur Linux, le paquet
-`steno` (app, CLI, entrée de menu). Lancez ensuite Sténo, puis `steno doctor`.
+`steno` (app, CLI, entrée de menu), puis les modèles de transcription (environ 700 Mo, une seule
+fois). Lancez ensuite Sténo, puis `steno doctor`. Avec le `.deb` seul (`apt install`), les modèles
+sont téléchargés à la première réunion, qui le signale et transcrit dès qu'ils sont prêts ;
+`steno-audio --prefetch-models` les télécharge à l'avance.
 
 Pour compiler depuis les sources (contributeurs, Mac Intel, autres systèmes Linux), suivez les
 sections ci-dessous.

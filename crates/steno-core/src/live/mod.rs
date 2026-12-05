@@ -150,6 +150,9 @@ struct Session {
     levels: Levels,
     last_level_emit: Instant,
     close_stale: bool,
+    /// Notice of the live model's first download (a recoverable `model_missing`), shown in
+    /// `last_error` until the first sentence proves the model is ready.
+    model_notice: Option<String>,
 }
 
 /// `close_stale`: close a meeting left live by a crash. False when another process (the app)
@@ -197,6 +200,7 @@ impl Session {
             levels: Levels { me: -90.0, them: -90.0 },
             last_level_emit: Instant::now(),
             close_stale,
+            model_notice: None,
         }
     }
 }

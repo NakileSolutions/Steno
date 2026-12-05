@@ -247,7 +247,10 @@ read it before running it if you like. A given version: `sh install.sh 0.4.1`.
 
 What it installs: on macOS, `/Applications/Steno.app` (`APP_DIR=…` to change it) and the CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), then the speech models; on Linux, the `steno` package
-(app, CLI, desktop entry). Then launch Sténo and run `steno doctor`.
+(app, CLI, desktop entry), then the speech models (about 700 MB, once). Then launch Sténo and
+run `steno doctor`. With the `.deb` alone (`apt install`), the models are downloaded at the first
+meeting, which says so and transcribes once they are ready; `steno-audio --prefetch-models`
+downloads them beforehand.
 
 To build from source instead (contributors, Intel Macs, other Linux systems), follow the
 sections below.
