@@ -100,6 +100,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `steno ask` while the app is not running) never claims it: it stays `pending` for the app,
   which alone reaches the sidecar (run without it, the summary would name nobody and delete the
   recording). `steno jobs` marks it as waiting for the app.
+- `steno jobs` lists a pending job whose `not_before` is still to come with that time, in local
+  time ("prévue à 10:47"), and a project job with its project (`projet 7`); `steno jobs --run`
+  leaves such jobs for later and says how many and when the next one starts.
 - `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
   before any other job (oldest first among them, then the other jobs oldest first), and may use one
   slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,

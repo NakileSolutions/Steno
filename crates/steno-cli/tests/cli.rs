@@ -961,6 +961,36 @@ fn jobs_run_leaves_diarizations_to_the_app() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// A job waiting for its start time (a summary's context delay, an agent's quota) is listed with
+/// that time, and `steno jobs --run` says it left it for later instead of only "0 run"; a project
+/// job names its project.
+#[test]
+fn jobs_scheduled_for_later_say_when() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    let later = Some("2099-01-01T09:47:00Z");
+    db.enqueue_job_at(steno_core::model::JobKind::Report, Some("m2"), &serde_json::json!({}), later).unwrap();
+    db.enqueue_job_at(steno_core::model::JobKind::ProjectStatus, None, &serde_json::json!({"project_id": 7}), Some("2099-01-02T08:05:00Z"))
+        .unwrap();
+
+    let out = steno(&h).arg("jobs").env("TZ", "UTC").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("#1 report m2 (pending, essais 0) — prévue le 01/01/2099 à 09:47"), "{stdout}");
+    assert!(stdout.contains("#2 project_status projet 7 (pending, essais 0) — prévue le 02/01/2099 à 08:05"), "{stdout}");
+
+    let out = steno(&h).args(["jobs", "--run"]).env("TZ", "UTC").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)"), "{stderr}");
+    assert!(stderr.contains("2 tâche(s) prévue(s) plus tard, la prochaine le 01/01/2099 à 09:47"), "{stderr}");
+    assert_eq!(db.pending_jobs().unwrap().len(), 2);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();
