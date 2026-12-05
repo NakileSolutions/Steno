@@ -74,6 +74,12 @@
   --warn-soft: rgba(196, 122, 20, 0.12);
   --err: #c9353b;
   --err-soft: rgba(201, 53, 59, 0.09);
+  /* Status colours as small text on their own tint (badges, state labels): darker, for 4.5:1
+     (WCAG 1.4.3). Dots and icons keep the brighter colours above. */
+  --live-text: #b03038;
+  --ok-text: #236b44;
+  --warn-text: #8f5108;
+  --err-text: #b03038;
   --mark: rgba(255, 196, 61, 0.4);
 
   /* Appel Teams détecté : mis en avant avec l'accent */
@@ -147,6 +153,10 @@
     --warn-soft: rgba(232, 163, 61, 0.13);
     --err: #ff6369;
     --err-soft: rgba(255, 99, 105, 0.12);
+    --live-text: #ff6369;
+    --ok-text: #4cc38a;
+    --warn-text: #e8a33d;
+    --err-text: #ff6369;
     --mark: rgba(255, 196, 61, 0.26);
 
     --offer-bg: linear-gradient(180deg, rgba(124, 137, 255, 0.1), rgba(124, 137, 255, 0.05));
@@ -572,10 +582,10 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.badge.ok { background: var(--ok-soft); color: var(--ok); }
-.badge.warn { background: var(--warn-soft); color: var(--warn); }
-.badge.err { background: var(--err-soft); color: var(--err); }
-.badge.live { background: var(--live-soft); color: var(--live); }
+.badge.ok { background: var(--ok-soft); color: var(--ok-text); }
+.badge.warn { background: var(--warn-soft); color: var(--warn-text); }
+.badge.err { background: var(--err-soft); color: var(--err-text); }
+.badge.live { background: var(--live-soft); color: var(--live-text); }
 .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
 .badge.outline { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 .badge.status::before {
