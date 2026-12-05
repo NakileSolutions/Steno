@@ -1486,3 +1486,31 @@ fn daemon_stops_cleanly_on_stop_signals() {
         let _ = std::fs::remove_dir_all(&h);
     }
 }
+
+/// `steno ask` speaks the interface language saved in the settings (`profile.language`), not
+/// French whatever the user chose: its excerpts heading, "nothing found" and request outcomes.
+#[test]
+fn ask_follows_the_interface_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let no_excerpt = || {
+        let out = steno(&h).args(["ask", "--no-ai", "zzz"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    set_language("en");
+    assert!(no_excerpt().contains("No excerpt found in the history."));
+    set_language("fr");
+    assert!(no_excerpt().contains("Aucun extrait trouvé dans l'historique."));
+    let _ = std::fs::remove_dir_all(&h);
+}
