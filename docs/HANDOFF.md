@@ -34,19 +34,28 @@ Product rules added after the initial plan (applied everywhere):
 
 ## 2. Repository layout
 
-| Folder | Contents | Size |
-|---|---|---|
-| `crates/steno-core` | Rust lib: SQLite database, settings, job queue, live session, wake word, echo suppression, agent adapters, read-only policy, report, correlation, diagnostics, API dispatcher | ~8,700 lines |
-| `crates/steno-protocol` | Rust lib: wire types of the sidecar protocol, shared by `steno-core` and `steno-audio-linux` | ~500 lines, tests included |
-| `crates/steno-cli` | `steno` bin: ask, doctor, init, export, import, mcp, meetings, settings, jobs, replay, simulate, serve, daemon, policy-hook | ~1,000 lines + 580 of tests |
-| `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command | ~800 lines |
-| `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests | ~7,500 lines |
-| `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes | ~3,700 lines + 500 of tests |
-| `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx (Parakeet, Canary, Silero, pyannote), EDS / .ics calendar | ~5,000 lines, tests included |
-| `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar | ~400 lines, tests included |
-| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, local model catalogue `local-models.json` | |
-| `fixtures/` | synthetic 45-min daily, expected results, fake `claude` | |
-| `docs/` | contracts, adapters, spikes, screenshots, this document | |
+| Folder | Contents |
+|---|---|
+| `crates/steno-core` | Rust lib: SQLite database, settings, job queue, live session, wake word, echo suppression, agent adapters, read-only policy, report, correlation, diagnostics, API dispatcher |
+| `crates/steno-protocol` | Rust lib: wire types of the sidecar protocol, shared by `steno-core` and `steno-audio-linux` |
+| `crates/steno-cli` | `steno` bin: ask, doctor, init, update, export, export-project, export-selection, import, mcp, skill, meetings, settings, jobs, replay, simulate, daemon, serve, policy-hook (`docs/cli.md`) |
+| `app/src-tauri` | Tauri 2 app: status bar, windows, global shortcuts, notifications, every API command |
+| `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests |
+| `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes |
+| `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx (Parakeet, Canary, Silero, pyannote), EDS / .ics calendar |
+| `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar |
+| `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, the `steno` skill installed in the user's agent (`skills/steno/`), local model catalogue `local-models.json` |
+| `fixtures/` | synthetic 45-min daily, expected results, fake agent CLIs and local AI helper (`fake-bin/`: `agy`, `claude`, `codex`, `grok`, `steno-llm`) |
+| `docs/` | contracts, adapters, CLI, files, local model, decisions, spikes, screenshots, this document |
+
+Sizes are not listed here because they drift with every merge. To measure a folder, count its
+tracked source lines, for example:
+
+```bash
+git ls-files 'crates/steno-core/*.rs' | xargs cat | wc -l
+git ls-files 'app/ui/src/*.ts' 'app/ui/src/*.svelte' 'app/ui/src/*.css' | xargs cat | wc -l
+git ls-files 'audio/StenoAudio/*.swift' | xargs cat | wc -l
+```
 
 ## 3. Architecture at a glance
 
