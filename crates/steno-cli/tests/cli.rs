@@ -802,6 +802,42 @@ fn meetings_delete_asks_for_yes_then_deletes() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// `steno ask` only exits with 0 when it printed an answer, so that `steno ask … > answer.md &&
+/// …` stops: an agent that fails gives 1 (the error on stderr, nothing on stdout), a request
+/// refused by design (here: publishing outside) gives 3.
+#[cfg(unix)]
+#[test]
+fn ask_exit_status_says_whether_there_is_an_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-exit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    let bin = h.join("bin");
+    let data = h.join("data");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    // A `claude` that is installed (it answers `--version`) but fails every run.
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --version ] && { echo '9.9.9 (failing Claude Code)'; exit 0; }; done\necho boom >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    let ask = |question: &str| steno(&data).env("PATH", &path).args(["ask", "--croisee", "--timeout", "60", question]).output().unwrap();
+
+    let out = ask("où en est le verrou de créneau ?");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("boom"), "{err}");
+    assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+
+    let out = ask("publie le compte rendu sur Slack");
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!out.stdout.is_empty(), "the refusal says why");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();
