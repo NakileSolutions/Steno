@@ -382,6 +382,22 @@ command and every message against both sides. How the core reads the sidecar's l
   list when there is no calendar source). The answer carries no request id and may come from
   another thread, so the core sends the next `calendar_events` only once the previous one is
   answered, or after 10 s without an answer.
+- `start.keep_audio` : si `true` (diarisation ou rétention > 0), le sidecar écrit
+  `them.wav` (et `me.wav`) dans `audio_dir` ; sinon aucun fichier audio n'est écrit.
+- `diarize` : le sidecar lit `them.wav` et répond par `diarization` (ou `error`).
+  Le cœur attribue ensuite `Eux-1`, `Eux-2`… aux segments `them` selon le chevauchement.
+- `retranscribe` (fin de réunion, avant la diarisation, si `audio.final_transcription` ≠ `off`) :
+  chaque phrase est retranscrite depuis `me.wav` / `them.wav`, langue imposée. The model is
+  Canary 1B v2 on macOS and Canary 180M Flash (`fr`, `en`, `es`, `de`) on Linux.
+  The language is the project's when it sets one, else `audio.final_transcription`, where
+  `auto` means the interface language.
+  `retranscription` ne liste que les phrases dont le nouveau texte est exploitable (non vide,
+  sans boucle de répétition) ; les autres gardent le texte du direct. Le cœur remplace le texte
+  (`segments.text`, index plein texte compris) et émet `steno://segment` pour chacune.
+- Sans `start`, le sidecar ne capture rien mais continue de surveiller les apps et émet
+  `call`. Le cœur n'en déduit **jamais** un démarrage : il met à jour `LiveState.call` et,
+  si `audio.auto_detect_calls`, envoie une notification (« Appel Slack détecté… »).
+- La fin de l'appel (`call` avec `active: false`) n'arrête pas l'écoute.
 
 #### Sidecar Linux (`crates/steno-audio-linux`)
 
@@ -419,21 +435,6 @@ Même protocole ; ce qui diffère :
   `retranscribe_failed` récupérable (le direct est gardé).
 - Annulation d'écho WebRTC sur le micro (sauf `room`), référence = son capté de l'app ; active
   seulement quand la sortie par défaut n'est pas un casque (`STENO_AEC=0|1` pour forcer).
-- `start.keep_audio` : si `true` (diarisation ou rétention > 0), le sidecar écrit
-  `them.wav` (et `me.wav`) dans `audio_dir` ; sinon aucun fichier audio n'est écrit.
-- `diarize` : le sidecar lit `them.wav` et répond par `diarization` (ou `error`).
-  Le cœur attribue ensuite `Eux-1`, `Eux-2`… aux segments `them` selon le chevauchement.
-- `retranscribe` (fin de réunion, avant la diarisation, si `audio.final_transcription` ≠ `off`) :
-  chaque phrase est retranscrite depuis `me.wav` / `them.wav` avec Canary 1B v2, langue imposée.
-  The language is the project's when it sets one, else `audio.final_transcription`, where
-  `auto` means the interface language.
-  `retranscription` ne liste que les phrases dont le nouveau texte est exploitable (non vide,
-  sans boucle de répétition) ; les autres gardent le texte du direct. Le cœur remplace le texte
-  (`segments.text`, index plein texte compris) et émet `steno://segment` pour chacune.
-- Sans `start`, le sidecar ne capture rien mais continue de surveiller les apps et émet
-  `call`. Le cœur n'en déduit **jamais** un démarrage : il met à jour `LiveState.call` et,
-  si `audio.auto_detect_calls`, envoie une notification (« Appel Slack détecté… »).
-- La fin de l'appel (`call` avec `active: false`) n'arrête pas l'écoute.
 - Transcription that falls behind the meeting (slow or busy CPU): above 30 s between the end of an
   utterance and its transcription, a recoverable `asr_failed` says so; at most 120 s of speech
   waits per channel, beyond which the oldest utterances are dropped and a recoverable `asr_failed`
