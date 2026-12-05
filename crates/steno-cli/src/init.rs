@@ -2,16 +2,46 @@
 
 use anyhow::Result;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use steno_core::core::Core;
 use steno_core::model::CorrelationMode;
 
+/// Asks a question; an empty answer is `default`. The end of the input stops the wizard (an error)
+/// instead of taking the default of every remaining question, test call included.
 fn ask(q: &str, default: &str) -> std::io::Result<String> {
     out!("{q}{} ", if default.is_empty() { String::new() } else { format!(" [{default}]") })?;
     std::io::stdout().flush()?;
     let mut s = String::new();
-    let _ = std::io::stdin().read_line(&mut s);
+    if std::io::stdin().read_line(&mut s)? == 0 {
+        outln!()?;
+        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "entrée terminée : assistant interrompu"));
+    }
     let s = s.trim().to_string();
     Ok(if s.is_empty() { default.to_string() } else { s })
+}
+
+/// Agent named by `answer`, among `(id, name)` in the order of the list shown: its number in
+/// that list, its id or its name, case ignored.
+fn agent_choice<'a>(agents: &[(&'a str, &str)], answer: &str) -> Option<&'a str> {
+    let answer = answer.trim();
+    if let Ok(n) = answer.parse::<usize>() {
+        return n.checked_sub(1).and_then(|i| agents.get(i)).map(|(id, _)| *id);
+    }
+    agents.iter().find(|(id, name)| id.eq_ignore_ascii_case(answer) || name.to_lowercase() == answer.to_lowercase()).map(|(id, _)| *id)
+}
+
+/// Correlation mode named by `answer`, case ignored, `-` or a space accepted for `_`.
+fn correlation_choice(answer: &str) -> Option<CorrelationMode> {
+    CorrelationMode::parse(&answer.trim().to_lowercase().replace(['-', ' '], "_"))
+}
+
+/// A leading `~` or `~/` replaced by the home folder (`home`); any other path as typed.
+fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
 }
 
 fn yes(q: &str, default: bool) -> std::io::Result<bool> {
@@ -47,20 +77,26 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     let installed: Vec<_> = agents.iter().filter(|a| a.installed && a.id != "custom").collect();
     for (i, a) in agents.iter().enumerate() {
         outln!(
-            "   {}. {:<24} {:<12} {}",
+            "   {}. {:<26} {:<13} {:<12} {}",
             i + 1,
             a.name,
+            a.id,
             format!("{:?}", a.support).to_lowercase(),
             if a.installed { a.version.clone().unwrap_or_else(|| "installé".into()) } else { "non installé".into() }
         )?;
     }
     let mut s = core.settings();
     let default = installed.first().map(|a| a.id.clone()).unwrap_or_else(|| s.agent.provider.clone());
-    let choice = ask("   Agent à utiliser (identifiant)", &default)?;
-    if agents.iter().any(|a| a.id == choice) {
-        s.agent.provider = choice.clone();
-    }
-    if choice == "custom" {
+    let choices: Vec<(&str, &str)> = agents.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
+    let ids = choices.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ");
+    s.agent.provider = loop {
+        let choice = ask("   Agent à utiliser (numéro, nom ou identifiant)", &default)?;
+        match agent_choice(&choices, &choice) {
+            Some(id) => break id.to_string(),
+            None => outln!("   ❌ agent inconnu : {choice}. Réponses acceptées : le numéro, le nom ou l'identifiant ({ids})")?,
+        }
+    };
+    if s.agent.provider == "custom" {
         s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {effort}, {run_dir})", &s.agent.custom_command)?;
     }
     s = core.save_settings(s)?;
@@ -77,7 +113,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
         if p.is_empty() {
             break;
         }
-        let path = std::path::Path::new(&p);
+        let path = expand_home(&p, std::env::home_dir().as_deref());
         if !path.is_dir() {
             outln!("   ❌ dossier introuvable")?;
             continue;
@@ -136,11 +172,63 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
 
     // 6. Corrélation
     outln!("6/6 — Corrélation avec la codebase et les connecteurs")?;
-    let m = ask("   Mode : off / on_demand / auto", s.correlation.mode.as_str())?;
-    if let Some(mode) = CorrelationMode::parse(&m) {
-        s.correlation.mode = mode;
-    }
+    let modes = CorrelationMode::ALL.map(CorrelationMode::as_str);
+    s.correlation.mode = loop {
+        let m = ask(&format!("   Mode : {}", modes.join(" / ")), s.correlation.mode.as_str())?;
+        match correlation_choice(&m) {
+            Some(mode) => break mode,
+            None => outln!("   ❌ mode inconnu : {m}. Valeurs acceptées : {}", modes.join(", "))?,
+        }
+    };
     core.save_settings(s)?;
     outln!("\n✅ Terminé. Lancez `steno doctor` pour tout vérifier.")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AGENTS: [(&str, &str); 3] = [("claude-code", "Claude Code"), ("codex", "Codex"), ("custom", "Commande personnalisée")];
+
+    #[test]
+    fn agent_by_number_id_or_name_case_ignored() {
+        assert_eq!(agent_choice(&AGENTS, "1"), Some("claude-code"));
+        assert_eq!(agent_choice(&AGENTS, " 2 "), Some("codex"));
+        assert_eq!(agent_choice(&AGENTS, "Codex"), Some("codex"));
+        assert_eq!(agent_choice(&AGENTS, "CLAUDE-CODE"), Some("claude-code"));
+        assert_eq!(agent_choice(&AGENTS, "claude code"), Some("claude-code"));
+        assert_eq!(agent_choice(&AGENTS, "COMMANDE PERSONNALISÉE"), Some("custom"));
+    }
+
+    #[test]
+    fn unknown_agent_is_refused() {
+        for answer in ["claud", "0", "4", "-1", "", "claude"] {
+            assert_eq!(agent_choice(&AGENTS, answer), None, "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn correlation_mode_case_and_separator_ignored() {
+        assert_eq!(correlation_choice("Auto"), Some(CorrelationMode::Auto));
+        assert_eq!(correlation_choice(" OFF "), Some(CorrelationMode::Off));
+        assert_eq!(correlation_choice("on-demand"), Some(CorrelationMode::OnDemand));
+        assert_eq!(correlation_choice("On demand"), Some(CorrelationMode::OnDemand));
+        for answer in ["automatique", "ondemand", "", "on"] {
+            assert_eq!(correlation_choice(answer), None, "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn leading_tilde_is_the_home_folder() {
+        let home = Path::new("/home/alice");
+        assert_eq!(expand_home("~", Some(home)), home);
+        assert_eq!(expand_home("~/", Some(home)), home);
+        assert_eq!(expand_home("~/code/booking", Some(home)), home.join("code/booking"));
+        // Anything else is kept as typed (`~bob` is another user's home: not expanded).
+        assert_eq!(expand_home("~bob/code", Some(home)), Path::new("~bob/code"));
+        assert_eq!(expand_home("/srv/code/~/x", Some(home)), Path::new("/srv/code/~/x"));
+        assert_eq!(expand_home("code", Some(home)), Path::new("code"));
+        assert_eq!(expand_home("~/code", None), Path::new("~/code"));
+    }
 }
