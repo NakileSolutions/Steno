@@ -15,6 +15,11 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 | `custom` | générique | — | non → connecteurs grisés | non (résumé rejoué) |
 | `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
+The checked version is also recorded in the code, as the adapter's `checked_version()`
+(`major.minor`, any patch: `2.1.x` for Claude Code): `steno doctor` warns when the installed CLI
+reports another version, or one it cannot read, and asks for `steno doctor --live`. Keep both in
+sync when a new version is checked. Adapters without a checked version are not compared.
+
 ## Principe commun
 
 - Un **dossier d'exécution par réunion** (`runs/<réunion>/` in the data folder:
