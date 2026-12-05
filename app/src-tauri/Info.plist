@@ -4,6 +4,13 @@
 <dict>
   <key>LSUIElement</key>
   <true/>
+  <!-- The permission texts below are the fallback: macOS shows those of
+       macos/<lang>.lproj/InfoPlist.strings in the user's language (bundle.macOS.files). -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>fr</string>
+  </array>
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>Sténo lit vos réunions à venir et leurs invités pour préparer les comptes rendus et nommer les participants. Rien n’est modifié dans votre calendrier.</string>
   <key>NSCalendarsUsageDescription</key>

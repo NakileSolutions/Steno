@@ -339,7 +339,11 @@ session's sound server.
 
 Debian package instead: `make deb` produces `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`); the models are then downloaded on
-first launch.
+first launch. Use one or the other: `make install` stops when the `steno` package is installed
+(two "Sténo" entries in the menu, and `~/.local/bin/steno` would hide the packaged CLI). Remove
+the package first (`sudo apt remove steno`; your data in `~/.local/share/Steno` is kept), or run
+`make install FORCE=1`. Installing the package with `scripts/install.sh` removes a previous
+build from source.
 
 Linux specifics:
 - **Video-conferencing apps**: the unofficial Teams client (Teams for Linux), Slack, Zoom,

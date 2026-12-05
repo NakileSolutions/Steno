@@ -122,6 +122,21 @@ jobs:
       # Settings in rustfmt.toml. Fix locally with `cargo fmt --all`.
       - name: rustfmt
         run: cargo fmt --all --check
+      # install.sh is served from main to every new user (README) and runs under dash on Debian /
+      # Ubuntu and bash's POSIX mode on macOS, where a bashism only fails at run time. ShellCheck
+      # reads each script's dialect from its shebang. Run locally: shellcheck -S warning scripts/*.sh
+      - name: Shell scripts (shellcheck, dash and bash --posix syntax)
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+          shellcheck --severity=warning scripts/*.sh
+          for f in scripts/*.sh; do
+            case "$(head -n 1 "$f")" in
+              '#!/bin/sh') dash -n "$f" && bash --posix -n "$f" ;;
+              *bash) bash -n "$f" ;;
+              *) echo "$f: unexpected shebang"; exit 1 ;;
+            esac
+          done
       - name: UI build (the Tauri app embeds app/ui/dist)
         working-directory: app/ui
         run: npm ci && npm run build
@@ -266,6 +281,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Package.resolved pins FluidAudio: a stale one fails here, before any `swift build`
+      # could silently resolve again and rewrite it (#254). The steps below then build exactly
+      # the pinned revision, as `make app` in release.yml does (Makefile, swift-resolved).
+      - name: Swift dependencies match Package.resolved
+        working-directory: audio/StenoAudio
+        run: swift package --force-resolved-versions resolve
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
