@@ -359,7 +359,8 @@ Linux specifics:
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
   calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
   would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
-  reads the first 100 entries, and leaves out a calendar over 64 MB.
+  reads the first 100 entries, and leaves out a calendar over 64 MB. Addresses are fetched
+  in the background: one that does not answer keeps its last copy and never delays the others.
 - **Languages**: the end-of-meeting re-transcription (Canary 180M Flash on Linux) works in
   French, English, Spanish and German. In another language, chosen in Settings or by a project,
   the meeting keeps its live transcript; the summary still follows the project's language.
@@ -423,7 +424,7 @@ the previous one, at the next start of Sténo (at the next update for `update.lo
 | Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings · zoom ⌘+ / ⌘− / ⌘0 (Linux: Ctrl) |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
 | Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings). A shortcut that cannot be registered (taken by another app, misspelled) is reported once by a notification and no longer shown in the menu |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · every command: [`docs/cli.md`](docs/cli.md) |
 
 `steno ask` exits with 0 only when it printed an answer: 1 when there is none (agent failure,
 request cancelled, timed out), 3 when the request is refused by design (confidential meeting or

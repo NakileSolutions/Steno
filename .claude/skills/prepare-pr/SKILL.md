@@ -13,7 +13,8 @@ description: Checks to run before opening or updating a pull request on Sténo �
    - `crates/` or `app/src-tauri/` → `make sidecar-placeholder && (cd app/ui && npm run build) && cargo test --workspace`;
      if search or the database changed: `cargo test -p steno-core --release --test perf -- --ignored`;
    - `app/ui/` → `cd app/ui && npm run check && npm run test:unit`, then `npm run test:e2e` if a screen or the API changed;
-   - `audio/StenoAudio/` → `cd audio/StenoAudio && swift test` (not covered by CI: say so in the PR);
+   - `audio/StenoAudio/` → `cd audio/StenoAudio && swift test` on a Mac if you have one (CI's macOS job runs
+     `swift build` and `swift test` too; it never captures real audio, so say how capture changes were tried);
    - `crates/steno-audio-linux/` → covered by `cargo test --workspace`; for capture changes, also try it on a real Linux desktop (`make install`);
    - sidecar protocol changed → both sidecars and `docs/contracts.md` §2;
    - when in doubt: `make test`.
@@ -41,8 +42,10 @@ description: Checks to run before opening or updating a pull request on Sténo �
    - API command added or changed → `api-command` skill;
    - schema or setting changed → `migration` skill;
    - user-visible behavior changed → `README.md` and `README.fr.md`; interface changed → `docs/contracts.md`.
+     Both READMEs keep the same `##` / `###` headings in the same order: compare
+     `grep '^##' README.md` with `grep '^##' README.fr.md`.
 7. **Signed commits**: `git log --show-signature origin/main..` (`main` rejects unsigned commits).
 8. **PR**: `gh pr create` with an English, user-facing title and a description with
    *What*, *Why*, *How it was tested* (commands run, manual checks on macOS or Linux), and *Watch out
-   for* (migration, macOS permissions, sidecar untested in CI…). Do not merge: the maintainer
+   for* (migration, macOS permissions, capture not tried on a real Mac…). Do not merge: the maintainer
    does.

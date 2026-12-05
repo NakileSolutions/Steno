@@ -23,6 +23,17 @@ use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
+/// Timer step while a capture runs or a device refresh is pending.
+const TICK: Duration = Duration::from_millis(200);
+/// Timer step otherwise: only to notice a SIGTERM / SIGINT (its handler can only set
+/// [`SHUTDOWN`]), so an idle sidecar wakes up once a second instead of five times.
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
+/// Pure decision (tested): how long until the next timer step.
+fn tick_interval(session: bool, devices_due: bool) -> Duration {
+    if session || devices_due { TICK } else { IDLE_TICK }
+}
+
 /// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
 #[derive(Default)]
 struct StopSignal {
@@ -61,6 +72,8 @@ pub(crate) struct Controller {
     devices_due: Option<Instant>,
     snapshot: CallSnapshot,
     connected: bool,
+    /// An X server answered the last check (boot, `permissions`, `request_permission`).
+    x11_reachable: bool,
     shutting_down: bool,
 }
 
@@ -86,6 +99,7 @@ impl Controller {
             devices_due: None,
             snapshot: CallSnapshot::default(),
             connected: false,
+            x11_reachable: false,
             shutting_down: false,
         }
     }
@@ -94,11 +108,10 @@ impl Controller {
         // Pas d'autorisation à accorder sous Linux : micro et son des apps sont accessibles dès
         // que le serveur son répond. Le titre de l'appel passe par X11 (XWayland sous Wayland).
         let audio = if self.connected { PermissionValue::Granted } else { PermissionValue::Unknown };
-        let x11 = std::env::var_os("DISPLAY").is_some();
         PermissionsSnapshot {
             microphone: audio,
             system_audio: audio,
-            accessibility: if x11 { PermissionValue::Granted } else { PermissionValue::Unknown },
+            accessibility: if self.x11_reachable { PermissionValue::Granted } else { PermissionValue::Unknown },
             calendar: crate::calendar::status(),
         }
     }
@@ -134,6 +147,7 @@ impl Controller {
             }
         }
         log::send(&Outgoing::Ready { version: protocol::VERSION.into(), asr: models::ASR_NAME.into() });
+        self.x11_reachable = crate::x11::reachable();
         log::send(&Outgoing::Permissions(self.permissions()));
         if self.connected {
             self.refresh_devices();
@@ -156,13 +170,20 @@ impl Controller {
     /// process exit code to `main`, so the controller and its owners are dropped normally.
     pub(crate) fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
         self.boot();
-        let ticker = crossbeam_channel::tick(Duration::from_millis(200));
+        let mut next_tick = Instant::now() + TICK;
         loop {
             if SHUTDOWN.load(Ordering::SeqCst) {
                 self.shutdown("signal");
             }
             if self.shutting_down {
                 return 0;
+            }
+            let now = Instant::now();
+            next_tick = next_tick.min(now + tick_interval(self.session.is_some(), self.devices_due.is_some()));
+            if now >= next_tick {
+                self.tick();
+                next_tick = Instant::now() + tick_interval(self.session.is_some(), self.devices_due.is_some());
+                continue;
             }
             select! {
                 recv(lines) -> l => match l {
@@ -171,7 +192,7 @@ impl Controller {
                 },
                 recv(self.pulse_events) -> e => if let Ok(e) = e { self.pulse_event(e) },
                 recv(self.monitor_events) -> e => if let Ok(e) = e { self.monitor_event(e) },
-                recv(ticker) -> _ => self.tick(),
+                default(next_tick.saturating_duration_since(now)) => {}
             }
         }
     }
@@ -329,10 +350,14 @@ impl Controller {
                 let pending = self.pending_stop.clone();
                 std::thread::spawn(move || retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
             }
-            Command::Permissions => log::send(&Outgoing::Permissions(self.permissions())),
+            Command::Permissions => {
+                self.x11_reachable = crate::x11::reachable();
+                log::send(&Outgoing::Permissions(self.permissions()));
+            }
             Command::RequestPermission(kind) => {
                 // Aucune invite système sous Linux : on renvoie l'état courant.
                 log::info(&format!("request_permission {kind} : aucune autorisation à demander sous Linux"));
+                self.x11_reachable = crate::x11::reachable();
                 log::send(&Outgoing::Permissions(self.permissions()));
             }
             Command::CalendarEvents { from, to } => {
@@ -639,6 +664,14 @@ fn live_model_notice(dir: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timer_slows_down_while_idle() {
+        assert_eq!(tick_interval(false, false), IDLE_TICK);
+        assert_eq!(tick_interval(true, false), TICK);
+        assert_eq!(tick_interval(false, true), TICK);
+        assert!(IDLE_TICK >= Duration::from_secs(1));
+    }
 
     /// Issue #327: the first meeting after a package install downloaded the model without a word.
     #[test]

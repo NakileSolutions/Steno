@@ -273,11 +273,13 @@ command and every message against both sides. How the core reads the sidecar's l
 {"type":"wake_test","text":"steno cherche quelque chose"}
 {"type":"diarization","meeting_id":"…","turns":[{"t0":12.0,"t1":18.5,"speaker":"S1"}]}
 {"type":"retranscription","meeting_id":"…","items":[{"id":42,"text":"Ce deuxième sujet…"}]}
-{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
+{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"location":"Salle Héron","url":"https://visio.exemple.fr/nova","notes":"Ordre du jour…","calendar":"Travail","series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
 {"type":"error","code":"tap_failed","message":"…","recoverable":true}
 ```
 
-- `calendar` : `series` (optional) is the id of the recurring series an occurrence belongs to, the
+- `calendar`: `location`, `url`, `notes` (the event's description) and `calendar` (the name of
+  the calendar it comes from) are optional, `null` when unknown; `attendees` may be empty.
+  `series` (optional) is the id of the recurring series an occurrence belongs to, the
   same for all its occurrences (macOS: the event's identifier; Linux: its `UID`); absent for a
   one-off event, and from older sidecars.
 - `state` : `listening | paused | stopped`.
@@ -353,6 +355,9 @@ command and every message against both sides. How the core reads the sidecar's l
   un processus dont le bundle **commence par** un préfixe appartient à l'app, auxiliaires
   compris). Envoyé par le cœur juste après `ready` puis à chaque changement de réglages.
   Avant le premier `watch`, le sidecar surveille seulement Teams.
+- `start.silence_ms`: silence, in milliseconds, that ends an utterance. Both sidecars clamp it
+  to 300–3000 (`SILENCE_RANGE` in `steno-protocol`); the core sends `audio.silence_ms`, itself
+  kept within 500–3000.
 - `start.apps` : identifiants des apps dont le son est capté (canal `them`) — l'app de
   l'appel en cours si le cœur en connaît une, sinon toutes les apps surveillées. Absent ou
   vide = toutes les apps surveillées.
@@ -378,7 +383,8 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
-- `calendar_events`: a sidecar answers each one with exactly one `calendar` event (an empty
+- `calendar_events`: `from` and `to` are optional ISO 8601 instants; without `from` a sidecar
+  starts now, without `to` it stops 7 days after the start. A sidecar answers each one with exactly one `calendar` event (an empty
   list when there is no calendar source). The answer carries no request id and may come from
   another thread, so the core sends the next `calendar_events` only once the previous one is
   answered, or after 10 s without an answer.
@@ -497,8 +503,8 @@ pub struct Capabilities {
 pub struct RunRequest {
     pub run_dir: PathBuf,            // stable par réunion (reprise de session)
     pub prompt: String,
-    pub tier: Tier,                  // Quick | Search | Summary
-    pub model: Option<String>,       // résolu depuis les réglages (vide = défaut du CLI)
+    pub model: Option<String>,       // the tier's model, resolved by the core before the run
+                                     // (`core/agent_run.rs`); None = CLI default
     pub effort: Option<String>,      // reasoning level ("low", "high"…), None = CLI default
                                      // both reach the command line only when valid (§4): an adapter
                                      // leaves out any other value instead of passing it to its CLI
@@ -518,13 +524,19 @@ pub struct RunRequest {
 
 pub struct ModelInfo { pub id: String, pub name: String, pub note: Option<String> }
 
-pub enum AgentEvent { Started { session_id: Option<String> }, ToolCall { name: String },
-                      Text(String), Stderr(String) }
+pub enum AgentEvent { Started, ToolCall { name: String }, Text }   // progress only, no payload:
+                                     // the core logs tool calls; the answer is in RunResult
 
 pub struct RunResult { pub answer: String, pub session_id: Option<String>,
-                       pub tools_used: Vec<String>, pub model: Option<String>,
-                       pub denied_tools: Vec<String> }
+                       pub tools_used: Vec<String>,   // tools the agent used; a refused call is left out
+                       pub model: Option<String> }
 ```
+
+The run carries no tier: the core resolves the tier (`quick`, `search`, `summary`) into
+`model`, `effort` and the agent before calling `run`. Refused tool calls are not reported
+separately: an adapter that sees one (Claude Code's `tool_result` in error) drops it from
+`tools_used`. The definitions live in `crates/steno-core/src/agents/mod.rs`; this block follows
+them.
 
 Adapter `local` (`agents/local.rs`): Sténo's own local model, for **summaries only**. It starts
 the helper `steno-llm` (crate `crates/steno-llm`, llama.cpp, installed next to the app) as a
@@ -1879,6 +1891,10 @@ file or address, and the events of each Evolution Data Server cache, up to 64 MB
 bound or that is not UTF-8 is left out, with a line in the sidecar's log that names neither its
 path nor its address (once an hour per kind of source and reason); the other sources are read as
 usual. Addresses are only fetched over HTTPS ([§2](#2-protocole-du-sidecar-steno-audio), Linux).
+They are fetched in a background thread, one at a time, at most every 10 minutes: a `calendar_events`
+request waits at most 4 s for them, then answers with the last copy of each (none before the first
+success), so an unreachable address never makes it time out. After a failure an address is tried
+again 1, 5, then 15 minutes later.
 
 ### Agent outputs
 
@@ -2012,6 +2028,13 @@ is at most 2,000 characters, refused beyond (the call answers an error, `isError
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored. The `from_ts` and
 `to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
 `null` or empty) but does not parse is a tool error, never dropped.
+
+`list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
+before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.
+`offset` (default 0) and `limit` (default 100, at most 500, a larger one is lowered to 500; 0 is
+refused) are non-negative integers (a string of digits is accepted); `next_offset` is the `offset`
+of the next page, `null` on the last one. Confidential meetings are left out before the page is
+cut. `list_actions` also takes `from` / `to`, ISO dates of the meeting (included).
 
 ### Policy file
 
