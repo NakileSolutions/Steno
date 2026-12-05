@@ -812,6 +812,11 @@ pub(crate) mod tests {
             localize("en", "Capture du son de Teams impossible (err -1). Nouvel essai en cours."),
             "Could not capture audio from Teams (err -1). Retrying."
         );
+        // The Linux sidecar's wording for the same failure: several apps, a cause in English.
+        assert_eq!(
+            localize("en", "Capture du son de Teams, Slack impossible (capture sink is unavailable). Nouvel essai en cours."),
+            "Could not capture audio from Teams, Slack (capture sink is unavailable). Retrying."
+        );
         assert_eq!(
             localize("en", "Voir les journaux dans /home/a/.local/share/Steno/logs."),
             "See the logs in /home/a/.local/share/Steno/logs."

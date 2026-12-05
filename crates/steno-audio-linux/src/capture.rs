@@ -51,6 +51,12 @@ impl TapTargets {
     }
 }
 
+/// Message of a failed app stream capture (retried later). Written in French, the source
+/// language, with the same wording as the macOS sidecar, so the core translates it.
+fn app_capture_failed(targets: &TapTargets, e: &anyhow::Error) -> String {
+    format!("Capture du son de {} impossible ({e:#}). Nouvel essai en cours.", targets.label())
+}
+
 /// Plan B : tout le son de la sortie par défaut (`STENO_TAP_MODE=global`).
 pub(crate) fn global_mode() -> bool {
     std::env::var("STENO_TAP_MODE").as_deref() == Ok("global")
@@ -596,7 +602,7 @@ impl Session {
                 .ok_or_else(|| anyhow::anyhow!("capture sink is unavailable"))?;
             self.open_app_stream(RecordSource::SinkInput { index, monitor_source: monitor })
         }) {
-            report(&self.errors, ErrorCode::TapFailed, format!("Cannot capture app audio ({e:#}); retrying in 5 seconds"), true);
+            report(&self.errors, ErrorCode::TapFailed, app_capture_failed(&a.targets, &e), true);
         }
         if a.waiting && !a.streams.is_empty() {
             a.waiting = false;
@@ -777,6 +783,17 @@ mod tests {
             assert!(message.starts_with("L'audio de la réunion n'est pas enregistré ("), "{message}");
             assert!(message.ends_with(") : la transcription en direct continue."), "{message}");
         }
+    }
+
+    #[test]
+    fn app_capture_failure_is_written_in_the_source_language() {
+        let targets = TapTargets { app_names: vec!["Teams".into(), "Slack".into()], streams: vec![(42, 7)] };
+        let e = anyhow::anyhow!("capture sink is unavailable");
+        // The pattern the core translates (`steno-core`, i18n_messages.rs).
+        assert_eq!(
+            app_capture_failed(&targets, &e),
+            "Capture du son de Teams, Slack impossible (capture sink is unavailable). Nouvel essai en cours."
+        );
     }
 
     #[test]
