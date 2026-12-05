@@ -17,7 +17,7 @@ if os.environ.get("FAKE_CLAUDE_LOG"):
         f.write(json.dumps(args) + "\n")
 
 if "--version" in args or "-v" in args:
-    print("9.9.9 (Claude Code factice)")
+    print("2.1.332 (Claude Code factice)")
     sys.exit(0)
 if args[:2] == ["mcp", "list"] and os.path.exists(os.environ.get("FAKE_CLAUDE_MCP_FAIL", "")):
     print("Checking MCP server health…")

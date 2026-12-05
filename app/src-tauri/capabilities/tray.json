@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "tray",
-  "description": "Menu bar panel: follows the core's events and hides itself (the main window is shown and navigated by the open_main command). No external links, no events sent to the other windows, no administration commands (refused by the commands themselves). Checked by src/window_capabilities.rs.",
+  "description": "Menu bar panel: follows the core's events and hides itself (the main window is shown and navigated by the open_main command). No external links, no events sent to the other windows, no administration commands (Sténo's own commands: only those listed in src/window_commands.rs). Checked by src/window_capabilities.rs.",
   "windows": ["tray"],
   "permissions": [
     "core:event:allow-listen",

@@ -5,14 +5,16 @@ import { router } from '../router.svelte';
 import { toasts } from '../ui.svelte';
 import ProjectPage from '../../routes/ProjectDetail.svelte';
 
-// The project page reloads only for events that concern it, coalesces bursts of events into one
-// reload, and keeps the page it shows when a background reload fails (issue #467).
+// The project page reloads only for events that concern it, and then only what meetings and
+// reports change; it coalesces bursts of events into one reload, and keeps the page it shows when a
+// background reload fails (issue #467).
 
 const mocks = vi.hoisted(() => ({
   calls: [] as string[],
   getProject: vi.fn(),
   listMeetings: vi.fn(),
   listReportTemplates: vi.fn(),
+  listActions: vi.fn(),
   handlers: new Map<string, Set<(p: unknown) => void>>(),
 }));
 vi.mock('../api', () => ({
@@ -75,10 +77,11 @@ beforeEach(() => {
   document.body.appendChild(target);
   mocks.handlers.clear();
   mocks.calls.length = 0;
-  for (const m of [mocks.getProject, mocks.listMeetings, mocks.listReportTemplates]) m.mockReset();
+  for (const m of [mocks.getProject, mocks.listMeetings, mocks.listReportTemplates, mocks.listActions]) m.mockReset();
   mocks.getProject.mockImplementation(async () => structuredClone(project));
   mocks.listMeetings.mockImplementation(async (q: { projectId?: number }) => (q.projectId === 7 ? [structuredClone(ours)] : []));
   mocks.listReportTemplates.mockResolvedValue([]);
+  mocks.listActions.mockResolvedValue([]);
   toasts.list = [];
 });
 
@@ -113,12 +116,46 @@ describe('project page reloads', () => {
     expect(mocks.calls.filter((k) => k === 'getProject')).toHaveLength(1);
   });
 
+  it('does not read settings, templates, repositories or connectors again on an event', async () => {
+    open('reports');
+    await settle();
+    mocks.calls.length = 0;
+
+    emit('steno://meetings', null);
+    emit('steno://report', { meeting_id: ours.id, version: 2 });
+    await afterReloadDelay();
+    expect(mocks.calls).toContain('getProject');
+    expect(mocks.calls).toContain('listProjectReports');
+    for (const k of ['getSettings', 'listReportTemplates', 'listRepos', 'listConnectors']) expect(mocks.calls).not.toContain(k);
+  });
+
+  it('reads them again when the Settings tab opens, without reloading the project', async () => {
+    open('meetings');
+    await settle();
+    expect(mocks.calls).toContain('getSettings');
+    mocks.calls.length = 0;
+
+    router.route = { ...router.route, query: { tab: 'settings' } };
+    await settle();
+    for (const k of ['getSettings', 'listReportTemplates', 'listRepos', 'listConnectors']) expect(mocks.calls).toContain(k);
+    expect(mocks.calls).not.toContain('getProject');
+    expect(mocks.calls).not.toContain('listProjectReports');
+  });
+
+  it('keeps the page and shows a toast when the settings cannot be read', async () => {
+    mocks.listReportTemplates.mockRejectedValueOnce(new Error('Les modèles sont illisibles.'));
+    open('meetings');
+    await settle();
+    expect(target.querySelector('h1')?.textContent).toBe('Synthetic Nova');
+    expect(toasts.list.map((x) => x.text)).toContain('Les modèles sont illisibles.');
+  });
+
   it('keeps the page and shows a toast when a background reload fails', async () => {
     open('meetings');
     await settle();
     expect(target.querySelector('h1')?.textContent).toBe('Synthetic Nova');
 
-    mocks.listReportTemplates.mockRejectedValueOnce(new Error('Le cœur ne répond pas.'));
+    mocks.listActions.mockRejectedValueOnce(new Error('Le cœur ne répond pas.'));
     emit('steno://meetings', null);
     await afterReloadDelay();
     expect(target.querySelector('h1')?.textContent).toBe('Synthetic Nova');

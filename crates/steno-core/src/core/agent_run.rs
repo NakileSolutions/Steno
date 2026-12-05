@@ -221,6 +221,8 @@ impl Inner {
         if local_only && !is_local(adapter) {
             bail!("réunion confidentielle : aucun appel IA");
         }
+        // The adapter looks its program up from this async task.
+        crate::paths::program_lookup_ready().await;
         let res = adapter.run(req, tx, cancel).await.and_then(|r| agents::output::checked_result(adapter.display_name(), r));
         Ok(Attempt { res, withdrawn: run.withdrawn() })
     }
@@ -417,6 +419,7 @@ impl Core {
         let run_dir = crate::paths::runs_dir().join("_test");
         let instructions = crate::instructions::build(&s);
         agents::prepare_run_dir(adapter.as_ref(), &run_dir, &instructions, &ReadOnlyPolicy::no_tools()).await?;
+        crate::paths::program_lookup_ready().await;
         let start = std::time::Instant::now();
         let (tx, _rx) = mpsc::channel(64);
         let r = adapter

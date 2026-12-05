@@ -575,15 +575,23 @@ pub(crate) fn extract_summary(answer: &str) -> String {
     crate::text::truncate(&strip_md(&first.join(" ")), 220)
 }
 
-fn ensure_title(md: &str, meeting: &Meeting, date: &str) -> String {
+fn ensure_title(md: &str, meeting: &Meeting, date: &str, lang: &str) -> String {
     if md.trim_start().starts_with("# ") {
         return md.to_string();
     }
-    format!("# {} — {}\n\n{}", meeting.title.clone().unwrap_or_else(|| "Réunion".into()), date, md)
+    format!("# {} — {}\n\n{}", meeting_title(meeting, lang), date, md)
 }
 
-pub(crate) fn meeting_date(m: &Meeting) -> String {
-    steno_protocol::parse_rfc3339(&m.started_at).map(|d| d.strftime("%d/%m/%Y %H:%M").to_string()).unwrap_or_else(|| m.started_at.clone())
+/// Title of a meeting, or « Réunion » / "Meeting" when it has none.
+pub(crate) fn meeting_title(m: &Meeting, lang: &str) -> String {
+    m.title.clone().unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting"))
+}
+
+/// Start date and time of a meeting: `30/11/2026 14:05` in French, `2026-11-30 14:05` (ISO, which
+/// no reader takes for another day) in any other language.
+pub(crate) fn meeting_date(m: &Meeting, lang: &str) -> String {
+    let format = if lang == "fr" || lang.is_empty() { "%d/%m/%Y %H:%M" } else { "%Y-%m-%d %H:%M" };
+    steno_protocol::parse_rfc3339(&m.started_at).map(|d| d.strftime(format).to_string()).unwrap_or_else(|| m.started_at.clone())
 }
 
 /// Génère (ou régénère) le compte rendu d'une réunion.
@@ -868,12 +876,16 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     let notes = inner.db.notes(meeting_id)?;
     // Requests made in an aside stay private: never in the summary.
     let requests: Vec<_> = inner.db.replayable_requests(meeting_id)?.into_iter().filter(|r| r.origin != "hotkey").collect();
-    let date = meeting_date(meeting);
     if transcript.trim().is_empty() && notes.is_empty() {
+        let lang = inner.lang();
         let md = format!(
-            "# {} — {}\n\n## En bref\nAucune parole transcrite pendant cette réunion.\n",
-            meeting.title.clone().unwrap_or_else(|| "Réunion".into()),
-            date
+            "# {} — {}\n\n{}\n",
+            meeting_title(meeting, lang),
+            meeting_date(meeting, lang),
+            inner.tr(
+                "## En bref\nAucune parole transcrite pendant cette réunion.",
+                "## Summary\nNo speech was transcribed during this meeting."
+            )
         );
         let v = inner.db.save_report(meeting_id, &md, None, None, false)?;
         inner.db.set_meeting_status(meeting_id, "done")?;
@@ -893,6 +905,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     if let Some(limit) = limit.filter(|l| !meeting.confidential && l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
+    // The summary's title is dated in the language the summary is written in.
+    let date = meeting_date(meeting, &ctx.lang);
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
     let call = AgentCall {
         project_rev,
@@ -922,7 +936,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     };
     let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
-    let md = ensure_title(&md, meeting, &date);
+    let md = ensure_title(&md, meeting, &date, &ctx.lang);
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
@@ -998,6 +1012,54 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
 
 #[cfg(test)]
 mod tests {
+
+    fn untitled_meeting(id: &str) -> Meeting {
+        Meeting {
+            id: id.into(),
+            title: None,
+            title_source: None,
+            started_at: "2026-11-30T14:05:00Z".into(),
+            ended_at: None,
+            status: "processing".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        }
+    }
+
+    /// A meeting where nothing was captured gets its summary, title and date in the interface
+    /// language (#221).
+    #[tokio::test]
+    async fn empty_meeting_summary_follows_the_interface_language() {
+        for (lang, expected) in [
+            ("en", "# Meeting — 2026-11-30 14:05\n\n## Summary\nNo speech was transcribed during this meeting.\n"),
+            ("fr", "# Réunion — 30/11/2026 14:05\n\n## En bref\nAucune parole transcrite pendant cette réunion.\n"),
+        ] {
+            let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+            let mut s = core.settings();
+            s.profile.language = lang.into();
+            core.save_settings(s).unwrap();
+            core.db().insert_meeting(&untitled_meeting("m1")).unwrap();
+            generate(&core.inner, "m1", None).await.unwrap();
+            assert_eq!(core.db().get_report("m1").unwrap().unwrap().markdown, expected, "{lang}");
+        }
+    }
+
+    /// The exports' title line: dated and named in the interface language (#221).
+    #[test]
+    fn export_title_line_follows_the_language() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.insert_meeting(&untitled_meeting("m1")).unwrap();
+        let en = crate::export::meeting_export(&db, "m1", "markdown", "en").unwrap();
+        assert!(en.starts_with("# Meeting — 2026-11-30 14:05\n\n_(no summary yet)_\n"), "{en}");
+        let txt = crate::export::meeting_export(&db, "m1", "txt", "en").unwrap();
+        assert!(txt.starts_with("Meeting — 2026-11-30 14:05\n"), "{txt}");
+        let fr = crate::export::meeting_export(&db, "m1", "txt", "fr").unwrap();
+        assert!(fr.starts_with("Réunion — 30/11/2026 14:05\n"), "{fr}");
+    }
 
     /// Built-in formats are named and described in the interface language, ids unchanged (#220).
     #[test]

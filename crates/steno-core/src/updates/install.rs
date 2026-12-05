@@ -52,11 +52,13 @@ pub(crate) async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
         u.log_path = Some(log.display().to_string());
         (version, previous)
     };
-    let ready = (|| -> Result<Method> {
-        if !valid_version(&version) {
-            bail!("numéro de version invalide : {version}");
+    // Finding the install method runs `git` (and `xcode-select` on macOS): off the async runtime.
+    let (i, v) = (inner.clone(), version.clone());
+    let ready = tokio::task::spawn_blocking(move || -> Result<Method> {
+        if !valid_version(&v) {
+            bail!("numéro de version invalide : {v}");
         }
-        if inner.db.live_meeting()?.is_some() {
+        if i.db.live_meeting()?.is_some() {
             bail!("une réunion est en cours : installez la mise à jour après la réunion");
         }
         if prebuilt {
@@ -66,7 +68,10 @@ pub(crate) async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
             };
         }
         install_method().map_err(|why| anyhow::anyhow!("{why}"))
-    })();
+    })
+    .await
+    .context("installation interrompue")
+    .and_then(|r| r);
     let method = match ready {
         Ok(m) => m,
         Err(e) => {
