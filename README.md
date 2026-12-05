@@ -361,7 +361,8 @@ Linux specifics:
 **Updates**: Sténo checks GitHub for a new published version and shows it in the sidebar.
 "Install" (Settings → Updates) then works in one of two ways, and you only need to restart:
 - if you built Sténo from source, it moves your sources to the published version and runs
-  `make install` again;
+  `make install` again, at low priority (`nice`, and the idle disk class on Linux) so that a
+  meeting starting during the build is not slowed down;
 - if you installed the prebuilt release, it downloads the new one, verifies its signature
   and installs it. On a Mac the app is signed again with your local
   identity; on Linux, `pkexec` asks for your password.

@@ -168,19 +168,58 @@ pub(super) fn build_release(dir: &Path, tag: &str, oid: &str, f: &mut std::fs::F
         bail!("les sources ne correspondent pas exactement au tag {tag} : installation annulée");
     }
     writeln!(f, "sources sur {tag} ({oid}) ; make install…")?;
-    let out =
-        crate::paths::command("make").arg("install").current_dir(dir).stdout(f.try_clone()?).stderr(f.try_clone()?).status().context(
-            if cfg!(target_os = "macos") {
-                "make introuvable (outils de développement Xcode installés ?)"
-            } else {
-                "make introuvable (paquet build-essential installé ?)"
-            },
-        )?;
+    let no_make = if cfg!(target_os = "macos") {
+        "make introuvable (outils de développement Xcode installés ?)"
+    } else {
+        "make introuvable (paquet build-essential installé ?)"
+    };
+    let make = crate::paths::resolve_program("make").ok().context(no_make)?;
+    let mut cmd = low_priority_command(&make, &["install"]);
+    writeln!(f, "low priority build: {}", shown(&cmd))?;
+    let out = cmd.current_dir(dir).stdout(f.try_clone()?).stderr(f.try_clone()?).status().context(no_make)?;
     if !out.success() {
         bail!("`make install` a échoué (voir {})", log.display());
     }
     let _ = std::fs::remove_file(&unfinished);
     Ok(())
+}
+
+/// `program args` at low priority, so that a build started between meetings does not slow down
+/// the live transcription of a meeting that starts while it runs (issue #381): `nice -n 19` (the
+/// lowest CPU priority, inherited by everything the build starts) and, on Linux, the idle I/O
+/// class (`ionice -c 3`, `-t`: run anyway if the class cannot be set). Each wrapper is looked
+/// up with `find`; a missing one is skipped: the build then runs at normal priority rather than
+/// not at all. All cores stay available, so an idle computer builds as fast as before.
+pub(super) fn low_priority_argv(
+    program: &Path,
+    args: &[&str],
+    find: impl Fn(&str) -> Option<PathBuf>,
+    linux: bool,
+) -> Vec<std::ffi::OsString> {
+    let mut argv: Vec<std::ffi::OsString> = Vec::new();
+    if let Some(nice) = find("nice") {
+        argv.extend([nice.into_os_string(), "-n".into(), "19".into()]);
+    }
+    if linux && let Some(ionice) = find("ionice") {
+        argv.extend([ionice.into_os_string(), "-c".into(), "3".into(), "-t".into()]);
+    }
+    argv.push(program.as_os_str().to_owned());
+    argv.extend(args.iter().map(Into::into));
+    argv
+}
+
+/// [`low_priority_argv`] as a command, the wrappers found in [`crate::paths::effective_path`].
+pub(super) fn low_priority_command(program: &Path, args: &[&str]) -> std::process::Command {
+    let argv = low_priority_argv(program, args, |bin| crate::paths::resolve_program(bin).ok(), cfg!(target_os = "linux"));
+    let (first, rest) = argv.split_first().map_or((program.as_os_str(), &[][..]), |(p, r)| (p.as_os_str(), r));
+    let mut cmd = crate::paths::command(first);
+    cmd.args(rest);
+    cmd
+}
+
+/// The command line of `cmd`, for the log.
+fn shown(cmd: &std::process::Command) -> String {
+    std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ")
 }
 
 /// Installs the verified prebuilt package of `version` with the embedded install script; the
@@ -229,4 +268,58 @@ pub(crate) fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
     };
     let cwd = std::env::temp_dir();
     tools.into_iter().filter(|(bin, _)| which::which_in(bin, Some(path), &cwd).is_err()).map(|(_, label)| label).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn argv(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+
+    /// Finds every wrapper in `/w`.
+    fn all(bin: &str) -> Option<PathBuf> {
+        Some(PathBuf::from("/w").join(bin))
+    }
+
+    #[test]
+    fn build_runs_at_lowest_cpu_priority_and_idle_io_on_linux() {
+        let got = low_priority_argv(Path::new("/x/make"), &["install"], all, true);
+        assert_eq!(got, argv(&["/w/nice", "-n", "19", "/w/ionice", "-c", "3", "-t", "/x/make", "install"]));
+    }
+
+    #[test]
+    fn build_runs_at_lowest_cpu_priority_on_macos() {
+        let got = low_priority_argv(Path::new("/x/make"), &["install"], all, false);
+        assert_eq!(got, argv(&["/w/nice", "-n", "19", "/x/make", "install"]));
+    }
+
+    #[test]
+    fn missing_wrappers_are_skipped_and_the_build_still_runs() {
+        assert_eq!(low_priority_argv(Path::new("/x/make"), &["install"], |_| None, true), argv(&["/x/make", "install"]));
+        let only_ionice = |bin: &str| (bin == "ionice").then(|| PathBuf::from("/w/ionice"));
+        assert_eq!(
+            low_priority_argv(Path::new("/x/make"), &["install"], only_ionice, true),
+            argv(&["/w/ionice", "-c", "3", "-t", "/x/make", "install"])
+        );
+    }
+
+    /// The real command: the child (and what it starts) runs with niceness 19, and on Linux in
+    /// the idle I/O class.
+    #[cfg(unix)]
+    #[test]
+    fn low_priority_command_lowers_the_child_priority() {
+        let sh = crate::paths::resolve_program("sh").unwrap();
+        let script = if cfg!(target_os = "linux") { "nice; ionice" } else { "nice" };
+        let out = low_priority_command(&sh, &["-c", script]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        assert_eq!(lines.next(), Some("19"), "{stdout}");
+        if cfg!(target_os = "linux") {
+            assert_eq!(lines.next(), Some("idle"), "{stdout}");
+        }
+    }
 }
