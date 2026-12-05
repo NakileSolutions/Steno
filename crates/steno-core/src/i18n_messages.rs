@@ -360,6 +360,8 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
+    ("{} a échoué (arrêt par un signal) : {}", "{} failed (stopped by a signal): {}"),
+    ("aucun message d'erreur", "no error message"),
     ("{} : quota épuisé", "{}: quota exhausted"),
     ("rien n'attend le quota de l'agent", "nothing is waiting for the agent's quota"),
     ("agent indisponible : {}", "agent unavailable: {}"),
@@ -887,6 +889,11 @@ pub(crate) mod tests {
         assert_eq!(
             localize("en", &AgentError::TimedOut { agent: "La commande personnalisée" }.to_string()),
             "The custom command: timed out"
+        );
+        assert_eq!(localize("en", &AgentError::exited("Codex", Some(1), "x".into()).to_string()), "Codex failed (code 1): x");
+        assert_eq!(
+            localize("en", &AgentError::exited("Codex", None, String::new()).to_string()),
+            "Codex failed (stopped by a signal): no error message"
         );
     }
 
