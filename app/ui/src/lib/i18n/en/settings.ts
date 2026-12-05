@@ -300,7 +300,7 @@ const en: Record<string, string> = {
   'Retirer les variantes de « {word} »': 'Remove the variants of “{word}”',
   'Variantes rejetées': 'Rejected variants',
   'Verbes par intention': 'Verbs by intent',
-  'Le verbe qui suit le mot d’appel détermine l’action. Ex. « {w}, arrête l’écoute » termine la réunion.': 'The verb after the wake word sets the action. E.g. “{w}, arrête l’écoute” ends the meeting.',
+  'Le verbe qui suit le mot d’appel détermine l’action. Ex. « {phrase} » termine la réunion.': 'The verb after the wake word sets the action. E.g. “{phrase}” ends the meeting.',
   'Verbes : {label}': 'Verbs: {label}',
   'Retour sonore': 'Sound feedback',
   'Quand une commande est détectée. Jamais dans l’audio de l’appel.': 'When a command is detected. Never in the call audio.',
