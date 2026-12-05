@@ -59,20 +59,79 @@ function apply(next: Route, animate: boolean) {
 const same = (a: Route, b: Route) =>
   a.path === b.path && JSON.stringify(a.query) === JSON.stringify(b.query);
 
+type NavOpts = { replace?: boolean; transition?: boolean };
+
+/**
+ * Asked before the route changes, by a screen that could lose something (unsaved Settings
+ * changes): `true` lets the route change now, `false` keeps it, and a promise (the user is asked)
+ * resolves to whether to go on.
+ */
+export type LeaveGuard = (next: Route) => boolean | Promise<boolean>;
+let guard: LeaveGuard | null = null;
+/** The navigation waiting for the guard's answer; a newer navigation meanwhile replaces its target. */
+let asking: { hash: string; opts: NavOpts } | null = null;
+
+/** Registers the guard asked before the route changes; the returned function removes it. */
+export function setLeaveGuard(g: LeaveGuard): () => void {
+  guard = g;
+  return () => {
+    if (guard === g) guard = null;
+  };
+}
+
+/** Whether the guard holds the navigation to `hash` back (now, or until the user answers). */
+function heldBack(next: Route, hash: string, opts: NavOpts): boolean {
+  if (asking) {
+    asking = { hash, opts };
+    return true;
+  }
+  const answer = guard ? guard(next) : true;
+  if (typeof answer === 'boolean') return !answer;
+  asking = { hash, opts };
+  answer.then(
+    (ok) => {
+      const go = asking;
+      asking = null;
+      if (ok && go) goTo(go.hash, go.opts);
+    },
+    () => (asking = null),
+  );
+  return true;
+}
+
+const hashOf = (r: Route) => {
+  const q = new URLSearchParams(r.query).toString();
+  return '#' + r.path + (q ? '?' + q : '');
+};
+
 window.addEventListener('hashchange', () => {
   const next = parse();
-  if (!same(next, pending ?? router.route)) apply(next, true);
+  const shown = pending ?? router.route;
+  if (same(next, shown)) return;
+  // A link or Back/Forward already changed the address: it shows the current screen again while
+  // the guard decides, and going on replaces that entry instead of adding one.
+  if (heldBack(next, location.hash, { replace: true, transition: true })) {
+    history.replaceState(null, '', hashOf(shown));
+    return;
+  }
+  apply(next, true);
 });
+
+function goTo(hash: string, opts: NavOpts) {
+  if (opts.replace) history.replaceState(null, '', hash);
+  else if (location.hash !== hash) location.hash = hash;
+  apply(parse(), !!opts.transition);
+}
 
 /**
  * Navigation synchrone par défaut (le DOM peut être interrogé après `await tick()`).
  * `transition: true` anime le changement de section (la mise à jour devient alors asynchrone).
+ * A screen's leave guard can hold it back until the user answers ([`setLeaveGuard`]).
  */
-export function navigate(to: string, opts: { replace?: boolean; transition?: boolean } = {}): void {
+export function navigate(to: string, opts: NavOpts = {}): void {
   const hash = '#' + (to.startsWith('/') ? to : '/' + to);
-  if (opts.replace) history.replaceState(null, '', hash);
-  else if (location.hash !== hash) location.hash = hash;
-  apply(parse(), !!opts.transition);
+  if (heldBack(parseHash(hash), hash, opts)) return;
+  goTo(hash, opts);
 }
 
 export function href(to: string): string {
