@@ -39,6 +39,37 @@ use steno_core::model::MeetingFilter;
 /// Longest wait for the background work (live session, jobs) when a long-running command stops.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// A future that completes when the process is asked to stop: Ctrl+C (SIGINT) and, on Unix,
+/// SIGTERM (`kill`, `systemctl stop`, `timeout`, process supervisors) and SIGHUP (closed
+/// terminal). The long-running commands (`serve`, `daemon`) then stop the core cleanly instead
+/// of dying with the signal's default action, which would leave the meeting live and the
+/// heartbeat held.
+///
+/// The handlers are installed by this call, not on the first poll: a signal received once it
+/// has returned is never lost. Call it inside the async runtime, before starting the core.
+fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut interrupt = signal(SignalKind::interrupt()).context("SIGINT handler")?;
+        let mut terminate = signal(SignalKind::terminate()).context("SIGTERM handler")?;
+        let mut hangup = signal(SignalKind::hangup()).context("SIGHUP handler")?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+                _ = hangup.recv() => {}
+            }
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+    }
+}
+
 /// Stops the core and waits for its background work, up to `SHUTDOWN_GRACE`.
 async fn stop_core(core: &Core) {
     if !core.shutdown_and_wait(SHUTDOWN_GRACE).await {
@@ -61,11 +92,15 @@ enum Cmd {
         /// Recherche croisée (code, Jira, Confluence, Datadog) au lieu de l'historique.
         #[arg(long)]
         croisee: bool,
-        /// Réunion de rattachement (recherche croisée).
-        #[arg(long)]
+        /// Réunion de rattachement (recherche croisée seulement).
+        // Without `--croisee` the question is answered from the whole history: refused rather
+        // than ignored. clap skips `requires` when a conflicting argument (`--no-ai`) is
+        // present, hence the explicit conflict.
+        #[arg(long, requires = "croisee", conflicts_with = "no_ai")]
         meeting: Option<String>,
-        /// N'affiche que les résultats plein texte, sans appel IA.
-        #[arg(long)]
+        /// N'affiche que les résultats plein texte, sans appel IA (historique seulement).
+        // The cross-meeting search is an agent call: refused rather than run anyway.
+        #[arg(long, conflicts_with = "croisee")]
         no_ai: bool,
         #[arg(long, default_value_t = 300)]
         timeout: u64,
@@ -278,7 +313,15 @@ enum SettingsCmd {
 
 fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     steno_core::paths::ensure_dirs()?;
-    let db = Db::open_default()?;
+    let db = Db::open_default().map_err(|e| {
+        // In the saved language when the database can still be read (it may only be too new),
+        // otherwise the system's.
+        let lang = Db::open_read_only(&steno_core::paths::db_path())
+            .and_then(|db| steno_core::settings::Settings::load(&db))
+            .unwrap_or_default()
+            .lang();
+        anyhow::anyhow!(steno_core::i18n_messages::localize(lang, &format!("{e:#}")))
+    })?;
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
 }
 
@@ -623,9 +666,27 @@ async fn run() -> Result<ExitCode> {
                 outln!("skill   {:<12} {} ({})", state, t.path, t.agents)?;
             }
             for m in &st.mcp {
-                outln!("mcp     {:<12} {}", if m.registered { "déclaré" } else { "absent" }, m.agent)?;
+                let state = match (&m.stale, m.registered) {
+                    (_, true) => "déclaré",
+                    (Some(_), false) => "à réparer",
+                    (None, false) => "absent",
+                };
+                outln!("mcp     {:<12} {}", state, m.agent)?;
+                if let Some(old) = &m.stale {
+                    outln!("        lance « {old} » au lieu de « {} mcp »", st.cli.as_deref().unwrap_or("steno"))?;
+                }
+                if let Some(e) = &m.error {
+                    outln!("        {} a répondu : {e}", m.agent)?;
+                }
             }
-            if st.targets.is_empty() && st.mcp.is_empty() {
+            for agent in &st.manual {
+                outln!(
+                    "mcp     {:<12} {agent} : ajoutez « {} mcp » à sa configuration",
+                    "à la main",
+                    st.cli.as_deref().unwrap_or("steno")
+                )?;
+            }
+            if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() {
                 outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
             }
         }
@@ -671,8 +732,11 @@ async fn run() -> Result<ExitCode> {
         }
         Cmd::Jobs { run } => {
             let core = open_core(None)?;
+            // Only the app's core reaches the audio sidecar: the CLI leaves these jobs to it.
+            let for_the_app = |j: &steno_core::model::Job| j.status == "pending" && j.kind.needs_the_sidecar();
             for j in core.db().pending_jobs()? {
-                outln!("#{} {} {} ({}, essais {})", j.id, j.kind, j.meeting_id.unwrap_or_default(), j.status, j.attempts)?;
+                let note = if for_the_app(&j) { " — attend l'app Sténo" } else { "" };
+                outln!("#{} {} {} ({}, essais {}){note}", j.id, j.kind, j.meeting_id.as_deref().unwrap_or_default(), j.status, j.attempts)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -680,6 +744,10 @@ async fn run() -> Result<ExitCode> {
                 }
                 let n = core.run_pending_jobs().await?;
                 eprintln!("{n} tâche(s) exécutée(s).");
+                let left = core.db().pending_jobs()?.iter().filter(|j| for_the_app(j)).count();
+                if left > 0 {
+                    eprintln!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement.");
+                }
             }
         }
         Cmd::Simulate { file, speed, timeout } => simulate(file, speed, timeout).await?,
@@ -689,17 +757,22 @@ async fn run() -> Result<ExitCode> {
                 let parts: Vec<String> = c.split_whitespace().map(String::from).collect();
                 parts.split_first().map(|(p, a)| SidecarSpec { program: p.clone(), args: a.to_vec() })
             });
+            // Before the core starts: a signal received from then on stops it cleanly.
+            let stop = shutdown_signal()?;
             let core = open_core(spec)?;
             core.start_background();
-            serve::run(core, port, ui).await?;
+            serve::run(core, port, ui, stop).await?;
         }
         Cmd::Daemon { sidecar } => {
             let spec = (!sidecar.is_empty()).then(|| SidecarSpec { program: sidecar[0].clone(), args: sidecar[1..].to_vec() });
+            // Before the core starts: a signal received from then on stops it cleanly.
+            let stop = shutdown_signal()?;
+            tokio::pin!(stop);
             let core = open_core(spec)?;
             core.start_background();
             let mut rx = core.subscribe();
             eprintln!("Sténo tourne sans interface (Ctrl+C pour arrêter).");
-            // A closed stdout ends the loop like Ctrl+C: the core still stops cleanly.
+            // A closed stdout ends the loop like a stop signal: the core still stops cleanly.
             let logged = loop {
                 tokio::select! {
                     ev = rx.recv() => match ev {
@@ -711,7 +784,7 @@ async fn run() -> Result<ExitCode> {
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                         Err(_) => break Ok(()),
                     },
-                    _ = tokio::signal::ctrl_c() => break Ok(()),
+                    () = &mut stop => break Ok(()),
                 }
             };
             stop_core(&core).await;

@@ -38,8 +38,38 @@ pub(crate) fn build_args(req: &RunRequest) -> Vec<String> {
     a
 }
 
+/// The last top-level JSON object of `stdout` that `accept` takes, for the CLIs that answer in
+/// JSON (Gemini CLI, Antigravity, Grok Build). The object may span several lines and may be
+/// preceded or followed by other text (an update or credentials notice, a warning): each line
+/// that starts with `{` is tried as the start of one JSON value, and the text after that value
+/// is ignored. An object nested in another one is never a candidate.
+pub(crate) fn find_json_object(stdout: &str, accept: impl Fn(&Value) -> bool) -> Option<Value> {
+    let mut found = None;
+    let mut pos = 0;
+    while pos < stdout.len() {
+        let line_end = stdout[pos..].find('\n').map_or(stdout.len(), |i| pos + i + 1);
+        let start = line_end - stdout[pos..line_end].trim_start().len();
+        let mut next = line_end;
+        if stdout[start..].starts_with('{') {
+            let mut values = serde_json::Deserializer::from_str(&stdout[start..]).into_iter::<Value>();
+            if let Some(Ok(v)) = values.next() {
+                // Go on after the line where the value ends: the lines inside it are not
+                // candidates.
+                let end = start + values.byte_offset();
+                next = stdout[end..].find('\n').map_or(stdout.len(), |i| end + i + 1);
+                if v.is_object() && accept(&v) {
+                    found = Some(v);
+                }
+            }
+        }
+        pos = next;
+    }
+    found
+}
+
 pub(crate) fn parse_output(stdout: &str) -> (String, Option<String>) {
-    if let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) {
+    let shape = |v: &Value| ["response", "stats", "error"].iter().any(|k| v.get(*k).is_some());
+    if let Some(v) = find_json_object(stdout, shape) {
         let answer = v.get("response").and_then(|r| r.as_str()).unwrap_or_default().to_string();
         let model = v.pointer("/stats/models").and_then(|m| m.as_object()).and_then(|m| m.keys().next().cloned());
         return (answer, model);
@@ -60,6 +90,9 @@ impl AgentAdapter for Gemini {
     }
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
+    }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: false, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: true }
@@ -82,7 +115,7 @@ impl AgentAdapter for Gemini {
         let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Gemini CLI", bin: BIN })?;
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |_| {}).await?;
         if out.cancelled {
             return Err(AgentError::Cancelled.into());
@@ -103,6 +136,35 @@ mod tests {
         assert_eq!(a, "TL;DR: ok");
         assert_eq!(m.as_deref(), Some("m-1"));
         assert_eq!(super::parse_output("texte brut\n").0, "texte brut");
+    }
+
+    /// Made-up outputs: a notice printed before the JSON, pretty-printed JSON, a JSON notice
+    /// after the result, and garbage.
+    #[test]
+    fn json_is_found_wherever_it_sits_in_stdout() {
+        let notice = "Loaded cached credentials.\n{\"response\":\"TL;DR: ok\",\"stats\":{\"models\":{\"m-1\":{}}}}\n";
+        assert_eq!(super::parse_output(notice), ("TL;DR: ok".to_string(), Some("m-1".to_string())));
+        let pretty = "{\n  \"response\": \"TL;DR: ok\",\n  \"stats\": {\n    \"models\": {\n      \"m-1\": {}\n    }\n  }\n}\n";
+        assert_eq!(super::parse_output(pretty), ("TL;DR: ok".to_string(), Some("m-1".to_string())));
+        let both = format!("Warning: a newer version is available.\n{pretty}{{\"update\":\"1.2.3\"}}\n");
+        assert_eq!(super::parse_output(&both).0, "TL;DR: ok", "a JSON notice of another shape is not the result");
+        let garbage = "Loaded cached credentials.\n{ not json\n";
+        assert_eq!(super::parse_output(garbage).0, garbage.trim(), "no JSON of the expected shape: the text as is");
+    }
+
+    #[test]
+    fn find_json_object_takes_top_level_objects_only() {
+        use serde_json::json;
+        let any = |_: &serde_json::Value| true;
+        assert_eq!(super::find_json_object("{\"a\":1}", any), Some(json!({"a": 1})));
+        assert_eq!(super::find_json_object("  {\"a\":1}  \n", any), Some(json!({"a": 1})));
+        let nested = "{\n  \"a\": [\n    {\"b\": 1}\n  ]\n}";
+        let has_b = |v: &serde_json::Value| v.get("b").is_some();
+        assert_eq!(super::find_json_object(nested, has_b), None, "an object nested in another is not a candidate");
+        assert_eq!(super::find_json_object("[1, 2]", any), None, "only an object counts");
+        assert_eq!(super::find_json_object("{\"a\":1}\n{\"a\":2}", any), Some(json!({"a": 2})), "the last one wins");
+        assert_eq!(super::find_json_object("", any), None);
+        assert_eq!(super::find_json_object("note: {\"a\":1}", any), None, "an object starts a line");
     }
 
     /// Made-up output: Gemini CLI exits with the API's 429 on stderr.

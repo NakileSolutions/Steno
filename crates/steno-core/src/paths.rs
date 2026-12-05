@@ -30,11 +30,61 @@ fn user_dir(_kind: &str, parent: Option<PathBuf>) -> PathBuf {
 }
 
 /// Unit tests never read, write or delete the user's own folders: each one has its own (it runs on
-/// one thread), under the system's temporary folder.
+/// one thread), under the system's temporary folder. See [`test_dirs`].
 #[cfg(test)]
 fn user_dir(kind: &str, _parent: Option<PathBuf>) -> PathBuf {
-    let test: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
-    std::env::temp_dir().join(format!("steno-unit-tests-{}", std::process::id())).join(test).join(kind)
+    test_dirs::own().join(kind)
+}
+
+/// Folders of the unit tests: one per thread, inside a private folder new to this test run (never
+/// one an earlier run left behind). A thread's folder is removed when the thread ends, a failed
+/// test included (its panic ends the thread), and the run folder once no thread uses it.
+#[cfg(test)]
+mod test_dirs {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    /// The run folder and how many threads use it.
+    static RUN: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
+
+    struct Own(PathBuf);
+
+    impl Own {
+        fn new() -> Own {
+            let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+            let (dir, users) = run.get_or_insert_with(|| {
+                let mut new = tempfile::Builder::new();
+                new.prefix("steno-unit-tests-");
+                #[cfg(unix)]
+                new.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+                (new.tempdir().expect("temporary folder for the unit tests").keep(), 0)
+            });
+            *users += 1;
+            let thread: String = format!("{:?}", std::thread::current().id()).chars().filter(char::is_ascii_digit).collect();
+            Own(dir.join(thread))
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let mut run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = std::fs::remove_dir_all(&self.0);
+            if let Some((dir, users)) = run.as_mut() {
+                *users -= 1;
+                if *users == 0 {
+                    let _ = std::fs::remove_dir_all(dir);
+                    *run = None;
+                }
+            }
+        }
+    }
+
+    thread_local!(static OWN: Own = Own::new());
+
+    /// This thread's folder.
+    pub(super) fn own() -> PathBuf {
+        OWN.with(|own| own.0.clone())
+    }
 }
 
 pub fn db_path() -> PathBuf {
@@ -76,6 +126,28 @@ pub(crate) fn backups_dir() -> PathBuf {
 
 pub fn logs_dir() -> PathBuf {
     home().join("logs")
+}
+
+/// Size above which a log file is rotated before it is opened ([`rotate_log`]): `steno.log` at
+/// each start of the app, `update.log` at each update.
+pub const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Keeps a log file bounded: when `path` is larger than `max_bytes`, it is renamed to
+/// `<name>.1`, replacing the previous one, so at most two files are kept. Returns whether it was
+/// rotated; a missing file is left alone.
+pub fn rotate_log(path: &Path, max_bytes: u64) -> std::io::Result<bool> {
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if len <= max_bytes {
+        return Ok(false);
+    }
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    std::fs::rename(path, previous)?;
+    Ok(true)
 }
 
 /// Modèles audio du sidecar Linux (Parakeet, Silero…) : `STENO_MODELS_DIR`, sinon
@@ -396,6 +468,31 @@ mod tests {
     }
 
     #[test]
+    fn a_log_over_the_limit_is_rotated_and_only_two_files_are_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("steno.log");
+        let old = d.path().join("steno.log.1");
+        std::fs::write(&old, b"oldest").unwrap();
+        std::fs::write(&log, b"0123456789").unwrap();
+        assert!(rotate_log(&log, 9).unwrap());
+        assert!(!log.exists());
+        assert_eq!(std::fs::read(&old).unwrap(), b"0123456789");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_log_within_the_limit_or_missing_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("update.log");
+        assert!(!rotate_log(&log, 10).unwrap());
+        assert!(!log.exists());
+        std::fs::write(&log, b"0123456789").unwrap();
+        assert!(!rotate_log(&log, 10).unwrap());
+        assert_eq!(std::fs::read(&log).unwrap(), b"0123456789");
+        assert!(!d.path().join("update.log.1").exists());
+    }
+
+    #[test]
     fn meeting_ids_without_traversal() {
         let base = Path::new("/donnees/runs");
         for id in ["2026-11-27-1030-daily-orion", "_global", "_test", "m1", "a_b-C9"] {
@@ -404,6 +501,49 @@ mod tests {
         for id in ["", ".", "..", "../..", "../steno.db", "a/b", "/etc", "a\\b", "réunion", "a b", "x\0y", "x".repeat(129).as_str()] {
             assert!(meeting_subdir(base, id).is_none(), "{id:?}");
         }
+    }
+
+    /// A unit test's data and cache folders go when its thread ends, even when it fails: nothing
+    /// piles up in the temporary folder and no later test sees what an earlier one left.
+    #[test]
+    fn a_test_s_own_folders_go_when_it_ends_even_on_failure() {
+        let write_in_own_folders = || {
+            let (data, cache) = (home(), cache_dir());
+            for dir in [&data, &cache] {
+                std::fs::create_dir_all(dir.join("m1")).unwrap();
+                std::fs::write(dir.join("m1/me.wav"), b"RIFF").unwrap();
+            }
+            (data, cache)
+        };
+        let (data, cache) = std::thread::spawn(write_in_own_folders).join().unwrap();
+        assert_ne!(data, home(), "each thread has its own folders");
+        for dir in [&data, &cache] {
+            assert!(!dir.exists(), "{} left behind", dir.display());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let failed = std::thread::spawn(move || {
+            tx.send(write_in_own_folders()).unwrap();
+            panic!("made-up test failure");
+        })
+        .join();
+        assert!(failed.is_err());
+        let (data, cache) = rx.recv().unwrap();
+        for dir in [&data, &cache] {
+            assert!(!dir.exists(), "{} left behind by a failed test", dir.display());
+        }
+    }
+
+    /// The folder that holds them is new and private to this test run: never one an earlier run
+    /// with the same process id left behind.
+    #[cfg(unix)]
+    #[test]
+    fn the_test_run_folder_is_new_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let own = home();
+        let run = own.parent().and_then(Path::parent).unwrap();
+        assert!(run.starts_with(std::env::temp_dir()), "{}", run.display());
+        assert_ne!(run, std::env::temp_dir().join(format!("steno-unit-tests-{}", std::process::id())));
+        assert_eq!(std::fs::metadata(run).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[cfg(unix)]

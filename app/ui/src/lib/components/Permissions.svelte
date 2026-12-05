@@ -47,14 +47,58 @@
     }
   }
 
+  // Polling: every POLL_MS while the window is visible and something can still change on its
+  // own (a shown permission not granted, capture not started, no answer yet), and for BURST_MS
+  // after a request or "open settings" click. Otherwise the `focus` and `visibilitychange`
+  // refreshes are enough: each call can spawn `pactl info` on Linux.
+  const POLL_MS = 1500;
+  const BURST_MS = 30_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let burstUntil = 0;
+  let mounted = false;
+
+  function needsPoll(): boolean {
+    if (document.hidden) return false;
+    if (Date.now() < burstUntil) return true;
+    if (!perms || !perms.available) return true;
+    if (linux && !perms.sound_server) return true;
+    return (linux ? LINUX_ROWS : ROWS).some((r) => perms?.[r.kind] !== 'granted');
+  }
+
+  /** Refreshes now, then schedules the next refresh if polling is still needed. */
+  async function poll() {
+    clearTimeout(timer);
+    timer = undefined;
+    await refresh();
+    if (!mounted) return;
+    clearTimeout(timer);
+    timer = needsPoll() ? setTimeout(poll, POLL_MS) : undefined;
+  }
+
+  function startBurst() {
+    burstUntil = Date.now() + BURST_MS;
+    if (timer === undefined && !document.hidden) timer = setTimeout(poll, POLL_MS);
+  }
+
   onMount(() => {
-    refresh();
-    const t = setInterval(refresh, 1500);
-    const onFocus = () => refresh();
+    mounted = true;
+    poll();
+    const onFocus = () => poll();
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else {
+        poll();
+      }
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      clearInterval(t);
+      mounted = false;
+      clearTimeout(timer);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 
@@ -62,6 +106,7 @@
     try {
       await api.requestPermission(kind);
       asked[kind] = true;
+      startBurst();
       setTimeout(refresh, 800);
     } catch (e) {
       toastError(e);
@@ -70,6 +115,7 @@
   async function openSettings(kind: PermissionKind) {
     try {
       await api.openPermissionSettings(kind);
+      startBurst();
     } catch (e) {
       toastError(e);
     }

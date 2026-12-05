@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Settings } from '../../lib/types';
   import { t } from '../../lib/i18n.svelte';
+  import { roving } from '../../lib/roving';
   let { settings = $bindable() }: { settings: Settings } = $props();
 
   const patternError = $derived.by(() => {
@@ -26,7 +27,7 @@
 <div class="field">
   <div class="field-label">{t('Apparence')}<span class="hint">{t('Auto suit le réglage du système.')}</span></div>
   <div class="field-body">
-    <div class="seg-ctl" role="radiogroup" aria-label={t('Apparence')}>
+    <div class="seg-ctl" role="radiogroup" aria-label={t('Apparence')} use:roving>
       {#each [['auto', t('Auto')], ['light', t('Clair')], ['dark', t('Sombre')]] as [v, l] (v)}
         <button role="radio" aria-checked={(settings.profile.theme ?? 'auto') === v} onclick={() => (settings.profile.theme = v as 'auto' | 'light' | 'dark')}>{l}</button>
       {/each}

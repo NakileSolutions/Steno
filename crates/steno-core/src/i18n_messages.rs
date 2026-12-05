@@ -19,8 +19,8 @@ static TABLE: &[(&str, &str)] = &[
     ("lecture de l'état de l'assistant de démarrage", "reading the onboarding state"),
     ("création de l'icône de la barre des menus", "creating the menu bar icon"),
     (
-        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : installez la dernière version",
-        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): install the latest version",
+        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
+        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
     ),
     ("agent inconnu : {}", "unknown agent: {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),
@@ -46,7 +46,10 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),
-    ("CLI « steno » introuvable : installez Sténo avec « make install »", "“steno” CLI not found: install Sténo with “make install”"),
+    (
+        "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+        "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+    ),
     ("aucun agent compatible trouvé (Claude Code, Codex…)", "no compatible agent found (Claude Code, Codex…)"),
     ("nom de fichier manquant", "missing file name"),
     ("contenu du fichier illisible (base64 attendu)", "unreadable file content (base64 expected)"),
@@ -357,6 +360,8 @@ static TABLE: &[(&str, &str)] = &[
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
+    ("{} a échoué (arrêt par un signal) : {}", "{} failed (stopped by a signal): {}"),
+    ("aucun message d'erreur", "no error message"),
     ("{} : quota épuisé", "{}: quota exhausted"),
     ("rien n'attend le quota de l'agent", "nothing is waiting for the agent's quota"),
     ("agent indisponible : {}", "agent unavailable: {}"),
@@ -415,6 +420,15 @@ static TABLE: &[(&str, &str)] = &[
     ("réunion manquante", "missing meeting"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
     ("abandonnée après 3 essais", "given up after 3 attempts"),
+    // Summaries and answers of the requests the core refuses or cancels (`Inner::localized_request`).
+    ("Réunion confidentielle : aucune recherche.", "Confidential meeting: no search."),
+    ("Indisponible avec l'IA locale : elle ne rédige que les comptes rendus.", "Unavailable with the local AI: it only writes summaries."),
+    ("Je ne publie rien à l'extérieur.", "I never publish anything outside."),
+    (
+        "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même.",
+        "I never publish anything outside (Slack, Jira, Confluence, GitLab, Datadog…). Ask instead for “a draft of …”: you will publish it yourself.",
+    ),
+    ("Demande annulée.", "Request cancelled."),
     // ------------------------------------------------------------ context/
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",
@@ -470,7 +484,6 @@ static TABLE: &[(&str, &str)] = &[
     ("Accessibilité", "Accessibility"),
     ("Agent IA", "AI agent"),
     ("Connecteurs", "Connectors"),
-    ("Clé d'API", "API key"),
     ("Politique lecture seule", "Read-only policy"),
     ("Test réel « poste sur Slack »", "Live test “post on Slack”"),
     ("Serveur son", "Sound server"),
@@ -510,8 +523,6 @@ static TABLE: &[(&str, &str)] = &[
     ("état inconnu (vérifié au premier appel)", "unknown status (checked on the first call)"),
     ("{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés", "{} cannot block write MCP tools: connectors disabled"),
     ("{} détecté(s), {} activé(s)", "{} detected, {} enabled"),
-    ("{} présente et autorisée : appels facturés hors abonnement", "{} present and allowed: calls billed outside the subscription"),
-    ("{} présente mais ignorée (non transmise à l'agent)", "{} present but ignored (not passed to the agent)"),
     ("les outils d'écriture et commandes dangereuses sont refusés", "write tools and dangerous commands are refused"),
     ("la politique laisse passer {}", "the policy lets {} through"),
     ("la politique laisse passer « {} »", "the policy lets “{}” through"),
@@ -521,12 +532,15 @@ static TABLE: &[(&str, &str)] = &[
     // ------------------------------------------------------------ doctor.rs : marche à suivre
     ("Mettre à jour macOS.", "Update macOS."),
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
-    ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
+    (
+        "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+    ),
     ("Voir les journaux dans {}.", "See the logs in {}."),
     ("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", "Free up disk space and check that {} is writable."),
     (
-        "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
-        "Reinstall with `make install`: steno-audio must be next to steno-app.",
+        "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
     ),
     (
         "Installer pipewire-pulse (`sudo apt install pipewire-pulse`), puis se reconnecter.",
@@ -541,8 +555,8 @@ static TABLE: &[(&str, &str)] = &[
         "Settings → Keyboard → Custom Shortcuts: “{} --toggle” (start/stop listening), “{} --aside” (aside), “{} --note” (quick note).",
     ),
     (
-        "Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR.",
-        "Run `make install` (downloads the audio models), or set their folder with STENO_MODELS_DIR.",
+        "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+        "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
     ),
     (
         "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
@@ -573,12 +587,13 @@ static TABLE: &[(&str, &str)] = &[
     ("Désactiver tous les connecteurs et signaler le problème.", "Disable all connectors and report the problem."),
     // ------------------------------------------------------------ sidecar audio (Swift)
     (
-        "Modèle de transcription indisponible : {}. Lancez `make install` (téléchargement des modèles) puis réessayez.",
-        "Transcription model unavailable: {}. Run `make install` (downloads the models), then try again.",
+        "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.",
+        "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.",
     ),
     ("Accès au micro refusé : test impossible.", "Microphone access denied: cannot run the test."),
     ("Micro indisponible pour le test : {}", "Microphone unavailable for the test: {}"),
     ("Transcription du test impossible : {}", "Could not transcribe the test: {}"),
+    ("modèle de transcription indisponible", "transcription model unavailable"),
     ("Diarisation impossible : {}", "Diarization failed: {}"),
     ("Modèles de diarisation indisponibles : {}", "Diarization models unavailable: {}"),
     ("Retranscription impossible : {}", "Retranscription failed: {}"),
@@ -638,6 +653,14 @@ static TABLE: &[(&str, &str)] = &[
         "language not supported by Canary 180M Flash: {} (fr, en, es, de)",
     ),
     ("chargement de Parakeet impossible (fichiers dans {})", "could not load Parakeet (files in {})"),
+    (
+        "La transcription a {} s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider.",
+        "Transcription is {} s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help.",
+    ),
+    (
+        "Transcription incomplète : {} s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion.",
+        "Incomplete transcription: {} s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting.",
+    ),
     ("chargement de Canary impossible (fichiers dans {})", "could not load Canary (files in {})"),
     ("chargement des modèles de diarisation impossible", "could not load the diarization models"),
     ("chargement de Silero VAD impossible", "could not load Silero VAD"),
@@ -796,6 +819,10 @@ pub(crate) mod tests {
             localize("en", "asr_failed : Diarisation impossible : Fichier audio introuvable : /a/b.wav"),
             "asr_failed: Diarization failed: Audio file not found: /a/b.wav"
         );
+        assert_eq!(
+            localize("en", "wake_test_failed : Transcription du test impossible : modèle de transcription indisponible"),
+            "wake_test_failed: Could not transcribe the test: transcription model unavailable"
+        );
     }
 
     #[test]
@@ -810,6 +837,24 @@ pub(crate) mod tests {
         for m in ["something went wrong", "erreur : quelque chose", "a: b: c", "", "foo : "] {
             assert_eq!(localize("en", m), m);
         }
+    }
+
+    #[test]
+    fn linux_transcription_backlog_reports_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : La transcription a 42 s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider."
+            ),
+            "asr_failed: Transcription is 42 s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : Transcription incomplète : 12 s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion."
+            ),
+            "asr_failed: Incomplete transcription: 12 s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting."
+        );
     }
 
     #[test]
@@ -854,6 +899,11 @@ pub(crate) mod tests {
         assert_eq!(
             localize("en", &AgentError::TimedOut { agent: "La commande personnalisée" }.to_string()),
             "The custom command: timed out"
+        );
+        assert_eq!(localize("en", &AgentError::exited("Codex", Some(1), "x".into()).to_string()), "Codex failed (code 1): x");
+        assert_eq!(
+            localize("en", &AgentError::exited("Codex", None, String::new()).to_string()),
+            "Codex failed (stopped by a signal): no error message"
         );
     }
 
@@ -927,6 +977,69 @@ pub(crate) mod tests {
             assert_translated(&err.to_string());
         }
         assert_translated(&unknown.to_string());
+    }
+
+    /// The `model_missing` error of both sidecars: advice that works for a packaged install (the
+    /// model downloads when listening starts), and the same French text in Swift and on Linux.
+    #[test]
+    fn model_missing_error_gives_packaged_install_advice() {
+        let fr = "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.";
+        let en = "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.";
+        assert!(TABLE.contains(&(fr, en)), "missing table entry: {fr}");
+        let cause = "error sending request for url (https://example.invalid/model.tar.bz2)";
+        assert_eq!(localize("en", &fr.replace("{}", cause)), en.replace("{}", cause));
+        assert_eq!(
+            localize("en", &format!("model_missing : {}", fr.replace("{}", cause))),
+            format!("model_missing: {}", en.replace("{}", cause))
+        );
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, placeholder) in [
+            ("audio/StenoAudio/Sources/StenoAudioKit/Controller.swift", "\\(error)"),
+            ("crates/steno-audio-linux/src/pipeline.rs", "{msg}"),
+        ] {
+            let src = std::fs::read_to_string(root.join(file)).unwrap();
+            assert!(src.contains(&fr.replace("{}", placeholder)), "{file} does not send: {fr}");
+            assert!(!src.contains("Lancez `make install`"), "{file} still tells users to run `make install`");
+        }
+    }
+
+    /// Doctor fixes and errors that every install can show: a packaged install has no `make`.
+    #[test]
+    fn reinstall_advice_covers_packaged_installs() {
+        for (fr, en) in [
+            (
+                "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+                "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+                "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+            ),
+        ] {
+            assert_eq!(localize("en", fr), en);
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let doctor = std::fs::read_to_string(root.join("src/doctor.rs")).unwrap();
+        for old in [
+            "Lancer `make install`",
+            "Recompiler avec `make install`",
+            "Réinstaller avec `make install`",
+            "Réinstaller Sténo (`make install`)",
+        ] {
+            assert!(!doctor.contains(old), "doctor.rs still says: {old}");
+        }
+        assert!(doctor.contains("relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources"));
+        let skill = std::fs::read_to_string(root.join("src/agents/skill.rs")).unwrap();
+        assert!(!skill.contains("installez Sténo avec « make install »"), "skill.rs still says: make install");
     }
 
     #[test]
