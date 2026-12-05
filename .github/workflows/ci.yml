@@ -218,6 +218,16 @@ jobs:
             echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
           fi
           steno-app --version && steno-audio --version && steno --help >/dev/null
+      - name: Package metadata (what apt show and software centres display)
+        # From tauri.conf.json: publisher (Maintainer), homepage, shortDescription and
+        # longDescription (Debian Policy: Maintainer is "Name <e-mail>", lines of at most 80 columns).
+        run: |
+          DEB=$(ls target/release/bundle/deb/*.deb)
+          dpkg-deb -f "$DEB" Maintainer Homepage Recommends Description
+          dpkg-deb -f "$DEB" Maintainer | grep -qE '^[^<]+ <[^@ ]+@[^@ ]+>$' \
+            || { echo "::error::Maintainer is not 'Name <e-mail>': publisher in tauri.conf.json"; exit 1; }
+          test -n "$(dpkg-deb -f "$DEB" Homepage)" || { echo "::error::no Homepage: bundle.homepage in tauri.conf.json"; exit 1; }
+          dpkg-deb -f "$DEB" Description | awk 'length($0) > 79 { print "::error::Description line over 80 columns: " $0; bad = 1 } END { exit bad }'
       # Kept for a week, like every artifact here: an unsigned build of a pull request, for
       # trying it out, not a release (scripts/install.sh only installs signed releases).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
