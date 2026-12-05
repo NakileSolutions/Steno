@@ -537,6 +537,8 @@ export type Settings = {
     language?: 'auto' | 'fr' | 'en';
     /** Desktop app: start at login, in the menu bar without a window (`null` until chosen). */
     launch_at_login?: boolean | null;
+    /** The `/` key alone jumps to the search field (WCAG 2.1.4: can be turned off). */
+    slash_search?: boolean;
   };
   /** Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso (enregistrés sur cet ordinateur). */
   report: ReportSettings;

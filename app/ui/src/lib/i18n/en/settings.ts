@@ -194,6 +194,9 @@ const en: Record<string, string> = {
   'Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.':
     'Sténo starts in the status bar, without a window. It only listens when you start listening.',
   'Ouvrir Sténo à l’ouverture de session': 'Open Sténo at login',
+  'Raccourci de recherche': 'Search shortcut',
+  'Sans modificateur : désactivez-le si vous tapez « / » par erreur ou utilisez la dictée vocale (Contrôle vocal…).': 'No modifier key: turn it off if you type “/” by mistake or use speech input (Voice Control…).',
+  'Touche « / » pour chercher': '“/” key to search',
   'Aide l’agent à rédiger les comptes rendus (« Moi » = vous). Le nom n’est jamais exporté.': 'Helps the agent write summaries (“Me” = you). Your name is never exported.',
   'Rôle': 'Role',
   'Ex. développeuse back-end': 'E.g. back-end developer',
