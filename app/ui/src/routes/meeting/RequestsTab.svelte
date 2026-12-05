@@ -6,6 +6,7 @@
   import RequestCard from '../../lib/components/RequestCard.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
+  import { searchVoice } from '../../lib/prefs.svelte';
 
   let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
   const m = $derived(detail.meeting);
@@ -47,7 +48,7 @@
     <div class="empty">
       <Icon name="ask" size={24} stroke={1.5} />
       <h2>{t('Aucune demande')}</h2>
-      <p class="small">{t('Pendant une réunion, dites « Sténo, cherche… » ou tapez votre question.')}</p>
+      <p class="small">{t('Pendant une réunion, dites « {phrase}… » ou tapez votre question.', { phrase: searchVoice() })}</p>
     </div>
   {:else}
     <div class="col list">

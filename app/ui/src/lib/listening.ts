@@ -12,6 +12,10 @@ const STOP_VERBS: Record<Lang, string[]> = {
   en: ['stop listening', 'end the meeting'],
 };
 
+/** Built-in search and note verbs of each interface language, as in the core's defaults. */
+const SEARCH_VERBS: Record<Lang, string[]> = { fr: ['cherche', 'recherche', 'regarde', 'trouve'], en: ['search', 'find', 'look up', 'look for'] };
+const NOTE_VERBS: Record<Lang, string[]> = { fr: ['note', 'ajoute une action', 'retiens'], en: ['take a note', 'add an action', 'remember'] };
+
 /** Stop verb shown when none is set, in the interface language. */
 export function defaultStopVerb(): string {
   return STOP_VERBS[i18n.lang][0];
@@ -342,9 +346,23 @@ export function formatShortcut(accel: string | null | undefined, p: Platform = c
  * languages, French first); otherwise the first configured verb, then the language's default.
  */
 export function stopPhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.stop, STOP_VERBS);
+}
+
+/** Voice search phrase: « Sténo, cherche » / "Sténo, search", chosen like `stopPhrase`. */
+export function searchPhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.search, SEARCH_VERBS);
+}
+
+/** Voice note phrase: « Sténo, note » / "Sténo, take a note", chosen like `stopPhrase`. */
+export function notePhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.note, NOTE_VERBS);
+}
+
+function voicePhrase(wakeWord: string | null | undefined, verbs: string[] | undefined, builtin: Record<Lang, string[]>): string {
   const w = wakeWord?.trim() || 'Sténo';
-  const configured = (verbs?.stop ?? []).map((x) => x.trim().replace(/'/g, '’')).filter(Boolean);
-  const own = STOP_VERBS[i18n.lang];
-  const v = configured.find((x) => own.includes(x.toLowerCase())) ?? configured[0] ?? defaultStopVerb();
+  const configured = (verbs ?? []).map((x) => x.trim().replace(/'/g, '’')).filter(Boolean);
+  const own = builtin[i18n.lang];
+  const v = configured.find((x) => own.includes(x.toLowerCase())) ?? configured[0] ?? own[0];
   return `${w}, ${v}`;
 }

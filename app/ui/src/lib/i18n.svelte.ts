@@ -5,6 +5,8 @@
 //
 // Variables : `t('Sténo {v} est disponible', { v: '0.2.0' })` (mêmes `{noms}` dans les deux langues).
 // Pluriel : `tn(n, '{n} demande', '{n} demandes')`.
+// Markup inside a sentence (`<kbd>`, `<strong>`): translate the whole sentence with `{markers}`
+// and render it with `<Translated text={t('…')}>` (`components/Translated.svelte`).
 
 import en from './i18n/en/index';
 
@@ -36,6 +38,14 @@ function fill(s: string, vars?: Record<string, string | number>): string {
 export function t(fr: string, vars?: Record<string, string | number>): string {
   const s = i18n.lang === 'en' ? ((en as Record<string, string>)[fr] ?? fr) : fr;
   return fill(s, vars);
+}
+
+/** A translated sentence cut on its `{markers}`: text pieces and the markers' names, in order. */
+export function splitPlaceholders(s: string): Array<string | { key: string }> {
+  return s
+    .split(/\{(\w+)\}/)
+    .map((part, i) => (i % 2 ? { key: part } : part))
+    .filter((part) => part !== '');
 }
 
 /**
