@@ -109,9 +109,17 @@ jobs:
           # The installer signs with the same script as `make install` (covered by the
           # attestation, like the rest of the archive).
           cp scripts/local-signing.sh dist/pkg/
+          # License and third-party notices: next to the programs, and inside the app so they
+          # stay with the copy the installer puts in /Applications (before signing: the
+          # signature seals Contents/Resources).
+          cp LICENSE NOTICE.md dist/pkg/
+          cp LICENSE NOTICE.md dist/pkg/Steno.app/Contents/Resources/
           # Ad hoc signature only: the installer signs again on the user's Mac.
           codesign --force --deep --sign - dist/pkg/Steno.app
-          tar -C dist/pkg -czf "dist/$FILE" Steno.app steno local-signing.sh
+          tar -C dist/pkg -czf "dist/$FILE" Steno.app steno local-signing.sh LICENSE NOTICE.md
+          for F in LICENSE NOTICE.md Steno.app/Contents/Resources/LICENSE Steno.app/Contents/Resources/NOTICE.md; do
+            tar -tzf "dist/$FILE" | grep -qx "$F" || { echo "::error::$F is missing from the archive"; exit 1; }
+          done
           echo "file=dist/$FILE" >> "$GITHUB_OUTPUT"
       - name: Attest build provenance
         if: github.event_name == 'push'
@@ -179,6 +187,9 @@ jobs:
           if ldd /usr/bin/steno-app /usr/bin/steno-audio | grep 'not found'; then
             echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
           fi
+          # License and third-party notices (tauri.conf.json, deb files).
+          test -s /usr/share/doc/steno/copyright && test -s /usr/share/doc/steno/NOTICE.md \
+            || { echo "::error::the package does not install its license and NOTICE.md"; exit 1; }
           steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
       - name: Package declares the glibc it needs and installs on every supported system
