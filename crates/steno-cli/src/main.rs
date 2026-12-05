@@ -39,6 +39,37 @@ use steno_core::model::MeetingFilter;
 /// Longest wait for the background work (live session, jobs) when a long-running command stops.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// A future that completes when the process is asked to stop: Ctrl+C (SIGINT) and, on Unix,
+/// SIGTERM (`kill`, `systemctl stop`, `timeout`, process supervisors) and SIGHUP (closed
+/// terminal). The long-running commands (`serve`, `daemon`) then stop the core cleanly instead
+/// of dying with the signal's default action, which would leave the meeting live and the
+/// heartbeat held.
+///
+/// The handlers are installed by this call, not on the first poll: a signal received once it
+/// has returned is never lost. Call it inside the async runtime, before starting the core.
+fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut interrupt = signal(SignalKind::interrupt()).context("SIGINT handler")?;
+        let mut terminate = signal(SignalKind::terminate()).context("SIGTERM handler")?;
+        let mut hangup = signal(SignalKind::hangup()).context("SIGHUP handler")?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+                _ = hangup.recv() => {}
+            }
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+    }
+}
+
 /// Stops the core and waits for its background work, up to `SHUTDOWN_GRACE`.
 async fn stop_core(core: &Core) {
     if !core.shutdown_and_wait(SHUTDOWN_GRACE).await {
@@ -693,17 +724,22 @@ async fn run() -> Result<ExitCode> {
                 let parts: Vec<String> = c.split_whitespace().map(String::from).collect();
                 parts.split_first().map(|(p, a)| SidecarSpec { program: p.clone(), args: a.to_vec() })
             });
+            // Before the core starts: a signal received from then on stops it cleanly.
+            let stop = shutdown_signal()?;
             let core = open_core(spec)?;
             core.start_background();
-            serve::run(core, port, ui).await?;
+            serve::run(core, port, ui, stop).await?;
         }
         Cmd::Daemon { sidecar } => {
             let spec = (!sidecar.is_empty()).then(|| SidecarSpec { program: sidecar[0].clone(), args: sidecar[1..].to_vec() });
+            // Before the core starts: a signal received from then on stops it cleanly.
+            let stop = shutdown_signal()?;
+            tokio::pin!(stop);
             let core = open_core(spec)?;
             core.start_background();
             let mut rx = core.subscribe();
             eprintln!("Sténo tourne sans interface (Ctrl+C pour arrêter).");
-            // A closed stdout ends the loop like Ctrl+C: the core still stops cleanly.
+            // A closed stdout ends the loop like a stop signal: the core still stops cleanly.
             let logged = loop {
                 tokio::select! {
                     ev = rx.recv() => match ev {
@@ -715,7 +751,7 @@ async fn run() -> Result<ExitCode> {
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                         Err(_) => break Ok(()),
                     },
-                    _ = tokio::signal::ctrl_c() => break Ok(()),
+                    () = &mut stop => break Ok(()),
                 }
             };
             stop_core(&core).await;
