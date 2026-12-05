@@ -1,12 +1,17 @@
 // Détection du mot d'appel côté interface (faux backend et aperçus) : même règle que le cœur,
 // en plus simple. Précédé d'un préfixe (« OK Sténo »), le mot d'appel est reconnu n'importe où
-// dans la phrase ; seul (hors mode strict), dans les 2 premiers mots. Le verbe qui suit
-// détermine l'intention (recherche par défaut).
+// dans la phrase ; seul (hors mode strict), en premier mot. Le verbe qui suit détermine
+// l'intention (recherche par défaut).
+// The bare wake word as the second word counts only after a short interjection (`OPENERS`, as in
+// the core's `wake/mod.rs`); punctuation is dropped here, so a pause is not seen.
 
 import type { Settings, WakeDetect } from './types';
 import { t, tk } from './i18n.svelte';
 
 export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/’/g, "'").toLowerCase();
+
+/** Interjections that may come before the bare wake word, as in the core (`wake/mod.rs`). */
+const OPENERS = new Set(['bon', 'alors', 'euh', 'bah', 'ben', 'eh', 'oh', 'ah', 'hum', 'ok', 'okay', 'ouais', 'allez', 'tiens', 'so', 'well', 'um', 'uh', 'right', 'alright', 'yeah', 'hey']);
 
 const words = (s: string) => s.replace(/[^\p{L}\p{N}\s'’-]/gu, ' ').split(/\s+/).filter(Boolean);
 
@@ -18,7 +23,8 @@ export function detectWake(text: string, voice: Settings['voice']): WakeDetect {
   for (let i = 0; i < folded.length; i++) {
     if (!wake.has(folded[i])) continue;
     const prefixed = i > 0 && prefixes.includes(folded[i - 1]);
-    if (prefixed || (!voice.strict && i < 2)) idx = i;
+    const opening = i === 0 || (i === 1 && OPENERS.has(folded[0]));
+    if (prefixed || (!voice.strict && opening)) idx = i;
   }
   if (idx < 0) return { detected: false, intent: null, query: null };
   const orig = words(text);

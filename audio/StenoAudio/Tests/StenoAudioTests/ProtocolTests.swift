@@ -108,7 +108,8 @@ final class ProtocolTests: XCTestCase {
         let expected: [ErrorCode: String] = [
             .micDenied: "mic_denied", .systemAudioDenied: "system_audio_denied", .tapFailed: "tap_failed",
             .deviceChanged: "device_changed", .asrFailed: "asr_failed", .modelMissing: "model_missing",
-            .badCommand: "bad_command", .deviceMissing: "device_missing",
+            .badCommand: "bad_command", .deviceMissing: "device_missing", .diarizeFailed: "diarize_failed",
+            .retranscribeFailed: "retranscribe_failed", .wakeTestFailed: "wake_test_failed",
         ]
         for (code, raw) in expected { XCTAssertEqual(code.rawValue, raw) }
     }

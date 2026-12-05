@@ -13,8 +13,10 @@
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
+  import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects, suggestedProject } from '../lib/projects.svelte';
+  import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
 
   const s = $derived(live.s);
   const m = $derived(s.meeting);
@@ -118,16 +120,21 @@
     }
   }
 
+  // A question being sent: a second Enter before the core answers would queue it twice.
+  let sending = $state(false);
   async function ask(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       await api.ask(q, active ? m?.id : undefined);
       query = '';
       loadRecent();
     } catch (err) {
       toastError(err);
+    } finally {
+      sending = false;
     }
   }
 
@@ -137,6 +144,7 @@
 </script>
 
 <div class="tray">
+  <LiveAnnouncer />
   <header class="th">
     <span class="tlogo"><Logo size={16} /></span>
     <span class="name">Sténo</span>
@@ -158,6 +166,14 @@
       </div>
 
       {#if active}
+        {#if showConsentReminder(s)}
+          <div class="consent" role="status">
+            <Icon name="info" size={14} />
+            <p class="grow small">{t('Prévenez les participants que la réunion est transcrite.')}</p>
+            <button class="btn sm primary" onclick={() => copyConsent(m)}><Icon name="copy" size={13} />{t('Copier le message')}</button>
+            <button class="btn sm ghost icon" onclick={() => dismissConsent(m.id)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
+          </div>
+        {/if}
         <div class="meters">
           <Meter db={s.mic_muted ? -90 : s.levels.me} label={s.mic_muted ? t('Micro coupé') : t('Micro')} icon={s.mic_muted ? 'micoff' : 'mic'} active />
           {#if m.call_app !== 'room'}<Meter db={s.levels.them} label={themLabel} icon="speaker" active />{/if}
@@ -182,7 +198,7 @@
             aria-label={s.mic_muted ? t('Rétablir votre micro dans Sténo') : t('Couper votre micro dans Sténo')}
           ><Icon name={s.mic_muted ? 'micoff' : 'mic'} size={15} /></button>
           <label class="check small conf" title={t('Aucun appel à l’IA pour cette réunion')}>
-            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => api.setLiveConfidential(e.currentTarget.checked).catch(toastError)} />
+            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => { const input = e.currentTarget; api.setLiveConfidential(input.checked).catch((err) => { input.checked = !!live.s.meeting?.confidential; toastError(err); }); }} />
             {t('Confidentielle')}
           </label>
         </div>
@@ -225,7 +241,7 @@
     <Icon name="ask" size={15} />
     <AgentGate block align="start">
       {#snippet children(off)}
-        <input data-search bind:value={query} disabled={off} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
+        <input data-search bind:value={query} disabled={off} readonly={sending} aria-busy={sending} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
       {/snippet}
     </AgentGate>
     <kbd>↩</kbd>
@@ -364,14 +380,14 @@
     margin: 12px 10px 4px;
     height: 36px;
     padding: 0 8px 0 11px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     background: var(--tray-surface);
     color: var(--text-3);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .ask:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .ask:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .ask input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .ask input::placeholder { color: var(--text-3); }
   .recent { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 6px; }
@@ -410,4 +426,7 @@
   .tf { padding: 8px 10px; border-top: 1px solid var(--line); flex: none; }
   .mute.on { background: var(--err-soft); color: var(--err); border-color: transparent; }
   .room { gap: 6px; align-self: center; margin-top: 4px; }
+  .consent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 8px 7px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); }
+  .consent p { flex: 1 1 170px; color: var(--text); line-height: 1.4; }
+  .consent .btn.icon { margin-left: auto; }
 </style>
