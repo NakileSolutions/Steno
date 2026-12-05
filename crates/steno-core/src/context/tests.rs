@@ -356,6 +356,21 @@ fn html_sans_balises_ni_scripts() {
     assert_eq!(decode_entities("a &inconnu; b & c &#65;"), "a &inconnu; b & c A");
 }
 
+/// Every named entity of HTML 4 is decoded, not only French lower-case letters (#236).
+#[test]
+fn html_4_named_entities() {
+    assert_eq!(tidy(&html_text("<p>Reuni&oacute;n &Ocirc; 1&nbsp;&rarr;&nbsp;2</p>")), "Reunión Ô 1\u{a0}→\u{a0}2");
+    assert_eq!(
+        decode_entities("&Acirc;&Icirc;&Ucirc;&Ugrave;&Euml;&Iuml;&Uuml;&aacute;&iacute;&uacute;&larr;&alpha;&le;&check;"),
+        "ÂÎÛÙËÏÜáíú←α≤✓"
+    );
+    // Invisible ones: spaces and joiners kept, the soft hyphen dropped.
+    assert_eq!(decode_entities("a&ensp;b&emsp;c&thinsp;d&zwj;e&shy;f"), "a\u{2002}b\u{2003}c\u{2009}d\u{200d}ef");
+    assert_eq!(decode_entities("&quot;&apos;&lt;&gt;&amp;"), "\"'<>&");
+    // Names are case-sensitive, as in HTML.
+    assert_eq!(decode_entities("&OACUTE;"), "&OACUTE;");
+}
+
 #[test]
 fn word_docx() {
     let doc = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
