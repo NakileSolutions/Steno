@@ -91,13 +91,18 @@
     if (router.route.query.request) setQuery({ request: null });
   }
 
+  // A question being sent: a second click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askAi() {
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       aiReq = await api.askHistory(q, scope);
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
@@ -134,7 +139,7 @@
       {/if}
       <AgentGate align="end">
         {#snippet children(off)}
-          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim()} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
+          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim() || sending} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
             <Icon name="ask" size={15} />{t('Demander à l’IA')}
           </button>
         {/snippet}

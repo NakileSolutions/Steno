@@ -239,10 +239,13 @@
   const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
+  // A question being sent: a second Enter or click before the core answers would queue it twice.
+  let sending = $state(false);
   async function ask(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       const r = await api.ask(q, meeting?.id);
       if (!requests.some((x) => x.id === r.id)) requests.push(r);
@@ -250,6 +253,8 @@
       query = '';
     } catch (err) {
       toastError(err);
+    } finally {
+      sending = false;
     }
   }
 
@@ -533,7 +538,7 @@
               <div class="askbox">
                 <Icon name="ask" size={15} />
                 <input id="live-ask" bind:value={query} disabled={off} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
-                <button class="btn primary sm" disabled={off || !query.trim()}>{t('Envoyer')}</button>
+                <button class="btn primary sm" disabled={off || !query.trim() || sending}>{t('Envoyer')}</button>
               </div>
             {/snippet}
           </AgentGate>
