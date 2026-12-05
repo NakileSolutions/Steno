@@ -32,7 +32,8 @@ const MAX_TS_BYTES: usize = 64;
 
 /// `ev` as the core keeps it (docs/contracts.md §9, Sidecar JSON lines): its texts on one line
 /// (identifiers, titles, error messages) or with their line breaks written `\n` (sentences), cut
-/// to their limit; a `ts` that is not an RFC 3339 time replaced by the core's own time.
+/// to their limit; a `ts` that is not an RFC 3339 time replaced by the core's own time; calendar
+/// events as [`crate::planning::checked_events`] keeps them.
 pub(crate) fn checked(ev: SidecarEvent) -> SidecarEvent {
     use inbound::text::{block, single_line};
     let title = |t: Option<String>| t.map(|t| single_line(&t, MAX_CALL_TITLE_CHARS)).filter(|t| !t.is_empty());
@@ -58,6 +59,7 @@ pub(crate) fn checked(ev: SidecarEvent) -> SidecarEvent {
             message: single_line(&message, MAX_ERROR_MESSAGE_CHARS),
             recoverable,
         },
+        SidecarEvent::Calendar { events } => SidecarEvent::Calendar { events: crate::planning::checked_events(events) },
         other => other,
     }
 }
@@ -506,6 +508,22 @@ mod tests {
         assert_eq!(ready, SidecarEvent::Ready { version: "0.1.0 [steno] forged".into(), asr: format!("{}…", "x".repeat(MAX_NAME_CHARS)) });
         // Other events are kept as they are.
         assert_eq!(checked(SidecarEvent::Level { me: -3.0, them: -4.5 }), SidecarEvent::Level { me: -3.0, them: -4.5 });
+    }
+
+    #[test]
+    fn a_calendar_answer_is_checked_before_the_core_keeps_it() {
+        let line = r#"{"type":"calendar","events":[
+            {"id":"e1","title":"Revue\nNova\u001b[2J","start":"2026-11-27T10:00:00+01:00","end":"2026-11-27T10:30:00+01:00",
+             "location":null,"url":"javascript:alert(1)","notes":" Ordre\r\ndu jour ","calendar":"Travail",
+             "attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"maybe","organizer":false,"me":false}],"unknown":1},
+            {"id":"e2","title":"Sans date","start":"demain","end":"2026-11-27T10:30:00+01:00","location":null,"url":null,"notes":null,"calendar":null}
+        ]}"#
+        .replace('\n', "");
+        let SidecarEvent::Calendar { events } = checked(parse_line(&line).unwrap()) else { panic!() };
+        assert_eq!(events.len(), 1, "the event without a valid start is dropped");
+        let e = &events[0];
+        assert_eq!((e.title.as_str(), e.url.as_deref(), e.notes.as_deref()), ("Revue Nova [2J", None, Some("Ordre\ndu jour")));
+        assert_eq!(e.attendees[0].status, "unknown");
     }
 
     #[test]

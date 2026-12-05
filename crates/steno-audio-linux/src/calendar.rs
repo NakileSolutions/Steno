@@ -18,6 +18,7 @@
 //! « moi » : participant dont l'adresse est celle d'un compte en ligne de GNOME
 //! (`~/.config/goa-1.0/accounts.conf`) ou de `STENO_EMAIL`.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -26,6 +27,41 @@ use jiff::ZonedDateTime;
 
 use crate::ical;
 use steno_protocol::{CalendarAttendee, CalendarEvent, PermissionValue, iso8601};
+
+/// Largest calendar source read, in bytes: a `.ics` file or address, or the events of one Evolution
+/// Data Server cache. Years of a busy calendar fit many times over. A larger one is left out.
+const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+/// Largest `calendars.txt` read, in bytes. A larger one is left out.
+const MAX_LIST_BYTES: u64 = 64 * 1024;
+/// Most entries read from `calendars.txt`: the first ones are kept.
+const MAX_LIST_ENTRIES: usize = 100;
+
+/// The text `reader` holds, when it is UTF-8 of at most `max` bytes (at most `max + 1` are read).
+pub(crate) fn read_bounded_text(reader: impl Read, max: u64) -> Result<String, &'static str> {
+    let mut buf = Vec::new();
+    reader.take(max.saturating_add(1)).read_to_end(&mut buf).ok().ok_or("unreadable")?;
+    if buf.len() as u64 > max {
+        return Err("too large");
+    }
+    String::from_utf8(buf).ok().ok_or("not UTF-8")
+}
+
+/// The text of the file at `path`, read as [`read_bounded_text`] does; `None` when there is none.
+/// Any other failure is logged at most once an hour per `what` and per reason, without the path.
+fn read_source_file(path: &Path, max: u64, what: &str) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    read_bounded_text(file, max).map_err(|why| warn_source(what, why, max)).ok()
+}
+
+/// Notes in the log that a calendar source is left out, at most once an hour per source kind and
+/// reason (the calendar is read on every planning refresh). Never its path or address.
+fn warn_source(what: &str, why: &str, max: u64) {
+    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(3600));
+    if WARNED.allow(&format!("{what}/{why}")) {
+        let why = if why == "too large" { format!("over {} KB", max / 1024) } else { why.to_string() };
+        crate::log::warn(&format!("calendar: {what} left out ({why})"));
+    }
+}
 
 struct Source {
     name: Option<String>,
@@ -57,9 +93,17 @@ pub(crate) fn list_file() -> PathBuf {
 }
 
 fn user_entries() -> Vec<String> {
-    std::fs::read_to_string(list_file())
-        .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect())
-        .unwrap_or_default()
+    read_source_file(&list_file(), MAX_LIST_BYTES, "calendars.txt").map(|s| list_entries(&s)).unwrap_or_default()
+}
+
+/// The entries of a `calendars.txt`: one per line, trimmed, without blank lines and `#` comments,
+/// the first [`MAX_LIST_ENTRIES`] only.
+pub(crate) fn list_entries(text: &str) -> Vec<String> {
+    let entries: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
+    if entries.len() > MAX_LIST_ENTRIES {
+        warn_source("calendars.txt entries", "beyond the first 100", 0);
+    }
+    entries.into_iter().take(MAX_LIST_ENTRIES).collect()
 }
 
 /// `DisplayName=…` de la section `[Data Source]` d'un fichier `.source` d'EDS.
@@ -111,6 +155,7 @@ fn read_eds_cache(path: &Path) -> Option<String> {
         .filter_map(Result::ok)
         .collect();
     let mut out = String::new();
+    let max = usize::try_from(MAX_SOURCE_BYTES).unwrap_or(usize::MAX);
     for t in tables {
         let Ok(mut stmt) = conn.prepare(&format!("SELECT * FROM \"{}\"", t.replace('"', ""))) else { continue };
         let cols: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
@@ -127,6 +172,10 @@ fn read_eds_cache(path: &Path) -> Option<String> {
                 if let Ok(s) = row.get::<_, String>(i)
                     && s.contains("BEGIN:VEVENT")
                 {
+                    if out.len() + s.len() + 1 > max {
+                        warn_source("an Evolution calendar cache", "too large", MAX_SOURCE_BYTES);
+                        return None;
+                    }
                     out.push_str(&s);
                     out.push('\n');
                 }
@@ -146,7 +195,11 @@ fn eds_sources() -> Vec<Source> {
                 continue;
             }
             let uid = e.file_name().to_string_lossy().to_string();
-            let text = if file == "cache.db" { read_eds_cache(&path) } else { std::fs::read_to_string(&path).ok() };
+            let text = if file == "cache.db" {
+                read_eds_cache(&path)
+            } else {
+                read_source_file(&path, MAX_SOURCE_BYTES, "an Evolution calendar file")
+            };
             if let Some(text) = text.filter(|t| t.contains("BEGIN:VEVENT")) {
                 let name = eds_name(&uid).or_else(|| (uid == "system").then(|| "Personnel".to_string()));
                 out.push(Source { name, text });
@@ -168,7 +221,14 @@ fn fetch(url: &str) -> Option<String> {
         }
     }
     let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(Duration::from_secs(20)).build();
-    match agent.get(url).call().ok().and_then(|r| r.into_string().ok()) {
+    let body = agent.get(url).call().ok().and_then(|r| match read_bounded_text(r.into_reader(), MAX_SOURCE_BYTES) {
+        Ok(text) => Some(text),
+        Err(why) => {
+            warn_source("a .ics address of calendars.txt", why, MAX_SOURCE_BYTES);
+            None
+        }
+    });
+    match body {
         Some(text) => {
             let mut c = URL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
             c.retain(|(u, _, _)| u != url);
@@ -246,7 +306,7 @@ fn user_sources() -> Vec<Source> {
         .filter_map(|e| {
             let text = match entry_source(&e, &home) {
                 EntrySource::Url(url) => fetch(&url)?,
-                EntrySource::File(p) => std::fs::read_to_string(p).ok()?,
+                EntrySource::File(p) => read_source_file(&p, MAX_SOURCE_BYTES, "a .ics file of calendars.txt")?,
                 EntrySource::Insecure { host } => {
                     warn_insecure(&host);
                     return None;
@@ -368,6 +428,35 @@ mod tests {
         );
         assert_eq!(entry_source("~/agendas/team.ics", home), EntrySource::File("/home/someone/agendas/team.ics".into()));
         assert_eq!(entry_source("/srv/agendas/team.ics", home), EntrySource::File("/srv/agendas/team.ics".into()));
+    }
+
+    #[test]
+    fn calendar_sources_are_read_with_a_bound() {
+        assert_eq!(read_bounded_text(&b"BEGIN:VCALENDAR"[..], 15), Ok("BEGIN:VCALENDAR".into()));
+        assert_eq!(read_bounded_text(&b"BEGIN:VCALENDAR"[..], 14), Err("too large"));
+        assert_eq!(read_bounded_text(&b"BEGIN:\xff"[..], 100), Err("not UTF-8"));
+        // Only the bound and one byte are read, whatever the source holds.
+        let mut endless = std::io::repeat(b'x');
+        assert_eq!(read_bounded_text(&mut endless, 1024), Err("too large"));
+
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("team.ics");
+        assert_eq!(read_source_file(&path, 10, "test"), None, "no file");
+        std::fs::write(&path, "0123456789").unwrap();
+        assert_eq!(read_source_file(&path, 10, "test").as_deref(), Some("0123456789"));
+        assert_eq!(read_source_file(&path, 9, "test"), None);
+    }
+
+    #[test]
+    fn calendar_list_keeps_its_first_entries() {
+        assert_eq!(
+            list_entries("# mes agendas\n\n  ~/agendas/team.ics  \r\nhttps://calendar.example.org/a.ics\n"),
+            ["~/agendas/team.ics", "https://calendar.example.org/a.ics"]
+        );
+        let many: String = (0..MAX_LIST_ENTRIES + 5).map(|i| format!("/srv/agendas/{i}.ics\n")).collect();
+        let kept = list_entries(&many);
+        assert_eq!(kept.len(), MAX_LIST_ENTRIES);
+        assert_eq!(kept[0], "/srv/agendas/0.ics");
     }
 
     #[test]

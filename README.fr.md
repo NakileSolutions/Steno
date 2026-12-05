@@ -376,7 +376,8 @@ Particularités de Linux :
   `~/.local/share/Steno/calendars.txt` (par exemple l'« adresse secrète au format iCal » d'un
   agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
   `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
-  elle est donc ignorée, avec un avertissement dans le journal.
+  elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
+  entrées et laisse de côté un calendrier de plus de 64 Mo.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 

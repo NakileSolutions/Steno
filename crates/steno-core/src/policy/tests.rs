@@ -549,6 +549,80 @@ fn partial_user_policy_file_keeps_the_builtin_denials() {
     assert_eq!(PolicyFile::from_user_toml("").unwrap().denied_tool_words, builtin.denied_tool_words);
 }
 
+/// A user's `policy.toml` is refused as a whole, and the built-in policy applies, when a list or an
+/// entry is out of its contract: never read in part.
+#[test]
+fn user_policy_entries_are_checked_before_anything_is_applied() {
+    // The built-in file passes the same checks: a user may start from a copy of it.
+    let copy = PolicyFile::from_user_toml(DEFAULT_POLICY).unwrap();
+    assert_eq!(copy.allowed_commands, PolicyFile::builtin().allowed_commands);
+    let ok = |toml: &str| PolicyFile::from_user_toml(toml).map(|_| ()).map_err(|e| e.to_string());
+    let at_limit = "a".repeat(MAX_USER_POLICY_ENTRY_CHARS);
+    assert_eq!(ok(&format!("allowed_commands = [\"git log\", \"kubectl get\", \"./outil --format=json\", \"{at_limit}\"]")), Ok(()));
+    assert_eq!(ok("denied_tool_patterns = [\"*fetch*\", \"*[x]*\"]\ndenied_arguments = [\"--exec=*\"]"), Ok(()));
+    let many = |n: usize| format!("denied_tool_words = [{}]", vec!["\"w\""; n].join(", "));
+    assert_eq!(ok(&many(MAX_USER_POLICY_ENTRIES)), Ok(()));
+    for (toml, why) in [
+        // An empty command would match every command.
+        ("allowed_commands = [\"ls\", \"\"]".to_string(), "empty entry in allowed_commands"),
+        ("allowed_commands = [\" \\t\"]".to_string(), "empty entry in allowed_commands"),
+        ("pipe_commands = [\"\"]".to_string(), "empty entry in pipe_commands"),
+        ("denied_tool_patterns = [\"\"]".to_string(), "empty entry in denied_tool_patterns"),
+        (format!("allowed_commands = [\"{at_limit}a\"]"), "longer than 200 characters"),
+        ("allowed_commands = [\"ls\\nrm\"]".to_string(), "line break or a control character"),
+        ("denied_tool_words = [\"send\\u001b[2J\"]".to_string(), "line break or a control character"),
+        ("denied_arguments = [\"--x\\u2028\"]".to_string(), "line break or a control character"),
+        // Written into the agent's own rules as `Bash(<command> *)`.
+        ("allowed_commands = [\"ls *) Bash(rm\"]".to_string(), "other than letters"),
+        ("allowed_commands = [\"ls, rm\"]".to_string(), "other than letters"),
+        ("pipe_commands = [\"sh;\"]".to_string(), "other than letters"),
+        (many(MAX_USER_POLICY_ENTRIES + 1), "trop d'éléments dans denied_tool_words"),
+    ] {
+        let e = ok(&toml).unwrap_err();
+        assert!(e.contains(why), "{toml:?}: {e}");
+    }
+}
+
+/// The user's file is read with a bound; a missing, oversized, non-UTF-8 or refused file leaves
+/// the built-in policy, never a part of the file.
+#[test]
+fn user_policy_file_is_read_with_a_bound() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("policy.toml");
+    let builtin = PolicyFile::builtin();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, builtin.allowed_commands, "no file");
+    let narrow = "allowed_commands = [\"ls\"]\n";
+    std::fs::write(&path, narrow).unwrap();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, ["ls"]);
+    let padded = format!("{narrow}{}", "#".repeat(usize::try_from(MAX_USER_POLICY_BYTES).unwrap() - narrow.len()));
+    std::fs::write(&path, &padded).unwrap();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, ["ls"], "at the limit");
+    std::fs::write(&path, format!("{padded}#")).unwrap();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, builtin.allowed_commands, "over the limit");
+    std::fs::write(&path, b"allowed_commands = [\"l\xffs\"]\n").unwrap();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, builtin.allowed_commands, "not UTF-8");
+    std::fs::write(&path, "allowed_commands = [\"\"]\n").unwrap();
+    assert_eq!(PolicyFile::load_from(&path).allowed_commands, builtin.allowed_commands, "refused entry");
+}
+
+/// The run's policy file is read with a bound: over it, the hook refuses every tool.
+#[test]
+fn run_policy_file_over_its_bound_refuses_every_tool() {
+    let d = tempfile::tempdir().unwrap();
+    let pf = d.path().join("policy.json");
+    let call = json!({"tool_name": "Grep", "tool_input": {"pattern": "x"}, "cwd": d.path()}).to_string();
+    pol(d.path()).write_to(&pf).unwrap();
+    assert_eq!(hook_main(&pf, &call), 0);
+    let mut json = std::fs::read(&pf).unwrap();
+    json.resize(usize::try_from(MAX_RUN_POLICY_BYTES).unwrap(), b' ');
+    std::fs::write(&pf, &json).unwrap();
+    assert_eq!(hook_main(&pf, &call), 0, "white space up to the bound");
+    json.push(b' ');
+    std::fs::write(&pf, &json).unwrap();
+    assert!(ReadOnlyPolicy::read_from(&pf).is_err());
+    assert_eq!(hook_main(&pf, &call), 2);
+}
+
 /// The shell expands an unquoted pattern before the command runs: every name it matches on
 /// disk is checked like a path written in full.
 #[test]
