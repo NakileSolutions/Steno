@@ -6,10 +6,9 @@
   import { onDestroy, onMount } from 'svelte';
   import { api } from '../api';
   import type { ContextFile, MeetingContext, ReportTemplate, Settings } from '../types';
-  import { toastError } from '../ui.svelte';
+  import { refocusList, toastError } from '../ui.svelte';
   import Icon from './Icon.svelte';
   import { t, tk } from '../i18n.svelte';
-  import { refocusAfterRemoval } from '../refocus';
 
   let { meetingId, compact = false, onchange }: { meetingId: string; compact?: boolean; onchange?: (c: MeetingContext) => void } = $props();
 
@@ -129,7 +128,7 @@
       ctx.files = ctx.files.filter((f) => f.id !== id);
       onchange?.(ctx);
       // The focused button went with its document: focus the next one's, else "Ajouter des documents".
-      await refocusAfterRemoval(root, '[data-remove]', index, addButton);
+      await refocusList(root, '[data-remove]', index, addButton);
     } catch (e) {
       toastError(e);
     }

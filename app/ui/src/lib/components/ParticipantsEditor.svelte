@@ -4,9 +4,8 @@
   import { onMount } from 'svelte';
   import { api } from '../api';
   import type { Participant } from '../types';
-  import { toastError } from '../ui.svelte';
+  import { refocusList, toastError } from '../ui.svelte';
   import { t } from '../i18n.svelte';
-  import { refocusAfterRemoval } from '../refocus';
   import Icon from './Icon.svelte';
 
   let { meetingId, onchange }: { meetingId: string; onchange?: (p: Participant[]) => void } = $props();
@@ -37,7 +36,7 @@
   async function remove(i: number) {
     await save(list.filter((_, j) => j !== i));
     // The focused button went with its row: focus the next participant's, else the name field.
-    await refocusAfterRemoval(root, '[data-remove]', i, nameInput);
+    await refocusList(root, '[data-remove]', i, nameInput);
   }
 
   function add() {

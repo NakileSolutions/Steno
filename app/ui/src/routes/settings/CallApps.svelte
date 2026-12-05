@@ -6,7 +6,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { isLinux } from '../../lib/platform';
-  import { refocusAfterRemoval } from '../../lib/refocus';
+  import { refocusList } from '../../lib/ui.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
 
@@ -55,7 +55,7 @@
     const index = settings.audio.call_apps.filter((a) => !isBuiltinCallApp(a.id)).findIndex((a) => a.id === id);
     settings.audio.call_apps = settings.audio.call_apps.filter((a) => a.id !== id);
     // The focused button went with its app: focus the next added app's, else "Ajouter une app".
-    void refocusAfterRemoval(list, '[data-remove]', index, addButton);
+    void refocusList(list, '[data-remove]', index, addButton);
   }
 </script>
 

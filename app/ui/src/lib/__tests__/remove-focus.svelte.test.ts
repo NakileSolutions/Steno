@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContextFile, Meeting, MeetingContext, MeetingDetail, Note, Participant, Repo, Segment } from '../types';
 import { defaultSettings } from '../mock-data';
 import { live } from '../live.svelte';
-import { dialogs, toasts } from '../ui.svelte';
-import { refocusAfterRemoval } from '../refocus';
+import { dialogs, refocusList, toasts } from '../ui.svelte';
 import TagInput from '../components/TagInput.svelte';
 import ParticipantsEditor from '../components/ParticipantsEditor.svelte';
 import ContextEditor from '../components/ContextEditor.svelte';
@@ -97,7 +96,7 @@ async function press(el: HTMLElement | null) {
   }
 }
 
-describe('refocusAfterRemoval', () => {
+describe('refocusList', () => {
   function list(n: number) {
     const ul = document.createElement('ul');
     for (let i = 0; i < n; i++) ul.insertAdjacentHTML('beforeend', `<li><button data-remove>${i}</button></li>`);
@@ -110,13 +109,13 @@ describe('refocusAfterRemoval', () => {
     const add = document.createElement('input');
     target.appendChild(add);
     ul.children[1].remove();
-    await refocusAfterRemoval(ul, '[data-remove]', 1, add);
+    await refocusList(ul, '[data-remove]', 1, add);
     expect(focused()?.textContent).toBe('2');
     ul.children[1].remove();
-    await refocusAfterRemoval(ul, '[data-remove]', 1, add);
+    await refocusList(ul, '[data-remove]', 1, add);
     expect(focused()?.textContent).toBe('0');
     ul.children[0].remove();
-    await refocusAfterRemoval(ul, '[data-remove]', 0, add);
+    await refocusList(ul, '[data-remove]', 0, add);
     expect(focused()).toBe(add);
   });
 
@@ -126,7 +125,7 @@ describe('refocusAfterRemoval', () => {
     target.appendChild(elsewhere);
     elsewhere.focus();
     ul.children[0].remove();
-    await refocusAfterRemoval(ul, '[data-remove]', 0);
+    await refocusList(ul, '[data-remove]', 0);
     expect(focused()).toBe(elsewhere);
   });
 });
