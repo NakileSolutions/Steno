@@ -580,12 +580,12 @@ mod tests {
         fn visible_pixels(png: &[u8], bg: [u8; 3]) -> usize {
             let bg_lum = luminance_over(bg, 255, bg);
             let contrast = |l: f64| (l.max(bg_lum) + 0.05) / (l.min(bg_lum) + 0.05);
-            rgba(png).1.chunks_exact(4).filter(|p| contrast(luminance_over([p[0], p[1], p[2]], p[3], bg)) >= 3.0).count()
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| contrast(luminance_over([p[0], p[1], p[2]], p[3], bg)) >= 3.0).count()
         }
 
         /// Pixels drawn by the glyph itself (the macOS template icon, the source of the others).
         fn glyph_pixels() -> usize {
-            rgba(include_bytes!("../icons/tray@2x.png")).1.chunks_exact(4).filter(|p| p[3] >= 128).count()
+            rgba(include_bytes!("../icons/tray@2x.png")).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count()
         }
 
         /// Linux: StatusNotifier / AppIndicator hosts show the pixmap as it is, on a panel that may be
@@ -606,7 +606,7 @@ mod tests {
 
         /// Count of clearly red pixels (the listening dot).
         fn red_pixels(png: &[u8]) -> usize {
-            rgba(png).1.chunks_exact(4).filter(|p| p[3] >= 200 && p[0] >= 160 && p[1] <= 90 && p[2] <= 90).count()
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 200 && p[0] >= 160 && p[1] <= 90 && p[2] <= 90).count()
         }
 
         /// Linux: some hosts (KDE Plasma) do not show the tray title, so the "●" next to the icon is not
