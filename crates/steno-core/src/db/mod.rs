@@ -26,6 +26,7 @@ pub(crate) use privacy::Withdrawn;
 pub(crate) use projects::{CarriedAction, ExportedReport, NewProject, TitledMeeting};
 pub(crate) use reports::{CarriedDecision, ContinuedAction, NewSummary};
 pub use rows::utc_in;
+pub use search::has_search_terms;
 pub(crate) use rows::utc_rfc3339;
 pub use segments::NewSegment;
 pub(crate) use shares::{ImportedMeeting, ImportedProject, ProjectInto};
