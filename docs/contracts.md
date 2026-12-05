@@ -1074,13 +1074,13 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
-| `rename_meeting` | `id, title` | `null` |
+| `rename_meeting` | `id, title` | `null` (an empty title is refused; unknown meeting: "meeting not found") |
 | `set_confidential` | `id, on: boolean` | `null` |
 | `delete_meeting` | `id` | `null`; refused while the meeting is being listened to (`live`): "stop listening before deleting this meeting" (listening never stops on its own; the meeting screen disables its delete button) |
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
-| `rename_speaker` | `meetingId, label, displayName` | `null` |
-| `add_note` | `meetingId, text` | `Note` |
+| `rename_speaker` | `meetingId, label, displayName` | `null` (unknown meeting: "meeting not found") |
+| `add_note` | `meetingId, text` | `Note` (an empty note is refused; unknown meeting: "meeting not found") |
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
@@ -1095,7 +1095,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`, run at low priority: `nice -n 19`, plus `ionice -c 3` on Linux; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
 | `restart_app` | — | (app uniquement) redémarre Sténo après une mise à jour ; refusé pendant une réunion |
 | `upcoming` | `days?` (défaut 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}` : réunions prévues (statut `planned`, `started_at` = heure prévue) et événements du calendrier (macOS, ou sidecar Linux : `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], meeting_id}`) ; `calendar` : `granted \| denied \| unknown \| unavailable` (sous Linux, `unavailable` tant que le sidecar n'annonce pas `granted`) |
-| `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion |
+| `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion, unless the user typed another title at start (compared without dates, numbers or the call app's suffix): that starts a new meeting and the planned one stays planned |
 | `start_planned` | `id, inPerson?` | `Meeting` : démarre l'écoute de la réunion prévue, même en avance |
 | `get_participants` | `id` | `Participant[]` `{name, email, source}` (`calendar \| manual`) |
 | `set_participants` | `id, participants` | `Participant[]` ; transmis au compte rendu (« Participants invités ») pour nommer les intervenants |
@@ -1136,10 +1136,10 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `test_agent` | `provider: string`, `model?: string`, `effort?: string` | `{ ok: boolean, message: string, duration_ms: number }` |
 | `list_connectors` | — | `Connector[]` |
 | `refresh_connectors` | — | `Connector[]` |
-| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` |
+| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` (unknown id: "connector not found") |
 | `list_repos` | — | `Repo[]` |
 | `add_repo` | `path, label?` | `Repo`. `path` must be a folder; it is stored canonicalized. A folder already listed answers its existing entry (same `id`), unchanged: its label stays unless a non-blank `label` is passed, which renames it. A new entry without `label` is named after its folder. |
-| `update_repo` | `repo: Repo` | `Repo` |
+| `update_repo` | `repo: Repo` | `Repo` (unknown id: "repository not found"; refused when `path` is another listed repository's folder) |
 | `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |
 | `check_wake_word` | `word, strict: boolean` | `WakeCheck` |
@@ -2028,6 +2028,12 @@ is at most 2,000 characters, refused beyond (the call answers an error, `isError
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored. The `from_ts` and
 `to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
 `null` or empty) but does not parse is a tool error, never dropped.
+
+A successful tool result's `content` holds its value as compact JSON (also in `structuredContent`).
+`get_transcript` answers one page of segments: `offset` (default 0) and `limit` (default 150, at
+most 500, a larger one is lowered to 500; 0 is refused) are non-negative integers (a string of
+digits is accepted); the result carries `total` (segments in the window) and `next_offset`, the
+`offset` of the next page, `null` on the last one.
 
 `list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
 before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.

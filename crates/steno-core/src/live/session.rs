@@ -201,7 +201,9 @@ impl Session {
         let now = jiff::ZonedDateTime::now();
         let call_title = self.current_call().and_then(|c| c.1.clone()).or_else(|| title.clone());
         // Réunion prévue à cette heure-ci : on la reprend (contexte, documents, participants).
-        if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
+        // Not when the user typed another title: that is another meeting (#234).
+        let due = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)?;
+        if let Some(p) = due.filter(|p| source != "user" || title.as_deref().is_none_or(|t| same_meeting_title(t, p.title.as_deref()))) {
             let started = steno_protocol::iso8601(&now);
             // A planned meeting of a confidential project (or moved into one) is confidential, and so
             // are the one the user asked to keep so before it started and an excluded meeting
@@ -465,4 +467,11 @@ pub(super) fn stale_meeting_end(started_at: &str, last_segment_ts: Option<&str>,
         .filter(|t| range.contains(t))
         .max()
         .map_or_else(|| started_at.to_string(), |end| steno_protocol::iso8601(&end.to_zoned_datetime(start.time_zone().clone())))
+}
+
+/// A title the user typed names this planned meeting: the same title once dates, numbers and the
+/// call app's suffix are left out (`text::title_key`).
+fn same_meeting_title(typed: &str, planned: Option<&str>) -> bool {
+    let key = crate::text::title_key(typed);
+    !key.is_empty() && planned.is_some_and(|p| crate::text::title_key(p) == key)
 }

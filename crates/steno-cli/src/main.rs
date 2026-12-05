@@ -70,6 +70,21 @@ fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static> {
     }
 }
 
+/// Exit status of a command stopped by a stop signal (see `shutdown_signal`): 128 + SIGINT, as
+/// shells report a command stopped by Ctrl+C.
+const INTERRUPTED: u8 = 130;
+
+/// Runs `work` until it ends (`Some`), or until `stop` (a `shutdown_signal`) completes first
+/// (`None`): `work` is then dropped, which kills the agent it was running with its process group.
+/// Without this, Ctrl+C kills the CLI at once and no destructor runs, while the agent, in a process
+/// group of its own that the terminal's Ctrl+C does not reach, goes on working for nobody.
+async fn until_stopped<T>(stop: impl Future<Output = ()>, work: impl Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        done = work => Some(done),
+        () = stop => None,
+    }
+}
+
 /// Stops the core and waits for its background work, up to `SHUTDOWN_GRACE`.
 async fn stop_core(core: &Core) {
     if !core.shutdown_and_wait(SHUTDOWN_GRACE).await {
@@ -337,9 +352,11 @@ const ASK_REFUSED: u8 = 3;
 /// `steno ask --help`: the exit statuses, for scripts.
 const ASK_EXIT_STATUS_HELP: &str = "\
 Code de sortie : 0 réponse affichée ; 1 aucune réponse (échec de l'agent, demande annulée, délai \
-dépassé) ; 3 demande refusée (réunion ou projet confidentiel, IA locale seule, publication).
+dépassé) ; 3 demande refusée (réunion ou projet confidentiel, IA locale seule, publication) ; \
+130 interrompu (Ctrl+C : la demande est annulée).
 Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, timed out); \
-3 request refused (confidential meeting or project, local AI only, publishing).";
+3 request refused (confidential meeting or project, local AI only, publishing); \
+130 interrupted (Ctrl+C: the request is cancelled).";
 
 /// Prints a finished request and returns the exit status of `steno ask`: success only when an
 /// answer was printed, so that `steno ask … > answer.md && …` stops otherwise.
@@ -462,17 +479,22 @@ async fn run() -> Result<ExitCode> {
                     eprintln!("L'app Sténo traite la demande…");
                     wait_request(&core, &r.id, timeout).await?.context("délai dépassé ; la demande continue dans l'app")?
                 } else {
+                    // Before the agent starts: a signal received from then on stops it.
+                    let stop = shutdown_signal()?;
                     core.spawn_jobs_until_answered(&r.id);
-                    let answered = wait_request(&core, &r.id, timeout).await;
-                    // No one is left to answer it once this process exits: cancelled rather than
-                    // left `running`, for the app to send to the agent again at its next start.
-                    let timed_out = matches!(answered, Ok(None));
-                    if timed_out {
-                        core.cancel_request(&r.id)?;
+                    let answered = until_stopped(stop, wait_request(&core, &r.id, timeout)).await;
+                    // Interrupted (Ctrl+C) or timed out: no one is left to answer it once this
+                    // process exits. Cancelled, which stops its agent, rather than left `running`
+                    // for the app to send to the agent again at its next start.
+                    if matches!(answered, None | Some(Ok(None)))
+                        && let Err(e) = core.cancel_request(&r.id)
+                    {
+                        tracing::warn!("request {} not cancelled: {e:#}", r.id);
                     }
                     // Before the runtime is dropped: the job that answered (or was cancelled)
                     // ends its writes.
                     stop_core(&core).await;
+                    let Some(answered) = answered else { return Ok(ExitCode::from(INTERRUPTED)) };
                     answered?.context("délai dépassé : demande annulée")?
                 }
             } else {
@@ -510,8 +532,11 @@ async fn run() -> Result<ExitCode> {
             }
         }
         Cmd::Doctor { live } => {
+            let stop = shutdown_signal()?;
             let core = open_core(None)?;
-            let items = steno_core::doctor::run(&core, live).await;
+            let Some(items) = until_stopped(stop, steno_core::doctor::run(&core, live)).await else {
+                return Ok(ExitCode::from(INTERRUPTED));
+            };
             let mut worst = 0;
             for i in &items {
                 let icon = match i.status.as_str() {
@@ -537,8 +562,11 @@ async fn run() -> Result<ExitCode> {
             }
         }
         Cmd::Init => {
+            let stop = shutdown_signal()?;
             let core = open_core(None)?;
-            init::run(&core).await?;
+            if until_stopped(stop, init::run(&core)).await.transpose()?.is_none() {
+                return Ok(ExitCode::from(INTERRUPTED));
+            }
         }
         Cmd::Export { id, all, format, transcript, password_file, out } if format == steno_core::share::EXTENSION => {
             // A binary file: written to a folder (the current one by default), never to stdout.
@@ -786,7 +814,15 @@ async fn run() -> Result<ExitCode> {
                 if core.db().app_is_running()? {
                     bail!("l'app Sténo tourne : c'est elle qui traite la file");
                 }
-                let n = core.run_pending_jobs().await?;
+                // Before the first job starts: a signal received from then on stops it.
+                let stop = shutdown_signal()?;
+                let Some(n) = until_stopped(stop, core.run_pending_jobs()).await else {
+                    // No grace: the job in progress is stopped at once (an agent run kills its
+                    // agent's process group) and runs again on the app's next start.
+                    core.shutdown_and_wait(Duration::ZERO).await;
+                    return Ok(ExitCode::from(INTERRUPTED));
+                };
+                let n = n?;
                 eprintln!("{n} tâche(s) exécutée(s).");
                 let left = core.db().pending_jobs()?.iter().filter(|j| for_the_app(j)).count();
                 if left > 0 {

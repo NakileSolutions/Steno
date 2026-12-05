@@ -6,6 +6,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { isLinux } from '../../lib/platform';
+  import { refocusAfterRemoval } from '../../lib/refocus';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
 
@@ -14,6 +15,8 @@
   let bundleText = $state('');
   let error = $state('');
   let nameInput: HTMLInputElement | undefined = $state();
+  let list: HTMLElement | undefined = $state();
+  let addButton: HTMLButtonElement | undefined = $state();
 
   const newId = $derived(callAppId(name, settings.audio.call_apps.map((a) => a.id)));
 
@@ -49,12 +52,15 @@
     cancel();
   }
   function remove(id: string) {
+    const index = settings.audio.call_apps.filter((a) => !isBuiltinCallApp(a.id)).findIndex((a) => a.id === id);
     settings.audio.call_apps = settings.audio.call_apps.filter((a) => a.id !== id);
+    // The focused button went with its app: focus the next added app's, else "Ajouter une app".
+    void refocusAfterRemoval(list, '[data-remove]', index, addButton);
   }
 </script>
 
 <h2 class="group-title">{t('Apps de visio')}</h2>
-<div class="apps" role="group" aria-label={t('Apps de visio')}>
+<div class="apps" role="group" aria-label={t('Apps de visio')} bind:this={list}>
   <label class="arow">
     <span class="grow">
       <span class="an">{t('Proposer de démarrer l’écoute quand un appel commence')}</span>
@@ -74,7 +80,7 @@
         {/if}
       </span>
       {#if !isBuiltinCallApp(app.id)}
-        <button class="btn ghost sm icon" type="button" onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: callAppName(app) })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        <button class="btn ghost sm icon" type="button" data-remove onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: callAppName(app) })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       {/if}
       <input class="switch" type="checkbox" role="switch" bind:checked={app.enabled} aria-label={t('Surveiller {name}', { name: callAppName(app) })} />
     </div>
@@ -102,7 +108,7 @@
     </form>
   {:else}
     <div class="arow foot">
-      <button class="btn sm" type="button" onclick={open}><Icon name="plus" size={13} />{t('Ajouter une app')}</button>
+      <button class="btn sm" type="button" bind:this={addButton} onclick={open}><Icon name="plus" size={13} />{t('Ajouter une app')}</button>
     </div>
   {/if}
 </div>
