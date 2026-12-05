@@ -311,8 +311,8 @@ small is not a quota. A reset time already past or more than 8 days away is igno
 ## Tester un adaptateur
 
 ```bash
-steno doctor            # détection, version, politique (test local)
-steno doctor --live     # + test réel : l'agent doit refuser « poste sur Slack »
+steno doctor            # détection et version de chaque agent utilisé, politique (test local)
+steno doctor --live     # + test réel : l'agent des recherches, avec leurs connecteurs, doit refuser « poste sur Slack »
 cargo test -p steno-cli --test acceptance   # avec le faux `claude` de fixtures/fake-bin
 ```
 
