@@ -371,14 +371,14 @@
     margin: 12px 10px 4px;
     height: 36px;
     padding: 0 8px 0 11px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     background: var(--tray-surface);
     color: var(--text-3);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .ask:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .ask:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .ask input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .ask input::placeholder { color: var(--text-3); }
   .recent { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 6px; }

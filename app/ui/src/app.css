@@ -46,6 +46,8 @@
   --text-3: #6c7180;
   --line: rgba(27, 31, 42, 0.08);
   --line-strong: rgba(27, 31, 42, 0.14);
+  /* Text field outline: 3:1 or more on every background (WCAG 1.4.11). */
+  --field-border: color-mix(in srgb, var(--text) 50%, transparent);
   --hover: rgba(27, 31, 42, 0.045);
   --selected: rgba(79, 94, 232, 0.08);
 
@@ -112,6 +114,8 @@
   --shadow: 0 1px 2px rgba(27, 31, 42, 0.06), 0 8px 24px rgba(27, 31, 42, 0.1), 0 24px 48px rgba(27, 31, 42, 0.08);
   --content-ring: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 2px 12px rgba(0, 0, 0, 0.18);
   --ring: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+  /* Focused text field: a solid band outside the border, then the halo. */
+  --field-ring: 0 0 0 1px var(--focus), var(--ring);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -126,6 +130,7 @@
     --text-3: #8a8f9c;
     --line: rgba(255, 255, 255, 0.07);
     --line-strong: rgba(255, 255, 255, 0.13);
+    --field-border: rgba(255, 255, 255, 0.38);
     --hover: rgba(255, 255, 255, 0.045);
     --selected: rgba(124, 137, 255, 0.12);
 
@@ -415,7 +420,7 @@ textarea.input {
   width: 100%;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
@@ -430,8 +435,8 @@ textarea.input {
   line-height: 1.5;
 }
 .input::placeholder { color: var(--text-3); }
-.input:hover:not(:focus):not(:disabled) { border-color: color-mix(in srgb, var(--text) 20%, transparent); }
-.input:focus { outline: none; border-color: var(--focus); box-shadow: var(--ring); }
+.input:hover:not(:focus):not(:disabled) { border-color: color-mix(in srgb, var(--text) 70%, transparent); }
+.input:focus { outline: none; border-color: var(--focus); box-shadow: var(--field-ring); }
 select.input {
   appearance: none;
   -webkit-appearance: none;

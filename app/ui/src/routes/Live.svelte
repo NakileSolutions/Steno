@@ -767,14 +767,14 @@
     align-items: center;
     gap: 8px;
     padding: 3px 3px 3px 11px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     background: var(--surface);
     color: var(--text-3);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
-  .askbox:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .askbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .askbox input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .askbox input::placeholder { color: var(--text-3); }
   .feed { flex: 1; min-height: 0; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
