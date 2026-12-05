@@ -3,7 +3,7 @@ import {
   calendarDate, cap, cleanSnippet, clockDuration, shortDuration, stripLeadingIcon, dayLabel, debounce, duration, fullDate, highlight, INTENT_LABEL, isoDate,
   offset, relDay, shortDate, STATUS_LABEL, time, timeS, upcomingDay,
 } from '../format';
-import { setLang } from '../i18n.svelte';
+import { locale, setLang } from '../i18n.svelte';
 
 // Jeudi 26 novembre 2026, 15:00 à Paris (TZ fixé dans vitest.config.ts).
 const NOW = new Date('2026-11-26T15:00:00+01:00');
@@ -89,6 +89,59 @@ describe('dates', () => {
 
   it('isoDate utilise la date locale', () => {
     expect(isoDate(new Date('2026-11-26T23:30:00+01:00'))).toBe('2026-11-26');
+  });
+});
+
+// The system's regional format (`navigator.languages`) when it is in the interface language (#445).
+describe('regional format', () => {
+  const system = (...langs: string[]) => vi.spyOn(navigator, 'languages', 'get').mockReturnValue(langs);
+  afterEach(() => setLang('fr'));
+
+  it('follows a US system in English: 12-hour clock, month before day', () => {
+    system('en-US', 'fr-FR');
+    setLang('en');
+    expect(locale()).toBe('en-US');
+    expect(time('2026-11-26T15:00:00+01:00')).toBe('03:00 PM');
+    expect(shortDate('2026-12-05')).toBe('Dec 5');
+    expect(fullDate('2026-11-26T10:30:06+01:00')).toBe('Thursday, November 26, 2026');
+  });
+
+  it('follows a French-speaking Canadian or Swiss system in French', () => {
+    system('fr-CA');
+    setLang('fr');
+    expect(locale()).toBe('fr-CA');
+    expect(time('2026-11-26T15:00:00+01:00')).toBe('15 h 00');
+    system('de-CH', 'fr-CH');
+    expect(locale()).toBe('fr-CH');
+  });
+
+  it('takes the first system language in the interface language', () => {
+    system('fr-BE', 'en-AU', 'en-US');
+    setLang('en');
+    expect(locale()).toBe('en-AU');
+  });
+
+  it('falls back to British English and France French otherwise', () => {
+    system('de-DE', 'fr-FR');
+    setLang('en');
+    expect(locale()).toBe('en-GB');
+    expect(time('2026-11-26T15:00:00+01:00')).toBe('15:00');
+    expect(shortDate('2026-12-05')).toBe('5 Dec');
+    system('en-US');
+    setLang('fr');
+    expect(locale()).toBe('fr-FR');
+    expect(shortDate('2026-12-05')).toBe('5 déc.');
+  });
+
+  it('ignores a system language without a region, or a malformed one', () => {
+    system('en', 'fr');
+    setLang('en');
+    expect(locale()).toBe('en-GB');
+    system('en_US', 'en-CA');
+    expect(locale()).toBe('en-CA');
+    system('en_US');
+    expect(locale()).toBe('en-GB');
+    expect(time('2026-11-26T15:00:00+01:00')).toBe('15:00');
   });
 });
 
