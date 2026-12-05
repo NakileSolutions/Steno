@@ -10,7 +10,8 @@ prepares the PR and stops there, unless the maintainer explicitly asks for more.
 
 1. Start from an up-to-date `main`, on a `version-X.Y.Z` branch.
 2. `scripts/bump-version.sh X.Y.Z` (Cargo workspace including the Linux sidecar, Tauri, UI, Swift
-   sidecar, lockfiles; the script uses BSD `sed -i ''`, so run it on macOS). Check the diff: only version numbers and lockfiles.
+   sidecar, lockfiles; the script works on macOS and Linux). It stops, naming the file, if one copy
+   did not take the new number. Check the diff: only version numbers and lockfiles.
 3. Signed commit "Version X.Y.Z", then a PR listing the user-visible changes since the
    previous version (`git log --oneline vPREVIOUS..`). The maintainer merges.
 4. After the merge, by an administrator:
@@ -22,5 +23,7 @@ prepares the PR and stops there, unless the maintainer explicitly asks for more.
    `SHA256SUMS`, attaches it with `SHA256SUMS.sig` and publishes. Never run it for them.
 6. A published tag is never moved or deleted: if something is wrong, release the next version.
 
-Reminder: users install from source, so a broken release blocks their automatic update.
+Reminder: installed apps update themselves, whether they came from the prebuilt package
+(`scripts/install.sh`, the `.deb`) or from source (`make install`): a broken release reaches
+both, and blocks their next automatic update (`RELEASING.md`).
 Run `make test` (and `make install` on macOS, `make deb` on Linux) before opening the PR.
