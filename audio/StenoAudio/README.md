@@ -185,6 +185,10 @@ Practical consequences:
 
 - when launched from a terminal (spikes, `cargo tauri dev`), **the terminal** (Terminal, iTerm…)
   receives the requests and must be authorized;
+- `start` never waits for the user to answer the microphone prompt: while it is open, the capture
+  runs without the microphone (`me` channel), every command (`stop`, `pause`, `aside`,
+  `shutdown`…) is handled as usual, and the microphone starts with the answer (`mic_denied` if
+  refused). An answer that comes after `stop` starts nothing;
 - accessibility (call title) is granted to Steno.app in Réglages Système ›
   Confidentialité et sécurité › Accessibilité (System Settings › Privacy & Security › Accessibility);
 - **to verify in spike S1**: that the authorization granted to Steno.app does cover the sidecar.
@@ -420,8 +424,9 @@ Notable choices:
   (the first wins), `name` absent = `id`. A field of the wrong type yields `bad_command`.
 - The built-in catalog (`teams`, `slack`, `zoom`, `meet`) is only used by the command-line modes;
   in protocol mode, only the core's `watch` list counts.
-- `diarize` error codes: `bad_command` (them.wav missing), `model_missing` (diarization models
-  unavailable), `asr_failed` (processing failure).
+- A failed `diarize`, `retranscribe` or `wake_test` answers `diarize_failed`,
+  `retranscribe_failed` or `wake_test_failed` whatever the cause (audio file missing, models
+  unavailable, microphone denied, processing failure); `message` gives the cause.
 - `stop` waits, with no time limit, for in-progress utterances to be transcribed before emitting
   `state stopped` (`Controller.stop`). The core bounds that wait: without `state stopped` within
   5 s it shuts the process down and starts a new one, so that a late segment never lands in the

@@ -683,6 +683,37 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// Back on an older Sténo after a migration: the CLI says, in the user's language, that the
+/// database comes from a newer version and that the data is intact, not a migration library error.
+#[test]
+fn newer_database_is_explained_in_the_user_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-newer-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let ok = steno(&h).arg("jobs").output().unwrap();
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    let db = h.join("steno.db");
+    rusqlite::Connection::open(&db).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let before = std::fs::read(&db).unwrap();
+    let out = steno(&h)
+        .arg("jobs")
+        .env("LANGUAGE", "en")
+        .env("LANG", "en_US.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("was written by a newer version of Sténo (schema version 99"), "{err}");
+    assert!(err.contains("your data is unchanged"), "{err}");
+    assert!(!err.contains("rusqlite_migration") && !err.contains("version plus récente"), "{err}");
+    assert_eq!(std::fs::read(&db).unwrap(), before, "the database must not be touched");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
     let h = home();
@@ -799,6 +830,43 @@ fn meetings_delete_asks_for_yes_then_deletes() {
         "list options or a subcommand"
     );
     assert_eq!(listed(&h), ["listening"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// `steno jobs --run` has no audio sidecar: a pending diarization stays pending for the app,
+/// which says so, instead of ending without speakers and queueing the summary.
+#[test]
+fn jobs_run_leaves_diarizations_to_the_app() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-diarize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    db.insert_meeting(&steno_core::model::Meeting {
+        id: "ended-call".into(),
+        title: Some("Synthetic ended call".into()),
+        title_source: Some("user".into()),
+        started_at: "2026-11-24T10:00:00+01:00".into(),
+        ended_at: Some("2026-11-24T10:30:00+01:00".into()),
+        status: "processing".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    })
+    .unwrap();
+    db.enqueue_job(steno_core::model::JobKind::Diarize, Some("ended-call"), &serde_json::json!({})).unwrap();
+
+    let out = steno(&h).args(["jobs", "--run"]).output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("diarize ended-call") && stdout.contains("attend l'app Sténo"), "{stdout}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)") && stderr.contains("1 tâche(s) laissée(s) à l'app Sténo"), "{stderr}");
+    let jobs = db.pending_jobs().unwrap();
+    assert_eq!(jobs.len(), 1, "no summary queued: {jobs:?}");
+    assert_eq!((jobs[0].kind, jobs[0].status.as_str()), (steno_core::model::JobKind::Diarize, "pending"));
+    drop(db);
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -1123,4 +1191,95 @@ fn http_server_refuses_foreign_requests() {
     let (c, b) = http(port, "POST", "/api/invoke/live_state", "");
     assert_eq!(c, 200, "no meeting was started by the refused requests: {b}");
     assert!(b.contains("\"meeting\":null"), "{b}");
+}
+
+/// A data folder of its own for a long-running command stopped by a signal.
+#[cfg(unix)]
+fn fresh_home(name: &str) -> PathBuf {
+    let h = std::env::temp_dir().join(format!("steno-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    h
+}
+
+/// The value of the core's heartbeat in `home`'s database (`None` before the first beat).
+#[cfg(unix)]
+fn heartbeat(home: &Path) -> Option<String> {
+    let db = rusqlite::Connection::open(home.join("steno.db")).ok()?;
+    db.query_row("SELECT value FROM runtime WHERE key='app_heartbeat'", [], |r| r.get(0)).ok()
+}
+
+/// Waits until `child` owns the heartbeat of `home`, so that a later check of its release means
+/// something.
+#[cfg(unix)]
+fn wait_for_heartbeat(home: &Path, child: &std::process::Child) {
+    let pid = child.id().to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while heartbeat(home).as_deref() != Some(pid.as_str()) {
+        assert!(std::time::Instant::now() < deadline, "the heartbeat never named the process: {:?}", heartbeat(home));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Sends `signal` (`TERM`, `HUP`, `INT`) to `child`, then waits up to 30 s for it to exit.
+#[cfg(unix)]
+fn stop_with(child: &mut std::process::Child, signal: &str) -> std::process::ExitStatus {
+    let sent = Command::new("kill").args([format!("-{signal}"), child.id().to_string()]).status().unwrap();
+    assert!(sent.success(), "kill -{signal}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("still running 30 s after SIG{signal}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `steno serve` stopped by SIGTERM (`kill`, `systemctl stop`, `timeout`) or SIGHUP (closed
+/// terminal) stops like Ctrl+C (SIGINT): the live meeting is ended, the heartbeat released, and the
+/// process exits with success.
+#[cfg(unix)]
+#[test]
+fn serve_stops_cleanly_on_stop_signals() {
+    for signal in ["TERM", "HUP", "INT"] {
+        let h = fresh_home(&format!("serve-sig{}", signal.to_lowercase()));
+        let mut child =
+            steno(&h).args(["serve", "--port", "0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let port = served_port(child.stderr.take().unwrap());
+        let (c, b) = http(port, "POST", "/api/invoke/start_meeting", r#"{"title":"Signal test"}"#);
+        assert_eq!(c, 200, "{b}");
+        wait_for_heartbeat(&h, &child);
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        let live: i64 = db.query_row("SELECT count(*) FROM meetings WHERE status='live'", [], |r| r.get(0)).unwrap();
+        assert_eq!(live, 1, "SIG{signal}: the meeting is live before the signal");
+        let status = stop_with(&mut child, signal);
+        assert!(status.success(), "SIG{signal}: {status:?}");
+        let (status, ended_at): (String, Option<String>) =
+            db.query_row("SELECT status, ended_at FROM meetings", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(status != "live" && ended_at.is_some(), "SIG{signal}: meeting left {status} (ended at {ended_at:?})");
+        assert_eq!(heartbeat(&h).as_deref(), Some("stopped"), "SIG{signal}: heartbeat released");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}
+
+/// `steno daemon`, stopped by its service manager (SIGTERM), a closed terminal (SIGHUP) or Ctrl+C
+/// (SIGINT), stops cleanly too: the heartbeat is released and the process exits with success.
+#[cfg(unix)]
+#[test]
+fn daemon_stops_cleanly_on_stop_signals() {
+    for signal in ["TERM", "HUP", "INT"] {
+        let h = fresh_home(&format!("daemon-sig{}", signal.to_lowercase()));
+        let mut child = steno(&h).arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        wait_for_heartbeat(&h, &child);
+        let status = stop_with(&mut child, signal);
+        assert!(status.success(), "SIG{signal}: {status:?}");
+        assert_eq!(heartbeat(&h).as_deref(), Some("stopped"), "SIG{signal}: heartbeat released");
+        let _ = std::fs::remove_dir_all(&h);
+    }
 }

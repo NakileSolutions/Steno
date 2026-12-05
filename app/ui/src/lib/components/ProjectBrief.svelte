@@ -10,6 +10,7 @@
   import { t, tk, tn } from '../i18n.svelte';
   import Icon from './Icon.svelte';
   import Markdown from './Markdown.svelte';
+  import { ownerName } from './speakers';
 
   let { projectId, meetingId }: { projectId: number; meetingId?: string } = $props();
 
@@ -63,7 +64,7 @@
       <ul class="items">
         {#each actions as a (a.id)}
           <li class:late={isOverdue(a)}>
-            <span class="grow">{#if a.owner}<b>{a.owner}</b> — {/if}{a.text}</span>
+            <span class="grow">{#if a.owner}<b>{ownerName(a)}</b> — {/if}{a.text}</span>
             {#if a.check}<span class="chk {a.check.status}" title={a.check.evidence}>{t(CHECK_LABEL[a.check.status])}</span>{/if}
             {#if a.due}<span class="due">{#if isOverdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{dueLabel(a.due)}</span>{/if}
           </li>
