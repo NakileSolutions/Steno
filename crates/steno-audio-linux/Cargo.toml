@@ -32,6 +32,7 @@ webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = 
 x11rb = { version = "0.14", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
 bzip2 = "0.5"
+sha2 = "0.10"
 tar = "0.4"
 rusqlite = { workspace = true }
 
