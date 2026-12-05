@@ -160,8 +160,10 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Clippy's test exemptions (`clippy.toml`) only cover `#[test]` functions and `#[cfg(test)]`
   items: each file under `tests/` starts with `#![cfg(test)]` so its helpers are covered too.
 - `steno-core` unit tests get their own data and cache folders, one per test thread
-  (`paths::user_dir`): no unit test reaches the user's real ones. Integration tests and the CLI
-  do not go through it: set `STENO_HOME` on the child process.
+  (`paths::user_dir`), removed when the thread ends, even after a failure: no unit test reaches
+  the user's real ones, and a folder is never shared between threads (a test's spawned threads
+  and tokio workers each get their own). Integration tests and the CLI do not go through it:
+  set `STENO_HOME` on the child process.
 - Playwright `getByText('…')` matches substrings, case-insensitively: right after a click it can
   match the button just clicked and pass before the screen changes. Use `{ exact: true }`, or a
   role locator for what the action should produce (its `name` is a substring match too unless
@@ -169,6 +171,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
   can happen just after the awaiting caller resumes. A weak reference to that result may still
   be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
+- The update signature tests (`steno-core`, `updates::tests`) need `ssh-keygen` (OpenSSH) and the
+  signed release tag `v0.2.2` in the clone: without them they fail instead of passing untested. A
+  clone made without tags: `git fetch --depth=1 --no-tags origin tag v0.2.2` (CI does the same).
 - The `steno-llm` tests that need a real model (`#[ignore]`, `STENO_LLM_TEST_MODEL=<file.gguf>`)
   must run one at a time, by name: llama.cpp's backend can be started only once per process
   (`BackendAlreadyInitialized`).

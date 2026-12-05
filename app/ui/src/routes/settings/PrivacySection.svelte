@@ -3,18 +3,27 @@
   import type { Settings } from '../../lib/types';
   import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
   import { navigate } from '../../lib/router.svelte';
+  import { clearOpened } from '../../lib/opened.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import TagInput from '../../lib/components/TagInput.svelte';
+  import NumberInput from '../../lib/components/NumberInput.svelte';
   import { defaultConsentMessage } from '../../lib/listening';
   import { t } from '../../lib/i18n.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
 
-  let keepForever = $state(settings.privacy.transcript_retention_days === null);
-  $effect(() => {
-    if (keepForever) settings.privacy.transcript_retention_days = null;
-    else if (settings.privacy.transcript_retention_days === null) settings.privacy.transcript_retention_days = 90;
-  });
+  // Read from the settings, so that "Annuler" also brings the switch back (#472).
+  const keepForever = $derived(settings.privacy.transcript_retention_days === null);
+  /** The number of days shown again when "Conserver indéfiniment" is turned off. */
+  let lastRetention = 90;
+  function setKeepForever(on: boolean) {
+    if (on) {
+      lastRetention = settings.privacy.transcript_retention_days ?? lastRetention;
+      settings.privacy.transcript_retention_days = null;
+    } else {
+      settings.privacy.transcript_retention_days = lastRetention;
+    }
+  }
 
   async function pickExport() {
     try {
@@ -41,6 +50,8 @@
     }))) return;
     try {
       await api.deleteAllData();
+      // The meetings remembered for the palette: their ids hold their dates and titles.
+      clearOpened();
       toast(t('Toutes les données ont été supprimées.'));
       navigate('/meetings');
     } catch (e) {
@@ -52,15 +63,15 @@
 <div class="field">
   <label class="field-label" for="audio-ret">{t('Audio')}<span class="hint">{t('L’audio n’est jamais en base ; tampon temporaire seulement.')}</span></label>
   <div class="field-body">
-    <label class="row small">{t('Conserver l’audio')} <input id="audio-ret" class="input num" type="number" min="0" max="30" bind:value={settings.privacy.audio_retention_days} /> {t('jours')} <span class="faint">{t('(0 = supprimé après traitement)')}</span></label>
+    <label class="row small">{t('Conserver l’audio')} <NumberInput id="audio-ret" class="input num" min={0} max={30} bind:value={settings.privacy.audio_retention_days} /> {t('jours')} <span class="faint">{t('(0 = supprimé après traitement)')}</span></label>
   </div>
 </div>
 <div class="field">
   <div class="field-label">{t('Transcriptions')}<span class="hint">{t('Les comptes rendus sont conservés.')}</span></div>
   <div class="field-body">
-    <label class="check toggle"><span>{t('Conserver indéfiniment')}</span><input class="switch" type="checkbox" role="switch" bind:checked={keepForever} /></label>
-    {#if !keepForever && settings.privacy.transcript_retention_days !== null}
-      <label class="row small">{t('Supprimer après')} <input class="input num" type="number" min="1" bind:value={settings.privacy.transcript_retention_days} /> {t('jours')}</label>
+    <label class="check toggle"><span>{t('Conserver indéfiniment')}</span><input class="switch" type="checkbox" role="switch" checked={keepForever} onchange={(e) => setKeepForever(e.currentTarget.checked)} /></label>
+    {#if !keepForever}
+      <label class="row small">{t('Supprimer après')} <NumberInput id="transcript-ret" class="input num" min={1} bind:value={settings.privacy.transcript_retention_days} /> {t('jours')}</label>
     {/if}
   </div>
 </div>
@@ -102,7 +113,8 @@
 </div>
 
 <style>
-  .num { width: 70px; height: 24px; }
+  /* The number fields are rendered by NumberInput. */
+  .row.small :global(.num) { width: 70px; height: 24px; }
   .row.small { gap: 6px; }
   .path { height: 28px; display: flex; align-items: center; padding: 0 10px; background: var(--surface-2); border-radius: 7px; color: var(--text-2); }
   .danger-zone { margin-top: 28px; border-color: color-mix(in srgb, var(--err) 30%, transparent) !important; }
