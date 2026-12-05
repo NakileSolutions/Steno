@@ -108,3 +108,22 @@ describe('first-launch assistant when detecting the agents fails', () => {
     expect(target.querySelector('.repos')?.textContent).toContain('atelier-demo');
   });
 });
+
+describe('first-launch assistant with an agent CLI that does not start', () => {
+  it('shows its error instead of a version, and does not let the user pick it', async () => {
+    const agents = await createMockBackend().invoke<AgentInfo[]>('detect_agents');
+    const error = '« claude --version » a échoué : Error: Cannot find module x';
+    mocks.detectAgents.mockResolvedValue(agents.map((a) => (a.id === 'claude-code' ? { ...a, version: null, error } : a)));
+    component = mount(Onboarding, { target });
+    await settle();
+
+    button('Suivant')!.click();
+    await settle();
+
+    expect(heading()).toBe('Agent IA');
+    const row = (value: string) => target.querySelector<HTMLInputElement>(`input[name="ob-agent"][value="${value}"]`)!.closest('label')!;
+    expect(row('claude-code').textContent).toContain(error);
+    expect(row('claude-code').querySelector('input')!.disabled).toBe(true);
+    expect(row('codex').querySelector('input')!.disabled).toBe(false);
+  });
+});

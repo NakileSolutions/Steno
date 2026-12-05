@@ -568,6 +568,10 @@ static TABLE: &[(&str, &str)] = &[
         "Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA.",
         "Install the agent's CLI and sign in, or choose another one in Settings → AI agent.",
     ),
+    (
+        "Le CLI de l'agent ne démarre pas : le réinstaller ou le mettre à jour (et Node.js s'il en dépend), ou en choisir un autre dans Réglages → Agent IA.",
+        "The agent's CLI does not start: reinstall or update it (and Node.js if it needs it), or choose another one in Settings → AI agent.",
+    ),
     ("Réglages → Connecteurs → Rafraîchir.", "Settings → Connectors → Refresh."),
     ("Vérifier {}.", "Check {}."),
     ("Désactiver tous les connecteurs et signaler le problème.", "Disable all connectors and report the problem."),

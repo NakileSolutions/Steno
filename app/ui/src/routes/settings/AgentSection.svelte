@@ -103,10 +103,10 @@
       <span class="row nm">
         <strong>{agentName(a.id, agents)}</strong>
         <span class="badge {SUPPORT[a.support]?.[1] ?? ''}">{SUPPORT[a.support] ? t(SUPPORT[a.support][0]) : a.support}</span>
-        {#if a.installed}<span class="badge outline">{t('Installé')}</span>{:else}<span class="badge outline">{t('Non installé')}</span>{/if}
+        {#if a.installed && a.error}<span class="badge err">{t('Erreur')}</span>{:else if a.installed}<span class="badge outline">{t('Installé')}</span>{:else}<span class="badge outline">{t('Non installé')}</span>{/if}
       </span>
       <span class="faint small">
-        {#if a.installed}{a.version ? t('Version {v}', { v: a.version }) : t('Installé')}{:else}{a.error ?? t('Non installé')}{/if}
+        {#if a.installed && !a.error}{a.version ? t('Version {v}', { v: a.version }) : t('Installé')}{:else}{a.error ?? t('Non installé')}{/if}
         {#if a.installed && !a.capabilities.tool_deny_list}{' · '}{t('ne sait pas bloquer l’écriture des connecteurs')}{/if}
       </span>
     </span>

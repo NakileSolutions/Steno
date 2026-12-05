@@ -433,7 +433,9 @@ pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, 
 
 /// Version d'un exécutable (`<bin> --version`), avec délai. Its output is read as an agent's
 /// (`process::run_streaming`: bounded, the process group killed at the end); the version is its
-/// first line (`output::version_line`), from stderr when stdout has none.
+/// first line (`output::version_line`), from stderr when stdout has none. A `--version` that
+/// fails (a broken install, a Node.js too old for the CLI) leaves the program installed, with
+/// no version and the reason as its error ([`version_failure`]).
 pub(crate) async fn detect_binary(bin: &str) -> Detection {
     let Ok(path) = crate::paths::resolve_program(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
@@ -442,6 +444,12 @@ pub(crate) async fn detect_binary(bin: &str) -> Detection {
     cmd.arg("--version");
     let out = process::run_streaming(cmd, None, Duration::from_secs(15), CancellationToken::new(), |_| {}).await;
     match out {
+        Ok(o) if !o.timed_out && !o.success() => Detection {
+            installed: true,
+            path: Some(path.display().to_string()),
+            error: Some(format!("« {bin} --version » a échoué : {}", version_failure(&o))),
+            ..Default::default()
+        },
         Ok(o) if !o.timed_out => Detection {
             installed: true,
             version: output::version_line(&o.stdout).or_else(|| output::version_line(&o.stderr_tail)),
@@ -460,6 +468,19 @@ pub(crate) async fn detect_binary(bin: &str) -> Detection {
             error: Some(output::reported_message(&format!("{e:#}"))),
             ..Default::default()
         },
+    }
+}
+
+/// Why `<bin> --version` failed, on a single line: the first line of its error output that names
+/// an error (Node.js starts with the failing file and the code around it), else its first line
+/// (from stdout when stderr is empty), else its exit code.
+fn version_failure(o: &process::ProcOutput) -> String {
+    let text = if o.stderr_tail.trim().is_empty() { &o.stdout } else { &o.stderr_tail };
+    let lines = || text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let names_error = |l: &&str| l.contains("Error:") || l.to_ascii_lowercase().starts_with("error");
+    match lines().find(names_error).or_else(|| lines().next()) {
+        Some(line) => output::reported_message(line),
+        None => o.code.map_or_else(|| "signal".to_string(), |c| format!("code {c}")),
     }
 }
 
@@ -671,6 +692,55 @@ mod tests {
             assert!(!r.iter().any(|x| x == k), "{k} reste (Bedrock, Vertex, Azure)");
         }
         assert!(removed(true).is_empty(), "keys allowed in the settings");
+    }
+
+    /// A CLI whose `--version` fails (a broken install, a Node.js too old for it) is installed
+    /// but not usable: its error is reported, never taken for its version.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_version_check_is_an_error_not_a_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        let simple = script("simple", "echo 'Error: Cannot find module x' >&2; exit 1");
+        let det = detect_binary(&simple).await;
+        assert!(det.installed && det.version.is_none(), "{det:?}");
+        assert_eq!(det.path.as_deref(), Some(simple.as_str()));
+        let error = det.error.unwrap();
+        assert_eq!(error, format!("« {simple} --version » a échoué : Error: Cannot find module x"));
+        assert_eq!(
+            crate::i18n_messages::localize("en", &error),
+            format!("“{simple} --version” failed: Error: Cannot find module x"),
+            "translated"
+        );
+
+        // Node.js starts its report with the failing file: the error line is the one that says why.
+        let node = script(
+            "node",
+            "printf 'node:internal/modules/cjs/loader:1228\\n  throw err;\\n  ^\\n\\nError: Cannot find module \
+             \"/opt/demo-cli/cli.js\"\\n    at Module._resolveFilename (node:internal)\\n' >&2; exit 1",
+        );
+        let det = detect_binary(&node).await;
+        assert!(det.installed && det.version.is_none(), "{det:?}");
+        assert!(det.error.as_deref().unwrap().ends_with("» a échoué : Error: Cannot find module \"/opt/demo-cli/cli.js\""), "{det:?}");
+        let syntax =
+            script("syntax", "printf '/opt/demo-cli/cli.js:3\\n  a ?? b\\n    ^\\n\\nSyntaxError: Unexpected token ?\\n' >&2; exit 1");
+        let error = detect_binary(&syntax).await.error.unwrap();
+        assert!(error.ends_with("» a échoué : SyntaxError: Unexpected token ?"), "{error}");
+
+        // Nothing on stderr: stdout, then the exit code.
+        let stdout = script("stdout", "echo 'demo-cli: unknown option --version'; exit 2");
+        let error = detect_binary(&stdout).await.error.unwrap();
+        assert!(error.ends_with("» a échoué : demo-cli: unknown option --version"), "{error}");
+        let silent = script("silent", "exit 3");
+        let det = detect_binary(&silent).await;
+        assert!(det.installed && det.version.is_none(), "{det:?}");
+        assert!(det.error.as_deref().unwrap().ends_with("» a échoué : code 3"), "{det:?}");
     }
 
     #[cfg(unix)]

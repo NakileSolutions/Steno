@@ -225,10 +225,10 @@
           <p class="lead">{t('Choisissez le CLI d’agent déjà connecté à votre abonnement. Sténo ne l’appelle que sur demande et en fin de réunion.')}</p>
           <div class="choices" role="radiogroup" aria-label={t('Agent IA')}>
             {#each obAgents as a (a.id)}
-              <label class="choice" class:sel={settings.agent.provider === a.id} class:off={!a.installed}>
-                <input type="radio" name="ob-agent" value={a.id} bind:group={settings.agent.provider} disabled={!a.installed} />
+              <label class="choice" class:sel={settings.agent.provider === a.id} class:off={!a.installed || !!a.error}>
+                <input type="radio" name="ob-agent" value={a.id} bind:group={settings.agent.provider} disabled={!a.installed || !!a.error} />
                 <AgentLogo id={a.id} name={a.name} size={20} />
-                <span class="grow"><strong>{a.name}</strong> <span class="faint small">{a.installed ? (a.version ?? t('installé')) : (a.error ?? t('non installé'))}</span></span>
+                <span class="grow"><strong>{a.name}</strong> <span class="faint small">{a.error ?? (a.installed ? (a.version ?? t('installé')) : t('non installé'))}</span></span>
                 <span class="badge {a.support === 'supported' ? 'ok' : a.support === 'experimental' ? 'warn' : ''}">{a.support === 'supported' ? t('Supporté') : a.support === 'experimental' ? t('Expérimental') : t('Générique')}</span>
               </label>
             {/each}
