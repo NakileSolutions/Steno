@@ -2003,7 +2003,9 @@ nor `null` (absent or `null`: no arguments) is answered with the JSON-RPC error 
 params), not a tool result. A failure inside a known tool (a missing or invalid argument, an unknown
 or confidential meeting) is a tool result with `isError: true`. Each string argument of a tool call
 is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
-on a single line (`steno_core::checked_line`). Unknown arguments are ignored.
+on a single line (`steno_core::checked_line`). Unknown arguments are ignored. The `from_ts` and
+`to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
+`null` or empty) but does not parse is a tool error, never dropped.
 
 ### Policy file
 
