@@ -489,7 +489,8 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   qu'avec Claude Code (tableau par agent dans [`SECURITY.md`](SECURITY.md#the-agent-only-reads), en anglais).
 - **Prévenez les participants** que la réunion est transcrite : Sténo propose un message prêt
   à coller dans le chat de l'appel (dans la langue de l'interface tant que vous ne le modifiez pas). Selon votre pays et votre contexte, leur consentement peut
-  être obligatoire (RGPD en Europe).
+  être obligatoire (RGPD en Europe). Le rappel s'affiche sur l'écran En direct et dans le panneau de
+  la barre de menu ; le masquer dans l'un le masque dans l'autre pour cette réunion.
 
 Détails et signalement des failles : [`SECURITY.md`](SECURITY.md).
 

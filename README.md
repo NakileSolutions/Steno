@@ -458,7 +458,8 @@ running it again repairs a registration that still points to a former `steno` (a
   table in [`SECURITY.md`](SECURITY.md#the-agent-only-reads)).
 - **Tell participants** the meeting is being transcribed: Sténo offers a message ready to paste
   into the call chat (in the interface language until you edit it). Depending on your country and context, their consent may be required
-  (GDPR in Europe).
+  (GDPR in Europe). The reminder shows on the Live screen and in the menu bar panel; hiding it in
+  one hides it in the other for that meeting.
 
 Details and vulnerability reporting: [`SECURITY.md`](SECURITY.md).
 
