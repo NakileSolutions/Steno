@@ -83,7 +83,7 @@ const en: Record<string, string> = {
   'Confidentielle : notes seulement': 'Confidential: notes only',
   'Votre question…': 'Your question…',
   'Envoyer': 'Send',
-  'Ou à voix haute : « Sténo, cherche… », « Sténo, note… »': 'Or out loud: “Sténo, search…”, “Sténo, note…”',
+  'Ou à voix haute : « {search}… », « {note}… »': 'Or out loud: “{search}…”, “{note}…”',
   'Aucune demande pour l’instant.': 'No requests yet.',
   'Compte rendu en préparation…': 'Preparing summary…',
   'L’écoute est arrêtée. Le compte rendu apparaîtra dans « Réunions ».': 'Listening has stopped. The summary will appear in “Meetings”.',
@@ -177,9 +177,7 @@ const en: Record<string, string> = {
   'Traitement…': 'Processing…',
   'Détail de la réunion': 'Meeting details',
   'Sélectionnez une réunion': 'Select a meeting',
-  'Utilisez': 'Use',
-  'pour chercher,': 'to search,',
-  'pour parcourir la liste.': 'to browse the list.',
+  'Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.': 'Use {slash} to search, {arrows} to browse the list.',
   '{n} action': '{n} action',
   '{n} actions': '{n} actions',
 
@@ -262,10 +260,8 @@ const en: Record<string, string> = {
   'Détection…': 'Detecting…',
   'Aucun connecteur activable.': 'No connectors available.',
   'Rafraîchir': 'Refresh',
-  'Pendant l’écoute, dites « ': 'While listening, say “',
-  ', cherche… » pour lancer une recherche, et « ': ', search…” to run a search, and “',
-  ', arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.':
-    ', stop listening” to end the meeting. Only your microphone can trigger it.',
+  'Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.':
+    'While listening, say “{word}, search…” to run a search, and “{word}, stop listening” to end the meeting. Only your microphone can trigger it.',
   'Tester…': 'Test…',
   'Aucun risque repéré.': 'No issues found.',
   'Mode strict (exiger « OK {w} »)': 'Strict mode (require “OK {w}”)',
@@ -298,7 +294,7 @@ const en: Record<string, string> = {
   'Demander à Sténo à propos de cette réunion': 'Ask Sténo about this meeting',
   'Demander': 'Ask',
   'Aucune demande': 'No requests',
-  'Pendant une réunion, dites « Sténo, cherche… » ou tapez votre question.': 'During a meeting, say “Sténo, search…” or type your question.',
+  'Pendant une réunion, dites « {phrase}… » ou tapez votre question.': 'During a meeting, say “{phrase}…” or type your question.',
 
   // Onglet Transcription
   'Enregistré : {file}': 'Saved: {file}',

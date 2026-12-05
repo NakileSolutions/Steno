@@ -9,6 +9,7 @@
   import { toast, toastError } from '../lib/ui.svelte';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import Translated from '../lib/components/Translated.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
   import { upsertById } from '../lib/group';
@@ -272,7 +273,7 @@
 
         {:else if STEPS[step].id === 'wake'}
           <h1>{t('Mot d’appel')}</h1>
-          <p class="lead">{t('Pendant l’écoute, dites « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', cherche… » pour lancer une recherche, et « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}</p>
+          <p class="lead"><Translated text={t('Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}>{#snippet word()}<strong>{settings?.voice.wake_word || '…'}</strong>{/snippet}</Translated></p>
           <div class="row">
             <input class="input lg wake" bind:value={settings.voice.wake_word} aria-label={t('Mot d’appel')} />
             <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>

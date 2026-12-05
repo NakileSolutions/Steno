@@ -5,7 +5,7 @@ import {
   DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppShortName, callLabel, callOffer,
   consentMessage, defaultCallApps, formatShortcut,
   isBrowserApp, isBuiltinCallApp, isListening, isValidBundle, meetingCallChip, normalizeLiveState,
-  normalizeSettings, parseBundles, stopPhrase, withLocalizedConsent,
+  normalizeSettings, notePhrase, parseBundles, searchPhrase, stopPhrase, withLocalizedConsent,
 } from '../listening';
 import { setLang } from '../i18n.svelte';
 import type { CallApp, LiveState, Settings } from '../types';
@@ -223,6 +223,28 @@ describe('stopPhrase', () => {
   it('a des valeurs par défaut', () => {
     expect(stopPhrase('', null)).toBe('Sténo, arrête l’écoute');
     expect(stopPhrase('Sténo', { stop: [] })).toBe('Sténo, arrête l’écoute');
+  });
+});
+
+describe('searchPhrase and notePhrase', () => {
+  afterEach(() => setLang('fr'));
+  const search = ['cherche', 'recherche', 'search', 'find'];
+  const note = ['note', 'ajoute une action', 'take a note', 'add an action'];
+
+  it('use the configured wake word and a verb of the interface language', () => {
+    expect(searchPhrase('Ada', { search })).toBe('Ada, cherche');
+    expect(notePhrase('Ada', { note })).toBe('Ada, note');
+    setLang('en');
+    expect(searchPhrase('Ada', { search })).toBe('Ada, search');
+    expect(notePhrase('Ada', { note })).toBe('Ada, take a note');
+  });
+  it('fall back on the first configured verb, then on the default', () => {
+    expect(searchPhrase('Ada', { search: ['  ', 'fouille'] })).toBe('Ada, fouille');
+    expect(searchPhrase('', null)).toBe('Sténo, cherche');
+    expect(notePhrase(' ', { note: [] })).toBe('Sténo, note');
+    setLang('en');
+    expect(searchPhrase('Ada', null)).toBe('Ada, search');
+    expect(notePhrase('Ada', { note: ['retiens'] })).toBe('Ada, retiens');
   });
 });
 

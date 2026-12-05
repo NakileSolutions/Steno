@@ -6,7 +6,7 @@
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
   import type { AudioDevice } from '../lib/types';
-  import { consentToCopy, prefs, stopHint } from '../lib/prefs.svelte';
+  import { consentToCopy, noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
   import { href, navigate } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, timeS } from '../lib/format';
@@ -534,7 +534,7 @@
               </div>
             {/snippet}
           </AgentGate>
-          <p class="faint tiny">{t('Ou à voix haute : « Sténo, cherche… », « Sténo, note… »')}</p>
+          <p class="faint tiny">{t('Ou à voix haute : « {search}… », « {note}… »', { search: searchVoice(), note: noteVoice() })}</p>
         </form>
         <div class="feed scroll">
           {#each feed as r (r.id)}

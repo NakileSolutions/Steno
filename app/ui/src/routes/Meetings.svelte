@@ -11,6 +11,7 @@
   import { prefs } from '../lib/prefs.svelte';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import Translated from '../lib/components/Translated.svelte';
   import MeetingDetail from './MeetingDetail.svelte';
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
@@ -375,7 +376,7 @@
       <div class="empty full">
         <Icon name="meetings" size={26} stroke={1.5} />
         <h2>{t('Sélectionnez une réunion')}</h2>
-        <p class="small">{t('Utilisez')} <kbd>/</kbd> {t('pour chercher,')} <kbd>↑</kbd> <kbd>↓</kbd> {t('pour parcourir la liste.')}</p>
+        <p class="small"><Translated text={t('Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.')}>{#snippet slash()}<kbd>/</kbd>{/snippet}{#snippet arrows()}<kbd>↑</kbd> <kbd>↓</kbd>{/snippet}</Translated></p>
       </div>
     {/if}
   </section>
