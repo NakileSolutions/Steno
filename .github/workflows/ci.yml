@@ -29,8 +29,6 @@ env:
 
 jobs:
   linux:
-    # Required status check: this exact name must stay in sync with .github/rulesets/main.json
-    # (required_status_checks) until the ruleset requires the `CI` job at the end of this file.
     name: Tests (cœur, CLI, politique lecture seule, UI)
     runs-on: ubuntu-24.04
     steps:
@@ -268,7 +266,8 @@ jobs:
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # The one check the main ruleset should require: it passes only when every job above
+  # The one check the main ruleset requires (.github/rulesets/main.json, required_status_checks:
+  # keep this name in sync with it): it passes only when every job above
   # succeeded or was skipped (macos, by the path filter). A failed or cancelled job, including
   # `changes` (whose failure skips macos), fails it. `always()` makes it run, and report, even
   # then: a skipped required check would count as passed. List every new job in `needs`.

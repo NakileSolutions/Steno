@@ -106,7 +106,9 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
 
 ## Rules
 
-- `main` only accepts pull requests, with green CI and signed commits.
+- `main` only accepts pull requests, with green CI and signed commits. The ruleset requires the
+  `CI` check (`.github/rulesets/main.json`), which passes only when every CI job passed or was
+  skipped by its path filter.
 - Only the version pull request changes the version number.
 - Tags are signed with the SSH release key. The real checks are the **Release** workflow
   (keys read from `main`, tagged commit on `main`) and the app (keys compiled in, tag on

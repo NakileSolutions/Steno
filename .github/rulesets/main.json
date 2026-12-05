@@ -48,7 +48,7 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "Tests (cœur, CLI, politique lecture seule, UI)",
+            "context": "CI",
             "integration_id": 15368
           }
         ]
