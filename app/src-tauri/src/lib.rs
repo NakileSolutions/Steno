@@ -14,6 +14,8 @@ mod quit;
 mod shortcuts;
 mod tray;
 mod windows;
+#[cfg(test)]
+mod window_capabilities;
 
 use anyhow::Context;
 use steno_core::core::Core;
