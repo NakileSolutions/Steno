@@ -943,6 +943,13 @@ test.describe('Linux', () => {
     await expect(page.getByRole('heading', { name: 'Son et raccourcis' })).toBeVisible();
     await expect(page.getByText('/usr/bin/steno-app --show')).toBeVisible();
   });
+
+  test('settings: on X11, Permissions says the global shortcuts work (#418)', async ({ page }) => {
+    await page.goto('/?platform=linux&session=x11#/settings?section=permissions');
+    await expect(page.getByText(/Les raccourcis globaux de Sténo fonctionnent\./)).toBeVisible();
+    await expect(page.getByText(/Raccourcis globaux indisponibles/)).toHaveCount(0);
+    await expect(page.getByText('/usr/bin/steno-app --toggle')).toBeVisible();
+  });
 });
 
 test.describe('Linux : panneau de la barre d’état', () => {
