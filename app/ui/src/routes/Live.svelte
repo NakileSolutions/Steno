@@ -835,4 +835,19 @@
   @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
   .past { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; padding: 6px 10px; border-radius: 8px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
   .past:hover { background: var(--hover); color: var(--text); }
+
+  /* Narrow window (text zoomed in): the header wraps, the requests panel goes under the
+     transcript, and the screen scrolls (`.content`) instead of cutting them off. */
+  @media (max-width: 680px) {
+    div.live { height: auto; min-height: 100%; } /* the screen, not the `.dot.live` spans */
+    .lbar { padding: 16px 16px 12px; }
+    .ttl, .ctl { flex-wrap: wrap; }
+    /* The title keeps its own line (next to the 38 px dot); the buttons go under it. */
+    .ttl > .grow { flex-basis: calc(100% - 52px); }
+    .wavebar, .ctl, .stophint { padding-left: 0; }
+    .body { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: max(280px, 60vh) auto; }
+    .txs { padding: 6px 16px 40px; }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+    .feed { max-height: 50vh; }
+  }
 </style>
