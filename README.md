@@ -345,7 +345,8 @@ Linux specifics:
   (`steno-app --toggle`, `--aside`, `--note`). The tray icon menu and the desktop entry also
   offer these actions.
 - **Status bar**: under GNOME, Sténo's icon needs the "AppIndicator" extension (installed by
-  default on Ubuntu).
+  default on Ubuntu). The icon, white on a dark outline, reads on dark and light panels (KDE
+  Plasma, Xfce, MATE…); a red dot on it shows that Sténo is listening.
 - **Call title**: read from X11 windows (Electron apps often go through XWayland); otherwise
   the meeting takes the calendar title or a dated title.
 - **Calendar**: GNOME Calendar / Evolution (online accounts included) is read automatically.
