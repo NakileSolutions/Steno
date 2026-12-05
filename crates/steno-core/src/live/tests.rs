@@ -191,6 +191,47 @@ async fn missing_stop_acknowledgement_retires_the_old_process() {
     assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Final during retirement");
 }
 
+/// Between "stop" and the sidecar's drain boundary the live state is `processing`, still on the
+/// meeting, and a late `listening` from the sidecar does not bring back the listening screen.
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_reports_processing_until_the_sidecar_has_drained() {
+    let script = r#"while IFS= read -r line; do case "$line" in *'"cmd":"stop"'*)
+        printf '%s\n' '{"type":"state","state":"listening"}'
+        printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"Last words","private":false}'
+        printf '%s\n' '{"type":"state","state":"stopped"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let m = test_meeting(&format!("processing-{}", uuid::Uuid::new_v4()));
+    core.db().insert_meeting(&m).unwrap();
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.accepting_segments = true;
+    core.inner.set_live_state(|s| {
+        s.state = "listening".into();
+        s.meeting = Some(m.clone());
+    });
+    let mut events = core.subscribe();
+    session.end_meeting().await.unwrap();
+    let states: Vec<(String, Option<String>)> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Live(s) = e { Some((s.state, s.meeting.map(|m| m.id))) } else { None })
+        .collect();
+    let first = states.iter().position(|(s, _)| s == "processing").expect("a processing state is published");
+    assert_eq!(states[first].1.as_deref(), Some(m.id.as_str()), "the meeting stays shown while it finishes");
+    assert!(states[first..].iter().all(|(s, _)| s == "processing" || s == "idle"), "no listening after stop: {states:?}");
+    assert_eq!(states.last().map(|(s, m)| (s.as_str(), m.is_none())), Some(("idle", true)));
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Last words");
+    session.send(SidecarCommand::Shutdown);
+    let _ = std::fs::remove_dir_all(crate::paths::cache_dir().join(&m.id));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn sidecar_exit_during_stop_finalizes_after_its_last_segment() {
@@ -908,4 +949,70 @@ async fn sidecar_exit_fails_the_sent_and_the_queued_calendar_requests() {
     session.on_sidecar_exit();
     assert!(sent_answer.await.unwrap().is_err());
     assert!(queued_answer.await.unwrap().is_err());
+}
+
+/// Pending diarization, retranscription and wake-word test, each with the receiver its caller
+/// awaits.
+struct PendingRequests {
+    wake: oneshot::Receiver<Result<String>>,
+    diarize: oneshot::Receiver<Result<Vec<Turn>>>,
+    retranscribe: oneshot::Receiver<Result<Vec<RetranscribedItem>>>,
+}
+
+fn pending_requests(session: &mut Session) -> PendingRequests {
+    let (wake_tx, wake) = oneshot::channel();
+    let (diarize_tx, diarize) = oneshot::channel();
+    let (retranscribe_tx, retranscribe) = oneshot::channel();
+    session.wake_waiters.push(wake_tx);
+    session.diarize_waiters.insert("synthetic-meeting".into(), diarize_tx);
+    session.retranscribe_waiters.insert("synthetic-meeting".into(), retranscribe_tx);
+    PendingRequests { wake, diarize, retranscribe }
+}
+
+fn sidecar_error(code: &str, message: &str, recoverable: bool) -> SidecarEvent {
+    SidecarEvent::Error { code: code.into(), message: message.into(), recoverable }
+}
+
+/// A failed retranscription, diarization or wake-word test is recognised by its code, whatever
+/// the message's language, and ends only the matching request, at once.
+#[tokio::test]
+async fn failure_codes_end_only_the_matching_request_at_once() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("retranscribe_failed", "Final transcription failed", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    assert!(matches!(p.diarize.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("diarize_failed", "Diarization models unavailable: offline", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
+    let err = p.wake.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+}
+
+/// The text match is only a fallback for an older sidecar, which sent these failures under a
+/// generic code with a French message: an unrelated error that mentions a test does not end the
+/// wake-word test.
+#[tokio::test]
+async fn french_messages_of_older_sidecars_still_end_the_requests() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("device_missing", "Synthetic Test Mic is missing: using the default microphone", true)).await;
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("model_missing", "Retranscription impossible : langue non prise en charge", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Diarisation impossible : boom", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Transcription du test impossible : boom", true)).await;
+    assert!(p.wake.try_recv().unwrap().is_err());
 }

@@ -98,6 +98,19 @@ final class PermissionsTracker {
     }
 }
 
+/// Microphone authorization as the capture sees it: the current answer, and the request that
+/// shows the macOS prompt and waits for the user. Injectable so that tests can keep the prompt
+/// open.
+struct MicrophoneAuthorization {
+    var status: () -> PermissionValue
+    var request: () async -> PermissionValue
+
+    static var system: MicrophoneAuthorization {
+        MicrophoneAuthorization(status: PermissionsTracker.microphoneStatus,
+                                request: PermissionsTracker.requestMicrophoneIfNeeded)
+    }
+}
+
 /// Autorisation « audio du système » (process taps). Aucune API publique pour la lire ou la
 /// demander : on passe par TCC.framework (privé, chargé dynamiquement), comme les apps de
 /// capture audio. Si les symboles manquent, on retombe sur la preuve par l'usage.

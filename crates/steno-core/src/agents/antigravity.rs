@@ -61,10 +61,13 @@ pub(crate) fn build_args(req: &RunRequest, instruction: &str) -> Vec<String> {
 
 /// (réponse, identifiant de conversation, erreur).
 pub(crate) fn parse_output(stdout: &str) -> (String, Option<String>, Option<String>) {
-    // Le JSON est sur une ligne ; d'éventuels avis le précèdent.
-    for line in stdout.lines().rev() {
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
-        let obj = v.get("result").filter(|r| r.is_object()).unwrap_or(&v);
+    // The JSON may span several lines, with notices before or after it.
+    fn result(v: &Value) -> &Value {
+        v.get("result").filter(|r| r.is_object()).unwrap_or(v)
+    }
+    let shape = |v: &Value| ["response", "status", "conversation_id", "error"].iter().any(|k| result(v).get(*k).is_some());
+    if let Some(v) = gemini::find_json_object(stdout, shape) {
+        let obj = result(&v);
         let s = |k: &str| obj.get(k).and_then(|x| x.as_str()).map(String::from);
         let status = s("status").unwrap_or_default();
         let err = s("error").or_else(|| (!status.is_empty() && status != "SUCCESS").then(|| format!("statut {status}")));
@@ -86,6 +89,9 @@ impl AgentAdapter for Antigravity {
     }
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
+    }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
@@ -133,7 +139,7 @@ impl AgentAdapter for Antigravity {
         let instruction = write_prompt_file(&req.run_dir, &req.run_id, &prompt)?;
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &instruction)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await;
         let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
         let out = out?;
@@ -152,6 +158,7 @@ mod tests {
         assert_eq!((a.as_str(), c.as_deref(), e), ("TL;DR: ok", Some("c-1"), None));
         let (_, _, e) = parse_output(r#"{"conversation_id":"c-1","status":"ERROR","error":"quota"}"#);
         assert_eq!(e.as_deref(), Some("quota"));
+        assert_eq!(parse_output("texte brut\n").0, "texte brut");
         let r = RunRequest {
             run_dir: PathBuf::from("/tmp"),
             prompt: String::new(),
@@ -172,6 +179,19 @@ mod tests {
         let a = build_args(&r, "bonjour").join(" ");
         assert!(a.starts_with("-p bonjour --output-format json"));
         assert!(a.contains("--model gemini-x") && a.contains("--effort max") && a.contains("--conversation c-1"));
+    }
+
+    /// Made-up outputs: pretty-printed JSON, a notice before it, a JSON notice after it, garbage.
+    #[test]
+    fn json_is_found_wherever_it_sits_in_stdout() {
+        let pretty = "{\n  \"conversation_id\": \"c-1\",\n  \"status\": \"SUCCESS\",\n  \"response\": \"TL;DR: ok\"\n}\n";
+        assert_eq!(parse_output(pretty), ("TL;DR: ok".to_string(), Some("c-1".to_string()), None));
+        let noisy = format!("Checking for updates…\n{pretty}{{\"notice\":\"a newer version is available\"}}\n");
+        assert_eq!(parse_output(&noisy), ("TL;DR: ok".to_string(), Some("c-1".to_string()), None));
+        let wrapped = "{\n  \"result\": {\n    \"status\": \"SUCCESS\",\n    \"response\": \"TL;DR: ok\"\n  }\n}";
+        assert_eq!(parse_output(wrapped).0, "TL;DR: ok");
+        let garbage = "Checking for updates…\n{ not json";
+        assert_eq!(parse_output(garbage), (garbage.to_string(), None, None));
     }
 
     #[test]
