@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppShortName, callLabel, callOffer,
+  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppName, callAppShortName, callLabel, callOffer,
   consentMessage, defaultCallApps, formatShortcut,
   isBrowserApp, isBuiltinCallApp, isListening, isValidBundle, meetingCallChip, normalizeLiveState,
   normalizeSettings, notePhrase, parseBundles, searchPhrase, stopPhrase, withLocalizedConsent,
@@ -294,5 +294,18 @@ describe('English interface defaults', () => {
   it('the French default matches the core', () => {
     const rs = fs.readFileSync(path.resolve(__dirname, '../../../../../crates/steno-core/src/settings/mod.rs'), 'utf8');
     expect(rs).toContain(`const DEFAULT_CONSENT_MESSAGE: &str = "${DEFAULT_CONSENT_MESSAGE}";`);
+  });
+
+  it('a built-in call app keeps its default name translated, a renamed one is shown as typed (#434)', () => {
+    setLang('en');
+    const browser = DEFAULT_CALL_APPS.find((a) => a.id === 'browser') as CallApp;
+    expect(callAppName(browser)).toBe('Browser (Google Meet…)');
+    expect(callAppName({ ...browser, name: 'Navigateur de l’équipe' })).toBe('Navigateur de l’équipe');
+    // An added app that happens to carry the built-in name is not built in: kept as typed.
+    expect(callAppName({ ...browser, id: 'mon-navigateur' })).toBe('Navigateur (Google Meet…)');
+    expect(callAppName({ ...browser, name: 'Zoom' })).toBe('Zoom');
+    expect(callAppShortName('browser', null, [{ ...browser, browser: false }])).toBe('Browser (Google Meet…)');
+    setLang('fr');
+    expect(callAppName(browser)).toBe('Navigateur (Google Meet…)');
   });
 });
