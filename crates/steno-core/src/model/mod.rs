@@ -234,6 +234,10 @@ pub struct Action {
     pub meeting_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meeting_started_at: Option<String>,
+    /// Name given to the owner's speaker label in its meeting (« Eux-2 » → « Sacha »), when there
+    /// is one: listed actions only, the meeting's own page has its speakers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_display_name: Option<String>,
     /// Last agent check of the action, a suggestion the user confirms (`check_project_actions`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<ActionCheck>,
@@ -310,6 +314,9 @@ pub struct SearchHit {
     pub kind: String,
     pub snippet: String,
     pub ts: Option<String>,
+    /// The sentence a `segment` hit comes from (the transcript opens at it); `None` for a report.
+    #[serde(default)]
+    pub segment_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -531,6 +538,26 @@ pub struct ProjectDetail {
     /// Calendar series whose occurrences join the project.
     #[serde(default)]
     pub series: Vec<ProjectSeries>,
+    /// Last status update (`project_status` job) while it waits or runs, or when it failed.
+    #[serde(default)]
+    pub status_job: Option<ProjectJob>,
+    /// Last check of the open actions (`check_actions` job) while it waits or runs, or when it
+    /// failed.
+    #[serde(default)]
+    pub check_job: Option<ProjectJob>,
+}
+
+/// A project's job ([`ProjectDetail::status_job`], [`ProjectDetail::check_job`]): the last one of
+/// its kind, shown until a run of it ends well (or is cancelled).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectJob {
+    /// `pending | running | error`.
+    pub state: String,
+    /// Why it failed (`error`), or why it waits (`pending`: its agent is out of quota), in the
+    /// user's language.
+    pub error: Option<String>,
+    /// When it failed (`error`).
+    pub finished_at: Option<String>,
 }
 
 /// A calendar series linked to a project: every occurrence of the recurring event joins it.
