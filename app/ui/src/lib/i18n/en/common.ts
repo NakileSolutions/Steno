@@ -115,5 +115,8 @@ const en: Record<string, string> = {
   'Réponse prête : {query}': 'Answer ready: {query}',
   'La demande a échoué : {query}': 'Request failed: {query}',
   'Demande refusée : {query}': 'Request refused: {query}',
+  // Export file names (issue #444).
+  'réunion': 'meeting',
+  'steno-reglages': 'steno-settings',
 };
 export default en;
