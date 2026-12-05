@@ -659,4 +659,12 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Narrow window (text zoomed in): the toolbar wraps and long code paths break, instead of
+     going out of the window. */
+  @media (max-width: 680px) {
+    .toolbar { flex-wrap: wrap; }
+    .reflink { max-width: 100%; }
+    .reflink code { overflow-wrap: anywhere; }
+  }
 </style>

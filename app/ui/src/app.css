@@ -567,6 +567,11 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   margin-bottom: 8px;
 }
 .field > .field-label { padding-top: 5px; font-weight: 500; color: var(--text); }
+/* Narrow window (text zoomed in): the label above its control, which keeps the whole width. */
+@media (max-width: 680px) {
+  .field { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .field > .field-label { padding-top: 0; }
+}
 .field > .field-label .hint { display: block; margin-top: 3px; font-weight: 400; font-size: var(--fs-meta); line-height: 1.45; color: var(--text-3); }
 .field-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .field-body > .check.toggle, .check.toggle {

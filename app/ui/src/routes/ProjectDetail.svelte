@@ -1232,4 +1232,9 @@
   .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }
   .pacts { gap: 6px; }
   .pill-stale { color: var(--accent-text); font-weight: 600; }
+
+  /* Narrow window (text zoomed in): the tabs go on two lines instead of out of the window. */
+  @media (max-width: 680px) {
+    .tabs { flex-wrap: wrap; }
+  }
 </style>
