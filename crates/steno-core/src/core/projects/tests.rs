@@ -168,6 +168,38 @@ fn suggestions_from_the_history() {
     assert!(core.suggest_projects().unwrap().is_empty());
 }
 
+/// Two series of the same size: the one held most recently comes first, whatever offset each
+/// meeting was written with (here New York at 13:30 UTC, after Paris at 08:00 UTC).
+#[test]
+fn suggested_series_compare_instants() {
+    let core = core();
+    for (id, title, started_at) in [
+        ("o1", "Comité Orion", "2026-11-23T09:00:00+01:00"),
+        ("o2", "Comité Orion", "2026-11-30T09:00:00+01:00"),
+        ("v1", "Point Vega", "2026-11-23T08:30:00-05:00"),
+        ("v2", "Point Vega", "2026-11-30T08:30:00-05:00"),
+    ] {
+        core.db()
+            .insert_meeting(&Meeting {
+                id: id.into(),
+                title: Some(title.into()),
+                title_source: Some("user".into()),
+                started_at: started_at.into(),
+                ended_at: None,
+                status: "done".into(),
+                confidential: false,
+                agent_provider: None,
+                agent_session_id: None,
+                correlation: None,
+                call_app: None,
+                project_id: None,
+            })
+            .unwrap();
+    }
+    let s = core.suggest_projects().unwrap();
+    assert_eq!(s.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Point Vega", "Comité Orion"]);
+}
+
 /// The project's language wins over the settings' for the summary; an unknown code is refused.
 #[test]
 fn project_language_reaches_the_report() {

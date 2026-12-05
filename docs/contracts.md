@@ -36,6 +36,9 @@ with a message saying so, that the data is intact and to install the newer versi
 shows it in its startup error dialog, the CLI prints it, both in the user's language.
 
 Horodatages : texte ISO 8601 avec fuseau (`2026-11-26T10:41:12+01:00`). Booléens : `INTEGER` 0/1.
+A time keeps the offset of the moment it was written (travel, DST change), so two times may carry
+different offsets: queries compare and sort meeting start times, summary dates and project status
+dates as instants (`unixepoch(...)`), never as text.
 
 Le schéma de référence est celui de `PLAN.md` §3, avec ces **ajouts** :
 
