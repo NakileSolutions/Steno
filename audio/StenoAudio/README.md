@@ -15,7 +15,8 @@ Swift binary launched by the Sténo core. It only turns audio into text:
 - aside (`aside`), **pause** (`pause` / `resume`: silence on both channels) and microphone muted
   in Sténo (`mute`);
 - wake word test (`wake_test`): records a few seconds of microphone and returns the raw
-  transcription;
+  transcription, with the language hint of live transcription (`start.language` during a
+  capture, `wake_test.language` outside one);
 - call detection in the watched video-call apps (list set by the core, `watch` command) and
   reading of the call title (accessibility);
 - end-of-meeting **retranscription** (`retranscribe`): each sentence again from the kept WAV
@@ -171,7 +172,9 @@ into `steno.log`. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the side
 The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same usage
 descriptions as `audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription`,
 `NSAudioCaptureUsageDescription`, `NSCalendarsFullAccessUsageDescription` and
-`NSCalendarsUsageDescription`.
+`NSCalendarsUsageDescription`. Those texts are French; macOS shows the English or French ones of
+`app/src-tauri/macos/<lang>.lproj/InfoPlist.strings` (copied into `Contents/Resources` by
+`bundle.macOS.files`) according to the system language: change all three files together.
 
 ### TCC permissions: who holds them?
 

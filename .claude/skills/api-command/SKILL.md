@@ -6,9 +6,10 @@ description: Add, rename or change a Sténo API command (UI ↔ core) while keep
 # API command
 
 Every command is exposed twice with the same list: by the Tauri app (`invoke`) and by
-`steno serve` (HTTP, used by the e2e tests). Two tests check they match:
-`api::tests::toutes_les_commandes_du_contrat_sont_connues` (steno-core) and
-`tests::commandes_tauri_conformes_au_contrat` (Tauri app).
+`steno serve` (HTTP, used by the e2e tests). Three tests check they match:
+`api::tests::contract_table_lists_exactly_the_commands` (the §5 table lists exactly `COMMANDS`),
+`api::tests::toutes_les_commandes_du_contrat_sont_connues` (the dispatcher knows each one), both in
+steno-core, and `tests::commandes_tauri_conformes_au_contrat` (Tauri app).
 
 Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app docs`).
 
@@ -30,6 +31,11 @@ Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app
    `generate_handler![…]` in `app/src-tauri/src/lib.rs`. Never a synchronous command that blocks the main thread:
    a command that calls the core is `async fn` or `#[tauri::command(async)]` (blocking work in
    `spawn_blocking`); `core_commands_run_off_the_main_thread` in `lib.rs` lists the few exceptions.
+   A new command is for the main window only: the menu bar panel and the island are refused
+   every command not listed for them in `app/src-tauri/src/window_commands.rs`. If their page
+   calls it, add it to `TRAY` or `ISLAND` there and say why in the PR (`window-commands.test.ts`
+   fails until the list matches what the page calls). A command that changes data also starts
+   with `main_window_only(&window)?;`.
 5. **Client** — `app/ui/src/lib/api.ts`: a typed method calling `call('my_command', {…})`
    (**camelCase** keys, e.g. `{ meetingId }`: a `snake_case` key is silently ignored by Tauri, and
    the e2e tests only catch it if `api.rs` reads the same name); types in `app/ui/src/lib/types.ts`.

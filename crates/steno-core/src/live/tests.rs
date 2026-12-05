@@ -122,6 +122,99 @@ done
     }
 }
 
+/// A pause and Sténo's mic mute survive a sidecar restart: the new process gets `start`, then
+/// `mute` and `pause` again, and the live state stays paused even when the new process reports
+/// `listening`. The mute is lifted when the meeting ends (#231).
+#[cfg(unix)]
+#[tokio::test]
+async fn pause_and_mute_survive_a_sidecar_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    // Each process logs the commands it reads, prefixed by its run number. The first one
+    // crashes on `pause`; the second reports `listening` then a marker error after it.
+    let script = r#"
+n=$(($(cat "$1/runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$1/runs"
+while IFS= read -r line; do
+    printf '%s %s\n' "$n" "$line" >> "$1/commands.log"
+    case "$line" in
+        *'"cmd":"start"'*) printf '%s\n' '{"type":"state","state":"listening"}' ;;
+        *'"cmd":"pause"'*)
+            [ "$n" -eq 1 ] && exit 1
+            printf '%s\n' '{"type":"state","state":"listening"}'
+            printf '%s\n' '{"type":"error","code":"test_marker","message":"after pause","recoverable":true}'
+            ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), script.into(), "fake-sidecar".into(), dir.path().display().to_string()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    // A short restart backoff instead of the real 2 s.
+    let mut session = Session::new(core.inner.clone(), false);
+    session.backoff = Duration::from_millis(50);
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { session.run(rx).await });
+    let handle = LiveHandle { tx };
+    let log = dir.path().join("commands.log");
+    let commands_of = |run: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.lines().filter_map(|l| l.strip_prefix(run)?.strip_prefix(' ').map(str::to_string)).collect()
+    };
+    let wait_for = async |what: &str, ready: &dyn Fn() -> bool| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out waiting for {what}; commands read: {:?}",
+                commands_of("1").into_iter().chain(commands_of("2")).collect::<Vec<_>>()
+            )
+        });
+    };
+
+    let (reply, started) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some("Synthetic pause meeting".into()), in_person: false, project_id: None, reply });
+    let m = started.await.unwrap().unwrap();
+    handle.send(LiveCmd::Mute(true));
+    handle.send(LiveCmd::Pause(true));
+    wait_for("the restarted sidecar's marker", &|| core.live_state().last_error.is_some_and(|e| e.contains("test_marker"))).await;
+
+    let first = commands_of("1");
+    assert!(
+        first.iter().any(|c| c.contains(r#""cmd":"mute","on":true"#)) && first.last().unwrap().contains(r#""cmd":"pause""#),
+        "{first:?}"
+    );
+    let second = commands_of("2");
+    let position = |needle: &str| second.iter().position(|c| c.contains(needle));
+    let (start, mute, pause) = (position(r#""cmd":"start""#), position(r#""cmd":"mute","on":true"#), position(r#""cmd":"pause""#));
+    assert!(start.is_some() && mute.is_some() && pause.is_some(), "restarted sidecar: {second:?}");
+    assert!(start < pause, "pause re-sent after start: {second:?}");
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted, state.sidecar.as_str()), ("paused", true, "running"), "{state:?}");
+
+    let (reply, stopped) = oneshot::channel();
+    handle.send(LiveCmd::Stop { reply });
+    stopped.await.unwrap().unwrap();
+    wait_for("the unmute after the meeting", &|| commands_of("2").iter().any(|c| c.contains(r#""cmd":"mute","on":false"#))).await;
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted), ("idle", false), "{state:?}");
+
+    handle.send(LiveCmd::Shutdown);
+    tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
+}
+
 /// With a 0-day retention, a confidential meeting has nothing left to process once it ends: its
 /// recording goes at once. Another meeting keeps it for its summary.
 #[tokio::test]
@@ -1377,4 +1470,43 @@ pub(super) fn start_listening_hint_drops_a_missing_or_empty_shortcut() {
     assert_eq!(events::start_listening_hint("en", true, Some("  ")), "Start listening: Sténo icon in the menu bar.");
     assert_eq!(events::start_listening_hint("fr", true, None), "Démarrer l'écoute : icône Sténo dans la barre de menus.");
     assert_eq!(events::start_listening_hint("en", false, None), "Start listening: Sténo icon in the system tray.");
+}
+
+/// The wake-word test asks the sidecar to transcribe in the language live transcription uses,
+/// not the macOS recognizer's French default (#389).
+#[cfg(unix)]
+#[tokio::test]
+async fn wake_test_sends_the_live_language() {
+    let script = r#"while IFS= read -r line; do case "$line" in
+        *'"cmd":"wake_test"'*'"language":"en"'*) printf '%s\n' '{"type":"wake_test","text":"language en"}';;
+        *'"cmd":"wake_test"'*) printf '%s\n' '{"type":"wake_test","text":"no language"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    assert_eq!(core.settings().live_language(), "en");
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (tx, mut rx) = oneshot::channel();
+    session.on_cmd(LiveCmd::WakeTest { seconds: 1, reply: tx }).await;
+    let text = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let ev = recv_opt(&mut session.events).await.expect("the sidecar answers");
+            session.on_event(ev).await;
+            if let Ok(reply) = rx.try_recv() {
+                break reply;
+            }
+        }
+    })
+    .await
+    .expect("answered in time")
+    .unwrap();
+    assert_eq!(text, "language en");
+    session.send(SidecarCommand::Shutdown);
 }

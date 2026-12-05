@@ -400,4 +400,12 @@
   .tabs button[aria-selected='true'] .cnt { background: var(--accent-soft); color: var(--accent-text); }
   .panel { flex: 1; min-height: 0; animation: appear var(--t) var(--ease); }
   .empty.full { height: 100%; }
+
+  /* Narrow window (text zoomed in): the tabs go on two lines instead of out of the window, each
+     underlining itself (the sliding indicator only moves sideways). */
+  @media (max-width: 680px) {
+    .tabs { flex-wrap: wrap; }
+    .ind { display: none; }
+    .tabs button[aria-selected='true'] { box-shadow: inset 0 -2px 0 var(--accent); }
+  }
 </style>
