@@ -1,6 +1,7 @@
 //! External converters (`textutil`, `antiword`, `catdoc`) and the document dispatcher.
 
 use super::archive::{docx_text, odt_text};
+use super::encoding::decode_html;
 use super::html::html_text;
 use super::rtf::rtf_text;
 use super::{CONVERT_TIMEOUT, MAX_CONVERT_OUTPUT, extension};
@@ -98,7 +99,7 @@ fn portable_document_text(name: &str, bytes: &[u8]) -> Result<(String, bool)> {
         "docx" => docx_text(bytes),
         "odt" => odt_text(bytes),
         // No longer than the file itself (20 MB at most).
-        "html" | "htm" => Ok((html_text(&String::from_utf8_lossy(bytes)), false)),
+        "html" | "htm" => Ok((html_text(&decode_html(bytes)), false)),
         "rtf" => Ok((rtf_text(&String::from_utf8_lossy(bytes)), false)),
         _ => legacy_doc_text(name, bytes).map(|t| (t, false)),
     }

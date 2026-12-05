@@ -32,6 +32,47 @@ fn csv_et_word() {
     assert!(t.contains("Belgique 21 %"), "{t}");
 }
 
+/// Text files that are not UTF-8 keep their accented letters: Windows-1252 (Excel's "CSV
+/// (semicolon)" on Windows), UTF-16 with a byte order mark (Excel's "Unicode text"), and a UTF-8
+/// byte order mark is dropped (#217).
+#[test]
+fn text_files_in_other_encodings() {
+    let text = |name: &str, bytes: &[u8]| extract(name, bytes).unwrap().1;
+    assert_eq!(text("a.csv", b"\xC9ch\xE9ance;T\xE2che;\x80"), "Échéance;Tâche;€");
+    assert_eq!(text("a.csv", "Échéance;Tâche".as_bytes()), "Échéance;Tâche");
+    assert_eq!(text("a.txt", b"\xEF\xBB\xBFDate;T\xC3\xA2che"), "Date;Tâche");
+    let utf16 = |be: bool| {
+        let mut bytes = if be { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+        for unit in "Échéance\tTâche 🙂".encode_utf16() {
+            bytes.extend(if be { unit.to_be_bytes() } else { unit.to_le_bytes() });
+        }
+        bytes
+    };
+    assert_eq!(text("a.txt", &utf16(false)), "Échéance\tTâche 🙂");
+    assert_eq!(text("a.tsv", &utf16(true)), "Échéance\tTâche 🙂");
+    // A lone surrogate and an odd last byte are replaced, not dropped silently.
+    assert_eq!(text("a.txt", &[0xFF, 0xFE, b'a', 0, 0x00, 0xD8, b'b']), "a\u{FFFD}\u{FFFD}");
+}
+
+/// HTML: the declared `charset` is honoured, a byte order mark first (#217).
+#[test]
+fn html_declared_charset() {
+    use super::encoding::decode_html;
+    let latin1 = b"<html><head><meta charset=\"ISO-8859-1\"></head><body>\xC9t\xE9</body></html>";
+    assert!(decode_html(latin1).contains("<body>Été</body>"));
+    let http_equiv = b"<meta http-equiv='Content-Type' content='text/html; charset=windows-1252'>\x93ok\x94";
+    assert!(decode_html(http_equiv).ends_with("“ok”"));
+    // Declared UTF-8: a stray byte is replaced, the rest kept.
+    let utf8 = "<meta charset=utf-8>Été \u{2192}".as_bytes();
+    assert!(decode_html(utf8).ends_with("Été →"));
+    assert!(decode_html(b"<meta charset=utf-8>\xE9t\xE9").ends_with("\u{FFFD}t\u{FFFD}"));
+    // Nothing declared: guessed like a text file; an unknown charset too.
+    assert!(decode_html(b"<p>\xE9t\xE9</p>").contains("été"));
+    assert!(decode_html(b"<meta charset=koi8-r><p>\xE9t\xE9</p>").contains("été"));
+    // The byte order mark wins over the declaration.
+    assert!(decode_html(b"\xEF\xBB\xBF<meta charset=iso-8859-1>\xC3\xA9").ends_with('é'));
+}
+
 /// Archive zip en mémoire (docx, odt).
 fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
     use std::io::Write;
