@@ -195,11 +195,14 @@ pub(crate) async fn drain(inner: Arc<Inner>) -> Result<usize> {
 }
 
 /// Runs pending jobs one after the other while `keep_going` holds. Once the shutdown is
-/// signalled, the job in progress ends but no other one starts.
+/// signalled, the job in progress ends but no other one starts. Without a live session (the
+/// CLI), the jobs that need the sidecar stay pending for the app.
 pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -> bool) -> Result<usize> {
+    let live = inner.live.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let kinds: Vec<JobKind> = JobKind::ALL.into_iter().filter(|k| live || !k.needs_the_sidecar()).collect();
     let mut n = 0;
     while !inner.shutdown.is_cancelled() && keep_going(&inner) {
-        let Some(job) = inner.db.claim_job(&JobKind::ALL)? else { break };
+        let Some(job) = inner.db.claim_job(&kinds)? else { break };
         execute_supervised(&inner, job).await;
         n += 1;
     }
@@ -1330,6 +1333,22 @@ mod tests {
         core.shutdown();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 0);
         assert_eq!(status(&core, job), "pending");
+    }
+
+    /// A core without a live session (the CLI) leaves a diarization pending for the app: run
+    /// without the sidecar, it would queue the summary with no speakers, and the summary would
+    /// delete the recording. The other jobs still run.
+    #[tokio::test]
+    async fn drain_without_a_live_session_leaves_diarizations_pending() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "processing", false);
+        let diarize = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        let export = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
+        assert_eq!(status(&core, diarize), "pending");
+        assert_ne!(status(&core, export), "pending");
+        assert!(!core.db().has_job(JobKind::Report, "m1", &["pending", "running", "done"]).unwrap(), "no summary queued");
+        assert_eq!(meeting_status(&core, "m1"), "processing");
     }
 
     /// Waits for every tracked task to end, without signalling the shutdown.

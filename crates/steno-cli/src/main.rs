@@ -675,8 +675,11 @@ async fn run() -> Result<ExitCode> {
         }
         Cmd::Jobs { run } => {
             let core = open_core(None)?;
+            // Only the app's core reaches the audio sidecar: the CLI leaves these jobs to it.
+            let for_the_app = |j: &steno_core::model::Job| j.status == "pending" && j.kind.needs_the_sidecar();
             for j in core.db().pending_jobs()? {
-                outln!("#{} {} {} ({}, essais {})", j.id, j.kind, j.meeting_id.unwrap_or_default(), j.status, j.attempts)?;
+                let note = if for_the_app(&j) { " — attend l'app Sténo" } else { "" };
+                outln!("#{} {} {} ({}, essais {}){note}", j.id, j.kind, j.meeting_id.as_deref().unwrap_or_default(), j.status, j.attempts)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -684,6 +687,10 @@ async fn run() -> Result<ExitCode> {
                 }
                 let n = core.run_pending_jobs().await?;
                 eprintln!("{n} tâche(s) exécutée(s).");
+                let left = core.db().pending_jobs()?.iter().filter(|j| for_the_app(j)).count();
+                if left > 0 {
+                    eprintln!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement.");
+                }
             }
         }
         Cmd::Simulate { file, speed, timeout } => simulate(file, speed, timeout).await?,
