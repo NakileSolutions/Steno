@@ -58,7 +58,7 @@ pub(super) fn fail_closed(f: impl FnOnce() -> i32) -> i32 {
 const MAX_TOOL_CALL_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Entry point of `<executable> policy-hook <file>`: reads the call on standard input
-/// ([`MAX_TOOL_CALL_BYTES`] at most), then decides (see `hook_main`).
+/// (4 MB at most), then decides (see `hook_main`).
 pub fn hook_entry(policy_path: &Path) -> i32 {
     fail_closed(|| {
         let Ok(buf) = crate::inbound::bytes::read_bounded(std::io::stdin(), MAX_TOOL_CALL_BYTES) else {

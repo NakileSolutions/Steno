@@ -158,16 +158,16 @@ impl UserPolicyFile {
 fn check_entry(key: &str, entry: &str, command: bool) -> anyhow::Result<()> {
     let shown = || crate::inbound::text::single_line(entry, 64);
     if entry.trim().is_empty() {
-        anyhow::bail!("empty entry in {key}");
+        anyhow::bail!("entrée vide dans {key}");
     }
     if entry.chars().count() > MAX_USER_POLICY_ENTRY_CHARS {
-        anyhow::bail!("entry of {key} longer than {MAX_USER_POLICY_ENTRY_CHARS} characters: {:?}", shown());
+        anyhow::bail!("entrée de {key} trop longue (plus de {MAX_USER_POLICY_ENTRY_CHARS} caractères) : {:?}", shown());
     }
     if !crate::inbound::text::is_single_line(entry) {
-        anyhow::bail!("entry of {key} with a line break or a control character: {:?}", shown());
+        anyhow::bail!("entrée de {key} avec un saut de ligne ou un caractère de contrôle : {:?}", shown());
     }
     if command && !entry.chars().all(|c| c.is_alphanumeric() || c == ' ' || "-_./:=+@".contains(c)) {
-        anyhow::bail!("command of {key} with a character other than letters, digits, spaces and - _ . / : = + @: {:?}", shown());
+        anyhow::bail!("commande de {key} avec un caractère autre que lettres, chiffres, espaces et - _ . / : = + @ : {:?}", shown());
     }
     Ok(())
 }

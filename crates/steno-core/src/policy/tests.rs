@@ -564,18 +564,18 @@ fn user_policy_entries_are_checked_before_anything_is_applied() {
     assert_eq!(ok(&many(MAX_USER_POLICY_ENTRIES)), Ok(()));
     for (toml, why) in [
         // An empty command would match every command.
-        ("allowed_commands = [\"ls\", \"\"]".to_string(), "empty entry in allowed_commands"),
-        ("allowed_commands = [\" \\t\"]".to_string(), "empty entry in allowed_commands"),
-        ("pipe_commands = [\"\"]".to_string(), "empty entry in pipe_commands"),
-        ("denied_tool_patterns = [\"\"]".to_string(), "empty entry in denied_tool_patterns"),
-        (format!("allowed_commands = [\"{at_limit}a\"]"), "longer than 200 characters"),
-        ("allowed_commands = [\"ls\\nrm\"]".to_string(), "line break or a control character"),
-        ("denied_tool_words = [\"send\\u001b[2J\"]".to_string(), "line break or a control character"),
-        ("denied_arguments = [\"--x\\u2028\"]".to_string(), "line break or a control character"),
+        ("allowed_commands = [\"ls\", \"\"]".to_string(), "entrée vide dans allowed_commands"),
+        ("allowed_commands = [\" \\t\"]".to_string(), "entrée vide dans allowed_commands"),
+        ("pipe_commands = [\"\"]".to_string(), "entrée vide dans pipe_commands"),
+        ("denied_tool_patterns = [\"\"]".to_string(), "entrée vide dans denied_tool_patterns"),
+        (format!("allowed_commands = [\"{at_limit}a\"]"), "trop longue (plus de 200 caractères)"),
+        ("allowed_commands = [\"ls\\nrm\"]".to_string(), "saut de ligne ou un caractère de contrôle"),
+        ("denied_tool_words = [\"send\\u001b[2J\"]".to_string(), "saut de ligne ou un caractère de contrôle"),
+        ("denied_arguments = [\"--x\\u2028\"]".to_string(), "saut de ligne ou un caractère de contrôle"),
         // Written into the agent's own rules as `Bash(<command> *)`.
-        ("allowed_commands = [\"ls *) Bash(rm\"]".to_string(), "other than letters"),
-        ("allowed_commands = [\"ls, rm\"]".to_string(), "other than letters"),
-        ("pipe_commands = [\"sh;\"]".to_string(), "other than letters"),
+        ("allowed_commands = [\"ls *) Bash(rm\"]".to_string(), "autre que lettres"),
+        ("allowed_commands = [\"ls, rm\"]".to_string(), "autre que lettres"),
+        ("pipe_commands = [\"sh;\"]".to_string(), "autre que lettres"),
         (many(MAX_USER_POLICY_ENTRIES + 1), "trop d'éléments dans denied_tool_words"),
     ] {
         let e = ok(&toml).unwrap_err();
