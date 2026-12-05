@@ -135,7 +135,7 @@ impl Session {
                 if code == "device_missing" {
                     self.inner.emit(CoreEvent::Notify {
                         title: self.inner.tr("🎙 Micro introuvable", "🎙 Microphone not found"),
-                        body: message.clone(),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
                         route: Some("/settings/audio".into()),
                     });
                 }
@@ -151,7 +151,7 @@ impl Session {
                 if !recoverable && matches!(code.as_str(), "mic_denied" | "system_audio_denied") {
                     self.inner.emit(CoreEvent::Notify {
                         title: self.inner.tr("⚠️ Permission manquante", "⚠️ Missing permission"),
-                        body: message,
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
                         route: Some("/settings/audio".into()),
                     });
                 }
