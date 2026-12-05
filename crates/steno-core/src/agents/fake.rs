@@ -59,6 +59,8 @@ struct FakeAdapter {
     deaf: bool,
     resume: bool,
     prepare: Mutex<Option<Prepare>>,
+    /// What `detect` reports; installed by default.
+    detection: Mutex<Option<Detection>>,
 }
 
 /// How a fake agent behaves.
@@ -91,7 +93,7 @@ impl FakeAgent {
     pub(crate) fn new(Behaviour { deaf, resume }: Behaviour) -> FakeAgent {
         let (tx, runs) = mpsc::unbounded_channel();
         let id = format!("fake-{}", uuid::Uuid::new_v4());
-        let adapter = Arc::new(FakeAdapter { runs: tx, deaf, resume, prepare: Mutex::default() });
+        let adapter = Arc::new(FakeAdapter { runs: tx, deaf, resume, prepare: Mutex::default(), detection: Mutex::default() });
         INSTALLED.lock().unwrap().insert(id.clone(), adapter.clone());
         FakeAgent { id, adapter, runs }
     }
@@ -99,6 +101,11 @@ impl FakeAgent {
     /// Acts while the next run is being prepared, before it reaches the agent.
     pub(crate) fn while_preparing(&self, action: impl FnOnce() + Send + 'static) {
         *self.adapter.prepare.lock().unwrap() = Some(Box::new(action));
+    }
+
+    /// What the agent's detection reports from now on (a CLI missing from the `PATH`, broken…).
+    pub(crate) fn set_detection(&self, detection: Detection) {
+        *self.adapter.detection.lock().unwrap() = Some(detection);
     }
 
     /// The next run, once it reached the agent.
@@ -124,7 +131,8 @@ impl AgentAdapter for FakeAdapter {
         Support::Supported
     }
     async fn detect(&self) -> Detection {
-        Detection { installed: true, ..Default::default() }
+        let set = self.detection.lock().unwrap().clone();
+        set.unwrap_or(Detection { installed: true, ..Default::default() })
     }
     fn api_keys(&self) -> ApiKeys {
         ApiKeys::Removed(&[])
