@@ -184,6 +184,20 @@ jobs:
           cache-dependency-path: app/ui/package-lock.json
       - name: Build packages
         run: make deps
+      - name: Desktop entries are valid
+        # Placeholders replaced as `make install` (sed) and the .deb (Tauri's template) do.
+        # desktop-file-validate exits 0 on hints (such as several main categories, which
+        # list the app more than once in menus): any output fails the step.
+        run: |
+          sudo apt-get install -y desktop-file-utils
+          mkdir -p "$RUNNER_TEMP/desktop"
+          sed -e 's|@EXEC@|/usr/lib/steno/steno-app|g' packaging/linux/steno.desktop > "$RUNNER_TEMP/desktop/steno.desktop"
+          sed -e 's|{{exec}}|steno-app|g; s|{{icon}}|steno-app|g' packaging/linux/steno-deb.desktop > "$RUNNER_TEMP/desktop/steno-deb.desktop"
+          if grep -n -e '@EXEC@' -e '{{' "$RUNNER_TEMP"/desktop/*.desktop; then
+            echo "::error::a desktop entry has a placeholder this check does not replace"; exit 1
+          fi
+          out=$(desktop-file-validate "$RUNNER_TEMP"/desktop/*.desktop 2>&1) || { echo "$out"; exit 1; }
+          if [ -n "$out" ]; then echo "$out"; exit 1; fi
       - name: .deb package (app, sidecar, CLI)
         run: make deb
       - name: Package installs and its programs start
