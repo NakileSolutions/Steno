@@ -58,11 +58,7 @@ fn expected() -> BTreeMap<&'static str, (Value, Value)> {
             "island.json",
             (
                 json!(["island"]),
-                json!([
-                    "core:event:allow-listen",
-                    "core:event:allow-unlisten",
-                    "core:webview:allow-internal-toggle-devtools"
-                ]),
+                json!(["core:event:allow-listen", "core:event:allow-unlisten", "core:webview:allow-internal-toggle-devtools"]),
             ),
         ),
     ])
