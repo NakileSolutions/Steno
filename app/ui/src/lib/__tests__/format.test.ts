@@ -124,13 +124,14 @@ describe('debounce', () => {
 });
 
 describe('cleanSnippet', () => {
-  it('retire les marqueurs « » autour des termes cherchés, pas les vraies citations', () => {
-    expect(cleanSnippet('Je relancerai le support «Brindille» cet après-midi.', 'brindille')).toBe('Je relancerai le support Brindille cet après-midi.');
-    expect(cleanSnippet('Il a dit « garder » puis «Brindille».', 'Brindille')).toBe('Il a dit « garder » puis Brindille.');
+  it('keeps the quotation marks of the original text around a searched word', () => {
+    expect(cleanSnippet('on garde le « verrou » de créneau', 'verrou')).toBe('on garde le « verrou » de créneau');
+    expect(cleanSnippet('Je relancerai le support «Brindille» cet après-midi.', 'brindille')).toBe('Je relancerai le support «Brindille» cet après-midi.');
+    expect(cleanSnippet('Il a dit « garder » puis «Brindille».', 'Brindille')).toBe('Il a dit « garder » puis «Brindille».');
   });
   it('nettoie la syntaxe markdown des comptes rendus', () => {
     expect(cleanSnippet('...verrou de créneau, export «Brindille». ## Décisions - garder le **verrou** `SlotLock`...', 'brindille'))
-      .toBe('…verrou de créneau, export Brindille. Décisions · garder le verrou SlotLock…');
+      .toBe('…verrou de créneau, export «Brindille». Décisions · garder le verrou SlotLock…');
   });
   it('garde les tirets des noms composés', () => {
     expect(cleanSnippet('- erreurs ms-booking - hier', 'x')).toBe('erreurs ms-booking · hier');
