@@ -1491,6 +1491,27 @@ fn daemon_stops_cleanly_on_stop_signals() {
     }
 }
 
+/// `steno skill uninstall` removes the skill that `steno skill install` copied, even when the
+/// agent that reads its folder is gone, and says so.
+#[test]
+fn skill_uninstall_removes_the_skill() {
+    let base = std::env::temp_dir().join(format!("steno-cli-skill-uninstall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    let skill = home.join(".agents/skills/steno");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: steno\n---\n").unwrap();
+    // No agent CLI in the PATH: only the skill folders are touched.
+    let out = steno(&h).env("HOME", &home).env("PATH", "/usr/bin:/bin").args(["skill", "uninstall"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!skill.exists(), "{stdout}");
+    assert!(stdout.contains("absent") && stdout.contains(".claude/skills/steno"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// `steno ask` speaks the interface language saved in the settings (`profile.language`), not
 /// French whatever the user chose: its excerpts heading, "nothing found" and request outcomes.
 #[test]

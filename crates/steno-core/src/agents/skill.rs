@@ -319,6 +319,45 @@ async fn install_in(home: &Path, cli: &Path, resolve: &Resolve<'_>) -> Result<Sk
     Ok(st)
 }
 
+/// Undoes [`install`]: removes the skill from both skills folders (the `SKILL.md` Sténo wrote,
+/// then its folder if nothing else is in it) and the `steno` MCP server from the agent CLIs that
+/// declare it, whatever command it runs. For uninstalling Sténo: otherwise each agent session
+/// keeps starting a server whose binary may be gone. OpenCode's server, added by hand, is left
+/// for the user to remove (`manual`).
+pub async fn uninstall() -> Result<SkillStatus> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let cli = steno_cli(&home);
+    uninstall_in(&home, cli.as_deref(), &resolve_program).await
+}
+
+async fn uninstall_in(home: &Path, cli: Option<&Path>, resolve: &Resolve<'_>) -> Result<SkillStatus> {
+    // Both folders, even when the agent that reads one is gone since.
+    for dir in [home.join(".claude").join("skills").join(NAME), home.join(".agents").join("skills").join(NAME)] {
+        match std::fs::remove_file(dir.join("SKILL.md")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        // Only when empty: a file the user put there stays.
+        let _ = std::fs::remove_dir(&dir);
+    }
+    let mut errors: Vec<(&str, String)> = vec![];
+    for c in mcp_clis(home, cli.unwrap_or(Path::new("steno"))) {
+        let Some(path) = resolve(c.bin) else { continue };
+        if registration(&c, &path, cli, resolve).await == Registration::Missing {
+            continue;
+        }
+        if let Err(e) = run(&path, &c.remove).await {
+            tracing::warn!("{}: cannot remove the MCP server {NAME}: {e:?}", c.agent);
+            errors.push((c.agent, e));
+        }
+    }
+    let mut st = status_in(home, cli, resolve).await;
+    for m in &mut st.mcp {
+        m.error = errors.iter().find(|(a, _)| *a == m.agent).map(|(_, e)| e.clone());
+    }
+    Ok(st)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +576,35 @@ esac"#
             f.calls()[1..],
             ["gemini mcp remove --scope user steno".to_string(), format!("gemini mcp add --scope user steno {exe} mcp")]
         );
+    }
+
+    /// `steno skill uninstall` removes what `install` added, and a former install's server too,
+    /// but leaves a file the user put in the skill's folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn uninstall_removes_the_skill_and_the_mcp_servers() {
+        let f = FakeAgents::new();
+        f.claude(None);
+        f.gemini(Some("/old/steno"));
+        install_in(&f.home, &f.cli, &f.resolve()).await.unwrap();
+        let claude_dir = f.home.join(".claude/skills/steno");
+        let agents_dir = f.home.join(".agents/skills/steno");
+        assert!(claude_dir.join("SKILL.md").is_file() && agents_dir.join("SKILL.md").is_file());
+        std::fs::write(agents_dir.join("notes.md"), "mine").unwrap();
+        let before = f.calls().len();
+
+        let st = uninstall_in(&f.home, Some(&f.cli), &f.resolve()).await.unwrap();
+        let removes: Vec<String> = f.calls()[before..].iter().filter(|c| c.contains(" remove")).cloned().collect();
+        assert_eq!(removes, ["claude mcp remove steno", "gemini mcp remove --scope user steno"]);
+        assert!(st.mcp.iter().all(|m| !m.registered && m.stale.is_none() && m.error.is_none()), "{:?}", st.mcp);
+        assert!(st.targets.iter().all(|t| t.state == "missing"), "{:?}", st.targets);
+        assert!(!claude_dir.exists(), "the skill's folder goes with it");
+        assert!(!agents_dir.join("SKILL.md").exists() && agents_dir.join("notes.md").is_file(), "the user's file stays");
+
+        // Nothing left to remove: no agent CLI is asked to remove anything.
+        let before = f.calls().len();
+        uninstall_in(&f.home, Some(&f.cli), &f.resolve()).await.unwrap();
+        assert!(f.calls()[before..].iter().all(|c| !c.contains("remove")), "{:?}", f.calls());
     }
 
     #[test]
