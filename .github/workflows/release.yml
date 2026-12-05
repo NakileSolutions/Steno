@@ -160,7 +160,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the .deb (app, sidecar, local AI helper, CLI)
         run: make deps && make deb
-      - name: Package installs and sidecar responds
+      - name: Package installs and its programs start
         id: pkg
         run: |
           # Tauri names the package after the product (Steno_X.Y.Z_amd64.deb); the release
@@ -170,7 +170,12 @@ jobs:
           mkdir -p dist
           cp target/release/bundle/deb/*.deb "$FILE"
           sudo apt-get install -y "./$FILE"
-          steno-audio --version && steno-llm --version && steno --help >/dev/null
+          # Every shared library the app and the sidecar link must be found. `steno-app
+          # --version` loads them all and exits before any window starts (no display needed).
+          if ldd /usr/bin/steno-app /usr/bin/steno-audio | grep 'not found'; then
+            echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
+          fi
+          steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
       - name: Package declares the glibc it needs and installs on every supported system
         env:
@@ -188,13 +193,14 @@ jobs:
               || { echo "::error::$(basename "$B") needs glibc $NEED: build on an older system, or raise libc6 in tauri.conf.json and MIN_GLIBC in scripts/install.sh"; exit 1; }
           done
           # Bare images of the oldest and newest supported systems: the declared dependencies
-          # are enough for the package to install and run.
+          # are enough for the package to install and run. Unlike the runner, they have no -dev
+          # package to hide a missing library: the loader names it and `steno-app` fails.
           for IMAGE in ubuntu:22.04 debian:12 ubuntu:24.04 debian:13; do
             echo "::group::$IMAGE"
             docker run --rm -v "$PWD/dist:/dist:ro" -e DEB="/dist/$(basename "$FILE")" "$IMAGE" sh -ec '
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$DEB" >/dev/null
-              steno-audio --version && steno-llm --version && steno --help >/dev/null'
+              steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null'
             echo "::endgroup::"
           done
       - name: Attest build provenance
