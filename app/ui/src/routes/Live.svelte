@@ -25,6 +25,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { transcriptLang } from '../lib/contentLang.svelte';
   import { requestStop } from '../lib/stop.svelte';
   import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
@@ -512,7 +513,7 @@
                     {#if !/^Eux-\d+$/.test(seg.speaker)}<span class="who">{name}</span>
                     {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} aria-label={t('Renommer {name}', { name })} title={t('Nommer cet intervenant')}>{name}</button>{/if}
                   {/if}
-                  <p class="text">
+                  <p class="text" lang={transcriptLang(meeting?.project_id)}>
                     {#if seg.private}<span class="priv"><Icon name="lock" size={11} /> {t('Aparté')}</span>{/if}
                     {seg.text}
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
@@ -835,4 +836,19 @@
   @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
   .past { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; padding: 6px 10px; border-radius: 8px; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
   .past:hover { background: var(--hover); color: var(--text); }
+
+  /* Narrow window (text zoomed in): the header wraps, the requests panel goes under the
+     transcript, and the screen scrolls (`.content`) instead of cutting them off. */
+  @media (max-width: 680px) {
+    div.live { height: auto; min-height: 100%; } /* the screen, not the `.dot.live` spans */
+    .lbar { padding: 16px 16px 12px; }
+    .ttl, .ctl { flex-wrap: wrap; }
+    /* The title keeps its own line (next to the 38 px dot); the buttons go under it. */
+    .ttl > .grow { flex-basis: calc(100% - 52px); }
+    .wavebar, .ctl, .stophint { padding-left: 0; }
+    .body { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: max(280px, 60vh) auto; }
+    .txs { padding: 6px 16px 40px; }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+    .feed { max-height: 50vh; }
+  }
 </style>

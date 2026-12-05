@@ -16,12 +16,7 @@ impl Session {
                     &serde_json::json!({"microphone": microphone, "system_audio": system_audio, "accessibility": accessibility, "calendar": calendar}).to_string(),
                 );
             }
-            SidecarEvent::Calendar { events } => {
-                *self.inner.calendar_cache.lock().unwrap_or_else(|e| e.into_inner()) = events.clone();
-                for w in self.calendar_waiters.drain(..) {
-                    let _ = w.send(Ok(events.clone()));
-                }
-            }
+            SidecarEvent::Calendar { events } => self.on_calendar_answer(events),
             SidecarEvent::Call { active, app, title } => self.on_call(&app, active, title).await,
             SidecarEvent::TeamsCall { active, title } => self.on_call("teams", active, title).await,
             SidecarEvent::Segment { ts, t0, t1, channel, text, private, speaker } => {
@@ -160,9 +155,7 @@ impl Session {
         for (_, w) in self.retranscribe_waiters.drain() {
             let _ = w.send(Err(anyhow!("le sidecar audio s'est arrêté")));
         }
-        for w in self.calendar_waiters.drain(..) {
-            let _ = w.send(Err(anyhow!("le sidecar audio s'est arrêté")));
-        }
+        self.fail_calendar_requests("le sidecar audio s'est arrêté");
         self.inner.set_live_state(|s| s.sidecar = "error".into());
         self.restart_at = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(Duration::from_secs(60));
@@ -355,6 +348,7 @@ impl Session {
         {
             tracing::error!("fin de réunion : {e:#}");
         }
+        self.expire_calendar_request(now);
         if self.restart_at.map(|t| now >= t).unwrap_or(false) && self.sidecar.is_none() {
             self.restart_at = None;
             self.start_sidecar().await;

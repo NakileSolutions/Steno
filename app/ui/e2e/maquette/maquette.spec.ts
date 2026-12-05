@@ -144,6 +144,8 @@ test.describe('palette de commandes', () => {
     const opt = dlg.getByRole('option', { name: /Revue d'architecture — export Brindille/ });
     await expect(opt).toBeVisible();
     await expect(opt).toHaveAttribute('aria-selected', 'true');
+    // Screen readers hear the count once typing paused (WCAG 4.1.3).
+    await expect(dlg.getByRole('status')).toHaveText(/^\d+ résultats?$/);
     await box.press('Enter');
     await expect(dlg).toBeHidden();
     await expect(page).toHaveURL(/#\/meetings\/revue-archi-brindille/);
@@ -257,8 +259,12 @@ test.describe('réunions', () => {
     const results = main(page);
     await expect(results.getByRole('link', { name: /Revue d'architecture — export Brindille/ })).toBeVisible();
     await expect(results.locator('mark', { hasText: 'Brindille' }).first()).toBeVisible();
+    // Screen readers hear the count, then "no result" (WCAG 4.1.3).
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText(/^\d+ résultats? dans \d+ réunions?$/);
     await box.fill('zzzintrouvable');
-    await expect(results.getByText('Aucun résultat pour « zzzintrouvable ».')).toBeVisible();
+    // The visible message, not the screen reader one.
+    await expect(results.locator('.empty').getByText('Aucun résultat pour « zzzintrouvable ».')).toBeVisible();
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText('Aucun résultat pour « zzzintrouvable ».');
 
     // La touche / ouvre la recherche depuis n'importe où.
     await nav(page).getByRole('link', { name: 'Décisions & actions' }).click();
@@ -1249,6 +1255,7 @@ test.describe('projets', () => {
     const meetings = page.getByRole('region', { name: 'Liste des réunions' });
     await expect(meetings.locator('a.mitem')).toHaveCount(1);
     await expect(meetings.locator('a.mitem').first()).toContainText('Atlas');
+    await expect(meetings.getByRole('status')).toHaveText('1 réunion trouvée');
 
     // Archiver : le projet sort de la liste par défaut.
     await open(page, '/projects/3');

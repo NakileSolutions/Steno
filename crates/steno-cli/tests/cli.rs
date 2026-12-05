@@ -683,6 +683,25 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// `steno meetings --limit` refuses what the core cannot honour (it lists 1 to 5,000 meetings)
+/// instead of silently listing one meeting or 5,000.
+#[test]
+fn meetings_limit_out_of_range_is_refused() {
+    let h = std::env::temp_dir().join(format!("steno-cli-meetings-limit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    for limit in ["0", "-5", "5001"] {
+        let out = steno(&h).args(["meetings", &format!("--limit={limit}")]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "--limit={limit}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--limit"), "--limit={limit}");
+    }
+    for limit in ["1", "5000"] {
+        let out = steno(&h).args(["meetings", "--limit", limit]).output().unwrap();
+        assert!(out.status.success(), "--limit {limit}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// `steno simulate --speed N` records every segment of the file, even after a pause longer than
 /// a few seconds of real time, and ends the meeting once the file is finished (#339).
 #[test]
@@ -1263,6 +1282,77 @@ fn http_server_refuses_foreign_requests() {
     let (c, b) = http(port, "POST", "/api/invoke/live_state", "");
     assert_eq!(c, 200, "no meeting was started by the refused requests: {b}");
     assert!(b.contains("\"meeting\":null"), "{b}");
+}
+
+/// Runs `steno init` in a fresh data folder `h`, with `home` as the home folder and `answers` piped
+/// in; returns (success, stdout, stderr). Fails after 60 s instead of hanging on a question.
+fn init_with(h: &Path, home: &Path, answers: &str) -> (bool, String, String) {
+    let mut child =
+        steno(h).arg("init").env("HOME", home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(answers.as_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("`steno init` still running after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+}
+
+fn settings_of(h: &Path) -> serde_json::Value {
+    let out = steno(h).args(["settings", "show"]).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A mistyped agent is refused and asked again (the number shown in the list is accepted), a `~/`
+/// repository path is the home folder's, and the end of the input stops the wizard instead of
+/// taking every default.
+#[test]
+fn init_asks_again_for_an_unknown_agent_and_expands_the_home_folder() {
+    let base = std::env::temp_dir().join(format!("steno-cli-init-agent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(home.join("code/booking")).unwrap();
+    // Agent: a typo, then the number of Codex in the list; no test call; one repository; then the
+    // input ends.
+    let (ok, out, err) = init_with(&h, &home, "claud\n2\nn\n~/code/booking\n\n\n");
+    assert!(!ok, "the end of the input stops the wizard: {out}");
+    assert!(out.contains("agent inconnu : claud"), "{out}");
+    assert!(out.contains("claude-code, codex"), "the accepted ids are listed: {out}");
+    assert!(out.contains("✅ ajouté"), "{out}");
+    assert!(!out.contains("dossier introuvable"), "{out}");
+    assert!(!out.contains("Terminé"), "{out}");
+    assert!(err.contains("entrée terminée"), "{err}");
+    assert_eq!(settings_of(&h)["agent"]["provider"], "codex");
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    let path: String = db.query_row("SELECT path FROM repos", [], |r| r.get(0)).unwrap();
+    assert_eq!(PathBuf::from(path), home.join("code/booking").canonicalize().unwrap());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A correlation mode is read whatever its case, and an unknown one is refused and asked again.
+#[test]
+fn init_asks_again_for_an_unknown_correlation_mode() {
+    let base = std::env::temp_dir().join(format!("steno-cli-init-mode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    // Claude Code (by name), no test call, no repository, the three connectors of the fake CLI left
+    // off, the default wake word and strictness, then a wrong mode and a capitalised one.
+    let (ok, out, err) = init_with(&h, &home, "claude code\nn\n\n\n\n\n\n\nautomatique\nAuto\n");
+    assert!(ok, "{out}\n{err}");
+    assert!(out.contains("mode inconnu : automatique"), "{out}");
+    assert!(out.contains("off, on_demand, auto"), "{out}");
+    assert!(out.contains("Terminé"), "{out}");
+    let s = settings_of(&h);
+    assert_eq!(s["agent"]["provider"], "claude-code");
+    assert_eq!(s["correlation"]["mode"], "auto");
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// A data folder of its own for a long-running command stopped by a signal.

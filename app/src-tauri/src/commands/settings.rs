@@ -9,25 +9,25 @@ use steno_core::wake::check::WakeCheck;
 use steno_core::wake::variants::VariantCheck;
 use tauri::{AppHandle, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_settings(st: State<'_, AppState>) -> Settings {
     st.core.settings()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn save_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
     main_window_only(&window)?;
     // Shortcuts, theme and launch at login follow through `CoreEvent::SettingsChanged` (`settings_changed`).
     st.core.save_settings(settings).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn export_settings(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<String> {
     main_window_only(&window)?;
     st.core.export_settings().map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn import_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<Settings> {
     main_window_only(&window)?;
     // Shortcuts, theme and launch at login follow through `CoreEvent::SettingsChanged` (`settings_changed`).
@@ -39,7 +39,7 @@ pub(crate) async fn detect_agents(st: State<'_, AppState>) -> R<Vec<steno_core::
     Ok(st.core.detect_agents().await)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_audio_devices(st: State<'_, AppState>) -> steno_core::sidecar::AudioDevices {
     st.core.audio_devices()
 }
@@ -69,7 +69,7 @@ pub(crate) async fn test_agent(
     Ok(TestAgentResult { ok, message, duration_ms })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_connectors(st: State<'_, AppState>) -> R<Vec<Connector>> {
     st.core.list_connectors().map_err(er)
 }
@@ -80,7 +80,7 @@ pub(crate) async fn refresh_connectors(window: tauri::WebviewWindow, st: State<'
     st.core.refresh_connectors().await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn update_connector(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
@@ -92,12 +92,12 @@ pub(crate) fn update_connector(
     st.core.db().update_connector(id, use_live, use_correlation).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_repos(st: State<'_, AppState>) -> R<Vec<Repo>> {
     st.core.db().list_repos().map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, path: String, label: Option<String>) -> R<Repo> {
     main_window_only(&window)?;
     let p = std::path::Path::new(&path);
@@ -114,13 +114,13 @@ pub(crate) fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, pa
     .map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn update_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, repo: Repo) -> R<Repo> {
     main_window_only(&window)?;
     st.core.db().update_repo(&repo).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn remove_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.db().remove_repo(id).map_err(er)
@@ -158,17 +158,17 @@ pub(crate) async fn install_steno_skill(
     st.core.install_steno_skill().await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn check_wake_word(st: State<'_, AppState>, word: String, strict: bool) -> R<WakeCheck> {
     st.core.check_wake_word(&word, strict).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn generate_variants(st: State<'_, AppState>, word: String) -> VariantCheck {
     st.core.generate_variants(&word)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn check_variants(st: State<'_, AppState>, word: String, variants: Vec<String>) -> VariantCheck {
     st.core.check_variants(&word, &variants)
 }
@@ -180,7 +180,7 @@ pub(crate) struct WakeDetect {
     query: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn wake_detect(st: State<'_, AppState>, text: String) -> WakeDetect {
     match st.core.wake_detect(&text) {
         Some(d) => WakeDetect { detected: true, intent: Some(d.intent.as_str().into()), query: Some(d.query) },
@@ -201,7 +201,7 @@ pub(crate) async fn wake_test_record(window: tauri::WebviewWindow, st: State<'_,
 }
 
 /// Read-only: what the agents of the settings can do (the local model only writes summaries).
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn agent_capabilities(st: State<'_, AppState>) -> steno_core::core::AgentCapabilities {
     st.core.agent_capabilities()
 }

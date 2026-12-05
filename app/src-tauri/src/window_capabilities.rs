@@ -10,8 +10,10 @@
 //! and the scripts Tauri injects itself:
 //! - every window: `listen` / `unlisten` (`onEvent`); `core:webview:allow-internal-toggle-devtools`
 //!   is the devtools shortcut Tauri adds to debug builds only;
-//! - `main`: dragging and double-click zoom on the `data-tauri-drag-region` title bar, and
-//!   links opened in the browser (`openExternal`, `<a target="_blank">`);
+//! - `main`: dragging and double-click zoom on the `data-tauri-drag-region` title bar, text
+//!   zoom (`zoomHotkeysEnabled` in `tauri.conf.json`: Tauri's injected script calls
+//!   `set_webview_zoom` on ⌘+ / ⌘- / ⌘0), and links opened in the browser (`openExternal`,
+//!   `<a target="_blank">`);
 //! - `tray`: hides itself (`openMain`, `hideCurrent`, Escape);
 //! - `island`: nothing more (the core hides it when the main window comes forward).
 //!
@@ -37,6 +39,7 @@ fn expected() -> BTreeMap<&'static str, (Value, Value)> {
                     "core:event:allow-unlisten",
                     "core:window:allow-start-dragging",
                     "core:window:allow-internal-toggle-maximize",
+                    "core:webview:allow-set-webview-zoom",
                     "core:webview:allow-internal-toggle-devtools",
                     { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://*" }, { "url": "http://*" }] }
                 ]),

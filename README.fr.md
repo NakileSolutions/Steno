@@ -85,7 +85,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   fixer la langue de ses réunions (un client anglophone, par exemple) : transcription,
   retranscription et compte rendu. Chaque compte rendu d'un projet commence par « Depuis la
   dernière fois » : ce que sont devenues les actions et questions laissées ouvertes par les
-  réunions précédentes (une action reprise en réunion n'est pas dupliquée). Un projet peut
+  réunions précédentes (une action reprise en réunion n'est pas dupliquée). Régénérer un compte
+  rendu garde votre avancement sur ses actions : celles cochées faites (même reformulées), celles
+  notées pendant l'écoute, et une échéance qu'une réunion suivante a déplacée. Un projet peut
   aussi restreindre les réglages de Sténo pour ses réunions : dossiers lisibles et connecteurs,
   corrélation, conservation plus courte des transcriptions, ou toutes confidentielles. Il peut
   aussi utiliser un autre agent, modèle ou niveau de réflexion par usage (recherches, compte
@@ -437,7 +439,7 @@ suivante pour `update.log`).
 | Où | Quoi |
 |---|---|
 | Barre de menu (barre d'état sous Linux) | Démarrer / arrêter l'écoute, réunion en présentiel, pause, micro coupé, dernières réponses, ouvrir Sténo |
-| Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages |
+| Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages · zoom ⌘+ / ⌘− / ⌘0 (Linux : Ctrl) |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau). Un raccourci impossible à enregistrer (pris par une autre app, mal écrit) est signalé une fois par une notification et n’est plus affiché dans le menu |
 | CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
