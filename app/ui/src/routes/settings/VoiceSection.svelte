@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import { onMount, untrack } from 'svelte';
   import { api } from '../../lib/api';
   import { defaultOutputLabel, isDeviceMissing } from '../../lib/audio';
@@ -98,11 +99,9 @@
   ];
 </script>
 
-<div class="field">
-  <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ou après une pause ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
-  <div class="field-body">
+<SettingsRow label={t('Mot d’appel')} hint={t('Seul, en début de phrase ou après une pause ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')} for="wake">
     <div class="row">
-      <input id="wake" class="input lg wake" maxlength="60" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
+      <input id="wake" aria-describedby="wake-desc" class="input lg wake" maxlength="60" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
       <button class="btn" onclick={openTest} disabled={!!check?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>
     </div>
     <div class="checks" aria-live="polite">
@@ -116,22 +115,16 @@
         {#if !check.errors.length && !check.warnings.length}<p class="msg ok"><Icon name="check" size={13} />{t('Aucun risque repéré.')}</p>{/if}
       {/if}
     </div>
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Mode strict')}<span class="hint">{t('Exige un préfixe avant le mot d’appel.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Mode strict')} hint={t('Exige un préfixe avant le mot d’appel.')}>
     <label class="check toggle"><span>{t('Exiger un préfixe (« OK {w} », « Dis {w} »)', { w: settings.voice.wake_word })}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.voice.strict} /></label>
     {#if settings.voice.strict}
       <TagInput bind:values={settings.voice.prefixes} label={t('Préfixes')} placeholder={t('Ajouter un préfixe…')} />
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Variantes acceptées')}<span class="hint">{t('Erreurs de transcription courantes du mot d’appel. Les mots courants en réunion sont refusés.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Variantes acceptées')} hint={t('Erreurs de transcription courantes du mot d’appel. Les mots courants en réunion sont refusés.')}>
     <TagInput bind:values={settings.voice.variants} label={t('Variantes')} placeholder={t('Ajouter une variante…')} onadd={onAddVariant} />
     {#if rejectedNow}
       <p class="msg warn small"><Icon name="warn" size={13} />{t('« {variant} » refusée : {reason}', { variant: rejectedNow.variant, reason: rejectedNow.reason })}</p>
@@ -157,24 +150,18 @@
         </ul>
       </div>
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Verbes par intention')}<span class="hint">{t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {phrase} » termine la réunion.', { phrase: stopPhrase(settings.voice.wake_word, settings.voice.verbs) })}</span></div>
-  <div class="field-body verbs">
+<SettingsRow label={t('Verbes par intention')} hint={t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {phrase} » termine la réunion.', { phrase: stopPhrase(settings.voice.wake_word, settings.voice.verbs) })} bodyClass="verbs">
     {#each INTENTS as it (it.id)}
       <div class="verb">
         <span class="vlabel"><strong>{t(it.label)}</strong><span class="faint small">{t(it.hint)}</span></span>
         <TagInput bind:values={() => settings.voice.verbs[it.id] ?? [], (v) => (settings.voice.verbs[it.id] = v)} label={t('Verbes : {label}', { label: t(it.label) })} />
       </div>
     {/each}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Retour sonore')}<span class="hint">{t('Quand une commande est détectée. Jamais dans l’audio de l’appel.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Retour sonore')} hint={t('Quand une commande est détectée. Jamais dans l’audio de l’appel.')}>
     <div class="seg-ctl" role="radiogroup" aria-label={t('Retour sonore')} use:roving>
       {#each [['none', t('Aucun')], ['system', t('Son système')], ['headset', t('Casque uniquement')]] as [v, l]}
         <button role="radio" aria-checked={settings.voice.feedback === v} onclick={() => (settings.voice.feedback = v as Settings['voice']['feedback'])}>{l}</button>
@@ -199,15 +186,11 @@
       {#if settings.voice.feedback === 'headset' && !settings.voice.feedback_device}<p class="tiny faint">{t('Joué seulement si la sortie par défaut est un casque.')}</p>{/if}
       {#if outputGone}<p class="tiny gonec">{t('Sortie choisie débranchée : le signal est joué sur la sortie par défaut.')}</p>{/if}
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Aparté')}</div>
-  <div class="field-body">
+<SettingsRow label={t('Aparté')}>
     <p class="muted small">{t('Coupez votre micro dans l’app de visio (Teams, Slack, Zoom…) et maintenez')} <kbd>{settings.audio.shortcuts.aside}</kbd> {t('en parlant : pas besoin de mot d’appel, et vos phrases restent privées. Raccourci modifiable dans « Audio & transcription ».')}</p>
-  </div>
-</div>
+</SettingsRow>
 
 {#if testing}
   <WakeTest bind:settings onclose={() => (testing = false)} />
@@ -228,7 +211,6 @@
   .rejected ul { list-style: none; margin: 6px 0 0; padding: 0; }
   .rejected li { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
   .rejected code { min-width: 96px; color: var(--text); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--err) 60%, transparent); }
-  .verbs { gap: 10px; }
   .vlabel { display: flex; flex-direction: column; line-height: 1.35; }
   .vlabel strong { font-weight: 600; }
   .verb { display: grid; grid-template-columns: 170px 1fr; gap: 12px; align-items: center; }
