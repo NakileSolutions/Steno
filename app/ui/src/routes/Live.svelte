@@ -8,7 +8,7 @@
   import { sidecarLabel } from '../lib/sidecar';
   import type { AudioDevice } from '../lib/types';
   import { noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
-  import { href, navigate } from '../lib/router.svelte';
+  import { href } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
@@ -25,6 +25,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { requestStop } from '../lib/stop.svelte';
   import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
   import { apiError } from '../lib/errors';
@@ -284,39 +285,19 @@
     }
   }
   let ctxOpen = $state(false);
-  let ctxMode = $state<'stop' | 'edit'>('edit');
-  /** Arrêt depuis la fenêtre : propose d'abord contexte, documents et format (sauf réunion confidentielle). */
+  /** Stop from the window: context, documents and format first if the setting asks for it (`stop.svelte.ts`). */
   async function askStop() {
-    if (!meeting?.confidential) {
-      try {
-        const st = await api.getSettings();
-        if (st.report?.ask_context_on_stop) {
-          ctxMode = 'stop';
-          ctxOpen = true;
-          return;
-        }
-      } catch {
-        // Réglages illisibles : arrêt direct.
-      }
-    }
-    await stop();
-  }
-  function openContext() {
-    ctxMode = 'edit';
-    ctxOpen = true;
-  }
-  async function stop() {
     busy = true;
-    const id = meeting?.id;
     try {
-      await api.stopMeeting();
-      // Page de la réunion : compte à rebours de la rédaction, contexte et documents à portée.
-      if (id) navigate(`/meetings/${id}`);
+      await requestStop();
     } catch (e) {
       toastError(e);
     } finally {
       busy = false;
     }
+  }
+  function openContext() {
+    ctxOpen = true;
   }
   async function togglePause() {
     busy = true;
@@ -484,7 +465,7 @@
       {#if active}<p class="stophint"><Icon name="info" size={13} />{stopHint()}</p>{/if}
       {#if s.last_error}<p class="err small"><Icon name="warn" size={13} />{s.last_error}</p>{/if}
     </header>
-    <ContextDialog meetingId={meeting.id} mode={ctxMode} bind:open={ctxOpen} onstop={stop} />
+    <ContextDialog meetingId={meeting.id} mode="edit" bind:open={ctxOpen} />
 
     <div class="body">
       <section class="tx" aria-label={t('Transcription en direct')}>
