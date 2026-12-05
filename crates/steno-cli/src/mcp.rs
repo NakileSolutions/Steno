@@ -10,12 +10,14 @@ use steno_core::db::Db;
 use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
+/// The protocol versions the server implements, answered to `initialize` when the client asks for
+/// one of them (else [`PROTOCOL`]). Not `2024-11-05` nor `2025-03-26`: the results carry
+/// `structuredContent` and the tools a `title`, which those versions do not have.
+const SUPPORTED: &[&str] = &[PROTOCOL];
 
 /// Longest message read, in bytes: a request is far shorter. A longer line is answered with an
 /// error, and the next one is read.
 const MAX_LINE_BYTES: usize = 1024 * 1024;
-/// Most messages in a batch.
-const MAX_BATCH: usize = 100;
 /// Longest string argument of a tool call (a search query, an id, a name, a date), in characters.
 const MAX_ARG_CHARS: usize = 2_000;
 
@@ -211,13 +213,23 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
 }
 
 /// Traite un message JSON-RPC ; renvoie la réponse (ou rien pour une notification).
+///
+/// A response from the client (`result` or `error`, no `method`) is never answered either:
+/// JSON-RPC forbids it, and the client would get an error under the id of one of its own requests.
 pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
-    let id = msg.get("id").cloned();
-    let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
-    let id = id?; // notification : pas de réponse
+    if msg.get("method").is_none() && (msg.get("result").is_some() || msg.get("error").is_some()) {
+        return None;
+    }
+    let id = msg.get("id").cloned()?; // notification : pas de réponse
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        let message = "requête invalide : method manquant ou pas une chaîne";
+        return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": message}}));
+    };
     let result: Result<Value, (i64, String)> = match method {
         "initialize" => {
-            let pv = msg.pointer("/params/protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL);
+            // A version the server does not implement gets its own: the client decides whether to go on.
+            let asked = msg.pointer("/params/protocolVersion").and_then(Value::as_str);
+            let pv = asked.filter(|v| SUPPORTED.contains(v)).unwrap_or(PROTOCOL);
             Ok(json!({
                 "protocolVersion": pv,
                 "capabilities": {"tools": {"listChanged": false}},
@@ -296,13 +308,8 @@ fn answer(db: &Db, line: &[u8], len: usize) -> Option<Value> {
         return None;
     }
     match serde_json::from_slice::<Value>(line) {
-        Ok(Value::Array(batch)) if batch.len() > MAX_BATCH => {
-            Some(unidentified_error(-32600, &format!("lot trop grand (plus de {MAX_BATCH} messages)")))
-        }
-        Ok(Value::Array(batch)) => {
-            let r: Vec<Value> = batch.iter().filter_map(|m| handle(db, m)).collect();
-            (!r.is_empty()).then_some(Value::Array(r))
-        }
+        // MCP 2025-06-18 removed JSON-RPC batches.
+        Ok(Value::Array(_)) => Some(unidentified_error(-32600, "lots de messages non pris en charge")),
         Ok(msg) => handle(db, &msg),
         Err(_) => Some(unidentified_error(-32700, "JSON invalide")),
     }
@@ -332,8 +339,8 @@ mod tests {
     #[test]
     fn protocole_mcp() {
         let db = Db::open_in_memory().unwrap();
-        let r = handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})).unwrap();
-        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert!(handle(&db, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
@@ -664,15 +671,50 @@ mod tests {
         assert_eq!(answers[4]["id"], 3);
     }
 
+    /// MCP 2025-06-18 has no JSON-RPC batches: an array gets a single error, whatever it holds,
+    /// and the next line is read.
     #[test]
-    fn batches_are_bounded() {
+    fn batches_are_refused() {
         let db = Db::open_in_memory().unwrap();
-        let batch = |n: usize| format!("[{}]\n", (0..n).map(ping).collect::<Vec<_>>().join(","));
-        let answers = served(&db, batch(MAX_BATCH).as_bytes());
-        assert_eq!(answers[0].as_array().unwrap().len(), MAX_BATCH);
-        let answers = served(&db, batch(MAX_BATCH + 1).as_bytes());
-        assert_eq!(answers[0]["error"]["code"], -32600);
-        assert_eq!(answers[0]["error"]["message"], format!("lot trop grand (plus de {MAX_BATCH} messages)"));
+        let input = format!("[{}]\n[]\n{}\n", ping(1), ping(2));
+        let answers = served(&db, input.as_bytes());
+        assert_eq!(answers.len(), 3, "{answers:?}");
+        for refused in &answers[..2] {
+            assert_eq!(refused["error"]["code"], -32600, "{refused}");
+            assert_eq!(refused["id"], Value::Null);
+            assert_eq!(refused["error"]["message"], "lots de messages non pris en charge");
+        }
+        assert_eq!((answers[2]["id"].clone(), answers[2]["result"].clone()), (json!(2), json!({})));
+    }
+
+    /// A response from the client (to a request of the server) is never answered; a message that
+    /// is neither a request, a notification nor a response is an invalid request.
+    #[test]
+    fn responses_are_not_answered() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(handle(&db, &json!({"jsonrpc":"2.0","id":14,"result":{}})).is_none());
+        assert!(handle(&db, &json!({"jsonrpc":"2.0","id":14,"error":{"code":-1,"message":"non"}})).is_none());
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":15})).unwrap();
+        assert_eq!((r["id"].clone(), r["error"]["code"].clone()), (json!(15), json!(-32600)), "{r}");
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":16,"method":42})).unwrap();
+        assert_eq!(r["error"]["code"], -32600, "{r}");
+    }
+
+    /// `initialize` answers the version asked for only when the server implements it, its own
+    /// otherwise: the client then decides whether to go on.
+    #[test]
+    fn initialize_answers_a_supported_version() {
+        let db = Db::open_in_memory().unwrap();
+        let init = |params: Value| {
+            handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":params})).unwrap()["result"]["protocolVersion"]
+                .clone()
+        };
+        assert_eq!(init(json!({"protocolVersion": "2025-06-18"})), "2025-06-18");
+        for asked in
+            [json!({"protocolVersion": "2099-01-01"}), json!({"protocolVersion": "2024-11-05"}), json!({"protocolVersion": 3}), json!({})]
+        {
+            assert_eq!(init(asked.clone()), PROTOCOL, "{asked}");
+        }
     }
 
     #[test]
