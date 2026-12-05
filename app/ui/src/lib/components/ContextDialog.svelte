@@ -45,10 +45,10 @@
   }
 </script>
 
-<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); close(); }} aria-labelledby="ctxdlg-title">
+<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); close(); }} aria-labelledby="ctxdlg-title" aria-describedby={open ? 'ctxdlg-intro' : undefined}>
   {#if open}
     <h2 id="ctxdlg-title">{mode === 'stop' ? t('Arrêter l’écoute') : t('Contexte du compte rendu')}</h2>
-    <p class="muted small intro">
+    <p id="ctxdlg-intro" class="muted small intro">
       {mode === 'stop'
         ? t('Rien n’est obligatoire : « Arrêter et rédiger » (ou Entrée) lance directement le compte rendu. Vous pouvez aussi préciser le contexte, joindre des documents ou choisir le format.')
         : t('Pris en compte à la rédaction du compte rendu, en fin de réunion.')}

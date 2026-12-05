@@ -17,6 +17,7 @@
 
   const INTENT_ICON: Record<string, string> = { search: 'search', check: 'check', note: 'note', recap: 'note', cancel: 'x', stop: 'stop', history: 'clock' };
   let open = $state(false);
+  const answerId = $props.id();
   // Les sources sont listées à part seulement si la réponse ne les présente pas déjà.
   const sources = $derived(/(\*\*|#+\s*)Sources/i.test(req.answer_md ?? '') ? [] : extractLinks(req.answer_md));
   const pending = $derived(req.status === 'queued' || req.status === 'running');
@@ -63,14 +64,15 @@
   {/if}
 
   {#if req.answer_md}
-    {#if compact && !open}
-      <button class="summary" onclick={() => (open = true)} aria-expanded="false">
-        {plainText(req.summary) || t('Afficher la réponse')}
-        <span class="more">{t('Afficher la réponse')} <Icon name="chevron" size={11} stroke={2} /></span>
+    {#if compact}
+      <!-- A disclosure: it stays in place (and keeps the focus) and toggles the answer below. -->
+      <button class="summary" class:open onclick={() => (open = !open)} aria-expanded={open} aria-controls={open ? answerId : undefined}>
+        {plainText(req.summary) || (open ? t('Masquer la réponse') : t('Afficher la réponse'))}
+        <span class="more">{open ? t('Masquer la réponse') : t('Afficher la réponse')} <Icon name="chevron" size={11} stroke={2} /></span>
       </button>
     {/if}
     {#if showAnswer}
-      <div class="answer"><Markdown source={stripTldr(req.answer_md)} compact={compact} /></div>
+      <div class="answer" id={answerId}><Markdown source={stripTldr(req.answer_md)} compact={compact} /></div>
     {/if}
   {:else if pending}
     <div class="thinking">
@@ -158,6 +160,7 @@
   .more { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; color: var(--accent-text); font-size: 12px; font-weight: 500; vertical-align: 0; }
   .summary:hover .more { text-decoration: underline; text-underline-offset: 2px; }
   .more :global(.icon) { transform: rotate(90deg); }
+  .summary.open .more :global(.icon) { transform: rotate(-90deg); }
   .answer { padding-top: 2px; }
   /* Dans une carte, les intertitres de la réponse restent discrets. */
   .answer :global(.md h2) { font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-3); margin: 16px 0 4px; }

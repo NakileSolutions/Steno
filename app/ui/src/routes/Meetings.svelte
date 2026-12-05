@@ -5,12 +5,13 @@
   import type { MeetingFilter, MeetingSummary, Upcoming } from '../lib/types';
   import { navigate } from '../lib/router.svelte';
   import PlanDialog from '../lib/components/PlanDialog.svelte';
-  import { cleanSnippet, debounce, duration, highlight, isoDate, relDay, time } from '../lib/format';
+  import { cleanSnippet, debounce, duration, highlight, isoDate, time, upcomingDay } from '../lib/format';
   import { groupByDay } from '../lib/group';
   import { meetingCallChip } from '../lib/listening';
   import { prefs } from '../lib/prefs.svelte';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import Translated from '../lib/components/Translated.svelte';
   import MeetingDetail from './MeetingDetail.svelte';
   import { i18n, t, tn } from '../lib/i18n.svelte';
   import { isLinux } from '../lib/platform';
@@ -30,13 +31,19 @@
   let project = $state('all');
   let list = $state<MeetingSummary[]>([]);
   let loading = $state(true);
+  /** The last page asked for was full: older meetings may follow. */
+  let more = $state(false);
+  let loadingMore = $state(false);
   let showFilters = $state(false);
 
   const selected = $derived(router.route.parts[1]);
   const activeFilters = $derived((period !== 'all' ? 1 : 0) + (correlated !== 'all' ? 1 : 0) + (openActions ? 1 : 0) + (project !== 'all' ? 1 : 0));
 
+  /** Meetings asked for at a time; "Show older meetings" asks for the next page. */
+  const PAGE = 100;
+
   function filter(): MeetingFilter {
-    const f: MeetingFilter = { limit: 200 };
+    const f: MeetingFilter = {};
     if (query.trim()) f.query = query.trim();
     if (period === '7' || period === '30') {
       const d = new Date();
@@ -58,17 +65,23 @@
   let resultsStatus = $state('');
   let announce = false;
 
+  // Every request (first page, reload, older page) takes a number: only the latest one's answer
+  // is shown, so an older page that answers after the filters changed is dropped.
   let seq = 0;
-  async function load(announceResults = false) {
+  /** Loads the first `rows` meetings of the current filters, replacing the list. */
+  async function load(rows = PAGE, announceResults = false) {
     const my = ++seq;
     if (announceResults) announce = true;
     try {
-      const l = await api.listMeetings(filter());
+      const l = await api.listMeetings({ ...filter(), limit: rows });
       if (my === seq) {
         list = l;
+        more = l.length === rows;
         if (announce) {
           announce = false;
-          const n = l.filter((m) => m.status !== 'planned').length;
+          // Announced only with a query or a filter: « À venir » is hidden then, so every meeting
+          // answered (planned ones included) is listed in its day.
+          const n = l.length;
           resultsStatus = !query.trim() && !activeFilters ? '' : n ? tn(n, '{n} réunion trouvée', '{n} réunions trouvées') : t('Aucune réunion ne correspond.');
         }
       }
@@ -76,15 +89,38 @@
       toastError(e);
     } finally {
       loading = false;
+      if (my === seq) loadingMore = false;
     }
   }
-  const loadSoon = debounce(() => load(true), 180);
+  /** Reloads as many meetings as are shown (whole pages), so the list does not shrink under the user. */
+  function reload() {
+    return load(Math.max(PAGE, Math.ceil(list.length / PAGE) * PAGE));
+  }
+  /** Appends the next page of older meetings. */
+  async function loadMore() {
+    const my = ++seq;
+    loadingMore = true;
+    try {
+      const l = await api.listMeetings({ ...filter(), limit: PAGE, offset: list.length });
+      if (my === seq) {
+        // A meeting added meanwhile shifts the pages: never show one twice.
+        const ids = new Set(list.map((m) => m.id));
+        list = [...list, ...l.filter((m) => !ids.has(m.id))];
+        more = l.length === PAGE;
+      }
+    } catch (e) {
+      toastError(e);
+    } finally {
+      if (my === seq) loadingMore = false;
+    }
+  }
+  const loadSoon = debounce(() => load(PAGE, true), 180);
 
   $effect(() => {
     // Reload on every filter change. The text query is not part of it: it goes through the
     // debounce (`loadSoon`), otherwise every keystroke would run one more search.
     void [period, from, to, correlated, openActions, project];
-    untrack(() => load(true));
+    untrack(() => load(PAGE, true));
   });
 
   // ---- À venir : réunions prévues et calendrier ----
@@ -100,7 +136,7 @@
   onMount(() => {
     loadUpcoming();
     return onEvent('steno://meetings', () => {
-      load();
+      reload();
       loadUpcoming();
     });
   });
@@ -123,14 +159,21 @@
     }
   }
 
+  // A planned meeting shown under « À venir » is not repeated in its day. The others stay in
+  // their day: those that match a filter (« À venir » is hidden then), and those planned more
+  // than a day ago that never started, which « À venir » leaves out.
+  const inUpcoming = $derived(new Set(showUpcoming ? (upcoming?.planned ?? []).map((p) => p.id) : []));
   const groups = $derived.by(() => {
     void i18n.lang;
-    return groupByDay(list.filter((m) => m.status !== 'planned'));
+    return groupByDay(list.filter((m) => !inUpcoming.has(m.id)));
   });
+  /** A planned meeting whose time has passed: it was never started. */
+  const missed = (m: MeetingSummary) => m.status === 'planned' && Date.parse(m.started_at) < Date.now();
 
   // ---- Selection of several meetings (rows shown only), then an action on all of them ----
+  // Planned meetings cannot be selected: the bulk deletion leaves them out.
   const selection = createSelection<string>();
-  const shown = $derived(groups.flatMap((g) => g.items.map((m) => m.id)));
+  const shown = $derived(groups.flatMap((g) => g.items.filter((m) => m.status !== 'planned').map((m) => m.id)));
   $effect(() => {
     const rows = shown;
     untrack(() => selection.keep(rows));
@@ -146,7 +189,7 @@
   function deleted(ids: (string | number)[]) {
     selection.clear();
     if (selected && ids.includes(selected)) navigate('/meetings');
-    load();
+    reload();
   }
 
   function listKeydown(e: KeyboardEvent) {
@@ -265,7 +308,7 @@
             <a class="mitem planned" class:sel={selected === p.id} href={href(`/meetings/${p.id}`)}>
               <div class="row top">
                 <span class="title grow ellipsis">{p.title ?? t('Réunion sans titre')}</span>
-                <span class="when">{relDay(p.started_at)} · {time(p.started_at)}</span>
+                <span class="when">{upcomingDay(p.started_at)} · {time(p.started_at)}</span>
               </div>
               <div class="row meta"><span class="pill acc"><Icon name="calendar" size={11} /> {t('Prévue')}</span></div>
             </a>
@@ -274,7 +317,7 @@
             <div class="mitem event">
               <div class="row top">
                 <span class="title grow ellipsis">{e.title || t('Sans titre')}</span>
-                <span class="when">{relDay(e.start)} · {time(e.start)}</span>
+                <span class="when">{upcomingDay(e.start)} · {time(e.start)}</span>
               </div>
               <div class="row meta">
                 <span class="pill"><Icon name="calendar" size={11} /> {e.calendar ?? t('Calendrier')}</span>
@@ -296,13 +339,15 @@
         <h2 class="label day">{g.day}</h2>
         {#each g.items as m (m.id)}
           <div class="mrow">
-            <input
-              type="checkbox"
-              class="pick"
-              checked={selection.has(m.id)}
-              onchange={(e) => selection.toggle(m.id, e.currentTarget.checked)}
-              aria-label={t('Sélectionner « {title} »', { title: m.title ?? t('Réunion sans titre') })}
-            />
+            {#if m.status !== 'planned'}
+              <input
+                type="checkbox"
+                class="pick"
+                checked={selection.has(m.id)}
+                onchange={(e) => selection.toggle(m.id, e.currentTarget.checked)}
+                aria-label={t('Sélectionner « {title} »', { title: m.title ?? t('Réunion sans titre') })}
+              />
+            {/if}
             <a class="mitem" class:sel={selected === m.id} href={href(`/meetings/${m.id}`)} aria-current={selected === m.id ? 'true' : undefined}>
               <div class="row top">
                 <span class="title grow ellipsis">{m.title ?? t('Réunion sans titre')}</span>
@@ -310,7 +355,8 @@
                 {:else}<span class="when">{time(m.started_at)}</span>{/if}
               </div>
               <div class="row meta">
-                <span class="tnum">{duration(m.started_at, m.ended_at)}</span>
+                {#if m.status === 'planned'}<span class="pill acc"><Icon name="calendar" size={11} /> {missed(m) ? t('Prévue, non démarrée') : t('Prévue')}</span>
+                {:else}<span class="tnum">{duration(m.started_at, m.ended_at)}</span>{/if}
                 {#if projectName(projects.list, m.project_id)}<span class="pill proj" title={t('Projet')}><Icon name="project" size={11} /> {projectName(projects.list, m.project_id)}</span>{/if}
                 {#if m.call_app}{@const app = meetingCallChip(m.call_app, prefs.callApps)}<span class="pill app" title={t('Appel {app}', { app: app ?? '' })}><Icon name="phone" size={11} /> {app}</span>{/if}
                 {#if m.confidential}<span class="pill" title={t('Confidentielle')}><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
@@ -326,6 +372,9 @@
           </div>
         {/each}
       {/each}
+      {#if more && list.length}
+        <button class="btn ghost sm older" onclick={loadMore} disabled={loadingMore}>{t('Afficher les réunions plus anciennes')}</button>
+      {/if}
     </div>
   </section>
 
@@ -341,7 +390,7 @@
       <div class="empty full">
         <Icon name="meetings" size={26} stroke={1.5} />
         <h2>{t('Sélectionnez une réunion')}</h2>
-        <p class="small">{t('Utilisez')} <kbd>/</kbd> {t('pour chercher,')} <kbd>↑</kbd> <kbd>↓</kbd> {t('pour parcourir la liste.')}</p>
+        <p class="small"><Translated text={t('Utilisez {slash} pour chercher, {arrows} pour parcourir la liste.')}>{#snippet slash()}<kbd>/</kbd>{/snippet}{#snippet arrows()}<kbd>↑</kbd> <kbd>↓</kbd>{/snippet}</Translated></p>
       </div>
     {/if}
   </section>
@@ -367,12 +416,12 @@
     padding: 0 6px 0 10px;
     border-radius: 9px;
     background: var(--surface);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     box-shadow: var(--shadow-xs);
     color: var(--text-3);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
-  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--ring); }
+  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); }
   .searchbox input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .searchbox input::-webkit-search-cancel-button { opacity: 0.5; }
   .filters { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); animation: appear var(--t) var(--ease); }
@@ -382,6 +431,7 @@
 
   .mlist { flex: 1; min-height: 0; padding: 0 10px 16px; border-top: 1px solid var(--line); }
   .day { padding: 16px 8px 6px; }
+  .older { display: flex; margin: 10px auto 0; }
   .mitem {
     display: block;
     padding: 10px 12px;

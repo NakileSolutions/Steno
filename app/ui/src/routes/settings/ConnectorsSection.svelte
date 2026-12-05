@@ -77,7 +77,7 @@
   .top { gap: 16px; margin: 20px 0 16px; }
   .top p { line-height: 1.5; }
   .tbl { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
-  th { text-align: left; font-weight: 600; font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  th { text-align: left; font-weight: 600; font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
   td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .st { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); }
   .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }

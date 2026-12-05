@@ -108,7 +108,15 @@ async fn copy_log<R: AsyncBufRead + Unpin>(mut reader: R) {
     // up cut, with its `…`.
     const MAX_BYTES: usize = 4 * (MAX_LOG_LINE_CHARS + 1);
     let mut raw = Vec::new();
-    while let Ok(Some(_)) = inbound::lines::next_line(&mut reader, &mut raw, MAX_BYTES).await {
+    loop {
+        match inbound::lines::next_line(&mut reader, &mut raw, MAX_BYTES).await {
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(e) => {
+                tracing::warn!("cannot read the sidecar's log: {e}");
+                break;
+            }
+        }
         let line = inbound::text::single_line(&String::from_utf8_lossy(&raw), MAX_LOG_LINE_CHARS);
         if line.is_empty() {
             continue;
@@ -383,6 +391,31 @@ mod tests {
         assert_eq!(logged[3].chars().count(), MAX_LOG_LINE_CHARS, "a line at the limit is kept whole");
         assert!(!logged[3].ends_with('…'));
         assert_eq!(logged[4], "[steno-audio] INFO end 2026-11-29T10:00:00Z INFO forged line");
+    }
+
+    /// A pipe that fails to read (not a bad byte: an I/O error).
+    struct FailingPipe;
+
+    impl tokio::io::AsyncRead for FailingPipe {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("pipe broken")))
+        }
+    }
+
+    /// A read error on the sidecar's log ends the copy, as on its output, but is logged: the
+    /// sidecar's logs never stop silently.
+    #[tokio::test]
+    async fn a_read_error_on_the_sidecar_log_is_logged() {
+        use tokio::io::AsyncReadExt;
+        let pipe = BufReader::new((&b"[steno-audio] INFO started\n"[..]).chain(FailingPipe));
+        let logged = logged_by(copy_log(pipe)).await;
+        assert_eq!(logged.len(), 2, "{logged:?}");
+        assert_eq!(logged[0], "[steno-audio] INFO started");
+        assert!(logged[1].contains("cannot read the sidecar's log") && logged[1].contains("pipe broken"), "{}", logged[1]);
     }
 
     fn segment(ts: &str, text: &str) -> SidecarEvent {
