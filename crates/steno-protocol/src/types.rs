@@ -89,6 +89,21 @@ pub struct WatchApp {
     pub bundles: Vec<String>,
 }
 
+/// Length, in characters, of the longest of `prefixes` that `candidate` starts with, case
+/// ignored; `None` when none does (an empty prefix matches nothing). This is how a
+/// [`WatchApp`]'s `bundles` match a process or an installed app (`docs/contracts.md` §2): the
+/// Linux sidecar and the core's doctor use it, and the Swift sidecar applies the same rule
+/// (`WatchedApp.matchLength` in `Protocol.swift`).
+pub fn bundle_match_length<S: AsRef<str>>(prefixes: &[S], candidate: &str) -> Option<usize> {
+    let c = candidate.to_lowercase();
+    prefixes
+        .iter()
+        .map(|p| p.as_ref().to_lowercase())
+        .filter(|p| !p.is_empty() && c.starts_with(p.as_str()))
+        .map(|p| p.chars().count())
+        .max()
+}
+
 /// State of one permission (`permissions` event).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -185,6 +200,16 @@ mod tests {
         }
         assert_eq!(wire(PermissionValue::Granted), "granted");
         assert_eq!(wire(CaptureState::Listening), "listening");
+    }
+
+    #[test]
+    fn bundle_prefixes_match_case_insensitively() {
+        let prefixes = ["com.example.meet", "COM.EXAMPLE", ""];
+        assert_eq!(bundle_match_length(&prefixes, "com.example.meet.desktop"), Some(16), "longest prefix wins");
+        assert_eq!(bundle_match_length(&prefixes, "com.Example.chat"), Some(11), "case ignored");
+        assert_eq!(bundle_match_length(&prefixes, "org.example.meet"), None, "an empty prefix matches nothing");
+        assert_eq!(bundle_match_length(&["com.example.meet.desktop"], "com.example.meet"), None);
+        assert_eq!(bundle_match_length::<&str>(&[], "com.example.meet"), None);
     }
 
     #[test]
