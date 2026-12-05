@@ -71,6 +71,7 @@
     ],
     "category": "Productivity",
     "shortDescription": "Local meeting assistant",
+    "homepage": "https://getsteno.app",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -107,7 +108,7 @@
       "entitlements": null
     },
     "copyright": "© 2026 The Sténo contributors — MIT License",
-    "publisher": "The Sténo contributors",
+    "publisher": "The Sténo contributors <contact@getsteno.app>",
     "linux": {
       "deb": {
         "depends": [
@@ -115,6 +116,7 @@
           "libpulse0"
         ],
         "recommends": [
+          "pipewire-pulse | pulseaudio",
           "catdoc"
         ],
         "section": "utils",
@@ -127,6 +129,6 @@
         }
       }
     },
-    "longDescription": "Sténo transcribes your calls (Teams, Slack, Zoom, Meet…) and your in-person meetings, writes the minutes and answers your spoken questions, with the AI agent you already use. Transcription runs locally: no audio ever leaves the computer."
+    "longDescription": "Sténo transcribes your calls (Teams, Slack, Zoom, Meet…) and in-person\nmeetings, writes the minutes and answers your spoken questions with the AI\nagent you already use. Transcription runs on this computer: no audio ever\nleaves it. Audio capture needs PipeWire (with pipewire-pulse) or PulseAudio."
   }
 }
