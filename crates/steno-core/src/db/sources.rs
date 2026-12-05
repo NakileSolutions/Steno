@@ -29,6 +29,20 @@ impl Db {
         })
     }
 
+    /// Adds the folder at `path` labelled `label`, or returns the entry already listed for it as it
+    /// is: adding a folder twice never resets the label the user gave it (issue #479). `add_repo`
+    /// is for a label chosen explicitly, which renames an existing entry.
+    pub fn add_repo_keeping_label(&self, path: &str, label: &str) -> Result<Repo> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO repos (label, path, use_live, use_correlation, exclude_globs) VALUES (?1,?2,1,1,'') \
+                 ON CONFLICT(path) DO NOTHING",
+                params![label, path],
+            )?;
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1", [path], repo_row)
+        })
+    }
+
     pub fn update_repo(&self, r: &Repo) -> Result<Repo> {
         self.with(|c| {
             c.execute(

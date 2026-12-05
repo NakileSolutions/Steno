@@ -72,7 +72,7 @@ pub(crate) fn apply_at_start(app: &AppHandle, core: &Core, first_run: bool) {
     run(app, step(on, registered, true));
 }
 
-/// After the settings were saved or imported: applies the choice, if there is one.
+/// After the settings changed (`settings_changed`): applies the choice, if there is one.
 pub(crate) fn apply(app: &AppHandle, setting: Option<bool>) {
     let Some(on) = setting else { return };
     let registered = registered(app);

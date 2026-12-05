@@ -63,9 +63,10 @@ function open(tab: string) {
   flushSync();
 }
 
-/** The core says the list changed (here: a project job ended). */
-function meetingsChanged() {
+/** The core says the list changed (here: a project job ended); the page reloads after a short delay. */
+async function meetingsChanged() {
   for (const f of mocks.handlers.get('steno://meetings') ?? []) f(null);
+  await new Promise((r) => setTimeout(r, 400));
 }
 
 const button = (text: string) => [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
@@ -108,7 +109,7 @@ describe('project jobs', () => {
 
     // The agent fails at once: the core records it and says the list changed.
     project.status_job = failed('Codex : non connecté.');
-    meetingsChanged();
+    await meetingsChanged();
     await settle();
     expect(button('Mettre à jour')?.disabled).toBe(false);
     expect(target.textContent).toContain('Échec de la dernière mise à jour : Codex : non connecté.');
@@ -127,7 +128,7 @@ describe('project jobs', () => {
     expect(button('Vérification…')?.disabled).toBe(true);
 
     project.check_job = failed('Quota de l’agent épuisé.');
-    meetingsChanged();
+    await meetingsChanged();
     await settle();
     expect(button('Vérifier avec l’agent')?.disabled).toBe(false);
     expect(target.textContent).toContain('Échec de la dernière vérification : Quota de l’agent épuisé.');

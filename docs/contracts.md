@@ -30,6 +30,10 @@ Pragmas à chaque ouverture : `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeo
 Permissions du fichier : `0600`. Migrations : `crates/steno-core/src/db/migrations/NNN_*.sql`,
 appliquées par `rusqlite_migration` (`user_version`). Une sauvegarde `VACUUM INTO` est faite
 avant toute migration d'une base non vide.
+A database whose `user_version` is higher than the number of migrations this version knows
+(written by a newer Sténo, then a downgrade) is neither migrated nor changed: `Db::open` refuses it
+with a message saying so, that the data is intact and to install the newer version again. The app
+shows it in its startup error dialog, the CLI prints it, both in the user's language.
 
 Horodatages : texte ISO 8601 avec fuseau (`2026-11-26T10:41:12+01:00`). Booléens : `INTEGER` 0/1.
 
@@ -89,7 +93,10 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `jobs.type = 'diarize'`: retranscription with the final model, then diarization, of a
   finished meeting. One runs at a time (both load large models in the audio sidecar and
   read the whole recording); the others stay `pending` until it ends. Not an AI job: it
-  never waits behind `agent.max_parallel`.
+  never waits behind `agent.max_parallel`. A core without a live session (`steno jobs --run`,
+  `steno ask` while the app is not running) never claims it: it stays `pending` for the app,
+  which alone reaches the sidecar (run without it, the summary would name nobody and delete the
+  recording). `steno jobs` marks it as waiting for the app.
 - `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
   before any other job (oldest first among them, then the other jobs oldest first), and may use one
   slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,
@@ -164,7 +171,11 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `error`. A request is only set `running` from `queued` or `running` (never after a
   cancellation), and an end never replaces a cancellation, for a request or a job; a job's end is
   only recorded by the run that claimed it (`jobs.claim`). `requests.error` is written in the
-  settings' language. Every failure
+  settings' language. Whatever language a row was written in (older versions wrote French), the
+  `Request`s that `get_meeting`, `recent_requests` and `steno://request` return carry `error`, and
+  the `summary` and `answer_md` of a `refused` or `cancelled` request, in the settings' language when
+  the text is a known core message; the summary and answer of other requests are left as they are.
+  Every failure
   after a request is `running` ends it. The payload of a question about a project also holds its
   `project_id`.
 - **Agent out of quota** (`AgentError::QuotaExhausted`, see §3): a `report`, `correlate`,
@@ -186,7 +197,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   outside the AI and `diarize` limits.
 - `runtime` key `settings_rev`: new random value on every settings save. A running core
   checks it every 5 s and reloads the settings (`steno://settings`) when another process
-  (`steno settings import`) saved them.
+  (`steno settings import`, `steno init`, `steno serve`) saved them. The app then applies them
+  as after a save from its own windows: menu labels, global shortcuts (re-registered only when
+  they changed) and the windows' theme.
 - Backups, in `backups/` next to the database (mode `0600`): `steno-YYYY-MM-DD.db` taken by the
   maintenance task, at most 7, none older than 7 days or than `transcript_retention_days` if
   shorter; `avant-migration-v{N}-{YYYYmmdd-HHMMSS}.db`, the last 2 (none older than the
@@ -217,7 +230,7 @@ Migrations after `001_init.sql` (the schema above):
 | `009_project_agent.sql` | `projects.agent TEXT`: agent, model and reasoning effort per use (`search`, `summary`, `quick`, JSON like `agent.tiers`) for the project's meetings; blank fields and `NULL` = the settings'. |
 | `010_action_checks.sql` | `actions.check_status TEXT` (`done`, `in_progress`, `not_started`, `unknown`), `actions.check_evidence TEXT`, `actions.check_url TEXT`, `actions.checked_at TEXT`: the agent's last check of an open action, a suggestion the user confirms or dismisses; `NULL` = never checked. Regenerating a meeting's summary recreates its actions without a check. |
 | `011_project_status.sql` | `project_status(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, markdown, updated_at, context_proposal)`: the project status written by the agent and the base context update it suggests (`NULL` = none), applied only when the user accepts it. |
-| `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. |
+| `012_replaced_decisions.sql` | `decisions.replaced_in TEXT REFERENCES meetings(id) ON DELETE SET NULL`, `decisions.replaced_by TEXT`, `decisions.replaced_at TEXT`: a later meeting of the project took a decision that replaces or contradicts this one (`replaced_by`: its text). Deleting that meeting, or a new version of its summary that no longer says so, makes the decision stand again. A new version of the replaced decision's own summary keeps the mark as long as it takes the decision again with the same text once normalized (case, accents and punctuation aside): the row stays, with its id and date, and takes the new wording; a decision it no longer takes is deleted, a new one is a new row. |
 | `013_request_project.sql` | `requests.project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL`: a history question about one project's meetings (`ask_history` with `projectId`); `NULL` = all meetings. |
 | `014_calendar_series.sql` | `meeting_context.event_series TEXT`, `meeting_context.event_title TEXT`: series and title of the calendar event a meeting is linked to; `project_series(series PRIMARY KEY, project_id REFERENCES projects ON DELETE CASCADE, title, added_at)`: calendar series whose occurrences join a project, index `project_series(project_id)`. |
 | `015_project_source_rev.sql` | `projects.source_rev INTEGER DEFAULT 0`: raised each time one of its meetings may no longer be read (made confidential, deleted, moved out), so that a run started before saves nothing; `project_status.inputs TEXT`: the summaries the status was written from (`<count>:<sum of versions>`, `NULL` = written before this column). `requests.context_project INTEGER`, `requests.context_rev INTEGER`: project whose meetings an answer may quote, and its revision then. `jobs.claim TEXT`: the run a job was claimed by. Indexes `actions(meeting_id)` and `jobs(meeting_id)`. Also makes confidential the meetings of confidential projects, and forgets what nothing tells the origin of, when there ever was a project: statuses and proposals, action checks, agent sessions, and the replay of earlier answers. |
@@ -283,7 +296,16 @@ command and every message against both sides. How the core reads the sidecar's l
 - Code `device_missing` (récupérable) : le micro demandé est absent ; le sidecar utilise le
   micro par défaut et le dit dans `message`.
 - Codes d'erreur : `mic_denied`, `system_audio_denied`, `tap_failed`, `device_changed`, `device_missing`,
-  `asr_failed`, `model_missing`, `bad_command`.
+  `asr_failed`, `model_missing`, `bad_command`, `diarize_failed`, `retranscribe_failed`,
+  `wake_test_failed`.
+- The `error` event does not say which command it answers: a failed `diarize`, `retranscribe` or
+  `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
+  whatever the cause: audio file or model missing, unsupported language, microphone denied,
+  processing error), and `message` gives the cause for the log. The core ends the matching request
+  on that code, at once, whatever the message's language. Sidecars older than these codes sent
+  `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
+  message: for one release the core still recognises those by the words « retranscription »,
+  « diarisation » and « test » in the message, and only under these codes.
 
 ### Cœur → sidecar
 
@@ -331,6 +353,11 @@ command and every message against both sides. How the core reads the sidecar's l
   words of the language stay words (Portuguese « o projeto e o prazo » is not turned into
   « EO »): `a` and `y` in every language (and when absent), plus `e o u` in `es`, `e i o` in
   `it`, `e o` in `pt` and `u` in `nl`.
+- `start` (macOS): when the user has not answered the microphone prompt yet, the sidecar does
+  not wait for the answer: it sends `state: listening`, captures everything but the microphone,
+  keeps handling every command (`stop`, `pause`, `aside`, `shutdown`…), and starts the microphone
+  when the answer comes (`mic_denied` if refused), unless the capture has stopped meanwhile. The
+  Linux sidecar has no prompt and starts the microphone at once.
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
@@ -362,11 +389,14 @@ Même protocole ; ce qui diffère :
   (`~/.cache/evolution/calendar/*/cache.db`, `~/.local/share/evolution/calendar/*/calendar.ics`)
   et fichiers ou adresses `.ics` listés dans `<dossier des données>/calendars.txt` ; récurrences,
   exceptions et annulations développées ; `me` d'après les comptes en ligne de GNOME ou
-  `STENO_EMAIL`. Addresses are only fetched over HTTPS (`webcal://` is read as `https://`); a
-  plain `http://` entry is ignored, with a warning in the log that names only its host, and does
-  not count as a calendar source for `permissions`.
+  `STENO_EMAIL`. Recurrence rules read `FREQ` (daily to yearly), `INTERVAL`, `COUNT`, `UNTIL`,
+  `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS` and `WKST`; a rule with any other part
+  (`BYWEEKNO`, `BYYEARDAY`, `BYHOUR`…) or a malformed value lists only its first occurrence (with
+  a warning in the log for an unsupported part), never extra ones. Addresses are only fetched over
+  HTTPS (`webcal://` is read as `https://`); a plain `http://` entry is ignored, with a warning in
+  the log that names only its host, and does not count as a calendar source for `permissions`.
 - **`retranscribe`** : Canary 180M Flash, langues `fr`, `en`, `es`, `de` ; autre langue →
-  `model_missing` récupérable (le direct est gardé).
+  `retranscribe_failed` récupérable (le direct est gardé).
 - Annulation d'écho WebRTC sur le micro (sauf `room`), référence = son capté de l'app ; active
   seulement quand la sortie par défaut n'est pas un casque (`STENO_AEC=0|1` pour forcer).
 - `start.keep_audio` : si `true` (diarisation ou rétention > 0), le sidecar écrit
@@ -384,6 +414,12 @@ Même protocole ; ce qui diffère :
   `call`. Le cœur n'en déduit **jamais** un démarrage : il met à jour `LiveState.call` et,
   si `audio.auto_detect_calls`, envoie une notification (« Appel Slack détecté… »).
 - La fin de l'appel (`call` avec `active: false`) n'arrête pas l'écoute.
+- Transcription that falls behind the meeting (slow or busy CPU): above 30 s between the end of an
+  utterance and its transcription, a recoverable `asr_failed` says so; at most 120 s of speech
+  waits per channel, beyond which the oldest utterances are dropped and a recoverable `asr_failed`
+  gives the seconds skipped (at most one of these two reports every 5 minutes per channel). After
+  `stop`, transcription goes on for at most 4 s, then the speech still waiting is reported the same
+  way, before `stopped`.
 
 Simulateur : `steno replay <fixture.jsonl> [--speed N] [--exit]` parle exactement ce protocole
 (il rejoue un fichier d'exemple). Comme le vrai sidecar, il annonce l'appel (Teams ou autre) tout de
@@ -416,6 +452,10 @@ pub trait AgentAdapter: Send + Sync {
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>,
                  cancel: CancellationToken) -> Result<RunResult>;
+    // What the agent's process gets of the environment's API keys: Removed(own keys) (stripped,
+    // with SECRET_ENV, unless allow_api_key) | Passed (custom: whole environment) | Unused (local).
+    // `run` strips from this value and `steno doctor` reports on the same one.
+    fn api_keys(&self) -> ApiKeys;
     // Deleted meetings: removes what the CLI kept of these runs in its own session history
     // (best effort, never fails, returns how many sessions were removed). Default: nothing.
     fn forget_sessions(&self, runs: &[RunTrace]) -> usize { 0 }
@@ -524,7 +564,7 @@ Structure (valeurs par défaut) :
       "quick":   { "agent": "", "model": "", "effort": "" }
     },
     "models": { "quick": "", "search": "", "summary": "" },
-    "custom_command": "",
+    "custom_command": "",          // `custom` agent's command template: {prompt_file}, {model}, {effort}, {run_dir} (docs/adapters.md)
     "allow_api_key": false,
     "max_parallel": 2,
     "timeouts_s": { "quick": 90, "search": 240, "summary": 300 },
@@ -834,6 +874,7 @@ type Decision = { id: number; meeting_id: string; text: string; created_at: stri
   replaced_in?: string | null /* meeting whose decision replaced this one */; replaced_by?: string | null };
 type Action = { id: number; meeting_id: string; owner: string | null; text: string; due: string | null;
   status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string;
+  owner_display_name?: string /* listed actions: name given to the owner's speaker label in its meeting */;
   check?: ActionCheck };
 // Agent check of an action (`check_project_actions`): a suggestion, never applied by itself.
 type ActionCheck = { status: "done" | "in_progress" | "not_started" | "unknown"; evidence: string;
@@ -897,8 +938,13 @@ type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | nu
   project: ProjectImportOutcome | null /* a project file */;
   error: string | null /* not imported (unreadable, or its import failed): nothing of it written */ }[] };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
-  kind: "segment" | "report"; snippet: string; ts: string | null };
+  kind: "segment" | "report"; snippet: string; ts: string | null;
+  segment_id: number | null /* the sentence a "segment" hit comes from (`?tab=transcript&segment=<id>` opens at it); null for a report */ };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
+  /* processing: listening is stopped and the core is still saving the sidecar's last sentences
+     (from `stop_meeting` until the sidecar drains, a few seconds at most); `meeting` is still
+     set, and live commands (a new `start_meeting`, pause, aside, mute) wait until the state is
+     `idle`. The summary that follows is reported by `Meeting.status`, not here. */
   meeting: Meeting | null; levels: { me: number; them: number }; aside: boolean;
   mic_muted: boolean;       /* mic muted in Sténo (`set_mic_muted`): nothing you say is transcribed */
   sidecar: "running" | "starting" | "stopped" | "missing" | "error"; last_error: string | null;
@@ -980,14 +1026,14 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 |---|---|---|
 | `live_state` | — | `LiveState` |
 | `start_meeting` | `title?: string, inPerson?: boolean, projectId?: number` (`projectId`: the meeting goes in that project; refused for an archived project; sans titre : titre de l'appel en cours s'il y en a un ; le son capté est celui de cette app. `inPerson` : réunion en présentiel, micro du Mac seul, `call_app = "room"`, phrases « Salle » puis intervenants identifiés en fin de réunion sur `me.wav`) | `Meeting` |
-| `stop_meeting` | — | `null` |
+| `stop_meeting` | — | `null` (once the meeting is ended: `LiveState.state` goes `processing` while the sidecar drains, then `idle`) |
 | `set_aside` | `on: boolean` (no effect outside a meeting; a meeting always starts out of aside) | `null` |
 | `set_live_confidential` | `on: boolean` | `null` |
 | `ask` | `query: string, meetingId?: string` | `Request` |
 | `ask_history` | `query: string, projectId?: number` | `Request`. With `projectId`: only that project's meetings are searched, its base context and status are added, its agent answers (`Request.project_id`); refused for a confidential project |
 | `cancel_request` | `id: string` | `null` |
 | `recent_requests` | `limit: number` | `Request[]` |
-| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, planned?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`planned: false`: leaves out the planned meetings, whatever their date, so the sidebar's « Récentes » lists the meetings held and the live one; `planned: true`: only them; `noProject`: meetings without a project; ignored with `projectId`) | `MeetingSummary[]` |
+| `list_meetings` | `filter: { query?, from?, to?, correlated?: boolean, openActions?: boolean, planned?: boolean, projectId?: number, noProject?: boolean, limit?, offset? }` (`planned: false`: leaves out the planned meetings, whatever their date, so the sidebar's « Récentes » lists the meetings held and the live one; `planned: true`: only them; `noProject`: meetings without a project; ignored with `projectId`; `limit` defaults to 200, at most 5000) | `MeetingSummary[]`, newest first (`started_at`, then `id`, both descending), so pages asked with `offset` never overlap |
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
@@ -1009,7 +1055,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `report_now` | `id` | `null` : la rédaction part sans attendre la fin du délai de contexte ; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
 | `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}` ; `state` : `idle \| checking \| installing \| installed \| error`. `installed` (waiting for a restart) lasts until Sténo restarts: later checks, failed ones included, keep it and its message (only `latest`, `available`, `url`, `notes`, `published_at`, `checked_at` are refreshed), and the automatic install does not run again |
 | `check_update` | — | `UpdateStatus` après lecture de la dernière version publiée (API GitHub publique, sans authentification) |
-| `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
+| `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`, run at low priority: `nice -n 19`, plus `ionice -c 3` on Linux; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
 | `restart_app` | — | (app uniquement) redémarre Sténo après une mise à jour ; refusé pendant une réunion |
 | `upcoming` | `days?` (défaut 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}` : réunions prévues (statut `planned`, `started_at` = heure prévue) et événements du calendrier (macOS, ou sidecar Linux : `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], meeting_id}`) ; `calendar` : `granted \| denied \| unknown \| unavailable` (sous Linux, `unavailable` tant que le sidecar n'annonce pas `granted`) |
 | `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion |
@@ -1018,8 +1064,8 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `set_participants` | `id, participants` | `Participant[]` ; transmis au compte rendu (« Participants invités ») pour nommer les intervenants |
 | `prepare_questions` | `id` | `string[]` : 3 à 5 questions de l'agent pour préparer la réunion |
 | `prepare_apply` | `id, answers: [{question, answer}]` | `MeetingContext` : l'agent rédige le contexte à partir des réponses (ajouté au contexte existant) |
-| `steno_skill_status` | — | `SkillStatus` `{targets: [{agents, path, state: missing\|current\|outdated}], mcp: [{agent, registered, error?}], cli}` : skill « Sténo » et serveur MCP `steno` dans les agents de l'utilisateur |
-| `install_steno_skill` | — | `SkillStatus` : copie `SKILL.md` dans `~/.claude/skills/steno` et `~/.agents/skills/steno` (agents présents) et déclare `steno mcp` dans Claude Code et Codex s'il manque ; quand un CLI refuse, `mcp[].error` donne sa réponse (dernière ligne de sa sortie d'erreur) ou la raison (pas de réponse après 30 s, code de sortie) |
+| `steno_skill_status` | — | `SkillStatus` `{targets: [{agents, path, state: missing\|current\|outdated}], mcp: [{agent, registered, error?, stale?}], manual: [agent], cli}` : skill « Sténo » et serveur MCP `steno` dans les agents de l'utilisateur. `registered` only when the server runs the current CLI's `steno mcp` (the same file, through a link or the `PATH`); `stale` is the command it runs instead (a former install, a deleted binary). `manual`: agents present whose CLI cannot declare it without asking questions (OpenCode), where the user adds `<cli> mcp` by hand |
+| `install_steno_skill` | — | `SkillStatus` : copie `SKILL.md` dans `~/.claude/skills/steno` et `~/.agents/skills/steno` (agents présents) et déclare `steno mcp` dans Claude Code, Codex et Gemini CLI s'il manque, or removes and declares it again where it runs another command (`docs/adapters.md`, "Sténo in the user's agent") ; quand un CLI refuse, `mcp[].error` donne sa réponse (dernière ligne de sa sortie d'erreur) ou la raison (pas de réponse après 30 s, code de sortie) |
 | `template_from_example` | `example` | `TemplateDraft` `{name, instructions}` : format déduit par l'agent (niveau `quick`, sans outil) d'un compte rendu collé ; rien n'est enregistré |
 | `list_report_templates` | — | `Template[]` `{id, name, description, instructions, builtin}` : formats intégrés (`standard`, `daily`, `client`, `atelier`, `arbitrage`, `mail`, `slack`) puis formats perso (`report.templates`) |
 | `correlate` | `id` | `null` (refused while a correlation of the meeting is queued or running; one `steno://meetings`) |
@@ -1055,7 +1101,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `refresh_connectors` | — | `Connector[]` |
 | `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` |
 | `list_repos` | — | `Repo[]` |
-| `add_repo` | `path, label?` | `Repo` |
+| `add_repo` | `path, label?` | `Repo`. `path` must be a folder; it is stored canonicalized. A folder already listed answers its existing entry (same `id`), unchanged: its label stays unless a non-blank `label` is passed, which renames it. A new entry without `label` is named after its folder. |
 | `update_repo` | `repo: Repo` | `Repo` |
 | `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |
@@ -1639,7 +1685,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | Team settings import | a TOML text the user picks, pastes or gives to the CLI (`import_settings`, `steno settings import`) | [§4 Réglages](#4-réglages), Team settings import, and Texts and lists of the settings |
 | Project template import | a TOML text the user picks (`import_project`) | [Project template import](#project-template-import) below, and [§5 Commandes](#commandes), `import_project` |
 | Settings file | the saved settings (table `settings`, JSON) | [§4 Réglages](#4-réglages), Settings file |
-| Agent outputs | the output of the agent CLIs: runs (answer, session id, tools, model, errors), `--version`, the lists of models and connectors, `mcp add` / `mcp get` | [Agent outputs](#agent-outputs) below |
+| Agent outputs | the output of the agent CLIs: runs (answer, session id, tools, model, errors), `--version`, the lists of models and connectors, `mcp add` / `mcp get` / `mcp remove`, Gemini CLI's user settings (`steno` MCP server) | [Agent outputs](#agent-outputs) below |
 | Summary JSON block | the JSON block at the end of a summary written by an agent | [Summary JSON block](#summary-json-block) below |
 | Correlation references | the references block at the end of a correlation written by an agent | [Correlation references](#correlation-references) below |
 | Sidecar JSON lines | the audio sidecar's standard output, and its log on standard error | [Sidecar JSON lines](#sidecar-json-lines) below, and [§2](#2-protocole-du-sidecar-steno-audio) |
@@ -1746,7 +1792,8 @@ kinds). Unknown fields and event types are ignored. Then, per event:
 - `ready`: `version` and `asr` on a single line, at most 64 characters each.
 
 The sidecar's standard error is its log: each of its lines is copied to steno.log on a single line,
-at most 2,000 characters, bytes that are not UTF-8 replaced by U+FFFD; an empty line is left out.
+at most 2,000 characters, bytes that are not UTF-8 replaced by U+FFFD; an empty line is left out. A read error on either
+stream (not a bad byte) ends that stream's reading and is noted in steno.log.
 Single-line texts cut to their limit end with `…`.
 
 ### Transcripts
@@ -1818,15 +1865,27 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
 - Connectors (`mcp list`): each name on a single line, never cut, since it selects the connector's
   tools: a name empty or longer than 200 characters once cleaned is left out, as is a repeated one;
   then the first 200.
-- `mcp add` and `mcp get`: only whether they succeeded is used; on a failure, the last line that
+- `mcp add`, `mcp remove` and `mcp get`: whether they succeeded; on a failure, the last line that
   is not empty of standard error (else of standard output), on a single line of at most 300
-  characters.
+  characters. Of a successful `mcp get`, only the registered command line is read: the first
+  `Command:` and `Args:` lines, whatever their case (Claude Code, Codex), the arguments split on
+  white space (`-` alone is no argument). Without a `Command:` line (a remote server, another
+  format) the registration is left as it is; the command line shown as `stale` is at most 300
+  characters on a single line.
+- Gemini CLI has no `mcp get`: `~/.gemini/settings.json` is read instead, at most 4 MiB, as JSON,
+  only `mcpServers.steno.command` (a string) and `args` (the first 100 strings, each on a single
+  line of at most 4,096 characters). A file that is missing, larger or not JSON (comments
+  included), or without that entry, counts as no registration; an entry without `command` is
+  left as it is.
 
 ### Summary JSON block
 
 The JSON block that ends a summary written by an agent (`report::ReportJson`, as the procedure
 `compte-rendu` and `report::summary_schema` describe it), or, without one, the decisions and actions
-read from the summary's Markdown sections. `report::read_answer` bounds it before anything is
+read from the summary's Markdown sections. A block that has both `decisions` and `actions`, even
+empty, is used as it is: the Markdown is not read for them. In the Markdown, a bullet that only says
+there is nothing, in French or English (« Aucune décision. », « Rien à signaler », "None", "No
+decisions", "N/A", "—"…), is no decision or action. `report::read_answer` bounds it before anything is
 saved, and the summary is always saved: over a count, the first items are kept and the others
 dropped; a longer text is cut.
 

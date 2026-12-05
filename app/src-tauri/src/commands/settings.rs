@@ -15,13 +15,10 @@ pub(crate) fn get_settings(st: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
+pub(crate) fn save_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
     main_window_only(&window)?;
-    let s = st.core.save_settings(settings).map_err(er)?;
-    crate::shortcuts::register(&app, &st.core);
-    crate::apply_theme(&app, &s.profile.theme);
-    crate::autostart::apply(&app, s.profile.launch_at_login);
-    Ok(s)
+    // Shortcuts, theme and launch at login follow through `CoreEvent::SettingsChanged` (`settings_changed`).
+    st.core.save_settings(settings).map_err(er)
 }
 
 #[tauri::command]
@@ -31,13 +28,10 @@ pub(crate) fn export_settings(window: tauri::WebviewWindow, st: State<'_, AppSta
 }
 
 #[tauri::command]
-pub(crate) fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, toml: String) -> R<Settings> {
+pub(crate) fn import_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<Settings> {
     main_window_only(&window)?;
-    let s = st.core.import_settings(&toml).map_err(er)?;
-    crate::shortcuts::register(&app, &st.core);
-    crate::apply_theme(&app, &s.profile.theme);
-    crate::autostart::apply(&app, s.profile.launch_at_login);
-    Ok(s)
+    // Shortcuts, theme and launch at login follow through `CoreEvent::SettingsChanged` (`settings_changed`).
+    st.core.import_settings(&toml).map_err(er)
 }
 
 #[tauri::command]
@@ -111,9 +105,13 @@ pub(crate) fn add_repo(window: tauri::WebviewWindow, st: State<'_, AppState>, pa
         return Err(e(format!("dossier introuvable : {path}")));
     }
     let abs = p.canonicalize().map_err(e)?;
-    let label =
-        label.filter(|l| !l.trim().is_empty()).or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
-    st.core.db().add_repo(&abs.display().to_string(), &label).map_err(er)
+    let path = abs.display().to_string();
+    // An explicit label renames a folder already listed; without one, its label stays (#479).
+    match label.filter(|l| !l.trim().is_empty()) {
+        Some(label) => st.core.db().add_repo(&path, &label),
+        None => st.core.db().add_repo_keeping_label(&path, &abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+    }
+    .map_err(er)
 }
 
 #[tauri::command]
@@ -128,12 +126,18 @@ pub(crate) fn remove_repo(window: tauri::WebviewWindow, st: State<'_, AppState>,
     st.core.db().remove_repo(id).map_err(er)
 }
 
+/// Title of the folder dialog that adds a repository (onboarding, Settings).
+fn repo_picker_title(lang: &str) -> String {
+    steno_core::i18n::tr(lang, "Choisir un dépôt", "Choose a repository")
+}
+
 #[tauri::command]
-pub(crate) async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle) -> R<Option<String>> {
+pub(crate) async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<Option<String>> {
     main_window_only(&window)?;
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title("Choisir un dépôt").pick_folder(move |f| {
+    let title = repo_picker_title(st.core.settings().lang());
+    app.dialog().file().set_title(title).pick_folder(move |f| {
         let _ = tx.send(f);
     });
     let f = rx.await.map_err(e)?;
@@ -228,4 +232,15 @@ pub(crate) async fn delete_local_model(
 ) -> R<steno_core::local_model::LocalModelStatus> {
     main_window_only(&window)?;
     st.core.delete_local_model(&id).map_err(er)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_picker_title_follows_settings_language() {
+        assert_eq!(repo_picker_title("fr"), "Choisir un dépôt");
+        assert_eq!(repo_picker_title("en"), "Choose a repository");
+    }
 }

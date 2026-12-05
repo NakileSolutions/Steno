@@ -9,7 +9,9 @@
   import TagInput from '../../lib/components/TagInput.svelte';
   import WakeTest from './WakeTest.svelte';
   import { staleVariants } from '../../lib/wake';
+  import { stopPhrase } from '../../lib/listening';
   import { t, tk, tn } from '../../lib/i18n.svelte';
+  import { roving } from '../../lib/roving';
 
   let { settings = $bindable(), ensureSaved }: { settings: Settings; ensureSaved: () => Promise<void> } = $props();
 
@@ -97,7 +99,7 @@
 </script>
 
 <div class="field">
-  <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
+  <label class="field-label" for="wake">{t('Mot d’appel')}<span class="hint">{t('Seul, en début de phrase ou après une pause ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.')}</span></label>
   <div class="field-body">
     <div class="row">
       <input id="wake" class="input lg wake" maxlength="60" bind:value={settings.voice.wake_word} autocomplete="off" spellcheck="false" />
@@ -159,7 +161,7 @@
 </div>
 
 <div class="field">
-  <div class="field-label">{t('Verbes par intention')}<span class="hint">{t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {w}, arrête l’écoute » termine la réunion.', { w: settings.voice.wake_word || 'Sténo' })}</span></div>
+  <div class="field-label">{t('Verbes par intention')}<span class="hint">{t('Le verbe qui suit le mot d’appel détermine l’action. Ex. « {phrase} » termine la réunion.', { phrase: stopPhrase(settings.voice.wake_word, settings.voice.verbs) })}</span></div>
   <div class="field-body verbs">
     {#each INTENTS as it (it.id)}
       <div class="verb">
@@ -173,7 +175,7 @@
 <div class="field">
   <div class="field-label">{t('Retour sonore')}<span class="hint">{t('Quand une commande est détectée. Jamais dans l’audio de l’appel.')}</span></div>
   <div class="field-body">
-    <div class="seg-ctl" role="radiogroup" aria-label={t('Retour sonore')}>
+    <div class="seg-ctl" role="radiogroup" aria-label={t('Retour sonore')} use:roving>
       {#each [['none', t('Aucun')], ['system', t('Son système')], ['headset', t('Casque uniquement')]] as [v, l]}
         <button role="radio" aria-checked={settings.voice.feedback === v} onclick={() => (settings.voice.feedback = v as Settings['voice']['feedback'])}>{l}</button>
       {/each}

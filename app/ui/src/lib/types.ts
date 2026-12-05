@@ -111,6 +111,8 @@ export type Action = {
   id: number;
   meeting_id: string;
   owner: string | null;
+  /** Name given to the owner's speaker label in its meeting, when there is one (listed actions). */
+  owner_display_name?: string | null;
   text: string;
   due: string | null;
   status: 'open' | 'done';
@@ -317,6 +319,8 @@ export type SearchHit = {
   kind: 'segment' | 'report';
   snippet: string;
   ts: string | null;
+  /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
+  segment_id: number | null;
 };
 
 export type LiveState = {
@@ -546,8 +550,11 @@ export type ReportTemplate = { id: string; name: string; description: string; in
 /** Skill « Sténo » et serveur MCP dans les agents de l'utilisateur. */
 export type SkillStatus = {
   targets: { agents: string; path: string; state: 'missing' | 'current' | 'outdated' }[];
-  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué. */
-  mcp: { agent: string; registered: boolean; error?: string }[];
+  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué.
+   * `stale`: the command the agent runs instead of the current `steno mcp` (`registered` is then false). */
+  mcp: { agent: string; registered: boolean; error?: string; stale?: string }[];
+  /** Agents present whose `steno` MCP server must be added by hand (OpenCode). */
+  manual: string[];
   cli: string | null;
 };
 /** Format proposé par l'agent à partir d'un exemple. */

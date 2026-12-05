@@ -1,6 +1,6 @@
 <script lang="ts">
   // Assistant de premier lancement (PLAN §14) : 6 étapes.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
   import { navigate } from '../lib/router.svelte';
@@ -9,8 +9,10 @@
   import { toast, toastError } from '../lib/ui.svelte';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import Translated from '../lib/components/Translated.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
+  import { upsertById } from '../lib/group';
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
   import { t, tk, tn } from '../lib/i18n.svelte';
@@ -38,6 +40,19 @@
   let wake = $state<WakeCheck | null>(null);
   let wakeTesting = $state(false);
   let saving = $state(false);
+  let pane = $state<HTMLElement>();
+
+  /**
+   * Shows step `i` and moves the focus to its heading (WCAG 2.4.3): the button pressed may be
+   * gone (« Précédent » on the second step) or left below content that just changed.
+   */
+  async function goTo(i: number) {
+    step = i;
+    await tick();
+    const h = pane?.querySelector<HTMLElement>('h1');
+    h?.setAttribute('tabindex', '-1');
+    h?.focus();
+  }
 
   // Error from reading the settings: the steps need them, so the pane offers a retry or a skip.
   let loadError = $state<string | null>(null);
@@ -80,7 +95,10 @@
   async function addRepo() {
     try {
       const p = await api.pickFolder();
-      if (p) repos.push(await api.addRepo(p));
+      if (!p) return;
+      const r = await api.addRepo(p);
+      // A folder already listed comes back as its existing entry (#479).
+      if (!upsertById(repos, r)) toast(t('« {label} » est déjà dans la liste.', { label: r.label }));
     } catch (e) {
       toastError(e);
     }
@@ -133,7 +151,7 @@
     saving = true;
     try {
       await persist();
-      if (step < STEPS.length - 1) step++;
+      if (step < STEPS.length - 1) await goTo(step + 1);
       else {
         await api.completeOnboarding();
         toast(t('Sténo est prêt.'));
@@ -194,7 +212,7 @@
     <ol class="steps">
       {#each STEPS as s, i (s.id)}
         <li class:cur={i === step} class:done={i < step}>
-          <button onclick={() => (i <= step ? (step = i) : null)} disabled={i > step} aria-current={i === step ? 'step' : undefined}>
+          <button onclick={() => (i <= step ? goTo(i) : null)} disabled={i > step} aria-current={i === step ? 'step' : undefined}>
             <span class="num">{#if i < step}<Icon name="check" size={12} stroke={2} />{:else}{i + 1}{/if}</span>
             {t(s.label)}
           </button>
@@ -204,7 +222,7 @@
     <p class="tiny note">{t('Tout reste sur cet ordinateur. Vous pourrez tout modifier dans les Réglages.')}</p>
   </aside>
 
-  <main class="pane scroll">
+  <main class="pane scroll" bind:this={pane}>
     {#if settings}
       <div class="inner">
         {#key step}<span class="illus" aria-hidden="true"><Icon name={STEPS[step].icon} size={24} stroke={1.6} /></span>{/key}
@@ -270,7 +288,7 @@
 
         {:else if STEPS[step].id === 'wake'}
           <h1>{t('Mot d’appel')}</h1>
-          <p class="lead">{t('Pendant l’écoute, dites « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', cherche… » pour lancer une recherche, et « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}</p>
+          <p class="lead"><Translated text={t('Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}>{#snippet word()}<strong>{settings?.voice.wake_word || '…'}</strong>{/snippet}</Translated></p>
           <div class="row">
             <input class="input lg wake" bind:value={settings.voice.wake_word} aria-label={t('Mot d’appel')} />
             <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>
@@ -304,7 +322,7 @@
         {/if}
 
         <div class="nav row">
-          {#if step > 0}<button class="btn" onclick={() => step--}>{t('Précédent')}</button>{/if}
+          {#if step > 0}<button class="btn" onclick={() => goTo(step - 1)}>{t('Précédent')}</button>{/if}
           <span class="grow"></span>
           <button class="btn ghost" onclick={skip}>{t('Passer')}</button>
           <button class="btn primary nextbtn" onclick={next} disabled={saving}>{step === STEPS.length - 1 ? t('Terminer') : t('Suivant')}{#if step < STEPS.length - 1}<Icon name="chevron" size={14} stroke={2} />{/if}</button>
@@ -360,7 +378,7 @@
   .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18); flex: none; font-variant-numeric: tabular-nums; transition: background var(--t) var(--ease); }
   .cur .num { background: #7d89ff; color: #fff; box-shadow: 0 0 0 4px rgba(125, 137, 255, 0.2); }
   .done .num { background: rgba(125, 137, 255, 0.22); color: #c9ceff; box-shadow: none; }
-  .note { color: var(--side-text-3); padding: 0 6px; line-height: 1.5; }
+  .note { color: var(--side-text-2); padding: 0 6px; line-height: 1.5; }
   .pane { background: var(--surface); margin: 8px 8px 8px 0; border-radius: 12px; box-shadow: var(--content-ring); }
   .inner { max-width: 640px; padding: 64px 56px 48px; display: flex; flex-direction: column; gap: 16px; }
   .illus {
@@ -376,6 +394,8 @@
     animation: appear 200ms var(--ease);
   }
   .inner h1 { font-size: 26px; margin-top: -8px; }
+  /* Focused by goTo() to read the new step; not a control, so no focus ring. */
+  .inner h1:focus { outline: none; }
   .lead { color: var(--text-2); font-size: 14.5px; line-height: 1.6; }
   .repos { list-style: none; margin: 0; padding: 4px 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
   .repos li { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); animation: appear var(--t) var(--ease) both; }
