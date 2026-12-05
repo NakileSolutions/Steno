@@ -506,6 +506,7 @@ pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, 
 /// fails (a broken install, a Node.js too old for the CLI) leaves the program installed, with
 /// no version and the reason as its error ([`version_failure`]).
 pub(crate) async fn detect_binary(bin: &str) -> Detection {
+    crate::paths::program_lookup_ready().await;
     let Ok(path) = crate::paths::resolve_program(bin) else {
         return Detection { installed: false, error: Some(format!("« {bin} » introuvable dans le PATH")), ..Default::default() };
     };
