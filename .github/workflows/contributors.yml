@@ -46,6 +46,7 @@ jobs:
         with:
           name: contributors-svg
           path: ${{ runner.temp }}/contributors.svg
+          retention-days: 7
           if-no-files-found: error
 
   publish:
