@@ -227,9 +227,10 @@ jobs:
           retention-days: 7
 
   # macOS runs only when it matters: on demand, or when a pull request or a push to main
-  # touches macOS code (Swift sidecar, Tauri app, or the core, CLI and local AI helper that it
-  # bundles), the workspace manifest or lockfile (lints, profiles, dependencies), the Cargo
-  # configuration, the UI's dependencies (the Tauri CLI builds the app) or this workflow. When
+  # touches macOS code (Swift sidecar and the protocol golden files it is tested against, Tauri
+  # app, or the core, CLI and local AI helper that it bundles), the workspace manifest or
+  # lockfile (lints, profiles, dependencies), the Cargo configuration, the UI's dependencies
+  # (the Tauri CLI builds the app) or this workflow. When
   # the changed files cannot be listed, it runs: a skipped build would go unnoticed.
   changes:
     name: Changed paths
@@ -252,7 +253,7 @@ jobs:
             echo "::warning::cannot list the files changed since '$BASE': building on macOS anyway"
             echo "macos=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if grep -qE '^(audio/StenoAudio/|app/src-tauri/|app/ui/package(-lock)?\.json$|crates/steno-(core|protocol|cli|llm)/|Makefile$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(audio/StenoAudio/|fixtures/protocol/|app/src-tauri/|app/ui/package(-lock)?\.json$|crates/steno-(core|protocol|cli|llm)/|Makefile$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"

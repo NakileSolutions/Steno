@@ -258,7 +258,13 @@ inconnus (compatibilité ascendante).
 
 The Rust wire types (messages, payloads, codes, bounds) live in `crates/steno-protocol`, shared by
 the core and the Linux sidecar; round-trip tests in `crates/steno-audio-linux` check every
-command and every message against both sides. How the core reads the sidecar's lines and log
+command and every message against both sides. The Swift sidecar implements the protocol by hand;
+golden files bind it to the Rust types: `fixtures/protocol/commands.jsonl` is written from
+`SidecarCommand` (`crates/steno-protocol/tests/wire_fixtures.rs` fails when it is stale) and every
+line must parse in the Swift sidecar, and `fixtures/protocol/events.jsonl` is what the Swift encoder
+writes (checked by `WireFixtureTests.swift`), every line parsed by `SidecarEvent` into the expected
+event. A change to a command or a message updates these files, so `swift test` (macOS CI) checks
+it. How the core reads the sidecar's lines and log
 (limits, what is cleaned): [§9, Sidecar JSON lines](#sidecar-json-lines).
 
 ### Sidecar → cœur

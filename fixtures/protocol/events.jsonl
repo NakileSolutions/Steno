@@ -1,0 +1,27 @@
+{"type":"ready","version":"0.9.1","asr":"parakeet-tdt-v3"}
+{"type":"permissions","microphone":"granted","system_audio":"denied","accessibility":"unknown","calendar":"granted"}
+{"type":"call","active":true,"app":"teams","title":"Daily flotte"}
+{"type":"call","active":false,"app":"zoom","title":null}
+{"type":"segment","ts":"2026-11-26T10:41:12+01:00","t0":668.2,"t1":672.91,"channel":"me","text":"Sténo, cherche les erreurs du service de réservation","private":false}
+{"type":"segment","ts":"2026-11-26T10:41:20+01:00","t0":673.5,"t1":675.25,"channel":"them","text":"On regarde ça demain.","private":true,"speaker":"S2"}
+{"type":"level","me":-32.5,"them":-24.1}
+{"type":"devices","inputs":[{"id":"BuiltInMicrophoneDevice","name":"Micro MacBook","default":true,"transport":"builtin"},{"id":"usb-casque-42","name":"Casque USB","default":false,"transport":"usb"}],"outputs":[{"id":"BuiltInSpeakerDevice","name":"Haut-parleurs MacBook","default":true,"transport":"builtin"}]}
+{"type":"state","state":"listening"}
+{"type":"state","state":"paused"}
+{"type":"state","state":"stopped"}
+{"type":"wake_test","text":"Sténo, ouvre le tableau des tâches"}
+{"type":"diarization","meeting_id":"2026-11-26-daily","turns":[{"t0":0,"t1":12.5,"speaker":"S1"},{"t0":12.5,"t1":30.25,"speaker":"S2"}]}
+{"type":"calendar","events":[{"id":"evt-1","title":"Point d'équipe","start":"2026-11-27T09:30:00+01:00","end":"2026-11-27T10:00:00+01:00","all_day":false,"location":"Salle Hublot","url":"https://visio.exemple.org/point","notes":"Ordre du jour : livraison du module de cartes.","calendar":"Travail","attendees":[{"name":"Alex Martin","email":"alex.martin@exemple.org","status":"accepted","organizer":true,"me":false},{"email":"moi@exemple.org","status":"pending","organizer":false,"me":true}],"series":"serie-point-hebdo"},{"id":"evt-2","title":"Congé","start":"2026-11-30T00:00:00+01:00","end":"2026-12-01T00:00:00+01:00","all_day":true,"attendees":[]}]}
+{"type":"retranscription","meeting_id":"2026-11-26-daily","items":[{"id":12,"text":"On livre le module vendredi."},{"id":13,"text":""}]}
+{"type":"error","code":"mic_denied","message":"Accès au micro refusé.","recoverable":false}
+{"type":"error","code":"system_audio_denied","message":"Accès à l'audio du système refusé.","recoverable":false}
+{"type":"error","code":"tap_failed","message":"Capture de l'app impossible.","recoverable":true}
+{"type":"error","code":"device_changed","message":"Le micro a changé.","recoverable":true}
+{"type":"error","code":"device_missing","message":"Micro « usb-casque-42 » introuvable : micro par défaut utilisé.","recoverable":true}
+{"type":"error","code":"recording_failed","message":"Enregistrement de la réunion impossible.","recoverable":true}
+{"type":"error","code":"asr_failed","message":"Transcription impossible.","recoverable":true}
+{"type":"error","code":"model_missing","message":"Modèle de transcription indisponible.","recoverable":false}
+{"type":"error","code":"bad_command","message":"Commande inconnue : \"danse\".","recoverable":true}
+{"type":"error","code":"diarize_failed","message":"Diarisation impossible.","recoverable":true}
+{"type":"error","code":"retranscribe_failed","message":"Retranscription impossible.","recoverable":true}
+{"type":"error","code":"wake_test_failed","message":"Transcription du test impossible.","recoverable":true}
