@@ -842,6 +842,8 @@ test('assistant de premier lancement', async ({ page }) => {
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Connecteurs' })).toBeVisible();
   await expect(page.getByText('atlassian')).toBeVisible();
+  await expect(page.getByText('Connexion requise', { exact: true })).toBeVisible();
+  await expect(page.getByText('needs_auth')).toHaveCount(0);
   await expect(page.getByText(/connecteur masqué/)).toBeVisible();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Mot d’appel' })).toBeVisible();

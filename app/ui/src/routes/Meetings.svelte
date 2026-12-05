@@ -503,7 +503,7 @@
   }
   .mitem.sel .pill { background: var(--bg); }
   .pill.acc { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
-  .pill.err { background: var(--err-soft); color: var(--err); box-shadow: none; }
+  .pill.err { background: var(--err-soft); color: var(--err-text); box-shadow: none; }
   .snippet {
     margin-top: 6px;
     color: var(--text-2);

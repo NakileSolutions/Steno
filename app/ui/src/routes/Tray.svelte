@@ -350,7 +350,7 @@
     background: var(--surface-2);
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .state.listening { color: var(--live); background: var(--live-soft); box-shadow: none; }
+  .state.listening { color: var(--live-text); background: var(--live-soft); box-shadow: none; }
   .state.processing { color: var(--accent-text); background: var(--accent-soft); box-shadow: none; }
   .state .dot { width: 6px; height: 6px; }
   .now {
