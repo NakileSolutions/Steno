@@ -394,6 +394,9 @@ Particularités de Linux :
   du projet.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
+- **Anciens fichiers Word `.doc`** (documents de contexte) : il faut `antiword` ou `catdoc`. Le
+  `.deb` recommande `catdoc`, qu'`apt` installe par défaut ; sinon, `sudo apt install catdoc`.
+  Les `.docx`, `.odt`, PDF et tableurs fonctionnent sans rien installer.
 
 ### Après l'installation
 
