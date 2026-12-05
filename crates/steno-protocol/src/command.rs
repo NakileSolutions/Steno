@@ -51,9 +51,13 @@ pub enum SidecarCommand {
     /// Pauses the capture (nothing is transcribed).
     Pause,
     Resume,
-    /// Records for `seconds`, within [`crate::WAKE_TEST_SECONDS`].
+    /// Records for `seconds`, within [`crate::WAKE_TEST_SECONDS`], and transcribes what was heard.
     WakeTest {
         seconds: u32,
+        /// Spoken language hint for that transcription outside a capture (ISO code, e.g. `fr`,
+        /// `en`); during a capture, the sidecar uses the language of its `start`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        language: String,
     },
     Diarize {
         meeting_id: String,
@@ -104,6 +108,16 @@ mod tests {
         assert_eq!(serde_json::to_string(&d).unwrap(), r#"{"cmd":"diarize","meeting_id":"m","audio_dir":"/a"}"#);
         let c = SidecarCommand::CalendarEvents { from: None, to: None };
         assert_eq!(serde_json::to_string(&c).unwrap(), r#"{"cmd":"calendar_events"}"#);
+    }
+
+    #[test]
+    fn wake_test_carries_the_live_language() {
+        let w = SidecarCommand::WakeTest { seconds: 8, language: "en".into() };
+        assert_eq!(serde_json::to_string(&w).unwrap(), r#"{"cmd":"wake_test","seconds":8,"language":"en"}"#);
+        // An empty language is left out, as in `start`.
+        let w = SidecarCommand::WakeTest { seconds: 8, language: String::new() };
+        assert_eq!(serde_json::to_string(&w).unwrap(), r#"{"cmd":"wake_test","seconds":8}"#);
+        assert_eq!(serde_json::from_str::<SidecarCommand>(r#"{"cmd":"wake_test","seconds":8}"#).unwrap(), w);
     }
 
     #[test]
