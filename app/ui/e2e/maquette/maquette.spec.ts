@@ -1218,6 +1218,18 @@ test.describe('réglages d’un projet', () => {
     await open(page, '/meetings/daily-orion');
     await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
   });
+
+  test('base context typed then left with a shortcut is kept', async ({ page }) => {
+    await open(page, '/projects/1?tab=context');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const field = detail.getByLabel('Contexte de base', { exact: true });
+    await field.fill('Bascule Atlas le 12 mars, pas un vendredi.');
+    // Still in the field: the shortcut leaves the page without a blur first.
+    await field.press('ControlOrMeta+1');
+    await expect(page).toHaveURL(/#\/meetings$/);
+    await open(page, '/projects/1?tab=context');
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).toHaveValue('Bascule Atlas le 12 mars, pas un vendredi.');
+  });
 });
 
 test.describe('modèles de projet', () => {
