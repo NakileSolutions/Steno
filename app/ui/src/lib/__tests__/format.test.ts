@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   calendarDate, cap, cleanSnippet, clockDuration, shortDuration, stripLeadingIcon, dayLabel, debounce, duration, fullDate, highlight, INTENT_LABEL, isoDate,
-  offset, relDay, shortDate, STATUS_LABEL, time, timeS,
+  offset, relDay, shortDate, STATUS_LABEL, time, timeS, upcomingDay,
 } from '../format';
+import { setLang } from '../i18n.svelte';
 
 // Jeudi 26 novembre 2026, 15:00 à Paris (TZ fixé dans vitest.config.ts).
 const NOW = new Date('2026-11-26T15:00:00+01:00');
@@ -44,6 +45,33 @@ describe('dates', () => {
     expect(relDay('2026-11-25T09:05:00+01:00')).toBe('Hier');
     expect(relDay('2026-11-23T09:05:00+01:00')).toBe('Lun');
     expect(relDay('2026-11-01T09:05:00+01:00')).toBe('1 nov.');
+  });
+
+  it('names the day of an upcoming meeting without repeating its time (#447)', () => {
+    // Today: the day, not the time (the rows add « · 14:00 » themselves).
+    expect(upcomingDay('2026-11-26T18:00:00+01:00')).toBe("Aujourd'hui");
+    expect(upcomingDay('2026-11-27T00:30:00+01:00')).toBe('Demain');
+    // Within the coming week: the weekday.
+    expect(upcomingDay('2026-11-30T09:30:00+01:00')).toBe('Lun');
+    expect(upcomingDay('2026-12-02T09:30:00+01:00')).toBe('Mer');
+    // Same weekday next week and later: a date, so they cannot be confused with this week's.
+    expect(upcomingDay('2026-12-03T09:30:00+01:00')).toBe('3 déc.');
+    expect(upcomingDay('2026-12-16T09:30:00+01:00')).toBe('16 déc.');
+    // A planned meeting is still listed for a day after its start.
+    expect(upcomingDay('2026-11-25T16:00:00+01:00')).toBe('Hier');
+    expect(upcomingDay('2026-11-20T16:00:00+01:00')).toBe('20 nov.');
+    expect(upcomingDay('la semaine prochaine')).toBe('la semaine prochaine');
+  });
+
+  it('names upcoming days in English', () => {
+    setLang('en');
+    try {
+      expect(upcomingDay('2026-11-26T18:00:00+01:00')).toBe('Today');
+      expect(upcomingDay('2026-11-27T09:30:00+01:00')).toBe('Tomorrow');
+      expect(upcomingDay('2026-11-30T09:30:00+01:00')).toBe('Mon');
+    } finally {
+      setLang('fr');
+    }
   });
 
   it('reads a date-only due date as a calendar day, in any time zone', () => {
