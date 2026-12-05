@@ -72,7 +72,11 @@ Key points:
   - a `PreToolUse` hook → `<Sténo executable> policy-hook <policy.json>`, which denies write MCP tools (patterns and keywords) and servers that are not checked (exact name), shell commands not on the list, shell expansions and redirections, options that run a program, write a file or follow symbolic links, reads outside the checked repositories (symbolic links resolved) and excluded repository files read directly, and enforces the call budget. Any hook error denies, and Claude Code is not started without the hook.
 
   Agents without an MCP deny list (Codex, Gemini, OpenCode, custom) have their connectors greyed out and disabled.
-- **The core is the only writer** to the database. The CLI writes only to `jobs`, then runs the job itself if the app is not running (heartbeat `runtime.app_heartbeat`).
+- **The core is the only writer** to the database: every write goes through `steno-core`, no other code writes SQL. The `steno` CLI embeds the same core (opened read-write, migrations included):
+  - `ask` creates a request and queues its job, then runs the job itself only if the app is not running (heartbeat `runtime.app_heartbeat`); `jobs --run` runs the queue only then too;
+  - `init` (settings, repositories, connectors), `settings import`, `import` (meetings, projects, archives) and `meetings delete` write through the core's methods whether the app runs or not; the app picks up imported settings through `settings_rev`;
+  - `serve`, `daemon` and `simulate` run a whole core, like the app;
+  - `steno mcp` opens the database read-only (no migration, no write).
 - **Meeting lifecycle**:
   1. `start_meeting` (manual) → `Start` to the sidecar → segments → echo suppression → wake word (`me` channel only) → requests;
   2. `stop_meeting` (manual or « arrête l'écoute », "stop listening") → `diarize` job (if audio) then `report`;
