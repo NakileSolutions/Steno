@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Meeting, ProjectSummary } from '../types';
 import { live } from '../live.svelte';
 import { prefs } from '../prefs.svelte';
+import { consentReminder } from '../consentReminder.svelte';
 import { projects } from '../projects.svelte';
 import Live from '../../routes/Live.svelte';
 
@@ -61,6 +62,7 @@ beforeEach(() => {
   prefs.consentReminder = true;
   projects.list = [{ id: 3, name: 'Synthetic project' } as ProjectSummary];
   localStorage.clear();
+  consentReminder.dismissed = null;
 });
 afterEach(async () => {
   await close();
