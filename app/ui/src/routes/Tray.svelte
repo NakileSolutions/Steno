@@ -16,6 +16,7 @@
   import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects, suggestedProject } from '../lib/projects.svelte';
+  import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
 
   const s = $derived(live.s);
   const m = $derived(s.meeting);
@@ -165,6 +166,14 @@
       </div>
 
       {#if active}
+        {#if showConsentReminder(s)}
+          <div class="consent" role="status">
+            <Icon name="info" size={14} />
+            <p class="grow small">{t('Prévenez les participants que la réunion est transcrite.')}</p>
+            <button class="btn sm primary" onclick={() => copyConsent(m)}><Icon name="copy" size={13} />{t('Copier le message')}</button>
+            <button class="btn sm ghost icon" onclick={() => dismissConsent(m.id)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
+          </div>
+        {/if}
         <div class="meters">
           <Meter db={s.mic_muted ? -90 : s.levels.me} label={s.mic_muted ? t('Micro coupé') : t('Micro')} icon={s.mic_muted ? 'micoff' : 'mic'} active />
           {#if m.call_app !== 'room'}<Meter db={s.levels.them} label={themLabel} icon="speaker" active />{/if}
@@ -417,4 +426,7 @@
   .tf { padding: 8px 10px; border-top: 1px solid var(--line); flex: none; }
   .mute.on { background: var(--err-soft); color: var(--err); border-color: transparent; }
   .room { gap: 6px; align-self: center; margin-top: 4px; }
+  .consent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 8px 7px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); }
+  .consent p { flex: 1 1 170px; color: var(--text); line-height: 1.4; }
+  .consent .btn.icon { margin-left: auto; }
 </style>
