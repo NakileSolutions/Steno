@@ -19,7 +19,7 @@
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
-  import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
+  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../lib/languages';
   import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
@@ -605,7 +605,7 @@
         <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
         {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
         <span class="mi"><Icon name="note" size={13} />{t('Format : {name}', { name: templateName(project.template) })}</span>
-        {#if languageLabel(project.language)}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: t(languageLabel(project.language)!) })}</span>{/if}
+        {#if project.language}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: languageName(project.language) })}</span>{/if}
         {#if project.archived}<span class="badge">{t('Archivé')}</span>{/if}
       </div>
       <div class="tabs" role="tablist" aria-label={t('Sections du projet')} tabindex="-1" onkeydown={tabKey}>
@@ -958,6 +958,7 @@
           <select id="plang-{id}" class="input tpl" value={project.language ?? ''} onchange={(e) => save({ language: e.currentTarget.value || null })}>
             <option value="">{t('Celle des réglages')}</option>
             {#each SPOKEN_LANGUAGES as [code, label] (code)}<option value={code}>{t(label)}</option>{/each}
+            {#if unlistedLanguage(project.language, SPOKEN_LANGUAGES)}<option value={project.language}>{languageName(project.language!)}</option>{/if}
           </select>
           <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
         </div>
