@@ -5,6 +5,7 @@ const en: Record<string, string> = {
   '{n} demandes': '{n} requests',
   "Aujourd'hui": 'Today',
   'Hier': 'Yesterday',
+  'Demain': 'Tomorrow',
   '{s} s': '{s}s',
   '{m} min {s} s': '{m} min {s}s',
   '{m} min': '{m} min',
@@ -102,6 +103,8 @@ const en: Record<string, string> = {
   'Enregistrer': 'Save',
   'Erreur {status} du serveur Sténo.': 'Sténo server error {status}.',
   'Serveur Sténo injoignable.': 'Can’t reach the Sténo server.',
+  // A document over the core's size limit, refused before it is read (`api.ts`, as the core words it).
+  '« {name} » dépasse {n} Mo': '“{name}” exceeds {n} MB',
   // A meeting file merged into an existing meeting (`stenoFiles.svelte.ts`).
   'Réunion fusionnée : {sentences} ({skipped}) ; {actions}, {decisions} et {links} ajoutés.':
     'Meeting merged: {sentences} ({skipped}); {actions}, {decisions} and {links} added.',
