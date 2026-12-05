@@ -61,6 +61,8 @@ pub(crate) struct Controller {
     devices_due: Option<Instant>,
     snapshot: CallSnapshot,
     connected: bool,
+    /// An X server answered the last check (boot, `permissions`, `request_permission`).
+    x11_reachable: bool,
     shutting_down: bool,
 }
 
@@ -86,6 +88,7 @@ impl Controller {
             devices_due: None,
             snapshot: CallSnapshot::default(),
             connected: false,
+            x11_reachable: false,
             shutting_down: false,
         }
     }
@@ -94,11 +97,10 @@ impl Controller {
         // Pas d'autorisation à accorder sous Linux : micro et son des apps sont accessibles dès
         // que le serveur son répond. Le titre de l'appel passe par X11 (XWayland sous Wayland).
         let audio = if self.connected { PermissionValue::Granted } else { PermissionValue::Unknown };
-        let x11 = std::env::var_os("DISPLAY").is_some();
         PermissionsSnapshot {
             microphone: audio,
             system_audio: audio,
-            accessibility: if x11 { PermissionValue::Granted } else { PermissionValue::Unknown },
+            accessibility: if self.x11_reachable { PermissionValue::Granted } else { PermissionValue::Unknown },
             calendar: crate::calendar::status(),
         }
     }
@@ -134,6 +136,7 @@ impl Controller {
             }
         }
         log::send(&Outgoing::Ready { version: protocol::VERSION.into(), asr: models::ASR_NAME.into() });
+        self.x11_reachable = crate::x11::reachable();
         log::send(&Outgoing::Permissions(self.permissions()));
         if self.connected {
             self.refresh_devices();
@@ -329,10 +332,14 @@ impl Controller {
                 let pending = self.pending_stop.clone();
                 std::thread::spawn(move || retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
             }
-            Command::Permissions => log::send(&Outgoing::Permissions(self.permissions())),
+            Command::Permissions => {
+                self.x11_reachable = crate::x11::reachable();
+                log::send(&Outgoing::Permissions(self.permissions()));
+            }
             Command::RequestPermission(kind) => {
                 // Aucune invite système sous Linux : on renvoie l'état courant.
                 log::info(&format!("request_permission {kind} : aucune autorisation à demander sous Linux"));
+                self.x11_reachable = crate::x11::reachable();
                 log::send(&Outgoing::Permissions(self.permissions()));
             }
             Command::CalendarEvents { from, to } => {
