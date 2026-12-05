@@ -1,36 +1,36 @@
-# Adaptateurs d'agent — options utilisées et versions testées
+# Agent adapters — options used and versions tested
 
-Code : `crates/steno-core/src/agents/`. C'est le **seul** endroit qui connaît les CLI.
-Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
-`steno doctor --live` (test réel « poste sur Slack ») et mettre ce fichier à jour.
+Code: `crates/steno-core/src/agents/`. It is the **only** place that knows the CLIs.
+CLI options change fast: after every update of an agent, run `steno doctor --live` again
+(real « poste sur Slack » / "post on Slack" test) and update this file.
 
-| Adaptateur | Statut | Version vérifiée | Bloque les MCP en écriture ? | Reprise de session |
+| Adapter | Status | Version checked | Blocks write MCP tools? | Session resume |
 |---|---|---|---|---|
-| `claude-code` | supporté (référence) | 2.1.332 (`--help` vérifié) | **oui** (crochet `PreToolUse`) | oui (`--session-id` / `--resume`) |
-| `codex` | expérimental (until S3) | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`codex exec resume`) |
-| `antigravity` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`--conversation`) |
-| `grok` | expérimental | non installé ici — options d'après la doc officielle, À VÉRIFIER | non → connecteurs grisés | oui (`-s <uuid>`) |
-| `gemini` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | non (résumé rejoué) |
-| `opencode` | expérimental | non installé ici — À VÉRIFIER | non → connecteurs grisés | oui (`--session`) |
-| `custom` | générique | — | non → connecteurs grisés | non (résumé rejoué) |
+| `claude-code` | supported (reference) | 2.1.332 (`--help` checked) | **yes** (`PreToolUse` hook) | yes (`--session-id` / `--resume`) |
+| `codex` | experimental (until S3) | not installed here — TO CHECK | no → connectors greyed out | yes (`codex exec resume`) |
+| `antigravity` | experimental | not installed here — options from the official docs, TO CHECK | no → connectors greyed out | yes (`--conversation`) |
+| `grok` | experimental | not installed here — options from the official docs, TO CHECK | no → connectors greyed out | yes (`-s <uuid>`) |
+| `gemini` | experimental | not installed here — TO CHECK | no → connectors greyed out | no (summary replayed) |
+| `opencode` | experimental | not installed here — TO CHECK | no → connectors greyed out | yes (`--session`) |
+| `custom` | generic | — | no → connectors greyed out | no (summary replayed) |
 | `local` | experimental, **summaries only** | Sténo's own helper `steno-llm` (llama.cpp via `llama-cpp-2` 0.1.161) | no tool at all | no |
 
-## Principe commun
+## Common principles
 
-- Un **dossier d'exécution par réunion** (`runs/<réunion>/` in the data folder:
+- One **run folder per meeting** (`runs/<meeting>/` in the data folder:
   `~/Library/Application Support/Steno/` on macOS, `~/.local/share/Steno/` on Linux,
-  `$STENO_HOME` when set), stable pour que la reprise de session fonctionne. Les consignes (`agent/INSTRUCTIONS.md` +
-  `agent/playbooks/*.md`, complétées par le profil) y sont écrites au format du CLI :
-  `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` ou `INSTRUCTIONS.md`.
-- L'invite est envoyée sur l'**entrée standard** (pas de limite de taille de ligne de commande).
+  `$STENO_HOME` when set), stable so that session resume works. The instructions
+  (`agent/INSTRUCTIONS.md` + `agent/playbooks/*.md`, completed by the profile) are written there
+  in the CLI's format: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or `INSTRUCTIONS.md`.
+- The prompt is sent on **standard input** (no command-line size limit).
   Grok and Antigravity document no way to read a single prompt from standard input: their
   full prompt, instructions included, goes to a mode 600 file of the run folder
   (`.steno/prompt-<run>.md`, removed after the run), and `-p` only names that file. The prompt
   never goes through the command line, whose arguments every local account can read and
   whose single argument Linux limits to 128 KiB.
-- Les clés d'API présentes dans l'environnement (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-  `GEMINI_API_KEY`…) sont **retirées** de l'environnement de l'agent, sauf si « Autoriser
-  l'utilisation d'une clé API » est coché : l'agent utilise donc l'abonnement du dev.
+- API keys present in the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `GEMINI_API_KEY`…) are **removed** from the agent's environment, unless "Allow using an API
+  key" is ticked: the agent therefore uses the developer's subscription.
 - The removed list is best-effort: keys whose mere presence makes a CLI bill the API instead of
   the subscription (OpenCode also loses its providers' keys). Cloud credentials (`AWS_*`,
   `GOOGLE_APPLICATION_CREDENTIALS`, Azure) are kept, so Claude Code on Bedrock or Vertex keeps
@@ -44,10 +44,10 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   repositories.
 - The tool-call budget (`agent.live_tool_budget`, `correlation.budget`) is counted by the same
   hook, so only with Claude Code; every other adapter gets it as a line of the prompt only
-  (« Budget : N appels d'outils au maximum »). Settings says so next to both fields when
-  « Recherches et corrélation » uses another agent. Per-agent summary: `SECURITY.md`, "The agent
+  (« Budget : N appels d'outils au maximum », "Budget: N tool calls at most"). Settings says so
+  next to both fields when "Searches and correlation" uses another agent. Per-agent summary: `SECURITY.md`, "The agent
   only reads".
-- Le processus est lancé dans son propre groupe et tué entièrement au délai ou à l'annulation.
+- The process is started in its own group and killed whole on timeout or cancellation.
 - **Session history kept by the CLI**: when a meeting is deleted (alone, with its project, or by
   "Delete all data"), each adapter's `forget_sessions` removes what its CLI kept of the meeting's
   runs, where the location is known and stable. Only regular files that are unambiguously one of
@@ -64,8 +64,8 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 
   Not covered either: transcript retention and making a meeting confidential (the meeting stays),
   and anything the CLI's vendor keeps on its side.
-- Niveaux : `quick` (note, récap, test), `search` (recherche croisée, corrélation, historique),
-  `summary` (compte rendu). Modèle vide = modèle par défaut du CLI.
+- Tiers: `quick` (note, recap, test), `search` (cross search, correlation, history),
+  `summary` (meeting summary). Empty model = the CLI's default model.
 
 ## `claude-code`
 
@@ -73,16 +73,16 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 claude -p --output-format stream-json --verbose
        --permission-mode dontAsk
        --settings <run>/.steno/settings-<id>.json
-       [--model <m>] [--effort <niveau>]
+       [--model <m>] [--effort <level>]
        --session-id <uuid> | --resume <id> | --no-session-persistence
-       # sans outils (compte rendu, récap) :
+       # without tools (summary, recap):
        --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
-       # avec outils (recherche, corrélation) :
+       # with tools (search, correlation):
        --tools Read,Grep,Glob,Bash[,Skill]
-       --allowedTools Read Grep Glob "Bash(rg *)" "Bash(rg:*)" … mcp__<connecteur>… [Skill]
+       --allowedTools Read Grep Glob "Bash(rg *)" "Bash(rg:*)" … mcp__<connector>… [Skill]
        --disallowedTools Write Edit MultiEdit NotebookEdit WebFetch WebSearch Task
        [--strict-mcp-config --mcp-config '{"mcpServers":{}}']   # no connector ticked
-       --add-dir <dépôt>…
+       --add-dir <repository>…
 ```
 
 With tools, `--tools` and `--allowedTools` take `builtin_read_tools` of `agent/policy.toml`
@@ -92,16 +92,16 @@ gets `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`, so no configured MC
 `--model` and `--effort` are passed only when the tier sets them (`build_args` in
 `crates/steno-core/src/agents/claude_code.rs`).
 
-Lecture seule, en trois couches :
-1. `dontAsk` : tout outil non listé dans `--allowedTools` est refusé sans question.
-2. `--disallowedTools` + `permissions.deny` (projet et `--settings`) : écriture, web, sous-agents.
-3. **Crochet `PreToolUse`** (`<exécutable Sténo> policy-hook <politique.json>`) appelé avant
-   **chaque** outil : motifs MCP interdits, mots d'écriture dans le nom de l'outil
-   (`addOrEditJiraIssueComment`, `executeWrite`…), connecteurs non activés, commandes shell
-   hors liste (`;`, `>`, `$(`… refusés), chemins hors des dépôts cochés, budget d'appels
-   (15 en direct, 30 en corrélation). Code de sortie 2 = refus, raison renvoyée à l'agent.
-   Le crochet est le même binaire que l'app (`Steno.app/Contents/MacOS/steno-app policy-hook …`)
-   ou la CLI (`steno policy-hook …`).
+Read-only, in three layers:
+1. `dontAsk`: any tool not listed in `--allowedTools` is refused without asking.
+2. `--disallowedTools` + `permissions.deny` (project and `--settings`): writing, web, sub-agents.
+3. **`PreToolUse` hook** (`<Sténo executable> policy-hook <policy.json>`) called before
+   **every** tool: denied MCP patterns, write words in the tool name
+   (`addOrEditJiraIssueComment`, `executeWrite`…), connectors not enabled, shell commands
+   not on the list (`;`, `>`, `$(`… refused), paths outside the ticked repositories, call budget
+   (15 live, 30 for correlation). Exit code 2 = refused, reason sent back to the agent.
+   The hook is the same binary as the app (`Steno.app/Contents/MacOS/steno-app policy-hook …`)
+   or the CLI (`steno policy-hook …`).
 
 The hook also refuses `$` outside single quotes and `(` `)` outside quotes; options that run a
 program or write a file (`--pre`, `-exec`, `-delete`, `sort -o`, `git grep -O`…) or follow
@@ -146,61 +146,61 @@ Its limits (256 KB, 1,000 entries per list, entries of 1 to 200 characters on on
 made of letters, digits, spaces and `- _ . / : = + @`) are in [contracts](contracts.md#policy-file):
 a file out of them is refused as a whole, never read in part.
 
-Sortie : `system/init` (session, modèle), `assistant` (`tool_use` → outils utilisés), `user`
-(`tool_result` en erreur → outil refusé, retiré de `tools_used`), `result` (réponse finale).
+Output: `system/init` (session, model), `assistant` (`tool_use` → tools used), `user`
+(`tool_result` with an error → tool refused, removed from `tools_used`), `result` (final answer).
 
-Connecteurs : `claude mcp list` (« nom: cible - ✓ Connected »). Les connecteurs du compte
-Claude (« claude.ai Atlassian ») apparaissent dans les outils sous `mcp__claude_ai_Atlassian__…`.
-**Spike S3** : vérifier qu'ils sont bien disponibles en mode `-p` sur la version installée ;
-sinon plan B : `claude mcp add --transport http <nom> <url>`.
+Connectors: `claude mcp list` (« name: target - ✓ Connected »). The Claude account's connectors
+(« claude.ai Atlassian ») appear among the tools as `mcp__claude_ai_Atlassian__…`.
+**Spike S3**: check that they are indeed available in `-p` mode with the installed version;
+otherwise plan B: `claude mcp add --transport http <name> <url>`.
 
-## Modèle et niveau de réflexion par usage
+## Model and reasoning level per use
 
-Réglages → Agent IA → « Modèles et réflexion » : pour **Recherches et corrélation**
-(`tiers.search`), **Compte rendu** (`tiers.summary`) et **Notes et récapitulatifs**
-(`tiers.quick`), on choisit l'agent, le modèle (liste lue depuis le CLI quand il sait la
-fournir, saisie libre sinon) et le niveau de réflexion.
+Settings → AI agent → "Models and reasoning": for **Searches and correlation**
+(`tiers.search`), **Summary** (`tiers.summary`) and **Notes and recaps** (`tiers.quick`), the
+user picks the agent, the model (list read from the CLI when it can provide one, free entry
+otherwise) and the reasoning level.
 
-| Agent | Modèle | Liste des modèles | Réflexion |
+| Agent | Model | Model list | Reasoning |
 |---|---|---|---|
-| `claude-code` | `--model` | suggestions (alias `fable`, `opus`, `sonnet`, `haiku` + identifiants connus) | `--effort low\|medium\|high\|xhigh\|max` |
-| `codex` | `-m` | modèles cités dans `~/.codex/config.toml` (pas de commande de liste documentée) | `-c model_reasoning_effort="…"` (low…max, selon le modèle) |
-| `antigravity` | `--model` | `agy models` | `--effort low…max` (selon le modèle) |
-| `grok` | `-m` | `grok models` | `--effort` (low, medium, high, xhigh selon le modèle ; le CLI refuse un niveau non pris en charge) |
+| `claude-code` | `--model` | suggestions (aliases `fable`, `opus`, `sonnet`, `haiku` + known identifiers) | `--effort low\|medium\|high\|xhigh\|max` |
+| `codex` | `-m` | models named in `~/.codex/config.toml` (no documented list command) | `-c model_reasoning_effort="…"` (low…max, depending on the model) |
+| `antigravity` | `--model` | `agy models` | `--effort low…max` (depending on the model) |
+| `grok` | `-m` | `grok models` | `--effort` (low, medium, high, xhigh depending on the model; the CLI refuses a level it does not support) |
 | `gemini` | `-m` | free entry (no list) | — (not adjustable) |
 | `opencode` | `-m provider/model` | free entry (no list) | — (not adjustable) |
 | `custom` | `{model}` | — | `{effort}` |
 
-## `antigravity` (expérimental)
+## `antigravity` (experimental)
 
 ```
 agy -p "<short instruction naming the prompt file>" --output-format json [--model <slug>]
-    [--effort <niveau>] [--conversation <id>]
+    [--effort <level>] [--conversation <id>]
 ```
 
-Sortie : `{conversation_id, status, response, error, …}`. En mode non interactif, tout outil
-qui demande une approbation est refusé d'office ; on ne passe jamais
-`--dangerously-skip-permissions`. Fichier de consignes lu par le CLI non confirmé : les
-consignes sont incluses dans le fichier d'invite, que l'agent lit avec son outil de lecture. Doc : https://antigravity.google/docs/cli/reference/
+Output: `{conversation_id, status, response, error, …}`. In non-interactive mode, any tool that
+asks for approval is refused outright; `--dangerously-skip-permissions` is never passed. Which
+instructions file the CLI reads is not confirmed: the instructions are included in the prompt
+file, which the agent reads with its read tool. Docs: https://antigravity.google/docs/cli/reference/
 
-## `grok` (expérimental)
+## `grok` (experimental)
 
 ```
 grok -p "<short instruction naming the prompt file>" --output-format json --no-auto-update
      --disable-web-search --no-subagents
-     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Grep sans outils)
-     [-m <modèle>] [--effort <niveau>] [-s <uuid de session>]
+     --disallowed-tools Bash,Edit,MCPTool,WebFetch,WebSearch   # (+ Grep without tools)
+     [-m <model>] [--effort <level>] [-s <session uuid>]
 ```
 
 The instructions are in the prompt file rather than in `--rules` (an argument as well). `Read`
 stays allowed even for a task without tools, so that Grok can read that file; the file then
 asks it to use no other tool.
 
-Forme de la sortie JSON non documentée (lecture souple : `result`/`response`/`text`,
-`session_id`). Syntaxe de `--disallowed-tools` à vérifier (S3). Doc :
+The shape of the JSON output is not documented (lenient reading: `result`/`response`/`text`,
+`session_id`). `--disallowed-tools` syntax to check (S3). Docs:
 https://docs.x.ai/build/cli/reference
 
-## `codex` (expérimental)
+## `codex` (experimental)
 
 Experimental until spike S3 is run with a real `codex` (`docs/spikes.md`): the options below,
 `-c mcp_servers={}` included, come from the documentation and are only exercised against the
@@ -213,57 +213,58 @@ meeting), local refusal, summary. To mark it "supported" (`Support::Supported` i
 ```
 codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only
            -c mcp_servers={} -c approval_policy="never"
-           -C <run> --output-last-message <fichier> [-m <m>]
-           [-c model_reasoning_effort="<niveau>"] -
+           -C <run> --output-last-message <file> [-m <m>]
+           [-c model_reasoning_effort="<level>"] -
 ```
 
-- Bac à sable `read-only` : aucun fichier écrit, pas de réseau pour le shell.
-- Les dépôts lisibles sont listés dans l'invite (lecture autorisée partout en `read-only`).
-- MCP : pas de liste de refus par motif → **connecteurs non activables** ; `-c mcp_servers={}`
-  doit neutraliser les serveurs configurés : **À VÉRIFIER (S3)**.
-- Sortie JSONL : `thread.started` (identifiant de reprise), `item.completed`
-  (`agent_message`, `command_execution`, `mcp_tool_call`), `turn.failed` ; l'ancien format
-  `{"msg": …}` est aussi lu. La réponse finale vient de `--output-last-message`.
+- `read-only` sandbox: no file written, no network for the shell.
+- The readable repositories are listed in the prompt (reading is allowed everywhere in
+  `read-only`).
+- MCP: no deny list by pattern → **connectors cannot be enabled**; `-c mcp_servers={}` should
+  neutralize the configured servers: **TO CHECK (S3)**.
+- JSONL output: `thread.started` (resume id), `item.completed`
+  (`agent_message`, `command_execution`, `mcp_tool_call`), `turn.failed`; the former format
+  `{"msg": …}` is read too. The final answer comes from `--output-last-message`.
 
-## `gemini` (expérimental)
+## `gemini` (experimental)
 
 ```
 gemini --output-format json --approval-mode default
        --allowed-mcp-server-names steno-aucun-serveur [-m <m>]
-       [--include-directories <dépôt>…] -p "Réponds à la demande ci-dessus…"   # invite sur stdin
+       [--include-directories <repository>…] -p "Réponds à la demande ci-dessus…"   # prompt on stdin
 ```
 
-En mode non interactif, les outils qui demandent une approbation (écriture, shell) sont
-refusés ; aucun serveur MCP n'est autorisé. Sortie `{"response": …, "stats": …}` ou texte brut.
+In non-interactive mode, tools that ask for approval (writing, shell) are refused; no MCP
+server is allowed. Output `{"response": …, "stats": …}` or plain text.
 
 Reading the JSON output (Gemini CLI, Antigravity, Grok Build: `gemini::find_json_object`): the
 answer is the last top-level JSON object of stdout that has the expected keys, even when it spans
 several lines or when a notice or warning comes before or after it. Only when stdout holds no
 such object is the text kept as the answer.
 
-## `opencode` (expérimental)
+## `opencode` (experimental)
 
 ```
 opencode run --format json --agent steno-lecture|steno-sans-outil [-m provider/model]
              [--session <id>] "<short instruction>"     # prompt on stdin
 ```
 
-`opencode.json` dans le dossier d'exécution : `edit`, `webfetch` et `bash` refusés. The shell
+`opencode.json` in the run folder: `edit`, `webfetch` and `bash` denied. The shell
 stays off even for the read commands of `agent/policy.toml`: OpenCode matches its permissions
 on the command text, so `"find *": "allow"` would also allow `find . -delete` or
 `rg --pre ./x.sh`, and only Claude Code's `policy-hook` checks options, paths and the call
 budget. Searches use OpenCode's `read`, `grep`, `glob` and `list` tools, which are not limited
-to the ticked repositories. Sortie JSON en flux (parties `text`)
-ou texte brut. Every other tool (MCP included) is turned off with `"*": false`. The
+to the ticked repositories. Streamed JSON output (`text` parts) or plain text. Every other
+tool (MCP included) is turned off with `"*": false`. The
 `steno-sans-outil` agent (no tool) runs the tasks that need no tool, `steno-lecture` runs the
 searches.
 
 ## `custom`
 
-Modèle de commande saisi dans Réglages → Agent IA, lancé par `sh -c`. Variables :
-`{prompt_file}` (fichier contenant consignes + invite ; sinon envoyées sur stdin),
-`{model}`, `{effort}` (niveau de réflexion du palier, vide sinon), `{run_dir}`. La sortie
-standard est la réponse. Aucun connecteur.
+Command template entered in Settings → AI agent, run by `sh -c`. Placeholders:
+`{prompt_file}` (file holding instructions + prompt; otherwise they are sent on stdin),
+`{model}`, `{effort}` (the tier's reasoning level, empty otherwise), `{run_dir}`. Standard output
+is the answer. No connector.
 
 A placeholder may be written bare or inside quotes (`--input {prompt_file}`,
 `--input "{prompt_file}"`, `'{model}'`): the program receives the bare value either way. Sténo
@@ -278,7 +279,7 @@ Detection (Settings, `steno doctor`) looks up the command's program: past leadin
 
 ## Sténo in the user's agent (`steno skill install`)
 
-Outside the adapters, `steno skill install` (or Settings → Agent → "Sténo dans votre agent")
+Outside the adapters, `steno skill install` (or Settings → Agent → "Sténo in your agent")
 copies the skill to `~/.claude/skills/steno` and `~/.agents/skills/steno`, and declares Sténo's
 own read-only MCP server, `<path of steno> mcp`, in the agent CLIs that can do it from the command
 line (`crates/steno-core/src/agents/skill.rs`). A registration that runs another command (a
@@ -323,12 +324,12 @@ error through, the patterns are the conservative ones above (429, "rate limit", 
 "quota", `RESOURCE_EXHAUSTED`, credits). A server overload (529) or a context window that is too
 small is not a quota. A reset time already past or more than 8 days away is ignored (backoff).
 
-## Tester un adaptateur
+## Testing an adapter
 
 ```bash
-steno doctor            # détection et version de chaque agent utilisé, politique (test local)
-steno doctor --live     # + test réel : l'agent des recherches, avec leurs connecteurs, doit refuser « poste sur Slack »
-cargo test -p steno-cli --test acceptance   # avec le faux `claude` de fixtures/fake-bin
+steno doctor            # detection and version of each agent in use, policy (local test)
+steno doctor --live     # + real test: the searches' agent, with their connectors, must refuse « poste sur Slack »
+cargo test -p steno-cli --test acceptance   # with the fake `claude` of fixtures/fake-bin
 ```
 
 ## `local`
@@ -387,7 +388,8 @@ nice -n 10 steno-llm generate --model <data>/models/llm/<file>.gguf --job -
   starts between two of its steps (it then starts over later); it runs at a lower priority
   (`nice -n 10`, all cores but one). A step already running when listening starts goes on to its
   end at that lower priority, so live transcription can be slowed down for that long. At most 8
-  parts (longer meetings fail with « réunion trop longue pour le modèle local ») and 6 hours per
+  parts (longer meetings fail with « réunion trop longue pour le modèle local », "meeting too
+  long for the local model") and 6 hours per
   summary.
 - `detect`: installed when the helper is found and a model of the catalogue is downloaded.
 
