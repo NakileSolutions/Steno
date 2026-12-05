@@ -118,7 +118,8 @@ fn commands() -> Vec<SidecarCommand> {
         SidecarCommand::Mute { on: false },
         SidecarCommand::Pause,
         SidecarCommand::Resume,
-        SidecarCommand::WakeTest { seconds: 8 },
+        // Built from its JSON so that a new optional field does not break this list.
+        serde_json::from_str(r#"{"cmd":"wake_test","seconds":8}"#).unwrap(),
         SidecarCommand::Diarize { meeting_id: s("2026-11-26-daily"), audio_dir: s("/tmp/steno/2026-11-26-daily"), file: None },
         SidecarCommand::Diarize {
             meeting_id: s("2026-11-27-atelier"),
