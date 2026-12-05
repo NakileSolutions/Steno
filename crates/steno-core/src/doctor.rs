@@ -515,15 +515,14 @@ fn agent_row_name(u: &AgentUse, alone: bool, lang: &str) -> String {
 /// detected once, then the connectors of the search agent: live searches and correlation are
 /// the runs that get connectors.
 pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> {
-    let projects: Vec<(String, TierChoices)> = inner
-        .db
-        .list_projects(false)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| p.project)
-        .filter(|p| !p.confidential)
-        .filter_map(|p| Some((p.name, p.agent?)))
-        .collect();
+    let tr = |fr: &str, en: &str| crate::i18n::tr(s.lang(), fr, en);
+    // Projects that cannot be read: the settings' agents are still checked, theirs are not.
+    let (projects, unread): (Vec<(String, TierChoices)>, _) = match inner.db.list_projects(false) {
+        Ok(list) => {
+            (list.into_iter().map(|p| p.project).filter(|p| !p.confidential).filter_map(|p| Some((p.name, p.agent?))).collect(), None)
+        }
+        Err(e) => (vec![], Some(e)),
+    };
     let used = agents_in_use(s, &projects);
     let alone = matches!(used.as_slice(), [u] if u.projects.is_empty());
     let mut v = vec![];
@@ -544,6 +543,17 @@ pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> 
                 Some("Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA."),
             ));
         }
+    }
+    if let Some(e) = unread {
+        v.push(item(
+            &tr("Agents des projets", "Projects' agents"),
+            "warn",
+            tr(
+                &format!("projets illisibles, leurs agents ne sont pas vérifiés : {e}"),
+                &format!("unreadable projects, their agents are not checked: {e}"),
+            ),
+            None,
+        ));
     }
     if !s.agent.local_only()
         && let Ok(a) = inner.adapter_in(s, Tier::Search)
@@ -991,6 +1001,21 @@ mod tests {
         let connectors = items.iter().find(|i| i.name == "Connecteurs").unwrap();
         assert_eq!(connectors.message, "Fake: 0 detected, 0 enabled", "the search agent's connectors");
         assert_eq!(crate::i18n_messages::localize("en", &connectors.message), connectors.message);
+    }
+
+    /// Projects that cannot be read are reported, not taken for "no project": the settings'
+    /// agents are still checked.
+    #[tokio::test]
+    async fn unreadable_projects_are_reported() {
+        let core = core_in("en");
+        let main = fake();
+        uses(&core, |a| a.provider = main.id.clone());
+        core.inner.db.with(|c| c.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE projects;")).unwrap();
+        let items = agent_items(&core.inner, &core.settings()).await;
+        assert_eq!(agent_rows(&items), [("AI agent".to_string(), "ok".to_string())]);
+        let unread = items.iter().find(|i| i.name == "Projects' agents").unwrap();
+        assert_eq!(unread.status, "warn");
+        assert!(unread.message.starts_with("unreadable projects, their agents are not checked: "), "{}", unread.message);
     }
 
     /// With the local AI as the main engine only summaries run: the other usages' agent is not
