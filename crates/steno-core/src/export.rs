@@ -162,7 +162,7 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> 
 /// meeting has not switched to confidential in the meantime, and once more after the rename:
 /// a meeting made confidential or deleted while the file was being moved into place loses it,
 /// whichever of this check and the removal that follows the switch comes last.
-/// `lang`: the interface language, for the title line (see [`meeting_export`]).
+/// `lang`: the interface language, for the title line (see `meeting_export`).
 pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<PathBuf>> {
     let Some(p) = auto_export_path(dir, id) else {
         bail!("identifiant de réunion invalide");
@@ -205,7 +205,7 @@ pub(crate) fn remove_auto_export(dir: &Path, id: &str) {
 }
 
 /// Writes `<dir>/<id>.<extension>` in the given format (see [`FORMATS`]) and returns the path.
-/// `lang`: the interface language, for the title line (see [`meeting_export`]).
+/// `lang`: the interface language, for the title line (see `meeting_export`).
 pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str, lang: &str) -> Result<PathBuf> {
     if !crate::paths::valid_meeting_id(id) {
         anyhow::bail!("identifiant de réunion invalide");
