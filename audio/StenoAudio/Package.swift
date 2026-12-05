@@ -19,7 +19,8 @@ let package = Package(
         // FluidAudio (Apache 2.0): Parakeet TDT v3, Silero VAD, offline diarization.
         // Its API changes between minor versions (0.x), so stay on 0.18.x: a plain
         // `swift package update` must not pull a 0.19 that breaks the build. Package.resolved
-        // pins the exact version. Moving to a new minor is a deliberate change (check the
+        // pins the exact version (`make sidecar` and CI fail when it is stale: Makefile,
+        // swift-resolved). Moving to a new minor is a deliberate change (check the
         // API notes at the top of FluidAudioBackend.swift).
         .package(url: "https://github.com/FluidInference/FluidAudio.git", .upToNextMinor(from: "0.18.4")),
     ],

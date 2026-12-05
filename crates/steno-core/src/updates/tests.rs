@@ -278,6 +278,23 @@ fn ci_and_releases_build_with_one_pinned_rust() {
 }
 
 #[test]
+fn swift_builds_use_the_pinned_fluidaudio() {
+    // Package.swift accepts a range of FluidAudio versions: a stale Package.resolved must fail
+    // the build, not be silently resolved again to the newest tag of the day (#254).
+    let check = "swift package --force-resolved-versions resolve";
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains(&format!("swift-resolved:\n\tcd audio/StenoAudio && {check}\n")), "Makefile: swift-resolved");
+    assert!(
+        makefile.contains("ifeq ($(UNAME),Darwin)\nsidecar test-swift: swift-resolved\nendif"),
+        "make sidecar (release.yml) skips the check"
+    );
+    // In CI, before the first `swift build`, which would otherwise re-resolve and rewrite the file.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let (checked, built) = (ci.find(check), ci.find("run: swift build"));
+    assert!(checked.is_some() && checked < built, "ci.yml: the check runs before swift build");
+}
+
+#[test]
 fn every_workflow_job_has_a_timeout() {
     // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
     // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
