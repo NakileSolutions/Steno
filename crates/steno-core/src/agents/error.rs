@@ -30,7 +30,8 @@ pub(crate) enum AgentError {
     /// The agent wrote more than the output limit, or one of its output lines was dropped:
     /// parsing what is left could give a wrong answer.
     OutputTooLarge { agent: &'static str },
-    /// The agent exited with a failure: exit code and the end of its stderr (or stdout).
+    /// The agent exited with a failure: exit code (`None`: stopped by a signal) and the end of its
+    /// stderr (`ProcOutput::failure`), empty when there was nothing usable.
     Exited { agent: &'static str, code: Option<i32>, output: String },
     /// The agent ran but reported an error itself (error result or error event).
     Reported { message: String },
@@ -273,7 +274,13 @@ impl fmt::Display for AgentError {
             AgentError::OutputTooLarge { agent } => {
                 write!(f, "{agent} : sortie trop volumineuse (plus de {} Mio)", STDOUT_MAX_BYTES / (1024 * 1024))
             }
-            AgentError::Exited { agent, code, output } => write!(f, "{agent} a échoué (code {code:?}) : {output}"),
+            AgentError::Exited { agent, code, output } => {
+                let output = if output.is_empty() { "aucun message d'erreur" } else { output };
+                match code {
+                    Some(code) => write!(f, "{agent} a échoué (code {code}) : {output}"),
+                    None => write!(f, "{agent} a échoué (arrêt par un signal) : {output}"),
+                }
+            }
             AgentError::QuotaExhausted { agent, .. } => write!(f, "{agent} : quota épuisé"),
         }
     }
@@ -291,14 +298,20 @@ mod tests {
         assert_eq!(AgentError::NotFound { agent: "Claude Code", bin: "claude" }.to_string(), "Claude Code (« claude ») introuvable");
         assert_eq!(AgentError::TimedOut { agent: "Codex" }.to_string(), "Codex : délai dépassé");
         assert_eq!(AgentError::OutputTooLarge { agent: "Codex" }.to_string(), "Codex : sortie trop volumineuse (plus de 16 Mio)");
-        assert_eq!(AgentError::exited("Gemini CLI", Some(2), "boom".into()).to_string(), "Gemini CLI a échoué (code Some(2)) : boom");
+        assert_eq!(AgentError::exited("Gemini CLI", Some(2), "boom".into()).to_string(), "Gemini CLI a échoué (code 2) : boom");
+        assert_eq!(AgentError::exited("Codex", Some(1), "x".into()).to_string(), "Codex a échoué (code 1) : x");
+        // Killed by a signal (no exit code), with nothing on stderr.
+        assert_eq!(
+            AgentError::exited("Codex", None, String::new()).to_string(),
+            "Codex a échoué (arrêt par un signal) : aucun message d'erreur"
+        );
     }
 
     #[test]
     fn lost_session_is_told_apart() {
         let e = AgentError::exited("Claude Code", Some(1), "No conversation found with session ID: 42".into());
         assert!(matches!(e, AgentError::SessionNotFound { .. }));
-        assert_eq!(e.to_string(), "Claude Code a échoué (code Some(1)) : No conversation found with session ID: 42");
+        assert_eq!(e.to_string(), "Claude Code a échoué (code 1) : No conversation found with session ID: 42");
         assert!(matches!(AgentError::reported("Codex", "Session abc not found".into()), AgentError::SessionNotFound { .. }));
         assert!(matches!(AgentError::reported("Codex", "model not supported".into()), AgentError::Reported { .. }));
     }
