@@ -41,6 +41,8 @@ description: Checks to run before opening or updating a pull request on Sténo �
    - API command added or changed → `api-command` skill;
    - schema or setting changed → `migration` skill;
    - user-visible behavior changed → `README.md` and `README.fr.md`; interface changed → `docs/contracts.md`.
+     Both READMEs keep the same `##` / `###` headings in the same order: compare
+     `grep '^##' README.md` with `grep '^##' README.fr.md`.
 7. **Signed commits**: `git log --show-signature origin/main..` (`main` rejects unsigned commits).
 8. **PR**: `gh pr create` with an English, user-facing title and a description with
    *What*, *Why*, *How it was tested* (commands run, manual checks on macOS or Linux), and *Watch out
