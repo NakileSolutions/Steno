@@ -250,11 +250,30 @@ its own vendor, under its own configuration, and is not listed here):
 
 ### The agent only reads
 
-- The agent runs read-only: write tools denied, shell commands limited to an allowlist, reads
-  limited to the repositories you ticked. Claude Code enforces all of this through the hook
-  below. Other agents get what their CLI can enforce: OpenCode runs without any shell (its
-  permissions match the command text, so they cannot refuse `find -exec` once `find` is
-  allowed), and their read tools may reach files outside the ticked repositories.
+Sténo asks every agent CLI to stay read-only, but each one enforces only what its own options
+allow. Only Claude Code goes through Sténo's own check (the `policy-hook` below); for the other
+agents, the limits on what they read and the tool-call budget are only stated in the prompt.
+
+| Agent | Writing files | Shell | Reads limited to the ticked repositories | Repository exclusions | Tool-call budget | Connectors (MCP) |
+|---|---|---|---|---|---|---|
+| Claude Code | Denied (write tools refused, hook) | Allowlisted read commands; options, expansions and paths checked by the hook | Yes, checked by the hook (symbolic links resolved) | Yes, on direct reads (see below) | Yes, counted by the hook | Ticked connectors only; write tools denied by the hook |
+| Codex | Denied (`--sandbox read-only`) | Any command, inside the read-only sandbox (no file written, no network) | No: the sandbox can read the whole disk | No | No, prompt only | None (`-c mcp_servers={}`) |
+| Gemini CLI (experimental) | Denied by the CLI (tools that need an approval are refused in non-interactive mode) | None (refused by the same rule) | Not by Sténo: the repositories are passed with `--include-directories`, and any further limit is Gemini CLI's own | No | No, prompt only | None (no MCP server allowed) |
+| OpenCode (experimental) | Denied (`opencode.json`) | None | No: its `read`, `grep`, `glob` and `list` tools are not limited | No | No, prompt only | None (every other tool off) |
+| Grok Build (experimental) | Denied (`--disallowed-tools Edit`…) | None (`Bash` disallowed) | No: its read tools are not limited | No | No, prompt only | None (`MCPTool` disallowed) |
+| Antigravity (experimental) | Denied by the CLI (tools that need an approval are refused in non-interactive mode) | None (refused by the same rule) | No | No | No, prompt only | Not enabled by Sténo (no option turns off the servers set up in the CLI) |
+| Custom command | Not controlled | Not controlled | No | No | No, prompt only | Not enabled by Sténo (not controlled) |
+
+- "Claude Code only" therefore applies to: the shell allowlist, the limit to the ticked
+  repositories, the repository exclusions, the tool-call budget and connectors. Settings shows
+  "Enforced with Claude Code only" next to both budgets (AI agent → Limits, Correlation →
+  Budget) when "Searches and correlation" uses another agent. Pick Claude Code for searches and correlation if a ticked repository must be
+  the only thing the agent can read.
+- OpenCode runs without any shell even for the allowlisted commands: its permissions match the
+  command text, so they cannot refuse `find -exec` once `find` is allowed.
+- The protections of Codex, Gemini CLI, Grok Build and Antigravity are those of their CLI, as
+  described in `docs/adapters.md`; Sténo does not check their tool calls.
+- The local AI (summaries only) gets no tool, no shell, no connector and no network access.
 - Grok and Antigravity take the prompt in a mode 600 file of the run folder, not on their
   command line, where other accounts of the computer could read it.
 - For Claude Code, every tool call goes through a hook (`steno policy-hook`) that denies write
@@ -269,7 +288,7 @@ its own vendor, under its own configuration, and is not listed here):
   reads (a file that is read, named in a command or matched by a `Glob` pattern), not a
   barrier: a recursive search or the Git history (`git log -p`, `git diff`) can still show
   their content, shell wildcards (`*.pe?`, `key.pe[m]`) are not matched against them, and only
-  Claude Code applies them (Codex and OpenCode have no per-file filter).
+  Claude Code applies them (no other agent has a per-file filter).
 - A symbolic link committed inside a ticked repository that points outside it can still be
   reached through a shell wildcard: only tick repositories you trust.
 - Data folders are mode 700; prompt and run settings files are mode 600.

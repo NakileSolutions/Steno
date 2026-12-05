@@ -43,6 +43,7 @@ const en: Record<string, string> = {
   'Limites': 'Limits',
   'Tâches IA en parallèle': 'Parallel AI tasks',
   'Appels d’outils par demande': 'Tool calls per request',
+  'Appliqué avec Claude Code seulement': 'Enforced with Claude Code only',
   'Contexte envoyé (secondes)': 'Context sent (seconds)',
   'Clé API': 'API key',
   'Autoriser l’utilisation d’une clé API': 'Allow using an API key',

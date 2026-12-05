@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
-  import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents } from '../../lib/agents';
+  import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents, toolBudgetUnenforced } from '../../lib/agents';
   import { modelLists } from '../../lib/models.svelte';
   import type { AgentInfo, Settings, SkillStatus, TestAgentResult } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
@@ -166,7 +166,11 @@
   <div class="field-label">{t('Limites')}</div>
   <div class="field-body grid3">
     <label><span class="small muted">{t('Tâches IA en parallèle')}</span><input class="input" type="number" min="1" max="4" bind:value={settings.agent.max_parallel} /></label>
-    <label><span class="small muted">{t('Appels d’outils par demande')}</span><input class="input" type="number" min="1" max="50" bind:value={settings.agent.live_tool_budget} /></label>
+    <div class="cell">
+      <label class="small muted" for="live-budget">{t('Appels d’outils par demande')}</label>
+      {#if toolBudgetUnenforced(settings.agent)}<span id="live-budget-hint" class="faint small">{t('Appliqué avec Claude Code seulement')}</span>{/if}
+      <input id="live-budget" class="input" type="number" min="1" max="50" bind:value={settings.agent.live_tool_budget} aria-describedby={toolBudgetUnenforced(settings.agent) ? 'live-budget-hint' : undefined} />
+    </div>
     <label><span class="small muted">{t('Contexte envoyé (secondes)')}</span><input class="input" type="number" min="10" max="900" step="10" bind:value={settings.agent.live_context_seconds} /></label>
   </div>
 </div>
@@ -269,7 +273,7 @@
   .notice { display: flex; gap: 7px; align-items: flex-start; margin: 10px 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text-2); line-height: 1.5; }
   .notice :global(.icon) { margin-top: 3px; flex: none; color: var(--accent-text); }
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
-  .grid3 label { display: flex; flex-direction: column; gap: 4px; }
+  .grid3 > label, .grid3 > .cell { display: flex; flex-direction: column; gap: 4px; }
   .skill-list { margin: 0 0 6px; padding-left: 18px; line-height: 1.6; }
   .skill-list code { font-size: 0.92em; }
 </style>

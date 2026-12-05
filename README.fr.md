@@ -479,6 +479,8 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le
   feraient passer de votre abonnement à la facturation à l'usage, sauf activation explicite.
+  La limite de lecture aux dépôts cochés et le budget d'appels d'outils ne sont appliqués
+  qu'avec Claude Code (tableau par agent dans [`SECURITY.md`](SECURITY.md#the-agent-only-reads), en anglais).
 - **Prévenez les participants** que la réunion est transcrite : Sténo propose un message prêt
   à coller dans le chat de l'appel (dans la langue de l'interface tant que vous ne le modifiez pas). Selon votre pays et votre contexte, leur consentement peut
   être obligatoire (RGPD en Europe).
