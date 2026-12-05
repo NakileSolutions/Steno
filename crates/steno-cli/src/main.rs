@@ -61,11 +61,15 @@ enum Cmd {
         /// Recherche croisée (code, Jira, Confluence, Datadog) au lieu de l'historique.
         #[arg(long)]
         croisee: bool,
-        /// Réunion de rattachement (recherche croisée).
-        #[arg(long)]
+        /// Réunion de rattachement (recherche croisée seulement).
+        // Without `--croisee` the question is answered from the whole history: refused rather
+        // than ignored. clap skips `requires` when a conflicting argument (`--no-ai`) is
+        // present, hence the explicit conflict.
+        #[arg(long, requires = "croisee", conflicts_with = "no_ai")]
         meeting: Option<String>,
-        /// N'affiche que les résultats plein texte, sans appel IA.
-        #[arg(long)]
+        /// N'affiche que les résultats plein texte, sans appel IA (historique seulement).
+        // The cross-meeting search is an agent call: refused rather than run anyway.
+        #[arg(long, conflicts_with = "croisee")]
         no_ai: bool,
         #[arg(long, default_value_t = 300)]
         timeout: u64,
