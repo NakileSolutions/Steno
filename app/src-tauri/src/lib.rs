@@ -741,8 +741,6 @@ mod tests {
     #[test]
     fn core_commands_run_off_the_main_thread() {
         const MAIN_THREAD: &[&str] = &[
-            // `app.restart()` tears down the tray icon and the windows before relaunching.
-            "restart_app",
             // Only a send on the live session's channel, and the order matters: holding the
             // aside button sends on then off back to back, which the async runtime could swap.
             "set_aside",
