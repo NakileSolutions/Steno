@@ -62,13 +62,32 @@ export function dayLabel(iso: string): string {
   return cap(dtf(O_DAY).format(d));
 }
 
+/** « Lun », « Mar »… */
+const shortWeekday = (d: Date) => cap(dtf({ weekday: 'short' }).format(d).replace('.', ''));
+
 export function relDay(iso: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
   const diff = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
   if (diff === 0) return time(iso);
   if (diff === 1) return t('Hier');
-  if (diff < 7) return cap(dtf({ weekday: 'short' }).format(d).replace('.', ''));
+  if (diff < 7) return shortWeekday(d);
+  return shortDate(iso);
+}
+
+/**
+ * Day of an upcoming meeting, without its time (the rows add it): « Aujourd'hui », « Demain »,
+ * the weekday within the coming week, a date beyond (#447). A planned meeting stays listed for a
+ * day after its start: « Hier ».
+ */
+export function upcomingDay(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  const ahead = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400000);
+  if (ahead === 0) return t("Aujourd'hui");
+  if (ahead === 1) return t('Demain');
+  if (ahead === -1) return t('Hier');
+  if (ahead > 1 && ahead < 7) return shortWeekday(d);
   return shortDate(iso);
 }
 

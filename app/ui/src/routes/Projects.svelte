@@ -6,7 +6,7 @@
   import type { ProjectSuggestion } from '../lib/types';
   import SuggestionDialog from '../lib/components/SuggestionDialog.svelte';
   import { projects, loadProjects } from '../lib/projects.svelte';
-  import { relDay } from '../lib/format';
+  import { relDay, upcomingDay } from '../lib/format';
   import { promptDialog, toast, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import ProjectDetail from './ProjectDetail.svelte';
@@ -188,7 +188,7 @@
             <div class="row meta">
               <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
               {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
-              {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {relDay(p.next_meeting_at)}</span>{/if}
+              {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {upcomingDay(p.next_meeting_at)}</span>{/if}
               {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
             </div>
           </a>

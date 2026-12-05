@@ -5,7 +5,7 @@
   import type { MeetingFilter, MeetingSummary, Upcoming } from '../lib/types';
   import { navigate } from '../lib/router.svelte';
   import PlanDialog from '../lib/components/PlanDialog.svelte';
-  import { cleanSnippet, debounce, duration, highlight, isoDate, relDay, time } from '../lib/format';
+  import { cleanSnippet, debounce, duration, highlight, isoDate, time, upcomingDay } from '../lib/format';
   import { groupByDay } from '../lib/group';
   import { meetingCallChip } from '../lib/listening';
   import { prefs } from '../lib/prefs.svelte';
@@ -251,7 +251,7 @@
             <a class="mitem planned" class:sel={selected === p.id} href={href(`/meetings/${p.id}`)}>
               <div class="row top">
                 <span class="title grow ellipsis">{p.title ?? t('Réunion sans titre')}</span>
-                <span class="when">{relDay(p.started_at)} · {time(p.started_at)}</span>
+                <span class="when">{upcomingDay(p.started_at)} · {time(p.started_at)}</span>
               </div>
               <div class="row meta"><span class="pill acc"><Icon name="calendar" size={11} /> {t('Prévue')}</span></div>
             </a>
@@ -260,7 +260,7 @@
             <div class="mitem event">
               <div class="row top">
                 <span class="title grow ellipsis">{e.title || t('Sans titre')}</span>
-                <span class="when">{relDay(e.start)} · {time(e.start)}</span>
+                <span class="when">{upcomingDay(e.start)} · {time(e.start)}</span>
               </div>
               <div class="row meta">
                 <span class="pill"><Icon name="calendar" size={11} /> {e.calendar ?? t('Calendrier')}</span>

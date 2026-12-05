@@ -6,7 +6,7 @@
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
-  import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
+  import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
   import { groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
@@ -633,7 +633,7 @@
           {#each planned as m (m.id)}
             <div class="mrow">
               <a class="grow mlink" href={href(`/meetings/${m.id}`)}><span class="title ellipsis">{m.title ?? t('Réunion sans titre')}</span></a>
-              <span class="when">{relDay(m.started_at)} · {time(m.started_at)}</span>
+              <span class="when">{upcomingDay(m.started_at)} · {time(m.started_at)}</span>
             </div>
           {/each}
         {/if}
