@@ -1483,7 +1483,7 @@ export function createMockBackend(): Backend {
       return null;
     },
     list_decisions: (a) =>
-      clone(meetings.flatMap((s) => s.decisions).filter((d) => !a.since || d.created_at >= (a.since as string))
+      clone(meetings.flatMap((s) => s.decisions.map((d) => ({ ...d, meeting_title: s.meeting.title }))).filter((d) => !a.since || d.created_at >= (a.since as string))
         .filter((d) => !a.projectId || projectOfMeeting(d.meeting_id) === Number(a.projectId))
         .sort((x, y) => y.created_at.localeCompare(x.created_at))),
     list_projects: (a) =>
