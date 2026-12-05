@@ -2,7 +2,7 @@
   import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
@@ -202,7 +202,17 @@
     await save({ context: contextText });
   }
 
-  async function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}) {
+  // Saves are sent one at a time, each built on the previous answer: an older one can never
+  // land after a newer one and undo it.
+  let saveQueue: Promise<void> = Promise.resolve();
+  function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}): Promise<void> {
+    clearTimeout(contextTimer);
+    const run = saveQueue.then(() => saveNow(patch));
+    saveQueue = run;
+    return run;
+  }
+
+  async function saveNow(patch: { name?: string; context?: string; template?: string | null; language?: string | null }) {
     if (!project) return;
     const name = patch.name ?? project.name;
     const context = patch.context ?? contextText;
@@ -215,9 +225,10 @@
     }
     try {
       project = await api.updateProject(id, name, context, template, language);
-      // Text typed while the save was on its way stays (it is saved on the next blur).
+      // Text typed while the save was on its way stays (it is saved after the next pause).
       if (contextText.trim() === context.trim()) {
-        contextText = project.context;
+        // The field being typed in keeps its text as is (a trailing space, for instance).
+        if (document.activeElement?.id !== `pctx-${id}`) contextText = project.context;
         contextDirty = false;
       }
       await loadProjects();
@@ -225,6 +236,18 @@
       toastError(e);
     }
   }
+
+  // Base context: saved once the user pauses typing, on leaving the field, and when the page
+  // goes away (a shortcut or a route change can remove the field without a blur).
+  let contextTimer: ReturnType<typeof setTimeout> | undefined;
+  function contextInput() {
+    contextDirty = true;
+    clearTimeout(contextTimer);
+    contextTimer = setTimeout(() => void save(), 1000);
+  }
+  onDestroy(() => {
+    if (contextDirty) void save();
+  });
 
   // Installed agents, read once the Settings tab is opened (detection runs the CLIs).
   $effect(() => {
@@ -906,7 +929,7 @@
             class="input"
             rows="6"
             bind:value={contextText}
-            oninput={() => (contextDirty = true)}
+            oninput={contextInput}
             onblur={() => save()}
             placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
           ></textarea>
