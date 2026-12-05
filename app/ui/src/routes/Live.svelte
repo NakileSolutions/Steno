@@ -5,24 +5,28 @@
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
+  import { sidecarLabel } from '../lib/sidecar';
   import type { AudioDevice } from '../lib/types';
-  import { consentToCopy, prefs, stopHint } from '../lib/prefs.svelte';
+  import { noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
   import { href, navigate } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
-  import { copyText, promptDialog, toast, toastError } from '../lib/ui.svelte';
+  import { promptDialog, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
   import Waveform from '../lib/components/Waveform.svelte';
+  import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
+  import { apiError } from '../lib/errors';
 
   const s = $derived(live.s);
   const meeting = $derived(s.meeting);
@@ -121,33 +125,65 @@
     }
   }
 
+  /** Load in flight, and what events changed meanwhile (merged into its snapshot, #484). */
+  let loading: { id: string; segs: Segment[]; deleted: Set<number>; reqs: Request[] } | null = null;
+  /** The last load failed: shown with a retry button, and retried on its own with a growing delay. */
+  let loadError = $state<{ id: string; message: string } | null>(null);
+  let failures = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
   /** `resync`: reload after the event stream came back, without moving the reader. */
   async function loadMeeting(id: string, resync = false) {
-    loadedFor = id;
+    clearTimeout(retryTimer);
+    const run = { id, segs: [] as Segment[], deleted: new Set<number>(), reqs: [] as Request[] };
+    loading = run;
     try {
       const [segs, d] = await Promise.all([api.getTranscript(id, true), api.getMeeting(id)]);
-      if (loadedFor !== id) return;
-      segments = segs;
+      if (loading !== run) return;
+      // Sentences and requests received during the calls may be missing from the snapshot.
+      for (const seg of run.segs) if (!segs.some((x) => x.id === seg.id)) insertChrono(segs, seg);
+      for (const r of run.reqs) if (!d.requests.some((x) => x.id === r.id)) d.requests.push(r);
+      segments = run.deleted.size ? segs.filter((x) => !run.deleted.has(x.id)) : segs;
       speakers = d.speakers;
       requests = d.requests;
+      loadedFor = id;
+      loadError = null;
+      failures = 0;
       if (!resync) stick = true;
       if (!stick) return;
       await tick();
       scrollBottom(false);
     } catch (e) {
-      toastError(e);
+      if (loading !== run) return;
+      loadError = { id, message: apiError(e).message };
+      failures++;
+      const again = resync || loadedFor === id;
+      retryTimer = setTimeout(() => {
+        if (meeting?.id === id) loadMeeting(id, again);
+      }, Math.min(30_000, 1000 * 2 ** (failures - 1)));
+    } finally {
+      if (loading === run) loading = null;
     }
+  }
+  const loadFailed = $derived(loadError && loadError.id === meeting?.id ? loadError.message : null);
+  function retryLoad() {
+    failures = 0;
+    if (meeting) loadMeeting(meeting.id, loadedFor === meeting.id);
   }
 
   $effect(() => {
-    const id = meeting?.id ?? null;
-    if (id && id !== loadedFor) loadMeeting(id);
+    const id = meetingId;
+    if (id && id !== loadedFor && loading?.id !== id) {
+      failures = 0;
+      loadMeeting(id);
+    }
   });
 
   onMount(() => {
     const uns = [
       onEvent('steno://segment', async (seg) => {
         if (seg.meeting_id !== meeting?.id) return;
+        if (loading?.id === seg.meeting_id) loading.segs.push(seg);
         // Une phrase déjà affichée peut revenir mise à jour (rattachée à une demande, écho…).
         const i = segments.findIndex((x) => x.id === seg.id);
         if (i >= 0) {
@@ -163,10 +199,13 @@
         } else unseen++;
       }),
       onEvent('steno://segment_deleted', ({ meeting_id, id }) => {
-        if (meeting_id === meeting?.id) segments = segments.filter((x) => x.id !== id);
+        if (meeting_id !== meeting?.id) return;
+        if (loading?.id === meeting_id) loading.deleted.add(id);
+        segments = segments.filter((x) => x.id !== id);
       }),
       onEvent('steno://request', (r) => {
         if (r.meeting_id !== meeting?.id) return;
+        if (loading?.id === r.meeting_id) loading.reqs.push(r);
         const i = requests.findIndex((x) => x.id === r.id);
         if (i >= 0) requests[i] = r;
         else requests.push(r);
@@ -178,6 +217,7 @@
     ];
     return () => {
       uns.forEach((u) => u());
+      clearTimeout(retryTimer);
       deletes.flush();
     };
   });
@@ -199,16 +239,22 @@
   const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
+  // A question being sent: a second Enter or click before the core answers would queue it twice.
+  let sending = $state(false);
   async function ask(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       const r = await api.ask(q, meeting?.id);
       if (!requests.some((x) => x.id === r.id)) requests.push(r);
+      if (loading?.id === r.meeting_id) loading.reqs.push(r);
       query = '';
     } catch (err) {
       toastError(err);
+    } finally {
+      sending = false;
     }
   }
 
@@ -283,38 +329,54 @@
   }
 
   // Rappel RGPD : prévenir les participants au début de chaque écoute (une fois par réunion).
-  let consentDismissed = $state<string | null>(null);
-  const showConsent = $derived(!!meeting && prefs.consentReminder && consentDismissed !== meeting.id && s.state !== 'processing');
-  async function copyConsent() {
-    const lang = projects.list.find((p) => p.id === meeting?.project_id)?.language;
-    if (await copyText(consentToCopy(lang))) {
-      toast(t('Message copié : collez-le dans le chat de l’appel.'));
-      consentDismissed = meeting?.id ?? null;
-    }
-  }
+  // Hidden here, it is hidden in the menu bar panel too (`consentReminder.svelte.ts`).
+  const showConsent = $derived(showConsentReminder(s));
 
-  async function setConf(on: boolean) {
+  async function setConf(input: HTMLInputElement) {
     try {
-      await api.setLiveConfidential(on);
+      await api.setLiveConfidential(input.checked);
     } catch (e) {
+      // Refused (e.g. confidential project): the meeting did not change, so nothing re-renders
+      // the switch; put it back on the real state.
+      input.checked = !!live.s.meeting?.confidential;
       toastError(e);
+      // Nothing changed: Svelte has nothing to write, so the switch is put back by hand.
+      input.checked = !!meeting?.confidential;
     }
   }
 
   // Aparté : maintenir le bouton (souris ou Espace).
+  // A plain activation with no pointer behind it (screen reader, Voice Control, Switch Control,
+  // keyboard-only assistive tools) toggles the aside instead (#266): such a click has
+  // `detail === 0`. A real pointer click (`detail >= 1`) always comes after a pointerdown and
+  // pointerup, already handled as a (short) hold, so it is ignored. Space and Enter are handled
+  // as a hold and their default click is prevented. A latched aside is not held, so blur and
+  // pointer events leave it on.
   let holding = false;
+  // Calls are sent one after the other: a quick press sends "on" then "off" a few milliseconds
+  // apart, and two calls in flight can be answered out of order (the aside would stay on).
+  let asideQueue: Promise<unknown> = Promise.resolve();
+  function sendAside(on: () => boolean) {
+    asideQueue = asideQueue.then(() => api.setAside(on()).catch(toastError));
+  }
   function asideOn() {
     if (holding) return;
     holding = true;
-    api.setAside(true).catch(toastError);
+    sendAside(() => true);
   }
   function asideOff() {
     if (!holding) return;
     holding = false;
-    api.setAside(false).catch(toastError);
+    sendAside(() => false);
+  }
+  function asideClick(e: MouseEvent) {
+    if (e.detail > 0) return;
+    const on = !s.aside;
+    sendAside(() => on);
   }
 </script>
 
+<LiveAnnouncer {micGone} />
 {#if meeting && s.state !== 'idle'}
   <div class="live">
     <header class="lbar hero-live" class:rec={s.state === 'listening'}>
@@ -334,14 +396,14 @@
             {/if}
             {#if micGone}<span class="chip micgone" title={missingInputLabel(prefs.inputDeviceName, prefs.inputDevice)}><Icon name="mic" size={11} />{t('micro par défaut')}</span>{/if}
             {#if s.pending_requests}<span class="pend"><span class="spin" aria-hidden="true"></span>{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
-            {#if s.sidecar !== 'running'}<span class="warn">{t('Audio : {state}', { state: s.sidecar })}</span>{/if}
+            {#if s.sidecar !== 'running'}<span class="warn">{sidecarLabel(s.sidecar)}</span>{/if}
           </p>
           <h1 class="ellipsis">{meeting.title ?? t('Réunion sans titre')}</h1>
         </div>
         {#if s.state !== 'processing'}
           <label class="check conf" title={t('Aucun appel à l’IA pour cette réunion')}>
             <Icon name="lock" size={14} /> {t('Confidentielle')}
-            <input class="switch" type="checkbox" role="switch" checked={meeting.confidential} onchange={(e) => setConf(e.currentTarget.checked)} />
+            <input class="switch" type="checkbox" role="switch" checked={meeting.confidential} onchange={(e) => setConf(e.currentTarget)} />
           </label>
           <button class="btn pausebtn" onclick={togglePause} disabled={busy} title={s.state === 'paused' ? t('Reprendre la transcription') : t('Mettre l’écoute en pause : rien n’est transcrit, la réunion continue')}>
             <Icon name={s.state === 'paused' ? 'play' : 'pause'} size={14} />{s.state === 'paused' ? t('Reprendre') : t('Pause')}
@@ -364,8 +426,8 @@
         <div class="consent" role="status">
           <Icon name="info" size={15} />
           <p class="grow">{t('Prévenez les participants que la réunion est transcrite.')}</p>
-          <button class="btn sm primary" onclick={copyConsent}><Icon name="copy" size={13} />{t('Copier le message')}</button>
-          <button class="btn sm ghost icon" onclick={() => (consentDismissed = meeting?.id ?? null)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
+          <button class="btn sm primary" onclick={() => copyConsent(meeting)}><Icon name="copy" size={13} />{t('Copier le message')}</button>
+          <button class="btn sm ghost icon" onclick={() => meeting && dismissConsent(meeting.id)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
       {#if s.state === 'paused'}<p class="paused-note small"><Icon name="pause" size={13} />{t('Écoute en pause : rien n’est transcrit jusqu’à la reprise.')}</p>{/if}
@@ -395,7 +457,7 @@
             class="btn aside"
             class:on={s.aside}
             aria-pressed={s.aside}
-            title={t('Maintenir pour parler en aparté : vos phrases sont privées et exclues du compte rendu')}
+            title={t('Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu')}
             onpointerdown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); asideOn(); }}
             onpointerup={asideOff}
             onpointercancel={asideOff}
@@ -403,6 +465,7 @@
             onkeydown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); asideOn(); } }}
             onkeyup={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); asideOff(); } }}
             onblur={asideOff}
+            onclick={asideClick}
           >
             <Icon name="hand" size={15} />
             {s.aside ? t('Aparté en cours…') : t('Maintenir pour un aparté')}
@@ -416,8 +479,18 @@
 
     <div class="body">
       <section class="tx" aria-label={t('Transcription en direct')}>
+        {#if loadFailed}
+          <div class="loaderr" role="alert">
+            <Icon name="warn" size={15} />
+            <div class="grow">
+              <p>{t('Impossible de charger la transcription et les demandes de cette réunion. Sténo réessaie tout seul.')}</p>
+              <p class="mono tiny">{loadFailed}</p>
+            </div>
+            <button class="btn sm" onclick={retryLoad}>{t('Réessayer')}</button>
+          </div>
+        {/if}
         <div class="scroll txs" bind:this={scroller} {onscroll} aria-live="off">
-          {#if !visible.length}
+          {#if !visible.length && !loadFailed}
             <div class="waiting">
               <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
               <p>{t('En attente des premières phrases…')}</p>
@@ -433,7 +506,7 @@
                 <div class="body-c">
                   {#if !cont}
                     {#if !/^Eux-\d+$/.test(seg.speaker)}<span class="who">{name}</span>
-                    {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} title={t('Nommer cet intervenant')}>{name}</button>{/if}
+                    {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} aria-label={t('Renommer {name}', { name })} title={t('Nommer cet intervenant')}>{name}</button>{/if}
                   {/if}
                   <p class="text">
                     {#if seg.private}<span class="priv"><Icon name="lock" size={11} /> {t('Aparté')}</span>{/if}
@@ -461,11 +534,11 @@
               <div class="askbox">
                 <Icon name="ask" size={15} />
                 <input id="live-ask" bind:value={query} disabled={off} placeholder={meeting.confidential ? t('Confidentielle : notes seulement') : t('Votre question…')} autocomplete="off" />
-                <button class="btn primary sm" disabled={off || !query.trim()}>{t('Envoyer')}</button>
+                <button class="btn primary sm" disabled={off || !query.trim() || sending}>{t('Envoyer')}</button>
               </div>
             {/snippet}
           </AgentGate>
-          <p class="faint tiny">{t('Ou à voix haute : « Sténo, cherche… », « Sténo, note… »')}</p>
+          <p class="faint tiny">{t('Ou à voix haute : « {search}… », « {note}… »', { search: searchVoice(), note: noteVoice() })}</p>
         </form>
         <div class="feed scroll">
           {#each feed as r (r.id)}
@@ -587,6 +660,7 @@
   .pend { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-weight: 500; }
   .warn { color: var(--warn); }
   .err { color: var(--err); display: flex; align-items: center; gap: 6px; }
+  .loaderr { display: flex; align-items: center; gap: 10px; margin: 10px 12px 0; padding: 8px 10px 8px 12px; border-radius: 10px; background: var(--err-soft); color: var(--err); }
   .conf { gap: 8px; font-size: var(--fs-ui); color: var(--text-2); padding: 0 6px; height: 30px; }
   .conf :global(.icon) { color: var(--text-3); }
   .stopbtn { gap: 8px; }
@@ -626,7 +700,7 @@
   }
   .seg.cont { padding-top: 4px; }
   @keyframes seg-in { from { opacity: 0; transform: translateY(6px); } }
-  .ts { font-size: var(--fs-micro); color: var(--text-3); padding-top: 0; line-height: 24px; text-align: right; opacity: 0.9; transition: opacity var(--t-fast) var(--ease); }
+  .ts { font-size: var(--fs-micro); color: var(--text-3); padding-top: 0; line-height: 24px; text-align: right; transition: opacity var(--t-fast) var(--ease); }
   .seg.cont .ts { opacity: 0; }
   .seg:hover .ts { opacity: 1; }
   .av { padding-top: 0; }
@@ -686,14 +760,14 @@
     align-items: center;
     gap: 8px;
     padding: 3px 3px 3px 11px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     background: var(--surface);
     color: var(--text-3);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
-  .askbox:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .askbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .askbox input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .askbox input::placeholder { color: var(--text-3); }
   .feed { flex: 1; min-height: 0; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
