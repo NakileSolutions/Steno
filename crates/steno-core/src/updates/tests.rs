@@ -219,6 +219,26 @@ fn install_script_checks_the_macos_the_app_needs() {
 }
 
 #[test]
+fn committed_main_ruleset_requires_the_aggregate_ci_check() {
+    // .github/rulesets/ is the source of truth for the live rulesets (#238, scripts/check-rulesets.sh):
+    // the one required check is ci.yml's aggregate job, which waits for every other job (#239).
+    let main: serde_json::Value = serde_json::from_str(include_str!("../../../../.github/rulesets/main.json")).unwrap();
+    let rules = main["rules"].as_array().unwrap();
+    let checks = rules.iter().find(|r| r["type"] == "required_status_checks").unwrap();
+    let contexts: Vec<&str> =
+        checks["parameters"]["required_status_checks"].as_array().unwrap().iter().map(|c| c["context"].as_str().unwrap()).collect();
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let aggregate = ci.split("\n  ci-ok:\n").nth(1).unwrap().lines().find_map(|l| l.trim().strip_prefix("name: ")).unwrap();
+    assert_eq!(contexts, [aggregate], "main.json requires ci.yml's ci-ok job, by its name");
+    let types: Vec<&str> = rules.iter().map(|r| r["type"].as_str().unwrap()).collect();
+    for rule in ["pull_request", "required_signatures", "required_linear_history", "non_fast_forward", "deletion"] {
+        assert!(types.contains(&rule), "main.json lost {rule}");
+    }
+    let tags: serde_json::Value = serde_json::from_str(include_str!("../../../../.github/rulesets/tags.json")).unwrap();
+    assert_eq!(tags["target"], "tag");
+}
+
+#[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
     // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
