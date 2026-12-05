@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
-use steno_core::db::Db;
+use steno_core::db::{Db, has_search_terms};
 use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -128,6 +128,11 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "search_meetings" => {
             let q = arg(a, "query").unwrap_or("");
+            // Without a word to look for, the text filter would be dropped and the latest meetings
+            // would read as matches: refuse, unless a date or project filter asks for a listing.
+            if !has_search_terms(q) && arg(a, "from").is_none() && arg(a, "to").is_none() && project.is_none() {
+                anyhow::bail!("requête sans mot à chercher : indiquez un mot, ou un filtre de date ou de projet");
+            }
             // Confidential meetings are removed before the 20-result limit: they never hide
             // older public meetings.
             let meetings = db.list_meetings(&MeetingFilter {
@@ -695,5 +700,25 @@ mod tests {
         );
         assert_eq!(checked_args(json!({"id": "é".repeat(MAX_ARG_CHARS)})).unwrap()["id"].as_str().unwrap().chars().count(), MAX_ARG_CHARS);
         assert!(checked_args(json!({"id": "é".repeat(MAX_ARG_CHARS + 1)})).is_err());
+    }
+
+    /// A query with no searchable word is refused instead of listing the latest meetings; a date
+    /// filter still lists by date.
+    #[test]
+    fn a_query_without_search_terms_is_refused() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        let search = |arguments: Value| {
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_meetings","arguments":arguments}});
+            handle(&db, &msg).unwrap()["result"].clone()
+        };
+        for query in ["???", "++", ""] {
+            let refused = search(json!({"query": query}));
+            assert_eq!(refused["isError"], true, "a query without a searchable word must be refused: {query:?}");
+        }
+        assert_eq!(search(json!({}))["isError"], true, "a missing query must be refused");
+        let listed = search(json!({"query": "", "from": "2000-01-01"}));
+        assert_eq!(listed["isError"], false, "a date filter lists by date: {listed}");
+        assert!(listed.to_string().contains("Daily ORION"), "{listed}");
     }
 }
