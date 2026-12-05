@@ -130,7 +130,9 @@ pub async fn status() -> SkillStatus {
 pub async fn install() -> Result<SkillStatus> {
     let home = dirs::home_dir().unwrap_or_default();
     let Some(cli) = steno_cli(&home) else {
-        bail!("CLI « steno » introuvable : installez Sténo avec « make install »");
+        bail!(
+            "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)"
+        );
     };
     let dirs = skill_dirs(&home);
     let clis: Vec<_> =
