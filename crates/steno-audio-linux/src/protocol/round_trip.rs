@@ -165,7 +165,9 @@ fn commands() -> Vec<(SidecarCommand, Command)> {
     ];
     // Every duration the core may ask for is recorded as is: the core clamps to the same bounds.
     for seconds in [WAKE_TEST_SECONDS.0, 8, WAKE_TEST_SECONDS.1] {
-        v.push((SidecarCommand::WakeTest { seconds }, Command::WakeTest { seconds: f64::from(seconds) }));
+        v.push((SidecarCommand::WakeTest { seconds, language: String::new() }, Command::WakeTest { seconds: f64::from(seconds) }));
+        // The language hint is for the macOS recognizer: Parakeet on Linux takes none.
+        v.push((SidecarCommand::WakeTest { seconds, language: "en".into() }, Command::WakeTest { seconds: f64::from(seconds) }));
     }
     for kind in PERMISSION_KINDS {
         v.push((SidecarCommand::RequestPermission { kind: kind.into() }, Command::RequestPermission(kind.into())));
