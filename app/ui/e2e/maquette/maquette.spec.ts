@@ -660,6 +660,13 @@ test('assistant de premier lancement', async ({ page }) => {
   await expect(perms.locator('li.unknown').getByRole('button', { name: 'Autoriser' })).toBeVisible();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Agent IA' })).toBeVisible();
+  // Changing step moves the focus to the new step's heading (#298), even when the button pressed
+  // disappears (« Précédent » on the second step).
+  await expect(page.getByRole('heading', { level: 1, name: 'Agent IA' })).toBeFocused();
+  await page.getByRole('button', { name: 'Précédent' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Permissions macOS' })).toBeFocused();
+  await page.getByRole('button', { name: 'Suivant' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Agent IA' })).toBeFocused();
   const agents = page.getByRole('radiogroup', { name: 'Agent IA' });
   for (const n of ['Claude Code', 'Codex', 'Antigravity', 'Grok Build']) await expect(agents.getByText(n, { exact: true })).toBeVisible();
   await expect(agents.locator('.alogo svg')).toHaveCount(4);
