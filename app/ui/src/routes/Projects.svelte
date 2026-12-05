@@ -190,12 +190,12 @@
           <a class="pitem" class:sel={selected === p.id} href={href(`/projects/${p.id}`)} aria-current={selected === p.id ? 'true' : undefined}>
             <div class="row top">
               <span class="title grow ellipsis">{p.name}</span>
-              {#if p.last_meeting_at}<span class="when">{relDay(p.last_meeting_at)}</span>{/if}
+              {#if p.last_meeting_at}<span class="when" title={t('Dernière réunion')}><span class="sr-only">{t('Dernière réunion :')}</span> {relDay(p.last_meeting_at)}</span>{/if}
             </div>
             <div class="row meta">
               <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
               {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
-              {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {upcomingDay(p.next_meeting_at)}</span>{/if}
+              {#if p.next_meeting_at}<span class="pill" title={t('Prochaine réunion')}><Icon name="calendar" size={11} /><span class="sr-only">{t('Prochaine réunion :')}</span> {upcomingDay(p.next_meeting_at)}</span>{/if}
               {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
             </div>
           </a>

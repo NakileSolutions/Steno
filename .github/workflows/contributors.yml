@@ -31,6 +31,7 @@ jobs:
   render:
     name: Contributor wall
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -46,6 +47,7 @@ jobs:
         with:
           name: contributors-svg
           path: ${{ runner.temp }}/contributors.svg
+          retention-days: 7
           if-no-files-found: error
 
   publish:
@@ -54,6 +56,7 @@ jobs:
     # main only (push or manual run), never a pull request or another branch.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:

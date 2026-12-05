@@ -3,7 +3,7 @@
   import { api, openExternal } from '../api';
   import { extractLinks, plainText, stripTldr } from '../markdown';
   import { INTENT_LABEL, ORIGIN_LABEL, STATUS_CLASS, STATUS_LABEL, shortDuration, time } from '../format';
-  import { toastError } from '../ui.svelte';
+  import { scrollBehavior, toastError } from '../ui.svelte';
   import Markdown from './Markdown.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
@@ -26,7 +26,7 @@
   let el: HTMLElement | undefined = $state();
 
   $effect(() => {
-    if (focused && el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (focused && el) el.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   });
 
   async function cancel() {

@@ -92,18 +92,28 @@ pub(crate) fn unescape(s: &str) -> String {
 }
 
 /// Composants `VEVENT` (propriétés à plat ; les `VALARM` imbriquées sont ignorées).
+///
+/// Unbalanced nesting (a `BEGIN:VALARM` without its `END:VALARM`, or a stray `END:`) only
+/// affects the event that contains it: the depth is reset at each `BEGIN:VEVENT`.
 pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
     let mut out = vec![];
     let mut cur: Option<Vec<Prop>> = None;
-    let mut depth_skip = 0;
+    let mut depth_skip: usize = 0;
+    let mut unbalanced = false;
     for line in unfold(text) {
         let up = line.to_ascii_uppercase();
         if up == "BEGIN:VEVENT" {
             cur = Some(vec![]);
+            depth_skip = 0;
+            unbalanced = false;
             continue;
         }
         if up == "END:VEVENT" {
             if let Some(c) = cur.take() {
+                if unbalanced || depth_skip > 0 {
+                    let uid = c.iter().find(|p| p.name == "UID").map_or("?", |p| p.value.as_str());
+                    crate::log::debug(&format!("calendar: unbalanced nested components in event {uid}"));
+                }
                 out.push(c);
             }
             continue;
@@ -113,7 +123,8 @@ pub(crate) fn vevents(text: &str) -> Vec<Vec<Prop>> {
             continue;
         }
         if cur.is_some() && up.starts_with("END:") {
-            depth_skip -= 1;
+            unbalanced |= depth_skip == 0;
+            depth_skip = depth_skip.saturating_sub(1);
             continue;
         }
         if depth_skip == 0
@@ -450,10 +461,21 @@ fn until_wall_clock(until: &IcalTime, zone: &TimeZone) -> DateTime {
     TimeZone::UTC.to_zoned_datetime(until.naive).map(|t| t.with_time_zone(zone.clone()).datetime()).unwrap_or(until.naive)
 }
 
+/// Every occurrence from `start` ([`occurrences_between`] without a window start).
+#[cfg(test)]
+pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
+    occurrences_between(start, rule, start, horizon, max)
+}
+
 /// Débuts des occurrences (heure locale du fuseau de l'événement), dans l'ordre, jusqu'à `until_naive`.
 /// `rule.until` is compared as a wall-clock time in that zone: `expand` converts a UTC one first.
 /// Expansion stops at the first step that would leave the range of `Date`.
-pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
+///
+/// Only the occurrences that start at or after `from` are returned, at most `max` of them.
+/// Earlier ones are not stored and do not count against `max`, but still count for `COUNT`:
+/// a series that started long ago is listed however many occurrences it had before `from`.
+/// Without `COUNT`, daily and weekly rules jump straight to the period before `from`.
+pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime, horizon: DateTime, max: usize) -> Vec<DateTime> {
     let time = start.time();
     let date = start.date();
     let until = rule.until.as_ref().map(|u| u.naive);
@@ -464,12 +486,28 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
         if t < start {
             return true;
         }
-        if until.map(|u| t > u).unwrap_or(false) || t > horizon || rule.count.map(|c| emitted >= c).unwrap_or(false) || out.len() >= max {
+        if until.map(|u| t > u).unwrap_or(false) || t > horizon || rule.count.map(|c| emitted >= c).unwrap_or(false) {
             return false;
         }
         emitted += 1;
+        if t < from {
+            return true;
+        }
+        if out.len() >= max {
+            return false;
+        }
         out.push(t);
         true
+    };
+    // Whole periods of `period_days` days to skip from `first` so as to land just before `from`
+    // (one period early, for the days of a week that come before its first day). Only without
+    // COUNT, which needs every earlier occurrence counted.
+    let skip = |first: Date, period_days: i64| -> i64 {
+        if rule.count.is_some() || period_days <= 0 {
+            return 0;
+        }
+        let days = first.until(from.date()).map(|s| i64::from(s.get_days())).unwrap_or(0);
+        (days / period_days - 1).max(0)
     };
     if rule.unsupported.is_some() {
         push(date, &mut out);
@@ -480,7 +518,8 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
     match rule.freq.as_str() {
         "DAILY" => {
             let step = Span::new().try_days(rule.interval).ok();
-            let mut d = date;
+            let periods = skip(date, rule.interval);
+            let Some(mut d) = periods.checked_mul(rule.interval).and_then(|n| add_days(date, n)) else { return out };
             loop {
                 // Checked before BYDAY, so a rule whose days never match still ends at the horizon.
                 let t = d.to_datetime(time);
@@ -509,7 +548,11 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
             // day before or after it belongs to.
             let week_start = rule.week_start.unwrap_or(Weekday::Monday);
             let offset = |w: Weekday| i64::from(w.since(week_start));
-            let Some(mut week) = add_days(date, -offset(date.weekday())) else { return out };
+            let Some(first_week) = add_days(date, -offset(date.weekday())) else { return out };
+            let period_days = rule.interval.checked_mul(7).unwrap_or(0);
+            let Some(mut week) = skip(first_week, period_days).checked_mul(period_days).and_then(|n| add_days(first_week, n)) else {
+                return out;
+            };
             'outer: loop {
                 let mut in_week: Vec<Date> = days.iter().filter_map(|w| add_days(week, offset(*w))).filter(|d| in_months(*d)).collect();
                 in_week.sort();
@@ -723,7 +766,19 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
                 if let Some(until) = &mut rule.until {
                     *until = IcalTime { naive: until_wall_clock(until, &zone), zone: dtstart.zone.clone(), date_only: until.date_only };
                 }
-                occurrences(dtstart.naive, &rule, horizon, 5_000)
+                // Window start in the same terms, early enough for an occurrence that started before
+                // `from` and still runs, or that was moved into the window from an earlier date.
+                let mut window_start = from.datetime().checked_sub(duration.abs()).ok().unwrap_or(DateTime::MIN);
+                window_start = window_start.checked_sub(SignedDuration::from_hours(24)).unwrap_or(DateTime::MIN);
+                for ((ov_uid, original), ov) in &overrides {
+                    let moved = get(ov, "DTSTART").and_then(prop_time).and_then(|t| t.to_local());
+                    let ends_after_from = moved.and_then(|m| m.checked_add(duration.abs()).ok()).is_some_and(|e| e > *from);
+                    if *ov_uid == uid && *original < window_start && ends_after_from {
+                        // The override key is a local time: a day early covers the event's zone.
+                        window_start = original.checked_sub(SignedDuration::from_hours(24)).unwrap_or(DateTime::MIN);
+                    }
+                }
+                occurrences_between(dtstart.naive, &rule, window_start, horizon, 5_000)
             }
             None => vec![dtstart.naive],
         };
@@ -796,6 +851,57 @@ mod tests {
         assert_eq!(parse_duration("-P1D"), Some(SignedDuration::from_hours(-24)));
         assert!(resolve_tz("Romance Standard Time").is_some());
         assert!(resolve_tz("/freeassociation.sourceforge.net/Tzfile/Europe/Paris").is_some());
+    }
+
+    #[test]
+    fn series_that_started_long_ago_are_still_listed() {
+        let event = |rrule: &str| {
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:old\r\nSUMMARY:Point quotidien\r\nDTSTART:20050103T090000Z\r\n\
+DURATION:PT15M\r\nRRULE:{rrule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+        };
+        let week = |rrule: &str| {
+            let occ = expand(&vevents(&event(rrule)), &local("2026-11-23T00:00:00Z"), &local("2026-11-30T00:00:00Z"));
+            occ.iter().map(|o| o.start.with_time_zone(TimeZone::UTC).strftime("%m-%d %H:%M").to_string()).collect::<Vec<_>>()
+        };
+        // More than 5,000 occurrences before the window: 21 years of a daily, of working days.
+        let all_week = ["11-23 09:00", "11-24 09:00", "11-25 09:00", "11-26 09:00", "11-27 09:00", "11-28 09:00", "11-29 09:00"];
+        assert_eq!(week("FREQ=DAILY"), all_week);
+        assert_eq!(week("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"), all_week[..5]);
+        assert_eq!(week("FREQ=DAILY;INTERVAL=3"), ["11-24 09:00", "11-27 09:00"]);
+        assert_eq!(week("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"), ["11-23 09:00"]);
+        // COUNT still counts the occurrences before the window: the 8,000th is on 2026-11-28.
+        assert_eq!(week("FREQ=DAILY;COUNT=8000"), all_week[..6]);
+        // A moved occurrence whose original date is before the window, moved into it, is listed.
+        let moved = event("FREQ=WEEKLY;BYDAY=MO").replace(
+            "END:VCALENDAR",
+            "BEGIN:VEVENT\r\nUID:old\r\nRECURRENCE-ID:20261109T090000Z\r\nDTSTART:20261125T140000Z\r\n\
+DURATION:PT15M\r\nSUMMARY:Point déplacé\r\nEND:VEVENT\r\nEND:VCALENDAR",
+        );
+        let occ = expand(&vevents(&moved), &local("2026-11-23T00:00:00Z"), &local("2026-11-30T00:00:00Z"));
+        let mut titles: Vec<&str> = occ.iter().map(|o| o.summary.as_str()).collect();
+        titles.sort();
+        assert_eq!(titles, ["Point déplacé", "Point quotidien"]);
+    }
+
+    #[test]
+    fn unbalanced_nested_components_only_affect_their_own_event() {
+        let ics = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261123T090000Z\r\nSUMMARY:Point budget\r\n\
+BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:b\r\nDTSTART:20261124T090000Z\r\nSUMMARY:Atelier Nova\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:c\r\nEND:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:d\r\nDTSTART:20261125T090000Z\r\nSUMMARY:Revue Orion\r\nEND:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        let comps = vevents(ics);
+        assert_eq!(comps.len(), 4);
+        // The event after an unclosed VALARM, and the one after stray END:VALARM lines, keep their properties.
+        assert!(comps[1].iter().any(|p| p.name == "DTSTART" && p.value == "20261124T090000Z"));
+        assert!(comps[3].iter().any(|p| p.name == "DTSTART" && p.value == "20261125T090000Z"));
+        let occ = expand(&comps, &local("2026-11-23T00:00:00Z"), &local("2026-11-28T00:00:00Z"));
+        let titles: Vec<&str> = occ.iter().map(|o| o.summary.as_str()).collect();
+        assert_eq!(titles, ["Point budget", "Atelier Nova", "Revue Orion"]);
     }
 
     #[test]

@@ -20,8 +20,10 @@ pub struct Template {
 
 pub(crate) struct BuiltinTemplate {
     pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
+    /// Name and description shown in the interface: French, then English.
+    pub name: (&'static str, &'static str),
+    pub description: (&'static str, &'static str),
+    /// Added to the procedure, in French like the rest of it (a language instruction follows).
     pub instructions: &'static str,
 }
 
@@ -29,45 +31,57 @@ pub(crate) struct BuiltinTemplate {
 pub(crate) const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     BuiltinTemplate {
         id: "standard",
-        name: "Standard",
-        description: "Décisions, actions, questions ouvertes, points techniques.",
+        name: ("Standard", "Standard"),
+        description: (
+            "Décisions, actions, questions ouvertes, points techniques.",
+            "Decisions, actions, open questions, technical points.",
+        ),
         instructions: "",
     },
     BuiltinTemplate {
         id: "daily",
-        name: "Daily / point d'équipe",
-        description: "Court : par personne, ce qui est fait, en cours, bloqué.",
+        name: ("Daily / point d'équipe", "Daily / team check-in"),
+        description: ("Court : par personne, ce qui est fait, en cours, bloqué.", "Short: per person, what is done, in progress, blocked."),
         instructions: "Réunion courte et récurrente. « En bref » tient en une ligne. Ajoute après « En bref » une section \
             « ## Tour de table » : une puce par personne, `**Nom** — fait : … ; en cours : … ; blocages : …`. \
             Mets les blocages en évidence. Reste bref dans les autres sections et omets « Points techniques évoqués » s'il n'y a rien de notable.",
     },
     BuiltinTemplate {
         id: "client",
-        name: "Point client",
-        description: "Présentable au client : demandes, engagements, prochaines étapes.",
+        name: ("Point client", "Client meeting"),
+        description: (
+            "Présentable au client : demandes, engagements, prochaines étapes.",
+            "Ready to share with the client: requests, commitments, next steps.",
+        ),
         instructions: "Compte rendu destiné à être partagé avec le client : ton neutre et professionnel, aucune remarque interne \
             ni familiarité. Ajoute après « Décisions » une section « ## Demandes du client » et une section « ## Engagements pris » \
             (qui s'engage à quoi, pour quand), puis « ## Prochaines étapes ». Distingue ce que le client a validé de ce qui reste à valider.",
     },
     BuiltinTemplate {
         id: "atelier",
-        name: "Atelier / spécification",
-        description: "Détaillé : besoins, règles de gestion, cas limites, points à trancher.",
+        name: ("Atelier / spécification", "Workshop / specification"),
+        description: (
+            "Détaillé : besoins, règles de gestion, cas limites, points à trancher.",
+            "Detailed: needs, business rules, edge cases, points to settle.",
+        ),
         instructions: "Atelier de conception : sois détaillé et précis. Ajoute après « Décisions » les sections « ## Besoins exprimés », \
             « ## Règles de gestion » (une règle par puce, formulée de façon testable, avec les valeurs chiffrées citées) et \
             « ## Cas limites et exceptions ». Les « Questions ouvertes » indiquent qui doit trancher.",
     },
     BuiltinTemplate {
         id: "arbitrage",
-        name: "Comité / arbitrage",
-        description: "Options étudiées, arguments, décision et qui l'a prise.",
+        name: ("Comité / arbitrage", "Committee / decision"),
+        description: (
+            "Options étudiées, arguments, décision et qui l'a prise.",
+            "Options considered, arguments, the decision and who made it.",
+        ),
         instructions: "Réunion de décision. Ajoute avant « Décisions » une section « ## Options étudiées » : pour chaque option, \
             ses arguments pour et contre tels qu'exprimés. Chaque décision précise qui l'a prise ou validée et sa justification.",
     },
     BuiltinTemplate {
         id: "mail",
-        name: "Mail de synthèse",
-        description: "Prêt à envoyer : objet, synthèse, décisions, actions.",
+        name: ("Mail de synthèse", "Summary email"),
+        description: ("Prêt à envoyer : objet, synthèse, décisions, actions.", "Ready to send: subject, summary, decisions, actions."),
         instructions: "Rédige le compte rendu sous forme de mail prêt à envoyer aux participants, à la place du format habituel : \
             un titre `# Objet : …`, une formule d'appel courte, un paragraphe de synthèse, puis « ## Décisions », \
             « ## Actions — qui / quoi / échéance » et « ## Prochaines étapes », et une formule de politesse. Ton cordial et professionnel, \
@@ -75,22 +89,24 @@ pub(crate) const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     },
     BuiltinTemplate {
         id: "slack",
-        name: "Message Slack / Teams",
-        description: "Court, à coller dans un canal : 10 lignes au plus.",
+        name: ("Message Slack / Teams", "Slack / Teams message"),
+        description: ("Court, à coller dans un canal : 10 lignes au plus.", "Short, to paste in a channel: 10 lines at most."),
         instructions: "Rédige un message court à coller dans Slack ou Teams, à la place du format habituel : un titre `# …`, \
             puis 10 lignes au plus : 2 lignes de synthèse, les décisions et les actions (`**Qui** — quoi — échéance`) en puces. \
             Pas d'autre section.",
     },
 ];
 
-/// Tous les modèles : intégrés puis perso.
+/// Tous les modèles : intégrés puis perso. Built-in names and descriptions in the interface
+/// language.
 pub fn templates(s: &crate::settings::Settings) -> Vec<Template> {
+    let lang = s.lang();
     let mut out: Vec<Template> = BUILTIN_TEMPLATES
         .iter()
         .map(|t| Template {
             id: t.id.into(),
-            name: t.name.into(),
-            description: t.description.into(),
+            name: crate::i18n::tr(lang, t.name.0, t.name.1),
+            description: crate::i18n::tr(lang, t.description.0, t.description.1),
             instructions: t.instructions.into(),
             builtin: true,
         })
@@ -1043,6 +1059,26 @@ mod tests {
         assert!(txt.starts_with("Meeting — 2026-11-30 14:05\n"), "{txt}");
         let fr = crate::export::meeting_export(&db, "m1", "txt", "fr").unwrap();
         assert!(fr.starts_with("Réunion — 30/11/2026 14:05\n"), "{fr}");
+    }
+
+    /// Built-in formats are named and described in the interface language, ids unchanged (#220).
+    #[test]
+    fn builtin_formats_follow_the_interface_language() {
+        let mut s = crate::settings::Settings::default();
+        s.profile.language = "en".into();
+        let en = templates(&s);
+        s.profile.language = "fr".into();
+        let fr = templates(&s);
+        let ids = |l: &[Template]| l.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&en), ids(&fr));
+        let daily = |l: &[Template]| l.iter().find(|t| t.id == "daily").cloned().unwrap();
+        assert_eq!(daily(&en).name, "Daily / team check-in");
+        assert_eq!(daily(&fr).name, "Daily / point d'équipe");
+        assert_eq!(daily(&en).instructions, daily(&fr).instructions, "the instructions stay those of the procedure");
+        for t in en.iter().filter(|t| t.builtin && t.id != "standard") {
+            let f = fr.iter().find(|f| f.id == t.id).unwrap();
+            assert!(t.name != f.name && t.description != f.description, "{} has no English text", t.id);
+        }
     }
 
     #[test]
