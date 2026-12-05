@@ -511,7 +511,7 @@ crates/steno-cli/   `steno` CLI: ask, doctor, init, export, mcp, serve, replay, 
 app/src-tauri/       Tauri 2 app (menu bar, notifications, global shortcuts)
 app/ui/              Svelte 5 + Vite UI
 agent/               the agent's instructions, playbooks and skill, read-only policy
-fixtures/            45-minute synthetic meeting and fake agent CLIs for tests
+fixtures/            45-minute synthetic meeting, fake agent CLIs and sidecar protocol golden files for tests
 docs/                component contracts, agent adapters, spikes, handoff
 ```
 
