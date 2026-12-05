@@ -111,6 +111,8 @@ export type Action = {
   id: number;
   meeting_id: string;
   owner: string | null;
+  /** Name given to the owner's speaker label in its meeting, when there is one (listed actions). */
+  owner_display_name?: string | null;
   text: string;
   due: string | null;
   status: 'open' | 'done';
@@ -317,6 +319,8 @@ export type SearchHit = {
   kind: 'segment' | 'report';
   snippet: string;
   ts: string | null;
+  /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
+  segment_id: number | null;
 };
 
 export type LiveState = {
@@ -537,8 +541,11 @@ export type ReportTemplate = { id: string; name: string; description: string; in
 /** Skill « Sténo » et serveur MCP dans les agents de l'utilisateur. */
 export type SkillStatus = {
   targets: { agents: string; path: string; state: 'missing' | 'current' | 'outdated' }[];
-  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué. */
-  mcp: { agent: string; registered: boolean; error?: string }[];
+  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué.
+   * `stale`: the command the agent runs instead of the current `steno mcp` (`registered` is then false). */
+  mcp: { agent: string; registered: boolean; error?: string; stale?: string }[];
+  /** Agents present whose `steno` MCP server must be added by hand (OpenCode). */
+  manual: string[];
   cli: string | null;
 };
 /** Format proposé par l'agent à partir d'un exemple. */
@@ -706,6 +713,18 @@ export type ProjectDetail = Project & {
   status?: ProjectStatus | null;
   /** Séries du calendrier dont les occurrences rejoignent le projet. */
   series?: { series: string; title: string }[];
+  /** Last status update while it waits or runs, or when it failed. */
+  status_job?: ProjectJob | null;
+  /** Last check of the open actions while it waits or runs, or when it failed. */
+  check_job?: ProjectJob | null;
+};
+/** A project's job, shown until a run of it ends well (or is cancelled). */
+export type ProjectJob = {
+  state: 'pending' | 'running' | 'error';
+  /** Why it failed (`error`), or why it waits (`pending`: agent out of quota), in the user's language. */
+  error: string | null;
+  /** When it failed. */
+  finished_at: string | null;
 };
 /** Brief avant une réunion du projet, sans IA. */
 export type ProjectBrief = {

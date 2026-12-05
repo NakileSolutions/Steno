@@ -68,10 +68,18 @@ final class MicCapture {
     /// Délais successifs entre deux tentatives (total < 5 s avant de signaler l'échec).
     private static let retryDelays: [TimeInterval] = [0.3, 0.7, 1.5, 2.0]
 
+    /// Tests only: replaces the engine start (run on `queue`), so a failed or recovered start
+    /// can be simulated without audio hardware.
+    private let startEngineForTesting: (() throws -> Void)?
+
     /// `inputDevice` : UID du micro à utiliser (nil = micro par défaut, en suivant ses changements).
-    init(voiceProcessing: Bool = true, inputDevice: String? = nil, onSamples: @escaping SampleHandler) {
+    init(voiceProcessing: Bool = true, inputDevice: String? = nil,
+         startEngineForTesting: (() throws -> Void)? = nil,
+         onSamples: @escaping SampleHandler)
+    {
         self.wantsVoiceProcessing = voiceProcessing
         self.requestedUID = Self.normalized(inputDevice)
+        self.startEngineForTesting = startEngineForTesting
         self.onSamples = onSamples
     }
 
@@ -79,10 +87,15 @@ final class MicCapture {
     // référence était relâchée depuis `queue`. Le moteur s'arrête avec sa libération ;
     // les propriétaires appellent `stop()` explicitement.
 
+    /// If the engine cannot start, the error is thrown but the capture keeps following device
+    /// changes: the owner may keep the object and retry (`restartNow`), and a later default
+    /// input or device list change restarts it. Call `stop()` to give up.
     func start() throws {
         try queue.sync {
             wantsRunning = true
-            try startEngine()
+            // Listeners first, whatever the outcome of the first start: a microphone that starts
+            // on a retry must still follow later changes. Their handlers run on `queue`, so not
+            // before this block returns, and they check `wantsRunning`.
             if defaultInputListener == nil {
                 defaultInputListener = HALPropertyListener(
                     selector: kAudioHardwarePropertyDefaultInputDevice, queue: queue
@@ -97,7 +110,13 @@ final class MicCapture {
                     self?.deviceListChanged()
                 }
             }
+            try startEngine()
         }
+    }
+
+    /// Tests only: both HAL listeners (default input, device list) are registered.
+    var followsDeviceChanges: Bool {
+        queue.sync { defaultInputListener != nil && devicesListener != nil }
     }
 
     func stop() {
@@ -187,6 +206,10 @@ final class MicCapture {
     /// À appeler sur `queue`.
     private func startEngine() throws {
         teardownEngine()
+        if let startEngineForTesting {
+            try startEngineForTesting()
+            return
+        }
         let device = resolveDevice()
         if wantsVoiceProcessing && !voiceProcessingFailed {
             do {
@@ -374,7 +397,13 @@ enum MicRecorder {
             collected += out
             lock.unlock()
         }
-        try mic.start()
+        do {
+            try mic.start()
+        } catch {
+            // `start()` keeps following device changes after a failure: nobody retries here.
+            mic.stop()
+            throw error
+        }
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         mic.stop()
         lock.lock()

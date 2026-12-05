@@ -12,7 +12,7 @@ pub(crate) fn list_meetings(st: State<'_, AppState>, filter: Option<MeetingFilte
 
 #[tauri::command(async)]
 pub(crate) fn get_meeting(st: State<'_, AppState>, id: String) -> R<MeetingDetail> {
-    st.core.db().meeting_detail(&id).map_err(er)?.ok_or_else(|| e("réunion introuvable"))
+    st.core.meeting_detail(&id).map_err(er)?.ok_or_else(|| e("réunion introuvable"))
 }
 
 #[tauri::command(async)]

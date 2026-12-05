@@ -33,11 +33,13 @@ export function extractLinks(md: string | null): { text: string; url: string }[]
   if (!md) return [];
   const out: { text: string; url: string }[] = [];
   const seen = new Set<string>();
-  for (const m of md.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g)) {
-    if (seen.has(m[2])) continue;
-    seen.add(m[2]);
-    out.push({ text: m[1].replace(/[`*_]/g, ''), url: m[2] });
-  }
+  // Same parser as renderMarkdown, so each chip gets the URL of the link shown in the answer
+  // (parentheses in the URL, titles, `<…>` destinations; nothing from inside code).
+  marked.walkTokens(marked.lexer(md), (token) => {
+    if (token.type !== 'link' || !/^https?:\/\//i.test(token.href) || seen.has(token.href)) return;
+    seen.add(token.href);
+    out.push({ text: token.text.replace(/[`*_]/g, ''), url: token.href });
+  });
   return out;
 }
 
