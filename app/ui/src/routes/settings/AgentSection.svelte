@@ -145,7 +145,7 @@
 
 {#if settings.agent.provider === 'custom'}
   <div class="field">
-    <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{run_dir}'}</code>.</span></label>
+    <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{effort}'}</code> {t('(niveau de réflexion),')} <code>{'{run_dir}'}</code>. {t('Avec ou sans guillemets.')}</span></label>
     <div class="field-body">
       <input id="custom-cmd" class="input mono" bind:value={settings.agent.custom_command} placeholder={'mon-agent --print --input {prompt_file}'} />
     </div>
