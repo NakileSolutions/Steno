@@ -220,6 +220,9 @@ pub struct Decision {
     /// Text of the decision that replaced it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
+    /// Title of its meeting, given by `list_decisions` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

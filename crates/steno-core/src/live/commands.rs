@@ -71,13 +71,7 @@ impl Session {
             LiveCmd::RequestPermission(kind) => {
                 self.send(SidecarCommand::RequestPermission { kind });
             }
-            LiveCmd::Calendar { from, to, reply } => {
-                if self.send(SidecarCommand::CalendarEvents { from, to }) {
-                    self.calendar_waiters.push(reply);
-                } else {
-                    let _ = reply.send(Err(anyhow!("sidecar absent")));
-                }
-            }
+            LiveCmd::Calendar { from, to, reply } => self.request_calendar(from, to, reply),
             LiveCmd::WakeTest { seconds, reply } => {
                 if self.send(SidecarCommand::WakeTest { seconds }) {
                     self.wake_waiters.push(reply);

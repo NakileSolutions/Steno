@@ -105,6 +105,8 @@ export type Decision = {
   replaced_in?: string | null;
   /** Texte de la décision qui l'a remplacée. */
   replaced_by?: string | null;
+  /** Title of its meeting, given by `list_decisions` only. */
+  meeting_title?: string | null;
 };
 
 export type Action = {

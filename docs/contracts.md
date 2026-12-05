@@ -372,6 +372,10 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
+- `calendar_events`: a sidecar answers each one with exactly one `calendar` event (an empty
+  list when there is no calendar source). The answer carries no request id and may come from
+  another thread, so the core sends the next `calendar_events` only once the previous one is
+  answered, or after 10 s without an answer.
 
 #### Sidecar Linux (`crates/steno-audio-linux`)
 
@@ -881,7 +885,8 @@ type ReportVersion = { version: number; generated_at: string; correlated: boolea
 type ReportRef = { id: number; kind: string; ref: string; title: string | null; url: string | null;
   verified: boolean; note: string | null };
 type Decision = { id: number; meeting_id: string; text: string; created_at: string;
-  replaced_in?: string | null /* meeting whose decision replaced this one */; replaced_by?: string | null };
+  replaced_in?: string | null /* meeting whose decision replaced this one */; replaced_by?: string | null;
+  meeting_title?: string | null /* its meeting's title, from list_decisions only */ };
 type Action = { id: number; meeting_id: string; owner: string | null; text: string; due: string | null;
   status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string;
   owner_display_name?: string /* listed actions: name given to the owner's speaker label in its meeting */;

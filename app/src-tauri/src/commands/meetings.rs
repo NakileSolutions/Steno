@@ -5,17 +5,17 @@ use crate::AppState;
 use steno_core::model::*;
 use tauri::{AppHandle, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_meetings(st: State<'_, AppState>, filter: Option<MeetingFilter>) -> R<Vec<MeetingSummary>> {
     st.core.db().list_meetings(&filter.unwrap_or_default()).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_meeting(st: State<'_, AppState>, id: String) -> R<MeetingDetail> {
     st.core.meeting_detail(&id).map_err(er)?.ok_or_else(|| e("réunion introuvable"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, include_private: bool) -> R<Vec<Segment>> {
     if include_private {
         main_window_only(&window)?;
@@ -23,30 +23,30 @@ pub(crate) fn get_transcript(window: tauri::WebviewWindow, st: State<'_, AppStat
     st.core.db().segments(&id, include_private, true).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn delete_segment(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_segment(id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_report_version(st: State<'_, AppState>, id: String, version: i64) -> R<Report> {
     st.core.db().get_report_version(&id, version).map_err(er)?.ok_or_else(|| e("version introuvable"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn rename_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, title: String) -> R<()> {
     main_window_only(&window)?;
     st.core.rename_meeting(&id, &title).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_confidential(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, on: bool) -> R<()> {
     main_window_only(&window)?;
     st.core.set_confidential(&id, on).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_meeting(&id).map_err(er)
@@ -76,7 +76,7 @@ pub(crate) async fn delete_meetings(
     tauri::async_runtime::spawn_blocking(move || core.delete_meetings(&ids)).await.map_err(|e| e.to_string())?.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn rename_speaker(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
@@ -88,42 +88,42 @@ pub(crate) fn rename_speaker(
     st.core.db().rename_speaker(&meeting_id, &label, &display_name).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn add_note(window: tauri::WebviewWindow, st: State<'_, AppState>, meeting_id: String, text: String) -> R<Note> {
     main_window_only(&window)?;
     st.core.add_note(&meeting_id, &text).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn update_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, text: String) -> R<()> {
     main_window_only(&window)?;
     st.core.db().update_note(id, &text).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn delete_note(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.db().delete_note(id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn regenerate_report(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.regenerate_report(&id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn report_now(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.report_now(&id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_meeting_context(st: State<'_, AppState>, id: String) -> R<steno_core::context::MeetingContext> {
     st.core.meeting_context(&id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_meeting_context(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
@@ -149,13 +149,13 @@ pub(crate) async fn add_context_file(
     tauri::async_runtime::spawn_blocking(move || core.add_context_file(&id, &name, &data)).await.map_err(|e| e.to_string())?.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn delete_context_file(window: tauri::WebviewWindow, st: State<'_, AppState>, file_id: i64) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_context_file(file_id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_report_templates(st: State<'_, AppState>) -> Vec<steno_core::report::Template> {
     st.core.report_templates()
 }
@@ -175,7 +175,7 @@ pub(crate) async fn upcoming(st: State<'_, AppState>, days: Option<i64>) -> R<st
     st.core.upcoming(days.unwrap_or(7)).await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn plan_meeting(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
@@ -198,12 +198,12 @@ pub(crate) async fn start_planned(
     st.core.start_planned(&id, in_person.unwrap_or(false)).await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_participants(st: State<'_, AppState>, id: String) -> R<Vec<steno_core::planning::Participant>> {
     st.core.participants(&id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_participants(
     window: tauri::WebviewWindow,
     st: State<'_, AppState>,
@@ -231,7 +231,7 @@ pub(crate) async fn prepare_apply(
     st.core.prepare_apply(&id, &answers).await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn correlate(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.correlate(&id).map_err(er)
@@ -243,7 +243,7 @@ pub(crate) async fn retry_with_agent(window: tauri::WebviewWindow, st: State<'_,
     st.core.retry_with_agent(&id, &agent).await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn export_meeting(st: State<'_, AppState>, id: String, format: Option<String>) -> R<String> {
     st.core.export_meeting_as(&id, format.as_deref().unwrap_or("markdown")).map_err(er)
 }
@@ -586,17 +586,17 @@ pub(crate) async fn import_archive(
     .map_err(coded)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn search(st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Vec<SearchHit>> {
     st.core.db().search_in(&query, 100, project_id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_actions(st: State<'_, AppState>, filter: Option<ActionFilter>) -> R<Vec<Action>> {
     st.core.db().list_actions(&filter.unwrap_or_default()).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppState>, id: i64, status: String) -> R<()> {
     main_window_only(&window)?;
     if status != "open" && status != "done" {
@@ -605,7 +605,7 @@ pub(crate) fn set_action_status(window: tauri::WebviewWindow, st: State<'_, AppS
     st.core.db().set_action_status(id, &status).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn list_decisions(st: State<'_, AppState>, since: Option<String>, project_id: Option<i64>) -> R<Vec<Decision>> {
     st.core.db().list_decisions(since.as_deref(), project_id).map_err(er)
 }

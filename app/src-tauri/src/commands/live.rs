@@ -6,7 +6,7 @@ use steno_core::events::LiveState;
 use steno_core::model::{Meeting, Request, RequestScope};
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn live_state(st: State<'_, AppState>) -> LiveState {
     st.core.live_state()
 }
@@ -26,12 +26,12 @@ pub(crate) async fn stop_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.stop_meeting().await.map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn pause_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(true).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn resume_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(false).map_err(er)
 }
@@ -41,7 +41,7 @@ pub(crate) fn set_aside(st: State<'_, AppState>, on: bool) {
     st.core.set_aside(on);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_live_confidential(st: State<'_, AppState>, on: bool) -> R<()> {
     st.core.set_live_confidential(on).map_err(er)
 }
@@ -51,7 +51,7 @@ pub(crate) fn set_mic_muted(st: State<'_, AppState>, on: bool) {
     st.core.set_mic_muted(on);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String, meeting_id: Option<String>) -> R<Request> {
     // Menu bar panel: the live meeting only (« note que… » writes to it).
     if window.label() != "main" && meeting_id.is_some() {
@@ -63,18 +63,18 @@ pub(crate) fn ask(window: tauri::WebviewWindow, st: State<'_, AppState>, query: 
     st.core.ask(&query, meeting_id.as_deref(), "text").map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn ask_history(window: tauri::WebviewWindow, st: State<'_, AppState>, query: String, project_id: Option<i64>) -> R<Request> {
     main_window_only(&window)?;
     st.core.ask_history_in(&query, "text", RequestScope::asked(project_id)).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn cancel_request(st: State<'_, AppState>, id: String) -> R<()> {
     st.core.cancel_request(&id).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn recent_requests(st: State<'_, AppState>, limit: i64) -> R<Vec<Request>> {
     st.core.recent_requests(limit.clamp(1, 200)).map_err(er)
 }

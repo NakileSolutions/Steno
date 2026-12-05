@@ -122,13 +122,17 @@ pub(crate) fn event_for_now<'a>(events: &'a [CalendarEvent], call_title: Option<
     current.into_iter().filter(|e| !e.attendees.is_empty()).max_by_key(|e| e.start.clone())
 }
 
+/// How long a caller waits for the calendar, and the live session for the sidecar's answer
+/// before it sends the next request.
+pub(crate) const CALENDAR_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Événements du calendrier entre deux instants (via le sidecar).
 pub(crate) async fn calendar_events(inner: &Inner, from: Option<String>, to: Option<String>) -> Result<Vec<CalendarEvent>> {
     let (tx, rx) = oneshot::channel();
     if !inner.send_live(LiveCmd::Calendar { from, to, reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let Ok(events) = tokio::time::timeout(Duration::from_secs(10), rx).await else {
+    let Ok(events) = tokio::time::timeout(CALENDAR_TIMEOUT, rx).await else {
         bail!("calendrier : délai dépassé");
     };
     events.context("calendrier interrompu")?

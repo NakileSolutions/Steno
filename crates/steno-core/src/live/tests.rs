@@ -858,6 +858,99 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }
 
+/// Fake sidecar that answers each `calendar_events` command with one event titled after the
+/// request's `from`, the first answer late: the Linux sidecar answers each request on its own
+/// thread, so answers can come back in any order.
+#[cfg(unix)]
+fn calendar_sidecar_core() -> crate::core::Core {
+    let script = r#"n=0
+while IFS= read -r line; do case "$line" in
+    *'"cmd":"calendar_events"'*)
+        n=$((n + 1))
+        from=${line#*\"from\":\"}
+        from=${from%%\"*}
+        answer="{\"type\":\"calendar\",\"events\":[{\"id\":\"$from\",\"title\":\"$from\",\"start\":\"$from\",\"end\":\"$from\"}]}"
+        if [ "$n" -eq 1 ]; then (sleep 0.5; printf '%s\n' "$answer") & else printf '%s\n' "$answer"; fi
+        ;;
+    *'"cmd":"shutdown"'*) exit 0 ;;
+esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() })
+        .unwrap()
+}
+
+fn calendar_request(from: &str) -> (LiveCmd, oneshot::Receiver<Result<Vec<crate::planning::CalendarEvent>>>) {
+    let (reply, answer) = oneshot::channel();
+    (LiveCmd::Calendar { from: Some(from.into()), to: None, reply }, answer)
+}
+
+fn titles(answer: Result<Vec<crate::planning::CalendarEvent>>) -> Vec<String> {
+    answer.unwrap().into_iter().map(|e| e.title).collect()
+}
+
+/// Two calendar requests in flight (the meeting's link and the "Upcoming" list) each get the
+/// answer to their own range, even when the sidecar answers the second one first (#225).
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_calendar_requests_each_get_their_own_answer() {
+    let core = calendar_sidecar_core();
+    let handle = spawn(core.inner.clone(), false);
+    let (link, link_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (upcoming, upcoming_answer) = calendar_request("2026-12-04T10:00:00Z");
+    handle.send(link);
+    handle.send(upcoming);
+    let (link_answer, upcoming_answer) =
+        tokio::time::timeout(Duration::from_secs(5), async { (link_answer.await.unwrap(), upcoming_answer.await.unwrap()) }).await.unwrap();
+    assert_eq!(titles(link_answer), ["2026-12-04T08:00:00Z"]);
+    assert_eq!(titles(upcoming_answer), ["2026-12-04T10:00:00Z"]);
+    handle.send(LiveCmd::Shutdown);
+    core.inner.tasks.close();
+    tokio::time::timeout(Duration::from_secs(5), core.inner.tasks.wait()).await.unwrap();
+}
+
+/// A calendar request the sidecar never answers is given up after the callers' timeout, and
+/// the requests queued behind it go out.
+#[cfg(unix)]
+#[tokio::test]
+async fn unanswered_calendar_request_does_not_block_the_next_ones() {
+    let core = idle_sidecar_core();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (lost, lost_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (next, mut next_answer) = calendar_request("2026-12-04T10:00:00Z");
+    session.on_cmd(lost).await;
+    session.on_cmd(next).await;
+    session.expire_calendar_request(Instant::now());
+    assert!(matches!(next_answer.try_recv(), Err(oneshot::error::TryRecvError::Empty)), "the first request still has time");
+    session.expire_calendar_request(Instant::now() + crate::planning::CALENDAR_TIMEOUT);
+    assert!(lost_answer.await.unwrap().is_err());
+    let event = crate::planning::CalendarEvent { title: "Synthetic sync".into(), ..Default::default() };
+    session.on_event(SidecarEvent::Calendar { events: vec![event] }).await;
+    assert_eq!(titles(next_answer.await.unwrap()), ["Synthetic sync"]);
+    if let Some(sc) = session.sidecar.take() {
+        sc.shutdown().await;
+    }
+}
+
+/// When the sidecar stops, the calendar request it was answering and those queued behind it fail.
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_exit_fails_the_sent_and_the_queued_calendar_requests() {
+    let core = idle_sidecar_core();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (sent, sent_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (queued, queued_answer) = calendar_request("2026-12-04T10:00:00Z");
+    session.on_cmd(sent).await;
+    session.on_cmd(queued).await;
+    if let Some(sc) = session.sidecar.take() {
+        sc.shutdown().await;
+    }
+    session.on_sidecar_exit();
+    assert!(sent_answer.await.unwrap().is_err());
+    assert!(queued_answer.await.unwrap().is_err());
+}
+
 /// A sentence of `channel` heard from `t0` for 3 s; `private` is the sidecar's own flag (a
 /// sentence recorded while the aside key was held but transcribed after its release).
 async fn sentence_at(session: &mut Session, channel: &str, t0: f64, text: &str, private: bool) {
