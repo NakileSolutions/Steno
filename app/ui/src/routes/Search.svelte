@@ -8,7 +8,7 @@
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
-  import { groupHits } from '../lib/group';
+  import { SEARCH_LIMIT, dateRange, groupHits, searchCapped } from '../lib/group';
   import { projects, loadProjects } from '../lib/projects.svelte';
   import { t, tn } from '../lib/i18n.svelte';
 
@@ -91,17 +91,30 @@
     if (router.route.query.request) setQuery({ request: null });
   }
 
+  // A question being sent: a second click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askAi() {
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       aiReq = await api.askHistory(q, scope);
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
   const groups = $derived(groupHits(hits));
+  const range = $derived(dateRange(groups));
+  const capped = $derived(searchCapped(hits));
+
+  /** A report excerpt opens the report; a sentence opens the transcript at that sentence. */
+  function hitLink(meetingId: string, h: SearchHit): string {
+    if (h.kind === 'report') return href(`/meetings/${meetingId}?tab=report`);
+    return href(`/meetings/${meetingId}?tab=transcript${h.segment_id != null ? `&segment=${h.segment_id}` : ''}`);
+  }
 </script>
 
 <div class="page scroll">
@@ -132,7 +145,7 @@
       {/if}
       <AgentGate align="end">
         {#snippet children(off)}
-          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim()} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
+          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim() || sending} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
             <Icon name="ask" size={15} />{t('Demander à l’IA')}
           </button>
         {/snippet}
@@ -148,6 +161,7 @@
 
     {#if searched}
       <p class="faint small count tnum">{tn(hits.length, '{n} résultat', '{n} résultats')} {tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}</p>
+      {#if capped}<p class="faint small count">{t('Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.', { n: SEARCH_LIMIT })}</p>{/if}
     {/if}
 
     {#each groups as g (g.id)}
@@ -161,7 +175,7 @@
         <ul>
           {#each g.hits as h, i (i)}
             <li>
-              <a class="hit" href={href(`/meetings/${g.id}?tab=${h.kind === 'report' ? 'report' : 'transcript'}`)}>
+              <a class="hit" href={hitLink(g.id, h)}>
                 <span class="kind" class:rep={h.kind === 'report'}>{h.kind === 'report' ? t('Compte rendu') : h.ts ? time(h.ts) : t('Transcription')}</span>
                 <span class="snip">{@html highlight(cleanSnippet(h.snippet, searched), searched)}</span>
               </a>
@@ -184,7 +198,7 @@
         </div>
       {/if}
     {/each}
-    {#if groups.length}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(groups.at(-1)!.started_at), to: shortDate(groups[0].started_at) })}</p>{/if}
+    {#if range}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(range.from), to: shortDate(range.to) })}</p>{/if}
   </div>
 </div>
 
@@ -202,12 +216,12 @@
     padding: 0 10px 0 14px;
     border-radius: 12px;
     background: var(--surface);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     box-shadow: var(--shadow-md);
     color: var(--text-3);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--ring), var(--shadow-md); color: var(--accent-text); }
+  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring), var(--shadow-md); color: var(--accent-text); }
   .searchbox input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); }
   .searchbox input::placeholder { color: var(--text-3); }
   .aibtn { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); border-color: transparent; box-shadow: none; }

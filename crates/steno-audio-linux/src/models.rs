@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use sherpa_onnx::{
@@ -123,35 +124,66 @@ pub(crate) fn ensure(asset: Asset) -> Result<()> {
     let url = asset.url();
     crate::log::info(&format!("téléchargement de {} ({url})", asset.label()));
     let started = std::time::Instant::now();
-    let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(std::time::Duration::from_secs(20)).build();
-    let resp = agent.get(&url).call().map_err(|e| anyhow!("téléchargement de {} impossible : {e}", asset.label()))?;
-    let tmp = tempdir_in(&dir)?;
-    let reader = resp.into_reader();
-    if url.ends_with(".tar.bz2") {
-        let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(reader));
-        archive.unpack(&tmp).with_context(|| format!("extraction de {}", asset.label()))?;
-        let target = asset.target(&dir);
-        let name = target.file_name().with_context(|| format!("model path without a file name: {}", target.display()))?;
-        let extracted = tmp.join(name);
-        if !extracted.is_dir() {
-            bail!("archive inattendue pour {}", asset.label());
-        }
-        if target.exists() {
-            std::fs::remove_dir_all(&target)?;
-        }
-        std::fs::rename(&extracted, &target)?;
-    } else {
-        let file = tmp.join("download");
-        let mut out = std::fs::File::create(&file)?;
-        std::io::copy(&mut { reader }, &mut out)?;
-        std::fs::rename(&file, asset.target(&dir))?;
-    }
-    let _ = std::fs::remove_dir_all(&tmp);
+    let agent = download_agent(READ_TIMEOUT).build();
+    download(&agent, &url, &dir, &asset.target(&dir), asset.label())?;
     if !asset.present(&dir) {
         bail!("{} incomplet après téléchargement", asset.label());
     }
     crate::log::info(&format!("{} prêt ({:.0} s)", asset.label(), started.elapsed().as_secs_f64()));
     Ok(())
+}
+
+/// Longest wait for the server to accept the connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Longest silence accepted while downloading (no byte received). It bounds each read, not
+/// the whole transfer: Parakeet (≈ 490 MB) takes many minutes on a slow connection, but a
+/// connection that stalls without being closed (network cut, captive portal, a proxy that
+/// stops forwarding) must fail instead of blocking transcription and `stop` forever.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The download client: proxy from the environment, bounded connection and reads, and no
+/// overall timeout.
+fn download_agent(read_timeout: Duration) -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(CONNECT_TIMEOUT).timeout_read(read_timeout)
+}
+
+/// Downloads `url` into `target` (a `.tar.bz2` archive is extracted: it must hold a folder
+/// named like `target`), through a temporary folder in `dir`.
+fn download(agent: &ureq::Agent, url: &str, dir: &Path, target: &Path, label: &str) -> Result<()> {
+    let resp = agent.get(url).call().map_err(|e| anyhow!("téléchargement de {label} impossible : {e}"))?;
+    let tmp = tempdir_in(dir)?;
+    let reader = resp.into_reader();
+    if url.ends_with(".tar.bz2") {
+        let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(reader));
+        archive.unpack(&tmp).map_err(|e| read_error(e, label)).with_context(|| format!("extraction de {label}"))?;
+        let name = target.file_name().with_context(|| format!("model path without a file name: {}", target.display()))?;
+        let extracted = tmp.join(name);
+        if !extracted.is_dir() {
+            bail!("archive inattendue pour {label}");
+        }
+        if target.exists() {
+            std::fs::remove_dir_all(target)?;
+        }
+        std::fs::rename(&extracted, target)?;
+    } else {
+        let file = tmp.join("download");
+        let mut out = std::fs::File::create(&file)?;
+        std::io::copy(&mut { reader }, &mut out).map_err(|e| read_error(e, label))?;
+        std::fs::rename(&file, target)?;
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+/// A read that timed out says so (the bare socket error reads "Resource temporarily unavailable").
+fn read_error(e: std::io::Error, label: &str) -> anyhow::Error {
+    match e.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+            anyhow!("download of {label} stalled: no data received for {} s", READ_TIMEOUT.as_secs())
+        }
+        _ => anyhow::Error::new(e).context(format!("download of {label} interrupted")),
+    }
 }
 
 fn tempdir_in(dir: &Path) -> Result<PathBuf> {
@@ -340,17 +372,28 @@ pub(crate) struct SpeechModels {
 struct ModelsState {
     recognizer: Option<Arc<Recognizer>>,
     loading: bool,
+    /// The load in progress downloads the model first (minutes, or a stalled connection).
+    downloading: bool,
+    /// `stop` came during that download: callers no longer wait for it.
+    waits_interrupted: bool,
     failed: Option<String>,
     failure_reported: bool,
 }
 
+/// What a caller gets when `stop` released it while the model was still downloading.
+const STILL_DOWNLOADING: &str = "the transcription model is still downloading";
+
 impl SpeechModels {
-    /// Le reconnaisseur (charge le modèle si besoin, en bloquant l'appelant). `Err` si indisponible ;
-    /// le second élément vaut `true` la première fois que l'échec est signalé.
+    fn state(&self) -> std::sync::MutexGuard<'_, ModelsState> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The recognizer (starts loading it if needed, then waits for it). `Err` if unavailable;
+    /// the second element is `true` the first time the failure is reported.
     pub(crate) fn recognizer(&self) -> Result<Arc<Recognizer>, (String, bool)> {
         loop {
             {
-                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = self.state();
                 if let Some(r) = &st.recognizer {
                     return Ok(r.clone());
                 }
@@ -359,40 +402,74 @@ impl SpeechModels {
                     st.failure_reported = true;
                     return Err((e, first));
                 }
+                if st.waits_interrupted {
+                    return Err((STILL_DOWNLOADING.into(), false));
+                }
                 if !st.loading {
-                    st.loading = true;
-                    break;
+                    self.start_loading(&mut st);
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Loads on a thread of its own: callers only wait, so `interrupt_waits` can release them.
+    fn start_loading(&self, st: &mut ModelsState) {
+        st.loading = true;
+        st.downloading = !Asset::Parakeet.present(&models_dir());
+        let me = self.clone();
+        if let Err(e) = std::thread::Builder::new().name("steno.models.load".into()).spawn(move || me.load()) {
+            st.loading = false;
+            st.failed = Some(format!("model loading thread: {e}"));
+        }
+    }
+
+    fn load(&self) {
         let started = std::time::Instant::now();
         let result = Recognizer::load();
-        let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state();
+        // The session that wanted the model ended during its download: it is on disk now, but
+        // memory goes back to the idle level (the next session loads it in a few seconds).
+        let keep = !st.waits_interrupted;
         st.loading = false;
+        st.downloading = false;
+        st.waits_interrupted = false;
         match result {
             Ok(r) => {
                 crate::log::info(&format!("modèle ASR {ASR_NAME} prêt en {:.1} s", started.elapsed().as_secs_f64()));
-                let r = Arc::new(r);
-                st.recognizer = Some(r.clone());
-                Ok(r)
+                if keep {
+                    st.recognizer = Some(Arc::new(r));
+                }
             }
             Err(e) => {
                 let msg = format!("{e:#}");
                 crate::log::error(&format!("modèle ASR indisponible : {msg}"));
-                st.failed = Some(msg.clone());
-                st.failure_reported = true;
-                Err((msg, true))
+                // Not marked reported: the first caller to see it sends the error.
+                st.failed = Some(msg);
             }
         }
     }
 
-    /// Lance le chargement en arrière-plan.
+    /// Starts loading in the background. Called when listening starts: callers wait for the
+    /// model again, even if the previous session's `stop` interrupted their wait.
     pub(crate) fn preload(&self) {
-        let me = self.clone();
-        std::thread::spawn(move || {
-            let _ = me.recognizer();
-        });
+        let mut st = self.state();
+        st.waits_interrupted = false;
+        if st.recognizer.is_none() && st.failed.is_none() && !st.loading {
+            self.start_loading(&mut st);
+        }
+    }
+
+    /// `stop` while the model is downloading: the callers waiting for it give up (the utterances
+    /// they hold are not transcribed), so the end of the session does not wait for the download.
+    /// The download goes on in the background for the next session. A model loading from disk
+    /// (a few seconds) is still waited for.
+    pub(crate) fn interrupt_waits(&self) {
+        let mut st = self.state();
+        if st.loading && st.downloading && !st.waits_interrupted {
+            st.waits_interrupted = true;
+            crate::log::warn("stop during the transcription model download: utterances waiting for it are dropped");
+        }
     }
 
     /// Après un échec (ex. pas de réseau au premier téléchargement), permet de réessayer.
@@ -445,5 +522,107 @@ impl ChannelVad {
             ChannelVad::Silero(v) => v.probability(frame),
             ChannelVad::Energy(v) => v.probability(frame),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// A server that accepts one request, sends the headers and the start of the body, then
+    /// stays silent with the connection open (a network cut without a reset).
+    fn stalling_server() -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/silero_vad.onnx", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n").unwrap();
+            stream.write_all(&[0u8; 1000]).unwrap();
+            stream.flush().unwrap();
+            // Stays silent with the connection open until the client gives up and closes it.
+            while std::io::Read::read(&mut stream, &mut request).is_ok_and(|n| n > 0) {}
+        });
+        (url, server)
+    }
+
+    #[test]
+    fn stalled_download_fails_after_the_read_timeout() {
+        let (url, server) = stalling_server();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(SILERO);
+        // The production client, without the sandbox's proxy (ureq 2 ignores NO_PROXY).
+        let agent = download_agent(Duration::from_millis(300)).try_proxy_from_env(false).build();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, t) = (dir.path().to_path_buf(), target.clone());
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            let _ = tx.send(download(&agent, &url, &d, &t, "Silero VAD"));
+        });
+        let result = rx.recv_timeout(Duration::from_secs(4)).expect("the stalled download must end on its own");
+        let err = format!("{:#}", result.expect_err("a stalled download is an error"));
+        assert!(err.contains("stalled"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        assert!(!target.exists());
+        server.join().unwrap();
+    }
+
+    /// Calls `recognizer()` on a thread; the receiver gets its result.
+    fn wait_for_recognizer(models: &SpeechModels) -> std::sync::mpsc::Receiver<Result<(), (String, bool)>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let m = models.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(m.recognizer().map(|_| ()));
+        });
+        rx
+    }
+
+    #[test]
+    fn stop_releases_callers_waiting_for_a_model_download() {
+        let models = SpeechModels::default();
+        {
+            // A download in progress (no loading thread: nothing ever finishes it here).
+            let mut st = models.state();
+            st.loading = true;
+            st.downloading = true;
+        }
+        let waiting = wait_for_recognizer(&models);
+        assert!(waiting.recv_timeout(Duration::from_millis(200)).is_err(), "waits for the model during the session");
+        models.interrupt_waits();
+        let result = waiting.recv_timeout(Duration::from_secs(2)).expect("released by stop");
+        assert_eq!(result, Err((STILL_DOWNLOADING.to_string(), false)));
+        // Utterances still queued after the stop do not wait either.
+        assert_eq!(models.recognizer().map(|_| ()), Err((STILL_DOWNLOADING.to_string(), false)));
+
+        // The next session waits for the model again.
+        models.preload();
+        let next = wait_for_recognizer(&models);
+        assert!(next.recv_timeout(Duration::from_millis(200)).is_err());
+        {
+            let mut st = models.state();
+            st.loading = false;
+            st.failed = Some("network unreachable".into());
+        }
+        // The failure of the load is reported once, by the first caller that sees it.
+        assert_eq!(next.recv_timeout(Duration::from_secs(2)).unwrap(), Err(("network unreachable".to_string(), true)));
+    }
+
+    #[test]
+    fn stop_still_waits_for_a_model_loading_from_disk() {
+        let models = SpeechModels::default();
+        models.state().loading = true;
+        let waiting = wait_for_recognizer(&models);
+        models.interrupt_waits();
+        assert!(waiting.recv_timeout(Duration::from_millis(200)).is_err(), "a few seconds of loading are worth waiting for");
+        {
+            let mut st = models.state();
+            st.loading = false;
+            st.failed = Some("bad model file".into());
+        }
+        assert_eq!(waiting.recv_timeout(Duration::from_secs(2)).unwrap(), Err(("bad model file".to_string(), true)));
     }
 }

@@ -1058,6 +1058,8 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     let agents = c.detect_agents().await;
     let codex = agents.iter().find(|a| a.id == "codex").unwrap();
     assert!(codex.installed, "{codex:?}");
+    // Not "supported" until spike S3 has been run with the real CLI (docs/adapters.md).
+    assert_eq!(codex.support, steno_core::agents::Support::Experimental);
     let models: Vec<String> = c.list_models("codex").await.unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(models, ["gpt-x", "gpt-y"]);
 
@@ -1071,6 +1073,26 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     assert!(call.starts_with("exec "), "{call}");
     assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
     assert!(call.contains("model_reasoning_effort=\"high\""), "{call}");
+    assert!(!call.starts_with("exec resume"), "the first request opens a new thread: {call}");
+
+    // §5.6: a follow-up reuses the meeting's thread (`thread.started` → meeting → `exec resume`).
+    let thread = c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.unwrap();
+    assert_eq!(thread, "th-1", "thread id read from the fake's `thread.started`");
+    let r2 = c.ask("et dans quel fichier exactement ?", None, "text").unwrap();
+    let r2 = wait_request(&c, &r2.id).await;
+    assert_eq!(r2.status, "done", "{:?}", r2.error);
+    let call = last_codex_call("-m gpt-x");
+    assert!(call.starts_with("exec resume th-1 "), "{call}");
+    assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
+    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.as_deref(), Some("th-1"));
+
+    // §5.6: "post that on Slack" is refused locally, without running Codex.
+    let calls_before = std::fs::read_to_string(env().join("fake-codex.log")).unwrap().lines().count();
+    let r3 = c.ask("Poste ça sur Slack", None, "text").unwrap();
+    assert_eq!(r3.status, "refused");
+    assert!(r3.tools_used.is_empty());
+    let calls_after = std::fs::read_to_string(env().join("fake-codex.log")).unwrap().lines().count();
+    assert_eq!(calls_before, calls_after, "a refused request never reaches the agent");
 
     // Report → Codex, parsed from the last message file.
     c.add_note(&m.id, "Marie corrige le APP-1234").unwrap();

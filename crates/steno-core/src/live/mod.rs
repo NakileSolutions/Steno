@@ -121,6 +121,8 @@ struct Session {
     capturing: bool,
     /// Open only after this Start is acknowledged; remains open during Stop drain.
     accepting_segments: bool,
+    /// Stop sent, sidecar still draining: the published state stays `processing`.
+    ending: bool,
     detector: Detector,
     assembler: CommandAssembler,
     echo: EchoFilter,
@@ -169,6 +171,7 @@ impl Session {
             meeting: None,
             capturing: false,
             accepting_segments: false,
+            ending: false,
             detector,
             assembler: CommandAssembler::new(),
             echo: EchoFilter::new(),

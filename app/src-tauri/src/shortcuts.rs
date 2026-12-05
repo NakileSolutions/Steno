@@ -7,8 +7,11 @@
 //! Paramètres › Clavier › Raccourcis personnalisés). L'état des raccourcis globaux et la
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
+use crate::actions::Action;
+use std::sync::Mutex;
 use steno_core::core::Core;
 use steno_core::permissions::AppShortcuts;
+use steno_core::settings::Shortcuts;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -36,15 +39,17 @@ pub(crate) fn cli_action(args: &[String]) -> Option<CliAction> {
     })
 }
 
-/// Démarre l'écoute si rien n'écoute, sinon l'arrête.
-pub(crate) fn toggle_listening(core: &Core) {
-    let c = core.clone();
+/// Starts listening if nothing is listening, otherwise stops it (menu, shortcut, desktop
+/// action). A failure is notified.
+pub(crate) fn toggle_listening(app: &AppHandle, core: &Core) {
+    let (app, c) = (app.clone(), core.clone());
     tauri::async_runtime::spawn(async move {
-        let live = c.live_state().meeting.is_some();
-        let r = if live { c.stop_meeting().await } else { c.start_meeting(None).await.map(|_| ()) };
-        if let Err(e) = r {
-            tracing::warn!("démarrer/arrêter : {e:#}");
-        }
+        let (action, r) = if c.live_state().meeting.is_some() {
+            (Action::Stop, c.stop_meeting().await)
+        } else {
+            (Action::Start, c.start_meeting(None).await.map(|_| ()))
+        };
+        crate::actions::finish(&app, action, r);
     });
 }
 
@@ -52,7 +57,7 @@ pub(crate) fn toggle_listening(core: &Core) {
 pub(crate) fn run_action(app: &AppHandle, core: &Core, action: CliAction) {
     tracing::info!("action en ligne de commande : {action:?}");
     match action {
-        CliAction::Toggle => toggle_listening(core),
+        CliAction::Toggle => toggle_listening(app, core),
         CliAction::Aside => core.toggle_aside(),
         CliAction::Note => crate::tray::show_panel(app),
         CliAction::Show => crate::tray::show_main(app, None),
@@ -94,12 +99,31 @@ fn normalize(s: &str) -> String {
         .join("+")
 }
 
+/// Shortcuts of the last registration (`None` before the first one).
+static REGISTERED: Mutex<Option<Shortcuts>> = Mutex::new(None);
+
+/// True when `wanted` must be registered: nothing registered yet, or other shortcuts.
+fn needs_registration(registered: Option<&Shortcuts>, wanted: &Shortcuts) -> bool {
+    registered != Some(wanted)
+}
+
+/// Registers the shortcuts of the current settings unless they are already the registered
+/// ones, whichever process saved them. Main thread (setup, or `run_on_main_thread`).
+pub(crate) fn register_if_changed(app: &AppHandle, core: &Core) {
+    let wanted = core.settings().audio.shortcuts;
+    let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    if !needs_registration(registered.as_ref(), &wanted) {
+        return;
+    }
+    register(app, core, &wanted);
+    *registered = Some(wanted);
+}
+
 /// Enregistre les raccourcis globaux. Un échec (raccourci déjà pris, pas de serveur X) ne
 /// bloque rien : les actions restent accessibles par le menu et la ligne de commande.
-pub(crate) fn register(app: &AppHandle, core: &Core) {
+fn register(app: &AppHandle, core: &Core, sc: &Shortcuts) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    let sc = core.settings().audio.shortcuts;
     let mut ok = true;
     let c = core.clone();
     if let Err(err) = gs.on_shortcut(normalize(&sc.aside).as_str(), move |_app, _s, ev| {
@@ -109,9 +133,9 @@ pub(crate) fn register(app: &AppHandle, core: &Core) {
         tracing::warn!("raccourci d'aparté « {} » refusé : {err}", sc.aside);
     }
     let c = core.clone();
-    if let Err(err) = gs.on_shortcut(normalize(&sc.toggle).as_str(), move |_app, _s, ev| {
+    if let Err(err) = gs.on_shortcut(normalize(&sc.toggle).as_str(), move |app, _s, ev| {
         if ev.state() == ShortcutState::Pressed {
-            toggle_listening(&c);
+            toggle_listening(app, &c);
         }
     }) {
         ok = false;
@@ -141,6 +165,22 @@ pub(crate) fn register(app: &AppHandle, core: &Core) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings saved by any process (this app, `steno settings import`, `steno init`) re-register
+    /// the global shortcuts only when they differ from the ones registered, and always the first
+    /// time.
+    #[test]
+    fn registers_only_new_shortcuts() {
+        let current = Shortcuts::default();
+        assert!(needs_registration(None, &current), "nothing registered yet");
+        assert!(!needs_registration(Some(&current), &current.clone()));
+        let moved = Shortcuts { toggle: "Ctrl+Alt+L".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &moved));
+        let aside = Shortcuts { aside: "Ctrl+Alt+B".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &aside));
+        let note = Shortcuts { quick_note: "Ctrl+Alt+J".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &note));
+    }
 
     #[test]
     fn format() {

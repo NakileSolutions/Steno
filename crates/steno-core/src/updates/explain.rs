@@ -2,22 +2,28 @@
 
 use super::verify::{git, origin_url};
 use super::*;
+use std::ffi::OsStr;
 
 /// Raison pour laquelle les sources ne peuvent pas être mises à jour automatiquement.
 pub(crate) fn install_blocker(dir: Option<&Path>) -> Option<String> {
     let Some(dir) = dir else {
         return Some("dossier des sources introuvable (Sténo a-t-il été installé avec `make install` ?)".into());
     };
-    let mut missing = missing_tools(&crate::paths::effective_path());
+    tools_blocker(&crate::paths::effective_path()).or_else(|| sources_blocker(dir))
+}
+
+/// Build tools missing from `path` (and, on macOS, the Xcode developer tools).
+pub(super) fn tools_blocker(path: &OsStr) -> Option<String> {
+    let mut missing = missing_tools(path);
     if cfg!(target_os = "macos") && !xcode_tools_present() {
         missing.push("Xcode developer tools: xcode-select --install");
     }
-    if !missing.is_empty() {
-        return Some(format!(
-            "outils manquants pour compiler : {} — installez-les, ou mettez à jour à la main (README)",
-            missing.join(" ; ")
-        ));
-    }
+    (!missing.is_empty())
+        .then(|| format!("outils manquants pour compiler : {} — installez-les, ou mettez à jour à la main (README)", missing.join(" ; ")))
+}
+
+/// Why the source clone in `dir` cannot follow the official repository's `main` by itself.
+pub(super) fn sources_blocker(dir: &Path) -> Option<String> {
     match origin_url(dir) {
         Some(url) if official_remote(&url) => {}
         Some(url) => return Some(format!("les sources ne suivent pas le dépôt officiel ({url}) : mettez à jour à la main")),
