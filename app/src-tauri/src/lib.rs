@@ -206,6 +206,23 @@ fn needs_answers_refresh(ev: &CoreEvent) -> bool {
     }
 }
 
+/// Settings saved by any process: this app's windows, `steno settings import`, `steno init`,
+/// or `steno serve` (the core reloads them, `reload_settings_if_changed`). Language or shortcut:
+/// native menu labels; the island may be turned on or off; then shortcuts and theme.
+fn settings_changed(app: &tauri::AppHandle, core: &Core) {
+    tray::relabel(app);
+    island::refresh(app, &core.live_state());
+    let (a, c) = (app.clone(), core.clone());
+    let _ = app.run_on_main_thread(move || apply_native_settings(&a, &c));
+}
+
+/// Applies the current settings to what the system holds for the app: the global shortcuts
+/// (when they changed) and the windows' theme. Main thread. Never starts or stops listening.
+fn apply_native_settings(app: &tauri::AppHandle, core: &Core) {
+    shortcuts::register_if_changed(app, core);
+    apply_theme(app, &core.settings().profile.theme);
+}
+
 /// Relaie les événements du cœur vers la WebView, les notifications et l'icône.
 fn forward_events(app: tauri::AppHandle, core: Core) {
     let mut rx = core.subscribe();
@@ -213,7 +230,11 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
         loop {
             let ev = match rx.recv().await {
                 Ok(ev) => ev,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                // Missed events may include a settings change.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    settings_changed(&app, &core);
+                    continue;
+                }
                 Err(_) => break,
             };
             match &ev {
@@ -225,12 +246,7 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
                 _ if needs_answers_refresh(&ev) => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
-                // Language or shortcut changed: native menu labels. The island may be turned on
-                // or off.
-                CoreEvent::SettingsChanged(_) => {
-                    tray::relabel(&app);
-                    island::refresh(&app, &core.live_state());
-                }
+                CoreEvent::SettingsChanged(_) => settings_changed(&app, &core),
                 _ => {}
             }
             if let Some((name, mut payload)) = ev.to_wire() {
@@ -339,8 +355,7 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     if let Err(e) = quit::take_over_app_menu_quit(app.handle()) {
         tracing::warn!("app menu Quit item: {e}");
     }
-    shortcuts::register(app.handle(), &core);
-    apply_theme(app.handle(), &core.settings().profile.theme);
+    apply_native_settings(app.handle(), &core);
     if first_run {
         use tauri_plugin_autostart::ManagerExt;
         if !app.autolaunch().is_enabled().unwrap_or(false) {
@@ -636,17 +651,30 @@ pub fn run() {
 
 /// Apparence de toutes les fenêtres : `light`, `dark`, ou `auto` (suit macOS). Le thème
 /// natif de la fenêtre pilote aussi `prefers-color-scheme` dans la vue web.
-pub fn apply_theme(app: &tauri::AppHandle, theme: &str) {
-    let t = match theme {
+fn apply_theme(app: &tauri::AppHandle, theme: &str) {
+    app.set_theme(native_theme(theme));
+}
+
+/// Native theme of a `profile.theme` setting (`None`: follow the system).
+fn native_theme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
         "light" => Some(tauri::Theme::Light),
         "dark" => Some(tauri::Theme::Dark),
         _ => None,
-    };
-    app.set_theme(t);
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    /// `light` and `dark` force the windows' theme; anything else follows the system.
+    #[test]
+    fn theme_setting_to_native_theme() {
+        assert_eq!(super::native_theme("light"), Some(tauri::Theme::Light));
+        assert_eq!(super::native_theme("dark"), Some(tauri::Theme::Dark));
+        assert_eq!(super::native_theme("auto"), None);
+        assert_eq!(super::native_theme(""), None);
+    }
+
     #[test]
     fn panic_message_is_one_bounded_line() {
         let message = |payload: Box<dyn std::any::Any + Send>| super::panic_message(payload.as_ref());

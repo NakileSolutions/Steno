@@ -168,6 +168,28 @@ async fn settings_saved_by_another_process_are_reloaded() {
     assert!(!cli.inner.reload_settings_if_changed().unwrap(), "its own save");
 }
 
+/// The app's own save and import emit `SettingsChanged` too: its global shortcuts and theme
+/// follow that event only, whichever process saved the settings.
+#[tokio::test]
+async fn own_save_and_import_emit_settings_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
+    let mut rx = app.subscribe();
+    let mut s = app.settings();
+    s.audio.shortcuts.toggle = "Ctrl+Alt+L".into();
+    s.profile.theme = "dark".into();
+    app.save_settings(s).unwrap();
+    match rx.try_recv() {
+        Ok(CoreEvent::SettingsChanged(s)) => assert_eq!((&*s.audio.shortcuts.toggle, &*s.profile.theme), ("Ctrl+Alt+L", "dark")),
+        other => panic!("expected SettingsChanged after a save, got {other:?}"),
+    }
+    app.import_settings("[voice]\nwake_word = \"Greffier\"\n").unwrap();
+    match rx.try_recv() {
+        Ok(CoreEvent::SettingsChanged(s)) => assert_eq!(s.voice.wake_word, "Greffier"),
+        other => panic!("expected SettingsChanged after an import, got {other:?}"),
+    }
+}
+
 /// `steno serve` or `steno daemon` started while the app runs: the app owns the heartbeat, so
 /// the new core neither puts the app's running job back in the queue nor claims new jobs, until
 /// it takes the heartbeat over.

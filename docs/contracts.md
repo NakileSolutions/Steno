@@ -186,7 +186,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   outside the AI and `diarize` limits.
 - `runtime` key `settings_rev`: new random value on every settings save. A running core
   checks it every 5 s and reloads the settings (`steno://settings`) when another process
-  (`steno settings import`) saved them.
+  (`steno settings import`, `steno init`, `steno serve`) saved them. The app then applies them
+  as after a save from its own windows: menu labels, global shortcuts (re-registered only when
+  they changed) and the windows' theme.
 - Backups, in `backups/` next to the database (mode `0600`): `steno-YYYY-MM-DD.db` taken by the
   maintenance task, at most 7, none older than 7 days or than `transcript_retention_days` if
   shorter; `avant-migration-v{N}-{YYYYmmdd-HHMMSS}.db`, the last 2 (none older than the
