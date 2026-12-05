@@ -142,6 +142,9 @@ impl AgentAdapter for OpenCode {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: false, extra_dirs: false }
     }
@@ -173,7 +176,7 @@ impl AgentAdapter for OpenCode {
         }
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let ev = events.clone();
         let out = run_streaming(cmd, Some(prompt), req.timeout, cancel, |l| {
             if l.contains("\"tool\"") {
