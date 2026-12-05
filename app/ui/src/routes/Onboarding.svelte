@@ -352,7 +352,7 @@
   .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18); flex: none; font-variant-numeric: tabular-nums; transition: background var(--t) var(--ease); }
   .cur .num { background: #7d89ff; color: #fff; box-shadow: 0 0 0 4px rgba(125, 137, 255, 0.2); }
   .done .num { background: rgba(125, 137, 255, 0.22); color: #c9ceff; box-shadow: none; }
-  .note { color: var(--side-text-3); padding: 0 6px; line-height: 1.5; }
+  .note { color: var(--side-text-2); padding: 0 6px; line-height: 1.5; }
   .pane { background: var(--surface); margin: 8px 8px 8px 0; border-radius: 12px; box-shadow: var(--content-ring); }
   .inner { max-width: 640px; padding: 64px 56px 48px; display: flex; flex-direction: column; gap: 16px; }
   .illus {

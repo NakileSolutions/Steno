@@ -538,7 +538,7 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.2);
   }
   .item.active :global(.icon) { opacity: 1; color: var(--side-accent); }
-  .kbd-hint { font-size: 11px; color: var(--side-text-3); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
+  .kbd-hint { font-size: 11px; color: var(--side-text); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
   .item:hover .kbd-hint { opacity: 1; }
   .item:focus-visible, .subitem:focus-visible, .collapse:focus-visible, .live-card:focus-visible, .start:focus-visible, .cmdk:focus-visible, .tb-btn:focus-visible, .tb-live:focus-visible {
     outline: 2px solid var(--side-accent);
@@ -566,7 +566,7 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--side-text-3);
+    color: var(--side-text-2);
   }
   .recents { list-style: none; margin: 0; padding: 0; }
   .recents .subitem { padding: 0 10px; height: 30px; }
@@ -584,7 +584,7 @@
   }
   .subitem:hover { background: var(--side-hover); color: var(--side-text); }
   .subitem.active { color: #fff; background: rgba(255, 255, 255, 0.08); }
-  .when { font-size: 11px; color: var(--side-text-3); flex: none; }
+  .when { font-size: 11px; color: var(--side-text-2); flex: none; }
 
   .foot { flex: none; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
   .upd {
