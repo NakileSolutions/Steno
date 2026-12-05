@@ -45,7 +45,8 @@ impl Session {
                 if self.capturing && matches!(state.as_str(), "listening" | "recording") {
                     self.accepting_segments = true;
                 }
-                if self.meeting.is_some() {
+                // Not while a stopped meeting drains: its state stays `processing`.
+                if self.meeting.is_some() && !self.ending {
                     let st = if self.paused {
                         "paused".to_string()
                     } else if state == "stopped" {

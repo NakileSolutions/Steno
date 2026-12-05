@@ -191,6 +191,47 @@ async fn missing_stop_acknowledgement_retires_the_old_process() {
     assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Final during retirement");
 }
 
+/// Between "stop" and the sidecar's drain boundary the live state is `processing`, still on the
+/// meeting, and a late `listening` from the sidecar does not bring back the listening screen.
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_reports_processing_until_the_sidecar_has_drained() {
+    let script = r#"while IFS= read -r line; do case "$line" in *'"cmd":"stop"'*)
+        printf '%s\n' '{"type":"state","state":"listening"}'
+        printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"Last words","private":false}'
+        printf '%s\n' '{"type":"state","state":"stopped"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let m = test_meeting(&format!("processing-{}", uuid::Uuid::new_v4()));
+    core.db().insert_meeting(&m).unwrap();
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.accepting_segments = true;
+    core.inner.set_live_state(|s| {
+        s.state = "listening".into();
+        s.meeting = Some(m.clone());
+    });
+    let mut events = core.subscribe();
+    session.end_meeting().await.unwrap();
+    let states: Vec<(String, Option<String>)> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Live(s) = e { Some((s.state, s.meeting.map(|m| m.id))) } else { None })
+        .collect();
+    let first = states.iter().position(|(s, _)| s == "processing").expect("a processing state is published");
+    assert_eq!(states[first].1.as_deref(), Some(m.id.as_str()), "the meeting stays shown while it finishes");
+    assert!(states[first..].iter().all(|(s, _)| s == "processing" || s == "idle"), "no listening after stop: {states:?}");
+    assert_eq!(states.last().map(|(s, m)| (s.as_str(), m.is_none())), Some(("idle", true)));
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Last words");
+    session.send(SidecarCommand::Shutdown);
+    let _ = std::fs::remove_dir_all(crate::paths::cache_dir().join(&m.id));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn sidecar_exit_during_stop_finalizes_after_its_last_segment() {
