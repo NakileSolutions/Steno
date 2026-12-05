@@ -85,7 +85,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   fixer la langue de ses réunions (un client anglophone, par exemple) : transcription,
   retranscription et compte rendu. Chaque compte rendu d'un projet commence par « Depuis la
   dernière fois » : ce que sont devenues les actions et questions laissées ouvertes par les
-  réunions précédentes (une action reprise en réunion n'est pas dupliquée). Un projet peut
+  réunions précédentes (une action reprise en réunion n'est pas dupliquée). Régénérer un compte
+  rendu garde votre avancement sur ses actions : celles cochées faites (même reformulées), celles
+  notées pendant l'écoute, et une échéance qu'une réunion suivante a déplacée. Un projet peut
   aussi restreindre les réglages de Sténo pour ses réunions : dossiers lisibles et connecteurs,
   corrélation, conservation plus courte des transcriptions, ou toutes confidentielles. Il peut
   aussi utiliser un autre agent, modèle ou niveau de réflexion par usage (recherches, compte

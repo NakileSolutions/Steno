@@ -56,6 +56,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/017_shared_meetings.sql"),
     include_str!("migrations/018_shared_projects.sql"),
     include_str!("migrations/019_meeting_merges.sql"),
+    include_str!("migrations/020_action_sources.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

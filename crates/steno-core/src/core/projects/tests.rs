@@ -1391,3 +1391,105 @@ fn calendar_series_join_their_project() {
     core.merge_projects(rh, other).unwrap();
     assert_eq!(db.series_project("daily-1").unwrap(), Some(other));
 }
+
+/// Writing a meeting's summary again keeps the user's progress on its actions (issue #188): a due
+/// date a later meeting moved, an action noted by voice, the "done" mark of an action reworded.
+#[test]
+fn regenerating_a_summary_keeps_the_progress_of_its_actions() {
+    let core = core();
+    let db = core.db();
+    let p = core.create_project("Atlas").unwrap().project.id;
+    for (id, day) in [("s1", 16), ("s2", 23)] {
+        db.insert_meeting(&Meeting {
+            id: id.into(),
+            title: Some("Revue de sprint Atlas".into()),
+            title_source: Some("user".into()),
+            started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: Some(p),
+        })
+        .unwrap();
+    }
+    let action = |owner: Option<&str>, text: &str, due: Option<&str>| NewAction {
+        owner: owner.map(Into::into),
+        text: text.into(),
+        due: due.map(Into::into),
+    };
+    db.replace_decisions_actions(
+        "s1",
+        &[],
+        &[
+            action(Some("Léa"), "Publier l'export CSV", Some("mardi")),
+            action(Some("Noé"), "Relire la note de version", Some("lundi")),
+            action(None, "Archiver l'ancien tableau", None),
+            action(Some("Léa"), "Corriger APP-1234", None),
+        ],
+    )
+    .unwrap();
+    let before = db.actions("s1").unwrap();
+    let (csv, note, bug) = (before[0].id, before[1].id, before[3].id);
+    db.set_action_status(csv, "done").unwrap();
+    db.set_action_status(bug, "done").unwrap();
+    db.set_action_check(csv, Some((CheckStatus::Done, "Export publié sur le wiki", None))).unwrap();
+    // Noted by voice while listening.
+    let voice = db.add_action("s1", None, "Appeler le fournisseur", None).unwrap();
+    // The next meeting restates the note's action with a later due date.
+    let restated = crate::db::ContinuedAction { id: note, text: "Relire la note de version".into(), due: "vendredi".into() };
+    db.save_summary(&crate::db::NewSummary {
+        meeting_id: "s2",
+        scope: &crate::core::RunScope::default(),
+        markdown: "# Revue de sprint Atlas",
+        provider: None,
+        model: None,
+        decisions: &[],
+        actions: &[],
+        continued: std::slice::from_ref(&restated),
+        replaced: &[],
+    })
+    .unwrap();
+    assert_eq!(db.actions("s1").unwrap()[1].due.as_deref(), Some("vendredi"));
+
+    // s1's summary is written again: the CSV action reworded, the note's action with the due date
+    // s1 gave it, the voice action and the archive left out, another bug, a new action.
+    db.replace_decisions_actions(
+        "s1",
+        &[],
+        &[
+            action(Some("Léa"), "Publier export CSV", Some("mardi")),
+            action(Some("Noé"), "Relire la note de version", Some("lundi")),
+            action(Some("Léa"), "Corriger APP-1235", None),
+            action(None, "Préparer la démo", Some("jeudi")),
+        ],
+    )
+    .unwrap();
+    let after = db.actions("s1").unwrap();
+    let row = |text: &str| after.iter().find(|a| a.text == text).unwrap_or_else(|| panic!("{text}: {after:?}"));
+    assert_eq!((row("Publier export CSV").id, row("Publier export CSV").status.as_str()), (csv, "done"), "reworded, still done");
+    assert!(row("Publier export CSV").check.is_none(), "the agent's check goes, as with a new row");
+    assert_eq!(
+        (row("Relire la note de version").id, row("Relire la note de version").due.as_deref()),
+        (note, Some("vendredi")),
+        "the due date the later meeting set stays"
+    );
+    assert_eq!(row("Appeler le fournisseur").id, voice, "an action noted by the user stays");
+    assert!(after.iter().all(|a| a.text != "Archiver l'ancien tableau"), "a summary action no longer listed goes");
+    assert_eq!(row("Corriger APP-1235").status, "open", "another ticket is another action");
+    assert_eq!(row("Préparer la démo").status, "open");
+    assert_eq!(after.len(), 5, "{after:?}");
+
+    // The voice action, written by the summary in turn, keeps its row and stays the user's.
+    db.replace_decisions_actions("s1", &[], &[action(Some("Inès"), "Appeler le fournisseur.", Some("lundi"))]).unwrap();
+    let after = db.actions("s1").unwrap();
+    assert_eq!(
+        after.iter().map(|a| (a.id, a.owner.as_deref(), a.due.as_deref())).collect::<Vec<_>>(),
+        [(voice, Some("Inès"), Some("lundi"))]
+    );
+    db.replace_decisions_actions("s1", &[], &[]).unwrap();
+    assert_eq!(db.actions("s1").unwrap().iter().map(|a| a.id).collect::<Vec<_>>(), [voice]);
+}
