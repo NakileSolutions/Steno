@@ -363,9 +363,17 @@ pub(crate) fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn
 // MARK: - Partage
 
 /// Charge le modèle de transcription une seule fois, à la demande, et le partage entre les canaux.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct SpeechModels {
     inner: Arc<Mutex<ModelsState>>,
+    /// Loads the recognizer ([`Recognizer::load`]; another function in tests).
+    loader: fn() -> Result<Recognizer>,
+}
+
+impl Default for SpeechModels {
+    fn default() -> Self {
+        Self::with_loader(Recognizer::load)
+    }
 }
 
 #[derive(Default)]
@@ -384,6 +392,10 @@ struct ModelsState {
 const STILL_DOWNLOADING: &str = "the transcription model is still downloading";
 
 impl SpeechModels {
+    fn with_loader(loader: fn() -> Result<Recognizer>) -> Self {
+        Self { inner: Arc::default(), loader }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, ModelsState> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -426,7 +438,7 @@ impl SpeechModels {
 
     fn load(&self) {
         let started = std::time::Instant::now();
-        let result = Recognizer::load();
+        let result = (self.loader)();
         let mut st = self.state();
         // The session that wanted the model ended during its download: it is on disk now, but
         // memory goes back to the idle level (the next session loads it in a few seconds).
@@ -470,6 +482,14 @@ impl SpeechModels {
             st.waits_interrupted = true;
             crate::log::warn("stop during the transcription model download: utterances waiting for it are dropped");
         }
+    }
+
+    /// The recognizer for a wake-word test outside a session: like `start`, a new test tries
+    /// again a model that failed to load earlier (no network at the first download), instead
+    /// of failing at once with the cached error until a meeting is started.
+    pub(crate) fn recognizer_for_wake_test(&self) -> Result<Arc<Recognizer>, (String, bool)> {
+        self.retry_if_failed();
+        self.recognizer()
     }
 
     /// Après un échec (ex. pas de réseau au premier téléchargement), permet de réessayer.
@@ -609,6 +629,23 @@ mod tests {
         }
         // The failure of the load is reported once, by the first caller that sees it.
         assert_eq!(next.recv_timeout(Duration::from_secs(2)).unwrap(), Err(("network unreachable".to_string(), true)));
+    }
+
+    #[test]
+    fn a_wake_word_test_retries_a_model_that_failed_to_load() {
+        static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn offline() -> Result<Recognizer> {
+            LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(anyhow!("network unreachable"))
+        }
+        let models = SpeechModels::with_loader(offline);
+        assert_eq!(models.recognizer().map(|_| ()), Err(("network unreachable".to_string(), true)));
+        // Callers during a session get the cached failure without a new download each time.
+        assert_eq!(models.recognizer().map(|_| ()), Err(("network unreachable".to_string(), false)));
+        assert_eq!(LOADS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // A new wake-word test tries again (the network may be back), and reports the failure anew.
+        assert_eq!(models.recognizer_for_wake_test().map(|_| ()), Err(("network unreachable".to_string(), true)));
+        assert_eq!(LOADS.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
