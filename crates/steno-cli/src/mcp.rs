@@ -24,6 +24,11 @@ const MAX_LINE_BYTES: usize = 1024 * 1024;
 const TRANSCRIPT_PAGE: usize = 150;
 /// Most segments of a `get_transcript` page, whatever `limit` asks for.
 const MAX_TRANSCRIPT_PAGE: usize = 500;
+/// Actions or decisions of a `list_actions` / `list_decisions` page when the call gives no
+/// `limit`: a long history in one answer would go past what MCP clients accept from a tool.
+const LIST_PAGE: usize = 100;
+/// Most actions or decisions of a page, whatever `limit` asks for.
+const MAX_LIST_PAGE: usize = 500;
 /// Longest string argument of a tool call (a search query, an id, a name, a date), in characters.
 const MAX_ARG_CHARS: usize = 2_000;
 
@@ -31,6 +36,10 @@ fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
     let PROJECT = json!({"type": ["integer", "string"], "description": "projet : identifiant ou nom (voir list_projects)"});
+    #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
+    let OFFSET = json!({"type": "integer", "minimum": 0, "description": "premier élément renvoyé (0 par défaut ; next_offset de la page précédente)"});
+    #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
+    let LIMIT = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIST_PAGE, "description": format!("éléments par page ({LIST_PAGE} par défaut)")});
     const TS: &str = "horodatage RFC 3339 avec décalage, par exemple 2026-11-26T10:40:00+01:00 (le décalage du started_at de la réunion)";
     json!([
         {"name": "search_meetings", "description": "Recherche plein texte dans les transcriptions et comptes rendus des réunions. Renvoie les réunions et des extraits.",
@@ -45,10 +54,12 @@ fn tools() -> Value {
          "annotations": {"readOnlyHint": true}},
         {"name": "get_report", "description": "Compte rendu (markdown) d'une réunion.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
-        {"name": "list_decisions", "description": "Décisions prises en réunion, les plus récentes d'abord.",
-         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}, "project": PROJECT}), &[]), "annotations": {"readOnlyHint": true}},
-        {"name": "list_actions", "description": "Actions décidées en réunion (qui / quoi / échéance).",
-         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}, "project": PROJECT}), &[]),
+        {"name": "list_decisions", "description": "Décisions prises en réunion, les plus récentes d'abord. Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}, "project": PROJECT, "offset": OFFSET, "limit": LIMIT}), &[]), "annotations": {"readOnlyHint": true}},
+        {"name": "list_actions", "description": "Actions décidées en réunion (qui / quoi / échéance) : en cours d'abord, puis réunion la plus récente d'abord. Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}, "project": PROJECT,
+             "from": {"type": "string", "description": "date ISO de la réunion (incluse)"}, "to": {"type": "string", "description": "date ISO de la réunion (incluse)"},
+             "offset": OFFSET, "limit": LIMIT}), &[]),
          "annotations": {"readOnlyHint": true}},
         {"name": "list_report_templates", "description": "Formats de compte rendu de l'utilisateur (prédéfinis puis perso) : nom, description et consignes de rédaction, pour réécrire un compte rendu dans le format voulu.",
          "inputSchema": s(json!({}), &[]), "annotations": {"readOnlyHint": true}},
@@ -79,6 +90,22 @@ fn count_arg(a: &Value, k: &str) -> Result<Option<usize>> {
             .map(Some)
             .ok_or_else(|| anyhow::anyhow!("{k} : entier positif ou nul attendu (reçu : {v})")),
     }
+}
+
+/// The page of `list` that `offset` and `limit` ask for ([`LIST_PAGE`] items by default, at most
+/// [`MAX_LIST_PAGE`]), under `key`, with `next_offset`: where the next page starts, `null` on the
+/// last one.
+fn list_page<T: serde::Serialize>(list: Vec<T>, a: &Value, key: &str) -> Result<Value> {
+    let offset = count_arg(a, "offset")?.unwrap_or(0);
+    let limit = match count_arg(a, "limit")? {
+        Some(0) => anyhow::bail!("limit : au moins 1"),
+        Some(n) => n.min(MAX_LIST_PAGE),
+        None => LIST_PAGE,
+    };
+    let total = list.len();
+    let page: Vec<T> = list.into_iter().skip(offset).take(limit).collect();
+    let end = offset.saturating_add(page.len());
+    Ok(json!({key: page, "next_offset": (end < total).then_some(end)}))
 }
 
 /// Meeting that can be looked up: existing and not confidential. Same answer for both refusal
@@ -241,18 +268,20 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            json!({"decisions": public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden)})
+            // Confidential meetings are left out before the page is cut: they never take a place in it.
+            list_page(public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden), a, "decisions")?
         }
         "list_actions" => {
             let hidden = db.confidential_meeting_ids()?;
             let mut v = db.list_actions(&ActionFilter {
                 status: arg(a, "status").map(String::from),
                 owner: arg(a, "owner").map(String::from),
+                from: arg(a, "from").map(String::from),
+                to: arg(a, "to").map(String::from),
                 project_id: project,
-                ..Default::default()
             })?;
             v.retain(|x| !hidden.contains(&x.meeting_id));
-            json!({"actions": v})
+            list_page(v, a, "actions")?
         }
         "list_report_templates" => {
             let s = steno_core::settings::Settings::load(db)?;
@@ -589,6 +618,43 @@ mod tests {
             args["id"] = json!("long");
             assert!(call_tool(&db, "get_transcript", &args).is_err(), "{bad}");
         }
+    }
+
+    /// Actions and decisions come in pages, most recent meeting first; a confidential meeting's
+    /// never takes a place in a page.
+    #[test]
+    fn actions_and_decisions_come_in_pages() {
+        let db = Db::open_in_memory().unwrap();
+        for (day, id) in [(10, "a"), (11, "b"), (12, "c"), (13, "conf")] {
+            let mut m = meeting(id, &format!("Daily {id}"));
+            m.started_at = format!("2026-11-{day}T10:30:00+01:00");
+            db.insert_meeting(&m).unwrap();
+            let decisions: Vec<String> = (0..50).map(|i| format!("décision {id}-{i}")).collect();
+            let actions: Vec<NewAction> = (0..50).map(|i| NewAction { text: format!("action {id}-{i}"), ..Default::default() }).collect();
+            db.replace_decisions_actions(id, &decisions, &actions).unwrap();
+        }
+        db.set_confidential("conf", true).unwrap();
+        let call = |name: &str, args: Value| call_tool(&db, name, &args).unwrap();
+        let texts = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x["text"].as_str().unwrap().to_string()).collect() };
+        for (tool, key) in [("list_actions", "actions"), ("list_decisions", "decisions")] {
+            let first = call(tool, json!({}));
+            let page = texts(&first[key]);
+            assert_eq!((page.len(), &first["next_offset"]), (100, &json!(100)), "{tool}");
+            assert!(page[0].ends_with("c-0") && page[50].ends_with("b-0"), "{tool}: most recent first: {page:?}");
+            let second = call(tool, json!({"offset": first["next_offset"]}));
+            let rest = texts(&second[key]);
+            assert_eq!((rest.len(), &second["next_offset"]), (50, &Value::Null), "{tool}");
+            assert!(rest.iter().all(|t| t.contains(" a-")), "{tool}: {rest:?}");
+            let small = call(tool, json!({"limit": 30, "offset": 140}));
+            assert_eq!((texts(&small[key]).len(), &small["next_offset"]), (10, &Value::Null), "{tool}");
+            assert_eq!(texts(&call(tool, json!({"limit": 10_000}))[key]).len(), 150, "{tool}");
+            assert!(call_tool(&db, tool, &json!({"limit": 0})).is_err(), "{tool}");
+            assert!(call_tool(&db, tool, &json!({"offset": "dix"})).is_err(), "{tool}");
+        }
+        let window = call("list_actions", json!({"from": "2026-11-11", "to": "2026-11-11"}));
+        let page = texts(&window["actions"]);
+        assert_eq!(page.len(), 50);
+        assert!(page.iter().all(|t| t.contains(" b-")), "{page:?}");
     }
 
     #[test]

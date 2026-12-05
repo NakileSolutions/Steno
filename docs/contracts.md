@@ -2019,6 +2019,13 @@ most 500, a larger one is lowered to 500; 0 is refused) are non-negative integer
 digits is accepted); the result carries `total` (segments in the window) and `next_offset`, the
 `offset` of the next page, `null` on the last one.
 
+`list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
+before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.
+`offset` (default 0) and `limit` (default 100, at most 500, a larger one is lowered to 500; 0 is
+refused) are non-negative integers (a string of digits is accepted); `next_offset` is the `offset`
+of the next page, `null` on the last one. Confidential meetings are left out before the page is
+cut. `list_actions` also takes `from` / `to`, ISO dates of the meeting (included).
+
 ### Policy file
 
 The read-only policy reaches the agent's hook in three steps, each read with a bound.

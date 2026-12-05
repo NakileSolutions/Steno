@@ -460,7 +460,8 @@ impl Controller {
             std::thread::spawn(move || {
                 std::thread::sleep(dur);
                 let samples = weak.upgrade().map(|s| s.collector_take(id)).unwrap_or_default();
-                finish_wake_test(&models, samples);
+                // During a session, the session's own retry policy applies.
+                finish_wake_test(models.recognizer(), samples);
             });
             return;
         }
@@ -485,7 +486,7 @@ impl Controller {
                 }
             }
             let samples = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
-            finish_wake_test(&models, samples);
+            finish_wake_test(models.recognizer_for_wake_test(), samples);
         });
     }
 
@@ -505,8 +506,8 @@ impl Controller {
     }
 }
 
-fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
-    let recognizer = match models.recognizer() {
+fn finish_wake_test(recognizer: Result<Arc<models::Recognizer>, (String, bool)>, samples: Vec<f32>) {
+    let recognizer = match recognizer {
         Ok(r) => r,
         Err((msg, _)) => {
             log::send(&Outgoing::Error {

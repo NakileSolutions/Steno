@@ -72,6 +72,10 @@ describe('ReportTab: summary and correlation in progress', () => {
     expect(mocks.regenerateReport).toHaveBeenCalledWith('synthetic-nova');
     expect(button(/Régénération…/)?.disabled).toBe(true);
     expect(button(/Corréler/)?.disabled).toBe(true);
+    // The current report stays readable (no fading, issue #285): the wait is said and announced.
+    expect(target.querySelector('article.report[aria-busy="true"]')).not.toBeNull();
+    expect(target.querySelector('article.report')?.classList.contains('stale')).toBe(false);
+    expect(target.querySelector('[role="status"]')?.textContent).toContain('Nouvelle version du compte rendu en préparation.');
 
     // The agent fails: no new version, the core says the job failed and why.
     mocks.getMeetingContext.mockResolvedValue(context({ failure: { kind: 'report', error: 'Codex a échoué : jeton expiré' } }));
@@ -79,7 +83,8 @@ describe('ReportTab: summary and correlation in progress', () => {
     await settle();
     expect(button(/Régénération…/)).toBeUndefined();
     expect(button(/^Régénérer$/)?.disabled).toBe(false);
-    expect(target.querySelector('article.report.stale')).toBeNull();
+    expect(target.querySelector('article.report[aria-busy="true"]')).toBeNull();
+    expect(target.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
     expect(target.textContent).toContain('La dernière régénération du compte rendu a échoué.');
     expect(target.textContent).toContain('Codex a échoué : jeton expiré');
   });
@@ -100,7 +105,8 @@ describe('ReportTab: summary and correlation in progress', () => {
     await settle();
     expect(button(/Corrélation…/)?.disabled).toBe(true);
     expect(button(/^Régénérer$/)?.disabled).toBe(true);
-    expect(target.querySelector('article.report.stale')).not.toBeNull();
+    expect(target.querySelector('article.report[aria-busy="true"]')).not.toBeNull();
+    expect(target.querySelector('[role="status"]')?.textContent).toContain('Corrélation en cours : une nouvelle version du compte rendu arrive.');
   });
 
   it('shows the summary failure where the summary would be', async () => {

@@ -1,5 +1,6 @@
 // Notifications éphémères et boîtes de dialogue (confirmation, saisie).
 
+import { tick } from 'svelte';
 import { t } from './i18n.svelte';
 
 /** A button in a toast (for example "Undo"); clicking it also closes the toast. */
@@ -123,6 +124,25 @@ export function promptDialog(o: { title: string; message?: string; value?: strin
       resolve: (v) => resolve(typeof v === 'string' ? v : null),
     };
   });
+}
+
+/**
+ * Once a row of `list` has gone away from under the keyboard focus, puts the focus back in the
+ * list (WCAG 2.4.3, issue #291): on the control matching `selector` in the row now at `index`
+ * (the one that followed), else in the last row, else on `fallback`. Leaves the focus alone if it
+ * is still in the page (the user moved on meanwhile, or the row stayed).
+ */
+export async function refocusList(
+  list: HTMLElement | null | undefined,
+  selector: string,
+  index: number,
+  fallback?: HTMLElement | null,
+): Promise<void> {
+  await tick();
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  const items = list?.isConnected ? list.querySelectorAll<HTMLElement>(selector) : [];
+  (items[Math.min(index, items.length - 1)] ?? fallback)?.focus();
 }
 
 /**

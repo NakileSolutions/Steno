@@ -281,6 +281,19 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether a stream is waiting to be (re)opened at `now`: a wanted app stream that is not
+    /// open and whose retry delay has passed, or, with `global` capture, the global stream.
+    /// Healthy captures have nothing due, so `Session::tick` asks the sound server for nothing.
+    fn retry_due(&self, now: Instant, global: bool) -> bool {
+        if global {
+            return self.global.is_none() && self.global_retry.as_ref().is_none_or(|(_, at)| now >= *at);
+        }
+        self.targets
+            .streams
+            .iter()
+            .any(|target| !self.streams.contains_key(target) && self.retry_at.get(target).is_none_or(|at| now >= *at))
+    }
+
     fn stream_ended(&mut self, id: u64) {
         self.streams.retain(|_, active| *active != id);
         if self.global.as_ref().is_some_and(|(active, _)| *active == id) {
@@ -672,12 +685,19 @@ impl Session {
         self.reconcile(devices);
     }
 
-    /// Retry missing microphone and app streams; healthy streams stay open.
+    /// Retry missing microphone and app streams; healthy streams stay open. `devices` (a round
+    /// trip to the sound server) is only called when a retry is due, never for a healthy or
+    /// `room` session.
     pub(crate) fn tick(&self, devices: impl FnOnce() -> Option<DeviceSnapshot>) {
+        let now = Instant::now();
         let due = {
             let m = lock(&self.mic);
-            m.stream.is_none() && m.retry_at.map(|t| Instant::now() >= t).unwrap_or(false)
+            m.stream.is_none() && m.retry_at.map(|t| now >= t).unwrap_or(false)
         };
+        let apps_due = !self.cfg.room && lock(&self.apps).retry_due(now, global_mode());
+        if !due && !apps_due {
+            return;
+        }
         if let Some(d) = devices() {
             if due {
                 self.open_mic(&d);
@@ -813,6 +833,34 @@ mod tests {
         assert_eq!(apps.streams[&(42, 7)], 4);
         assert_eq!(apps.streams[&(43, 7)], 2);
         assert_eq!(attempts.len(), 4);
+    }
+
+    #[test]
+    fn a_retry_is_due_only_for_missing_streams_past_their_delay() {
+        let now = Instant::now();
+        let mut apps = AppState { targets: TapTargets { streams: vec![(42, 7), (43, 7)], ..Default::default() }, ..Default::default() };
+        assert!(apps.retry_due(now, false), "streams never opened");
+        let mut fail_42 = |target: PlaybackStream| if target.0 == 42 { anyhow::bail!("simulated open failure") } else { Ok(2) };
+        apps.open_missing(now, &mut fail_42);
+        assert!(!apps.retry_due(now + Duration::from_secs(1), false), "the failed stream waits for its delay");
+        assert!(apps.retry_due(now + APP_RETRY_DELAY, false));
+        apps.open_missing(now + APP_RETRY_DELAY, |_| Ok(3));
+        // Every target open: nothing due, however much time passes.
+        assert!(!apps.retry_due(now + APP_RETRY_DELAY * 10, false));
+        apps.stream_ended(3);
+        assert!(apps.retry_due(now + APP_RETRY_DELAY * 10, false), "an ended stream is reopened");
+        // No target (the app plays nothing yet): nothing to open.
+        assert!(!AppState::default().retry_due(now, false));
+
+        let mut global = AppState::default();
+        assert!(global.retry_due(now, true));
+        global.open_global(now, "monitor", || Ok(1)).unwrap();
+        assert!(!global.retry_due(now + APP_RETRY_DELAY * 10, true));
+        global.stream_ended(1);
+        assert!(global.retry_due(now + APP_RETRY_DELAY, true));
+        assert!(global.open_global(now + APP_RETRY_DELAY, "monitor", || anyhow::bail!("simulated open failure")).is_err());
+        assert!(!global.retry_due(now + APP_RETRY_DELAY + Duration::from_secs(1), true));
+        assert!(global.retry_due(now + APP_RETRY_DELAY * 2, true));
     }
 
     #[test]
