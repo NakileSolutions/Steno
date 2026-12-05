@@ -23,6 +23,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { dismissBanner, dismissedFor, type LiveBanner } from '../lib/liveBanners';
 
   const s = $derived(live.s);
   const meeting = $derived(s.meeting);
@@ -76,7 +77,8 @@
 
   // Pendant l'écoute, sans projet : projet probable proposé (titre, ou habitude jour / heure / app).
   let meetingSuggestion = $state<{ meetingId: string; projectId: number } | null>(null);
-  let suggestionDismissed = $state<string | null>(null);
+  // Kept outside the component: hidden for the meeting even after leaving the Live screen.
+  let suggestionDismissed = $state<string | null>(dismissedFor('project'));
   // Only the meeting and its project matter: the live state changes several times a second.
   const suggestKey = $derived(meeting && !meeting.project_id && s.state !== 'processing' ? meeting.id : null);
   $effect(() => {
@@ -281,13 +283,20 @@
   }
 
   // Rappel RGPD : prévenir les participants au début de chaque écoute (une fois par réunion).
-  let consentDismissed = $state<string | null>(null);
+  let consentDismissed = $state<string | null>(dismissedFor('consent'));
+  /** Hides `banner` for the current meeting, including the next time the Live screen opens. */
+  function dismiss(banner: LiveBanner) {
+    if (!meeting) return;
+    if (banner === 'consent') consentDismissed = meeting.id;
+    else suggestionDismissed = meeting.id;
+    dismissBanner(banner, meeting.id);
+  }
   const showConsent = $derived(!!meeting && prefs.consentReminder && consentDismissed !== meeting.id && s.state !== 'processing');
   async function copyConsent() {
     const lang = projects.list.find((p) => p.id === meeting?.project_id)?.language;
     if (await copyText(consentToCopy(lang))) {
       toast(t('Message copié : collez-le dans le chat de l’appel.'));
-      consentDismissed = meeting?.id ?? null;
+      dismiss('consent');
     }
   }
 
@@ -355,7 +364,7 @@
           <Icon name="project" size={15} />
           <p class="grow">{t('Cette réunion fait-elle partie du projet « {name} » ?', { name: offeredProject })}</p>
           <button class="btn sm primary" onclick={() => meetingSuggestion && changeProject(String(meetingSuggestion.projectId))}>{t('Ajouter au projet')}</button>
-          <button class="btn sm ghost icon" onclick={() => (suggestionDismissed = meeting?.id ?? null)} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
+          <button class="btn sm ghost icon" onclick={() => dismiss('project')} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
       {#if showConsent}
@@ -363,7 +372,7 @@
           <Icon name="info" size={15} />
           <p class="grow">{t('Prévenez les participants que la réunion est transcrite.')}</p>
           <button class="btn sm primary" onclick={copyConsent}><Icon name="copy" size={13} />{t('Copier le message')}</button>
-          <button class="btn sm ghost icon" onclick={() => (consentDismissed = meeting?.id ?? null)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
+          <button class="btn sm ghost icon" onclick={() => dismiss('consent')} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
       {#if s.state === 'paused'}<p class="paused-note small"><Icon name="pause" size={13} />{t('Écoute en pause : rien n’est transcrit jusqu’à la reprise.')}</p>{/if}
