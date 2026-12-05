@@ -508,6 +508,27 @@ fn list_meetings_filters_planned() {
     assert_eq!(ids(MeetingFilter { planned: Some(true), ..Default::default() }), ["later", "soon", "overdue"]);
 }
 
+/// Listed decisions carry their meeting's title, so the Actions page can name the meeting of an
+/// old decision without loading every meeting (#464).
+#[test]
+fn listed_decisions_carry_their_meeting_title() {
+    let db = Db::open_in_memory().unwrap();
+    for (id, title, started_at) in
+        [("old", "Kickoff Nova", "2024-01-08T09:00:00+01:00"), ("new", "Point Orion", "2026-11-23T09:00:00+01:00")]
+    {
+        let mut m = meeting(id, title);
+        m.status = "done".into();
+        m.started_at = started_at.into();
+        db.insert_meeting(&m).unwrap();
+        db.replace_decisions_actions(id, &[format!("décision {id}")], &[]).unwrap();
+    }
+    let listed = db.list_decisions(None, None).unwrap();
+    let titles = listed.iter().map(|d| (d.meeting_id.as_str(), d.meeting_title.as_deref())).collect::<Vec<_>>();
+    assert_eq!(titles, [("new", Some("Point Orion")), ("old", Some("Kickoff Nova"))]);
+    let json = serde_json::to_value(&listed[1]).unwrap();
+    assert_eq!(json["meeting_title"], "Kickoff Nova");
+}
+
 /// Inserts a planned meeting `id` at `started_at`.
 fn plan(db: &Db, id: &str, started_at: &str) {
     let mut m = meeting(id, &format!("Point {id}"));
