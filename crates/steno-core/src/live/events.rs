@@ -119,6 +119,15 @@ impl Session {
                         route: Some("/settings/audio".into()),
                     });
                 }
+                if code == "recording_failed" {
+                    // Sent once per capture: without the audio files, the end-of-meeting speaker
+                    // identification and retranscription only cover what was recorded.
+                    self.inner.emit(CoreEvent::Notify {
+                        title: self.inner.tr("🎙 Audio de la réunion non enregistré", "🎙 Meeting audio not recorded"),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
+                        route: Some("/live".into()),
+                    });
+                }
                 if !recoverable && matches!(code.as_str(), "mic_denied" | "system_audio_denied") {
                     self.inner.emit(CoreEvent::Notify {
                         title: self.inner.tr("⚠️ Permission manquante", "⚠️ Missing permission"),
