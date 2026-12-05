@@ -289,7 +289,7 @@ fn delete_meeting(t: &Transaction<'_>, meeting_id: &str, w: &mut Withdrawn) -> r
 }
 
 fn member_ids(t: &Transaction<'_>, project_id: i64) -> rusqlite::Result<Vec<String>> {
-    let mut st = t.prepare("SELECT id FROM meetings WHERE project_id=?1 ORDER BY started_at")?;
+    let mut st = t.prepare("SELECT id FROM meetings WHERE project_id=?1 ORDER BY unixepoch(started_at)")?;
     let rows = st.query_map([project_id], |r| r.get(0))?;
     rows.collect()
 }

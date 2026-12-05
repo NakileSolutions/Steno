@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Settings } from '../../lib/types';
   import { t } from '../../lib/i18n.svelte';
+  import { isLinux } from '../../lib/platform';
   import { roving } from '../../lib/roving';
   let { settings = $bindable() }: { settings: Settings } = $props();
 
@@ -32,6 +33,13 @@
         <button role="radio" aria-checked={(settings.profile.theme ?? 'auto') === v} onclick={() => (settings.profile.theme = v as 'auto' | 'light' | 'dark')}>{l}</button>
       {/each}
     </div>
+  </div>
+</div>
+
+<div class="field">
+  <div class="field-label">{t('Ouverture de session')}<span class="hint">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></div>
+  <div class="field-body">
+    <label class="check toggle"><span>{t('Ouvrir Sténo à l’ouverture de session')}</span><input class="switch" type="checkbox" role="switch" checked={settings.profile.launch_at_login ?? true} onchange={(e) => (settings.profile.launch_at_login = e.currentTarget.checked)} /></label>
   </div>
 </div>
 

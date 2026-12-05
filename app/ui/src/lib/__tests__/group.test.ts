@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEARCH_LIMIT, dateRange, groupByDay, groupHits, insertChrono, isOverdue, searchCapped } from '../group';
+import { SEARCH_LIMIT, byStart, dateRange, groupByDay, groupHits, insertChrono, isOverdue, searchCapped } from '../group';
 import type { MeetingSummary, SearchHit } from '../types';
 
 beforeEach(() => {
@@ -29,6 +29,14 @@ describe('groupByDay', () => {
   });
   it('liste vide', () => {
     expect(groupByDay([])).toEqual([]);
+  });
+});
+
+describe('byStart', () => {
+  it('sorts by instant whatever the offset each time was written with', () => {
+    // 08:00 UTC in Paris, 13:30 UTC in New York: the later one sorts first as text.
+    const list = [m('new-york', '2026-11-30T08:30:00-05:00'), m('paris', '2026-11-30T09:00:00+01:00')];
+    expect(list.sort(byStart).map((x) => x.id)).toEqual(['paris', 'new-york']);
   });
 });
 

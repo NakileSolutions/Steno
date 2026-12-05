@@ -35,6 +35,20 @@ describe('splitReport', () => {
     expect(p.rest).not.toContain('En bref');
   });
 
+  it('reconnaît les sections d’un compte rendu dans une autre langue à leur repère (#230)', () => {
+    const p = splitReport(
+      '# Lenkungsausschuss\n\n## Kurzfassung <!-- Summary -->\nZeile.\n\n## Entscheidungen <!-- Decisions -->\n- Postgres\n\n' +
+        '## Maßnahmen — wer / was / bis wann <!-- Actions — who / what / due -->\n- **Lena** — Notiz — Freitag\n\n' +
+        '## Offene Fragen <!-- Open questions -->\n- Wer entscheidet?',
+    );
+    expect(p.brief).toEqual({ heading: 'Kurzfassung', body: 'Zeile.' });
+    expect(p.decisions?.body).toBe('- Postgres');
+    expect(p.actions?.heading).toBe('Maßnahmen — wer / was / bis wann');
+    expect(p.rest).toBe('## Offene Fragen\n- Wer entscheidet?');
+    // A word in parentheses is not a marker.
+    expect(splitReport('## Nächste Schritte (Actions)\n- x').actions).toBeNull();
+  });
+
   it('sans sections connues : tout reste dans le document', () => {
     const p = splitReport('Un texte libre.\n\n## Autre\n- x');
     expect(p.brief).toBeNull();

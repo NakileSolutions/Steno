@@ -577,16 +577,20 @@ pub(crate) async fn run_text(bin: &str, args: &[&str]) -> Result<String> {
     Ok(o.stdout)
 }
 
-/// Lance `<bin> mcp list` et analyse la sortie.
+/// Runs `<bin> mcp list` and parses its standard output (its standard error only when standard
+/// output is empty, for a CLI that writes its list there). A failed exit is an error carrying the
+/// end of standard error (else of standard output), never an empty list: that would mark every
+/// stored connector absent.
 pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServer>> {
     let o = run_listing(bin, args, Duration::from_secs(90)).await?;
     if o.timed_out {
         anyhow::bail!("la liste des connecteurs ne répond pas (90 s)");
     }
-    let mut text = o.stdout;
-    text.push('\n');
-    text.push_str(&o.stderr_tail);
-    Ok(parse_mcp_list(&text))
+    if !o.success() {
+        let why = if o.stderr_tail.trim().is_empty() { &o.stdout } else { &o.stderr_tail };
+        anyhow::bail!("« {bin} {} » a échoué : {}", args.join(" "), output::output_tail(why));
+    }
+    Ok(parse_mcp_list(if o.stdout.trim().is_empty() { &o.stderr_tail } else { &o.stdout }))
 }
 
 #[cfg(test)]
@@ -832,6 +836,37 @@ mod tests {
         let big = script("big", "head -c 20000000 /dev/zero | tr '\\0' a | fold -w 1000");
         let out = run_text(&big, &["models"]).await.unwrap();
         assert!(out.len() <= process::STDOUT_MAX_BYTES && out.lines().all(|l| l.len() == 1000));
+    }
+
+    /// A failed `mcp list` is an error, never an empty list (which would mark every connector
+    /// absent); a warning on stderr is not a connector.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_mcp_list_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        let bad = script("bad", "echo 'Checking MCP server health…'; echo 'Error: not logged in' >&2; exit 1");
+        let e = run_mcp_list(&bad, &["mcp", "list"]).await.unwrap_err().to_string();
+        assert!(e.ends_with("» a échoué : Error: not logged in"), "{e}");
+        // Nothing on stderr: the end of stdout says why.
+        let bad = script("bad-out", "echo 'wiki: https://wiki.example.test - ✓ Connected'; echo 'session expired'; exit 2");
+        let e = run_mcp_list(&bad, &["mcp", "list"]).await.unwrap_err().to_string();
+        assert!(e.ends_with("session expired"), "{e}");
+        let warn = "echo 'Warning: config /tmp/agent.json: invalid - using defaults' >&2";
+        let ok = script("ok", &format!("{warn}; echo 'wiki: https://wiki.example.test - ✓ Connected'"));
+        let v = run_mcp_list(&ok, &["mcp", "list"]).await.unwrap();
+        assert_eq!(v.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["wiki"]);
+        let none = script("none", &format!("{warn}; echo 'No MCP servers configured.'"));
+        assert!(run_mcp_list(&none, &["mcp", "list"]).await.unwrap().is_empty());
+        // A CLI that writes its list on stderr only is still read.
+        let err_only = script("err-only", "echo 'wiki: https://wiki.example.test - ✓ Connected' >&2");
+        assert_eq!(run_mcp_list(&err_only, &["mcp", "list"]).await.unwrap().len(), 1);
     }
 
     #[test]
