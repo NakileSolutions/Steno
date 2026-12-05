@@ -572,7 +572,7 @@
     width: 14px;
     height: 14px;
     border-radius: 5px;
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 28%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--text-3);
   }
   .rc-body :global(.md > p) { padding: 12px 16px; margin: 0; }
   .rc-body :global(.md > table) { margin: 0; border: 0; border-radius: 0; }
