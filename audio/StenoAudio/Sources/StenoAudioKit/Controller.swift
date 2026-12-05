@@ -25,13 +25,20 @@ actor Controller {
     /// `start.apps` de la session en cours (vide = toutes les apps surveillées).
     private var captureRequest: [String] = []
     private var shuttingDown = false
+    /// Records the microphone for a wake-word test outside a capture: seconds, microphone UID
+    /// (nil = system default). Replaced in tests.
+    private let recordMic: (Double, String?) async throws -> [Float]
 
     init(output: Output, backend: SpeechBackend = FluidAudioBackend(),
-         microphone: MicrophoneAuthorization = .system)
+         microphone: MicrophoneAuthorization = .system,
+         recordMic: @escaping (Double, String?) async throws -> [Float] = { seconds, device in
+             try await MicRecorder.record(seconds: seconds, inputDevice: device)
+         })
     {
         self.output = output
         self.models = SpeechModels(backend: backend)
         self.microphone = microphone
+        self.recordMic = recordMic
     }
 
     /// Démarrage : `ready`, `permissions`, `devices`, surveillance des apps et des
@@ -145,7 +152,7 @@ actor Controller {
 
         case let .wakeTest(seconds):
             // En tâche séparée : la boucle de commandes reste disponible pendant l'enregistrement.
-            Task { await self.wakeTest(seconds: seconds) }
+            Task { await self.runWakeTest(seconds: seconds) }
 
         case let .diarize(meetingId, audioDir, file):
             Task { await self.diarize(meetingId: meetingId, audioDir: audioDir, file: file) }
@@ -266,18 +273,29 @@ actor Controller {
         await models.unload()
     }
 
+    /// A test from Settings outside any capture frees the transcription model afterwards, as the
+    /// end of a capture does: the idle sidecar must not keep it in memory. A capture started
+    /// during the test keeps it (`unloadIfIdle` checks).
+    private func runWakeTest(seconds: Double) async {
+        let outsideCapture = session == nil
+        await wakeTest(seconds: seconds)
+        if outsideCapture {
+            await unloadIfIdle()
+        }
+    }
+
     private func wakeTest(seconds: Double) async {
         let samples: [Float]
         if let s = session {
             samples = await s.recordMic(seconds: seconds)
         } else {
-            let mic = await PermissionsTracker.requestMicrophoneIfNeeded()
+            let mic = await microphone.request()
             guard mic != .denied else {
                 output.send(.error(code: .wakeTestFailed, message: "Accès au micro refusé : test impossible.", recoverable: false))
                 return
             }
             do {
-                samples = try await MicRecorder.record(seconds: seconds, inputDevice: inputSelection.uid)
+                samples = try await recordMic(seconds, inputSelection.uid)
             } catch {
                 output.send(.error(code: .wakeTestFailed, message: "Micro indisponible pour le test : \(error)", recoverable: true))
                 return
