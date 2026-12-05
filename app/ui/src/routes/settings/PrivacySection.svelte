@@ -3,6 +3,7 @@
   import type { Settings } from '../../lib/types';
   import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
   import { navigate } from '../../lib/router.svelte';
+  import { clearOpened } from '../../lib/opened.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import TagInput from '../../lib/components/TagInput.svelte';
   import { defaultConsentMessage } from '../../lib/listening';
@@ -41,6 +42,8 @@
     }))) return;
     try {
       await api.deleteAllData();
+      // The meetings remembered for the palette: their ids hold their dates and titles.
+      clearOpened();
       toast(t('Toutes les données ont été supprimées.'));
       navigate('/meetings');
     } catch (e) {

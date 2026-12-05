@@ -6,7 +6,7 @@
   import { prefs } from '../lib/prefs.svelte';
   import { recent, initRecent } from '../lib/meetings.svelte';
   import { initProjects } from '../lib/projects.svelte';
-  import { markOpened } from '../lib/opened.svelte';
+  import { markOpened, initOpened } from '../lib/opened.svelte';
   import { updates, initUpdates, updateBadge } from '../lib/updates.svelte';
   import { api, isTauri } from '../lib/api';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../lib/sections';
@@ -115,6 +115,7 @@
   onMount(() => {
     initRecent();
     initProjects();
+    initOpened();
     // `.steno` files opened from the OS (double-click, "Open with"), also those received at
     // launch, before this screen was ready.
     return initOpenedFiles();
