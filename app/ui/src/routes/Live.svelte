@@ -9,7 +9,7 @@
   import { consentToCopy, prefs, stopHint } from '../lib/prefs.svelte';
   import { href, navigate } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
-  import { clockDuration, timeS } from '../lib/format';
+  import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
   import { copyText, promptDialog, toast, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
@@ -50,6 +50,8 @@
   let segments = $state<Segment[]>([]);
   let speakers = $state<Speaker[]>([]);
   let requests = $state<Request[]>([]);
+  /** Read out by screen readers when a request is answered or fails (#289). */
+  let announcement = $state('');
   let loadedFor = $state<string | null>(null);
   let scroller: HTMLElement | undefined = $state();
   let stick = $state(true);
@@ -127,6 +129,9 @@
       if (loadedFor !== id) return;
       segments = segs;
       speakers = d.speakers;
+      // Answers that came while the event stream was down are announced too.
+      if (resync) announce(d.requests.map((r) => requestAnnouncement(requests.find((x) => x.id === r.id), r)));
+      else announcement = '';
       requests = d.requests;
       if (!resync) stick = true;
       if (!stick) return;
@@ -166,6 +171,7 @@
       onEvent('steno://request', (r) => {
         if (r.meeting_id !== meeting?.id) return;
         const i = requests.findIndex((x) => x.id === r.id);
+        announce([requestAnnouncement(requests[i], r)]);
         if (i >= 0) requests[i] = r;
         else requests.push(r);
       }),
@@ -194,6 +200,11 @@
     if (stick) unseen = 0;
   }
 
+  function announce(messages: (string | null)[]) {
+    const text = messages.filter(Boolean).join(' ');
+    if (text) announcement = text;
+  }
+
   const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
@@ -203,7 +214,10 @@
     if (!q) return;
     try {
       const r = await api.ask(q, meeting?.id);
-      if (!requests.some((x) => x.id === r.id)) requests.push(r);
+      if (!requests.some((x) => x.id === r.id)) {
+        requests.push(r);
+        announce([requestAnnouncement(undefined, r)]);
+      }
       query = '';
     } catch (err) {
       toastError(err);
@@ -465,6 +479,7 @@
           </AgentGate>
           <p class="faint tiny">{t('Ou à voix haute : « Sténo, cherche… », « Sténo, note… »')}</p>
         </form>
+        <p class="sr-only" role="status" data-request-status>{announcement}</p>
         <div class="feed scroll">
           {#each feed as r (r.id)}
             <RequestCard req={r} compact />

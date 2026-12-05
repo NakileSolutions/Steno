@@ -4,7 +4,7 @@
   import { api, onEvent, onResync } from '../lib/api';
   import { router, href, setQuery } from '../lib/router.svelte';
   import type { Request, SearchHit } from '../lib/types';
-  import { cleanSnippet, debounce, highlight, shortDate, time, dayLabel } from '../lib/format';
+  import { cleanSnippet, debounce, highlight, requestAnnouncement, shortDate, time, dayLabel } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
@@ -19,6 +19,8 @@
   let hits = $state<SearchHit[]>([]);
   let searched = $state('');
   let aiReq = $state<Request | null>(null);
+  /** Read out by screen readers when the AI answers or fails (#289). */
+  let aiAnnouncement = $state('');
   let input: HTMLInputElement | undefined = $state();
 
   // Each call to `run` takes a number: an answer (hits or error) is only shown if no newer
@@ -67,7 +69,10 @@
     input?.focus();
     const uns = [
       onEvent('steno://request', (r) => {
-        if (aiReq && r.id === aiReq.id) aiReq = r;
+        if (aiReq && r.id === aiReq.id) {
+          aiAnnouncement = requestAnnouncement(aiReq, r) ?? aiAnnouncement;
+          aiReq = r;
+        }
       }),
       // The answer may have arrived while the event stream was down.
       onResync(() => void refreshAiReq()),
@@ -80,7 +85,10 @@
     if (!id) return;
     try {
       const r = (await api.recentRequests(200)).find((x) => x.id === id);
-      if (r && aiReq?.id === id) aiReq = r;
+      if (r && aiReq?.id === id) {
+        aiAnnouncement = requestAnnouncement(aiReq, r) ?? aiAnnouncement;
+        aiReq = r;
+      }
     } catch {
       // The next event or reconnection updates it.
     }
@@ -96,6 +104,8 @@
     if (!q) return;
     try {
       aiReq = await api.askHistory(q, scope);
+      // Refused at once (read-only policy, confidential project): said now, not again on its event.
+      aiAnnouncement = requestAnnouncement(undefined, aiReq) ?? '';
     } catch (e) {
       toastError(e);
     }
@@ -141,6 +151,7 @@
       </AgentGate>
     </form>
 
+    <p class="sr-only" role="status" data-request-status>{aiAnnouncement}</p>
     {#if aiReq}
       <section class="ai">
         <div class="row"><h2 class="label grow">{t('Réponse de l’IA')}</h2><button class="btn ghost sm icon" onclick={closeAi} aria-label={t('Fermer la réponse')}><Icon name="x" size={13} /></button></div>
