@@ -27,6 +27,10 @@ un serveur MCP local qui lance `steno mcp`, dans sa configuration.
 
 `project` accepte l'identifiant ou le nom d'un projet (voir `list_projects`).
 
+`get_transcript` renvoie la transcription par pages (150 segments par défaut, `limit` jusqu'à 500) :
+tant que `next_offset` n'est pas `null`, rappelle-le avec `offset` égal à `next_offset` pour la
+suite ; `total` donne le nombre de segments. Pour une réécriture complète, lis toutes les pages.
+
 ## Méthode
 
 1. **Retrouver la réunion** : `search_meetings` avec les mots du sujet ou du titre, et une

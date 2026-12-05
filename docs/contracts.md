@@ -2006,6 +2006,12 @@ or confidential meeting) is a tool result with `isError: true`. Each string argu
 is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored.
 
+A successful tool result's `content` holds its value as compact JSON (also in `structuredContent`).
+`get_transcript` answers one page of segments: `offset` (default 0) and `limit` (default 150, at
+most 500, a larger one is lowered to 500; 0 is refused) are non-negative integers (a string of
+digits is accepted); the result carries `total` (segments in the window) and `next_offset`, the
+`offset` of the next page, `null` on the last one.
+
 ### Policy file
 
 The read-only policy reaches the agent's hook in three steps, each read with a bound.

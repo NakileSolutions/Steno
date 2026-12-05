@@ -95,6 +95,10 @@ fn serveur_mcp_lecture_seule() {
         call(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_transcript","arguments":{"id": id}}}));
     let t = r["result"]["content"][0]["text"].as_str().unwrap();
     assert!(t.contains("verrou de créneau"));
+    // The 45-minute daily comes in pages of a size an MCP client accepts.
+    assert_eq!(r["result"]["structuredContent"]["next_offset"], 150, "{}", r["result"]["structuredContent"]["total"]);
+    let bytes = r.to_string().len();
+    assert!(bytes < 50_000, "{bytes} bytes");
     assert!(!t.contains("entretien annuel"), "les apartés ne sortent jamais");
     let r = call(
         serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_actions","arguments":{"owner":"Marie"}}}),
