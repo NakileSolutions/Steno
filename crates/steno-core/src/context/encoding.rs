@@ -56,9 +56,10 @@ fn decode(bytes: &[u8], declared: Option<Charset>) -> String {
 /// UTF-16 code units (after the byte order mark); a lone surrogate or a trailing odd byte is
 /// replaced by U+FFFD.
 fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> String {
-    let units = bytes.chunks_exact(2).map(|pair| unit([pair[0], pair[1]]));
-    let mut text: String = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
-    if bytes.len() % 2 == 1 {
+    let (pairs, odd) = bytes.as_chunks::<2>();
+    let mut text: String =
+        char::decode_utf16(pairs.iter().map(|&pair| unit(pair))).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+    if !odd.is_empty() {
         text.push(char::REPLACEMENT_CHARACTER);
     }
     text
