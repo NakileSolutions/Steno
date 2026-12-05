@@ -589,11 +589,11 @@ export function seedAudioDevices(): AudioDevices {
 export function seedConnectors(): Connector[] {
   const now = iso(dayAt(0, 8, 55));
   return [
-    { id: 1, provider: 'claude-code', name: 'atlassian', status: 'connecté', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
-    { id: 2, provider: 'claude-code', name: 'datadog', status: 'connecté', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
-    { id: 3, provider: 'claude-code', name: 'gitlab', status: 'connecté', detected_at: now, use_live: false, use_correlation: true, write_blockable: true },
-    { id: 4, provider: 'claude-code', name: 'slack', status: 'connecté', detected_at: now, use_live: false, use_correlation: false, write_blockable: false },
-    { id: 5, provider: 'claude-code', name: 'figma', status: 'authentification requise', detected_at: now, use_live: false, use_correlation: false, write_blockable: true },
+    { id: 1, provider: 'claude-code', name: 'atlassian', status: 'connected', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
+    { id: 2, provider: 'claude-code', name: 'datadog', status: 'connected', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
+    { id: 3, provider: 'claude-code', name: 'gitlab', status: 'connected', detected_at: now, use_live: false, use_correlation: true, write_blockable: true },
+    { id: 4, provider: 'claude-code', name: 'slack', status: 'connected', detected_at: now, use_live: false, use_correlation: false, write_blockable: false },
+    { id: 5, provider: 'claude-code', name: 'figma', status: 'needs_auth', detected_at: now, use_live: false, use_correlation: false, write_blockable: true },
   ];
 }
 

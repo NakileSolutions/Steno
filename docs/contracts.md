@@ -904,6 +904,8 @@ type AudioDevice = { id: string; name: string; default: boolean;
   transport: "builtin" | "usb" | "bluetooth" | "virtual" | "aggregate" | "other" };
 type Connector = { id: number; provider: string; name: string; status: string; detected_at: string;
   use_live: boolean; use_correlation: boolean; write_blockable: boolean };
+  /* status: "connected" | "needs_auth" | "pending" | "failed" | "configured" | "absent" | "unknown";
+     the UI shows a translated label, and "Unknown (token)" for any other value */
 type Repo = { id: number; label: string; path: string; use_live: boolean; use_correlation: boolean;
   exclude_globs: string };
 type WakeCheck = { warnings: string[]; errors: string[]; syllables: number;

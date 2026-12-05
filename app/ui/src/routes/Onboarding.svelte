@@ -11,6 +11,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
+  import { connectorStatus } from '../lib/connectors';
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
   import { t, tk, tn } from '../lib/i18n.svelte';
@@ -257,7 +258,7 @@
           <ul class="repos">
             {#each blockable as c (c.id)}
               <li>
-                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{c.status}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
+                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{connectorStatus(c.status).label}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
               </li>
             {:else}
               <li class="faint">{refreshing ? t('Détection…') : t('Aucun connecteur activable.')}</li>
