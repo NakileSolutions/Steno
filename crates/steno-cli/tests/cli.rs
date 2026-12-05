@@ -343,7 +343,19 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let file = dir.join(format!("{id}.steno"));
 
-    // The recipient's own recording of the daily: a sentence the daily has too, and one of its own.
+    // The recipient's own recording of the daily: a sentence the daily has too, and one of its own,
+    // at the times the daily was recorded (a sentence is matched by the wall clock).
+    let (started_at, ended_at, said_at): (String, Option<String>, String) = {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        let (started_at, ended_at) =
+            db.query_row("SELECT started_at, ended_at FROM meetings WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let said_at = db
+            .query_row("SELECT ts FROM segments WHERE meeting_id = ?1 AND text LIKE 'Bonjour à tous, on commence la daily%'", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        (started_at, ended_at, said_at)
+    };
     let other = dir.join("recipient");
     std::fs::create_dir_all(&other).unwrap();
     let target = "2026-11-26-1030-synthetic-daily";
@@ -353,8 +365,8 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
             id: target.into(),
             title: Some("Synthetic daily".into()),
             title_source: Some("user".into()),
-            started_at: "2026-11-26T10:30:00+01:00".into(),
-            ended_at: Some("2026-11-26T11:15:00+01:00".into()),
+            started_at,
+            ended_at,
             status: "done".into(),
             confidential: false,
             agent_provider: None,
@@ -365,12 +377,12 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
         })
         .unwrap();
         for (ts, t0, channel, text) in [
-            ("2026-11-26T10:30:34+01:00", 34.0, "them", "Bonjour à tous, on commence la daily ?"),
-            ("2026-11-26T10:30:52+01:00", 52.0, "me", "Je note les points de chacun dans le compte rendu partagé."),
+            (&said_at, 34.0, "them", "Bonjour à tous, on commence la daily ?"),
+            (&said_at, 52.0, "me", "Je note les points de chacun dans le compte rendu partagé."),
         ] {
             db.insert_segment(&steno_core::db::NewSegment {
                 meeting_id: target.into(),
-                ts: ts.into(),
+                ts: ts.clone(),
                 t0: Some(t0),
                 t1: Some(t0 + 3.0),
                 channel: channel.into(),
