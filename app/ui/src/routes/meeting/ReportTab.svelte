@@ -15,7 +15,7 @@
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
-  import type { AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
+  import type { Action, AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
   import { capabilities } from '../../lib/capabilities.svelte';
 
@@ -122,13 +122,29 @@
     stenoShareItem(m),
   ]);
 
-  async function toggleAction(id: number, done: boolean) {
-    try {
-      await api.setActionStatus(id, done ? 'done' : 'open');
-      await reload();
-    } catch (e) {
-      toastError(e);
-    }
+  // The status the user last gave each action, until the core has it and the page has reloaded:
+  // a reload answered between two quick clicks carries the first one and must not tick the box
+  // back. Writes for one action run one at a time, in click order, so the last click wins.
+  let wanted = $state<Record<number, Action['status']>>({});
+  const writes = new Map<number, Promise<void>>();
+  const statusOf = (a: Action) => wanted[a.id] ?? a.status;
+  function toggleAction(id: number, done: boolean) {
+    const status = done ? 'done' : 'open';
+    wanted[id] = status;
+    const write = (writes.get(id) ?? Promise.resolve()).then(async () => {
+      try {
+        await api.setActionStatus(id, status);
+        await reload();
+      } catch (e) {
+        toastError(e);
+      }
+    });
+    writes.set(id, write);
+    void write.then(() => {
+      if (writes.get(id) !== write) return;
+      writes.delete(id);
+      delete wanted[id];
+    });
   }
 
   // Mise en page : « En bref » en tête, Décisions et Actions en cartes, le reste en document.
@@ -241,7 +257,7 @@
   const mdActions = $derived(parts?.actions && !isEmptyBody(parts.actions.body) ? parts.actions : null);
   /** Actions extraites (cases à cocher) : seulement pour la version courante du compte rendu. */
   const liveActions = $derived(!version && detail.actions.length ? detail.actions : null);
-  const openCount = $derived(detail.actions.filter((a) => a.status !== 'done').length);
+  const openCount = $derived(detail.actions.filter((a) => statusOf(a) !== 'done').length);
   const countItems = (md: string) => md.split('\n').filter((l) => /^\s*([-*+]|\d+\.)\s+\S/.test(l)).length;
 
   const KIND: Record<string, string> = { code: tk('Code'), jira: 'Jira', confluence: 'Confluence', datadog: 'Datadog', gitlab: 'GitLab' };
@@ -348,9 +364,9 @@
           </h2>
           <ul class="actions">
             {#each liveActions as a (a.id)}
-              <li class:done={a.status === 'done'}>
+              <li class:done={statusOf(a) === 'done'}>
                 <label class="check">
-                  <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggleAction(a.id, e.currentTarget.checked)} />
+                  <input class="tick" type="checkbox" checked={statusOf(a) === 'done'} onchange={(e) => toggleAction(a.id, e.currentTarget.checked)} />
                   <span class="grow">{a.text}</span>
                 </label>
                 <span class="who small">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(speakerName(a.owner, detail.speakers))}</span>{/if}{a.owner ? speakerName(a.owner, detail.speakers) : '—'}{#if a.due}<span class="due tnum">{shortDate(a.due)}</span>{/if}</span>
