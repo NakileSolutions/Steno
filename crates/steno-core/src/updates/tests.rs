@@ -1,8 +1,31 @@
-use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
+use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker, tools_blocker};
 use super::install::{app_dir_of, build_release};
 use super::verify::{check_release_commit, git};
 use super::*;
+use std::ffi::OsStr;
 use std::process::Command;
+
+/// `git -C <dir>` for the repositories the tests create, without the user's global or system
+/// configuration (signing program, hooks through `core.hooksPath`…): the tests get the same
+/// result on every machine, and nothing of the user's runs on their commits.
+fn test_git(dir: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").args(["-c", "core.hooksPath=/dev/null", "-C"]).arg(dir);
+    c
+}
+
+/// Folder of empty executables named `names`, to stand for installed tools in a `PATH`.
+#[cfg(unix)]
+fn fake_tools(dir: &Path, names: &[&str]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in names {
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
 
 #[test]
 fn known_install_failures_are_explained() {
@@ -54,15 +77,23 @@ fn known_install_failures_are_explained() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn outils_manquants() {
-    let nowhere = std::ffi::OsStr::new("/dossier/inexistant");
-    assert_eq!(missing_tools(nowhere).len(), if cfg!(target_os = "macos") { 3 } else { 5 });
+    let nowhere = OsStr::new("/dossier/inexistant");
+    let all = if cfg!(target_os = "macos") { vec!["cargo", "npm", "make"] } else { vec!["cargo", "npm", "make", "pkg-config", "cc"] };
+    assert_eq!(missing_tools(nowhere).len(), all.len());
     assert!(missing_tools(nowhere).iter().all(|t| t.contains(": ")), "each tool says how to install it");
-    assert!(
-        missing_tools(&crate::paths::effective_path()).iter().all(|t| !t.starts_with("make")),
-        "make est présent sur la machine de test"
-    );
+    // Tools found in the given PATH only, whatever this machine has installed.
+    let d = tempfile::tempdir().unwrap();
+    let only_make = fake_tools(&d.path().join("make"), &["make"]);
+    let missing = missing_tools(only_make.as_os_str());
+    assert_eq!(missing.len(), all.len() - 1, "{missing:?}");
+    assert!(missing.iter().all(|t| !t.starts_with("make")), "{missing:?}");
+    let everything = fake_tools(&d.path().join("all"), &all);
+    assert_eq!(missing_tools(everything.as_os_str()), Vec::<&str>::new());
+    let e = tools_blocker(nowhere).unwrap();
+    assert!(e.contains("outils manquants") && e.contains("Rust: https://rustup.rs"), "{e}");
 }
 
 #[test]
@@ -245,9 +276,8 @@ exit 0
 #[cfg(unix)]
 #[test]
 fn signing_script_replaces_the_old_identity_once() {
-    if !Path::new("/usr/bin/openssl").exists() {
-        return;
-    }
+    // The script runs /usr/bin/openssl (present on macOS and Ubuntu): no silent pass without it.
+    assert!(Path::new("/usr/bin/openssl").exists(), "this test needs /usr/bin/openssl: sudo apt install openssl");
     let d = tempfile::tempdir().unwrap();
     let keychain = d.path().join("keychain");
     std::fs::create_dir_all(&keychain).unwrap();
@@ -397,40 +427,60 @@ fn release_notes_and_date_are_checked_before_they_are_shown() {
 
 #[test]
 fn sources_modifiees_ou_autre_branche() {
+    // The git checks alone: the build tools installed on this machine play no part.
     let d = tempfile::tempdir().unwrap();
-    let g = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(d.path()).args(args).output().unwrap().status.success());
+    let g = |args: &[&str]| {
+        let o = test_git(d.path()).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+    };
     g(&["init", "-q", "-b", "main"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
     std::fs::write(d.path().join("Makefile"), "all:\n").unwrap();
-    assert!(install_blocker(Some(d.path())).unwrap().contains("origin"), "no remote: install impossible");
+    assert!(sources_blocker(d.path()).unwrap().contains("origin"), "no remote: install impossible");
     g(&["remote", "add", "origin", "https://github.com/NakileSolutions/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).is_none(), "fichier non suivi : sans effet");
+    assert!(sources_blocker(d.path()).is_none(), "fichier non suivi : sans effet");
     g(&["add", "Makefile"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("modifications locales"));
+    assert!(sources_blocker(d.path()).unwrap().contains("modifications locales"));
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"]);
     g(&["checkout", "-q", "-b", "essai"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("essai"));
+    assert!(sources_blocker(d.path()).unwrap().contains("essai"));
     assert!(install_blocker(None).is_some());
     g(&["checkout", "-q", "main"]);
     g(&["remote", "set-url", "origin", "https://github.com/quelquun/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("dépôt officiel"));
+    assert!(sources_blocker(d.path()).unwrap().contains("dépôt officiel"));
     g(&["remote", "set-url", "origin", "https://github.com/NakileSolutions/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).is_none());
+    assert!(sources_blocker(d.path()).is_none());
+}
+
+/// Throwaway SSH signing key `<dir>/cle` made with the `ssh-keygen` found in `path`; returns
+/// its public key. The signature checks cannot run without `ssh-keygen` (the update itself
+/// needs it): its absence fails the tests instead of letting them pass untested.
+fn throwaway_key(dir: &Path, path: &OsStr) -> String {
+    let key = dir.join("cle");
+    let run = Command::new("ssh-keygen").env("PATH", path).args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).output();
+    match run {
+        Ok(o) if o.status.success() => std::fs::read_to_string(key.with_extension("pub")).unwrap(),
+        Ok(o) => panic!("ssh-keygen failed: {}", String::from_utf8_lossy(&o.stderr)),
+        Err(e) => panic!("ssh-keygen (OpenSSH) is needed to test the update signature checks ({e}): sudo apt install openssh-client"),
+    }
+}
+
+#[test]
+#[should_panic(expected = "ssh-keygen (OpenSSH) is needed")]
+fn missing_ssh_keygen_fails_the_signature_tests() {
+    let d = tempfile::tempdir().unwrap();
+    throwaway_key(d.path(), OsStr::new("/dossier/inexistant"));
 }
 
 /// Test repository with a tag signed by a throwaway SSH key.
-fn signed_repo() -> Option<(tempfile::TempDir, String)> {
+fn signed_repo() -> (tempfile::TempDir, String) {
     let d = tempfile::tempdir().unwrap();
     let key = d.path().join("cle");
-    let ok = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).status().ok()?.success();
-    if !ok {
-        return None;
-    }
-    let pubkey = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    let pubkey = throwaway_key(d.path(), &crate::paths::effective_path());
     let repo = d.path().join("depot");
     std::fs::create_dir_all(&repo).unwrap();
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -455,9 +505,7 @@ fn signed_repo() -> Option<(tempfile::TempDir, String)> {
          -----BEGIN SSH SIGNATURE-----\nZmF1eA==\n-----END SSH SIGNATURE-----\n\
          -----BEGIN PGP SIGNATURE-----\nZmF1eA==\n-----END PGP SIGNATURE-----\n"
     );
-    let mut mk = Command::new("git")
-        .arg("-C")
-        .arg(&repo)
+    let mut mk = test_git(&repo)
         .args(["hash-object", "-t", "tag", "-w", "--stdin", "--literally"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -468,12 +516,12 @@ fn signed_repo() -> Option<(tempfile::TempDir, String)> {
     let sha = String::from_utf8_lossy(&mk.wait_with_output().unwrap().stdout).trim().to_string();
     g(&["update-ref", "refs/tags/v9.9.5", &sha]);
     let signers = format!("publication@test namespaces=\"git\" {}", pubkey.trim());
-    Some((d, signers))
+    (d, signers)
 }
 
 #[test]
 fn tag_signed_by_a_release_key() {
-    let Some((d, signers)) = signed_repo() else { return };
+    let (d, signers) = signed_repo();
     let repo = d.path().join("depot");
     assert!(verify_tag(&repo, "v9.9.9", &signers).is_ok());
     assert!(verify_tag(&repo, "v9.9.8", &signers).unwrap_err().to_string().contains("signé"));
@@ -487,10 +535,16 @@ fn tag_signed_by_a_release_key() {
 
 #[test]
 fn real_version_tag_verified() {
-    // Published tags present in the clone (not in CI, where the repository is copied without tags).
+    // The embedded key against a real published tag. A clone has the tags; CI fetches this one
+    // (ci.yml), and so must a clone made without tags.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if git(&root, &["cat-file", "-t", "refs/tags/v0.2.2"]).ok().as_deref() == Some("tag") {
-        assert!(verify_tag(&root, "v0.2.2", RELEASE_SIGNERS).is_ok());
+    assert_eq!(
+        git(&root, &["cat-file", "-t", "refs/tags/v0.2.2"]).ok().as_deref(),
+        Some("tag"),
+        "the release tag v0.2.2 is missing from this clone: git fetch --no-tags origin tag v0.2.2"
+    );
+    if let Err(e) = verify_tag(&root, "v0.2.2", RELEASE_SIGNERS) {
+        panic!("{e:#}");
     }
 }
 
@@ -502,10 +556,10 @@ fn release_key_fingerprint() {
 
 #[test]
 fn version_commit_checked() {
-    let Some((d, _)) = signed_repo() else { return };
+    let (d, _) = signed_repo();
     let repo = d.path().join("depot");
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?}");
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -548,7 +602,7 @@ fn retry_after_a_failed_build_builds_the_release_again() {
     let repo = d.path().join("depot");
     std::fs::create_dir_all(&repo).unwrap();
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };

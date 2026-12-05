@@ -171,6 +171,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
   can happen just after the awaiting caller resumes. A weak reference to that result may still
   be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
+- The update signature tests (`steno-core`, `updates::tests`) need `ssh-keygen` (OpenSSH) and the
+  signed release tag `v0.2.2` in the clone: without them they fail instead of passing untested. A
+  clone made without tags: `git fetch --depth=1 --no-tags origin tag v0.2.2` (CI does the same).
 - The `steno-llm` tests that need a real model (`#[ignore]`, `STENO_LLM_TEST_MODEL=<file.gguf>`)
   must run one at a time, by name: llama.cpp's backend can be started only once per process
   (`BackendAlreadyInitialized`).
