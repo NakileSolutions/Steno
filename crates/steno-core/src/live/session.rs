@@ -219,7 +219,7 @@ impl Session {
         let id = self.inner.db.new_meeting_id(&now, title.as_deref())?;
         let m = Meeting {
             id,
-            title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.strftime("%d/%m à %H:%M")))),
+            title: Some(title.clone().unwrap_or_else(|| inferred_title(&now, s.lang()))),
             title_source: Some(if title.is_some() { source.to_string() } else { "inferred".into() }),
             started_at: steno_protocol::iso8601(&now),
             ended_at: None,
@@ -467,6 +467,16 @@ pub(super) fn stale_meeting_end(started_at: &str, last_segment_ts: Option<&str>,
         .filter(|t| range.contains(t))
         .max()
         .map_or_else(|| started_at.to_string(), |end| steno_protocol::iso8601(&end.to_zoned_datetime(start.time_zone().clone())))
+}
+
+/// Title of a meeting started without one and without a call window title, in the interface
+/// language: « Réunion du 30/11 à 14:05 », "Meeting on Nov 30 at 14:05".
+pub(super) fn inferred_title(now: &jiff::ZonedDateTime, lang: &str) -> String {
+    crate::i18n::tr(
+        lang,
+        &format!("Réunion du {}", now.strftime("%d/%m à %H:%M")),
+        &format!("Meeting on {}", now.strftime("%b %-d at %H:%M")),
+    )
 }
 
 /// A title the user typed names this planned meeting: the same title once dates, numbers and the

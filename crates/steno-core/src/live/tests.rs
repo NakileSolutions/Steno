@@ -1284,6 +1284,26 @@ async fn french_messages_of_older_sidecars_still_end_the_requests() {
     assert!(p.wake.try_recv().unwrap().is_err());
 }
 
+/// A meeting started without a title is named in the interface language (#212).
+#[test]
+fn untitled_meeting_is_named_in_the_interface_language() {
+    let now = steno_protocol::parse_rfc3339("2026-11-03T14:05:00+01:00").unwrap();
+    assert_eq!(session::inferred_title(&now, "en"), "Meeting on Nov 3 at 14:05");
+    assert_eq!(session::inferred_title(&now, "fr"), "Réunion du 03/11 à 14:05");
+}
+
+#[tokio::test]
+async fn untitled_meeting_started_in_english_is_called_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = session.create_meeting(None, "user", None, None).await.unwrap();
+    assert!(m.title.as_deref().is_some_and(|t| t.starts_with("Meeting on ")), "{m:?}");
+    assert_eq!(m.title_source.as_deref(), Some("inferred"));
+}
+
 /// The "call detected" notification is in the interface language, with its quotes (#211).
 #[tokio::test]
 async fn call_detected_notification_follows_the_interface_language() {
