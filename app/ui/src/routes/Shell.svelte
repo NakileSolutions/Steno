@@ -619,22 +619,25 @@
     height: 36px;
     border-radius: 10px;
     border: 0;
-    background: linear-gradient(180deg, #6573f6, #4f5ee8);
+    background: linear-gradient(180deg, #5767ee, #4351dc);
     color: #fff;
     font: inherit;
     font-weight: 600;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px -4px rgba(79, 94, 232, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    transition: filter var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+    transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
-  .start:hover:not(:disabled) { filter: brightness(1.08); }
-  .start:active:not(:disabled) { transform: scale(0.985); filter: brightness(0.96); }
+  /* White label at 4.5:1 or more on every part of the gradient (WCAG 1.4.3, #273): hover and press
+     darken the background; a brightness filter would lighten it, or dim the label too. */
+  .start:hover:not(:disabled) { background: linear-gradient(180deg, #4a59e2, #3846cc); }
+  .start:active:not(:disabled) { transform: scale(0.985); }
+  .start:not(.stop):active:not(:disabled) { background: linear-gradient(180deg, #4351dc, #333fc0); }
   .start.stop {
     background: rgba(255, 99, 105, 0.1);
     color: #ffb1b4;
     box-shadow: inset 0 0 0 1px rgba(255, 99, 105, 0.4);
     font-weight: 500;
   }
-  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); filter: none; }
+  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); }
   .stopsq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
   .start:disabled { opacity: 0.5; }
 
