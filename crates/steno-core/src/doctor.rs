@@ -674,12 +674,9 @@ pub(crate) async fn live_policy_item(inner: &Inner, s: &Settings) -> DoctorItem 
     }
 }
 
-/// Diagnostic complet. `live_policy_test` : interroge réellement l'agent (consomme un appel).
-pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
+/// System checks: OS version, watched call apps, sound server. Blocking (they run programs).
+fn system_items(core: &Core) -> Vec<DoctorItem> {
     let mut v = vec![];
-    let inner = &core.inner;
-
-    // Système
     #[cfg(target_os = "macos")]
     {
         match macos_version() {
@@ -701,6 +698,21 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     linux_checks(core, &mut v);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     v.push(item("Système", "warn", "système non pris en charge : capture audio indisponible (mode simulation possible)", None));
+    v
+}
+
+/// Diagnostic complet. `live_policy_test` : interroge réellement l'agent (consomme un appel).
+pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
+    let mut v = vec![];
+    let inner = &core.inner;
+
+    // System: runs programs (`sw_vers`, `mdfind`, `flatpak`, `pactl`…) and waits for them, off the
+    // async runtime that the live session and the other commands share.
+    let c = core.clone();
+    match tokio::task::spawn_blocking(move || system_items(&c)).await {
+        Ok(items) => v.extend(items),
+        Err(e) => tracing::warn!("doctor: system checks interrupted: {e}"),
+    }
 
     // Base
     match inner.db.path() {
@@ -829,6 +841,17 @@ fn agent_item(row: &str, name: &str, d: crate::agents::Detection) -> DoctorItem 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system checks, which run programs and wait for them, go to a blocking thread (#375):
+    /// the doctor still lists them, on a single-threaded runtime too.
+    #[tokio::test(flavor = "current_thread")]
+    async fn system_checks_run_off_the_async_runtime() {
+        let core = Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let items = run(&core, false).await;
+        let system = if cfg!(target_os = "macos") { "macOS" } else { "Système" };
+        assert!(items.iter().any(|i| i.name == system), "{items:?}");
+        core.shutdown();
+    }
 
     #[test]
     fn auto_test_politique() {

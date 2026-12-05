@@ -59,7 +59,7 @@
         <label class="check small dont"><input type="checkbox" bind:checked={dontAsk} /> {t('Ne plus proposer')}</label>
         <span class="grow"></span>
         <button class="btn" onclick={close} disabled={busy}>{t('Continuer l’écoute')}</button>
-        <!-- svelte-ignore a11y_autofocus -->
+        <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
         <button class="btn danger solid" onclick={stop} disabled={busy} autofocus><span class="sq" aria-hidden="true"></span>{t('Arrêter et rédiger')}</button>
       {:else}
         <span class="grow"></span>

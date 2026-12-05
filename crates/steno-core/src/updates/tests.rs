@@ -168,6 +168,36 @@ fn every_future_release_is_signed() {
 }
 
 #[test]
+fn every_copy_of_the_version_agrees() {
+    // scripts/bump-version.sh rewrites the version in each of these files; each one has its own
+    // consumer (.deb Version and Steno.app's version: tauri.conf.json; the macOS sidecar's
+    // `ready` message: Protocol.swift). One left behind would ship a package whose version
+    // disagrees with the app's (#244).
+    let json = |text: &str| -> serde_json::Value { serde_json::from_str(text).unwrap() };
+    let tauri = json(include_str!("../../../../app/src-tauri/tauri.conf.json"));
+    let package = json(include_str!("../../../../app/ui/package.json"));
+    let lock = json(include_str!("../../../../app/ui/package-lock.json"));
+    let plist = include_str!("../../../../audio/StenoAudio/Info.plist");
+    let plist_version = plist
+        .split("<key>CFBundleShortVersionString</key>")
+        .nth(1)
+        .and_then(|rest| rest.trim_start().strip_prefix("<string>")?.split("</string>").next());
+    let swift = include_str!("../../../../audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift");
+    let swift_version = swift.lines().find_map(|l| l.trim().strip_prefix("static let version = \"")?.strip_suffix('"'));
+    let copies = [
+        ("app/src-tauri/tauri.conf.json", tauri["version"].as_str()),
+        ("app/ui/package.json", package["version"].as_str()),
+        ("app/ui/package-lock.json", lock["version"].as_str()),
+        ("app/ui/package-lock.json (packages[\"\"])", lock["packages"][""]["version"].as_str()),
+        ("audio/StenoAudio/Info.plist", plist_version),
+        ("audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift", swift_version),
+    ];
+    for (file, version) in copies {
+        assert_eq!(version, Some(CURRENT), "{file} disagrees with Cargo.toml ({CURRENT}): scripts/bump-version.sh");
+    }
+}
+
+#[test]
 fn install_script_checks_the_glibc_the_package_depends_on() {
     // install.sh refuses, before downloading, a system older than the package's libc6
     // dependency (which the Release workflow checks against the binaries it builds).
@@ -189,6 +219,25 @@ fn install_script_checks_the_macos_the_app_needs() {
 }
 
 #[test]
+fn releases_are_x_y_z_only() {
+    // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
+    // the scripts and installers would then refuse, and every script accepts the same versions
+    // as `valid_version`.
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains("tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"), "release.yml starts for vX.Y.Z tags only");
+    assert!(!workflow.contains("--prerelease"), "release.yml drafts no pre-release");
+    let x_y_z = r"grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'";
+    for (name, script) in [
+        ("bump-version.sh", include_str!("../../../../scripts/bump-version.sh")),
+        ("sign-release.sh", include_str!("../../../../scripts/sign-release.sh")),
+        ("install.sh", INSTALL_SCRIPT),
+    ] {
+        assert!(script.contains(x_y_z), "{name} checks the version with {x_y_z}");
+    }
+    assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
+}
+
+#[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
     // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
@@ -206,6 +255,33 @@ fn workflow_artifacts_expire_within_a_week() {
             assert!(matches!(days, Some(Ok(1..=7))), "{name}: an upload keeps its artifact more than 7 days:\n{upload}");
         }
     }
+}
+
+#[test]
+fn ci_runs_the_installer_and_requires_every_job() {
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    // The one required check (ci-ok) waits for every other job: one missing from its `needs`
+    // could fail without blocking the merge.
+    let mut jobs: Vec<&str> = ci
+        .lines()
+        .skip_while(|l| *l != "jobs:")
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|j| !j.starts_with([' ', '#']) && *j != "ci-ok")
+        .collect();
+    let needs = ci.lines().skip_while(|l| *l != "  ci-ok:").find_map(|l| l.trim().strip_prefix("needs: [")).unwrap();
+    let mut needed: Vec<&str> = needs.trim_end_matches(']').split(',').map(str::trim).collect();
+    jobs.sort();
+    needed.sort();
+    assert_eq!(needed, jobs, "ci-ok needs every job");
+    // install.sh, served from main to every new user, is run for real when it changes, and a
+    // tampered download must install nothing (#259).
+    let install = ci.split("\n  install:\n").nth(1).unwrap().split("\n  ci-ok:\n").next().unwrap();
+    assert!(install.contains(r#"sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee"#), "{install}");
+    assert!(
+        install.contains("does not match the signed SHA256SUMS. Nothing was installed.") && install.contains("dpkg -s steno"),
+        "{install}"
+    );
+    assert!(ci.contains(r"grep -qE '^(scripts/install\.sh|"), "the installer job no longer runs when install.sh changes");
 }
 
 /// The `toolchain:` inputs of a workflow, with the job each one is in.
@@ -248,14 +324,40 @@ fn ci_and_releases_build_with_one_pinned_rust() {
 }
 
 #[test]
+fn swift_builds_use_the_pinned_fluidaudio() {
+    // Package.swift accepts a range of FluidAudio versions: a stale Package.resolved must fail
+    // the build, not be silently resolved again to the newest tag of the day (#254).
+    let check = "swift package --force-resolved-versions resolve";
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains(&format!("swift-resolved:\n\tcd audio/StenoAudio && {check}\n")), "Makefile: swift-resolved");
+    assert!(
+        makefile.contains("ifeq ($(UNAME),Darwin)\nsidecar test-swift: swift-resolved\nendif"),
+        "make sidecar (release.yml) skips the check"
+    );
+    // In CI, before the first `swift build`, which would otherwise re-resolve and rewrite the file.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let (checked, built) = (ci.find(check), ci.find("run: swift build"));
+    assert!(checked.is_some() && checked < built, "ci.yml: the check runs before swift build");
+}
+
+#[test]
 fn every_workflow_job_has_a_timeout() {
     // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
     // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
-    for (name, workflow) in [
+    let workflows = [
         ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
         ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
         ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
-    ] {
+        ("advisories.yml", include_str!("../../../../.github/workflows/advisories.yml")),
+    ];
+    // A new workflow is checked too: listed above, or this fails.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut on_disk: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    on_disk.sort();
+    let mut listed: Vec<String> = workflows.iter().map(|(name, _)| name.to_string()).collect();
+    listed.sort();
+    assert_eq!(listed, on_disk, "every workflow file is listed here");
+    for (name, workflow) in workflows {
         let mut jobs: Vec<(String, bool)> = Vec::new();
         let lines = workflow.lines().skip_while(|l| *l != "jobs:").skip(1);
         for line in lines {
@@ -777,7 +879,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
     assert_eq!(st.message, message);
     assert!(st.available, "the running binary is still the old version");
@@ -786,7 +888,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
 
     // A newer version published before the restart: restarting is still what to do first.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -798,13 +900,13 @@ async fn failed_check_after_install_keeps_restart() {
     let inner = core.inner.clone();
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
-    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable")), InstallHere::now()).is_err());
     let st = inner.update_status();
     assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
     assert_eq!(st.message, message);
     // And the next successful check does not fall back to "idle" either.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed");
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -816,7 +918,7 @@ async fn check_without_install_offers_the_new_version() {
     let inner = core.inner.clone();
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "checking");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
     assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
     // An install in progress is left alone.

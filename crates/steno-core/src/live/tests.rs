@@ -122,6 +122,99 @@ done
     }
 }
 
+/// A pause and Sténo's mic mute survive a sidecar restart: the new process gets `start`, then
+/// `mute` and `pause` again, and the live state stays paused even when the new process reports
+/// `listening`. The mute is lifted when the meeting ends (#231).
+#[cfg(unix)]
+#[tokio::test]
+async fn pause_and_mute_survive_a_sidecar_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    // Each process logs the commands it reads, prefixed by its run number. The first one
+    // crashes on `pause`; the second reports `listening` then a marker error after it.
+    let script = r#"
+n=$(($(cat "$1/runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$1/runs"
+while IFS= read -r line; do
+    printf '%s %s\n' "$n" "$line" >> "$1/commands.log"
+    case "$line" in
+        *'"cmd":"start"'*) printf '%s\n' '{"type":"state","state":"listening"}' ;;
+        *'"cmd":"pause"'*)
+            [ "$n" -eq 1 ] && exit 1
+            printf '%s\n' '{"type":"state","state":"listening"}'
+            printf '%s\n' '{"type":"error","code":"test_marker","message":"after pause","recoverable":true}'
+            ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), script.into(), "fake-sidecar".into(), dir.path().display().to_string()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    // A short restart backoff instead of the real 2 s.
+    let mut session = Session::new(core.inner.clone(), false);
+    session.backoff = Duration::from_millis(50);
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { session.run(rx).await });
+    let handle = LiveHandle { tx };
+    let log = dir.path().join("commands.log");
+    let commands_of = |run: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.lines().filter_map(|l| l.strip_prefix(run)?.strip_prefix(' ').map(str::to_string)).collect()
+    };
+    let wait_for = async |what: &str, ready: &dyn Fn() -> bool| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out waiting for {what}; commands read: {:?}",
+                commands_of("1").into_iter().chain(commands_of("2")).collect::<Vec<_>>()
+            )
+        });
+    };
+
+    let (reply, started) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some("Synthetic pause meeting".into()), in_person: false, project_id: None, reply });
+    let m = started.await.unwrap().unwrap();
+    handle.send(LiveCmd::Mute(true));
+    handle.send(LiveCmd::Pause(true));
+    wait_for("the restarted sidecar's marker", &|| core.live_state().last_error.is_some_and(|e| e.contains("test_marker"))).await;
+
+    let first = commands_of("1");
+    assert!(
+        first.iter().any(|c| c.contains(r#""cmd":"mute","on":true"#)) && first.last().unwrap().contains(r#""cmd":"pause""#),
+        "{first:?}"
+    );
+    let second = commands_of("2");
+    let position = |needle: &str| second.iter().position(|c| c.contains(needle));
+    let (start, mute, pause) = (position(r#""cmd":"start""#), position(r#""cmd":"mute","on":true"#), position(r#""cmd":"pause""#));
+    assert!(start.is_some() && mute.is_some() && pause.is_some(), "restarted sidecar: {second:?}");
+    assert!(start < pause, "pause re-sent after start: {second:?}");
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted, state.sidecar.as_str()), ("paused", true, "running"), "{state:?}");
+
+    let (reply, stopped) = oneshot::channel();
+    handle.send(LiveCmd::Stop { reply });
+    stopped.await.unwrap().unwrap();
+    wait_for("the unmute after the meeting", &|| commands_of("2").iter().any(|c| c.contains(r#""cmd":"mute","on":false"#))).await;
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted), ("idle", false), "{state:?}");
+
+    handle.send(LiveCmd::Shutdown);
+    tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
+}
+
 /// With a 0-day retention, a confidential meeting has nothing left to process once it ends: its
 /// recording goes at once. Another meeting keeps it for its summary.
 #[tokio::test]
@@ -375,6 +468,27 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert_eq!((started.id.as_str(), started.project_id, started.confidential), ("planned", Some(to), true));
     assert!(cancel.is_cancelled() && run.withdrawn());
     assert!(!session.next_confidential);
+}
+
+/// A title typed at start names another meeting than the one planned at this hour: a new meeting
+/// is created and the planned one stays planned, with its documents and project (#234). The same
+/// title, or none, still starts the planned meeting.
+#[tokio::test]
+async fn typed_title_does_not_take_over_the_planned_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("planned");
+    (m.title, m.title_source, m.status) = (Some("Revue client Nova".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("Point rapide avec Alex".into()), "user", None, None).await.unwrap();
+    assert_ne!(started.id, "planned");
+    assert_eq!(started.title.as_deref(), Some("Point rapide avec Alex"));
+    assert_eq!(core.db().get_meeting("planned").unwrap().unwrap().status, "planned");
+    session.end_meeting().await.unwrap();
+
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("revue CLIENT nova 12/11".into()), "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned", "the planned meeting's own title");
 }
 
 /// A core whose excluded meetings (Settings → Privacy) hold "RH".
@@ -1237,9 +1351,12 @@ async fn failure_codes_end_only_the_matching_request_at_once() {
     assert!(p.diarize.try_recv().unwrap().is_err());
     assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
 
+    core.inner.set_live_state(|s| s.sidecar = "running".into());
     session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
     let err = p.wake.try_recv().unwrap().unwrap_err();
     assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+    // A failed wake-word test does not mark the audio capture as failed (issue #315).
+    assert_eq!(core.live_state().sidecar, "running");
 }
 
 /// The text match is only a fallback for an older sidecar, which sent these failures under a
@@ -1261,4 +1378,52 @@ async fn french_messages_of_older_sidecars_still_end_the_requests() {
     assert!(p.diarize.try_recv().unwrap().is_err());
     session.on_event(sidecar_error("asr_failed", "Transcription du test impossible : boom", true)).await;
     assert!(p.wake.try_recv().unwrap().is_err());
+}
+
+/// A meeting started without a title is named in the interface language (#212).
+#[test]
+fn untitled_meeting_is_named_in_the_interface_language() {
+    let now = steno_protocol::parse_rfc3339("2026-11-03T14:05:00+01:00").unwrap();
+    assert_eq!(session::inferred_title(&now, "en"), "Meeting on Nov 3 at 14:05");
+    assert_eq!(session::inferred_title(&now, "fr"), "Réunion du 03/11 à 14:05");
+}
+
+#[tokio::test]
+async fn untitled_meeting_started_in_english_is_called_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = session.create_meeting(None, "user", None, None).await.unwrap();
+    assert!(m.title.as_deref().is_some_and(|t| t.starts_with("Meeting on ")), "{m:?}");
+    assert_eq!(m.title_source.as_deref(), Some("inferred"));
+}
+
+/// The "call detected" notification is in the interface language, with its quotes (#211).
+#[tokio::test]
+async fn call_detected_notification_follows_the_interface_language() {
+    let tray = if cfg!(target_os = "macos") { ("barre de menus", "menu bar") } else { ("zone de notification", "system tray") };
+    for (lang, title, body) in [
+        ("en", "Zoom call detected", format!("“Weekly sync”. Start listening: Sténo icon in the {} or ⌥⌘S.", tray.1)),
+        ("fr", "Appel Zoom détecté", format!("« Weekly sync ». Démarrer l'écoute : icône Sténo dans la {} ou ⌥⌘S.", tray.0)),
+    ] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        s.audio.shortcuts.toggle = "⌥⌘S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
+        let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+            .collect();
+        assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
+    }
 }

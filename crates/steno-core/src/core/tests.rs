@@ -124,15 +124,30 @@ async fn live_meeting_closed_only_without_another_process() {
             project_id: None,
         })
         .unwrap();
-    let wait = || tokio::time::sleep(Duration::from_millis(300));
+    // No fixed sleep (#207): the session reads its first command only once its start-up,
+    // recovery included, is over. A `Stop` outside a meeting answers at once: its reply marks
+    // the end of the start-up, however slow the runner.
+    let started_up = async |h: &LiveHandle| {
+        let (reply, done) = tokio::sync::oneshot::channel();
+        assert!(h.send(LiveCmd::Stop { reply }));
+        tokio::time::timeout(Duration::from_secs(10), done).await.expect("start-up over").unwrap().unwrap();
+    };
+    // Each session has ended before the next one starts on the same core.
+    let shut_down = async |h: LiveHandle| {
+        h.send(LiveCmd::Shutdown);
+        core.inner.tasks.close();
+        tokio::time::timeout(Duration::from_secs(10), core.inner.tasks.wait()).await.expect("session ended");
+        core.inner.tasks.reopen();
+    };
     let h = crate::live::spawn(core.inner.clone(), false);
-    wait().await;
-    assert!(core.db().live_meeting().unwrap().is_some());
-    h.send(LiveCmd::Shutdown);
+    started_up(&h).await;
+    assert!(core.db().live_meeting().unwrap().is_some(), "kept: another process owns it");
+    shut_down(h).await;
+    assert!(core.db().live_meeting().unwrap().is_some(), "kept after the session ended");
     let h = crate::live::spawn(core.inner.clone(), true);
-    wait().await;
-    assert!(core.db().live_meeting().unwrap().is_none());
-    h.send(LiveCmd::Shutdown);
+    started_up(&h).await;
+    assert!(core.db().live_meeting().unwrap().is_none(), "closed after a crash");
+    shut_down(h).await;
 }
 
 /// `steno ask "annule"` / `"arrête l'écoute"` while the app runs: the CLI queues the

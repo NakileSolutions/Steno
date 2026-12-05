@@ -22,7 +22,9 @@ public API, every 6 hours) and offer to install it:
    scripts/bump-version.sh 0.5.0
    git commit -am "Version 0.5.0"
    ```
-   Open a pull request; once CI is green, merge it into `main`.
+   The script stops, naming the file, if one of them did not take the new number (edited by
+   hand, reformatted), and a core test (`every_copy_of_the_version_agrees`) fails in CI when
+   the copies disagree. Open a pull request; once CI is green, merge it into `main`.
 2. **Tag** (signed with the SSH release key; administrators only):
    ```sh
    git checkout main && git pull
@@ -123,7 +125,11 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
   version that carries `SHA256SUMS.sig`; older versions are still checked with their
   attestation (GitHub CLI needed). A test checks it is not after the next release.
 - A published tag is never moved or deleted: if something is wrong, release the next version.
-- `X.Y.Z` versions only. A tag with a suffix (`v0.5.0-rc1`) is published as a
-  **pre-release** and is never offered to installed apps.
+- `X.Y.Z` versions only, and no pre-release channel: a tag with a suffix (`v0.5.0-rc1`) starts
+  no release workflow, and `scripts/bump-version.sh`, `scripts/sign-release.sh` and
+  `scripts/install.sh` refuse such a version (a core test keeps them in step). To let testers
+  try a risky change first, point them to the packages its pull request's CI builds (the
+  unsigned `.deb` artifact, kept a week; `scripts/install.sh` does not install it), then
+  release `X.Y.Z` once they are happy.
 - Prebuilt packages exist for Apple Silicon Macs and Debian / Ubuntu amd64 only. Other
   machines (Intel Macs, arm64 Linux, other distributions) build from source.

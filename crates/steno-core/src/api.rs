@@ -660,15 +660,52 @@ mod tests {
         }
     }
 
+    /// Command names of the "Commandes" table of docs/contracts.md §5: the backticked name in
+    /// the first cell of each row, from `### Commandes` to the next heading.
+    fn contract_commands(contract: &str) -> Vec<&str> {
+        contract
+            .lines()
+            .skip_while(|l| l.trim() != "### Commandes")
+            .skip(1)
+            .take_while(|l| !l.starts_with('#'))
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|l| l.split_once('`').map(|(name, _)| name))
+            .collect()
+    }
+
+    /// The §5 table lists exactly the dispatcher's commands (#178): a row lost in a merge, or
+    /// left behind for a renamed or removed command, fails. A name quoted elsewhere in the
+    /// contract does not count.
+    #[test]
+    fn contract_table_lists_exactly_the_commands() {
+        let table = contract_commands(include_str!("../../../docs/contracts.md"));
+        let mut listed = table.clone();
+        listed.sort_unstable();
+        let before = listed.len();
+        listed.dedup();
+        assert_eq!(listed.len(), before, "a command has two rows in docs/contracts.md §5: {table:?}");
+        let mut known = COMMANDS.to_vec();
+        known.sort_unstable();
+        let missing: Vec<_> = known.iter().filter(|c| !listed.contains(c)).collect();
+        let stale: Vec<_> = listed.iter().filter(|c| !known.contains(c)).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "docs/contracts.md §5 — missing rows: {missing:?}; rows for unknown commands: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn contract_commands_reads_only_the_table() {
+        let doc = "## 5\n`quoted_elsewhere`\n### Commandes\n\n| Commande | Arguments | Retour |\n|---|---|---|\n| `first` | — | `null` |\n| `second` | `id` | `Meeting` |\n\n### Événements\n| `event_row` | — | — |\n";
+        assert_eq!(contract_commands(doc), ["first", "second"]);
+    }
+
     #[tokio::test]
     async fn toutes_les_commandes_du_contrat_sont_connues() {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        // Le contrat (docs/contracts.md) doit lister chaque commande, et le répartiteur la connaître.
-        let contract = include_str!("../../../docs/contracts.md");
+        // The contract lists each command (`contract_table_lists_exactly_the_commands`); the
+        // dispatcher must know each of them.
         for c in COMMANDS {
-            if *c != "log_ui_error" {
-                assert!(contract.contains(&format!("`{c}`")), "{c} absente de docs/contracts.md");
-            }
             // Arguments vides : erreur d'argument possible, mais jamais « commande inconnue ».
             if NOT_RUN_BY_TESTS.contains(c) {
                 continue;
@@ -848,5 +885,59 @@ mod tests {
         assert_eq!(err, ApiError::Failed("meeting not found".into()));
         let err = dispatch(&core, "nope", Value::Null).await.unwrap_err();
         assert_eq!(err, ApiError::UnknownCommand { command: "nope".into(), message: "unknown command: nope".into() });
+    }
+
+    /// An unknown id gets a translated "not found", not SQLite's text, and an empty title or note
+    /// is refused (#205).
+    #[tokio::test]
+    async fn unknown_ids_and_empty_texts_are_refused_in_the_interface_language() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let failed = |m: &str| ApiError::Failed(m.into());
+        for (cmd, args, expected) in [
+            ("add_note", json!({ "meetingId": "absent", "text": "Relire le devis" }), "meeting not found"),
+            ("rename_speaker", json!({ "meetingId": "absent", "label": "Eux-1", "displayName": "Lena" }), "meeting not found"),
+            ("rename_meeting", json!({ "id": "absent", "title": "Point Nova" }), "meeting not found"),
+            ("update_connector", json!({ "id": 999, "useLive": true, "useCorrelation": true }), "connector not found"),
+            (
+                "update_repo",
+                json!({ "repo": { "id": 999, "label": "nova", "path": "/tmp/nova", "use_live": true, "use_correlation": true, "exclude_globs": "" } }),
+                "repository not found",
+            ),
+        ] {
+            assert_eq!(dispatch(&core, cmd, args).await.unwrap_err(), failed(expected), "{cmd}");
+        }
+
+        let mut m = crate::model::Meeting {
+            id: "m".into(),
+            title: Some("Point Nova".into()),
+            title_source: Some("call_window".into()),
+            started_at: "2026-11-30T10:00:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        core.db().insert_meeting(&m).unwrap();
+        let err = dispatch(&core, "rename_meeting", json!({ "id": "m", "title": "  " })).await.unwrap_err();
+        assert_eq!(err, failed("the title is empty"));
+        let err = dispatch(&core, "add_note", json!({ "meetingId": "m", "text": " " })).await.unwrap_err();
+        assert_eq!(err, failed("the note is empty"));
+        m = core.db().get_meeting("m").unwrap().unwrap();
+        assert_eq!((m.title.as_deref(), m.title_source.as_deref()), (Some("Point Nova"), Some("call_window")), "unchanged");
+
+        let nova = core.db().add_repo("/tmp/nova", "nova").unwrap();
+        let orion = core.db().add_repo("/tmp/orion", "orion").unwrap();
+        let taken = json!({ "repo": { "id": orion.id, "label": "orion", "path": nova.path, "use_live": true, "use_correlation": true, "exclude_globs": "" } });
+        let err = dispatch(&core, "update_repo", taken).await.unwrap_err();
+        assert_eq!(err, failed("this folder is already in the repository list"));
+        let renamed = json!({ "repo": { "id": orion.id, "label": "Orion", "path": orion.path, "use_live": false, "use_correlation": true, "exclude_globs": "" } });
+        assert_eq!(dispatch(&core, "update_repo", renamed).await.unwrap()["label"], "Orion");
     }
 }

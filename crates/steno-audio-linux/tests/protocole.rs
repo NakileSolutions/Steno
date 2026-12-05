@@ -5,7 +5,7 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -98,6 +98,112 @@ fn protocole_de_bout_en_bout() {
         assert!(Instant::now() < deadline, "le sidecar ne s'arrête pas");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A sidecar in protocol mode in an empty home folder, models never downloaded: its stdin and
+/// its JSON messages, once `ready`, `permissions` and `devices` are received.
+struct Sidecar {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: mpsc::Receiver<Value>,
+    _home: tempfile::TempDir,
+}
+
+impl Sidecar {
+    fn start() -> Sidecar {
+        let home = tempfile::tempdir().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux"))
+            .env("STENO_HOME", home.path())
+            .env("HOME", home.path())
+            .env("STENO_MODELS_OFFLINE", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let v: Value = serde_json::from_str(&line).expect("valid JSON line");
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        });
+        let stdin = child.stdin.take();
+        for ty in ["ready", "permissions", "devices"] {
+            next_of(&rx, ty, Duration::from_secs(10));
+        }
+        Sidecar { child, stdin, rx, _home: home }
+    }
+
+    fn send(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().unwrap();
+        stdin.write_all(line.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// Exit status, failing the test when the process is still running after `timeout`.
+    fn exit_within(&mut self, timeout: Duration) -> ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(st) = self.child.try_wait().unwrap() {
+                return st;
+            }
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                panic!("the sidecar is still running after {timeout:?}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// The core crashed or was killed: its end of the pipe closes, and the sidecar must not outlive
+/// it (an orphan process holding the microphone).
+#[test]
+fn the_end_of_stdin_stops_the_sidecar() {
+    let mut s = Sidecar::start();
+    drop(s.stdin.take());
+    assert_eq!(s.exit_within(Duration::from_secs(10)).code(), Some(0));
+}
+
+#[test]
+fn sigterm_stops_the_sidecar_cleanly() {
+    let mut s = Sidecar::start();
+    let killed = Command::new("kill").args(["-TERM", &s.child.id().to_string()]).status().unwrap();
+    assert!(killed.success());
+    // Exit code 0: the handler asked the controller to stop, the signal did not kill the process.
+    assert_eq!(s.exit_within(Duration::from_secs(10)).code(), Some(0));
+}
+
+/// `listening` acknowledges `start`, and `stopped` comes once the session is drained: the core
+/// relies on no segment of the session following it. Works without a sound server and without
+/// network access (`STENO_MODELS_OFFLINE`).
+#[test]
+fn start_then_stop_reports_listening_then_stopped() {
+    let mut s = Sidecar::start();
+    s.send(r#"{"cmd":"start","room":true,"silence_ms":800,"keep_audio":false,"vocabulary":[]}"#);
+    assert_eq!(next_of(&s.rx, "state", Duration::from_secs(10))["state"], "listening");
+    s.send(r#"{"cmd":"stop"}"#);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let left = deadline.checked_duration_since(Instant::now()).expect("« stopped » not received");
+        let v = s.rx.recv_timeout(left).expect("« stopped » not received");
+        if v["type"] == "state" {
+            assert_eq!(v["state"], "stopped");
+            break;
+        }
+    }
+    // Nothing of the session after `stopped`.
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(v) = s.rx.try_recv() {
+        assert_ne!(v["type"], "segment", "a segment followed « stopped »: {v}");
+    }
+    s.send(r#"{"cmd":"shutdown"}"#);
+    assert!(s.exit_within(Duration::from_secs(10)).success());
 }
 
 #[test]

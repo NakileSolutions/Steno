@@ -1097,7 +1097,7 @@ fn run_export(inner: &Inner, job: &Job) -> Result<()> {
     let Some(dir) = inner.settings().privacy.auto_export_dir.filter(|d| !d.trim().is_empty()) else {
         return Ok(());
     };
-    crate::export::auto_export(&inner.db, &mid, std::path::Path::new(&dir))?;
+    crate::export::auto_export(&inner.db, &mid, std::path::Path::new(&dir), inner.lang())?;
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   // Procédure de test du mot d'appel (PLAN §6.4) : 5 essais, texte piège, variantes proposées.
+  import { tick } from 'svelte';
   import { api } from '../../lib/api';
   import type { Settings, VariantCheck } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
@@ -24,6 +25,9 @@
   let candidates = $state<{ variant: string; checked: boolean }[]>([]);
   let check = $state<VariantCheck | null>(null);
   let el: HTMLDialogElement | undefined = $state();
+  // Read by screen readers after each try and on the result page (WCAG 4.1.3): the user speaks,
+  // then needs to know whether it worked before speaking again.
+  let status = $state('');
 
   $effect(() => {
     if (el && !el.open) el.showModal();
@@ -34,12 +38,35 @@
     try {
       const { text } = await api.wakeTestRecord(4);
       const d = await api.wakeDetect(text);
-      attempts.push({ text, detected: d.detected && d.intent === 'search', intent: d.intent });
+      const detected = d.detected && d.intent === 'search';
+      attempts.push({ text, detected, intent: d.intent });
+      const n = attempts.length;
+      status = `${detected ? t('Essai {n} : détecté.', { n }) : t('Essai {n} : raté.', { n })} ${t('Détection : {rate}/{total}', { rate, total: n })}`;
     } catch (e) {
       toastError(e);
     } finally {
       recording = false;
     }
+    await focusStep();
+  }
+
+  /**
+   * Puts the focus back on the current step's main control (marked `data-step-focus`) once the
+   * one that had it was disabled while listening or replaced (the 5th try, a new step), so the
+   * user never has to look for their place again (WCAG 2.4.3). Leaves it alone if it is on
+   * another control of the dialog.
+   */
+  async function focusStep() {
+    await tick();
+    const active = document.activeElement as HTMLElement | null;
+    const kept = active && active !== el && el?.contains(active) && active.isConnected && !(active as HTMLButtonElement).disabled;
+    if (!kept) el?.querySelector<HTMLElement>('[data-step-focus]')?.focus();
+  }
+
+  async function goTo(next: typeof step) {
+    step = next;
+    await tick();
+    el?.querySelector<HTMLElement>('[data-step-focus]')?.focus();
   }
 
   async function recordTrap() {
@@ -51,12 +78,14 @@
       const res = await Promise.all(sentences.map((s) => api.wakeDetect(s)));
       trapHits = sentences.filter((_, i) => res[i].detected);
       prepareCandidates();
-      step = 'result';
+      status = `${t('Résultat : {rate}/5 commandes détectées.', { rate })} ${tn(trapHits.length, '{n} faux déclenchement.', '{n} faux déclenchements.')}`;
+      await goTo('result');
     } catch (e) {
       toastError(e);
     } finally {
       recording = false;
     }
+    await focusStep();
   }
 
   function prepareCandidates() {
@@ -96,10 +125,11 @@
   </header>
 
   <ol class="steps" aria-label={t('Étapes')}>
-    <li class:cur={step === 'record'} class:ok={step !== 'record'}>1. {t('Cinq essais')}</li>
-    <li class:cur={step === 'trap'} class:ok={step === 'result'}>2. {t('Texte piège')}</li>
-    <li class:cur={step === 'result'}>3. {t('Résultat')}</li>
+    <li class:cur={step === 'record'} class:ok={step !== 'record'} aria-current={step === 'record' ? 'step' : undefined}>1. {t('Cinq essais')}</li>
+    <li class:cur={step === 'trap'} class:ok={step === 'result'} aria-current={step === 'trap' ? 'step' : undefined}>2. {t('Texte piège')}</li>
+    <li class:cur={step === 'result'} aria-current={step === 'result' ? 'step' : undefined}>3. {t('Résultat')}</li>
   </ol>
+  <p class="sr-only" role="status">{status}</p>
 
   {#if step === 'record'}
     <p>{t('Dites à voix normale, comme en réunion :')}</p>
@@ -123,10 +153,10 @@
     <div class="row foot">
       <span class="grow small muted">{attempts.length ? t('Détection : {rate}/{total}', { rate, total: attempts.length }) : t('Objectif : 5/5')}</span>
       {#if done5}
-        <button class="btn primary" onclick={() => (step = 'trap')}>{t('Continuer')}</button>
+        <button class="btn primary" data-step-focus onclick={() => goTo('trap')}>{t('Continuer')}</button>
       {:else}
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="btn primary" onclick={recordAttempt} disabled={recording} autofocus><Icon name="mic" size={14} />{recording ? t('Écoute…') : t('Enregistrer l’essai {n}/5', { n: attempts.length + 1 })}</button>
+        <button class="btn primary" data-step-focus onclick={recordAttempt} disabled={recording} autofocus><Icon name="mic" size={14} />{recording ? t('Écoute…') : t('Enregistrer l’essai {n}/5', { n: attempts.length + 1 })}</button>
       {/if}
     </div>
   {:else if step === 'trap'}
@@ -134,10 +164,10 @@
     <blockquote class="trap">{t(WAKE_TEST_TRAP)}</blockquote>
     <div class="row foot">
       <span class="grow small muted">{t('Environ 20 secondes.')}</span>
-      <button class="btn primary" onclick={recordTrap} disabled={recording}><Icon name="mic" size={14} />{recording ? t('Écoute… lisez le texte') : t('Commencer la lecture')}</button>
+      <button class="btn primary" data-step-focus onclick={recordTrap} disabled={recording}><Icon name="mic" size={14} />{recording ? t('Écoute… lisez le texte') : t('Commencer la lecture')}</button>
     </div>
   {:else}
-    <div class="results">
+    <div class="results" data-step-focus tabindex="-1" role="group" aria-label={t('Résultat')}>
       <div class="score" class:good={rate === 5}>
         <span class="big">{rate}/5</span>
         <span class="small muted">{t('commandes détectées')}</span>
@@ -170,7 +200,7 @@
     {/if}
     {#if trapText}<details class="small faint"><summary>{t('Transcription du texte piège')}</summary><p>{trapText}</p></details>{/if}
     <div class="row foot">
-      <button class="btn" onclick={() => { attempts = []; trapHits = []; check = null; step = 'record'; }}>{t('Recommencer')}</button>
+      <button class="btn" onclick={() => { attempts = []; trapHits = []; check = null; status = ''; void goTo('record'); }}>{t('Recommencer')}</button>
       <span class="grow"></span>
       <button class="btn primary" onclick={onclose}>{t('Terminer')}</button>
     </div>

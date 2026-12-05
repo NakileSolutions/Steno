@@ -13,6 +13,25 @@ export const SPOKEN_LANGUAGES = [
 ] as const;
 
 /**
+ * Languages the Linux end-of-meeting model (Canary 180M Flash) transcribes; the macOS one takes
+ * every language of the list.
+ */
+export const LINUX_TRANSCRIPTION_LANGUAGES: readonly string[] = ['fr', 'en', 'es', 'de'];
+
+/** The spoken languages the end-of-meeting re-transcription offers on this platform. */
+export function transcriptionLanguages(linux: boolean) {
+  return linux ? SPOKEN_LANGUAGES.filter(([c]) => LINUX_TRANSCRIPTION_LANGUAGES.includes(c)) : [...SPOKEN_LANGUAGES];
+}
+
+/**
+ * `code` is a spoken language that the end-of-meeting re-transcription cannot use on this
+ * platform: the meeting then keeps its live transcript. `auto`, `off` and no value are fine.
+ */
+export function cannotRetranscribe(code: string | null | undefined, linux: boolean): boolean {
+  return linux && !!code && code !== 'auto' && code !== 'off' && !LINUX_TRANSCRIPTION_LANGUAGES.includes(code);
+}
+
+/**
  * Display name of a spoken language, in the interface language: the list's label when it offers
  * the language, otherwise the browser's name for the code (`Intl.DisplayNames`), or the code itself.
  */

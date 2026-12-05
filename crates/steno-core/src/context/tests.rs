@@ -397,6 +397,21 @@ fn html_sans_balises_ni_scripts() {
     assert_eq!(decode_entities("a &inconnu; b & c &#65;"), "a &inconnu; b & c A");
 }
 
+/// Many small scripts and styles are skipped in linear time: the closing tag is looked for in
+/// place, case ignored, not in a lowercased copy of the rest of the document (#215).
+#[test]
+fn html_with_many_scripts_is_read_in_linear_time() {
+    let mut html = String::from("<p>Début</p>");
+    for i in 0..300_000 {
+        html.push_str(if i % 2 == 0 { "<script>x</script>" } else { "<STYLE>p{}</Style>" });
+    }
+    html.push_str("<p>Fin</p>");
+    let start = std::time::Instant::now();
+    let t = tidy(&html_text(&html));
+    assert!(start.elapsed() < std::time::Duration::from_secs(20), "{:?}", start.elapsed());
+    assert_eq!(t, "Début\nFin");
+}
+
 /// Every named entity of HTML 4 is decoded, not only French lower-case letters (#236).
 #[test]
 fn html_4_named_entities() {
@@ -508,6 +523,15 @@ TVA \{21 %\}\tab Belgique\line \uc1\u8364?\~50\par
     let (k, t, _) = extract("note.rtf", rtf.as_bytes()).unwrap();
     assert_eq!(k, "document");
     assert_eq!(t, "Comité de pilotage\nTVA {21 %}\tBelgique\n€\u{a0}50\nGras’ok");
+}
+
+/// The `.deb` recommends a converter that `legacy_doc_text` tries, so a default `apt install`
+/// (which installs recommended packages) reads old Word `.doc` files (#185).
+#[test]
+fn deb_recommends_a_legacy_word_converter() {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    let recommends = conf.pointer("/bundle/linux/deb/recommends").and_then(|r| r.as_array()).expect("deb recommends");
+    assert!(recommends.iter().any(|r| r == "catdoc" || r == "antiword"), "{recommends:?}");
 }
 
 #[cfg(not(target_os = "macos"))]

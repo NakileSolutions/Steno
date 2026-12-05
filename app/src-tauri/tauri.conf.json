@@ -70,7 +70,7 @@
       "app"
     ],
     "category": "Productivity",
-    "shortDescription": "Assistant de réunion local",
+    "shortDescription": "Local meeting assistant",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -99,6 +99,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.2",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings",
+        "Resources/fr.lproj/InfoPlist.strings": "macos/fr.lproj/InfoPlist.strings"
+      },
       "signingIdentity": "-",
       "entitlements": null
     },
@@ -110,6 +114,9 @@
           "libc6 (>= 2.35)",
           "libpulse0"
         ],
+        "recommends": [
+          "catdoc"
+        ],
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",
         "files": {
@@ -118,6 +125,6 @@
         }
       }
     },
-    "longDescription": "Sténo transcrit vos appels (Teams, Slack, Zoom, Meet…) et vos réunions en présentiel, rédige le compte rendu et répond à vos questions à la voix, avec l'agent IA que vous avez déjà. La transcription tourne en local : aucun audio ne quitte l'ordinateur."
+    "longDescription": "Sténo transcribes your calls (Teams, Slack, Zoom, Meet…) and your in-person meetings, writes the minutes and answers your spoken questions, with the AI agent you already use. Transcription runs locally: no audio ever leaves the computer."
   }
 }

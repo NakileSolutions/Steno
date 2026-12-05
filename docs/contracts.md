@@ -78,6 +78,8 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `requests.status` : `queued | running | done | error | cancelled | refused`.
 - `runtime` clé `app_heartbeat` : mise à jour toutes les 5 s par l'app. La CLI considère
   que l'app tourne si le battement a moins de 15 s ; sinon elle exécute la tâche elle-même.
+  A heartbeat dated more than 5 s ahead of the clock (written while the clock was ahead) is
+  stale.
   A single process owns the heartbeat: a core does not overwrite another process's fresh
   heartbeat (`steno serve` next to the app), takes it over once it is stale, and only
   marks it stopped on shutdown if it owns it. A core starting while another process's
@@ -100,6 +102,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `steno ask` while the app is not running) never claims it: it stays `pending` for the app,
   which alone reaches the sidecar (run without it, the summary would name nobody and delete the
   recording). `steno jobs` marks it as waiting for the app.
+- `steno jobs` lists a pending job whose `not_before` is still to come with that time, in local
+  time ("prévue à 10:47"), and a project job with its project (`projet 7`); `steno jobs --run`
+  leaves such jobs for later and says how many and when the next one starts.
 - `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
   before any other job (oldest first among them, then the other jobs oldest first), and may use one
   slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,
@@ -242,6 +247,7 @@ Migrations after `001_init.sql` (the schema above):
 | `018_shared_projects.sql` | `project_shares(project_id PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, share_id TEXT NOT NULL UNIQUE, imported_from, imported_at, exported_at)`: projects shared as `.steno` files (§5, "`.steno` files", Project files), as `meeting_shares` for meetings. `share_id`: a random UUID given to a project the first time it is exported, or the one of the file that created it, or of the first file whose meetings it took in when it had none; a later file of the same project is then recognised. For a project that came from a file: `imported_from`, `imported_at`, `exported_at` as in `meeting_shares`; all three `NULL` for the user's own project. "Delete everything" empties it. |
 | `019_meeting_merges.sql` | `meeting_merges(share_id PRIMARY KEY, meeting_id NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, merged_from, merged_at NOT NULL, exported_at NOT NULL, labels NOT NULL DEFAULT '{}')`, index `meeting_merges(meeting_id)`: meeting files merged into one of the user's meetings (§5, "`.steno` files", Merge). `share_id`: the file's meeting, merged into one meeting at most; `merged_from` (sender's name, `NULL` when the file gives none) and `exported_at` are those of the newest file merged; `labels`: JSON object from the file's speaker labels to the labels their sentences took. `decisions.merged_from TEXT`, `actions.merged_from TEXT`, `report_refs.merged_from TEXT`: the share id of the file a merge added the row from (`NULL` for every other row); a summary or a correlation written again keeps those rows. "Delete everything" empties it. |
 | `020_action_sources.sql` | `actions.source TEXT NOT NULL DEFAULT 'summary'`: `summary` (written by its meeting's summary) or `user` (noted by voice or typed while listening, `add_action`); an action saved before is `user` when a note of its meeting has the same text. `actions.due_restated INTEGER NOT NULL DEFAULT 0`: `1` when a later meeting's summary restated the action with a new due date (`continues`), `0` = the date its own summary gave. A new version of a meeting's summary merges its actions instead of replacing them (issue #188): each action it writes takes the row it matches best, each row once: owners that may be the same person (one missing, equal once normalized, or one starting with the other's words) and the same text once normalized, or at least 70 % of their significant words in common (normalized words of 3 characters or more, or holding a digit; Jaccard index) with the same words holding a digit. The row keeps its id, place and status (`done`), takes the new wording, owner (when one is given) and due date, except a due date set by a later meeting (`due_restated`), and loses its check. Other actions are new rows (`open`); the rows left over are deleted, except the user's. Rows a merged file added (`merged_from`) stay out of it, as before. |
+| `021_meeting_indexes.sql` | Indexes `decisions(meeting_id)`, `decisions(replaced_in)`, `notes(meeting_id)`, `report_refs(meeting_id)`, `drafts(meeting_id)`: a meeting's rows (its page, its summary, a delete's `ON DELETE` actions) are looked up without scanning the table. No change to the data. |
 
 The three tables of `003` and `005`, `meeting_shares` (`017`) and `meeting_merges` (`019`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
 
@@ -273,11 +279,13 @@ command and every message against both sides. How the core reads the sidecar's l
 {"type":"wake_test","text":"steno cherche quelque chose"}
 {"type":"diarization","meeting_id":"…","turns":[{"t0":12.0,"t1":18.5,"speaker":"S1"}]}
 {"type":"retranscription","meeting_id":"…","items":[{"id":42,"text":"Ce deuxième sujet…"}]}
-{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
+{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"location":"Salle Héron","url":"https://visio.exemple.fr/nova","notes":"Ordre du jour…","calendar":"Travail","series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
 {"type":"error","code":"tap_failed","message":"…","recoverable":true}
 ```
 
-- `calendar` : `series` (optional) is the id of the recurring series an occurrence belongs to, the
+- `calendar`: `location`, `url`, `notes` (the event's description) and `calendar` (the name of
+  the calendar it comes from) are optional, `null` when unknown; `attendees` may be empty.
+  `series` (optional) is the id of the recurring series an occurrence belongs to, the
   same for all its occurrences (macOS: the event's identifier; Linux: its `UID`); absent for a
   one-off event, and from older sidecars.
 - `state` : `listening | paused | stopped`.
@@ -312,7 +320,9 @@ command and every message against both sides. How the core reads the sidecar's l
   `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
   whatever the cause: audio file or model missing, unsupported language, microphone denied,
   processing error), and `message` gives the cause for the log. The core ends the matching request
-  on that code, at once, whatever the message's language. Sidecars older than these codes sent
+  on that code, at once, whatever the message's language. These failures concern that request only:
+  whatever `recoverable` says, the core never marks the audio capture as failed for them
+  (`steno doctor`'s "Capture audio" line stays as it was). Sidecars older than these codes sent
   `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
   message: for one release the core still recognises those by the words « retranscription »,
   « diarisation » and « test » in the message, and only under these codes.
@@ -353,6 +363,9 @@ command and every message against both sides. How the core reads the sidecar's l
   un processus dont le bundle **commence par** un préfixe appartient à l'app, auxiliaires
   compris). Envoyé par le cœur juste après `ready` puis à chaque changement de réglages.
   Avant le premier `watch`, le sidecar surveille seulement Teams.
+- `start.silence_ms`: silence, in milliseconds, that ends an utterance. Both sidecars clamp it
+  to 300–3000 (`SILENCE_RANGE` in `steno-protocol`); the core sends `audio.silence_ms`, itself
+  kept within 500–3000.
 - `start.apps` : identifiants des apps dont le son est capté (canal `them`) — l'app de
   l'appel en cours si le cœur en connaît une, sinon toutes les apps surveillées. Absent ou
   vide = toutes les apps surveillées.
@@ -378,7 +391,8 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
-- `calendar_events`: a sidecar answers each one with exactly one `calendar` event (an empty
+- `calendar_events`: `from` and `to` are optional ISO 8601 instants; without `from` a sidecar
+  starts now, without `to` it stops 7 days after the start. A sidecar answers each one with exactly one `calendar` event (an empty
   list when there is no calendar source). The answer carries no request id and may come from
   another thread, so the core sends the next `calendar_events` only once the previous one is
   answered, or after 10 s without an answer.
@@ -497,8 +511,8 @@ pub struct Capabilities {
 pub struct RunRequest {
     pub run_dir: PathBuf,            // stable par réunion (reprise de session)
     pub prompt: String,
-    pub tier: Tier,                  // Quick | Search | Summary
-    pub model: Option<String>,       // résolu depuis les réglages (vide = défaut du CLI)
+    pub model: Option<String>,       // the tier's model, resolved by the core before the run
+                                     // (`core/agent_run.rs`); None = CLI default
     pub effort: Option<String>,      // reasoning level ("low", "high"…), None = CLI default
                                      // both reach the command line only when valid (§4): an adapter
                                      // leaves out any other value instead of passing it to its CLI
@@ -518,13 +532,19 @@ pub struct RunRequest {
 
 pub struct ModelInfo { pub id: String, pub name: String, pub note: Option<String> }
 
-pub enum AgentEvent { Started { session_id: Option<String> }, ToolCall { name: String },
-                      Text(String), Stderr(String) }
+pub enum AgentEvent { Started, ToolCall { name: String }, Text }   // progress only, no payload:
+                                     // the core logs tool calls; the answer is in RunResult
 
 pub struct RunResult { pub answer: String, pub session_id: Option<String>,
-                       pub tools_used: Vec<String>, pub model: Option<String>,
-                       pub denied_tools: Vec<String> }
+                       pub tools_used: Vec<String>,   // tools the agent used; a refused call is left out
+                       pub model: Option<String> }
 ```
+
+The run carries no tier: the core resolves the tier (`quick`, `search`, `summary`) into
+`model`, `effort` and the agent before calling `run`. Refused tool calls are not reported
+separately: an adapter that sees one (Claude Code's `tool_result` in error) drops it from
+`tools_used`. The definitions live in `crates/steno-core/src/agents/mod.rs`; this block follows
+them.
 
 Adapter `local` (`agents/local.rs`): Sténo's own local model, for **summaries only**. It starts
 the helper `steno-llm` (crate `crates/steno-llm`, llama.cpp, installed next to the app) as a
@@ -628,7 +648,6 @@ Structure (valeurs par défaut) :
     ],
     "silence_ms": 1000,
     "vocabulary": [],
-    "end_grace_s": 60,
     "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
     "final_transcription": "auto", // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
     "island": true                // macOS: island at the top centre of the screen while listening
@@ -684,7 +703,8 @@ Structure (valeurs par défaut) :
   `com.slack.Slack`, `zoom`, `us.zoom.Zoom`, `webex`, `discord`, `chrome`, `firefox`…), sans
   FaceTime ; des réglages importés d'un Mac reçoivent ces valeurs en plus des leurs. `browser: true` signale qu'on capte **tout**
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
-  `audio.end_grace_s` : obsolète, ignoré.
+  `audio.end_grace_s` (obsolete) is no longer returned; a saved value or a team file that still
+  has it is read without it.
 - `audio.island` (macOS, default `true`, personal): while a meeting is listened to or paused, a
   small black island at the top centre of the screen with the menu bar. On a screen with a camera
   notch it merges with the notch (window above the menu bar, the notch widened by a side on
@@ -853,14 +873,17 @@ both into an `ApiError` (`app/ui/src/lib/errors.ts`).
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data (and the
 previews of a bulk deletion), install an update, write a file, export, import or merge a `.steno` file (or an archive of them) or request a permission only answer the main window
-(`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
-bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
+(`main_window_only` in `app/src-tauri/src/commands/mod.rs`). The other windows may only call the
+commands listed for them in `app/src-tauri/src/window_commands.rs`, checked before any command
+runs: any other command, a new one included, is refused. The menu bar panel calls `live_state`,
+`get_settings`, `get_permissions`, `agent_capabilities`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
-meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
-`projectId` (picked in the panel, preselected with `suggest_project`). The island (macOS,
-`audio.island`, window `island`) calls `live_state`, `get_settings`, `agent_capabilities`,
-`get_transcript` (`include_private: false` only), `stop_meeting`, `ask` (live meeting only) and
-`open_main` (`/live`, when its sentences are clicked);
+meeting only), `recent_requests`, `list_projects`, `suggest_project`, `log_ui_error` and
+`open_main`; `start_meeting` may carry `projectId` (picked in the panel, preselected with
+`suggest_project`). The island (macOS, `audio.island`, window `island`) calls `live_state`,
+`get_settings`, `get_permissions`, `agent_capabilities`, `get_transcript` (`include_private:
+false` only), `stop_meeting`, `ask` (live meeting only), `log_ui_error` and `open_main` (`/live`,
+when its sentences are clicked);
 it receives the `steno://island` event (`{ expanded: boolean, notch: { width, height } | null }`,
 points) when it is placed and when the cursor enters or leaves it.
 
@@ -1062,13 +1085,13 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `get_meeting` | `id` | `MeetingDetail` |
 | `get_transcript` | `id, includePrivate: boolean` | `Segment[]` |
 | `get_report_version` | `id, version: number` | `Report` |
-| `rename_meeting` | `id, title` | `null` |
+| `rename_meeting` | `id, title` | `null` (an empty title is refused; unknown meeting: "meeting not found") |
 | `set_confidential` | `id, on: boolean` | `null` |
 | `delete_meeting` | `id` | `null`; refused while the meeting is being listened to (`live`): "stop listening before deleting this meeting" (listening never stops on its own; the meeting screen disables its delete button) |
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
-| `rename_speaker` | `meetingId, label, displayName` | `null` |
-| `add_note` | `meetingId, text` | `Note` |
+| `rename_speaker` | `meetingId, label, displayName` | `null` (unknown meeting: "meeting not found") |
+| `add_note` | `meetingId, text` | `Note` (an empty note is refused; unknown meeting: "meeting not found") |
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
@@ -1083,7 +1106,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `install_update` | `prebuilt?: boolean` | `null` : lance en arrière-plan la mise à jour : depuis les sources (tag `v<version>`, avance rapide sur `main` ou tag détaché, puis `make install`, run at low priority: `nice -n 19`, plus `ionice -c 3` on Linux; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) si Sténo a été compilé ici, sinon la version précompilée vérifiée (`scripts/install.sh` embarqué). Refusé pendant une réunion. Sources bloquées (modifications, autre branche, outils manquants) : refusé, sauf `prebuilt: true` quand `UpdateStatus.prebuilt_fallback` (l'utilisateur a confirmé le remplacement par la version précompilée). Avancement par `steno://update` |
 | `restart_app` | — | (app uniquement) redémarre Sténo après une mise à jour ; refusé pendant une réunion |
 | `upcoming` | `days?` (défaut 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}` : réunions prévues (statut `planned`, `started_at` = heure prévue) et événements du calendrier (macOS, ou sidecar Linux : `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], meeting_id}`) ; `calendar` : `granted \| denied \| unknown \| unavailable` (sous Linux, `unavailable` tant que le sidecar n'annonce pas `granted`) |
-| `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion |
+| `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | `Meeting` prévue ; depuis un événement : invités (sauf soi et les refus) en participants, description de l'invitation en contexte. Démarrer l'écoute entre 30 min avant et 30 min après l'heure prévue reprend cette réunion, unless the user typed another title at start (compared without dates, numbers or the call app's suffix): that starts a new meeting and the planned one stays planned |
 | `start_planned` | `id, inPerson?` | `Meeting` : démarre l'écoute de la réunion prévue, même en avance |
 | `get_participants` | `id` | `Participant[]` `{name, email, source}` (`calendar \| manual`) |
 | `set_participants` | `id, participants` | `Participant[]` ; transmis au compte rendu (« Participants invités ») pour nommer les intervenants |
@@ -1124,10 +1147,10 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `test_agent` | `provider: string`, `model?: string`, `effort?: string` | `{ ok: boolean, message: string, duration_ms: number }` |
 | `list_connectors` | — | `Connector[]` |
 | `refresh_connectors` | — | `Connector[]` |
-| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` |
+| `update_connector` | `id: number, useLive: boolean, useCorrelation: boolean` | `Connector` (unknown id: "connector not found") |
 | `list_repos` | — | `Repo[]` |
 | `add_repo` | `path, label?` | `Repo`. `path` must be a folder; it is stored canonicalized. A folder already listed answers its existing entry (same `id`), unchanged: its label stays unless a non-blank `label` is passed, which renames it. A new entry without `label` is named after its folder. |
-| `update_repo` | `repo: Repo` | `Repo` |
+| `update_repo` | `repo: Repo` | `Repo` (unknown id: "repository not found"; refused when `path` is another listed repository's folder) |
 | `remove_repo` | `id: number` | `null`. Also removes the id from every project's `repo_ids`, in the same transaction: a project that kept only this repository then reads none (`[]`, not `null`). Ids are never given again (`AUTOINCREMENT`). |
 | `pick_folder` | — | `string \| null` |
 | `check_wake_word` | `word, strict: boolean` | `WakeCheck` |
@@ -1145,7 +1168,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `pause_meeting` | — | `null` (écoute en pause : la réunion continue, rien n'est transcrit ; `LiveState.state = "paused"`) |
 | `resume_meeting` | — | `null` (reprise de l'écoute) |
 | `set_mic_muted` | `on: boolean` | `null` (micro coupé dans Sténo : rien de ce que vous dites n'est transcrit ; rétabli à la fin de la réunion ; `LiveState.mic_muted`) |
-| `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first) |
+| `list_projects` | `includeArchived?: boolean` | `ProjectSummary[]` (archived ones last, only with `includeArchived`; otherwise the most recently used first: by `last_meeting_at`, a planned meeting does not count) |
 | `get_project` | `id: number` | `ProjectDetail` |
 | `create_project` | `name` | `ProjectDetail` (name trimmed, 120 characters at most, refused when empty) |
 | `update_project` | `id: number, name, context?: string, template?: string \| null, language?: string \| null` | `ProjectDetail`: name, base context (free text, 60,000 characters kept; left out: unchanged), report format of the project's meetings (`null` = the settings' default) and their spoken language (one of the retranscription languages, `null` = the settings'; an unknown code is refused). The language is read when it is used: sent to the sidecar when listening starts (`start.language`, instead of the settings' language), used by the end-of-meeting retranscription (unless it is `off` in the settings) and for the summary, regenerated ones included (another language than French or English: same structure, headings translated, each followed on its line by its English heading in an HTML comment, `## Offene Fragen <!-- Open questions -->`, the marker Sténo reads the summary back by: open questions carried to the next meeting, project brief, decisions and actions without a JSON block, export, report layout). The project's format applies to a meeting without a format of its own, before the last meeting with the same title's. A report of one of its meetings still waiting for the context delay is pushed back (≥ 30 s), as after any context change |
@@ -1653,8 +1676,9 @@ l'interface sur la même origine. Open the address it prints at start,
   `STENO_SERVE_TOKEN`.
 - `pick_folder` renvoie `null` (pas de sélecteur natif).
 
-Le répartiteur (`steno_core::api::dispatch`) couvre exactement les commandes du §5 ; un test
-vérifie que chaque commande listée ici est connue.
+Le répartiteur (`steno_core::api::dispatch`) couvre exactement les commandes du §5 ; a test
+(`api::tests::contract_table_lists_exactly_the_commands`) checks that the "Commandes" table lists
+exactly the dispatcher's commands, no more, no less.
 
 ---
 
@@ -1879,6 +1903,10 @@ file or address, and the events of each Evolution Data Server cache, up to 64 MB
 bound or that is not UTF-8 is left out, with a line in the sidecar's log that names neither its
 path nor its address (once an hour per kind of source and reason); the other sources are read as
 usual. Addresses are only fetched over HTTPS ([§2](#2-protocole-du-sidecar-steno-audio), Linux).
+They are fetched in a background thread, one at a time, at most every 10 minutes: a `calendar_events`
+request waits at most 4 s for them, then answers with the last copy of each (none before the first
+success), so an unreachable address never makes it time out. After a failure an address is tried
+again 1, 5, then 15 minutes later.
 
 ### Agent outputs
 
@@ -2012,6 +2040,12 @@ is at most 2,000 characters, refused beyond (the call answers an error, `isError
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored. The `from_ts` and
 `to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
 `null` or empty) but does not parse is a tool error, never dropped.
+
+A successful tool result's `content` holds its value as compact JSON (also in `structuredContent`).
+`get_transcript` answers one page of segments: `offset` (default 0) and `limit` (default 150, at
+most 500, a larger one is lowered to 500; 0 is refused) are non-negative integers (a string of
+digits is accepted); the result carries `total` (segments in the window) and `next_offset`, the
+`offset` of the next page, `null` on the last one.
 
 `list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
 before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.
