@@ -291,10 +291,13 @@
     }
   }
 
-  async function setConf(on: boolean) {
+  async function setConf(input: HTMLInputElement) {
     try {
-      await api.setLiveConfidential(on);
+      await api.setLiveConfidential(input.checked);
     } catch (e) {
+      // Refused (e.g. confidential project): the meeting did not change, so nothing re-renders
+      // the switch; put it back on the real state.
+      input.checked = !!live.s.meeting?.confidential;
       toastError(e);
     }
   }
@@ -339,7 +342,7 @@
         {#if s.state !== 'processing'}
           <label class="check conf" title={t('Aucun appel à l’IA pour cette réunion')}>
             <Icon name="lock" size={14} /> {t('Confidentielle')}
-            <input class="switch" type="checkbox" role="switch" checked={meeting.confidential} onchange={(e) => setConf(e.currentTarget.checked)} />
+            <input class="switch" type="checkbox" role="switch" checked={meeting.confidential} onchange={(e) => setConf(e.currentTarget)} />
           </label>
           <button class="btn pausebtn" onclick={togglePause} disabled={busy} title={s.state === 'paused' ? t('Reprendre la transcription') : t('Mettre l’écoute en pause : rien n’est transcrit, la réunion continue')}>
             <Icon name={s.state === 'paused' ? 'play' : 'pause'} size={14} />{s.state === 'paused' ? t('Reprendre') : t('Pause')}

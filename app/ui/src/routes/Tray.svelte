@@ -171,7 +171,7 @@
             aria-label={s.mic_muted ? t('Rétablir votre micro dans Sténo') : t('Couper votre micro dans Sténo')}
           ><Icon name={s.mic_muted ? 'micoff' : 'mic'} size={15} /></button>
           <label class="check small conf" title={t('Aucun appel à l’IA pour cette réunion')}>
-            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => api.setLiveConfidential(e.currentTarget.checked).catch(toastError)} />
+            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => { const input = e.currentTarget; api.setLiveConfidential(input.checked).catch((err) => { input.checked = !!live.s.meeting?.confidential; toastError(err); }); }} />
             {t('Confidentielle')}
           </label>
         </div>
