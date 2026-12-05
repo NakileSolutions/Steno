@@ -17,6 +17,9 @@
   // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
   let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
   const m = $derived(detail.meeting);
+  // The id string, not `m.id`: the page replaces `detail` on every reload, and an effect reading
+  // `m.id` would refetch the whole transcript each time.
+  const meetingId = $derived(detail.meeting.id);
 
   let segments = $state<Segment[]>([]);
   let showPrivate = $state(false);
@@ -26,7 +29,7 @@
 
   async function load() {
     try {
-      segments = await api.getTranscript(m.id, showPrivate);
+      segments = await api.getTranscript(meetingId, showPrivate);
       loaded = true;
     } catch (e) {
       toastError(e);
