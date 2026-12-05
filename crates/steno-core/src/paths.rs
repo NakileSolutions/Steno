@@ -78,6 +78,28 @@ pub fn logs_dir() -> PathBuf {
     home().join("logs")
 }
 
+/// Size above which a log file is rotated before it is opened ([`rotate_log`]): `steno.log` at
+/// each start of the app, `update.log` at each update.
+pub const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Keeps a log file bounded: when `path` is larger than `max_bytes`, it is renamed to
+/// `<name>.1`, replacing the previous one, so at most two files are kept. Returns whether it was
+/// rotated; a missing file is left alone.
+pub fn rotate_log(path: &Path, max_bytes: u64) -> std::io::Result<bool> {
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if len <= max_bytes {
+        return Ok(false);
+    }
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    std::fs::rename(path, previous)?;
+    Ok(true)
+}
+
 /// Modèles audio du sidecar Linux (Parakeet, Silero…) : `STENO_MODELS_DIR`, sinon
 /// `$STENO_HOME/models` si `STENO_HOME` est fixé, sinon `~/.local/share/Steno/models`.
 /// (Sur macOS, le sidecar Swift range ses modèles lui-même, via FluidAudio.)
@@ -393,6 +415,31 @@ mod tests {
         std::fs::write(d.path().join("scribe.db"), b"ancienne").unwrap();
         migrate_db_file(d.path()).unwrap();
         assert_eq!(std::fs::read(d.path().join("steno.db")).unwrap(), b"db");
+    }
+
+    #[test]
+    fn a_log_over_the_limit_is_rotated_and_only_two_files_are_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("steno.log");
+        let old = d.path().join("steno.log.1");
+        std::fs::write(&old, b"oldest").unwrap();
+        std::fs::write(&log, b"0123456789").unwrap();
+        assert!(rotate_log(&log, 9).unwrap());
+        assert!(!log.exists());
+        assert_eq!(std::fs::read(&old).unwrap(), b"0123456789");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_log_within_the_limit_or_missing_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("update.log");
+        assert!(!rotate_log(&log, 10).unwrap());
+        assert!(!log.exists());
+        std::fs::write(&log, b"0123456789").unwrap();
+        assert!(!rotate_log(&log, 10).unwrap());
+        assert_eq!(std::fs::read(&log).unwrap(), b"0123456789");
+        assert!(!d.path().join("update.log.1").exists());
     }
 
     #[test]
