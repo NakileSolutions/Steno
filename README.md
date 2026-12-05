@@ -404,14 +404,23 @@ system entry is `~/Library/LaunchAgents/Steno.plist` on macOS and
 `~/.config/autostart/Steno.desktop` on Linux.
 
 **Uninstalling**: first untick Settings → Profile → At login, which removes that entry (removing
-the app leaves it behind). Then quit Sténo and remove it: on macOS, `/Applications/Steno.app` and
+the app leaves it behind). If you added Sténo to your agent (`steno skill install`, or Settings),
+run `steno skill uninstall`: it removes the skill from `~/.claude/skills/steno` and
+`~/.agents/skills/steno`, and the `steno` MCP server from Claude Code, Codex and Gemini CLI,
+which would otherwise keep starting a server that is gone (OpenCode: remove it from its
+configuration by hand). Then quit Sténo and remove it: on macOS, `/Applications/Steno.app` and
 `~/.local/bin/steno`; on Linux, `sudo apt remove steno` for the prebuilt package, or for a build
-from source `~/.local/lib/steno`, `~/.local/bin/steno`, `~/.local/bin/steno-app` and
-`~/.local/share/applications/steno.desktop`. If the app is already gone, delete the entry by hand:
-`rm ~/Library/LaunchAgents/Steno.plist` (macOS) or `rm ~/.config/autostart/Steno.desktop`
-(Linux). Your meetings, settings and speech models stay in `~/Library/Application Support/Steno/`
-and `~/.local/share/Steno/` (macOS) or `~/.local/share/Steno/` (Linux): delete them too to erase
-everything.
+from source `~/.local/lib/steno`, `~/.local/bin/steno`, `~/.local/bin/steno-app`,
+`~/.local/share/applications/steno.desktop`, `~/.local/share/mime/packages/steno.xml` and the
+`steno.png` icons in `~/.local/share/icons/hicolor/*/apps/`. From a clone of the sources,
+`make uninstall` does both steps (the skill, then those files). If the app is already gone,
+delete the login entry by hand: `rm ~/Library/LaunchAgents/Steno.plist` (macOS) or
+`rm ~/.config/autostart/Steno.desktop` (Linux). Your meetings, settings and speech models stay in
+`~/Library/Application Support/Steno/` and `~/.local/share/Steno/` (macOS) or
+`~/.local/share/Steno/` (Linux): delete them too to erase everything, with the cache
+(`~/Library/Caches/Steno` on macOS, `~/.cache/Steno` on Linux). On macOS, the "Steno Local
+Signing 2" identity stays in the login keychain (Keychain Access: delete it), and the permissions
+you granted stay listed until `tccutil reset All app.getsteno.steno`.
 
 **If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
 newer version after going back to an older one), it says why in a message, then quits. In the
@@ -445,6 +454,7 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 running it again repairs a registration that still points to a former `steno` (after moving from
 `make install` to the `.deb`, for instance). For OpenCode, add a local MCP server that runs
 `steno mcp` to its configuration by hand ([docs/adapters.md](docs/adapters.md)).
+`steno skill uninstall` removes the skill and the server again.
 
 ### Team settings
 

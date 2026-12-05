@@ -431,15 +431,25 @@ L'entrée du système est `~/Library/LaunchAgents/Steno.plist` sur Mac et
 `~/.config/autostart/Steno.desktop` sous Linux.
 
 **Désinstaller** : décochez d'abord Réglages → Profil → Ouverture de session, ce qui retire cette
-entrée (supprimer l'app la laisse en place). Quittez ensuite Sténo et supprimez-le : sur Mac,
+entrée (supprimer l'app la laisse en place). Si vous avez ajouté Sténo à votre agent
+(`steno skill install`, ou les Réglages), lancez `steno skill uninstall` : il retire le skill de
+`~/.claude/skills/steno` et `~/.agents/skills/steno`, et le serveur MCP `steno` de Claude Code,
+Codex et Gemini CLI, qui sinon continueraient de lancer un serveur disparu (OpenCode : retirez-le
+de sa configuration à la main). Quittez ensuite Sténo et supprimez-le : sur Mac,
 `/Applications/Steno.app` et `~/.local/bin/steno` ; sous Linux, `sudo apt remove steno` pour le
 paquet précompilé, ou pour une version compilée `~/.local/lib/steno`, `~/.local/bin/steno`,
-`~/.local/bin/steno-app` et `~/.local/share/applications/steno.desktop`. Si l'app n'est déjà plus
-là, supprimez l'entrée à la main : `rm ~/Library/LaunchAgents/Steno.plist` (Mac) ou
+`~/.local/bin/steno-app`, `~/.local/share/applications/steno.desktop`,
+`~/.local/share/mime/packages/steno.xml` et les icônes `steno.png` de
+`~/.local/share/icons/hicolor/*/apps/`. Depuis une copie des sources, `make uninstall` fait les
+deux (le skill, puis ces fichiers). Si l'app n'est déjà plus là, supprimez l'entrée d'ouverture de
+session à la main : `rm ~/Library/LaunchAgents/Steno.plist` (Mac) ou
 `rm ~/.config/autostart/Steno.desktop` (Linux). Vos réunions, vos réglages et les modèles de
 reconnaissance vocale restent dans `~/Library/Application Support/Steno/` et
 `~/.local/share/Steno/` (Mac) ou `~/.local/share/Steno/` (Linux) : supprimez-les aussi pour tout
-effacer.
+effacer, avec le cache (`~/Library/Caches/Steno` sur Mac, `~/.cache/Steno` sous Linux). Sur Mac,
+l'identité « Steno Local Signing 2 » reste dans le trousseau de session (Trousseaux d'accès :
+supprimez-la), et les autorisations accordées restent listées jusqu'à
+`tccutil reset All app.getsteno.steno`.
 
 **Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
 version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
@@ -475,6 +485,7 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
 relancer la commande répare une déclaration qui pointe encore vers un ancien `steno` (après le
 passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
 configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
+`steno skill uninstall` retire de nouveau le skill et le serveur.
 
 ### Réglages d'équipe
 
