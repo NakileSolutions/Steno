@@ -119,10 +119,12 @@ final class CaptureSession {
         }
 
         let uptime = startUptime
+        let date = startDate
         let makePipeline = { [weak self] (channel: Channel, wav: WavWriter?) -> ChannelPipeline in
             ChannelPipeline(
                 channel: channel,
                 sessionStartUptime: uptime,
+                sessionStartDate: date,
                 silenceMs: config.silenceMs,
                 vocabulary: config.vocabulary,
                 language: config.language,
@@ -141,35 +143,17 @@ final class CaptureSession {
 
     // MARK: Cycle de vie
 
-    func start(tapSource initial: TapSource) async {
+    /// `micPermission` is the microphone authorization as it stands: `.unknown` (the user has
+    /// not answered the macOS prompt yet) starts everything but the microphone, which the
+    /// controller starts with `startMic` once the answer comes.
+    func start(tapSource initial: TapSource, micPermission: PermissionValue) {
         mePipeline.start()
         themPipeline.start()
         levels.start()
 
         // Micro (canal « me »).
-        let micPermission = await PermissionsTracker.requestMicrophoneIfNeeded()
-        if micPermission == .denied {
-            reportError(.micDenied, "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", recoverable: false)
-        } else {
-            let mic = MicCapture(voiceProcessing: !config.room, inputDevice: config.inputDevice) { [weak self] samples, rate in
-                self?.handleMicSamples(samples, sampleRate: rate)
-            }
-            mic.onDeviceMissing = { [weak self] uid in
-                // Pas de limiteur : MicCapture ne signale qu'une fois par absence.
-                self?.output.send(.error(code: .deviceMissing, message: DeviceMessages.inputMissing(uid), recoverable: true))
-            }
-            mic.onPersistentFailure = { [weak self] error in
-                self?.reportError(.deviceChanged, "Micro indisponible après un changement de périphérique (\(error)). Nouvel essai toutes les 5 s.", recoverable: true)
-            }
-            do {
-                try mic.start()
-                self.mic = mic
-            } catch {
-                reportError(.deviceChanged, "Démarrage du micro impossible : \(error)", recoverable: true)
-                // On garde l'objet : il réessaiera au prochain changement de périphérique.
-                self.mic = mic
-                mic.restartNow(reason: "échec au démarrage")
-            }
+        if micPermission != .unknown {
+            startMic(permission: micPermission, inputDevice: config.inputDevice)
         }
 
         // Tap (canal « them ») : aucun en présentiel.
@@ -216,6 +200,34 @@ final class CaptureSession {
             Log.info("réveil du Mac : recréation du micro et du tap")
             self.mic?.restartNow(reason: "réveil")
             self.tapQueue.async { self.reconcileTap(force: true, reason: "réveil") }
+        }
+    }
+
+    /// Opens the microphone (`me` channel), or reports `mic_denied`. Called once per session.
+    /// `inputDevice`: microphone UID (nil = system default).
+    func startMic(permission micPermission: PermissionValue, inputDevice: String?) {
+        if micPermission == .denied {
+            reportError(.micDenied, "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", recoverable: false)
+        } else {
+            let mic = MicCapture(voiceProcessing: !config.room, inputDevice: inputDevice) { [weak self] samples, rate in
+                self?.handleMicSamples(samples, sampleRate: rate)
+            }
+            mic.onDeviceMissing = { [weak self] uid in
+                // Pas de limiteur : MicCapture ne signale qu'une fois par absence.
+                self?.output.send(.error(code: .deviceMissing, message: DeviceMessages.inputMissing(uid), recoverable: true))
+            }
+            mic.onPersistentFailure = { [weak self] error in
+                self?.reportError(.deviceChanged, "Micro indisponible après un changement de périphérique (\(error)). Nouvel essai toutes les 5 s.", recoverable: true)
+            }
+            do {
+                try mic.start()
+                self.mic = mic
+            } catch {
+                reportError(.deviceChanged, "Démarrage du micro impossible : \(error)", recoverable: true)
+                // On garde l'objet : il réessaiera au prochain changement de périphérique.
+                self.mic = mic
+                mic.restartNow(reason: "échec au démarrage")
+            }
         }
     }
 
@@ -407,10 +419,16 @@ final class CaptureSession {
 
     private func emitSegment(_ utterance: Utterance, channel: Channel, text: String, speaker: String?) {
         let isPrivate = channel == .me && isAside(t0: utterance.t0, t1: utterance.t1)
-        let ts = Timestamp.iso8601(startDate.addingTimeInterval(utterance.t1))
+        let ts = Timestamp.iso8601(Self.segmentDate(start: startDate, utterance: utterance))
         output.send(.segment(SegmentPayload(ts: ts, t0: utterance.t0, t1: utterance.t1,
                                             channel: channel, text: text, isPrivate: isPrivate,
                                             speaker: speaker)))
+    }
+
+    /// Wall-clock time of the end of `utterance`: `t1` does not count the time the Mac slept,
+    /// `clockShift` adds it back.
+    static func segmentDate(start: Date, utterance: Utterance) -> Date {
+        start.addingTimeInterval(utterance.t1 + utterance.clockShift)
     }
 
     private static let systemAudioDeniedMessage = "Accès à l'audio système refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Enregistrement audio du système."

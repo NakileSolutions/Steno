@@ -364,7 +364,9 @@ Particularités de Linux :
   que Sténo affiche (`steno-app --toggle`, `--aside`, `--note`). Le menu de l'icône et le
   raccourci de bureau proposent aussi ces actions.
 - **Barre d'état** : sous GNOME, l'icône de Sténo demande l'extension « AppIndicator »
-  (installée par défaut sur Ubuntu).
+  (installée par défaut sur Ubuntu). L'icône, blanche sur un contour sombre, se lit sur les
+  barres sombres comme claires (KDE Plasma, Xfce, MATE…) ; un point rouge indique que Sténo
+  écoute.
 - **Titre de l'appel** : lu sur les fenêtres X11 (les apps Electron passent souvent par
   XWayland) ; sinon la réunion prend le titre du calendrier ou un titre daté.
 - **Calendrier** : celui de GNOME Agenda / Evolution (comptes en ligne compris) est lu
@@ -382,7 +384,8 @@ Particularités de Linux :
 dans la barre latérale. « Installer » (Réglages → Mises à jour) procède alors de l'une de deux
 façons, et il ne reste qu'à redémarrer :
 - si vous avez compilé Sténo depuis les sources, il met vos sources sur la version publiée puis
-  relance `make install` ;
+  relance `make install`, en basse priorité (`nice`, et la classe disque « idle » sous Linux)
+  pour qu'une réunion qui commence pendant la compilation ne soit pas ralentie ;
 - si vous avez installé la version précompilée, il télécharge la nouvelle, vérifie sa
   signature et l'installe. Sur Mac, l'app est signée à nouveau
   avec votre identité locale ; sous Linux, `pkexec` demande votre mot de passe.
@@ -402,8 +405,14 @@ pour que le menu n'affiche pas Sténo en double.
 
 **Si Sténo ne peut pas démarrer** (sa base ne s'ouvre pas : disque plein, ou base écrite par une
 version plus récente après un retour à une version plus ancienne), il en donne la raison dans un
-message, puis se ferme. Le détail est dans `steno.log`, dans
+message, puis se ferme. Dans le second cas, vos données sont intactes : réinstallez la version
+plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.log`, dans
 `~/Library/Application Support/Steno/logs/` sur Mac et `~/.local/share/Steno/logs/` sous Linux.
+
+**Journaux** : `steno.log` (l'app) et `update.log` (les mises à jour) sont dans ce dossier
+`logs/`. Leur taille reste bornée : au-delà de 10 Mo, le fichier est renommé en `steno.log.1`
+(ou `update.log.1`), à la place du précédent, au démarrage suivant de Sténo (à la mise à jour
+suivante pour `update.log`).
 
 ## Utilisation
 
@@ -417,7 +426,10 @@ message, puis se ferme. Le détail est dans `steno.log`, dans
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et
-`~/.agents/skills`, et le serveur MCP `steno` est déclaré dans Claude Code et Codex.
+`~/.agents/skills`, et le serveur MCP `steno` est déclaré dans Claude Code, Codex et Gemini CLI ;
+relancer la commande répare une déclaration qui pointe encore vers un ancien `steno` (après le
+passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
+configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
 
 ## Confidentialité
 
@@ -468,6 +480,8 @@ Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans
   recherche, de `steno mcp` et des notifications.
 - **L'agent ne fait que lire** et ne reçoit pas les clés d'API de l'environnement qui le
   feraient passer de votre abonnement à la facturation à l'usage, sauf activation explicite.
+  La limite de lecture aux dépôts cochés et le budget d'appels d'outils ne sont appliqués
+  qu'avec Claude Code (tableau par agent dans [`SECURITY.md`](SECURITY.md#the-agent-only-reads), en anglais).
 - **Prévenez les participants** que la réunion est transcrite : Sténo propose un message prêt
   à coller dans le chat de l'appel (dans la langue de l'interface tant que vous ne le modifiez pas). Selon votre pays et votre contexte, leur consentement peut
   être obligatoire (RGPD en Europe).
@@ -503,9 +517,12 @@ docs/                contrats entre composants, adaptateurs d'agent, spikes
 
 **Pourquoi l'installeur signe-t-il l'app sur mon Mac ?** Sténo n'a pas de compte développeur
 Apple : l'app n'est pas notariée et macOS bloquerait une copie téléchargée. L'installeur vérifie
-d'abord le paquet (`SHA256SUMS` signé, attestation GitHub), puis le signe sur votre Mac avec un
-certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »), pour que macOS garde
-les autorisations micro et audio système d'une mise à jour à l'autre. Voir
+d'abord le paquet (son SHA-256 doit figurer dans le `SHA256SUMS` de la release, signé avec la clé
+de publication une fois que le mainteneur a vérifié l'attestation GitHub du paquet), puis le signe
+sur votre Mac avec un certificat créé une fois dans votre trousseau (« Steno Local Signing 2 »),
+pour que macOS garde les autorisations micro et audio système d'une mise à jour à l'autre (si ce
+certificat est inutilisable, il signe « ad hoc » et macOS redemande les autorisations après
+chaque mise à jour). Voir
 [Installation](#installation) et [`SECURITY.md`](SECURITY.md).
 
 **Est-ce qu'il rejoint l'appel comme un robot ?** Non. Il écoute votre ordinateur : votre micro

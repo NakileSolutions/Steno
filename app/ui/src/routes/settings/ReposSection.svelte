@@ -5,6 +5,7 @@
   import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
+  import { upsertById } from '../../lib/group';
 
   let repos = $state<Repo[]>([]);
   let loaded = $state(false);
@@ -24,8 +25,9 @@
       const path = await api.pickFolder();
       if (!path) return;
       const r = await api.addRepo(path);
-      repos.push(r);
-      toast(t('Dépôt « {label} » ajouté.', { label: r.label }));
+      // A folder already listed comes back as its existing entry (#479).
+      if (upsertById(repos, r)) toast(t('Dépôt « {label} » ajouté.', { label: r.label }));
+      else toast(t('« {label} » est déjà dans la liste.', { label: r.label }));
     } catch (e) {
       toastError(e);
     }
