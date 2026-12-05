@@ -1076,7 +1076,8 @@ async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
     let exe = std::env::current_exe()?;
     let spec = SidecarSpec {
         program: exe.display().to_string(),
-        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), speed.to_string()],
+        // `--exit`: the replay quits at the end of the file, which is how the meeting ends.
+        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), speed.to_string(), "--exit".into()],
     };
     let core = open_core(Some(spec))?;
     // The core stops cleanly on every exit path, errors and a closed stdout included.
@@ -1097,7 +1098,6 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
     let m = core.start_meeting(None).await?;
     eprintln!("Écoute démarrée : {}", m.title.clone().unwrap_or_default());
     let mut meeting: Option<String> = None;
-    let mut last_segment = tokio::time::Instant::now();
     let mut seen_segments = 0usize;
     let mut stopped = false;
     loop {
@@ -1108,14 +1108,17 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
             if let CoreEvent::Segment(s) = &ev {
                 meeting = Some(s.meeting_id.clone());
                 seen_segments += 1;
-                last_segment = tokio::time::Instant::now();
             }
             if !matches!(ev, CoreEvent::Segment(_)) {
                 log_event(&ev)?;
             }
         }
-        // Fin du fichier : plus de segment depuis 3 s → on arrête la réunion.
-        if !stopped && seen_segments > 0 && last_segment.elapsed() > Duration::from_secs(3) {
+        // End of the file: the replay has sent its last line and quit (`--exit`). The core reads
+        // every line of a sidecar before it sees the process end, so no segment is left behind,
+        // whatever the pauses in the file and the speed. A pause is not the end: at a real pace,
+        // a silence of a few seconds is common. The meeting stops at once, well before the
+        // core's restart of the sidecar (2 s at least), which then gets no `start`.
+        if !stopped && core.live_state().sidecar != "running" {
             stopped = true;
             eprintln!("{seen_segments} segments reçus ; fin de la réunion.");
             let _ = core.stop_meeting().await;
