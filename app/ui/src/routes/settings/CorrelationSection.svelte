@@ -2,6 +2,7 @@
   import type { Settings } from '../../lib/types';
   import TagInput from '../../lib/components/TagInput.svelte';
   import { t, tk } from '../../lib/i18n.svelte';
+  import { toolBudgetUnenforced } from '../../lib/agents';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
   const MODES = [
@@ -21,7 +22,10 @@
 </div>
 <div class="field">
   <label class="field-label" for="budget">{t('Budget')}<span class="hint">{t('Appels d’outils au maximum par corrélation.')}</span></label>
-  <div class="field-body"><input id="budget" class="input num" type="number" min="5" max="200" bind:value={settings.correlation.budget} /></div>
+  <div class="field-body">
+    <input id="budget" class="input num" type="number" min="5" max="200" bind:value={settings.correlation.budget} aria-describedby={toolBudgetUnenforced(settings.agent) ? 'budget-hint' : undefined} />
+    {#if toolBudgetUnenforced(settings.agent)}<p id="budget-hint" class="faint small">{t('Appliqué avec Claude Code seulement')}</p>{/if}
+  </div>
 </div>
 <div class="field">
   <div class="field-label">{t('Exclusions')}<span class="hint">{t('Jamais de corrélation si le titre contient l’un de ces mots. Jamais pour une réunion confidentielle.')}</span></div>

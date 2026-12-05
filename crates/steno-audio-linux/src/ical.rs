@@ -3,6 +3,11 @@
 //! Volontairement limité à ce dont Sténo a besoin : `VEVENT` avec `DTSTART`/`DTEND`/`DURATION`,
 //! `RRULE` (FREQ DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY),
 //! `EXDATE`, `RECURRENCE-ID` (occurrence modifiée ou annulée), participants et organisateur.
+//!
+//! `RRULE` also reads BYMONTH, BYSETPOS and WKST. A rule with any other part (BYWEEKNO,
+//! BYYEARDAY, BYHOUR, BYMINUTE, BYSECOND, an extension) lists only its first occurrence, with a
+//! warning in the log: a series Sténo cannot expand is never turned into extra meetings. A
+//! malformed value makes the whole rule unreadable, with the same result.
 
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::{TimeZone, TimeZoneDatabase};
@@ -302,6 +307,15 @@ pub(crate) struct RRule {
     /// (rang facultatif, jour) : `MO`, `1MO`, `-1FR`.
     pub by_day: Vec<(Option<i32>, Weekday)>,
     pub by_month_day: Vec<i32>,
+    /// Months (1 to 12) the rule is limited to.
+    pub by_month: Vec<i8>,
+    /// Positions (1-based, negative from the end) kept among the candidates of each period.
+    pub by_set_pos: Vec<i32>,
+    /// First day of the week (`WKST`), Monday when absent.
+    pub week_start: Option<Weekday>,
+    /// First rule part Sténo does not expand (`BYHOUR`, `BYWEEKNO`…): only the first occurrence
+    /// is listed, rather than a series that may hold days the calendar does not.
+    pub unsupported: Option<String>,
 }
 
 fn weekday(s: &str) -> Option<Weekday> {
@@ -319,9 +333,10 @@ fn weekday(s: &str) -> Option<Weekday> {
 
 pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
     let mut r = RRule { interval: 1, ..Default::default() };
-    for part in s.split(';') {
+    // Some generators end the rule with a `;`: an empty part is not an error.
+    for part in s.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let (k, v) = part.split_once('=')?;
-        match k.to_ascii_uppercase().as_str() {
+        match k.trim().to_ascii_uppercase().as_str() {
             "FREQ" => r.freq = v.to_ascii_uppercase(),
             "INTERVAL" => r.interval = v.parse().ok().filter(|n: &i64| *n > 0).unwrap_or(1),
             "COUNT" => r.count = v.parse().ok(),
@@ -338,10 +353,41 @@ pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
                 }
             }
             "BYMONTHDAY" => r.by_month_day = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
-            _ => {}
+            "BYMONTH" => {
+                for m in v.split(',') {
+                    r.by_month.push(m.trim().parse().ok().filter(|m| (1..=12).contains(m))?);
+                }
+            }
+            "BYSETPOS" => {
+                for p in v.split(',') {
+                    r.by_set_pos.push(p.trim().parse().ok().filter(|p: &i32| *p != 0 && p.unsigned_abs() <= 366)?);
+                }
+            }
+            "WKST" => r.week_start = Some(weekday(&v.trim().to_ascii_uppercase())?),
+            other => {
+                r.unsupported.get_or_insert_with(|| other.to_string());
+            }
         }
     }
     (!r.freq.is_empty()).then_some(r)
+}
+
+/// RFC 5545 `BYSETPOS`: the candidates of one period (sorted) at `positions`, 1-based, negative
+/// counting from the end. All of them without `BYSETPOS`.
+fn set_positions(candidates: Vec<Date>, positions: &[i32]) -> Vec<Date> {
+    if positions.is_empty() {
+        return candidates;
+    }
+    let mut out: Vec<Date> = positions
+        .iter()
+        .filter_map(|&p| {
+            let index = if p > 0 { usize::try_from(p - 1).ok() } else { candidates.len().checked_sub(p.unsigned_abs() as usize) };
+            index.and_then(|i| candidates.get(i).copied())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Day `day` of the month of `first`, `None` when the month has no such day.
@@ -354,34 +400,40 @@ fn add_days(d: Date, n: i64) -> Option<Date> {
     d.checked_add(Span::new().try_days(n).ok()?).ok()
 }
 
+/// `BYMONTHDAY` value `md` in the month of `first`. RFC 5545: -1 is the last day of the month;
+/// days outside the month (0, -31 in February, 31 in April) are `None`.
+fn month_day(first: Date, md: i32) -> Option<Date> {
+    let n = first.days_in_month();
+    let day = if md > 0 {
+        i8::try_from(md).ok()
+    } else {
+        i32::from(n).checked_add(md).and_then(|d| d.checked_add(1)).and_then(|d| i8::try_from(d).ok())
+    };
+    day.filter(|d| (1..=n).contains(d)).and_then(|d| day_of(first, d))
+}
+
 /// Jours d'un mois correspondant à BYDAY (avec rang) et BYMONTHDAY.
 fn month_days(first: Date, rule: &RRule, default_day: i8) -> Vec<Date> {
     let n = first.days_in_month();
-    let mut days: Vec<Date> = vec![];
-    if !rule.by_month_day.is_empty() {
-        // RFC 5545: -1 is the last day of the month; days outside the month (0, -31 in February,
-        // 31 in April) are skipped.
-        for &md in &rule.by_month_day {
-            let day = if md > 0 {
-                i8::try_from(md).ok()
-            } else {
-                i32::from(n).checked_add(md).and_then(|d| d.checked_add(1)).and_then(|d| i8::try_from(d).ok())
-            };
-            days.extend(day.filter(|d| (1..=n).contains(d)).and_then(|d| day_of(first, d)));
+    let mut weekdays: Vec<Date> = vec![];
+    for &(rank, wd) in &rule.by_day {
+        let all: Vec<Date> = (1..=n).filter_map(|d| day_of(first, d)).filter(|d| d.weekday() == wd).collect();
+        match rank {
+            None => weekdays.extend(all),
+            Some(r) if r > 0 => weekdays.extend(all.get(r.unsigned_abs() as usize - 1)),
+            Some(r) if r < 0 => weekdays.extend(all.len().checked_sub(r.unsigned_abs() as usize).and_then(|i| all.get(i))),
+            _ => {}
         }
-    } else if !rule.by_day.is_empty() {
-        for &(rank, wd) in &rule.by_day {
-            let all: Vec<Date> = (1..=n).filter_map(|d| day_of(first, d)).filter(|d| d.weekday() == wd).collect();
-            match rank {
-                None => days.extend(all),
-                Some(r) if r > 0 => days.extend(all.get(r.unsigned_abs() as usize - 1)),
-                Some(r) if r < 0 => days.extend(all.len().checked_sub(r.unsigned_abs() as usize).and_then(|i| all.get(i))),
-                _ => {}
-            }
-        }
-    } else {
-        days.extend(day_of(first, default_day));
     }
+    let mut days: Vec<Date> = if !rule.by_month_day.is_empty() {
+        let month_days = rule.by_month_day.iter().filter_map(|&md| month_day(first, md));
+        // With both, a day must match both (Friday the 13th: BYDAY=FR;BYMONTHDAY=13).
+        month_days.filter(|d| rule.by_day.is_empty() || weekdays.contains(d)).collect()
+    } else if !rule.by_day.is_empty() {
+        weekdays
+    } else {
+        day_of(first, default_day).into_iter().collect()
+    };
     days.sort();
     days.dedup();
     days
@@ -419,7 +471,12 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
         out.push(t);
         true
     };
+    if rule.unsupported.is_some() {
+        push(date, &mut out);
+        return out;
+    }
     let after_horizon = |hours: i64| horizon.checked_add(SignedDuration::from_hours(hours)).unwrap_or(DateTime::MAX);
+    let in_months = |d: Date| rule.by_month.is_empty() || rule.by_month.contains(&d.month());
     match rule.freq.as_str() {
         "DAILY" => {
             let step = Span::new().try_days(rule.interval).ok();
@@ -430,7 +487,11 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
                 if t > horizon || until.is_some_and(|u| t > u) {
                     break;
                 }
-                let ok_day = rule.by_day.is_empty() || rule.by_day.iter().any(|(_, w)| *w == d.weekday());
+                let ok_day = (rule.by_day.is_empty() || rule.by_day.iter().any(|(_, w)| *w == d.weekday()))
+                    && in_months(d)
+                    && (rule.by_month_day.is_empty() || rule.by_month_day.iter().any(|&md| month_day(d.first_of_month(), md) == Some(d)));
+                // Each period is one day: BYSETPOS keeps it at position 1 or -1.
+                let ok_day = ok_day && !set_positions(vec![d], &rule.by_set_pos).is_empty();
                 if ok_day && !push(d, &mut out) {
                     break;
                 }
@@ -444,12 +505,16 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
             let days: Vec<Weekday> =
                 if rule.by_day.is_empty() { vec![date.weekday()] } else { rule.by_day.iter().map(|(_, w)| *w).collect() };
             let (step, limit) = (Span::new().try_weeks(rule.interval).ok(), after_horizon(7 * 24));
-            // Semaines commençant le lundi (WKST=MO, valeur par défaut).
-            let Some(mut week) = add_days(date, -i64::from(date.weekday().to_monday_zero_offset())) else { return out };
+            // Weeks start on WKST, Monday by default: with INTERVAL > 1 it decides which weeks a
+            // day before or after it belongs to.
+            let week_start = rule.week_start.unwrap_or(Weekday::Monday);
+            let offset = |w: Weekday| i64::from(w.since(week_start));
+            let Some(mut week) = add_days(date, -offset(date.weekday())) else { return out };
             'outer: loop {
-                let mut in_week: Vec<Date> = days.iter().filter_map(|w| add_days(week, i64::from(w.to_monday_zero_offset()))).collect();
+                let mut in_week: Vec<Date> = days.iter().filter_map(|w| add_days(week, offset(*w))).filter(|d| in_months(*d)).collect();
                 in_week.sort();
-                for d in in_week {
+                in_week.dedup();
+                for d in set_positions(in_week, &rule.by_set_pos) {
                     if !push(d, &mut out) {
                         break 'outer;
                     }
@@ -460,19 +525,43 @@ pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max:
                 }
             }
         }
-        "MONTHLY" | "YEARLY" => {
-            let interval = if rule.freq == "MONTHLY" { Some(rule.interval) } else { rule.interval.checked_mul(12) };
-            let step = interval.and_then(|i| Span::new().try_months(i).ok());
+        "MONTHLY" => {
+            let step = Span::new().try_months(rule.interval).ok();
             let limit = after_horizon(31 * 24);
             let mut first = date.first_of_month();
             'months: for _ in 0..2_400 {
-                for d in month_days(first, rule, date.day()) {
+                let candidates = if in_months(first) { month_days(first, rule, date.day()) } else { vec![] };
+                for d in set_positions(candidates, &rule.by_set_pos) {
                     if !push(d, &mut out) {
                         break 'months;
                     }
                 }
                 match step.and_then(|s| first.checked_add(s).ok()) {
                     Some(f) if f.to_datetime(time) <= limit => first = f,
+                    _ => break,
+                }
+            }
+        }
+        "YEARLY" => {
+            // The months of BYMONTH, else DTSTART's; BYSETPOS picks among the days of the year.
+            let mut months = if rule.by_month.is_empty() { vec![date.month()] } else { rule.by_month.clone() };
+            months.sort();
+            months.dedup();
+            let step = Span::new().try_years(rule.interval).ok();
+            let mut year = date.first_of_year();
+            'years: for _ in 0..2_400 {
+                let candidates: Vec<Date> = months
+                    .iter()
+                    .filter_map(|&m| Date::new(year.year(), m, 1).ok())
+                    .flat_map(|first| month_days(first, rule, date.day()))
+                    .collect();
+                for d in set_positions(candidates, &rule.by_set_pos) {
+                    if !push(d, &mut out) {
+                        break 'years;
+                    }
+                }
+                match step.and_then(|s| year.checked_add(s).ok()) {
+                    Some(y) if y.to_datetime(time) <= horizon => year = y,
                     _ => break,
                 }
             }
@@ -577,6 +666,17 @@ fn occurrence_of(ev: &[Prop], start: ZonedDateTime, end: ZonedDateTime, all_day:
     }
 }
 
+/// Warns about a recurrence rule part that is not expanded at most once a day per event (the
+/// calendar is read on every planning refresh).
+fn warn_unsupported(uid: &str, part: &str) {
+    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(86_400));
+    if WARNED.allow(uid) {
+        crate::log::warn(&format!(
+            "calendar: event {uid}: the recurrence rule part {part} is not supported, only the first occurrence is listed"
+        ));
+    }
+}
+
 /// Occurrences des événements de `components` qui chevauchent [from, to].
 pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<Occurrence> {
     // Occurrences modifiées : (UID, début d'origine) → composant de remplacement.
@@ -609,6 +709,9 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
         let recurring = get(ev, "RRULE").is_some();
         let starts: Vec<DateTime> = match get(ev, "RRULE").and_then(|r| parse_rrule(&r.value)) {
             Some(mut rule) => {
+                if let Some(part) = &rule.unsupported {
+                    warn_unsupported(&uid, part);
+                }
                 // Horizon dans l'heure du fuseau de l'événement (large d'un jour pour les décalages).
                 let horizon = to.datetime().checked_add(SignedDuration::from_hours(24)).unwrap_or(DateTime::MAX);
                 // A floating start is read in the system time zone (`localize`), so its UNTIL too.
@@ -808,6 +911,139 @@ mod tests {
         let horizon = at(2026, 5, 15, 0, 0);
         let o = occurrences(start, &parse_rrule("FREQ=MONTHLY;BYMONTHDAY=-31").unwrap(), horizon, 100);
         assert_eq!(month_and_day(&o), vec!["01-01", "03-01", "05-01"]);
+    }
+
+    fn dates(o: &[DateTime]) -> Vec<String> {
+        o.iter().map(|d| d.strftime("%Y-%m-%d").to_string()).collect()
+    }
+
+    #[test]
+    fn bysetpos_picks_from_the_candidates_of_each_period() {
+        let start = at(2026, 1, 30, 14, 0);
+        let horizon = at(2026, 6, 1, 0, 0);
+        let run = |rule: &str| month_and_day(&occurrences(start, &parse_rrule(rule).unwrap(), horizon, 100));
+        // The last working day of the month: one meeting a month, not every weekday.
+        assert_eq!(run("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3"), ["01-30", "02-27", "03-31"]);
+        assert_eq!(run("FREQ=MONTHLY;BYDAY=FR;BYSETPOS=-1"), ["01-30", "02-27", "03-27", "04-24", "05-29"]);
+        // First and last working day; the first of January is before DTSTART, so not listed.
+        assert_eq!(run("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1,-1;COUNT=4"), ["01-30", "02-02", "02-27", "03-02"]);
+        // The second-to-last day of the month among the 1st, 15th and last.
+        assert_eq!(run("FREQ=MONTHLY;BYMONTHDAY=1,15,-1;BYSETPOS=-2;COUNT=2"), ["02-15", "03-15"]);
+        // A position past the candidates gives nothing for that period.
+        assert!(run("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=6").is_empty());
+        // Weekly: the last of Monday and Thursday is Thursday.
+        let monday = at(2026, 2, 2, 9, 0);
+        let weekly = occurrences(monday, &parse_rrule("FREQ=WEEKLY;BYDAY=MO,TH;BYSETPOS=-1;COUNT=2").unwrap(), horizon, 100);
+        assert_eq!(month_and_day(&weekly), ["02-05", "02-12"]);
+        // Yearly: the last Monday of March and September together is in September.
+        let yearly = parse_rrule("FREQ=YEARLY;BYMONTH=3,9;BYDAY=MO;BYSETPOS=-1").unwrap();
+        assert_eq!(dates(&occurrences(at(2026, 3, 2, 9, 0), &yearly, at(2028, 1, 1, 0, 0), 100)), ["2026-09-28", "2027-09-27"]);
+    }
+
+    #[test]
+    fn bymonth_limits_the_months_of_a_rule() {
+        let start = at(2026, 1, 15, 9, 0);
+        let horizon = at(2027, 2, 1, 0, 0);
+        let run = |rule: &str| dates(&occurrences(start, &parse_rrule(rule).unwrap(), horizon, 100));
+        let quarterly = ["2026-01-15", "2026-04-15", "2026-07-15", "2026-10-15", "2027-01-15"];
+        assert_eq!(run("FREQ=MONTHLY;BYMONTH=1,4,7,10"), quarterly);
+        assert_eq!(run("FREQ=MONTHLY;BYMONTH=10,1,7,4;BYMONTHDAY=15"), quarterly);
+        // Yearly: every listed month, not only DTSTART's.
+        let march = at(2026, 3, 15, 9, 0);
+        let yearly = parse_rrule("FREQ=YEARLY;BYMONTH=3,9;BYMONTHDAY=15").unwrap();
+        assert_eq!(dates(&occurrences(march, &yearly, horizon, 100)), ["2026-03-15", "2026-09-15"]);
+        let fourth_thursday = parse_rrule("FREQ=YEARLY;BYMONTH=11;BYDAY=4TH").unwrap();
+        assert_eq!(
+            dates(&occurrences(at(2026, 11, 26, 9, 0), &fourth_thursday, at(2028, 12, 31, 0, 0), 100)),
+            ["2026-11-26", "2027-11-25", "2028-11-23"]
+        );
+        // Daily and weekly rules are filtered by month.
+        let late_january = at(2026, 1, 30, 9, 0);
+        assert_eq!(
+            dates(&occurrences(late_january, &parse_rrule("FREQ=DAILY;BYMONTH=1").unwrap(), at(2026, 3, 1, 0, 0), 100)),
+            ["2026-01-30", "2026-01-31"]
+        );
+        let weekly = parse_rrule("FREQ=WEEKLY;BYMONTH=1").unwrap();
+        assert_eq!(dates(&occurrences(at(2026, 1, 19, 9, 0), &weekly, at(2026, 3, 1, 0, 0), 100)), ["2026-01-19", "2026-01-26"]);
+        // A daily rule with BYMONTHDAY is filtered too, instead of listing every day.
+        let daily = parse_rrule("FREQ=DAILY;BYMONTHDAY=1,-1").unwrap();
+        assert_eq!(dates(&occurrences(start, &daily, at(2026, 3, 2, 0, 0), 100)), ["2026-01-31", "2026-02-01", "2026-02-28", "2026-03-01"]);
+    }
+
+    #[test]
+    fn byday_and_bymonthday_together_need_both() {
+        // Friday the 13th, not every 13th.
+        let rule = parse_rrule("FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13").unwrap();
+        assert_eq!(
+            dates(&occurrences(at(2026, 2, 13, 9, 0), &rule, at(2027, 1, 1, 0, 0), 100)),
+            ["2026-02-13", "2026-03-13", "2026-11-13"]
+        );
+        let second_friday_13 = parse_rrule("FREQ=MONTHLY;BYDAY=2FR;BYMONTHDAY=13").unwrap();
+        assert_eq!(
+            dates(&occurrences(at(2026, 2, 13, 9, 0), &second_friday_13, at(2027, 1, 1, 0, 0), 100)),
+            ["2026-02-13", "2026-03-13", "2026-11-13"]
+        );
+        assert!(days_of(jiff::civil::date(2026, 2, 1), "FREQ=MONTHLY;BYDAY=1FR;BYMONTHDAY=13").is_empty());
+    }
+
+    #[test]
+    fn wkst_sets_the_weeks_of_a_biweekly_rule() {
+        // RFC 5545 §3.8.5.3: the same rule, two week starts.
+        let start = at(1997, 8, 5, 9, 0);
+        let horizon = at(1997, 12, 31, 0, 0);
+        let run = |rule: &str| month_and_day(&occurrences(start, &parse_rrule(rule).unwrap(), horizon, 100));
+        assert_eq!(run("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO"), ["08-05", "08-10", "08-19", "08-24"]);
+        assert_eq!(run("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU"), ["08-05", "08-17", "08-19", "08-31"]);
+        assert_eq!(run("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU"), ["08-05", "08-10", "08-19", "08-24"]);
+    }
+
+    #[test]
+    fn empty_rule_parts_are_skipped() {
+        let rule = parse_rrule("FREQ=WEEKLY;BYDAY=MO;").unwrap();
+        assert_eq!(rule.by_day, [(None, Weekday::Monday)]);
+        assert!(parse_rrule(";FREQ=DAILY;;COUNT=2; ").is_some());
+        assert_eq!(
+            starts_in("20261102T093000", "FREQ=WEEKLY;BYDAY=MO;COUNT=3;", "Europe/Paris"),
+            ["11-02 09:30", "11-09 09:30", "11-16 09:30"]
+        );
+    }
+
+    #[test]
+    fn invalid_bymonth_bysetpos_or_wkst_make_the_rule_unreadable() {
+        for rule in [
+            "FREQ=MONTHLY;BYMONTH=13",
+            "FREQ=MONTHLY;BYMONTH=0",
+            "FREQ=MONTHLY;BYMONTH=",
+            "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=0",
+            "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=367",
+            "FREQ=MONTHLY;BYDAY=MO;BYSETPOS=x",
+            "FREQ=WEEKLY;WKST=XX",
+            "FREQ=WEEKLY;BYDAY",
+        ] {
+            assert!(parse_rrule(rule).is_none(), "{rule}");
+        }
+        let rule = parse_rrule("FREQ=YEARLY;BYMONTH=9,3;BYSETPOS=-366,+2;WKST=su").unwrap();
+        assert_eq!((rule.by_month, rule.by_set_pos, rule.week_start), (vec![9, 3], vec![-366, 2], Some(Weekday::Sunday)));
+    }
+
+    #[test]
+    fn a_rule_part_that_is_not_expanded_lists_only_the_first_occurrence() {
+        let start = at(2026, 1, 5, 9, 0);
+        let horizon = at(2026, 12, 31, 0, 0);
+        for rule in [
+            "FREQ=DAILY;BYHOUR=9,15",
+            "FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO",
+            "FREQ=YEARLY;BYYEARDAY=100",
+            "FREQ=WEEKLY;BYMINUTE=0,30",
+            "FREQ=MONTHLY;X-NOVA-SKIP=1",
+        ] {
+            let parsed = parse_rrule(rule).unwrap();
+            assert!(parsed.unsupported.is_some(), "{rule}");
+            assert_eq!(occurrences(start, &parsed, horizon, 100), [start], "{rule}");
+        }
+        assert_eq!(parse_rrule("FREQ=DAILY;BYHOUR=9").unwrap().unsupported.as_deref(), Some("BYHOUR"));
+        // Through the calendar: one meeting, not one per day.
+        assert_eq!(starts_in("20261102T093000", "FREQ=DAILY;BYHOUR=9,15", "Europe/Paris"), ["11-02 09:30"]);
     }
 
     #[test]

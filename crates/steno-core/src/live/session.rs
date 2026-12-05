@@ -305,7 +305,10 @@ impl Session {
         self.end_at = None;
         if self.send(SidecarCommand::Stop) {
             // Own the meeting until the sidecar drains. Commands, including the next
-            // Start, stay queued while final segments are persisted to this meeting.
+            // Start, stay queued while final segments are persisted to this meeting:
+            // the UI shows `processing` and does not offer to start another one.
+            self.ending = true;
+            self.inner.set_live_state(|st| st.state = "processing".into());
             let deadline = tokio::time::Instant::now() + drain_timeout;
             loop {
                 match tokio::time::timeout_at(deadline, recv_opt(&mut self.events)).await {
@@ -324,6 +327,7 @@ impl Session {
                 }
             }
         }
+        self.ending = false;
         self.capturing = false;
         self.accepting_segments = false;
         if let Some(a) = self.assembler.flush(&self.detector) {
@@ -331,13 +335,16 @@ impl Session {
         }
         self.flush_aside();
         let Some(m) = self.meeting.take() else { return Ok(()) };
-        self.inner.db.end_meeting(&m.id, &now_iso())?;
+        let ended = self.inner.db.end_meeting(&m.id, &now_iso());
+        // Published even if the write failed: the session no longer holds the meeting, and a
+        // state left `processing` would keep the UI's start button disabled.
         self.inner.set_live_state(|st| {
             st.state = "idle".into();
             st.meeting = None;
             st.aside = false;
             st.levels = Levels { me: -90.0, them: -90.0 };
         });
+        ended?;
         self.aside = false;
         self.paused = false;
         // Réunion suivante : micro rétabli (comme dans l'app de visio).
