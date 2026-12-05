@@ -343,6 +343,9 @@
     try {
       await api.setLiveConfidential(input.checked);
     } catch (e) {
+      // Refused (e.g. confidential project): the meeting did not change, so nothing re-renders
+      // the switch; put it back on the real state.
+      input.checked = !!live.s.meeting?.confidential;
       toastError(e);
       // Nothing changed: Svelte has nothing to write, so the switch is put back by hand.
       input.checked = !!meeting?.confidential;
