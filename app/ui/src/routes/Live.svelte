@@ -647,8 +647,8 @@
   .ttl h1 { font: 650 21px/1.25 var(--font-display); letter-spacing: -0.02em; margin-top: 2px; }
   .sub { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-2); }
   .st { font-weight: 650; font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase; }
-  .st.listening { color: var(--live); }
-  .st.paused { color: var(--warn); }
+  .st.listening { color: var(--live-text); }
+  .st.paused { color: var(--warn-text); }
   .st.processing { color: var(--accent-text); }
   .chip {
     display: inline-flex;
