@@ -22,6 +22,8 @@ export const prefs = $state({
   consentReminder: true,
   /** Saved message; read it through `consentMessage()` so a never-edited default follows the language. */
   consentMessage: '',
+  /** End-of-meeting retranscription language (`auto`, `off` or an ISO code), for the transcript's `lang`. */
+  finalTranscription: 'auto',
   /** The global toggle shortcut works (false under Wayland or when registration failed). */
   globalShortcuts: true,
 });
@@ -37,6 +39,7 @@ export function setPrefs(s: Settings): void {
   prefs.inputDeviceName = s.audio.input_device_name ?? null;
   prefs.consentReminder = s.privacy?.consent_reminder ?? true;
   prefs.consentMessage = s.privacy?.consent_message ?? '';
+  prefs.finalTranscription = s.audio.final_transcription ?? 'auto';
   if (Array.isArray(s.audio.call_apps)) prefs.callApps = s.audio.call_apps.map((a) => ({ ...a }));
 }
 

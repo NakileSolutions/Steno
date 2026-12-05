@@ -307,6 +307,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: None,
                 })
             })?;
             rows.collect()
@@ -317,7 +318,7 @@ impl Db {
     pub fn list_decisions(&self, since: Option<&str>, project_id: Option<i64>) -> Result<Vec<Decision>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
+                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by, m.title FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
                  WHERE (?1 IS NULL OR m.started_at >= ?1) AND (?2 IS NULL OR m.project_id = ?2) \
                  ORDER BY unixepoch(m.started_at) DESC, d.id",
             )?;
@@ -329,6 +330,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: r.get(6)?,
                 })
             })?;
             rows.collect()

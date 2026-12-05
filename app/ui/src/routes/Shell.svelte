@@ -49,6 +49,19 @@
     onChange: (st) => (sb = st),
     persist: (v) => writeCollapsed(storage, v),
   });
+  // Text zoomed in (⌘+) or a small window: under this width the docked sidebar would squeeze
+  // the content, so it is shown collapsed, without changing the saved choice.
+  const narrowQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 820px)') : null;
+  let narrow = $state(false);
+  function onNarrow() {
+    narrow = narrowQuery?.matches ?? false;
+    ctl.setNarrow(narrow);
+  }
+  onNarrow();
+  onMount(() => {
+    narrowQuery?.addEventListener('change', onNarrow);
+    return () => narrowQuery?.removeEventListener('change', onNarrow);
+  });
   const collapsed = $derived(sb.mode === 'collapsed');
   const peeking = $derived(collapsed && sb.peek === 'shown');
 
@@ -63,8 +76,8 @@
     ctl.toggle();
     await tick();
     // Le focus suit le bouton de bascule visible.
-    if (sb.mode === 'collapsed' && fromSide) floatBtn?.focus();
-    else if (sb.mode === 'expanded' && fromFloat) sideBtn?.focus();
+    if (!ctl.visible && fromSide) floatBtn?.focus();
+    else if (ctl.visible && fromFloat) sideBtn?.focus();
   }
 
   function pin() {
@@ -234,12 +247,12 @@
     <div class="brand">
       <span class="logo"><Logo size={20} /></span>
       <span class="name">Sténo</span>
-      {#if peeking}
+      {#if peeking && !narrow}
         <button class="collapse" onclick={pin} title={t('Épingler la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Épingler la barre latérale')} aria-expanded="false" aria-controls="sidebar">
           <Icon name="pin" size={15} />
         </button>
       {:else}
-        <button class="collapse" bind:this={sideBtn} onclick={toggle} title={t('Replier la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Replier la barre latérale')} aria-expanded={!collapsed} aria-controls="sidebar">
+        <button class="collapse" bind:this={sideBtn} onclick={toggle} title={t('Replier la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Replier la barre latérale')} aria-expanded={!collapsed || peeking} aria-controls="sidebar">
           <Icon name="sidebar" size={16} />
         </button>
       {/if}
@@ -733,4 +746,11 @@
   /* Sans View Transitions : simple fondu au changement de section. */
   :global(html:not(.vt)) .view { animation: view-in 180ms var(--ease-out) both; }
   @keyframes view-in { from { opacity: 0; transform: translateY(4px); } }
+
+  /* ---------- Narrow window (text zoomed in) ----------
+     The screens stack their panes (their own `max-width: 680px` blocks); what still does not fit
+     scrolls instead of being cut off. */
+  @media (max-width: 680px) {
+    .content { overflow: auto; }
+  }
 </style>

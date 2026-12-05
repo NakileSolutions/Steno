@@ -1,13 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: follows the core's events, drags and zooms from its title bar, opens web links in the browser. Cannot send events to the other windows. Checked by src/window_capabilities.rs.",
+  "description": "Main window: follows the core's events, drags and zooms from its title bar, zooms its text (zoom hotkeys), opens web links in the browser. Cannot send events to the other windows. Checked by src/window_capabilities.rs.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
+    "core:webview:allow-set-webview-zoom",
     "core:webview:allow-internal-toggle-devtools",
     {
       "identifier": "opener:allow-open-url",
