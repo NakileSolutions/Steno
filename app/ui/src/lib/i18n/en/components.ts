@@ -43,6 +43,7 @@ const en: Record<string, string> = {
   'en {took}': 'in {took}',
   'Annuler la demande': 'Cancel request',
   'Afficher la réponse': 'Show answer',
+  'Masquer la réponse': 'Hide answer',
   'En attente d’un créneau pour l’agent…': 'Waiting for an agent slot…',
   'L’agent cherche…': 'The agent is searching…',
   'Sources': 'Sources',

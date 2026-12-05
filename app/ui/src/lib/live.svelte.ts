@@ -32,7 +32,8 @@ export function initLive(): void {
     live.s = normalizeLiveState(s);
     live.ready = true;
   };
-  api.liveState().then(set).catch(() => {});
+  // Unreadable state: show the default one (idle, no call) rather than nothing.
+  api.liveState().then(set).catch(() => (live.ready = true));
   onEvent('steno://live', set);
   loadPrefs();
   setInterval(() => (clock.now = Date.now()), 1000);

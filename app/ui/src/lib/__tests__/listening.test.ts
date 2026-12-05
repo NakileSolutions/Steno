@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppShortName, callLabel, callOffer,
+  DEFAULT_CALL_APPS, DEFAULT_CONSENT_MESSAGE, DEFAULT_CONSENT_MESSAGE_EN, LINUX_CALL_APPS, MACOS_CALL_APPS, callAppsFor, callAppId, callAppName, callAppShortName, callLabel, callOffer,
   consentMessage, defaultCallApps, formatShortcut,
   isBrowserApp, isBuiltinCallApp, isListening, isValidBundle, meetingCallChip, normalizeLiveState,
-  normalizeSettings, parseBundles, stopPhrase, withLocalizedConsent,
+  normalizeSettings, notePhrase, parseBundles, searchPhrase, stopPhrase, withLocalizedConsent,
 } from '../listening';
 import { setLang } from '../i18n.svelte';
 import type { CallApp, LiveState, Settings } from '../types';
@@ -226,6 +226,28 @@ describe('stopPhrase', () => {
   });
 });
 
+describe('searchPhrase and notePhrase', () => {
+  afterEach(() => setLang('fr'));
+  const search = ['cherche', 'recherche', 'search', 'find'];
+  const note = ['note', 'ajoute une action', 'take a note', 'add an action'];
+
+  it('use the configured wake word and a verb of the interface language', () => {
+    expect(searchPhrase('Ada', { search })).toBe('Ada, cherche');
+    expect(notePhrase('Ada', { note })).toBe('Ada, note');
+    setLang('en');
+    expect(searchPhrase('Ada', { search })).toBe('Ada, search');
+    expect(notePhrase('Ada', { note })).toBe('Ada, take a note');
+  });
+  it('fall back on the first configured verb, then on the default', () => {
+    expect(searchPhrase('Ada', { search: ['  ', 'fouille'] })).toBe('Ada, fouille');
+    expect(searchPhrase('', null)).toBe('Sténo, cherche');
+    expect(notePhrase(' ', { note: [] })).toBe('Sténo, note');
+    setLang('en');
+    expect(searchPhrase('Ada', null)).toBe('Ada, search');
+    expect(notePhrase('Ada', { note: ['retiens'] })).toBe('Ada, retiens');
+  });
+});
+
 describe('English interface defaults', () => {
   afterEach(() => setLang('fr'));
   const builtinStop = ["arrête l'écoute", "arrête d'écouter", 'arrête la transcription', 'termine la réunion', 'fin de la réunion', 'stop listening', 'end the meeting'];
@@ -272,5 +294,18 @@ describe('English interface defaults', () => {
   it('the French default matches the core', () => {
     const rs = fs.readFileSync(path.resolve(__dirname, '../../../../../crates/steno-core/src/settings/mod.rs'), 'utf8');
     expect(rs).toContain(`const DEFAULT_CONSENT_MESSAGE: &str = "${DEFAULT_CONSENT_MESSAGE}";`);
+  });
+
+  it('a built-in call app keeps its default name translated, a renamed one is shown as typed (#434)', () => {
+    setLang('en');
+    const browser = DEFAULT_CALL_APPS.find((a) => a.id === 'browser') as CallApp;
+    expect(callAppName(browser)).toBe('Browser (Google Meet…)');
+    expect(callAppName({ ...browser, name: 'Navigateur de l’équipe' })).toBe('Navigateur de l’équipe');
+    // An added app that happens to carry the built-in name is not built in: kept as typed.
+    expect(callAppName({ ...browser, id: 'mon-navigateur' })).toBe('Navigateur (Google Meet…)');
+    expect(callAppName({ ...browser, name: 'Zoom' })).toBe('Zoom');
+    expect(callAppShortName('browser', null, [{ ...browser, browser: false }])).toBe('Browser (Google Meet…)');
+    setLang('fr');
+    expect(callAppName(browser)).toBe('Navigateur (Google Meet…)');
   });
 });

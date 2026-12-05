@@ -222,12 +222,14 @@ async function tauriBackend(): Promise<Backend> {
       // Rust side: the main window is shown with the Dock icon and the ⌘Tab entry
       // ("Regular" activation policy), which the WebView window API cannot do.
       await core.invoke('open_main', route ? { route } : {});
+      // Only the menu bar panel may hide itself (`capabilities/tray.json`): the core hides the
+      // island when the main window comes forward.
       const current = win.getCurrentWindow();
-      if (current.label !== 'main') await current.hide();
+      if (current.label === 'tray') await current.hide();
     },
     async hideCurrent() {
       const current = win.getCurrentWindow();
-      if (current.label !== 'main') await current.hide();
+      if (current.label === 'tray') await current.hide();
     },
     async openExternal(url) {
       try {

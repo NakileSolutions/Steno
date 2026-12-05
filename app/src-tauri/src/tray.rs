@@ -42,6 +42,9 @@ pub(crate) struct TrayItems {
     was_live: AtomicBool,
     /// Last content of "Latest answers" (language, ids and labels): rebuilt only if it changes.
     answers_shown: std::sync::Mutex<String>,
+    /// Linux: the tray shows the listening icon (switched only when listening starts or stops).
+    #[cfg(not(target_os = "macos"))]
+    icon_listening: AtomicBool,
 }
 
 /// Fixed menu labels, in the settings language.
@@ -191,7 +194,9 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
         (None, true) => {
-            (format!("{} : {}", call_label(st, lang), st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"))), start)
+            let title = st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"));
+            // French typography puts a space before the colon; English does not.
+            (format!("{}{}{title}", call_label(st, lang), l(lang, " : ", ": ")), start)
         }
         (None, false) => (l(lang, "En attente — aucune écoute", "Idle — not listening"), start),
     }
@@ -218,13 +223,12 @@ fn toggle_hint(core: &steno_core::core::Core) -> String {
 
 /// « Appel Teams détecté », « Appel Slack détecté », « Appel détecté dans le navigateur ».
 fn call_label(st: &LiveState, lang: &str) -> String {
-    let en = lang == "en";
     match (st.call.app.as_deref(), st.call.app_name.as_deref()) {
         (Some("browser"), _) => l(lang, "Appel détecté dans le navigateur", "Call detected in the browser"),
         (Some("teams"), _) => l(lang, "Appel Teams détecté", "Teams call detected"),
         (_, Some(name)) => {
             let name = name.split(" (").next().unwrap_or(name);
-            if en { format!("{name} call detected") } else { format!("Appel {name} détecté") }
+            l(lang, &format!("Appel {name} détecté"), &format!("{name} call detected"))
         }
         _ => l(lang, "Appel détecté", "Call detected"),
     }
@@ -290,17 +294,13 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         shown: std::sync::Mutex::new(String::new()),
         was_live: AtomicBool::new(false),
         answers_shown: std::sync::Mutex::new(String::new()),
+        #[cfg(not(target_os = "macos"))]
+        icon_listening: AtomicBool::new(false),
     });
     refresh_answers(app);
 
-    // macOS : icône « modèle » (noire, recolorée par le système). Linux : la barre du haut de
-    // GNOME est sombre, en thème clair comme en thème sombre : icône blanche.
-    #[cfg(target_os = "macos")]
-    let icon = include_bytes!("../icons/tray@2x.png").as_slice();
-    #[cfg(not(target_os = "macos"))]
-    let icon = include_bytes!("../icons/tray-light@2x.png").as_slice();
     TrayIconBuilder::with_id("steno")
-        .icon(tauri::image::Image::from_bytes(icon)?)
+        .icon(tauri::image::Image::from_bytes(tray_icon(false))?)
         .icon_as_template(true)
         .tooltip("Sténo")
         .menu(&menu)
@@ -363,6 +363,23 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The tray icon (PNG) for the listening state.
+///
+/// macOS: the template icon (black, recoloured by the system); listening shows as the title.
+#[cfg(target_os = "macos")]
+fn tray_icon(_listening: bool) -> &'static [u8] {
+    include_bytes!("../icons/tray@2x.png")
+}
+
+/// Linux: StatusNotifier / AppIndicator hosts show the pixmap as it is, on a dark panel (GNOME) or
+/// a light one (KDE Plasma light theme, Xfce, MATE…), and some do not show the title. The icon is
+/// the glyph in white over a dark plate, which reads on both, and carries a red dot while
+/// listening. Generated from the template by `scripts/tray-icons.py`.
+#[cfg(not(target_os = "macos"))]
+fn tray_icon(listening: bool) -> &'static [u8] {
+    if listening { include_bytes!("../icons/tray-linux-listening@2x.png") } else { include_bytes!("../icons/tray-linux@2x.png") }
+}
+
 /// Rewrites the menu from the core's state, even when it looks unchanged: after a click, the
 /// toolkit has already toggled the check item, and a refused change sends no `Live` event.
 pub(crate) fn resync(app: &AppHandle) {
@@ -413,6 +430,14 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
         let _ = tray.set_tooltip(Some(format!("Sténo — {status}")));
         // Point rouge à côté de l'icône pendant l'écoute.
         let _ = tray.set_title(if st.meeting.is_some() { Some("●") } else { None });
+        // Linux: the icon itself shows listening (macOS keeps its template icon).
+        #[cfg(not(target_os = "macos"))]
+        if let Some(items) = app.try_state::<TrayItems>()
+            && items.icon_listening.swap(listening, Ordering::SeqCst) != listening
+            && let Ok(icon) = tauri::image::Image::from_bytes(tray_icon(listening))
+        {
+            let _ = tray.set_icon(Some(icon));
+        }
     }
 }
 
@@ -487,6 +512,8 @@ mod tests {
         assert_eq!(labels(&st, "").0, "Appel Slack détecté : Huddle #flotte");
         st.call.app = Some("browser".into());
         assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : Huddle #flotte");
+        st.call.title = None;
+        assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : sans titre");
         st.meeting = Some(steno_core::model::Meeting {
             id: "m".into(),
             title: Some("Daily".into()),
@@ -507,6 +534,30 @@ mod tests {
         assert_eq!(pause_label(&st, "fr"), "Mettre l'écoute en pause");
         st.state = "paused".into();
         assert_eq!(pause_label(&st, "en"), "Resume listening");
+    }
+
+    /// English has no space before the colon (French typography only).
+    #[test]
+    fn call_status_line_follows_settings_language() {
+        let call =
+            CallState { active: true, app: Some("teams".into()), app_name: Some("Microsoft Teams".into()), title: Some("Daily".into()) };
+        let mut st = LiveState { call, ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "en").0, "Teams call detected: Daily");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Teams détecté : Daily");
+        st.call = CallState {
+            active: true,
+            app: Some("slack".into()),
+            app_name: Some("Slack (Huddle)".into()),
+            title: Some("Huddle #fleet".into()),
+        };
+        assert_eq!(labels_in(&st, "", "en").0, "Slack call detected: Huddle #fleet");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Slack détecté : Huddle #fleet");
+        st.call.app = Some("browser".into());
+        st.call.title = None;
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected in the browser: untitled");
+        st.call = CallState { active: true, app: None, app_name: None, title: Some("Planning".into()) };
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected: Planning");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel détecté : Planning");
     }
 
     #[test]
@@ -530,5 +581,79 @@ mod tests {
         assert_eq!(panel_position(0.0, 0.0, 2880.0, 720.0, 2.0), (2136.0, 60.0));
         // Secondary monitor on the right (origin x = 2880), shifted upwards.
         assert_eq!(panel_position(2880.0, -200.0, 1920.0, 360.0, 1.0), (4428.0, -170.0));
+    }
+
+    /// Linux tray icons: only built where they are used, so macOS has no unused helpers.
+    #[cfg(not(target_os = "macos"))]
+    mod linux_icon {
+        use super::super::tray_icon;
+
+        /// Decoded icon: width and straight (not premultiplied) RGBA bytes.
+        fn rgba(png: &[u8]) -> (usize, Vec<u8>) {
+            let img = tauri::image::Image::from_bytes(png).unwrap();
+            (img.width() as usize, img.rgba().to_vec())
+        }
+
+        /// Relative luminance (0 to 1, sRGB approximated by gamma 2.2) of `fg` with opacity `a`
+        /// over the opaque background `bg`.
+        fn luminance_over(fg: [u8; 3], a: u8, bg: [u8; 3]) -> f64 {
+            let a = f64::from(a) / 255.0;
+            let channel = |i: usize| (f64::from(fg[i]) * a + f64::from(bg[i]) * (1.0 - a)) / 255.0;
+            0.2126 * channel(0).powf(2.2) + 0.7152 * channel(1).powf(2.2) + 0.0722 * channel(2).powf(2.2)
+        }
+
+        /// Number of pixels of `png` that stand out from the panel colour `bg`: contrast ratio of at
+        /// least 3:1, the WCAG minimum for graphical objects (1.4.11).
+        fn visible_pixels(png: &[u8], bg: [u8; 3]) -> usize {
+            let bg_lum = luminance_over(bg, 255, bg);
+            let contrast = |l: f64| (l.max(bg_lum) + 0.05) / (l.min(bg_lum) + 0.05);
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| contrast(luminance_over([p[0], p[1], p[2]], p[3], bg)) >= 3.0).count()
+        }
+
+        /// Pixels drawn by the glyph itself (the macOS template icon, the source of the others).
+        fn glyph_pixels() -> usize {
+            rgba(include_bytes!("../icons/tray@2x.png")).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count()
+        }
+
+        /// Linux: StatusNotifier / AppIndicator hosts show the pixmap as it is, on a panel that may be
+        /// dark (GNOME) or light (KDE Plasma light theme, Xfce, MATE…). Every variant of the icon must
+        /// keep the whole glyph visible on both.
+        #[test]
+        fn linux_tray_icon_reads_on_light_and_dark_panels() {
+            let glyph = glyph_pixels();
+            assert!(glyph > 100, "{glyph}");
+            let panels = [[255, 255, 255], [0xd6, 0xd6, 0xd6], [0xef, 0xf0, 0xf1], [0x3c, 0x3c, 0x3c], [0x1e, 0x1e, 0x1e], [0, 0, 0]];
+            for listening in [false, true] {
+                for bg in panels {
+                    let seen = visible_pixels(tray_icon(listening), bg);
+                    assert!(seen >= glyph, "listening={listening}, panel {bg:?}: {seen} visible pixels, glyph {glyph}");
+                }
+            }
+        }
+
+        /// Count of clearly red pixels (the listening dot).
+        fn red_pixels(png: &[u8]) -> usize {
+            rgba(png).1.as_chunks::<4>().0.iter().filter(|p| p[3] >= 200 && p[0] >= 160 && p[1] <= 90 && p[2] <= 90).count()
+        }
+
+        /// Linux: some hosts (KDE Plasma) do not show the tray title, so the "●" next to the icon is not
+        /// enough: the icon itself carries a red dot while listening.
+        #[test]
+        fn linux_tray_icon_shows_listening() {
+            assert_eq!(red_pixels(tray_icon(false)), 0);
+            assert!(red_pixels(tray_icon(true)) >= 30, "{}", red_pixels(tray_icon(true)));
+            // Same size, so the panel does not shift when listening starts.
+            assert_eq!(rgba(tray_icon(false)).0, rgba(tray_icon(true)).0);
+        }
+    }
+
+    /// macOS: unchanged, the template icon recoloured by the system in both states (the title
+    /// shows listening).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_tray_icon_is_the_template() {
+        let template = include_bytes!("../icons/tray@2x.png").as_slice();
+        assert_eq!(tray_icon(false), template);
+        assert_eq!(tray_icon(true), template);
     }
 }

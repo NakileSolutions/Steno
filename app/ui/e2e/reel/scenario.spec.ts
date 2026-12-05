@@ -8,6 +8,12 @@ import { go, main, nav, openMeeting, passOnboarding } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
+// Repository folder given to the core by the first test, removed even when that test fails.
+let repoDir: string | undefined;
+test.afterAll(() => {
+  if (repoDir) fs.rmSync(repoDir, { recursive: true, force: true });
+});
+
 test('réunion complète : écoute manuelle, demandes, compte rendu, corrélation, recherche, export', async ({ page }) => {
   await passOnboarding(page);
 
@@ -91,7 +97,8 @@ test('réunion complète : écoute manuelle, demandes, compte rendu, corrélatio
     expect(r.ok(), `${cmd} : ${await r.text()}`).toBe(true);
     return r.json();
   };
-  const repo = await invoke('add_repo', { path: fs.mkdtempSync(path.join(os.tmpdir(), 'steno-e2e-repo-')) });
+  repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'steno-e2e-repo-'));
+  const repo = await invoke('add_repo', { path: repoDir });
   const project = await invoke('create_project', { name: 'ORION' });
   const meetingId = (await invoke('list_meetings', {})).find((m: { title: string | null }) => m.title === 'Daily ORION').id;
   await invoke('set_meeting_project', { meetingId, projectId: project.id });
