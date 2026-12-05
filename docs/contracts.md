@@ -888,6 +888,10 @@ type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | nu
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
   kind: "segment" | "report"; snippet: string; ts: string | null };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
+  /* processing: listening is stopped and the core is still saving the sidecar's last sentences
+     (from `stop_meeting` until the sidecar drains, a few seconds at most); `meeting` is still
+     set, and live commands (a new `start_meeting`, pause, aside, mute) wait until the state is
+     `idle`. The summary that follows is reported by `Meeting.status`, not here. */
   meeting: Meeting | null; levels: { me: number; them: number }; aside: boolean;
   mic_muted: boolean;       /* mic muted in Sténo (`set_mic_muted`): nothing you say is transcribed */
   sidecar: "running" | "starting" | "stopped" | "missing" | "error"; last_error: string | null;
@@ -969,7 +973,7 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 |---|---|---|
 | `live_state` | — | `LiveState` |
 | `start_meeting` | `title?: string, inPerson?: boolean, projectId?: number` (`projectId`: the meeting goes in that project; refused for an archived project; sans titre : titre de l'appel en cours s'il y en a un ; le son capté est celui de cette app. `inPerson` : réunion en présentiel, micro du Mac seul, `call_app = "room"`, phrases « Salle » puis intervenants identifiés en fin de réunion sur `me.wav`) | `Meeting` |
-| `stop_meeting` | — | `null` |
+| `stop_meeting` | — | `null` (once the meeting is ended: `LiveState.state` goes `processing` while the sidecar drains, then `idle`) |
 | `set_aside` | `on: boolean` (no effect outside a meeting; a meeting always starts out of aside) | `null` |
 | `set_live_confidential` | `on: boolean` | `null` |
 | `ask` | `query: string, meetingId?: string` | `Request` |
