@@ -25,6 +25,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
   import { apiError } from '../lib/errors';
 
@@ -82,7 +83,8 @@
 
   // Pendant l'écoute, sans projet : projet probable proposé (titre, ou habitude jour / heure / app).
   let meetingSuggestion = $state<{ meetingId: string; projectId: number } | null>(null);
-  let suggestionDismissed = $state<string | null>(null);
+  // Kept outside the component: hidden for the meeting even after leaving the Live screen.
+  let suggestionDismissed = $state<string | null>(dismissedFor('project'));
   // Only the meeting and its project matter: the live state changes several times a second.
   const suggestKey = $derived(meeting && !meeting.project_id && s.state !== 'processing' ? meeting.id : null);
   $effect(() => {
@@ -328,6 +330,13 @@
     }
   }
 
+  /** Hides the project suggestion for the current meeting, including the next time the Live screen opens. */
+  function dismissSuggestion() {
+    if (!meeting) return;
+    suggestionDismissed = meeting.id;
+    dismissBanner('project', meeting.id);
+  }
+
   // Rappel RGPD : prévenir les participants au début de chaque écoute (une fois par réunion).
   // Hidden here, it is hidden in the menu bar panel too (`consentReminder.svelte.ts`).
   const showConsent = $derived(showConsentReminder(s));
@@ -419,7 +428,7 @@
           <Icon name="project" size={15} />
           <p class="grow">{t('Cette réunion fait-elle partie du projet « {name} » ?', { name: offeredProject })}</p>
           <button class="btn sm primary" onclick={() => meetingSuggestion && changeProject(String(meetingSuggestion.projectId))}>{t('Ajouter au projet')}</button>
-          <button class="btn sm ghost icon" onclick={() => (suggestionDismissed = meeting?.id ?? null)} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
+          <button class="btn sm ghost icon" onclick={dismissSuggestion} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
       {#if showConsent}
