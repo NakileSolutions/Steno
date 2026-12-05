@@ -226,6 +226,8 @@
       refreshSchedule();
     }
   }
+  // Reads `m.id` on purpose: it runs again each time the page reloads `detail` (a new object), which
+  // is how the tab learns that a summary or correlation job ended or failed.
   $effect(() => {
     api.getMeetingContext(m.id).then((c) => {
       onContext(c, false);

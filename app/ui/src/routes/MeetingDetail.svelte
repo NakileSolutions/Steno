@@ -33,14 +33,24 @@
 
   // Calendar series of the recurring event the meeting comes from, if any.
   let series = $state<{ id: string; title: string; projectId: number | null } | null>(null);
+  // Reloads can overlap (`steno://meetings` fires for any meeting): only the latest one is applied.
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
     try {
-      detail = await api.getMeeting(id);
+      const d = await api.getMeeting(id);
+      if (mine !== seq) return;
+      detail = d;
       error = null;
       const c = await api.getMeetingContext(id).catch(() => null);
+      if (mine !== seq) return;
       series = c?.series ? { id: c.series, title: c.series_title ?? '', projectId: c.series_project_id ?? null } : null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (mine !== seq) return;
+      // A failed background reload keeps the meeting the user is reading; only the first load
+      // replaces the page with the error.
+      if (detail?.meeting.id === id) toastError(e);
+      else error = e instanceof Error ? e.message : String(e);
     }
   }
 
