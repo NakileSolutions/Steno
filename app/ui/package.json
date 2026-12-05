@@ -17,16 +17,16 @@
     "captures": "vite build && cargo build -p steno-cli --manifest-path ../../Cargo.toml && playwright test --project=captures"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-opener": "^2.5.0",
     "dompurify": "^3.3.0",
     "marked": "^18.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.0",
     "@tsconfig/svelte": "^5.0.6",
     "@types/node": "^22.20.7",
     "jsdom": "^31.0.1",
