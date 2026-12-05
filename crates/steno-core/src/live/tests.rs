@@ -1237,9 +1237,12 @@ async fn failure_codes_end_only_the_matching_request_at_once() {
     assert!(p.diarize.try_recv().unwrap().is_err());
     assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
 
+    core.inner.set_live_state(|s| s.sidecar = "running".into());
     session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
     let err = p.wake.try_recv().unwrap().unwrap_err();
     assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+    // A failed wake-word test does not mark the audio capture as failed (issue #315).
+    assert_eq!(core.live_state().sidecar, "running");
 }
 
 /// The text match is only a fallback for an older sidecar, which sent these failures under a

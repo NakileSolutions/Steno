@@ -314,7 +314,9 @@ command and every message against both sides. How the core reads the sidecar's l
   `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
   whatever the cause: audio file or model missing, unsupported language, microphone denied,
   processing error), and `message` gives the cause for the log. The core ends the matching request
-  on that code, at once, whatever the message's language. Sidecars older than these codes sent
+  on that code, at once, whatever the message's language. These failures concern that request only:
+  whatever `recoverable` says, the core never marks the audio capture as failed for them
+  (`steno doctor`'s "Capture audio" line stays as it was). Sidecars older than these codes sent
   `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
   message: for one release the core still recognises those by the words « retranscription »,
   « diarisation » and « test » in the message, and only under these codes.
