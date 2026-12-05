@@ -976,12 +976,20 @@ test('option : fenêtre de contexte à l’arrêt, Entrée pour arrêter directe
   await open(page, '/live');
   await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
   const live = main(page);
-  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   const dlg = page.getByRole('dialog', { name: 'Arrêter l’écoute' });
+  // The sidebar button, from another screen, proposes it too (#478).
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await nav(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
+  await dlg.getByRole('button', { name: 'Continuer l’écoute' }).click();
+  await expect(dlg).toBeHidden();
+  await nav(page).locator('a.live-card').click();
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
   await expect(dlg).toHaveAccessibleDescription(/^Rien n’est obligatoire/);
   await page.keyboard.press('Enter');
   await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/meetings\/./);
 });
 
 test('réglages : formats de compte rendu perso', async ({ page }) => {
