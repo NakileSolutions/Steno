@@ -191,7 +191,9 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
         (None, true) => {
-            (format!("{} : {}", call_label(st, lang), st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"))), start)
+            let title = st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"));
+            // French typography puts a space before the colon; English does not.
+            (format!("{}{}{title}", call_label(st, lang), l(lang, " : ", ": ")), start)
         }
         (None, false) => (l(lang, "En attente — aucune écoute", "Idle — not listening"), start),
     }
@@ -218,13 +220,12 @@ fn toggle_hint(core: &steno_core::core::Core) -> String {
 
 /// « Appel Teams détecté », « Appel Slack détecté », « Appel détecté dans le navigateur ».
 fn call_label(st: &LiveState, lang: &str) -> String {
-    let en = lang == "en";
     match (st.call.app.as_deref(), st.call.app_name.as_deref()) {
         (Some("browser"), _) => l(lang, "Appel détecté dans le navigateur", "Call detected in the browser"),
         (Some("teams"), _) => l(lang, "Appel Teams détecté", "Teams call detected"),
         (_, Some(name)) => {
             let name = name.split(" (").next().unwrap_or(name);
-            if en { format!("{name} call detected") } else { format!("Appel {name} détecté") }
+            l(lang, &format!("Appel {name} détecté"), &format!("{name} call detected"))
         }
         _ => l(lang, "Appel détecté", "Call detected"),
     }
@@ -487,6 +488,8 @@ mod tests {
         assert_eq!(labels(&st, "").0, "Appel Slack détecté : Huddle #flotte");
         st.call.app = Some("browser".into());
         assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : Huddle #flotte");
+        st.call.title = None;
+        assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : sans titre");
         st.meeting = Some(steno_core::model::Meeting {
             id: "m".into(),
             title: Some("Daily".into()),
@@ -507,6 +510,30 @@ mod tests {
         assert_eq!(pause_label(&st, "fr"), "Mettre l'écoute en pause");
         st.state = "paused".into();
         assert_eq!(pause_label(&st, "en"), "Resume listening");
+    }
+
+    /// English has no space before the colon (French typography only).
+    #[test]
+    fn call_status_line_follows_settings_language() {
+        let call =
+            CallState { active: true, app: Some("teams".into()), app_name: Some("Microsoft Teams".into()), title: Some("Daily".into()) };
+        let mut st = LiveState { call, ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "en").0, "Teams call detected: Daily");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Teams détecté : Daily");
+        st.call = CallState {
+            active: true,
+            app: Some("slack".into()),
+            app_name: Some("Slack (Huddle)".into()),
+            title: Some("Huddle #fleet".into()),
+        };
+        assert_eq!(labels_in(&st, "", "en").0, "Slack call detected: Huddle #fleet");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Slack détecté : Huddle #fleet");
+        st.call.app = Some("browser".into());
+        st.call.title = None;
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected in the browser: untitled");
+        st.call = CallState { active: true, app: None, app_name: None, title: Some("Planning".into()) };
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected: Planning");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel détecté : Planning");
     }
 
     #[test]

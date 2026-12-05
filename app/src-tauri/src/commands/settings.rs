@@ -126,12 +126,18 @@ pub(crate) fn remove_repo(window: tauri::WebviewWindow, st: State<'_, AppState>,
     st.core.db().remove_repo(id).map_err(er)
 }
 
+/// Title of the folder dialog that adds a repository (onboarding, Settings).
+fn repo_picker_title(lang: &str) -> String {
+    steno_core::i18n::tr(lang, "Choisir un dépôt", "Choose a repository")
+}
+
 #[tauri::command]
-pub(crate) async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle) -> R<Option<String>> {
+pub(crate) async fn pick_folder(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<Option<String>> {
     main_window_only(&window)?;
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_title("Choisir un dépôt").pick_folder(move |f| {
+    let title = repo_picker_title(st.core.settings().lang());
+    app.dialog().file().set_title(title).pick_folder(move |f| {
         let _ = tx.send(f);
     });
     let f = rx.await.map_err(e)?;
@@ -226,4 +232,15 @@ pub(crate) async fn delete_local_model(
 ) -> R<steno_core::local_model::LocalModelStatus> {
     main_window_only(&window)?;
     st.core.delete_local_model(&id).map_err(er)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_picker_title_follows_settings_language() {
+        assert_eq!(repo_picker_title("fr"), "Choisir un dépôt");
+        assert_eq!(repo_picker_title("en"), "Choose a repository");
+    }
 }
