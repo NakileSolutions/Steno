@@ -18,7 +18,7 @@ un serveur MCP local qui lance `steno mcp`, dans sa configuration.
 | `search_meetings` | Recherche plein texte (`query`, `from`, `to` en dates ISO, `project`). Point de départ habituel. |
 | `get_meeting` | Titre, dates, intervenants, notes, demandes, décisions, actions d'une réunion. |
 | `get_report` | Compte rendu en Markdown. |
-| `get_transcript` | Transcription (sans les apartés), éventuellement entre deux horodatages. |
+| `get_transcript` | Transcription (sans les apartés), éventuellement entre deux horodatages `from_ts` / `to_ts` au format RFC 3339 avec décalage (`2026-11-26T10:40:00+01:00`, le décalage du `started_at` de la réunion). |
 | `list_decisions` | Décisions récentes (`since`, `project`). Une décision remplacée porte `replaced_by`. |
 | `list_actions` | Actions qui / quoi / échéance (`status` : `open` ou `done`, `owner`, `project`), avec `check` quand l'agent les a vérifiées. |
 | `list_report_templates` | Formats de compte rendu de l'utilisateur (prédéfinis et perso) avec leurs consignes. |
