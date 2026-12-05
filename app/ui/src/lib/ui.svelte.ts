@@ -162,6 +162,25 @@ function downloadBlob(filename: string, blob: Blob): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function slug(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'reunion';
+/**
+ * Part of an export file name built from `s` (issue #444): lowercase letters and digits of any
+ * script joined by `-`. Accents are dropped from Latin and Greek letters only (in other scripts
+ * the mark is part of the letter: `й`, `が`); everything else, including the characters that are
+ * unsafe in a file name on macOS, Linux or Windows and control characters, becomes `-`. At most
+ * 60 characters, so that the full name stays under the 255-byte limit of file systems.
+ * `fallback` (in the interface language) is used when nothing is left.
+ */
+export function slug(s: string, fallback: string = t('réunion')): string {
+  return fileWords(s) || fileWords(fallback);
+}
+
+function fileWords(s: string): string {
+  return Array.from(
+    s.normalize('NFD')
+      .replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1')
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+      .replace(/^-+/, ''),
+  ).slice(0, 60).join('').replace(/-+$/, '');
 }
