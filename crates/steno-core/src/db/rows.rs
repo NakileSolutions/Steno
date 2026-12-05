@@ -109,6 +109,7 @@ pub(super) fn action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
         status: r.get::<_, Option<String>>(5)?.unwrap_or_else(|| "open".into()),
         meeting_title: None,
         meeting_started_at: None,
+        owner_display_name: None,
         check: match r.get::<_, Option<CheckStatus>>(6)? {
             Some(status) => Some(ActionCheck {
                 status,

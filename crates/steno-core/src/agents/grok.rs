@@ -89,9 +89,13 @@ fn first_str(v: &Value, keys: &[&str]) -> Option<String> {
 
 /// (réponse, session, erreur) depuis la sortie JSON (forme non documentée : lecture souple).
 pub(crate) fn parse_output(stdout: &str) -> (String, Option<String>, Option<String>) {
-    let whole = serde_json::from_str::<Value>(stdout.trim()).ok();
-    let v = whole.or_else(|| stdout.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()));
-    let Some(v) = v else { return (stdout.trim().to_string(), None, None) };
+    // The JSON may span several lines, with notices before or after it.
+    let shape = |v: &Value| {
+        ["result", "response", "text", "content", "output", "message", "session_id", "sessionId", "session", "error"]
+            .iter()
+            .any(|k| v.get(*k).is_some())
+    };
+    let Some(v) = gemini::find_json_object(stdout, shape) else { return (stdout.trim().to_string(), None, None) };
     let answer = first_str(&v, &["result", "response", "text", "content", "output", "message"])
         .or_else(|| v.get("result").and_then(|r| first_str(r, &["text", "content", "response"])))
         .unwrap_or_default();
@@ -113,6 +117,9 @@ impl AgentAdapter for Grok {
     }
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
+    }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: true, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
@@ -163,7 +170,7 @@ impl AgentAdapter for Grok {
         let instruction = write_prompt_file(&req.run_dir, &req.run_id, &prompt)?;
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req, &instruction)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let out = run_streaming(cmd, None, req.timeout, cancel, |_| {}).await;
         let _ = std::fs::remove_file(prompt_file(&req.run_dir, &req.run_id));
         let out = out?;
@@ -208,6 +215,19 @@ mod tests {
         assert!(!a.contains("--rules"), "the instructions do not go through the command line");
         let none = RunRequest { tools: ToolAccess::None, ..r };
         assert!(build_args(&none, "q").join(" ").contains("--disallowed-tools Bash,Edit,Grep,MCPTool,WebFetch,WebSearch"));
+    }
+
+    /// Made-up outputs: a notice before the JSON, pretty-printed JSON, a JSON notice after it,
+    /// garbage.
+    #[test]
+    fn json_is_found_wherever_it_sits_in_stdout() {
+        let ok = ("TL;DR: ok".to_string(), Some("s-1".to_string()), None);
+        assert_eq!(parse_output("Update available: 1.2.3\n{\"result\":\"TL;DR: ok\",\"session_id\":\"s-1\"}\n"), ok);
+        let pretty = "{\n  \"result\": \"TL;DR: ok\",\n  \"session_id\": \"s-1\",\n  \"usage\": {\n    \"tokens\": 12\n  }\n}\n";
+        assert_eq!(parse_output(pretty), ok);
+        assert_eq!(parse_output(&format!("Update available: 1.2.3\n{pretty}{{\"update\":\"1.2.3\"}}")), ok);
+        let garbage = "Update available: 1.2.3\n{ not json";
+        assert_eq!(parse_output(garbage), (garbage.to_string(), None, None));
     }
 
     #[test]
