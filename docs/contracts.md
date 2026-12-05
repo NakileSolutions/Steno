@@ -456,6 +456,10 @@ Simulateur : `steno replay <fixture.jsonl> [--speed N] [--exit]` parle exactemen
 (il rejoue un fichier d'exemple). Comme le vrai sidecar, il annonce l'appel (Teams ou autre) tout de
 suite mais n'envoie les phrases qu'après `start` ; `stop` met le rejeu en pause. Il permet de
 tester l'app et le cœur sans Mac.
+A replayed line's `ts` is the time it is sent (local time with offset), not the file's: like a
+real sidecar, which dates a sentence when it was heard, the file's spacing is kept, divided by
+`--speed` (all at once at speed 0), so a voice request gets the sentences said just before it as
+context whatever the day of the replay.
 The file's `{"type":"calendar","events":[…]}` lines are the simulated calendar: they are not
 replayed; `calendar_events` answers with their events that overlap `from`–`to`, and
 `permissions.calendar` is then `granted` (`unknown` when the file has none).
