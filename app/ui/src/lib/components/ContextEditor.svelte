@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { api } from '../api';
   import type { ContextFile, MeetingContext, ReportTemplate, Settings } from '../types';
-  import { toastError } from '../ui.svelte';
+  import { refocusList, toastError } from '../ui.svelte';
   import Icon from './Icon.svelte';
   import { t, tk } from '../i18n.svelte';
 
@@ -21,6 +21,8 @@
   let text = $state('');
   let uploading = $state(0);
   let input: HTMLInputElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+  let addButton: HTMLButtonElement | undefined = $state();
   let creating = $state(false);
   let newName = $state('');
   let newInstr = $state('');
@@ -122,8 +124,11 @@
     if (!ctx) return;
     try {
       await api.deleteContextFile(id);
+      const index = ctx.files.findIndex((f) => f.id === id);
       ctx.files = ctx.files.filter((f) => f.id !== id);
       onchange?.(ctx);
+      // The focused button went with its document: focus the next one's, else "Ajouter des documents".
+      await refocusList(root, '[data-remove]', index, addButton);
     } catch (e) {
       toastError(e);
     }
@@ -133,7 +138,7 @@
     n < 1024 ? t('{n} o', { n }) : n < 1048576 ? t('{n} Ko', { n: Math.round(n / 1024) }) : t('{n} Mo', { n: (n / 1048576).toFixed(1) });
 </script>
 
-<div class="ctx" class:compact>
+<div class="ctx" class:compact bind:this={root}>
   <label class="lbl" for="ctx-text-{meetingId}">{t('Contexte')} <span class="faint">{t('facultatif')}</span></label>
   <textarea
     id="ctx-text-{meetingId}"
@@ -159,13 +164,13 @@
           <span class="badge outline">{KIND_LABEL[f.kind] ? t(KIND_LABEL[f.kind]) : f.kind}</span>
           <span class="faint small tnum">{size(f.size)}</span>
           {#if f.truncated}<span class="badge warn" title={t('Document long : seul le début est lu par l’IA')}>{t('extrait')}</span>{/if}
-          <button class="btn ghost sm icon" onclick={() => removeFile(f.id)} title={t('Retirer ce document')} aria-label={t('Retirer {name}', { name: f.name })}><Icon name="x" size={13} /></button>
+          <button class="btn ghost sm icon" data-remove onclick={() => removeFile(f.id)} title={t('Retirer ce document')} aria-label={t('Retirer {name}', { name: f.name })}><Icon name="x" size={13} /></button>
         </li>
       {/each}
     </ul>
   {/if}
   <div class="row">
-    <button class="btn sm" onclick={() => input?.click()} disabled={!ctx || uploading > 0}>
+    <button class="btn sm" bind:this={addButton} onclick={() => input?.click()} disabled={!ctx || uploading > 0}>
       {#if uploading}<span class="spin" aria-hidden="true"></span>{t('Lecture…')}{:else}<Icon name="paperclip" size={14} />{t('Ajouter des documents')}{/if}
     </button>
     <input bind:this={input} type="file" multiple accept={ACCEPT} hidden onchange={(e) => addFiles(e.currentTarget.files)} />

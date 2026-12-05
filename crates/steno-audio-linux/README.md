@@ -79,6 +79,7 @@ steno-audio --prefetch-models
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
 | `STENO_MODELS_DIR` | models directory |
 | `STENO_PRELOAD_MODELS=1` | loads Parakeet at startup |
+| `STENO_MODELS_OFFLINE=1` | never downloads a model: a missing one fails at once (the protocol tests set it, so `start` needs no network) |
 | `STENO_EMAIL` | the user's address(es), used to identify "me" among the invitees |
 | `STENO_AUDIO_DEBUG=1` | verbose logs; only these DEBUG lines carry the words of the sentences the filter drops or keeps as doubtful and the call window title (INFO lines give the channel, length, duration and whether a title was found). The core copies stderr into `steno.log`, DEBUG lines only when `RUST_LOG` allows `debug`: leave it off before attaching logs to a bug report |
 

@@ -188,8 +188,16 @@ impl Db {
         Ok(())
     }
 
+    /// Gives the meeting the title the user typed. An empty title is refused: it would stop the
+    /// automatic titles (`title_source = 'user'`).
     pub(crate) fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
-        self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
+        if title.trim().is_empty() {
+            anyhow::bail!("le titre est vide");
+        }
+        let changed = self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
+        if changed == 0 {
+            anyhow::bail!("réunion introuvable");
+        }
         Ok(())
     }
 

@@ -17,8 +17,9 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 
 ## Principe commun
 
-- Un **dossier d'exécution par réunion** (`~/Library/Application Support/Steno/runs/<réunion>/`),
-  stable pour que la reprise de session fonctionne. Les consignes (`agent/INSTRUCTIONS.md` +
+- Un **dossier d'exécution par réunion** (`runs/<réunion>/` in the data folder:
+  `~/Library/Application Support/Steno/` on macOS, `~/.local/share/Steno/` on Linux,
+  `$STENO_HOME` when set), stable pour que la reprise de session fonctionne. Les consignes (`agent/INSTRUCTIONS.md` +
   `agent/playbooks/*.md`, complétées par le profil) y sont écrites au format du CLI :
   `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` ou `INSTRUCTIONS.md`.
 - L'invite est envoyée sur l'**entrée standard** (pas de limite de taille de ligne de commande).
@@ -72,16 +73,24 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
 claude -p --output-format stream-json --verbose
        --permission-mode dontAsk
        --settings <run>/.steno/settings-<id>.json
-       [--model <m>]
+       [--model <m>] [--effort <niveau>]
        --session-id <uuid> | --resume <id> | --no-session-persistence
        # sans outils (compte rendu, récap) :
        --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
        # avec outils (recherche, corrélation) :
-       --tools Read,Grep,Glob,Bash
-       --allowedTools Read Grep Glob "Bash(rg *)" … mcp__<connecteur>…
+       --tools Read,Grep,Glob,Bash[,Skill]
+       --allowedTools Read Grep Glob "Bash(rg *)" "Bash(rg:*)" … mcp__<connecteur>… [Skill]
        --disallowedTools Write Edit MultiEdit NotebookEdit WebFetch WebSearch Task
+       [--strict-mcp-config --mcp-config '{"mcpServers":{}}']   # no connector ticked
        --add-dir <dépôt>…
 ```
+
+With tools, `--tools` and `--allowedTools` take `builtin_read_tools` of `agent/policy.toml`
+(`LS` left out); `--allowedTools` gives each allowed command in both forms, `Bash(<cmd> *)` and
+`Bash(<cmd>:*)`. `Skill` is added to both lists only with `agent.use_skills`. When no connector is ticked, the run with tools also
+gets `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`, so no configured MCP server starts.
+`--model` and `--effort` are passed only when the tier sets them (`build_args` in
+`crates/steno-core/src/agents/claude_code.rs`).
 
 Lecture seule, en trois couches :
 1. `dontAsk` : tout outil non listé dans `--allowedTools` est refusé sans question.
@@ -158,6 +167,8 @@ fournir, saisie libre sinon) et le niveau de réflexion.
 | `codex` | `-m` | modèles cités dans `~/.codex/config.toml` (pas de commande de liste documentée) | `-c model_reasoning_effort="…"` (low…max, selon le modèle) |
 | `antigravity` | `--model` | `agy models` | `--effort low…max` (selon le modèle) |
 | `grok` | `-m` | `grok models` | `--effort` (low, medium, high, xhigh selon le modèle ; le CLI refuse un niveau non pris en charge) |
+| `gemini` | `-m` | free entry (no list) | — (not adjustable) |
+| `opencode` | `-m provider/model` | free entry (no list) | — (not adjustable) |
 | `custom` | `{model}` | — | `{effort}` |
 
 ## `antigravity` (expérimental)
@@ -202,7 +213,8 @@ meeting), local refusal, summary. To mark it "supported" (`Support::Supported` i
 ```
 codex exec [resume <thread>] --json --skip-git-repo-check --sandbox read-only
            -c mcp_servers={} -c approval_policy="never"
-           -C <run> --output-last-message <fichier> [-m <m>] -
+           -C <run> --output-last-message <fichier> [-m <m>]
+           [-c model_reasoning_effort="<niveau>"] -
 ```
 
 - Bac à sable `read-only` : aucun fichier écrit, pas de réseau pour le shell.

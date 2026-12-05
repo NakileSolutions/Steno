@@ -193,9 +193,6 @@ pub struct AudioSettings {
     pub call_apps: Vec<CallApp>,
     pub silence_ms: u32,
     pub vocabulary: Vec<String>,
-    /// Obsolète (l'écoute ne s'arrête plus à la fin de l'appel Teams) ; conservé pour la
-    /// compatibilité des réglages enregistrés.
-    pub end_grace_s: u32,
     pub shortcuts: Shortcuts,
     /// Retranscription de fin de réunion avec un modèle plus précis, langue imposée
     /// (code ISO, ex. `fr`) ; `off` pour garder la transcription du direct.
@@ -222,7 +219,6 @@ impl Default for AudioSettings {
             call_apps: default_call_apps(),
             silence_ms: 1000,
             vocabulary: vec![],
-            end_grace_s: 60,
             shortcuts: Shortcuts::default(),
             final_transcription: FINAL_TRANSCRIPTION_AUTO.into(),
             island: true,

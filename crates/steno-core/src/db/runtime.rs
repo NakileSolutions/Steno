@@ -8,9 +8,14 @@ use rusqlite::{OptionalExtension, params};
 /// `runtime` key of the running core's heartbeat (its pid, rewritten every 5 s).
 const HEARTBEAT: &str = "app_heartbeat";
 
-/// A heartbeat less than 15 s old.
+/// A heartbeat less than 15 s old. One dated more than a few seconds ahead of the clock (written
+/// while the clock was ahead, by a process now gone) is stale: otherwise it would count as fresh
+/// until the clock catches up.
 fn heartbeat_fresh(at: &str) -> bool {
-    steno_protocol::parse_rfc3339(at).is_some_and(|t| jiff::Timestamp::now().duration_since(t.timestamp()).as_secs() < 15)
+    /// Clock skew tolerated between processes writing and reading the heartbeat.
+    const FUTURE_TOLERANCE_S: i64 = 5;
+    steno_protocol::parse_rfc3339(at)
+        .is_some_and(|t| (-FUTURE_TOLERANCE_S..15).contains(&jiff::Timestamp::now().duration_since(t.timestamp()).as_secs()))
 }
 
 impl Db {

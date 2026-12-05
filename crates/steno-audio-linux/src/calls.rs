@@ -289,13 +289,32 @@ impl CallMonitor {
     }
 }
 
-fn read_title(x11: &mut Option<crate::x11::X11>, x11_retry: &mut std::time::Instant, app: &AppSnapshot) -> Option<String> {
+/// Delay before trying X11 again after a failed or lost connection.
+const X11_RETRY: Duration = Duration::from_secs(30);
+
+/// Title of the call window of `app`, `None` when unknown. The X11 connection is opened on
+/// first use and replaced when it breaks (X server or XWayland restarted): dropped at once,
+/// reopened by `connect` at the first lookup [`X11_RETRY`] later.
+fn read_title<S: crate::x11::WindowSource>(
+    x11: &mut Option<S>,
+    x11_retry: &mut std::time::Instant,
+    connect: impl FnOnce() -> Option<S>,
+    app: &AppSnapshot,
+) -> Option<String> {
     if x11.is_none() && std::time::Instant::now() >= *x11_retry {
-        *x11 = crate::x11::X11::connect();
-        *x11_retry = std::time::Instant::now() + Duration::from_secs(30);
+        *x11 = connect();
+        *x11_retry = std::time::Instant::now() + X11_RETRY;
     }
     let conn = x11.as_ref()?;
-    let windows = conn.windows(&app.pids.iter().copied().collect());
+    let windows = match conn.windows(&app.pids.iter().copied().collect()) {
+        Ok(w) => w,
+        Err(crate::x11::ConnectionLost(e)) => {
+            crate::log::info(&format!("X11 connection lost ({e}): window titles unknown until it is reopened"));
+            *x11 = None;
+            *x11_retry = std::time::Instant::now() + X11_RETRY;
+            return None;
+        }
+    };
     if windows.is_empty() {
         return None;
     }
@@ -355,7 +374,7 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
             let t = tracking.entry(entry.app.id.clone()).or_default();
             match t.activity.update(entry.input_active) {
                 Transition::Started => {
-                    t.title = read_title(&mut x11, &mut x11_retry, entry);
+                    t.title = read_title(&mut x11, &mut x11_retry, crate::x11::X11::connect, entry);
                     crate::log::info(&call_started_line(&entry.app.name, t.title.as_deref()));
                     if let Some(title) = &t.title {
                         crate::log::debug(&format!("call {}: window title « {title} »", entry.app.name));
@@ -371,7 +390,7 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
                     // Le titre est figé dès qu'on en trouve un plausible.
                     if t.activity.active
                         && t.title.is_none()
-                        && let Some(title) = read_title(&mut x11, &mut x11_retry, entry)
+                        && let Some(title) = read_title(&mut x11, &mut x11_retry, crate::x11::X11::connect, entry)
                     {
                         t.title = Some(title.clone());
                         let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: Some(title) });
@@ -414,6 +433,42 @@ mod tests {
     }
     fn proc_(pid: u32, ppid: u32, names: &[&str]) -> (u32, ProcInfo) {
         (pid, ProcInfo { pid, ppid: Some(ppid), names: names.iter().map(|n| n.to_string()).collect() })
+    }
+
+    /// Fake X11 connection: answers with one window, or fails as a broken connection would.
+    struct FakeX11 {
+        broken: bool,
+    }
+
+    impl crate::x11::WindowSource for FakeX11 {
+        fn windows(&self, _: &HashSet<u32>) -> Result<Vec<crate::titles::WindowCandidate>, crate::x11::ConnectionLost> {
+            if self.broken {
+                return Err(crate::x11::ConnectionLost("broken pipe".into()));
+            }
+            Ok(vec![crate::titles::WindowCandidate { title: "Budget review".into(), is_main: true, is_focused: true }])
+        }
+    }
+
+    #[test]
+    fn a_broken_x11_connection_is_dropped_and_reopened_after_the_retry_delay() {
+        let entry = AppSnapshot { app: WatchedApp::new("chat", "Chat", &["chat"]), streams: vec![], pids: vec![42], input_active: true };
+        let mut retry = std::time::Instant::now();
+        let mut x11 = None;
+        let title = read_title(&mut x11, &mut retry, || Some(FakeX11 { broken: false }), &entry);
+        assert_eq!(title.as_deref(), Some("Budget review"));
+
+        // The X server restarts: the connection is dropped, not kept for good.
+        x11 = Some(FakeX11 { broken: true });
+        assert_eq!(read_title(&mut x11, &mut retry, || panic!("reconnected without waiting"), &entry), None);
+        assert!(x11.is_none(), "a broken connection must be dropped");
+        // Not reopened before the retry delay...
+        assert_eq!(read_title(&mut x11, &mut retry, || panic!("reconnected without waiting"), &entry), None);
+        assert!(retry > std::time::Instant::now() + X11_RETRY - Duration::from_secs(5));
+        // ...but once it has passed, and the title comes back.
+        retry = std::time::Instant::now();
+        let title = read_title(&mut x11, &mut retry, || Some(FakeX11 { broken: false }), &entry);
+        assert_eq!(title.as_deref(), Some("Budget review"));
+        assert!(x11.is_some());
     }
 
     #[test]

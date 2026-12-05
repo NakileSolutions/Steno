@@ -507,8 +507,6 @@ export type Settings = {
     call_apps: CallApp[];
     silence_ms: number;
     vocabulary: string[];
-    /** Obsolète : la fin d'un appel ne termine plus la réunion. Conservé tel quel s'il est présent. */
-    end_grace_s?: number;
     shortcuts: { toggle: string; aside: string; quick_note: string };
     /** Retranscription de fin de réunion, langue imposée (`fr`…) ; `off` = transcription du direct. `auto` (default): the interface language. */
     final_transcription?: string;

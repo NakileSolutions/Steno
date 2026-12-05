@@ -22,7 +22,9 @@ public API, every 6 hours) and offer to install it:
    scripts/bump-version.sh 0.5.0
    git commit -am "Version 0.5.0"
    ```
-   Open a pull request; once CI is green, merge it into `main`.
+   The script stops, naming the file, if one of them did not take the new number (edited by
+   hand, reformatted), and a core test (`every_copy_of_the_version_agrees`) fails in CI when
+   the copies disagree. Open a pull request; once CI is green, merge it into `main`.
 2. **Tag** (signed with the SSH release key; administrators only):
    ```sh
    git checkout main && git pull

@@ -317,6 +317,9 @@ impl Core {
     }
 
     pub fn add_note(&self, meeting_id: &str, text: &str) -> Result<Note> {
+        if text.trim().is_empty() {
+            bail!("la note est vide");
+        }
         self.inner.db.add_note(meeting_id, text.trim(), "user")
     }
 }
