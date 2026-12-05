@@ -9,6 +9,7 @@
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
   import { isEmptyBody, splitReport } from '../../lib/report';
+  import { reportLang } from '../../lib/contentLang.svelte';
   import Markdown from '../../lib/components/Markdown.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import AgentLogo from '../../lib/components/AgentLogo.svelte';
@@ -312,7 +313,7 @@
       </div>
     {/if}
 
-    <article class="report" class:stale={!!busy}>
+    <article class="report" class:stale={!!busy} lang={reportLang(m.project_id)}>
       {#if changes}
         <section class="rcard chg" aria-labelledby="rp-chg">
           <h2 class="rc-h" id="rp-chg"><span class="rc-ic"><Icon name="warn" size={14} stroke={1.8} /></span>{t('Changements importants')}</h2>

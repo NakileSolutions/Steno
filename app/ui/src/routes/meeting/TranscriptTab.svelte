@@ -13,6 +13,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
+  import { transcriptLang } from '../../lib/contentLang.svelte';
 
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
@@ -179,7 +180,7 @@
         <span class="av">{#if !sameAsPrev}<span class="avatar" aria-hidden="true">{initial(speakerName(s.speaker, detail.speakers))}</span>{/if}</span>
         <div class="bc">
           {#if !sameAsPrev}<div class="who">{@render speakerTag(s.speaker, `seg-${s.id}`)}</div>{/if}
-          <p class="text">
+          <p class="text" lang={transcriptLang(m.project_id)}>
             {#if s.private}<span class="priv" title={t('Aparté : exclu du compte rendu')}><Icon name="lock" size={11} /> {t('Privé')}</span>{/if}
             {s.text}
             {#if s.request_id}

@@ -23,6 +23,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { transcriptLang } from '../lib/contentLang.svelte';
 
   const s = $derived(live.s);
   const meeting = $derived(s.meeting);
@@ -433,7 +434,7 @@
                     {#if !/^Eux-\d+$/.test(seg.speaker)}<span class="who">{name}</span>
                     {:else}<button class="who rename" onclick={() => renameSpeaker(seg.speaker)} title={t('Nommer cet intervenant')}>{name}</button>{/if}
                   {/if}
-                  <p class="text">
+                  <p class="text" lang={transcriptLang(meeting?.project_id)}>
                     {#if seg.private}<span class="priv"><Icon name="lock" size={11} /> {t('Aparté')}</span>{/if}
                     {seg.text}
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
