@@ -380,7 +380,8 @@ Particularités de Linux :
   agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
   `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
   elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
-  entrées et laisse de côté un calendrier de plus de 64 Mo.
+  entrées et laisse de côté un calendrier de plus de 64 Mo. Les adresses sont relues en
+  arrière-plan : une adresse qui ne répond pas garde sa dernière copie et ne retarde pas les autres.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 

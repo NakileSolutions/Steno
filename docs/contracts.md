@@ -1879,6 +1879,10 @@ file or address, and the events of each Evolution Data Server cache, up to 64 MB
 bound or that is not UTF-8 is left out, with a line in the sidecar's log that names neither its
 path nor its address (once an hour per kind of source and reason); the other sources are read as
 usual. Addresses are only fetched over HTTPS ([§2](#2-protocole-du-sidecar-steno-audio), Linux).
+They are fetched in a background thread, one at a time, at most every 10 minutes: a `calendar_events`
+request waits at most 4 s for them, then answers with the last copy of each (none before the first
+success), so an unreachable address never makes it time out. After a failure an address is tried
+again 1, 5, then 15 minutes later.
 
 ### Agent outputs
 
