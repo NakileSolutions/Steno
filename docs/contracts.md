@@ -497,8 +497,8 @@ pub struct Capabilities {
 pub struct RunRequest {
     pub run_dir: PathBuf,            // stable par réunion (reprise de session)
     pub prompt: String,
-    pub tier: Tier,                  // Quick | Search | Summary
-    pub model: Option<String>,       // résolu depuis les réglages (vide = défaut du CLI)
+    pub model: Option<String>,       // the tier's model, resolved by the core before the run
+                                     // (`core/agent_run.rs`); None = CLI default
     pub effort: Option<String>,      // reasoning level ("low", "high"…), None = CLI default
                                      // both reach the command line only when valid (§4): an adapter
                                      // leaves out any other value instead of passing it to its CLI
@@ -518,13 +518,19 @@ pub struct RunRequest {
 
 pub struct ModelInfo { pub id: String, pub name: String, pub note: Option<String> }
 
-pub enum AgentEvent { Started { session_id: Option<String> }, ToolCall { name: String },
-                      Text(String), Stderr(String) }
+pub enum AgentEvent { Started, ToolCall { name: String }, Text }   // progress only, no payload:
+                                     // the core logs tool calls; the answer is in RunResult
 
 pub struct RunResult { pub answer: String, pub session_id: Option<String>,
-                       pub tools_used: Vec<String>, pub model: Option<String>,
-                       pub denied_tools: Vec<String> }
+                       pub tools_used: Vec<String>,   // tools the agent used; a refused call is left out
+                       pub model: Option<String> }
 ```
+
+The run carries no tier: the core resolves the tier (`quick`, `search`, `summary`) into
+`model`, `effort` and the agent before calling `run`. Refused tool calls are not reported
+separately: an adapter that sees one (Claude Code's `tool_result` in error) drops it from
+`tools_used`. The definitions live in `crates/steno-core/src/agents/mod.rs`; this block follows
+them.
 
 Adapter `local` (`agents/local.rs`): Sténo's own local model, for **summaries only**. It starts
 the helper `steno-llm` (crate `crates/steno-llm`, llama.cpp, installed next to the app) as a
