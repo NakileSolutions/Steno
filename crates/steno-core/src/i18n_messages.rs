@@ -46,7 +46,10 @@ static TABLE: &[(&str, &str)] = &[
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),
-    ("CLI « steno » introuvable : installez Sténo avec « make install »", "“steno” CLI not found: install Sténo with “make install”"),
+    (
+        "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+        "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+    ),
     ("aucun agent compatible trouvé (Claude Code, Codex…)", "no compatible agent found (Claude Code, Codex…)"),
     ("nom de fichier manquant", "missing file name"),
     ("contenu du fichier illisible (base64 attendu)", "unreadable file content (base64 expected)"),
@@ -521,12 +524,15 @@ static TABLE: &[(&str, &str)] = &[
     // ------------------------------------------------------------ doctor.rs : marche à suivre
     ("Mettre à jour macOS.", "Update macOS."),
     ("Réglages → Audio & transcription → Apps de visio.", "Settings → Audio & transcription → Video call apps."),
-    ("Recompiler avec `make install` (il est embarqué dans Steno.app).", "Rebuild with `make install` (it is bundled in Steno.app)."),
+    (
+        "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+    ),
     ("Voir les journaux dans {}.", "See the logs in {}."),
     ("Libérer de l'espace disque et vérifier que {} est accessible en écriture.", "Free up disk space and check that {} is writable."),
     (
-        "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app.",
-        "Reinstall with `make install`: steno-audio must be next to steno-app.",
+        "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+        "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
     ),
     (
         "Installer pipewire-pulse (`sudo apt install pipewire-pulse`), puis se reconnecter.",
@@ -541,8 +547,8 @@ static TABLE: &[(&str, &str)] = &[
         "Settings → Keyboard → Custom Shortcuts: “{} --toggle” (start/stop listening), “{} --aside” (aside), “{} --note” (quick note).",
     ),
     (
-        "Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR.",
-        "Run `make install` (downloads the audio models), or set their folder with STENO_MODELS_DIR.",
+        "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+        "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
     ),
     (
         "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
@@ -573,8 +579,8 @@ static TABLE: &[(&str, &str)] = &[
     ("Désactiver tous les connecteurs et signaler le problème.", "Disable all connectors and report the problem."),
     // ------------------------------------------------------------ sidecar audio (Swift)
     (
-        "Modèle de transcription indisponible : {}. Lancez `make install` (téléchargement des modèles) puis réessayez.",
-        "Transcription model unavailable: {}. Run `make install` (downloads the models), then try again.",
+        "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.",
+        "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.",
     ),
     ("Accès au micro refusé : test impossible.", "Microphone access denied: cannot run the test."),
     ("Micro indisponible pour le test : {}", "Microphone unavailable for the test: {}"),
@@ -917,6 +923,69 @@ pub(crate) mod tests {
             assert_translated(&err.to_string());
         }
         assert_translated(&unknown.to_string());
+    }
+
+    /// The `model_missing` error of both sidecars: advice that works for a packaged install (the
+    /// model downloads when listening starts), and the same French text in Swift and on Linux.
+    #[test]
+    fn model_missing_error_gives_packaged_install_advice() {
+        let fr = "Modèle de transcription indisponible : {}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.";
+        let en = "Transcription model unavailable: {}. Check the Internet connection (the model downloads when listening starts) or run `steno doctor`.";
+        assert!(TABLE.contains(&(fr, en)), "missing table entry: {fr}");
+        let cause = "error sending request for url (https://example.invalid/model.tar.bz2)";
+        assert_eq!(localize("en", &fr.replace("{}", cause)), en.replace("{}", cause));
+        assert_eq!(
+            localize("en", &format!("model_missing : {}", fr.replace("{}", cause))),
+            format!("model_missing: {}", en.replace("{}", cause))
+        );
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (file, placeholder) in [
+            ("audio/StenoAudio/Sources/StenoAudioKit/Controller.swift", "\\(error)"),
+            ("crates/steno-audio-linux/src/pipeline.rs", "{msg}"),
+        ] {
+            let src = std::fs::read_to_string(root.join(file)).unwrap();
+            assert!(src.contains(&fr.replace("{}", placeholder)), "{file} does not send: {fr}");
+            assert!(!src.contains("Lancez `make install`"), "{file} still tells users to run `make install`");
+        }
+    }
+
+    /// Doctor fixes and errors that every install can show: a packaged install has no `make`.
+    #[test]
+    fn reinstall_advice_covers_packaged_installs() {
+        for (fr, en) in [
+            (
+                "Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR.",
+                "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio is bundled in Steno.app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                "Reinstall Sténo (steno-audio must be next to steno-app): run the install script again, or `make install` if Sténo is built from source.",
+            ),
+            (
+                "CLI « steno » introuvable : réinstallez Sténo (script d'installation, ou « make install » s'il est compilé depuis les sources)",
+                "“steno” CLI not found: reinstall Sténo (install script, or “make install” if it is built from source)",
+            ),
+        ] {
+            assert_eq!(localize("en", fr), en);
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let doctor = std::fs::read_to_string(root.join("src/doctor.rs")).unwrap();
+        for old in [
+            "Lancer `make install`",
+            "Recompiler avec `make install`",
+            "Réinstaller avec `make install`",
+            "Réinstaller Sténo (`make install`)",
+        ] {
+            assert!(!doctor.contains(old), "doctor.rs still says: {old}");
+        }
+        assert!(doctor.contains("relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources"));
+        let skill = std::fs::read_to_string(root.join("src/agents/skill.rs")).unwrap();
+        assert!(!skill.contains("installez Sténo avec « make install »"), "skill.rs still says: make install");
     }
 
     #[test]

@@ -163,7 +163,7 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
             "Modèles audio",
             "error",
             format!("modèle de transcription Parakeet absent de {}", models.display()),
-            Some("Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR."),
+            Some("Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR."),
         )
     });
 }
@@ -231,7 +231,10 @@ fn local_model_items(core: &Core) -> Vec<DoctorItem> {
                 &name,
                 "error",
                 inner.tr("programme steno-llm introuvable", "steno-llm program not found"),
-                Some(&inner.tr("Réinstaller Sténo (`make install`).", "Reinstall Sténo (`make install`).")),
+                Some(&inner.tr(
+                    "Réinstaller Sténo : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                    "Reinstall Sténo: run the install script again, or `make install` if Sténo is built from source.",
+                )),
             ));
         }
         match st.models.iter().find(|e| e.model.id == st.active) {
@@ -360,9 +363,9 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             "error",
             "sidecar steno-audio introuvable",
             Some(if cfg!(target_os = "macos") {
-                "Recompiler avec `make install` (il est embarqué dans Steno.app)."
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             } else {
-                "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app."
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             }),
         ),
         "starting" => item("Capture audio", "warn", "sidecar en cours de démarrage", None),

@@ -291,7 +291,7 @@ fn asr_loop(
                     on_error(
                         ErrorCode::ModelMissing,
                         format!(
-                            "Modèle de transcription indisponible : {msg}. Lancez `make install` (téléchargement des modèles) puis réessayez."
+                            "Modèle de transcription indisponible : {msg}. Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`."
                         ),
                         false,
                     );
