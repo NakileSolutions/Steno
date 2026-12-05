@@ -55,6 +55,8 @@ Useful environment variables:
 |---|---|
 | `STENO_TAP_MODE=global` | plan B: tap on all of the Mac's audio except Sténo (if an app outputs audio through an unidentified process) |
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
+| `STENO_PRELOAD_MODELS=1` | loads the live transcription models at startup instead of at the first `start` |
+| `STENO_CANARY_UNITS=ane` | loads Canary on the Neural Engine instead of the GPU (not advised: loading there took over 30 minutes) |
 | `STENO_MODELS_DIR=<dir>` | models directory for all four models, one subfolder each (`parakeet-tdt-v3`, `silero-vad`, `diarizer`, `canary-1b-v2`); otherwise FluidAudio's default cache |
 | `STENO_AUDIO_DEBUG=1` | verbose logs on stderr; only these DEBUG lines carry the words of the sentences the filter drops or keeps as doubtful and the call window title (INFO lines give the channel, length, duration and whether a title was found). The core copies stderr into `steno.log`, DEBUG lines only when `RUST_LOG` allows `debug`: leave it off before attaching logs to a bug report |
 

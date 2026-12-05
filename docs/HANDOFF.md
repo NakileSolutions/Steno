@@ -256,6 +256,7 @@ make install                  # on a Mac: build, sign, install Steno.app + CLI +
 steno doctor [--live]        # diagnostic
 STENO_HOME=/tmp/x steno …   # isolated data folder
 RUST_LOG=debug                # verbose logs (app: ~/Library/Application Support/Steno/logs/)
+                              # every variable: docs/environment-variables.md
 ```
 
 ## 8. Known pitfalls
