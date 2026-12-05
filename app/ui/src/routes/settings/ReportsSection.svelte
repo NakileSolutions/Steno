@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import AgentGate from '../../lib/components/AgentGate.svelte';
   // Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso.
   import { onMount } from 'svelte';
@@ -56,9 +57,7 @@
 
 <p class="intro muted">{t('Le format guide la rédaction : structure, ton, longueur. Il se choisit pour chaque réunion (à l’arrêt de l’écoute ou sur la page de la réunion) ; sinon le format par défaut s’applique.')}</p>
 
-<div class="field">
-  <label class="field-label" for="rep-default">{t('Format par défaut')}</label>
-  <div class="field-body">
+<SettingsRow label={t('Format par défaut')} for="rep-default">
     <select id="rep-default" class="input w" bind:value={settings.report.default_template}>
       <optgroup label={t('Formats prédéfinis')}>
         {#each builtins as tp (tp.id)}<option value={tp.id}>{tp.name}</option>{/each}
@@ -72,28 +71,19 @@
     {#if builtins.find((tp) => tp.id === settings.report.default_template)}
       <p class="faint small">{builtins.find((tp) => tp.id === settings.report.default_template)?.description}</p>
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <label class="field-label" for="rep-delay">{t('Délai avant la rédaction')}<span class="hint">{t('Temps laissé après la réunion pour ajouter contexte et documents. « Rédiger maintenant » le court-circuite.')}</span></label>
-  <div class="field-body">
-    <select id="rep-delay" class="input w" bind:value={settings.report.context_delay_s}>
+<SettingsRow label={t('Délai avant la rédaction')} hint={t('Temps laissé après la réunion pour ajouter contexte et documents. « Rédiger maintenant » le court-circuite.')} for="rep-delay">
+    <select id="rep-delay" aria-describedby="rep-delay-desc" class="input w" bind:value={settings.report.context_delay_s}>
       {#each delayOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
     </select>
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('À l’arrêt de l’écoute')}<span class="hint">{t('Désactivé : l’arrêt se fait en un clic et le compte rendu part tout de suite. Le contexte peut s’ajouter pendant la réunion (bouton « Contexte ») ou sur la page de la réunion.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('À l’arrêt de l’écoute')} hint={t('Désactivé : l’arrêt se fait en un clic et le compte rendu part tout de suite. Le contexte peut s’ajouter pendant la réunion (bouton « Contexte ») ou sur la page de la réunion.')}>
     <label class="check toggle"><span>{t('Proposer contexte, documents et format à l’arrêt')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.report.ask_context_on_stop} /></label>
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Mes formats')}<span class="hint">{t('Enregistrés sur cet ordinateur, réutilisables pour toutes les réunions.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Mes formats')} hint={t('Enregistrés sur cet ordinateur, réutilisables pour toutes les réunions.')}>
     {#each settings.report.templates as tp, i (i)}
       <div class="tpl">
         <div class="row">
@@ -124,8 +114,7 @@
     </div>
     <p class="faint small">{t('Une réunion sans format choisi reprend celui de la dernière réunion du même titre (ex. chaque « Daily équipe »), sinon le format par défaut.')}</p>
     <p class="faint small">{t('Prédéfinis : {list}.', { list: builtins.map((tp) => tp.name).join(', ') })}</p>
-  </div>
-</div>
+</SettingsRow>
 
 <style>
   .intro { margin: 20px 0 0; line-height: 1.5; }
