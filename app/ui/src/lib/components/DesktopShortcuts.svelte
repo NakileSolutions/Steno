@@ -6,7 +6,7 @@
   // With `always` (Settings → Permissions), an X11 session whose shortcuts work is told so (#418).
   import { onMount } from 'svelte';
   import { api } from '../api';
-  import { formatShortcut } from '../listening';
+  import { formatShortcut, globalShortcutsUsable } from '../listening';
   import type { Permissions, Settings } from '../types';
   import { copyText, toast } from '../ui.svelte';
   import Icon from './Icon.svelte';
@@ -27,7 +27,7 @@
     { flag: '--show', label: tk('Afficher Sténo'), key: null },
   ] as const;
 
-  const visible = $derived(isLinux && !!perms && (always || perms.global_shortcuts === false || perms.session === 'wayland'));
+  const visible = $derived(isLinux && !!perms && (always || !globalShortcutsUsable(perms)));
   const cmd = $derived(perms?.app_command || 'steno-app');
 
   async function copy(text: string) {
