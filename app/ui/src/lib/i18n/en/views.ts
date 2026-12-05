@@ -445,6 +445,8 @@ const en: Record<string, string> = {
   'Ses réunions, comptes rendus, actions en attente et son contexte de base.': 'Its meetings, summaries, pending action items and base context.',
   'Afficher le projet archivé': 'Show the archived project',
   'Afficher les {n} projets archivés': 'Show the {n} archived projects',
+  'Votre projet est archivé.': 'Your project is archived.',
+  'Tous vos projets sont archivés.': 'All your projects are archived.',
   'Archivé': 'Archived',
   '{n} réunion': '{n} meeting',
   '{n} réunions': '{n} meetings',
