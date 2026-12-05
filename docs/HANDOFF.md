@@ -184,7 +184,7 @@ after a day of meetings). The list below keeps what each spike covers.
 
 ### P1 — App checks on macOS
 - `make install`, then the first-run wizard end to end.
-- **Status bar**: clicking opens the native menu, labels follow the state (« ● Écoute en cours — … » "Listening —", « Appel Teams détecté : … » "Teams call detected:"), the « ● » appears next to the icon, the « Réunion confidentielle » ("Confidential meeting") checkbox works.
+- **Status bar**: clicking opens the native menu, labels follow the state (« ● Écoute en cours — … » "Listening —", « Appel Teams détecté : … » "Teams call detected:"), the « ● » appears next to the icon (« ‖ » and « ⏸ En pause — … » "Paused —" while paused), the « Réunion confidentielle » ("Confidential meeting") checkbox works.
 - Global shortcuts: ⌃⌥S, ⌃⌥Space held (aside, with press and release events), ⌃⌥N.
 - macOS notifications. Clicking a notification that carries a route (answer ready, report…) opens Sténo on it (`app/src-tauri/src/notify.rs`: `mac-notification-sys` on macOS, D-Bus on Linux).
 - Dock: the icon appears when the window is open and disappears when it closes (`ActivationPolicy`).

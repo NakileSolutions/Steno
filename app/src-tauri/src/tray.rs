@@ -181,12 +181,9 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
     let toggle_hint = if shortcut.is_empty() { String::new() } else { format!("  ({shortcut})") };
     let start = format!("{}{toggle_hint}", l(lang, "Démarrer l'écoute", "Start listening"));
     match (&st.meeting, st.call.active) {
+        // The toggle item stops the meeting in every state, paused included.
         (Some(m), _) => (
-            format!(
-                "{} — {}",
-                l(lang, "● Écoute en cours", "● Listening"),
-                m.title.clone().unwrap_or_else(|| l(lang, "réunion", "meeting"))
-            ),
+            format!("{} — {}", meeting_status(st, lang), m.title.clone().unwrap_or_else(|| l(lang, "réunion", "meeting"))),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
         (None, true) => {
@@ -202,6 +199,27 @@ pub(crate) fn pause_label(st: &LiveState, lang: &str) -> String {
         l(lang, "Reprendre l'écoute", "Resume listening")
     } else {
         l(lang, "Mettre l'écoute en pause", "Pause listening")
+    }
+}
+
+/// Start of the status line during a meeting. A state this menu does not know is shown as
+/// listening, as before.
+fn meeting_status(st: &LiveState, lang: &str) -> String {
+    match st.state.as_str() {
+        "paused" => l(lang, "⏸ En pause", "⏸ Paused"),
+        "processing" => l(lang, "Traitement", "Processing"),
+        _ => l(lang, "● Écoute en cours", "● Listening"),
+    }
+}
+
+/// Text next to the menu bar icon: the recording dot while listening, a pause marker while
+/// paused, nothing when nothing is being recorded (no meeting, or the meeting is finishing).
+pub(crate) fn menu_bar_title(st: &LiveState) -> Option<&'static str> {
+    st.meeting.as_ref()?;
+    match st.state.as_str() {
+        "paused" => Some("‖"),
+        "processing" => None,
+        _ => Some("●"),
     }
 }
 
@@ -404,8 +422,7 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
     }
     if let Some(tray) = app.tray_by_id("steno") {
         let _ = tray.set_tooltip(Some(format!("Sténo — {status}")));
-        // Point rouge à côté de l'icône pendant l'écoute.
-        let _ = tray.set_title(if st.meeting.is_some() { Some("●") } else { None });
+        let _ = tray.set_title(menu_bar_title(st));
     }
 }
 
@@ -500,6 +517,58 @@ mod tests {
         assert_eq!(pause_label(&st, "fr"), "Mettre l'écoute en pause");
         st.state = "paused".into();
         assert_eq!(pause_label(&st, "en"), "Resume listening");
+    }
+
+    fn meeting(title: &str) -> steno_core::model::Meeting {
+        steno_core::model::Meeting {
+            id: "m".into(),
+            title: Some(title.into()),
+            title_source: None,
+            started_at: String::new(),
+            ended_at: None,
+            status: "live".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        }
+    }
+
+    /// A paused meeting is shown as paused, not as "● Listening" (#422). The toggle item still
+    /// stops the meeting while paused, so its label stays "Stop listening".
+    #[test]
+    fn paused_meeting_is_shown_as_paused() {
+        let st = LiveState { state: "paused".into(), meeting: Some(meeting("Weekly sync")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "fr"), ("⏸ En pause — Weekly sync".into(), "Arrêter l'écoute".into()));
+        assert_eq!(labels_in(&st, "", "en"), ("⏸ Paused — Weekly sync".into(), "Stop listening".into()));
+        assert_eq!(menu_bar_title(&st), Some("‖"));
+    }
+
+    /// After "Stop listening", the meeting stays in the live state while the sidecar drains:
+    /// nothing is recorded any more, so neither the status line nor the menu bar says so.
+    #[test]
+    fn processing_meeting_is_not_shown_as_listening() {
+        let st = LiveState { state: "processing".into(), meeting: Some(meeting("Weekly sync")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "fr").0, "Traitement — Weekly sync");
+        assert_eq!(labels_in(&st, "", "en").0, "Processing — Weekly sync");
+        assert_eq!(menu_bar_title(&st), None);
+    }
+
+    /// The recording dot shows while listening, and for any state this menu does not know
+    /// (the previous behaviour); never without a meeting.
+    #[test]
+    fn menu_bar_dot_follows_the_live_state() {
+        let mut st = LiveState::default();
+        assert_eq!(menu_bar_title(&st), None);
+        st.meeting = Some(meeting("Weekly sync"));
+        st.state = "listening".into();
+        assert_eq!(menu_bar_title(&st), Some("●"));
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Weekly sync");
+        st.state = "something-new".into();
+        assert_eq!(menu_bar_title(&st), Some("●"));
+        assert_eq!(labels_in(&st, "", "fr").0, "● Écoute en cours — Weekly sync");
     }
 
     #[test]
