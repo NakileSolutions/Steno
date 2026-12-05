@@ -39,7 +39,7 @@ see *Language* below.
 | `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx |
 | `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
-| `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`) |
+| `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`), sidecar protocol golden files (`protocol/`) |
 
 ## Commands
 

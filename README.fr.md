@@ -588,7 +588,7 @@ crates/steno-cli/   CLI `steno` : ask, doctor, init, export, mcp, serve, replay,
 app/src-tauri/       app Tauri 2 (barre de menu, notifications, raccourcis globaux)
 app/ui/              interface Svelte 5 + Vite
 agent/               consignes, procédures et skill de l'agent, politique lecture seule
-fixtures/            réunion synthétique de 45 min et faux CLI d'agent pour les tests
+fixtures/            réunion synthétique de 45 min, faux CLI d'agent et fichiers de référence du protocole du sidecar pour les tests
 docs/                contrats entre composants, adaptateurs d'agent, spikes, passation
 ```
 
