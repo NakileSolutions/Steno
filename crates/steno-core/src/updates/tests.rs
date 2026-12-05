@@ -219,6 +219,25 @@ fn install_script_checks_the_macos_the_app_needs() {
 }
 
 #[test]
+fn releases_are_x_y_z_only() {
+    // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
+    // the scripts and installers would then refuse, and every script accepts the same versions
+    // as `valid_version`.
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains("tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"), "release.yml starts for vX.Y.Z tags only");
+    assert!(!workflow.contains("--prerelease"), "release.yml drafts no pre-release");
+    let x_y_z = r"grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'";
+    for (name, script) in [
+        ("bump-version.sh", include_str!("../../../../scripts/bump-version.sh")),
+        ("sign-release.sh", include_str!("../../../../scripts/sign-release.sh")),
+        ("install.sh", INSTALL_SCRIPT),
+    ] {
+        assert!(script.contains(x_y_z), "{name} checks the version with {x_y_z}");
+    }
+    assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
+}
+
+#[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
     // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
