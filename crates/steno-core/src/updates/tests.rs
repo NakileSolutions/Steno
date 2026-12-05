@@ -168,6 +168,36 @@ fn every_future_release_is_signed() {
 }
 
 #[test]
+fn every_copy_of_the_version_agrees() {
+    // scripts/bump-version.sh rewrites the version in each of these files; each one has its own
+    // consumer (.deb Version and Steno.app's version: tauri.conf.json; the macOS sidecar's
+    // `ready` message: Protocol.swift). One left behind would ship a package whose version
+    // disagrees with the app's (#244).
+    let json = |text: &str| -> serde_json::Value { serde_json::from_str(text).unwrap() };
+    let tauri = json(include_str!("../../../../app/src-tauri/tauri.conf.json"));
+    let package = json(include_str!("../../../../app/ui/package.json"));
+    let lock = json(include_str!("../../../../app/ui/package-lock.json"));
+    let plist = include_str!("../../../../audio/StenoAudio/Info.plist");
+    let plist_version = plist
+        .split("<key>CFBundleShortVersionString</key>")
+        .nth(1)
+        .and_then(|rest| rest.trim_start().strip_prefix("<string>")?.split("</string>").next());
+    let swift = include_str!("../../../../audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift");
+    let swift_version = swift.lines().find_map(|l| l.trim().strip_prefix("static let version = \"")?.strip_suffix('"'));
+    let copies = [
+        ("app/src-tauri/tauri.conf.json", tauri["version"].as_str()),
+        ("app/ui/package.json", package["version"].as_str()),
+        ("app/ui/package-lock.json", lock["version"].as_str()),
+        ("app/ui/package-lock.json (packages[\"\"])", lock["packages"][""]["version"].as_str()),
+        ("audio/StenoAudio/Info.plist", plist_version),
+        ("audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift", swift_version),
+    ];
+    for (file, version) in copies {
+        assert_eq!(version, Some(CURRENT), "{file} disagrees with Cargo.toml ({CURRENT}): scripts/bump-version.sh");
+    }
+}
+
+#[test]
 fn install_script_checks_the_glibc_the_package_depends_on() {
     // install.sh refuses, before downloading, a system older than the package's libc6
     // dependency (which the Release workflow checks against the binaries it builds).
