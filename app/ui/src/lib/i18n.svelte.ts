@@ -52,7 +52,20 @@ export function tn(n: number, one: string, many: string, vars?: Record<string, s
   return t(n > 1 || (i18n.lang === 'en' && n === 0) ? many : one, { n, ...vars });
 }
 
-/** Locale pour `Intl` (dates, heures, nombres). */
+/**
+ * Locale for `Intl` (dates, times, numbers): the first system language (`navigator.languages`)
+ * that is in the interface language and names a region, so that a US system gets `en-US` and a
+ * Canadian French one `fr-CA` (#445); otherwise `en-GB` / `fr-FR`. A malformed tag is skipped.
+ */
 export function locale(): string {
+  const system = typeof navigator !== 'undefined' ? (navigator.languages ?? [navigator.language]) : [];
+  for (const tag of system) {
+    try {
+      const l = new Intl.Locale(tag);
+      if (l.language === i18n.lang && l.region) return l.toString();
+    } catch {
+      // Not a BCP 47 tag (`en_US`): ignored.
+    }
+  }
   return i18n.lang === 'en' ? 'en-GB' : 'fr-FR';
 }
