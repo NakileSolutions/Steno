@@ -91,8 +91,9 @@ fn project_lists_follow_instants() {
     // Planned for 08:00 and 13:30 UTC on 7 December.
     insert(&db, "planned-paris", "2026-12-07T09:00:00+01:00", "planned", Some(orion));
     insert(&db, "planned-new-york", "2026-12-07T08:30:00-05:00", "planned", Some(orion));
-    // 10:00 UTC on 7 December: before Orion's last planned meeting.
-    insert(&db, "vega", "2026-12-07T10:00:00+00:00", "done", Some(vega));
+    // 10:00 UTC on 30 November: after Paris, before New York, although its text sorts last. Planned
+    // meetings do not count in the order (#206).
+    insert(&db, "vega", "2026-11-30T10:00:00+00:00", "done", Some(vega));
     db.save_report("paris", "Paris", None, None, false).unwrap();
     db.save_report("new-york", "New York", None, None, false).unwrap();
     db.replace_decisions_actions("paris", &["Garder Postgres".into()], &[action("Relire le devis")]).unwrap();
@@ -109,7 +110,7 @@ fn project_lists_follow_instants() {
     assert_eq!(exported, [PARIS, NEW_YORK], "oldest first");
     assert_eq!(db.project_meeting_ids(orion).unwrap(), ["paris", "new-york", "planned-paris", "planned-new-york"]);
     let recent: Vec<String> = db.recent_project_meetings().unwrap().into_iter().map(|m| m.id).collect();
-    assert_eq!(recent, ["planned-new-york", "vega", "planned-paris", "new-york", "paris"]);
+    assert_eq!(recent, ["planned-new-york", "planned-paris", "new-york", "vega", "paris"]);
 
     let actions: Vec<String> = db.readable_open_actions(orion).unwrap().into_iter().map(|a| a.text).collect();
     assert_eq!(actions, ["Envoyer la maquette", "Relire le devis"], "most recent meeting first");
