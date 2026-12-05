@@ -1754,7 +1754,8 @@ kinds). Unknown fields and event types are ignored. Then, per event:
 - `ready`: `version` and `asr` on a single line, at most 64 characters each.
 
 The sidecar's standard error is its log: each of its lines is copied to steno.log on a single line,
-at most 2,000 characters, bytes that are not UTF-8 replaced by U+FFFD; an empty line is left out.
+at most 2,000 characters, bytes that are not UTF-8 replaced by U+FFFD; an empty line is left out. A read error on either
+stream (not a bad byte) ends that stream's reading and is noted in steno.log.
 Single-line texts cut to their limit end with `…`.
 
 ### Transcripts
