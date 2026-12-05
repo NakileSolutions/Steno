@@ -37,6 +37,10 @@ SHERPA_ARCHIVE := $(SHERPA_ARCHIVE_DIR)/sherpa-onnx-v$(SHERPA_VERSION)-linux-$(S
 APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build cmake \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libpulse-dev
 PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0 libpulse
+# bindgen (the WebRTC echo cancellation bindings) loads libclang while building, where clang-sys
+# looks for it: LIBCLANG_PATH, else these folders (libclang-dev on Debian / Ubuntu).
+LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* \
+  /usr/lib64/libclang*.so* /usr/local/lib/libclang*.so*
 
 .PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
@@ -74,6 +78,8 @@ else
 	  for c in pkg-config cc c++ meson ninja patch cmake; do command -v $$c >/dev/null || missing="$$missing $$c"; done; \
 	  command -v curl >/dev/null || command -v wget >/dev/null || missing="$$missing curl"; \
 	  for l in $(PKG_CONFIG_LIBS); do pkg-config --exists $$l 2>/dev/null || missing="$$missing $$l"; done; \
+	  [ -n "$$LIBCLANG_PATH" ] || ls $(LIBCLANG_GLOBS) 2>/dev/null | grep -qE '/libclang(-[0-9.]+)?\.so' \
+	    || missing="$$missing libclang-dev"; \
 	  if [ -n "$$missing" ]; then \
 	    echo "❌ Missing:$$missing"; \
 	    echo "   Install the build packages: make deps"; \
