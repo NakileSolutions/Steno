@@ -51,7 +51,10 @@ fn init_logs() {
     let _ = steno_core::paths::migrate_legacy();
     let dir = steno_core::paths::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("steno.log"));
+    let path = dir.join("steno.log");
+    // Bounded log: above the limit, the previous run's file becomes `steno.log.1`.
+    let rotated = steno_core::paths::rotate_log(&path, steno_core::paths::LOG_ROTATE_BYTES);
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path);
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     match file {
         Ok(f) => {
@@ -60,6 +63,11 @@ fn init_logs() {
         Err(_) => {
             let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
         }
+    }
+    match rotated {
+        Ok(true) => tracing::info!("previous log moved to steno.log.1 (over {} bytes)", steno_core::paths::LOG_ROTATE_BYTES),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("log rotation failed: {e}"),
     }
 }
 

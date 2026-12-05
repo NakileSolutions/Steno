@@ -385,6 +385,10 @@ latter case your data is intact: install the newer version again rather than del
 details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on macOS and
 `~/.local/share/Steno/logs/` on Linux.
 
+**Logs**: `steno.log` (the app) and `update.log` (updates) are in that `logs/` folder. They stay
+bounded: when a file is over 10 MB, it is renamed to `steno.log.1` (or `update.log.1`), replacing
+the previous one, at the next start of Sténo (at the next update for `update.log`).
+
 ## Usage
 
 | Where | What |

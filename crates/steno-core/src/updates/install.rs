@@ -79,9 +79,15 @@ pub(crate) async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
     let v = version.clone();
     let log_path = log.clone();
     let i = inner.clone();
-    let res = tokio::task::spawn_blocking(move || match method {
-        Method::Source(dir) => run_install(&dir, &tag, &log),
-        Method::Prebuilt => run_prebuilt(&v, &log),
+    let res = tokio::task::spawn_blocking(move || {
+        // Bounded log: above the limit, the previous updates' log becomes `update.log.1`.
+        if let Err(e) = crate::paths::rotate_log(&log, crate::paths::LOG_ROTATE_BYTES) {
+            tracing::warn!("update log rotation failed: {e}");
+        }
+        match method {
+            Method::Source(dir) => run_install(&dir, &tag, &log),
+            Method::Prebuilt => run_prebuilt(&v, &log),
+        }
     })
     .await
     .context("installation interrompue")?;
