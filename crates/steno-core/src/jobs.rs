@@ -195,11 +195,14 @@ pub(crate) async fn drain(inner: Arc<Inner>) -> Result<usize> {
 }
 
 /// Runs pending jobs one after the other while `keep_going` holds. Once the shutdown is
-/// signalled, the job in progress ends but no other one starts.
+/// signalled, the job in progress ends but no other one starts. Without a live session (the
+/// CLI), the jobs that need the sidecar stay pending for the app.
 pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -> bool) -> Result<usize> {
+    let live = inner.live.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let kinds: Vec<JobKind> = JobKind::ALL.into_iter().filter(|k| live || !k.needs_the_sidecar()).collect();
     let mut n = 0;
     while !inner.shutdown.is_cancelled() && keep_going(&inner) {
-        let Some(job) = inner.db.claim_job(&JobKind::ALL)? else { break };
+        let Some(job) = inner.db.claim_job(&kinds)? else { break };
         execute_supervised(&inner, job).await;
         n += 1;
     }
@@ -211,8 +214,15 @@ pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -
 /// `running` until the next start.
 async fn execute_supervised(inner: &Arc<Inner>, job: Job) {
     let claimed = job.clone();
-    let i = inner.clone();
-    let Err(err) = inner.tasks.spawn(async move { execute(&i, job).await }).await else { return };
+    let (i, id) = (inner.clone(), job.id);
+    // Dropped when the shutdown deadline passes (`Core::shutdown_and_wait`): an agent run then
+    // kills its process group, and the job, still `running`, is picked up again on the next start.
+    let task = inner.tasks.spawn(async move {
+        if i.stop_jobs.run_until_cancelled(execute(&i, job)).await.is_none() {
+            tracing::warn!(job = id, "job stopped by the shutdown: it runs again on the next start");
+        }
+    });
+    let Err(err) = task.await else { return };
     // Cancelled rather than panicked: the runtime is shutting down, and `recover_jobs` picks
     // the job up again on the next start.
     if !err.is_panic() {
@@ -1332,6 +1342,22 @@ mod tests {
         assert_eq!(status(&core, job), "pending");
     }
 
+    /// A core without a live session (the CLI) leaves a diarization pending for the app: run
+    /// without the sidecar, it would queue the summary with no speakers, and the summary would
+    /// delete the recording. The other jobs still run.
+    #[tokio::test]
+    async fn drain_without_a_live_session_leaves_diarizations_pending() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "processing", false);
+        let diarize = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        let export = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 1);
+        assert_eq!(status(&core, diarize), "pending");
+        assert_ne!(status(&core, export), "pending");
+        assert!(!core.db().has_job(JobKind::Report, "m1", &["pending", "running", "done"]).unwrap(), "no summary queued");
+        assert_eq!(meeting_status(&core, "m1"), "processing");
+    }
+
     /// Waits for every tracked task to end, without signalling the shutdown.
     async fn tracked_tasks_ended(core: &Core) {
         core.inner.tasks.close();
@@ -1367,6 +1393,29 @@ mod tests {
         assert_eq!(status(&core, answering), "error");
         assert_eq!(core.db().get_request("r1").unwrap().unwrap().status, "error");
         assert_eq!(status(&core, behind), "pending");
+    }
+
+    /// Quitting or restarting while an agent run outlasts the grace period: the run is stopped
+    /// (dropping it kills the agent CLI's process group) instead of being left behind with
+    /// nobody reading its output, and its job stays `running`, so the next start runs it once.
+    #[tokio::test]
+    async fn shutdown_stops_agent_runs_still_going_at_the_deadline() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        insert_meeting(&core, "m1", "ended", false);
+        core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+        let jobs = run_jobs(&core);
+        let run = agent.run().await;
+
+        assert!(!core.shutdown_and_wait(Duration::from_millis(50)).await, "the summary was still being written");
+        assert!(run.abandoned(), "the agent run was stopped, not left running");
+        assert!(core.inner.tasks.is_empty(), "no job task outlives the shutdown");
+        assert_eq!(ended(jobs).await, 1);
+        assert_eq!(status(&core, job), "running", "left for the next start");
+
+        recover_jobs(&core.inner);
+        assert_eq!(status(&core, job), "pending", "run again, once, by the next start");
     }
 
     /// The slot is freed on every exit path of the task holding it, cancellation included.

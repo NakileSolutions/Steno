@@ -916,6 +916,55 @@ fn replaced_decisions() {
 }
 
 #[test]
+fn regenerating_a_summary_keeps_what_later_meetings_replaced() {
+    let core = core();
+    let db = core.db();
+    let p = core.create_project("Atlas").unwrap().project.id;
+    for (id, day) in [("w1", 16), ("w2", 23), ("w3", 30)] {
+        db.insert_meeting(&Meeting {
+            id: id.into(),
+            title: Some("Comité Atlas".into()),
+            title_source: Some("user".into()),
+            started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: Some(p),
+        })
+        .unwrap();
+    }
+    db.replace_decisions_actions("w1", &["Livrer le 12 mars".into(), "Garder Postgres".into()], &[]).unwrap();
+    let before = db.decisions("w1").unwrap();
+    db.set_replaced_decisions("w2", &[ReplacedDecision { id: before[0].id, by: "Livrer le 19 mars".into() }]).unwrap();
+
+    // w1's summary is written again: the same decision (case and punctuation aside) keeps its row
+    // and the mark w2 put on it; a decision it no longer takes goes, a new one comes.
+    db.replace_decisions_actions("w1", &["Livrer le 12 mars.".into(), "Recruter une testeuse".into()], &[]).unwrap();
+    let d = db.decisions("w1").unwrap();
+    assert_eq!(d.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["Livrer le 12 mars.", "Recruter une testeuse"]);
+    assert_eq!(d[0].id, before[0].id);
+    assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (Some("w2"), Some("Livrer le 19 mars")));
+    assert_eq!(d[1].replaced_in, None);
+    let standing = db.standing_decisions_before(p, "w3").unwrap();
+    assert_eq!(
+        standing.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(),
+        ["Recruter une testeuse"],
+        "a replaced decision is not sent again"
+    );
+    let listed = db.list_decisions(None, Some(p)).unwrap();
+    assert!(listed.iter().any(|x| x.id == before[0].id && x.replaced_in.as_deref() == Some("w2")));
+
+    // A decision of a close date is another decision: it does not take the replaced one's mark.
+    db.replace_decisions_actions("w1", &["Livrer le 13 mars".into()], &[]).unwrap();
+    let d = db.decisions("w1").unwrap();
+    assert_eq!((d.len(), d[0].replaced_in.as_deref()), (1, None));
+}
+
+#[test]
 fn brief_before_a_meeting() {
     let core = core();
     let db = core.db();

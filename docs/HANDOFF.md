@@ -97,7 +97,8 @@ AppIndicator icon, clicking on notifications.
 | Wake word: detection, strict mode, variants, forbidden words, checks (syllables, history, first names), aside, voice stop | ✅ | tests `wake::*`, acceptance §6.5 (≥ 18/20, 0 false triggers) |
 | Echo suppression | ✅ | tests `echo::*`, daily replay |
 | `claude-code` adapter | ✅ on fake CLI | acceptance §5.6 (sources, session resume, refusal) |
-| `codex`, `gemini`, `opencode`, `custom` adapters | 🟡 written, output parsing tested, never actually run | parser unit tests |
+| `codex` adapter (experimental) | 🟡 on fake CLI only, never run with the real `codex` (S3) | acceptance §5.6 on fake CLI (`codex_agent_runs_read_only_with_its_model_and_effort`: answer, `exec resume` follow-up, refusal, summary) |
+| `gemini`, `opencode`, `custom` adapters | 🟡 written, output parsing tested, never actually run | parser unit tests |
 | Read-only policy + hook | ✅ | tests `policy::*`, `cli::crochet_de_politique`, `doctor --live` on fake CLI |
 | Report, decisions, action items, suggested speakers, drafts | ✅ on fake CLI | acceptance §7.3 |
 | Correlation (off / on demand / auto, exclusions, versions) | ✅ on fake CLI | acceptance §7.3 + `exclusions_et_confidentialite` |
@@ -156,7 +157,7 @@ the commands rather than relying on numbers here.
 Test tools:
 - `fixtures/daily-45min.jsonl` (regenerable with `fixtures/generate.py`) with `fixtures/expected.json`;
 - `fixtures/fake-bin/claude`, which mimics `claude -p --output-format stream-json`, `--version` and `mcp list`, and **actually** calls the hook declared in `--settings`;
-- `fixtures/fake-bin/codex`, which mimics `codex exec --json` (prompt on stdin, last message written to `--output-last-message`), `--version` and `mcp list`, and refuses to run without `--sandbox read-only` and `-c mcp_servers={}`; tests point `CODEX_HOME` at a temporary folder so models come from a made-up `config.toml`;
+- `fixtures/fake-bin/codex`, which mimics `codex exec --json` (prompt on stdin, last message written to `--output-last-message`), `--version` and `mcp list`, resumes a thread with `exec resume <thread>`, and refuses to run without `--sandbox read-only` and `-c mcp_servers={}`; tests point `CODEX_HOME` at a temporary folder so models come from a made-up `config.toml`;
 - `steno replay <fichier> --speed N`, the sidecar simulator: it announces the Teams call then waits for `start`.
 
 On a Mac, for the e2e tests: `cd app/ui && npx playwright install chromium` once.
@@ -179,7 +180,7 @@ after a day of meetings). The list below keeps what each spike covers.
 4. **S2**: French transcription quality and latency (< 1 s per sentence).
 5. **S3**: `steno doctor --live` with the real Claude Code then Codex:
    - are the account's connectors available in `-p`?
-   - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid?
+   - are the Codex options (`-c mcp_servers={}`, `exec resume`) valid? Codex stays "experimental" in Settings until they are; once verified, switch `Codex::support` to `Support::Supported` and record the version in `docs/adapters.md`.
 6. ~~**S5**~~: idle RAM < 120 MB, passed (35 MB). Models are loaded on `start` and released on `stop`; `STENO_PRELOAD_MODELS=1` preloads them. Still to look at: webview growth over a day, memory the sidecar and the core keep after a meeting (`docs/spikes.md`).
 
 ### P1 — App checks on macOS
