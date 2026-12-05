@@ -353,6 +353,11 @@ command and every message against both sides. How the core reads the sidecar's l
   words of the language stay words (Portuguese « o projeto e o prazo » is not turned into
   « EO »): `a` and `y` in every language (and when absent), plus `e o u` in `es`, `e i o` in
   `it`, `e o` in `pt` and `u` in `nl`.
+- `start` (macOS): when the user has not answered the microphone prompt yet, the sidecar does
+  not wait for the answer: it sends `state: listening`, captures everything but the microphone,
+  keeps handling every command (`stop`, `pause`, `aside`, `shutdown`…), and starts the microphone
+  when the answer comes (`mic_denied` if refused), unless the capture has stopped meanwhile. The
+  Linux sidecar has no prompt and starts the microphone at once.
 - `play` : joue le signal discret de détection d'une commande (`sound` : `detect`) sur la sortie
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the

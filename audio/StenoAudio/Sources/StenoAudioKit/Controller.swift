@@ -10,6 +10,7 @@ actor Controller {
     private let output: Output
     private let models: SpeechModels
     private let permissions = PermissionsTracker()
+    private let microphone: MicrophoneAuthorization
     private let monitor = CallMonitor()
     private let deviceWatcher = AudioDeviceWatcher()
     private let feedback = FeedbackPlayer()
@@ -25,9 +26,12 @@ actor Controller {
     private var captureRequest: [String] = []
     private var shuttingDown = false
 
-    init(output: Output, backend: SpeechBackend = FluidAudioBackend()) {
+    init(output: Output, backend: SpeechBackend = FluidAudioBackend(),
+         microphone: MicrophoneAuthorization = .system)
+    {
         self.output = output
         self.models = SpeechModels(backend: backend)
+        self.microphone = microphone
     }
 
     /// Démarrage : `ready`, `permissions`, `devices`, surveillance des apps et des
@@ -205,10 +209,35 @@ actor Controller {
             Log.warn("start.apps : app(s) non surveillée(s) ignorée(s) : \(selection.unknown.joined(separator: ", "))")
         }
         s.setMicMuted(micMuted)
+        let micPermission = microphone.status()
         // Acknowledge the new session before its audio callbacks can emit segments.
         output.send(.state(.listening))
-        await s.start(tapSource: tapSource(for: snapshot))
+        s.start(tapSource: tapSource(for: snapshot), micPermission: micPermission)
+        if micPermission == .unknown {
+            // The macOS prompt waits for the user, maybe behind other windows: the command loop
+            // must not wait with it, or stop, pause, aside and shutdown would all queue up behind
+            // it. The rest of the capture runs meanwhile; the microphone starts with the answer.
+            Log.info("microphone access not answered yet: capture started without the microphone until the macOS prompt is answered")
+            let request = microphone.request
+            Task { [weak self, weak s] in
+                let answer = await request()
+                guard let s else { return }
+                await self?.microphoneAnswered(answer, for: s)
+            }
+        }
         Log.info("capture démarrée (micro \(inputSelection.label), \(options.room ? "présentiel" : "apps " + selection.apps.map(\.id).joined(separator: ", ")), silence \(options.silenceMs) ms, vocabulaire \(options.vocabulary.count) mots, audio \(options.keepAudio ? "conservé" : "non conservé"))")
+    }
+
+    /// Starts the microphone of `s` once the user has answered the prompt, if `s` is still the
+    /// running capture (a capture stopped meanwhile starts nothing and reports nothing).
+    private func microphoneAnswered(_ answer: PermissionValue, for s: CaptureSession) {
+        guard session === s, !shuttingDown else {
+            Log.info("microphone access answered (\(answer.rawValue)) after the capture stopped: nothing to start")
+            return
+        }
+        Log.info("microphone access answered (\(answer.rawValue))")
+        // The microphone chosen meanwhile (`set_input`) wins over the one of `start`.
+        s.startMic(permission: answer, inputDevice: inputSelection.uid)
     }
 
     private func stop() async {
