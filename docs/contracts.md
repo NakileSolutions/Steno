@@ -1872,7 +1872,11 @@ The short commands, each with its own time limit (15 s for `--version`, 60 s for
   beyond, ending with `…`); a name empty once cleaned is the id.
 - Connectors (`mcp list`): each name on a single line, never cut, since it selects the connector's
   tools: a name empty or longer than 200 characters once cleaned is left out, as is a repeated one;
-  then the first 200.
+  then the first 200. The list is read from standard output, from standard error only when
+  standard output is empty. A list that cannot be read (failed exit, timeout, CLI not started)
+  changes no stored connector: `refresh_connectors` fails with « Connecteurs non relus (état
+  précédent conservé) : … » (“Connectors not refreshed (previous state kept): …”), ending with
+  the end of standard error (else of standard output) on a single line, its last 600 characters.
 - `mcp add`, `mcp remove` and `mcp get`: whether they succeeded; on a failure, the last line that
   is not empty of standard error (else of standard output), on a single line of at most 300
   characters. Of a successful `mcp get`, only the registered command line is read: the first
