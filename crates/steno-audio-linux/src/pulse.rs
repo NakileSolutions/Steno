@@ -13,10 +13,15 @@
 //! - la lecture d'un court signal sur une sortie donnée.
 //!
 //! Si le serveur disparaît (redémarrage de PipeWire), le thread se reconnecte toutes les 2 s.
+//!
+//! Once connected, the thread sleeps in `poll` until the sound server or a request needs it: a
+//! request wakes the main loop up through [`Waker`] (`pa_mainloop_wakeup`), so an idle sidecar
+//! does not wake up every few milliseconds to look for requests.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -26,7 +31,8 @@ use pa::callbacks::ListResult;
 use pa::context::subscribe::{Facility, InterestMaskSet};
 use pa::context::{Context, FlagSet as CtxFlags, State as CtxState};
 use pa::def::BufferAttr;
-use pa::mainloop::standard::Mainloop;
+use pa::mainloop::api::{MainloopInner, MainloopInnerType};
+use pa::mainloop::standard::{Mainloop, MainloopInternal};
 use pa::proplist::Proplist;
 use pa::sample::{Format, Spec};
 use pa::stream::{FlagSet as StreamFlags, PeekResult, SeekMode, State as StreamState, Stream};
@@ -124,8 +130,85 @@ enum Req {
 /// Poignée vers le thread PulseAudio (clonable, `Send`).
 #[derive(Clone)]
 pub(crate) struct Pulse {
+    // Declared before `_last`: the last handle drops its sender first, then wakes the thread,
+    // which then finds the request channel closed and disconnects.
     tx: Sender<Req>,
-    next_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    next_id: Arc<std::sync::atomic::AtomicU64>,
+    waker: Waker,
+    _last: Arc<WakeOnDrop>,
+}
+
+/// Wakes the PulseAudio thread up when the last [`Pulse`] handle is dropped.
+struct WakeOnDrop(Waker);
+
+impl Drop for WakeOnDrop {
+    fn drop(&mut self) {
+        self.0.wake();
+    }
+}
+
+// The one libpulse function the binding offers only on `&mut Mainloop` (owned by the PulseAudio
+// thread), declared here to call it from the other threads.
+// SAFETY: the signature is the one of `<pulse/mainloop.h>`: `void pa_mainloop_wakeup(pa_mainloop *m)`,
+// with `MainloopInternal` being libpulse-sys's `pa_mainloop` as the binding re-exports it.
+#[expect(unsafe_code, reason = "declares pa_mainloop_wakeup, from the libpulse that libpulse-binding already links")]
+unsafe extern "C" {
+    fn pa_mainloop_wakeup(m: *mut MainloopInternal);
+}
+
+/// The main loop of the current connection, as a raw pointer other threads can wake up.
+struct LoopPtr(*mut MainloopInternal);
+
+// SAFETY: the pointer is only ever passed to `pa_mainloop_wakeup`, which libpulse provides to
+// interrupt a poll from another thread: it writes one byte to the loop's wakeup pipe, whose file
+// descriptor is set when the loop is created and never changes. It is only used under the
+// `Waker` mutex while it is set, and `LoopGuard` withdraws it before the main loop can be freed.
+#[expect(unsafe_code, reason = "a raw main loop pointer is not Send; only pa_mainloop_wakeup, made for other threads, uses it")]
+unsafe impl Send for LoopPtr {}
+
+/// Wakes the main loop of the current connection, from any thread; does nothing while there is
+/// none (connecting, or waiting to reconnect: the thread then waits on its request channel).
+#[derive(Clone, Default)]
+pub(crate) struct Waker(Arc<Mutex<Option<LoopPtr>>>);
+
+impl Waker {
+    pub(crate) fn wake(&self) {
+        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ptr) = slot.as_ref() {
+            ptr.wake();
+        }
+    }
+}
+
+impl LoopPtr {
+    #[expect(unsafe_code, reason = "calls pa_mainloop_wakeup, the libpulse call meant for other threads")]
+    fn wake(&self) {
+        // SAFETY: `self.0` is a live main loop: a `LoopPtr` only exists in the `Waker` slot
+        // between `LoopGuard::new` and its drop, which hold an `Rc` of the loop, and this runs
+        // with the slot's mutex held (see `Waker::wake`), so the guard cannot withdraw it and
+        // the loop cannot be freed meanwhile. `pa_mainloop_wakeup` may be called from any thread.
+        unsafe { pa_mainloop_wakeup(self.0) }
+    }
+}
+
+/// Publishes the main loop of a connection to the [`Waker`] for as long as it lives.
+struct LoopGuard {
+    waker: Waker,
+    /// Keeps the main loop alive until the pointer is withdrawn (fields drop after `drop`).
+    _inner: Rc<MainloopInner<MainloopInternal>>,
+}
+
+impl LoopGuard {
+    fn new(waker: &Waker, ml: &Mainloop) -> LoopGuard {
+        *waker.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(LoopPtr(ml._inner.get_ptr()));
+        LoopGuard { waker: waker.clone(), _inner: Rc::clone(&ml._inner) }
+    }
+}
+
+impl Drop for LoopGuard {
+    fn drop(&mut self) {
+        *self.waker.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -135,18 +218,25 @@ impl Pulse {
     pub(crate) fn start() -> (Pulse, Receiver<PulseEvent>) {
         let (tx, rx) = unbounded();
         let (ev_tx, ev_rx) = unbounded();
+        let waker = Waker::default();
+        let thread_waker = waker.clone();
         #[expect(
             clippy::expect_used,
             reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
         )]
-        std::thread::Builder::new().name("steno.pulse".into()).spawn(move || run(rx, ev_tx)).expect("thread PulseAudio");
-        (Pulse { tx, next_id: Default::default() }, ev_rx)
+        std::thread::Builder::new().name("steno.pulse".into()).spawn(move || run(rx, ev_tx, thread_waker)).expect("thread PulseAudio");
+        (Pulse::new(tx, waker), ev_rx)
+    }
+
+    fn new(tx: Sender<Req>, waker: Waker) -> Pulse {
+        Pulse { tx, next_id: Default::default(), _last: Arc::new(WakeOnDrop(waker.clone())), waker }
     }
 
     fn send(&self, req: Req) -> Result<()> {
         if self.tx.send(req).is_err() {
             bail!("thread PulseAudio arrêté");
         }
+        self.waker.wake();
         Ok(())
     }
 
@@ -187,12 +277,12 @@ impl Pulse {
     }
 
     pub(crate) fn close(&self, id: u64) {
-        let _ = self.tx.send(Req::Close(id));
+        let _ = self.send(Req::Close(id));
     }
 
     /// Joue des échantillons mono sur une sortie (`None` = défaut). Ne bloque pas.
     pub(crate) fn play(&self, device: Option<String>, samples: Vec<f32>, rate: u32) {
-        let _ = self.tx.send(Req::Play { device, samples, rate });
+        let _ = self.send(Req::Play { device, samples, rate });
     }
 }
 
@@ -211,7 +301,8 @@ fn node_props(name: &str, p: &Proplist, driver: Option<&str>) -> NodeProps {
         name: name.to_string(),
         bus: prop(p, "device.bus"),
         api: prop(p, "device.api"),
-        form_factor: prop(p, "device.form_factor"),
+        // PipeWire spells the key with a hyphen; pipewire-pulse may pass it through as is.
+        form_factor: prop(p, "device.form_factor").or_else(|| prop(p, "device.form-factor")),
         class: prop(p, "device.class"),
         driver: driver.map(String::from).or_else(|| prop(p, "node.driver")),
         profile: prop(p, "device.profile.name"),
@@ -229,11 +320,11 @@ fn client_props(p: &Proplist) -> (Option<u32>, Option<String>, Option<String>, V
     (pid, binary, name, ids)
 }
 
-fn run(rx: Receiver<Req>, events: Sender<PulseEvent>) {
+fn run(rx: Receiver<Req>, events: Sender<PulseEvent>, waker: Waker) {
     let mut announced_down = false;
     loop {
         let mut connected = false;
-        let result = session(&rx, &events, &mut connected);
+        let result = session(&rx, &events, &waker, &mut connected);
         if connected {
             announced_down = false;
         }
@@ -270,8 +361,10 @@ fn fail(req: Req) {
 }
 
 /// Une connexion : renvoie `Ok` quand le canal de requêtes est fermé, `Err` si le serveur est perdu.
-fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool) -> Result<()> {
+fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, waker: &Waker, connected: &mut bool) -> Result<()> {
     let mut ml = Mainloop::new().ok_or_else(|| anyhow!("boucle PulseAudio"))?;
+    // Requests are answered with an error until the connection is ready (`run` does the same
+    // between connections), so the thread does not need waking up before.
     let mut pl = Proplist::new().ok_or_else(|| anyhow!("proplist"))?;
     let _ = pl.set_str("application.name", "Sténo");
     let _ = pl.set_str("application.id", "app.getsteno.steno");
@@ -280,7 +373,8 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool
     ctx.borrow_mut().connect(None, CtxFlags::NOFLAGS, None).map_err(|e| anyhow!("connexion : {e}"))?;
     let started = std::time::Instant::now();
     loop {
-        iterate(&mut ml)?;
+        // Connecting (10 s at most): the state is checked every 20 ms.
+        iterate(&mut ml, Some(MicroSeconds(20_000)))?;
         match ctx.borrow().get_state() {
             CtxState::Ready => break,
             CtxState::Failed | CtxState::Terminated => return Err(anyhow!("connexion refusée")),
@@ -316,9 +410,10 @@ fn session(rx: &Receiver<Req>, events: &Sender<PulseEvent>, connected: &mut bool
     let mut streams: HashMap<u64, Open> = HashMap::new();
     let ended: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(vec![]));
     let mut players: Vec<Rc<RefCell<Stream>>> = vec![];
+    let _guard = LoopGuard::new(waker, &ml);
 
     loop {
-        iterate(&mut ml)?;
+        wait_for_work(&mut ml, rx)?;
         if !matches!(ctx.borrow().get_state(), CtxState::Ready) {
             for id in streams.keys() {
                 let _ = events.send(PulseEvent::StreamEnded(*id));
@@ -427,8 +522,23 @@ impl Server for Live<'_> {
     }
 }
 
-fn iterate(ml: &mut Mainloop) -> Result<()> {
-    ml.prepare(Some(MicroSeconds(20_000))).map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
+/// One main loop iteration, polling at most `timeout` (`None`: until an event or a wakeup).
+fn iterate(ml: &mut Mainloop, timeout: Option<MicroSeconds>) -> Result<()> {
+    ml.prepare(timeout).map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
+    ml.poll().map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
+    ml.dispatch().map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
+    Ok(())
+}
+
+/// One main loop iteration that sleeps until the sound server sends something or a request
+/// arrives (the sender wakes the loop up, [`Waker`]).
+fn wait_for_work(ml: &mut Mainloop, rx: &Receiver<Req>) -> Result<()> {
+    ml.prepare(None).map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
+    // A request sent since the channel was last emptied may have had its wakeup cleared by
+    // `prepare`: wake the loop up again so `poll` returns at once. A later one wakes it itself.
+    if !rx.is_empty() {
+        ml.wakeup();
+    }
     ml.poll().map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
     ml.dispatch().map_err(|e| anyhow!("boucle PulseAudio : {e}"))?;
     Ok(())
@@ -738,6 +848,78 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex, Weak};
 
+    /// Runs [`wait_for_work`] once on a fresh main loop (no sound server needed) in a thread, with
+    /// the loop published to `waker`, after `before` ran there; the receiver gets `()` once
+    /// `wait_for_work` returns. Answers `ready` once the thread is about to wait.
+    fn waiting_loop(waker: Waker, rx: Receiver<Req>, before: impl FnOnce() + Send + 'static) -> (Receiver<()>, Receiver<()>) {
+        let (ready_tx, ready) = bounded(1);
+        let (done_tx, done) = bounded(1);
+        std::thread::spawn(move || {
+            let mut ml = Mainloop::new().unwrap();
+            let _guard = LoopGuard::new(&waker, &ml);
+            before();
+            ready_tx.send(()).unwrap();
+            wait_for_work(&mut ml, &rx).unwrap();
+            let _ = done_tx.send(());
+        });
+        (ready, done)
+    }
+
+    #[test]
+    fn a_request_wakes_the_idle_main_loop_up() {
+        let waker = Waker::default();
+        let (tx, rx) = unbounded();
+        let pulse = Pulse::new(tx, waker.clone());
+        let (ready, done) = waiting_loop(waker, rx.clone(), || {});
+        ready.recv().unwrap();
+        // The loop sleeps without a timeout: only the request's wakeup ends its poll.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(done.try_recv().is_err(), "the idle loop woke up on its own");
+        pulse.close(7);
+        assert!(done.recv_timeout(Duration::from_secs(5)).is_ok(), "the request did not wake the loop up");
+        assert!(matches!(rx.try_recv(), Ok(Req::Close(7))));
+    }
+
+    #[test]
+    fn a_request_queued_before_the_wait_does_not_wait() {
+        let (tx, rx) = unbounded();
+        // Queued without any wakeup (no loop published yet): the wait must notice it.
+        let pulse = Pulse::new(tx, Waker::default());
+        pulse.close(3);
+        let (_ready, done) = waiting_loop(Waker::default(), rx, || {});
+        assert!(done.recv_timeout(Duration::from_secs(5)).is_ok(), "a queued request waited for a sound server event");
+    }
+
+    #[test]
+    fn dropping_the_last_handle_wakes_the_loop_up_to_disconnect() {
+        let waker = Waker::default();
+        let (tx, rx) = unbounded();
+        let pulse = Pulse::new(tx, waker.clone());
+        let copy = pulse.clone();
+        let (ready, done) = waiting_loop(waker, rx.clone(), || {});
+        ready.recv().unwrap();
+        drop(copy);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(done.try_recv().is_err(), "a handle is left: nothing to do");
+        drop(pulse);
+        assert!(done.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(matches!(rx.try_recv(), Err(crossbeam_channel::TryRecvError::Disconnected)));
+    }
+
+    #[test]
+    fn the_waker_forgets_a_main_loop_that_is_gone() {
+        let waker = Waker::default();
+        waker.wake(); // no loop yet: nothing happens
+        {
+            let ml = Mainloop::new().unwrap();
+            let _guard = LoopGuard::new(&waker, &ml);
+            assert!(waker.0.lock().unwrap().is_some());
+            waker.wake();
+        }
+        assert!(waker.0.lock().unwrap().is_none());
+        waker.wake();
+    }
+
     /// A recording stream of [`FakeServer`]: like a real stream keeps its read callback, it
     /// keeps the data sink until it is closed.
     struct FakeStream {
@@ -818,7 +1000,7 @@ mod tests {
     #[test]
     fn open_that_times_out_queues_a_close_for_its_id() {
         let (tx, rx) = unbounded();
-        let pulse = Pulse { tx, next_id: Default::default() };
+        let pulse = Pulse::new(tx, Waker::default());
         let (data, _alive) = sink();
         assert!(pulse.open_within(RecordSource::Source(None), data, Duration::from_millis(10)).is_err());
 

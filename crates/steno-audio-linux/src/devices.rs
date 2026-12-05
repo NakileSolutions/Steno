@@ -53,15 +53,22 @@ pub(crate) fn transport(p: &NodeProps) -> &'static str {
     "other"
 }
 
-/// Casque ou écouteurs : port actif « headphones » / « headset » (prise jack), type d'appareil
-/// (`device.form_factor`), ou sortie Bluetooth (presque toujours des écouteurs en réunion).
+/// Headphones or headset: active port "headphones" / "headset" (jack), then the device type
+/// (`device.form_factor`), which wins over the transport: a Bluetooth speaker is a loudspeaker.
+/// Only a Bluetooth output that publishes no known form factor is assumed to be headphones.
 pub(crate) fn is_headphones(p: &NodeProps, active_port: Option<&str>) -> bool {
     let port = active_port.unwrap_or("").to_lowercase();
-    let ff = p.form_factor.as_deref().unwrap_or("").to_lowercase();
-    port.contains("headphone")
-        || port.contains("headset")
-        || matches!(ff.as_str(), "headphone" | "headset" | "hands-free" | "handset")
-        || transport(p) == "bluetooth"
+    if port.contains("headphone") || port.contains("headset") || port.contains("hands-free") || port.contains("handsfree") {
+        return true;
+    }
+    // Without `device.form_factor`, PulseAudio's Bluetooth port name still carries the device
+    // type (`speaker-output`, `headset-output`…).
+    let ff = p.form_factor.as_deref().map(str::to_lowercase).unwrap_or_else(|| port.strip_suffix("-output").unwrap_or("").to_string());
+    match ff.as_str() {
+        "headphone" | "headset" | "hands-free" | "handset" => true,
+        "speaker" | "computer" | "hifi" | "portable" | "car" | "tv" | "internal" | "webcam" => false,
+        _ => transport(p) == "bluetooth",
+    }
 }
 
 /// Tri stable et déterministe : défaut d'abord, puis nom (ordre naturel), puis identifiant.
@@ -148,6 +155,28 @@ mod tests {
         assert!(!is_headphones(&internal, Some("analog-output-speaker")));
         assert!(is_headphones(&internal, Some("analog-output-headphones")));
         assert!(is_headphones(&NodeProps { name: "bluez_output.AA_BB.1".into(), api: Some("bluez5".into()), ..Default::default() }, None));
+        // Bluetooth: the form factor wins over the transport (speakers keep echo cancellation).
+        let bt = |ff: &str| NodeProps {
+            name: "bluez_output.AA_BB.1".into(),
+            api: Some("bluez5".into()),
+            form_factor: Some(ff.into()),
+            ..Default::default()
+        };
+        for speaker in ["speaker", "Speaker", "portable", "hifi", "car", "tv", "computer"] {
+            assert!(!is_headphones(&bt(speaker), None), "{speaker}");
+            assert!(!is_headphones(&bt(speaker), Some("speaker-output")), "{speaker}");
+        }
+        for headset in ["headset", "headphone", "hands-free", "handset"] {
+            assert!(is_headphones(&bt(headset), None), "{headset}");
+        }
+        assert!(is_headphones(&bt("unknown"), None));
+        // PulseAudio names a Bluetooth output port after the device type.
+        let bare = NodeProps { name: "bluez_sink.AA_BB.a2dp_sink".into(), bus: Some("bluetooth".into()), ..Default::default() };
+        assert!(is_headphones(&bare, Some("headset-output")));
+        assert!(is_headphones(&bare, Some("handsfree-output")));
+        assert!(!is_headphones(&bare, Some("speaker-output")));
+        assert!(is_headphones(&bare, Some("bluetooth-output")));
+        assert!(is_headphones(&bare, None));
         assert!(is_headphones(
             &NodeProps {
                 name: "alsa_output.usb-Jabra".into(),

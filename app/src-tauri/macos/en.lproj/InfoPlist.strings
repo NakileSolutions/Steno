@@ -1,0 +1,8 @@
+/* English texts of the macOS permission prompts (keys of Info.plist). Shipped in
+   Steno.app/Contents/Resources/en.lproj by `bundle.macOS.files` in tauri.conf.json; keep in
+   sync with fr.lproj/InfoPlist.strings and Info.plist. */
+"NSCalendarsFullAccessUsageDescription" = "Sténo reads your upcoming meetings and their attendees to prepare the minutes and name the participants. Nothing in your calendar is changed.";
+"NSCalendarsUsageDescription" = "Sténo reads your upcoming meetings and their attendees to prepare the minutes and name the participants. Nothing in your calendar is changed.";
+"NSMicrophoneUsageDescription" = "Sténo transcribes your voice during your meetings (Teams, Zoom, Slack, Google Meet…), entirely on this Mac.";
+"NSAudioCaptureUsageDescription" = "Sténo transcribes the sound of your meetings (the other participants), entirely on this Mac.";
+"NSAppleEventsUsageDescription" = "Sténo reads the title of the current meeting in your call app.";

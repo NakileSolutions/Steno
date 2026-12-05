@@ -3,7 +3,7 @@
   import { api } from '../../lib/api';
   import type { MeetingDetail, Note } from '../../lib/types';
   import { time } from '../../lib/format';
-  import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, refocusList, toast, toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { modKey } from '../../lib/platform';
@@ -14,6 +14,8 @@
   // What the user typed in a note and has not saved yet, by note id. The field shows it instead
   // of the note's text, so a reload of the meeting (a new `detail`) never overwrites it.
   let edits = $state<Record<number, string>>({});
+  let list: HTMLElement | undefined = $state();
+  let newNote: HTMLTextAreaElement | undefined = $state();
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
@@ -54,7 +56,10 @@
     try {
       await api.deleteNote(n.id);
       delete edits[n.id];
+      const index = detail.notes.findIndex((x) => x.id === n.id);
       detail.notes = detail.notes.filter((x) => x.id !== n.id);
+      // The focused button went with its note: focus the next note's, else the new note field.
+      await refocusList(list, '[data-remove]', index, newNote);
     } catch (err) {
       toastError(err);
     }
@@ -91,7 +96,7 @@
 
 <div class="wrap">
   <p class="faint small intro"><Icon name="info" size={13} />{t('Vos notes sont fusionnées dans le compte rendu (section « Mes notes »). Les modifications sont enregistrées en quittant le champ.')}</p>
-  <ul class="notes">
+  <ul class="notes" bind:this={list}>
     {#each detail.notes as n (n.id)}
       <li>
         <div class="meta">
@@ -99,7 +104,7 @@
           {#if n.source === 'voice'}<span class="src" title={t('Dictée à Sténo')}><Icon name="mic" size={11} /></span>{/if}
         </div>
         <textarea class="note" rows="1" value={edits[n.id] ?? n.text} oninput={(e) => (edits[n.id] = e.currentTarget.value)} onblur={() => save(n.id)} use:grow aria-label={t('Note de {time}', { time: time(n.ts) })}></textarea>
-        <button class="btn ghost sm icon del" onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        <button class="btn ghost sm icon del" data-remove onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}
   </ul>
@@ -107,6 +112,7 @@
     <textarea
       class="input"
       rows="2"
+      bind:this={newNote}
       bind:value={draft}
       placeholder={t('Ajouter une note…  ({k} pour enregistrer)', { k: `${modKey}↩` })}
       aria-label={t('Nouvelle note')}

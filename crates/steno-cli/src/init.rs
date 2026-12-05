@@ -8,16 +8,28 @@ use steno_core::model::CorrelationMode;
 
 /// Asks a question; an empty answer is `default`. The end of the input stops the wizard (an error)
 /// instead of taking the default of every remaining question, test call included.
-fn ask(q: &str, default: &str) -> std::io::Result<String> {
+async fn ask(q: &str, default: &str) -> std::io::Result<String> {
     out!("{q}{} ", if default.is_empty() { String::new() } else { format!(" [{default}]") })?;
     std::io::stdout().flush()?;
-    let mut s = String::new();
-    if std::io::stdin().read_line(&mut s)? == 0 {
+    let s = read_line().await?;
+    if s.is_empty() {
         outln!()?;
         return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "entrée terminée : assistant interrompu"));
     }
     let s = s.trim().to_string();
     Ok(if s.is_empty() { default.to_string() } else { s })
+}
+
+/// One line of the standard input (empty at its end), read on a thread of its own: the wizard keeps
+/// waiting asynchronously, so that Ctrl+C stops it at a question too (`steno init` waits for the
+/// stop signal next to it, see `until_stopped`). A reader still waiting then ends with the process.
+async fn read_line() -> std::io::Result<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = tx.send(std::io::stdin().read_line(&mut line).map(|_| line));
+    });
+    rx.await.map_err(|e| std::io::Error::other(format!("standard input reader stopped: {e}")))?
 }
 
 /// Agent named by `answer`, among `(id, name)` in the order of the list shown: its number in
@@ -44,8 +56,8 @@ fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
     }
 }
 
-fn yes(q: &str, default: bool) -> std::io::Result<bool> {
-    let a = ask(&format!("{q} ({})", if default { "O/n" } else { "o/N" }), "")?.to_lowercase();
+async fn yes(q: &str, default: bool) -> std::io::Result<bool> {
+    let a = ask(&format!("{q} ({})", if default { "O/n" } else { "o/N" }), "").await?.to_lowercase();
     Ok(if a.is_empty() { default } else { a.starts_with('o') || a.starts_with('y') })
 }
 
@@ -90,17 +102,18 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     let choices: Vec<(&str, &str)> = agents.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
     let ids = choices.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ");
     s.agent.provider = loop {
-        let choice = ask("   Agent à utiliser (numéro, nom ou identifiant)", &default)?;
+        let choice = ask("   Agent à utiliser (numéro, nom ou identifiant)", &default).await?;
         match agent_choice(&choices, &choice) {
             Some(id) => break id.to_string(),
             None => outln!("   ❌ agent inconnu : {choice}. Réponses acceptées : le numéro, le nom ou l'identifiant ({ids})")?,
         }
     };
     if s.agent.provider == "custom" {
-        s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {effort}, {run_dir})", &s.agent.custom_command)?;
+        s.agent.custom_command =
+            ask("   Modèle de commande ({prompt_file}, {model}, {effort}, {run_dir})", &s.agent.custom_command).await?;
     }
     s = core.save_settings(s)?;
-    if yes("   Tester l'agent maintenant (un petit appel) ?", true)? {
+    if yes("   Tester l'agent maintenant (un petit appel) ?", true).await? {
         let (ok, msg, ms) = core.test_agent(&s.agent.provider).await?;
         outln!("   {} {msg} ({ms} ms)", if ok { "✅" } else { "❌" })?;
     }
@@ -109,7 +122,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     // 3. Dépôts
     outln!("3/6 — Dépôts lisibles par l'agent (lecture seule). Laisser vide pour terminer.")?;
     loop {
-        let p = ask("   Chemin d'un dépôt", "")?;
+        let p = ask("   Chemin d'un dépôt", "").await?;
         if p.is_empty() {
             break;
         }
@@ -120,7 +133,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
         }
         let abs = path.canonicalize()?;
         let label = abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let label = ask("   Libellé", &label)?;
+        let label = ask("   Libellé", &label).await?;
         core.db().add_repo(&abs.display().to_string(), &label)?;
         outln!("   ✅ ajouté")?;
     }
@@ -136,7 +149,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
                     outln!("   ❌ {} : l'agent ne sait pas bloquer ses outils d'écriture, non activable", c.name)?;
                     continue;
                 }
-                let on = yes(&format!("   Activer « {} » ({}) en direct et pour la corrélation ?", c.name, c.status), false)?;
+                let on = yes(&format!("   Activer « {} » ({}) en direct et pour la corrélation ?", c.name, c.status), false).await?;
                 core.db().update_connector(c.id, on, on)?;
             }
         }
@@ -148,7 +161,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     outln!("5/6 — Mot d'appel")?;
     let mut s = core.settings();
     loop {
-        let w = ask("   Mot d'appel", &s.voice.wake_word)?;
+        let w = ask("   Mot d'appel", &s.voice.wake_word).await?;
         let c = core.check_wake_word(&w, s.voice.strict)?;
         for e in &c.errors {
             outln!("   ❌ {e}")?;
@@ -164,7 +177,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
             for r in &v.rejected {
                 outln!("   Variante refusée « {} » : {}", r.variant, r.reason)?;
             }
-            s.voice.strict = yes("   Mode strict (« OK <mot> ») ?", s.voice.strict)?;
+            s.voice.strict = yes("   Mode strict (« OK <mot> ») ?", s.voice.strict).await?;
             break;
         }
     }
@@ -174,7 +187,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
     outln!("6/6 — Corrélation avec la codebase et les connecteurs")?;
     let modes = CorrelationMode::ALL.map(CorrelationMode::as_str);
     s.correlation.mode = loop {
-        let m = ask(&format!("   Mode : {}", modes.join(" / ")), s.correlation.mode.as_str())?;
+        let m = ask(&format!("   Mode : {}", modes.join(" / ")), s.correlation.mode.as_str()).await?;
         match correlation_choice(&m) {
             Some(mode) => break mode,
             None => outln!("   ❌ mode inconnu : {m}. Valeurs acceptées : {}", modes.join(", "))?,

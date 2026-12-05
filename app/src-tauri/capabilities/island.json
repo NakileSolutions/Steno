@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "island",
-  "description": "Island at the top centre of the screen while listening (macOS): follows the live events, reads the live state and the public transcript, stops listening and asks about the live meeting. No window control, no external links, no events sent to the other windows, no administration commands (refused by the commands themselves). Checked by src/window_capabilities.rs.",
+  "description": "Island at the top centre of the screen while listening (macOS): follows the live events, reads the live state and the public transcript, stops listening and asks about the live meeting. No window control, no external links, no events sent to the other windows, no administration commands (Sténo's own commands: only those listed in src/window_commands.rs). Checked by src/window_capabilities.rs.",
   "windows": ["island"],
   "permissions": [
     "core:event:allow-listen",

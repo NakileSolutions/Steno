@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
   import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents, toolBudgetUnenforced } from '../../lib/agents';
@@ -144,12 +145,10 @@
 {/if}
 
 {#if settings.agent.provider === 'custom'}
-  <div class="field">
-    <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{effort}'}</code> {t('(niveau de réflexion),')} <code>{'{run_dir}'}</code>. {t('Avec ou sans guillemets.')}</span></label>
-    <div class="field-body">
-      <input id="custom-cmd" class="input mono" bind:value={settings.agent.custom_command} placeholder={'mon-agent --print --input {prompt_file}'} />
-    </div>
-  </div>
+  <SettingsRow label={t('Commande')} for="custom-cmd">
+    {#snippet hint()}{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{effort}'}</code> {t('(niveau de réflexion),')} <code>{'{run_dir}'}</code>. {t('Avec ou sans guillemets.')}{/snippet}
+      <input id="custom-cmd" aria-describedby="custom-cmd-desc" class="input mono" bind:value={settings.agent.custom_command} placeholder={'mon-agent --print --input {prompt_file}'} />
+  </SettingsRow>
 {/if}
 
 <h2 class="group-title">{t('Modèles et réflexion')}</h2>
@@ -162,9 +161,7 @@
 
 <LocalModelsSection bind:settings />
 
-<div class="field">
-  <div class="field-label">{t('Limites')}</div>
-  <div class="field-body grid3">
+<SettingsRow label={t('Limites')} bodyClass="grid3">
     <label><span class="small muted">{t('Tâches IA en parallèle')}</span><input class="input" type="number" min="1" max="4" bind:value={settings.agent.max_parallel} /></label>
     <div class="cell">
       <label class="small muted" for="live-budget">{t('Appels d’outils par demande')}</label>
@@ -172,13 +169,10 @@
       <input id="live-budget" class="input" type="number" min="1" max="50" bind:value={settings.agent.live_tool_budget} aria-describedby={toolBudgetUnenforced(settings.agent) ? 'live-budget-hint' : undefined} />
     </div>
     <label><span class="small muted">{t('Contexte envoyé (secondes)')}</span><input class="input" type="number" min="10" max="900" step="10" bind:value={settings.agent.live_context_seconds} /></label>
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <label class="field-label" for="quota-backup">{t('Agent de secours si le quota est épuisé')}<span class="hint">{t('Quand le quota de votre agent est épuisé, le compte rendu, la corrélation, l’état du projet et la vérification des actions partent vers cet agent au lieu d’attendre. Jamais pour une réunion ou un projet confidentiel ; même politique en lecture seule.')}</span></label>
-  <div class="field-body">
-    <select id="quota-backup" class="input" value={settings.agent.quota_backup ?? ''} onchange={(e) => (settings.agent.quota_backup = e.currentTarget.value)}>
+<SettingsRow label={t('Agent de secours si le quota est épuisé')} hint={t('Quand le quota de votre agent est épuisé, le compte rendu, la corrélation, l’état du projet et la vérification des actions partent vers cet agent au lieu d’attendre. Jamais pour une réunion ou un projet confidentiel ; même politique en lecture seule.')} for="quota-backup">
+    <select id="quota-backup" aria-describedby="quota-backup-desc" class="input" value={settings.agent.quota_backup ?? ''} onchange={(e) => (settings.agent.quota_backup = e.currentTarget.value)}>
       <option value="">{t('Aucun : attendre le retour du quota')}</option>
       {#each sorted.filter((a) => (a.installed && a.id !== 'custom') || a.id === settings.agent.quota_backup) as a (a.id)}
         <option value={a.id}>{agentName(a.id, agents)}{a.installed ? '' : ` (${t('non installé')})`}</option>
@@ -187,20 +181,14 @@
     {#if settings.agent.quota_backup === 'local'}
       <p class="faint small" data-local-backup>{t('L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.')}</p>
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
 <h2 class="group-title">{t('Skills')}</h2>
-<div class="field">
-  <div class="field-label">{t('Pendant les recherches')}<span class="hint">{t('Claude Code : l’agent peut charger vos skills (Jira, Datadog, code…) pour aller droit aux bonnes requêtes. Toujours en lecture seule : un skill qui publie reste bloqué.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Pendant les recherches')} hint={t('Claude Code : l’agent peut charger vos skills (Jira, Datadog, code…) pour aller droit aux bonnes requêtes. Toujours en lecture seule : un skill qui publie reste bloqué.')}>
     <label class="check toggle"><span>{t('Utiliser mes skills')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.agent.use_skills} /></label>
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Sténo dans votre agent')}<span class="hint">{t('Donne à votre agent (Claude Code, Codex…) un skill et un accès en lecture seule à vos réunions : « refais le compte rendu d’hier au format client », « quelles sont mes actions ouvertes ? ».')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Sténo dans votre agent')} hint={t('Donne à votre agent (Claude Code, Codex…) un skill et un accès en lecture seule à vos réunions : « refais le compte rendu d’hier au format client », « quelles sont mes actions ouvertes ? ».')}>
     {#if skill}
       {#if skill.targets.length === 0 && skill.mcp.length === 0 && skill.manual.length === 0}
         <p class="faint small">{t('Aucun agent compatible trouvé (Claude Code, Codex…).')}</p>
@@ -232,16 +220,12 @@
     {:else}
       <p class="faint small">{t('Vérification…')}</p>
     {/if}
-  </div>
-</div>
+</SettingsRow>
 
-<div class="field">
-  <div class="field-label">{t('Clé API')}</div>
-  <div class="field-body">
+<SettingsRow label={t('Clé API')}>
     <label class="check toggle"><span>{t('Autoriser l’utilisation d’une clé API')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.agent.allow_api_key} /></label>
     <p class="faint small">{t('Désactivé par défaut : Sténo n’utilise que l’abonnement connecté dans le CLI. Une clé API peut entraîner une facturation.')}</p>
-  </div>
-</div>
+</SettingsRow>
 
 <style>
   .group-title { margin: 28px 0 8px 4px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); letter-spacing: 0.01em; }
@@ -272,8 +256,9 @@
   .help :global(.icon) { margin-top: 3px; color: var(--accent-text); flex: none; }
   .notice { display: flex; gap: 7px; align-items: flex-start; margin: 10px 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text-2); line-height: 1.5; }
   .notice :global(.icon) { margin-top: 3px; flex: none; color: var(--accent-text); }
-  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
-  .grid3 > label, .grid3 > .cell { display: flex; flex-direction: column; gap: 4px; }
+  /* The row is rendered by SettingsRow; its body is not scoped here, its contents are. */
+  :global(.field-body.grid3) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
+  :global(.field-body.grid3) > label, :global(.field-body.grid3) > .cell { display: flex; flex-direction: column; gap: 4px; }
   .skill-list { margin: 0 0 6px; padding-left: 18px; line-height: 1.6; }
   .skill-list code { font-size: 0.92em; }
 </style>

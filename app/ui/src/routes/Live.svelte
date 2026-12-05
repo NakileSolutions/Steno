@@ -12,7 +12,7 @@
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
-  import { promptDialog, scrollBehavior, toastError } from '../lib/ui.svelte';
+  import { promptDialog, refocusList, scrollBehavior, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -108,6 +108,12 @@
 
   /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
   const deletes = new SegmentDeletes();
+  let txSection: HTMLElement | undefined = $state();
+  function removeSegment(id: number, index: number) {
+    deletes.remove(id);
+    // The focused button went with its sentence: focus the next sentence's, else the transcript.
+    void refocusList(scroller, '[data-remove]', index, txSection);
+  }
 
   /** Donne un nom à un intervenant reconnu à la voix (« Intervenant 3 » → « Marie »). */
   async function renameSpeaker(label: string) {
@@ -483,7 +489,7 @@
     <ContextDialog meetingId={meeting.id} mode="edit" bind:open={ctxOpen} />
 
     <div class="body">
-      <section class="tx" aria-label={t('Transcription en direct')}>
+      <section class="tx" aria-label={t('Transcription en direct')} tabindex="-1" bind:this={txSection}>
         {#if loadFailed}
           <div class="loaderr" role="alert">
             <Icon name="warn" size={15} />
@@ -519,7 +525,7 @@
                     {#if seg.request_id}<span class="badge accent cmdtag"><Icon name="ask" size={11} /> {t('Demande')}</span>{/if}
                   </p>
                 </div>
-                <button class="del" onclick={() => deletes.remove(seg.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+                <button class="del" data-remove onclick={() => removeSegment(seg.id, i)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
               </li>
             {/each}
           </ol>
