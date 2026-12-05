@@ -409,6 +409,12 @@ Même protocole ; ce qui diffère :
   `call`. Le cœur n'en déduit **jamais** un démarrage : il met à jour `LiveState.call` et,
   si `audio.auto_detect_calls`, envoie une notification (« Appel Slack détecté… »).
 - La fin de l'appel (`call` avec `active: false`) n'arrête pas l'écoute.
+- Transcription that falls behind the meeting (slow or busy CPU): above 30 s between the end of an
+  utterance and its transcription, a recoverable `asr_failed` says so; at most 120 s of speech
+  waits per channel, beyond which the oldest utterances are dropped and a recoverable `asr_failed`
+  gives the seconds skipped (at most one of these two reports every 5 minutes per channel). After
+  `stop`, transcription goes on for at most 4 s, then the speech still waiting is reported the same
+  way, before `stopped`.
 
 Simulateur : `steno replay <fixture.jsonl> [--speed N] [--exit]` parle exactement ce protocole
 (il rejoue un fichier d'exemple). Comme le vrai sidecar, il annonce l'appel (Teams ou autre) tout de
