@@ -110,6 +110,9 @@
           "libc6 (>= 2.35)",
           "libpulse0"
         ],
+        "recommends": [
+          "catdoc"
+        ],
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",
         "files": {
