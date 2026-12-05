@@ -96,6 +96,7 @@ jobs:
           # The CI reporter is `line` (no HTML report): failure screenshots and error contexts
           # are written to test-results.
           path: app/ui/test-results
+          retention-days: 7
 
   lint:
     name: Format, lints and supply chain (rustfmt, clippy, rustdoc, cargo-deny)
@@ -217,10 +218,13 @@ jobs:
             echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
           fi
           steno-app --version && steno-audio --version && steno --help >/dev/null
+      # Kept for a week, like every artifact here: an unsigned build of a pull request, for
+      # trying it out, not a release (scripts/install.sh only installs signed releases).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: steno-deb
           path: target/release/bundle/deb/*.deb
+          retention-days: 7
 
   # macOS runs only when it matters: on demand, or when a pull request or a push to main
   # touches macOS code (Swift sidecar, Tauri app, or the core and CLI that it bundles), the

@@ -386,15 +386,16 @@ fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
     Ok(code)
 }
 
-async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<steno_core::model::Request> {
+/// The request once it is no longer queued or running; `None` when `timeout` seconds pass first.
+async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<Option<steno_core::model::Request>> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
     loop {
         let r = core.db().get_request(id)?.context("demande introuvable")?;
         if !matches!(r.status.as_str(), "queued" | "running") {
-            return Ok(r);
+            return Ok(Some(r));
         }
         if tokio::time::Instant::now() > deadline {
-            bail!("délai dépassé ; la demande continue dans l'app");
+            return Ok(None);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -473,25 +474,25 @@ async fn run() -> Result<ExitCode> {
             let r = if r.status == "queued" {
                 if core.db().app_is_running()? {
                     eprintln!("L'app Sténo traite la demande…");
-                    wait_request(&core, &r.id, timeout).await?
+                    wait_request(&core, &r.id, timeout).await?.context("délai dépassé ; la demande continue dans l'app")?
                 } else {
                     // Before the agent starts: a signal received from then on stops it.
                     let stop = shutdown_signal()?;
                     core.spawn_jobs_until_answered(&r.id);
                     let answered = until_stopped(stop, wait_request(&core, &r.id, timeout)).await;
-                    if answered.is_none() {
-                        // Cancelled, which stops its agent, rather than left `running` for the
-                        // app to send to the agent again at its next start.
-                        if let Err(e) = core.cancel_request(&r.id) {
-                            tracing::warn!("request {} not cancelled: {e:#}", r.id);
-                        }
+                    // Interrupted (Ctrl+C) or timed out: no one is left to answer it once this
+                    // process exits. Cancelled, which stops its agent, rather than left `running`
+                    // for the app to send to the agent again at its next start.
+                    if matches!(answered, None | Some(Ok(None)))
+                        && let Err(e) = core.cancel_request(&r.id)
+                    {
+                        tracing::warn!("request {} not cancelled: {e:#}", r.id);
                     }
-                    // Before the runtime is dropped: the job that answered ends its writes.
+                    // Before the runtime is dropped: the job that answered (or was cancelled)
+                    // ends its writes.
                     stop_core(&core).await;
-                    match answered {
-                        Some(answered) => answered?,
-                        None => return Ok(ExitCode::from(INTERRUPTED)),
-                    }
+                    let Some(answered) = answered else { return Ok(ExitCode::from(INTERRUPTED)) };
+                    answered?.context("délai dépassé : demande annulée")?
                 }
             } else {
                 r

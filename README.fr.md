@@ -12,6 +12,8 @@ Code, Codex, Gemini CLI, OpenCode…), avec votre abonnement, ou un modèle loca
 hors ligne. L'audio et la transcription ne sortent jamais de votre ordinateur, et **Sténo ne
 publie jamais rien** : il lit, vous publiez.
 
+*Visite en une minute (sous-titres en français) :*
+
 https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 
 ![Compte rendu](docs/screenshots/detail-compte-rendu-clair.png)
@@ -49,7 +51,7 @@ propose un message à coller dans le chat de l'appel. Détails dans
   (celle de l'interface par défaut) : fini le mélange français/anglais du direct.
 - **Intervenants** : identification en fin de réunion (« Intervenant 1, 2… »), renommables.
 - **Commandes vocales** : « *OK Sténo, cherche les erreurs Datadog sur ms-booking depuis
-  hier* », reconnues même en pleine phrase, ou en aparté (⌃⌥Espace maintenu ; sous Linux,
+  hier* », reconnues même en pleine phrase, en français ou en anglais, ou en aparté (⌃⌥Espace maintenu ; sous Linux,
   Ctrl+Alt+Espace en bascule). Réponse courte en notification, réponse complète et sourcée
   dans l'app. Avec Claude Code, l'agent peut s'appuyer sur **vos skills** (Jira, Datadog,
   code…), toujours en lecture seule.
@@ -444,7 +446,7 @@ suivante pour `update.log`).
 |---|---|
 | Barre de menu (barre d'état sous Linux) | Démarrer / arrêter l'écoute, réunion en présentiel, pause, micro coupé, dernières réponses, ouvrir Sténo |
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages · zoom ⌘+ / ⌘− / ⌘0 (Linux : Ctrl) |
-| Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (mot d'appel et verbes réglables) |
+| Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (français ou anglais ; mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau). Un raccourci impossible à enregistrer (pris par une autre app, mal écrit) est signalé une fois par une notification et n’est plus affiché dans le menu |
 | CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
@@ -464,10 +466,14 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
 
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
   temporaires sont supprimés une fois la réunion traitée : après le compte rendu, réussi ou en
-  échec, ou dès la fin d'une réunion confidentielle (rétention réglable, 0 jour par défaut).
+  échec, ou dès la fin d'une réunion confidentielle sans compte rendu local (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
   pas de compte.
+- **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
+  et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
+  texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
+  pas l'historique des autres CLI d'agent (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
 - **Sauvegardes** (copies complètes de la base, droits 600) dans le dossier `backups/` à côté
   d'elle : une par jour d'utilisation, gardée 7 jours au plus (moins avec une rétention des
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.
@@ -476,10 +482,6 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   Une sauvegarde qui échoue (disque plein…) n'empêche jamais la rétention ni la suppression des
   anciens fichiers audio ; vous êtes prévenu par une notification (une fois par jour) et
   `steno doctor` en donne la cause.
-- **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
-  et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
-  texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,
-  pas l'historique des autres CLI d'agent (périmètre exact dans [`SECURITY.md`](SECURITY.md)).
 - **Supprimer une réunion** supprime aussi les sessions que Claude Code et Codex en ont gardées
   dans leur propre historique (`~/.claude/projects/`, `~/.codex/sessions/`) ; l'historique des
   autres agents n'est pas nettoyé (voir `SECURITY.md`).
@@ -538,10 +540,24 @@ crates/steno-llm/   assistant de l'IA locale (`steno-llm`, llama.cpp) : rédige 
 crates/steno-cli/   CLI `steno` : ask, doctor, init, export, mcp, serve, replay, simulate
 app/src-tauri/       app Tauri 2 (barre de menu, notifications, raccourcis globaux)
 app/ui/              interface Svelte 5 + Vite
-agent/               consignes et procédures de l'agent, politique lecture seule
+agent/               consignes, procédures et skill de l'agent, politique lecture seule
 fixtures/            réunion synthétique de 45 min et faux CLI d'agent pour les tests
-docs/                contrats entre composants, adaptateurs d'agent, spikes
+docs/                contrats entre composants, adaptateurs d'agent, spikes, passation
 ```
+
+## Développement
+
+```bash
+make test        # Rust (unitaires, acceptation, perf), Swift (macOS), Vitest, Playwright
+make serve       # interface + vrai cœur dans le navigateur : l'adresse affichée (http://127.0.0.1:4180/?backend=http&token=…)
+make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent, dossier .dev-home)
+make dev         # app avec rechargement à chaud, sidecar simulé, faux agent
+cd app/ui && npm run dev   # l'interface seule, avec des données d'exemple
+```
+
+Les interfaces entre composants sont décrites dans [`docs/contracts.md`](docs/contracts.md),
+les CLI d'agent dans [`docs/adapters.md`](docs/adapters.md), le plan initial dans
+[`PLAN.md`](PLAN.md), l'état du projet dans [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ## FAQ
 
@@ -573,25 +589,16 @@ facturation à l'usage sans votre accord.
 modèles de transcription sont écrites pour chaque système (sidecar Swift sur macOS, PulseAudio /
 PipeWire sur Linux), et il n'en existe pas encore de version Windows.
 
-## Développement
-
-```bash
-make test        # Rust (unitaires, acceptation, perf), Swift (macOS), Vitest, Playwright
-make serve       # interface + vrai cœur dans le navigateur : l'adresse affichée (http://127.0.0.1:4180/?backend=http&token=…)
-make simulate    # rejoue la réunion d'exemple dans tout le pipeline (faux agent, dossier .dev-home)
-make dev         # app avec rechargement à chaud, sidecar simulé, faux agent
-cd app/ui && npm run dev   # l'interface seule, avec des données d'exemple
-```
-
-Les interfaces entre composants sont décrites dans [`docs/contracts.md`](docs/contracts.md),
-les CLI d'agent dans [`docs/adapters.md`](docs/adapters.md), le plan initial dans
-[`PLAN.md`](PLAN.md).
+## Contribuer
 
 Les contributions sont bienvenues : ouvrez une issue pour en discuter avant une grosse
 modification, et lancez `make test` avant de proposer une pull request. La branche `main`
 n'accepte que des pull requests dont la CI est verte et dont les commits sont **signés**
 (GPG ou SSH). Le code, les commits, les pull requests et la documentation technique sont en
-**anglais**. Comment contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md) (en anglais). Règles du projet, y compris pour les agents de développement (Claude Code,
+**anglais** (une partie des anciens documents et commentaires est encore en cours de traduction
+depuis le français).
+
+Comment contribuer : [`CONTRIBUTING.md`](CONTRIBUTING.md) (en anglais). Règles du projet, y compris pour les agents de développement (Claude Code,
 Codex…) : [`AGENTS.md`](AGENTS.md). Chaque participant respecte le
 [code de conduite](CODE_OF_CONDUCT.md) (en anglais). Publication d'une version : [`RELEASING.md`](RELEASING.md).
 
