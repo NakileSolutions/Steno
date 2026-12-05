@@ -264,7 +264,7 @@
   .sp {
     border: 0;
     background: transparent;
-    color: var(--c);
+    color: color-mix(in srgb, var(--c) 80%, var(--text));
     font: inherit;
     font-weight: 600;
     font-size: var(--fs-meta);
@@ -281,8 +281,8 @@
   .toolbar .sp { background: color-mix(in srgb, var(--c) 10%, transparent); padding-left: 3px; }
   .sp:hover { background: color-mix(in srgb, var(--c) 16%, transparent); }
   .who .sp { margin-left: -8px; height: 20px; }
-  .avatar.mini { width: 18px; height: 18px; font-size: 9.5px; --c: inherit; color: var(--c); }
-  .orig { font-weight: 500; opacity: 0.65; font-size: var(--fs-micro); }
+  .avatar.mini { width: 18px; height: 18px; font-size: 9.5px; --c: inherit; }
+  .orig { font-weight: 500; color: var(--text-2); font-size: var(--fs-micro); }
   .sp-input {
     height: 24px;
     width: 130px;

@@ -102,7 +102,7 @@
 
   /* Intervenants : teintes stables, lisibles sur les deux thèmes */
   --sp-me: #4f5ee8;
-  --sp-1: #0f8a8a;
+  --sp-1: #0b7a7a;
   --sp-2: #b0571f;
   --sp-3: #8a4fc8;
   --sp-4: #2a7d4f;
@@ -628,7 +628,7 @@ input[type='checkbox'].switch:focus-visible { outline: 2px solid var(--focus); o
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0;
-  color: var(--c, var(--text-2));
+  color: color-mix(in srgb, var(--c, var(--text-2)) 80%, var(--text));
   background: color-mix(in srgb, var(--c, var(--text-3)) 15%, var(--surface));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--text-3)) 28%, transparent);
   user-select: none;
