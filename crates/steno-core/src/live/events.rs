@@ -1,6 +1,7 @@
 //! Sidecar events: calls, segments, the wake word, asides and the periodic tick.
 
 use super::*;
+use crate::i18n::tr;
 
 impl Session {
     pub(super) async fn on_event(&mut self, ev: SidecarEvent) {
@@ -226,12 +227,29 @@ impl Session {
             None if active && !was_active && s.audio.auto_detect_calls && !self.title_excluded(title.as_deref()) => {
                 let shortcut = s.audio.shortcuts.toggle.clone();
                 let who = crate::settings::short_app_name(&conf);
+                let lang = s.lang();
+                let call_title = title.as_deref().map(|t| tr(lang, &format!("« {t} ». "), &format!("“{t}”. "))).unwrap_or_default();
+                // macOS shows the icon in the menu bar; Linux desktops in their tray.
+                let start = if cfg!(target_os = "macos") {
+                    tr(
+                        lang,
+                        &format!("Démarrer l'écoute : icône Sténo dans la barre de menus ou {shortcut}."),
+                        &format!("Start listening: Sténo icon in the menu bar or {shortcut}."),
+                    )
+                } else {
+                    tr(
+                        lang,
+                        &format!("Démarrer l'écoute : icône Sténo dans la zone de notification ou {shortcut}."),
+                        &format!("Start listening: Sténo icon in the system tray or {shortcut}."),
+                    )
+                };
                 self.inner.emit(CoreEvent::Notify {
-                    title: if conf.browser { "Appel détecté dans le navigateur".into() } else { format!("Appel {who} détecté") },
-                    body: format!(
-                        "{}Démarrer l'écoute : icône Sténo dans la barre de menus ou {shortcut}.",
-                        title.as_deref().map(|t| format!("« {t} ». ")).unwrap_or_default()
-                    ),
+                    title: if conf.browser {
+                        tr(lang, "Appel détecté dans le navigateur", "Call detected in the browser")
+                    } else {
+                        tr(lang, &format!("Appel {who} détecté"), &format!("{who} call detected"))
+                    },
+                    body: format!("{call_title}{start}"),
                     route: Some("/live".into()),
                 });
             }
