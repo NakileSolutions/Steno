@@ -2013,6 +2013,13 @@ on a single line (`steno_core::checked_line`). Unknown arguments are ignored. Th
 `to_ts` of `get_transcript` are RFC 3339 timestamps with an offset; one that is given (not absent,
 `null` or empty) but does not parse is a tool error, never dropped.
 
+`list_actions` and `list_decisions` answer one page, most recent meeting first (open actions
+before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "next_offset"}`.
+`offset` (default 0) and `limit` (default 100, at most 500, a larger one is lowered to 500; 0 is
+refused) are non-negative integers (a string of digits is accepted); `next_offset` is the `offset`
+of the next page, `null` on the last one. Confidential meetings are left out before the page is
+cut. `list_actions` also takes `from` / `to`, ISO dates of the meeting (included).
+
 ### Policy file
 
 The read-only policy reaches the agent's hook in three steps, each read with a bound.
