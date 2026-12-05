@@ -145,14 +145,24 @@
     }
   }
 
+  /** Enter or Escape removes the field: put focus back on the speaker button, not on `<body>`. */
+  async function refocus(key: string) {
+    await tick();
+    document.getElementById(`sp-btn-${key}`)?.focus();
+  }
+
   function editKey(e: KeyboardEvent) {
+    if (!editing) return;
+    const { key } = editing;
     if (e.key === 'Enter') {
       e.preventDefault();
       saveEdit();
+      refocus(key);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       editing = null;
+      refocus(key);
     }
   }
 </script>
@@ -173,7 +183,9 @@
     <button
       class="sp"
       style="--c: {speakerColor(label)}"
+      id="sp-btn-{key}"
       onclick={() => startEdit(label, key)}
+      aria-label={t('Renommer {name}', { name: speakerName(label, detail.speakers) })}
       title={label === 'Moi' ? t('Moi') : t('{label} — cliquer pour renommer', { label })}
     >
       {#if key.startsWith('bar-')}<span class="avatar mini" aria-hidden="true">{initial(speakerName(label, detail.speakers))}</span>{/if}
