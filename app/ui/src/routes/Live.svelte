@@ -478,6 +478,10 @@
       </aside>
     </div>
   </div>
+{:else if !live.ready}
+  <!-- Live state not read yet: claiming "not listening" or offering a title field that a
+       detected call or a running meeting would replace a moment later would be wrong. -->
+  <div class="idle" aria-busy="true"></div>
 {:else}
   <div class="idle">
     <div class="hero card">
