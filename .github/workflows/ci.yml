@@ -300,16 +300,39 @@ jobs:
         with:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
           components: clippy
+      # Same cache key as the Linux test job (see there): a cache made under another workspace
+      # manifest or Cargo configuration is never restored. It keeps the compiled dependencies
+      # and llama.cpp (built by steno-llm's build script), the slowest part of the job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      # SwiftPM's build folder, with FluidAudio checked out and compiled. A new Swift compiler
+      # (runner image update) or dependency set starts from a fresh folder: modules built by
+      # another compiler cannot be imported. Our own sources are rebuilt when they change.
+      - name: Swift compiler version (cache key)
+        id: swift
+        run: echo "version=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: audio/StenoAudio/.build
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.version }}-${{ hashFiles('audio/StenoAudio/Package.resolved', 'audio/StenoAudio/Package.swift') }}
+      # Debug builds: this job checks that the sidecar and the app build and that the Swift
+      # tests pass. `swift test` builds the debug configuration, which `make app PROFILE=debug`
+      # then reuses; the release profile (thin LTO, one codegen unit) is built by release.yml
+      # only, which uses no Rust or Swift cache.
       - name: Sidecar
         working-directory: audio/StenoAudio
-        run: swift build -c release && swift test
+        run: swift build && swift test
       - name: App
-        run: make app
+        run: make app PROFILE=debug
       # The Linux lint job never compiles the `cfg(target_os = "macos")` code. `make app` has
-      # just built what the workspace embeds (app/ui/dist and the sidecar binary).
+      # just built what the workspace embeds (app/ui/dist and the sidecar binary), in the
+      # debug profile clippy also uses: build scripts already run are not run again.
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
