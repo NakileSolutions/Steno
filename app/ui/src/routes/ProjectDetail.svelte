@@ -66,6 +66,19 @@
     { id: 'quick', label: tk('Notes et récapitulatifs') },
   ] as const;
   let attachId = $state('');
+  /** Meetings asked for at a time, in the Meetings tab and in the attach picker; a button asks for
+   * the next, older page. */
+  const PAGE = 100;
+  /** The last page of the project's meetings, or of the meetings without a project, was full:
+   * older ones may follow. */
+  let meetingsMore = $state(false);
+  let unassignedMore = $state(false);
+  /** Meetings without a project loaded so far, live ones included (`unassigned` leaves them out). */
+  let unassignedRows = 0;
+  let loadingMore = $state(false);
+  /** Whole pages covering `n` meetings: a reload keeps as many as are shown, so a list the user
+   * extended does not shrink under them. */
+  const pages = (n: number) => Math.max(PAGE, Math.ceil(n / PAGE) * PAGE);
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
   // Edited and not saved yet: a reload (event from another save) must not put the old text back.
@@ -82,16 +95,18 @@
     clearTimeout(reloadTimer);
     const mine = ++loadSeq;
     const saves = saveSeq;
+    const meetingRows = pages(meetings.length);
+    const freeRows = pages(unassignedRows);
     try {
       const [p, ms, rs, acts, decs, tl, s, free, rp, cn] = await Promise.all([
         api.getProject(id),
-        api.listMeetings({ projectId: id, limit: 500 }),
+        api.listMeetings({ projectId: id, limit: meetingRows }),
         api.listProjectReports(id),
         api.listActions({ projectId: id }),
         api.listDecisions(undefined, id),
         api.listReportTemplates(),
         api.getSettings() as Promise<Settings>,
-        api.listMeetings({ noProject: true, limit: 100 }),
+        api.listMeetings({ noProject: true, limit: freeRows }),
         api.listRepos().catch(() => [] as Repo[]),
         api.listConnectors().catch(() => [] as Connector[]),
       ]);
@@ -105,18 +120,49 @@
       if (mine !== loadSeq) return;
       if (saves === saveSeq && !draft) project = p;
       meetings = ms;
+      meetingsMore = ms.length === meetingRows;
       reports = rs;
       actions = acts;
       decisions = decs;
       templates = tl;
       defaultTemplate = s.report?.default_template ?? 'standard';
       unassigned = free.filter((m) => m.status !== 'live');
+      unassignedRows = free.length;
+      unassignedMore = free.length === freeRows;
       error = null;
     } catch (e) {
       // Only the first load replaces the page with the error: a failed reload keeps the page the
       // user is reading and editing, and says why. A reload overtaken by a later one says nothing.
       if (!project) error = e instanceof Error ? e.message : String(e);
       else if (mine === loadSeq) toastError(e);
+    }
+  }
+
+  /** Appends the next page of older meetings: the project's (Meetings tab) or the meetings without a
+   * project (attach picker). A reload that starts meanwhile wins: its answer covers the pages shown. */
+  async function loadOlder(which: 'project' | 'unassigned') {
+    const mine = loadSeq;
+    loadingMore = true;
+    try {
+      const page = await api.listMeetings(
+        which === 'project' ? { projectId: id, limit: PAGE, offset: meetings.length } : { noProject: true, limit: PAGE, offset: unassignedRows },
+      );
+      if (mine !== loadSeq) return;
+      // A meeting added meanwhile shifts the pages: never list one twice.
+      if (which === 'project') {
+        const ids = new Set(meetings.map((m) => m.id));
+        meetings = [...meetings, ...page.filter((m) => !ids.has(m.id))];
+        meetingsMore = page.length === PAGE;
+      } else {
+        const ids = new Set(unassigned.map((m) => m.id));
+        unassigned = [...unassigned, ...page.filter((m) => m.status !== 'live' && !ids.has(m.id))];
+        unassignedRows += page.length;
+        unassignedMore = page.length === PAGE;
+      }
+    } catch (e) {
+      toastError(e);
+    } finally {
+      loadingMore = false;
     }
   }
 
@@ -204,8 +250,14 @@
   const listening = $derived(isListening(live.s) || live.s.state === 'processing');
   const overLimit = $derived(!!project && project.doc_chars > project.doc_limit);
 
+  // Past meetings of the project: those loaded, or the project list's count while older pages are
+  // not loaded yet.
+  const pastCount = $derived.by(() => {
+    const loaded = meetings.filter((m) => m.status !== 'planned').length;
+    return meetingsMore ? Math.max(loaded, projects.list.find((p) => p.id === id)?.meeting_count ?? 0) : loaded;
+  });
   const counts = $derived({
-    meetings: meetings.filter((m) => m.status !== 'planned').length ? String(meetings.filter((m) => m.status !== 'planned').length) : '',
+    meetings: pastCount ? String(pastCount) : '',
     reports: reports.length ? String(reports.length) : '',
     actions: openActions.length ? String(openActions.length) : '',
     decisions: decisions.length ? String(decisions.length) : '',
@@ -404,7 +456,7 @@
 
   async function remove(withMeetings: boolean) {
     if (!project) return;
-    const n = meetings.length;
+    const n = pastCount + planned.length;
     const ok = await confirmDialog(
       withMeetings
         ? {
@@ -709,6 +761,9 @@
               {#each unassigned as m (m.id)}<option value={m.id}>{m.title ?? t('Réunion sans titre')} — {shortDate(m.started_at)}</option>{/each}
             </select>
             <button class="btn sm" onclick={attach} disabled={!attachId}>{t('Rattacher')}</button>
+            {#if unassignedMore}
+              <button class="btn ghost sm" onclick={() => loadOlder('unassigned')} disabled={loadingMore}>{t('Proposer des réunions plus anciennes')}</button>
+            {/if}
           </div>
         {/if}
         {#if planned.length}
@@ -736,6 +791,9 @@
             </div>
           {/each}
         {/each}
+        {#if meetingsMore}
+          <button class="btn ghost sm older" onclick={() => loadOlder('project')} disabled={loadingMore}>{t('Afficher les réunions plus anciennes')}</button>
+        {/if}
         {#if !meetings.length}
           <div class="empty"><Icon name="meetings" size={24} stroke={1.5} /><p>{t('Aucune réunion dans ce projet.')}</p>
             <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
@@ -1089,7 +1147,8 @@
   .tabs button[aria-selected='true'] .cnt { background: var(--accent-soft); color: var(--accent-text); }
   .panel { flex: 1; min-height: 0; padding: 20px 32px 48px; animation: appear var(--t) var(--ease); }
   .day { padding: 14px 0 6px; }
-  .attach { gap: 8px; margin-bottom: 8px; }
+  .attach { gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .older { display: flex; margin: 10px auto 0; }
   .attach .input { max-width: 420px; height: 30px; font-size: 12.5px; }
   .mrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; }
   .mrow:hover { background: var(--hover); }

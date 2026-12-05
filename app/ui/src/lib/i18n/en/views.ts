@@ -178,6 +178,7 @@ const en: Record<string, string> = {
   '{n} réunions trouvées': '{n} meetings found',
   'Aucune réunion pour l’instant.': 'No meetings yet.',
   'Afficher les réunions plus anciennes': 'Show older meetings',
+  'Proposer des réunions plus anciennes': 'Offer older meetings',
   'Direct': 'Live',
   'Compte rendu corrélé': 'Correlated summary',
   'Actions ouvertes': 'Open actions',
