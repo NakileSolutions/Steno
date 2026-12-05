@@ -96,21 +96,25 @@ fn public_decisions(mut list: Vec<Decision>, hidden: &HashSet<String>) -> Vec<De
     list
 }
 
+/// The result of tool `name`: always a JSON object, as MCP requires of `structuredContent` (a
+/// list comes under a key named after it: `{"actions": [...]}`).
 pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
     let project = project_arg(db, a)?;
     Ok(match name {
         "list_projects" => {
             let all = a.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false);
-            json!(
-                db.list_public_projects(all)?
-                    .into_iter()
-                    .map(|p| json!({
+            let projects: Vec<Value> = db
+                .list_public_projects(all)?
+                .into_iter()
+                .map(|p| {
+                    json!({
                         "id": p.project.id, "name": p.project.name, "context": p.project.context, "archived": p.project.archived,
                         "meeting_count": p.meeting_count, "open_actions": p.open_actions,
                         "last_meeting_at": p.last_meeting_at, "next_meeting_at": p.next_meeting_at
-                    }))
-                    .collect::<Vec<_>>()
-            )
+                    })
+                })
+                .collect();
+            json!({"projects": projects})
         }
         "get_project" => {
             let id = project.ok_or_else(|| anyhow::anyhow!("projet manquant"))?;
@@ -189,7 +193,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            serde_json::to_value(public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden))?
+            json!({"decisions": public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden)})
         }
         "list_actions" => {
             let hidden = db.confidential_meeting_ids()?;
@@ -200,7 +204,7 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
                 ..Default::default()
             })?;
             v.retain(|x| !hidden.contains(&x.meeting_id));
-            serde_json::to_value(v)?
+            json!({"actions": v})
         }
         "list_report_templates" => {
             let s = steno_core::settings::Settings::load(db)?;
@@ -353,6 +357,32 @@ mod tests {
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("réunion introuvable"));
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":5,"method":"nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
+    }
+
+    /// MCP 2025-06-18: a tool result's `structuredContent` is an object, never an array, whatever
+    /// the tool and even when it found nothing.
+    #[test]
+    fn structured_content_is_always_an_object() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        let args = json!({"id": "pub", "query": "Brindille", "project": null});
+        for tool in tools().as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            if name == "get_project" {
+                continue; // needs a project, checked below
+            }
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": name, "arguments": args}});
+            let r = &handle(&db, &msg).unwrap()["result"];
+            assert_eq!(r["isError"], false, "{name}: {r}");
+            assert!(r["structuredContent"].is_object(), "{name}: {r}");
+        }
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": "get_project", "arguments": {"project": p}}});
+        assert!(handle(&db, &msg).unwrap()["result"]["structuredContent"].is_object());
+        for (tool, key) in [("list_actions", "actions"), ("list_decisions", "decisions"), ("list_projects", "projects")] {
+            assert!(call_tool(&db, tool, &json!({})).unwrap()[key].is_array(), "{tool}");
+        }
     }
 
     #[test]
@@ -521,11 +551,14 @@ mod tests {
         db.insert_meeting(&next).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args).unwrap();
         let first = |v: &Value| v.as_array().unwrap().iter().find(|d| d["id"] == ids[0]).cloned();
-        assert_eq!(first(&call("list_decisions", json!({}))).unwrap()["replaced_in"], "b", "public so far");
+        assert_eq!(first(&call("list_decisions", json!({}))["decisions"]).unwrap()["replaced_in"], "b", "public so far");
 
         core.set_confidential("b", true).unwrap();
         core.set_confidential("next", true).unwrap();
-        for answer in [call("list_decisions", json!({"project": "Orion"})), call("get_meeting", json!({"id": "a"}))["decisions"].clone()] {
+        for answer in [
+            call("list_decisions", json!({"project": "Orion"}))["decisions"].clone(),
+            call("get_meeting", json!({"id": "a"}))["decisions"].clone(),
+        ] {
             let d = first(&answer).unwrap();
             assert_eq!((&d["replaced_in"], &d["replaced_by"]), (&Value::Null, &Value::Null), "{answer}");
             assert!(!answer.to_string().contains("19 mars"), "{answer}");
@@ -559,7 +592,7 @@ mod tests {
         assert!(requests.contains("réponse depuis"), "{requests}");
         let project = call("get_project", json!({"project": p}));
         assert!(first(&project["decisions"]).is_some() && !project.to_string().contains("19 mars"), "{project}");
-        let list = call("list_projects", json!({}));
+        let list = call("list_projects", json!({}))["projects"].clone();
         assert_eq!((&list[0]["meeting_count"], &list[0]["open_actions"]), (&json!(2), &json!(0)), "{list}");
         assert_eq!(
             (&list[0]["last_meeting_at"], &list[0]["next_meeting_at"]),

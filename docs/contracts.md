@@ -2002,7 +2002,9 @@ messages: a larger one is answered with a single `-32600` error. An unknown meth
 string or not one of the tools of `tools/list`, or whose `arguments` is present and neither an object
 nor `null` (absent or `null`: no arguments) is answered with the JSON-RPC error `-32602` (invalid
 params), not a tool result. A failure inside a known tool (a missing or invalid argument, an unknown
-or confidential meeting) is a tool result with `isError: true`. Each string argument of a tool call
+or confidential meeting) is a tool result with `isError: true`. A successful tool result carries its
+value as JSON text in `content` and in `structuredContent`, which is always an object: a list comes
+under a key (`{"actions": […]}`, `{"decisions": […]}`, `{"projects": […]}`). Each string argument of a tool call
 is at most 2,000 characters, refused beyond (the call answers an error, `isError: true`), and is read
 on a single line (`steno_core::checked_line`). Unknown arguments are ignored.
 
