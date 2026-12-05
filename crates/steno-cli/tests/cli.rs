@@ -991,6 +991,47 @@ fn jobs_scheduled_for_later_say_when() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// `steno ask` running the request itself (the app is not running) cancels it when its timeout
+/// expires, and says so: no job is left `running` for the app to send to the agent again later.
+#[cfg(unix)]
+#[test]
+fn ask_timeout_without_the_app_cancels_the_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-timeout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    let bin = h.join("bin");
+    let data = h.join("data");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    // A `claude` that is installed (it answers `--version`) but never answers a question.
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --version ] && { echo '9.9.9 (slow Claude Code)'; exit 0; }; done\nsleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+
+    let started = std::time::Instant::now();
+    let out = steno(&data).env("PATH", &path).args(["ask", "--croisee", "--timeout", "2", "bonjour"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("délai dépassé : demande annulée"), "{err}");
+    assert!(!err.contains("continue dans l'app"), "no app is running: {err}");
+    assert!(started.elapsed() < Duration::from_secs(20), "the agent is not waited for: {:?}", started.elapsed());
+
+    let db = steno_core::db::Db::open(&data.join("steno.db")).unwrap();
+    assert!(db.pending_jobs().unwrap().is_empty(), "{:?}", db.pending_jobs().unwrap());
+    drop(db);
+    let raw = rusqlite::Connection::open(data.join("steno.db")).unwrap();
+    let status: Vec<String> =
+        raw.prepare("SELECT status FROM requests").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(status, ["cancelled"]);
+    drop(raw);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
     let h = home();

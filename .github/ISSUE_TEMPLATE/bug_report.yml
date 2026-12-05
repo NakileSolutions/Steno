@@ -51,6 +51,32 @@ body:
     validations:
       required: true
   - type: input
+    id: os
+    attributes:
+      label: System version
+      description: "macOS: Apple menu → About This Mac. Linux: `lsb_release -ds` (or `cat /etc/os-release`)."
+      placeholder: macOS 15.1, Ubuntu 24.04, Debian 12…
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session type (Linux only)
+      description: "`echo $XDG_SESSION_TYPE`. It changes global shortcuts and call titles."
+      options:
+        - Wayland
+        - X11
+        - I don't know
+  - type: dropdown
+    id: sound-server
+    attributes:
+      label: Sound server (Linux only)
+      description: "`pactl info | grep 'Server Name'`. It changes audio capture."
+      options:
+        - PipeWire (with pipewire-pulse)
+        - PulseAudio
+        - I don't know
+  - type: input
     id: install
     attributes:
       label: How you installed it
@@ -64,7 +90,11 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Relevant log lines, with any real data removed.
+      description: |
+        The output of `steno doctor`, and the relevant lines of `steno.log`: in
+        `~/Library/Application Support/Steno/logs/` on macOS, `~/.local/share/Steno/logs/` on Linux.
+        Read them before pasting: log lines can hold meeting titles, names or paths. Replace any
+        real data with made-up values.
       render: text
   - type: checkboxes
     id: data

@@ -30,6 +30,19 @@ pub(crate) struct WavWriter {
 pub(crate) const HEADER_REFRESH_SECONDS: u32 = 5;
 
 impl WavWriter {
+    /// A new, empty recording at `path`, replacing any earlier file there (the diagnostic
+    /// tools: each run writes its own take). Capture sessions use [`WavWriter::create`].
+    pub(crate) fn create_new(path: &Path, sample_rate: u32) -> Result<Self> {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("remove {}", path.display())),
+        }
+        Self::create(path, sample_rate)
+    }
+
+    /// Opens the recording at `path` to resume it (a meeting restarted after an interruption):
+    /// a valid file is kept and written at its end, an invalid one is set aside.
     pub(crate) fn create(path: &Path, sample_rate: u32) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
@@ -510,6 +523,22 @@ mod tests {
             );
             assert_eq!(std::fs::metadata(path).unwrap().len(), 44);
         }
+    }
+
+    #[test]
+    fn create_new_replaces_an_earlier_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("me.wav");
+        for (samples, value) in [(3200, 0.5), (1600, -0.25)] {
+            let mut w = WavWriter::create_new(&p, 16_000).unwrap();
+            w.append(&vec![value; samples]).unwrap();
+            w.close().unwrap();
+            let s = load_mono_16k(&p).unwrap();
+            assert_eq!(s.len(), samples);
+            assert!((s[0] - value).abs() < 1e-3);
+        }
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

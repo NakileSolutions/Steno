@@ -180,7 +180,7 @@ pub(crate) fn record(seconds: f64, dir: &Path, apps: &[WatchedApp]) -> i32 {
     std::thread::sleep(Duration::from_millis(200));
     for (name, buf) in [("me.wav", &me), ("them.wav", &them)] {
         let path = dir.join(name);
-        match crate::wav::WavWriter::create(&path, 16_000).and_then(|mut w| {
+        match crate::wav::WavWriter::create_new(&path, 16_000).and_then(|mut w| {
             w.append(&buf.lock().unwrap_or_else(|e| e.into_inner()))?;
             w.close()
         }) {

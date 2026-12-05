@@ -67,7 +67,7 @@ steno-audio                         protocol mode
 steno-audio --list-devices          microphones and outputs with their identifier
 steno-audio --list-audio-processes [--apps teams,slack]
                                     application audio streams and the app recognized for each
-steno-audio --spike-record <s> <dir> [--apps …]   records me.wav and them.wav
+steno-audio --spike-record <s> <dir> [--apps …]   records me.wav and them.wav (replacing earlier ones)
 steno-audio --spike-transcribe <f.wav>                transcribes a file (VAD + Parakeet)
 steno-audio --prefetch-models
 ```

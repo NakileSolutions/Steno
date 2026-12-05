@@ -262,7 +262,8 @@
           </div>
           <div class="row">
             <button class="btn" onclick={testAgent} disabled={testing}>{testing ? t('Test en cours…') : t('Tester l’agent')}</button>
-            {#if testResult}<span class="small res" class:okc={testResult.ok} class:errc={!testResult.ok}><Icon name={testResult.ok ? 'check' : 'x'} size={13} stroke={2} />{testResult.message}</span>{/if}
+            <!-- Always in the page, so that the result arriving in it is announced (issue #299). -->
+            <span class="small res" class:okc={testResult?.ok} class:errc={testResult && !testResult.ok} role="status">{#if testResult}<Icon name={testResult.ok ? 'check' : 'x'} size={13} stroke={2} />{testResult.message}{/if}</span>
           </div>
           <p class="small faint later"><Icon name="info" size={13} /><span>{t('Modèle et niveau de réflexion se règlent pour les recherches, le compte rendu et les notes.')} <a href="#/settings?section=agent" onclick={modelsLater}>{t('Choisir les modèles plus tard dans Réglages')}</a></span></p>
 
@@ -298,15 +299,16 @@
           <p class="lead"><Translated text={t('Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}>{#snippet word()}<strong>{settings?.voice.wake_word || '…'}</strong>{/snippet}</Translated></p>
           <div class="row">
             <input class="input lg wake" bind:value={settings.voice.wake_word} aria-label={t('Mot d’appel')} />
-            <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>
+            <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length} aria-describedby="ob-wake-checks"><Icon name="mic" size={14} />{t('Tester…')}</button>
           </div>
-          {#if wake}
-            <div class="msgs">
+          <!-- Recomputed as the user types: announced, and they say why "Tester…" is disabled (issue #299). -->
+          <div class="msgs" id="ob-wake-checks" aria-live="polite">
+            {#if wake}
               {#each wake.errors as e}<p class="errc small">✕ {stripLeadingIcon(e)}</p>{/each}
               {#each wake.warnings as w}<p class="warnc small">⚠ {stripLeadingIcon(w)}</p>{/each}
               {#if !wake.errors.length && !wake.warnings.length}<p class="okc small">✓ {t('Aucun risque repéré.')}</p>{/if}
-            </div>
-          {/if}
+            {/if}
+          </div>
           <label class="check strict"><input class="switch" type="checkbox" role="switch" bind:checked={settings.voice.strict} /> {t('Mode strict (exiger « OK {w} »)', { w: settings.voice.wake_word })}</label>
 
         {:else}

@@ -1,7 +1,10 @@
 <script lang="ts">
   // Logo Sténo : bec de plume au trait, onde sonore au centre (d'après assets/logo.jpg).
   // `tile` ajoute le fond bleu nuit dégradé de l'icône d'app.
-  let { size = 24, tile = false, title = 'Sténo' }: { size?: number; tile?: boolean; title?: string } = $props();
+  // Decorative unless given a `title`: every place that shows it today writes "Sténo" or a heading
+  // right next to it, so assistive technology skips it (WCAG 1.1.1, issue #302). Give a translated
+  // `title` only where the logo stands alone.
+  let { size = 24, tile = false, title }: { size?: number; tile?: boolean; title?: string } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
 </script>
 
@@ -9,8 +12,9 @@
   width={size}
   height={size}
   viewBox={tile ? '0 0 100 100' : '24 16 52 68'}
-  role="img"
-  aria-label={title}
+  role={title ? 'img' : undefined}
+  aria-label={title || undefined}
+  aria-hidden={title ? undefined : 'true'}
   class="logo"
   style={tile ? '' : 'color: currentColor'}
 >
