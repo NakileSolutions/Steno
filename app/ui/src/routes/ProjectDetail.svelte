@@ -20,7 +20,8 @@
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
-  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../lib/languages';
+  import { SPOKEN_LANGUAGES, cannotRetranscribe, languageName, unlistedLanguage } from '../lib/languages';
+  import { isLinux } from '../lib/platform';
   import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
@@ -1102,6 +1103,7 @@
             {#if unlistedLanguage(project.language, SPOKEN_LANGUAGES)}<option value={project.language}>{languageName(project.language!)}</option>{/if}
           </select>
           <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
+          {#if cannotRetranscribe(project.language, isLinux)}<p class="faint small">{t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
         </div>
       {/if}
     </div>{/key}

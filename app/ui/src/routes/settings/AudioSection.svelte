@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../../lib/languages';
+  import { cannotRetranscribe, languageName, transcriptionLanguages, unlistedLanguage } from '../../lib/languages';
   import type { Settings } from '../../lib/types';
   import TagInput from '../../lib/components/TagInput.svelte';
   import CallApps from './CallApps.svelte';
@@ -14,7 +14,7 @@
     { id: 'aside', label: tk('Aparté (maintenir)') },
     { id: 'quick_note', label: tk('Note rapide') },
   ] as const;
-  const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...SPOKEN_LANGUAGES] as const;
+  const FINAL_LANGUAGES = [['auto', tk('Automatique (langue de l’interface)')], ['off', tk('Désactivée (garder le direct)')], ...transcriptionLanguages(isLinux)] as const;
 </script>
 
 <InputDevice bind:settings={settings} />
@@ -38,6 +38,7 @@
       {#each FINAL_LANGUAGES as [v, l] (v)}<option value={v}>{t(l)}</option>{/each}
       {#if unlistedLanguage(settings.audio.final_transcription, FINAL_LANGUAGES)}<option value={settings.audio.final_transcription}>{languageName(settings.audio.final_transcription!)}</option>{/if}
     </select>
+    {#if cannotRetranscribe(settings.audio.final_transcription, isLinux)}<p class="faint small">{t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
   </div>
 </div>
 <div class="field">

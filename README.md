@@ -360,6 +360,9 @@ Linux specifics:
   calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
   would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
   reads the first 100 entries, and leaves out a calendar over 64 MB.
+- **Languages**: the end-of-meeting re-transcription (Canary 180M Flash on Linux) works in
+  French, English, Spanish and German. In another language, chosen in Settings or by a project,
+  the meeting keeps its live transcript; the summary still follows the project's language.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 

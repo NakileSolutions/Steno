@@ -381,6 +381,10 @@ Particularités de Linux :
   `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
   elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
   entrées et laisse de côté un calendrier de plus de 64 Mo.
+- **Langues** : la retranscription de fin de réunion (Canary 180M Flash sous Linux) se fait en
+  français, anglais, espagnol et allemand. Dans une autre langue, choisie dans les réglages ou par
+  un projet, la réunion garde la transcription du direct ; le compte rendu suit toujours la langue
+  du projet.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 
