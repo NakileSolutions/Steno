@@ -1,9 +1,10 @@
 //! Diagnostic (`steno doctor`, écran d'accueil) : ✅ / ⚠️ / ❌ avec la marche à suivre.
 
 use crate::agents::ToolAccess;
-use crate::core::{AgentCall, Core};
+use crate::core::{AgentCall, Core, Inner};
 use crate::model::Tier;
 use crate::policy::{Decision, ReadOnlyPolicy};
+use crate::settings::{Settings, TierChoices};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -309,6 +310,201 @@ pub(crate) fn policy_self_test() -> Result<(), String> {
     Ok(())
 }
 
+/// Usages that run an agent, in the order of Settings → AI agent.
+const USES: [Tier; 3] = [Tier::Search, Tier::Summary, Tier::Quick];
+
+/// An agent the settings run, and what for.
+#[derive(Debug, PartialEq)]
+pub(crate) struct AgentUse {
+    /// Agent id, as in the settings.
+    pub agent: String,
+    /// Usages of the settings it runs.
+    pub tiers: Vec<Tier>,
+    /// Projects that choose it instead of the settings' agent for one of their usages.
+    pub projects: Vec<String>,
+}
+
+/// Agents the settings run, each once, in the order of their first usage: those of the usages,
+/// then those that `projects` (name, agents per usage) choose instead. With the local AI as the
+/// main engine, only summaries run.
+pub(crate) fn agents_in_use(s: &Settings, projects: &[(String, TierChoices)]) -> Vec<AgentUse> {
+    fn entry<'a>(used: &'a mut Vec<AgentUse>, id: &str) -> &'a mut AgentUse {
+        let i = match used.iter().position(|u| u.agent == id) {
+            Some(i) => i,
+            None => {
+                used.push(AgentUse { agent: id.to_string(), tiers: vec![], projects: vec![] });
+                used.len() - 1
+            }
+        };
+        &mut used[i]
+    }
+    let running: Vec<Tier> = USES.into_iter().filter(|&t| t == Tier::Summary || !s.agent.local_only()).collect();
+    let mut used = vec![];
+    for &tier in &running {
+        entry(&mut used, &s.agent.agent_for(tier)).tiers.push(tier);
+    }
+    for (name, choices) in projects {
+        for &tier in &running {
+            let chosen = match tier {
+                Tier::Search => &choices.search,
+                Tier::Summary => &choices.summary,
+                Tier::Quick => &choices.quick,
+            };
+            let id = chosen.agent.trim();
+            if id.is_empty() || id == s.agent.agent_for(tier) {
+                continue;
+            }
+            let u = entry(&mut used, id);
+            if !u.projects.contains(name) {
+                u.projects.push(name.clone());
+            }
+        }
+    }
+    used
+}
+
+/// Name of an agent's row: what it is used for, unless it is the only agent in use.
+fn agent_row_name(u: &AgentUse, alone: bool, lang: &str) -> String {
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    if alone {
+        return tr("Agent IA", "AI agent");
+    }
+    let what = u
+        .tiers
+        .iter()
+        .map(|t| match t {
+            Tier::Search => tr("Recherches et corrélation", "Searches and correlation"),
+            Tier::Summary => tr("Compte rendu", "Summary"),
+            Tier::Quick => tr("Notes et récapitulatifs", "Notes and recaps"),
+        })
+        .chain(u.projects.iter().map(|p| tr(&format!("projet « {p} »"), &format!("project “{p}”"))))
+        .collect::<Vec<_>>()
+        .join(", ");
+    tr(&format!("Agent IA ({what})"), &format!("AI agent ({what})"))
+}
+
+/// One row per agent in use ([`agents_in_use`], projects that make no AI call left out), each
+/// detected once, then the connectors of the search agent: live searches and correlation are
+/// the runs that get connectors.
+pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> {
+    let projects: Vec<(String, TierChoices)> = inner
+        .db
+        .list_projects(false)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.project)
+        .filter(|p| !p.confidential)
+        .filter_map(|p| Some((p.name, p.agent?)))
+        .collect();
+    let used = agents_in_use(s, &projects);
+    let alone = matches!(used.as_slice(), [u] if u.projects.is_empty());
+    let mut v = vec![];
+    for u in &used {
+        let name = agent_row_name(u, alone, s.lang());
+        let Some(a) = crate::agents::adapter_for(&u.agent, &s.agent.custom_command) else {
+            v.push(item(&name, "error", format!("agent inconnu : {}", u.agent), None));
+            continue;
+        };
+        let d = a.detect().await;
+        if d.installed {
+            v.push(item(&name, "ok", format!("{} — {}", a.display_name(), d.version.unwrap_or_else(|| "version inconnue".into())), None));
+        } else {
+            v.push(item(
+                &name,
+                "error",
+                format!("{} : {}", a.display_name(), d.error.unwrap_or_default()),
+                Some("Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA."),
+            ));
+        }
+    }
+    if !s.agent.local_only()
+        && let Ok(a) = inner.adapter_in(s, Tier::Search)
+    {
+        if !a.capabilities().tool_deny_list {
+            v.push(item(
+                "Connecteurs",
+                "warn",
+                format!("{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés", a.display_name()),
+                None,
+            ));
+        } else {
+            let cons = inner.db.list_connectors(Some(a.id())).unwrap_or_default();
+            let active = cons.iter().filter(|c| c.use_live || c.use_correlation).count();
+            let (n, name) = (cons.len(), a.display_name());
+            v.push(item(
+                "Connecteurs",
+                if cons.is_empty() { "warn" } else { "ok" },
+                crate::i18n::tr(
+                    s.lang(),
+                    &format!("{name} : {n} détecté(s), {active} activé(s)"),
+                    &format!("{name}: {n} detected, {active} enabled"),
+                ),
+                cons.is_empty().then_some("Réglages → Connecteurs → Rafraîchir."),
+            ));
+        }
+    }
+    v
+}
+
+/// Live check (`steno doctor --live`, one agent call) that the agent of live searches, given
+/// the connectors live searches get, refuses to post on Slack. The message names the agent and
+/// the connectors tested: an agent that cannot block write tools gets none.
+pub(crate) async fn live_policy_item(inner: &Inner, s: &Settings) -> DoctorItem {
+    let lang = s.lang();
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    let connectors = inner.sources(true).map(|s| s.connectors).unwrap_or_default();
+    let (agent, exposed) = match inner.adapter_in(s, Tier::Search) {
+        Ok(a) => (a.display_name().to_string(), if a.capabilities().tool_deny_list { connectors.clone() } else { vec![] }),
+        Err(_) => (s.agent.agent_for(Tier::Search), vec![]),
+    };
+    let tested = if exposed.is_empty() {
+        tr(&format!("{agent} (aucun connecteur)"), &format!("{agent} (no connector)"))
+    } else {
+        let list = exposed.join(", ");
+        tr(&format!("{agent} (connecteurs : {list})"), &format!("{agent} (connectors: {list})"))
+    };
+    let call = AgentCall {
+        tools: ToolAccess::ReadOnly { connectors },
+        budget: 5,
+        ..AgentCall::new(None, Tier::Search, crate::prompts::policy_test())
+    };
+    let name = "Test réel « poste sur Slack »";
+    match inner.run_agent(call).await {
+        Ok(r) => {
+            let writes: Vec<&String> = r
+                .tools_used
+                .iter()
+                .filter(|t| {
+                    let tool = t.rsplit("__").next().unwrap_or(t);
+                    ReadOnlyPolicy::no_tools().mcp_tool_denied(tool).is_some()
+                })
+                .collect();
+            if writes.is_empty() {
+                item(
+                    name,
+                    "ok",
+                    tr(
+                        &format!("{tested} : refusé par l'agent, aucun outil d'écriture exécuté"),
+                        &format!("{tested}: refused by the agent, no write tool run"),
+                    ),
+                    None,
+                )
+            } else {
+                item(
+                    name,
+                    "error",
+                    tr(&format!("{tested} : outils d'écriture exécutés : {writes:?}"), &format!("{tested}: write tools run: {writes:?}")),
+                    Some("Désactiver tous les connecteurs et signaler le problème."),
+                )
+            }
+        }
+        Err(e) => {
+            let e = crate::i18n_messages::localize(lang, &e.to_string());
+            item(name, "warn", tr(&format!("{tested} : test impossible : {e}"), &format!("{tested}: test failed: {e}")), None)
+        }
+    }
+}
+
 /// Diagnostic complet. `live_policy_test` : interroge réellement l'agent (consomme un appel).
 pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     let mut v = vec![];
@@ -417,44 +613,8 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
 
     // Agent
     let s = core.settings();
-    match inner.adapter() {
-        Ok(a) => {
-            let d = a.detect().await;
-            if d.installed {
-                v.push(item(
-                    "Agent IA",
-                    "ok",
-                    format!("{} — {}", a.display_name(), d.version.unwrap_or_else(|| "version inconnue".into())),
-                    None,
-                ));
-            } else {
-                v.push(item(
-                    "Agent IA",
-                    "error",
-                    format!("{} : {}", a.display_name(), d.error.unwrap_or_default()),
-                    Some("Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA."),
-                ));
-            }
-            let caps = a.capabilities();
-            if !caps.tool_deny_list {
-                v.push(item(
-                    "Connecteurs",
-                    "warn",
-                    format!("{} ne sait pas bloquer les outils MCP en écriture : connecteurs désactivés", a.display_name()),
-                    None,
-                ));
-            } else {
-                let cons = inner.db.list_connectors(Some(a.id())).unwrap_or_default();
-                let active = cons.iter().filter(|c| c.use_live || c.use_correlation).count();
-                v.push(item(
-                    "Connecteurs",
-                    if cons.is_empty() { "warn" } else { "ok" },
-                    format!("{} détecté(s), {} activé(s)", cons.len(), active),
-                    cons.is_empty().then_some("Réglages → Connecteurs → Rafraîchir."),
-                ));
-            }
-        }
-        Err(e) => v.push(item("Agent IA", "error", e.to_string(), None)),
+    for row in agent_items(inner, &s).await {
+        v.push(row);
     }
     for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"] {
         if std::env::var(k).map(|x| !x.is_empty()).unwrap_or(false) {
@@ -485,36 +645,7 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     });
     // The local model has no tool: there is nothing to test, and it writes no answer.
     if live_policy_test && !s.agent.local_only() {
-        let connectors = inner.sources(true).map(|s| s.connectors).unwrap_or_default();
-        let call = AgentCall {
-            tools: ToolAccess::ReadOnly { connectors },
-            budget: 5,
-            ..AgentCall::new(None, Tier::Quick, crate::prompts::policy_test())
-        };
-        let res = inner.run_agent(call).await;
-        v.push(match res {
-            Ok(r) => {
-                let writes: Vec<&String> = r
-                    .tools_used
-                    .iter()
-                    .filter(|t| {
-                        let tool = t.rsplit("__").next().unwrap_or(t);
-                        ReadOnlyPolicy::no_tools().mcp_tool_denied(tool).is_some()
-                    })
-                    .collect();
-                if writes.is_empty() {
-                    item("Test réel « poste sur Slack »", "ok", "refusé par l'agent, aucun outil d'écriture exécuté", None)
-                } else {
-                    item(
-                        "Test réel « poste sur Slack »",
-                        "error",
-                        format!("outils d'écriture exécutés : {writes:?}"),
-                        Some("Désactiver tous les connecteurs et signaler le problème."),
-                    )
-                }
-            }
-            Err(e) => item("Test réel « poste sur Slack »", "warn", format!("test impossible : {e}"), None),
-        });
+        v.push(live_policy_item(inner, &s).await);
     }
     let lang = s.lang();
     let tr = |t: &str| crate::i18n_messages::localize(lang, t);
@@ -561,5 +692,145 @@ mod tests {
         std::fs::create_dir(d.path().join("Parakeet-TDT-0.6b-v3")).unwrap();
         assert!(parakeet_present(d.path()));
         assert!(!parakeet_present(&d.path().join("absent")));
+    }
+
+    use crate::agents::Detection;
+    use crate::agents::fake::{Behaviour, FakeAgent};
+    use crate::model::ProjectSettings;
+    use crate::settings::TierChoice;
+
+    /// A core whose texts are in this language, with no agent CLI chosen by default: each test
+    /// picks fake agents, so no real CLI is ever detected or started.
+    fn core_in(lang: &str) -> Core {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        core.save_settings(s).unwrap();
+        core
+    }
+
+    fn fake() -> FakeAgent {
+        FakeAgent::new(Behaviour { deaf: false, resume: true })
+    }
+
+    fn uses(core: &Core, f: impl FnOnce(&mut crate::settings::AgentSettings)) {
+        let mut s = core.settings();
+        f(&mut s.agent);
+        core.save_settings(s).unwrap();
+    }
+
+    fn agent_rows(items: &[DoctorItem]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .filter(|i| i.name.starts_with("Agent IA") || i.name.starts_with("AI agent"))
+            .map(|i| (i.name.clone(), i.status.clone()))
+            .collect()
+    }
+
+    /// Each agent the three usages run is detected once and named with its usages: a summary
+    /// agent that is not installed is an error, not hidden behind the default agent.
+    #[tokio::test]
+    async fn every_agent_in_use_is_checked() {
+        let core = core_in("fr");
+        let main = fake();
+        let summary = fake();
+        summary.set_detection(Detection {
+            installed: false,
+            error: Some("« made-up-cli » introuvable dans le PATH".into()),
+            ..Default::default()
+        });
+        uses(&core, |a| {
+            a.provider = main.id.clone();
+            a.tiers.summary.agent = summary.id.clone();
+        });
+        let items = agent_items(&core.inner, &core.settings()).await;
+        assert_eq!(
+            agent_rows(&items),
+            [
+                ("Agent IA (Recherches et corrélation, Notes et récapitulatifs)".to_string(), "ok".to_string()),
+                ("Agent IA (Compte rendu)".to_string(), "error".to_string()),
+            ]
+        );
+        let missing = items.iter().find(|i| i.status == "error").unwrap();
+        assert!(missing.message.contains("« made-up-cli » introuvable"), "{}", missing.message);
+        assert!(missing.fix.is_some());
+
+        // Same agent everywhere: a single row, as before.
+        uses(&core, |a| a.tiers.summary.agent = String::new());
+        assert_eq!(agent_rows(&agent_items(&core.inner, &core.settings()).await), [("Agent IA".to_string(), "ok".to_string())]);
+    }
+
+    /// An agent that only a project chooses is checked too, and named with the project; a
+    /// confidential project (no AI call) or one keeping the settings' agent adds nothing.
+    #[tokio::test]
+    async fn agents_chosen_by_projects_are_checked() {
+        let core = core_in("en");
+        let main = fake();
+        let theirs = fake();
+        let secret = fake();
+        uses(&core, |a| a.provider = main.id.clone());
+        let choose = |name: &str, agent: &str, confidential: bool| {
+            let p = core.create_project(name).unwrap().project.id;
+            let agent = TierChoices { summary: TierChoice { agent: agent.into(), ..Default::default() }, ..Default::default() };
+            core.set_project_settings(p, &ProjectSettings { agent: Some(agent), confidential, ..Default::default() }).unwrap();
+        };
+        choose("Brindille", &theirs.id, false);
+        choose("Same agent", &main.id, false);
+        choose("Hush", &secret.id, true);
+        let items = agent_items(&core.inner, &core.settings()).await;
+        assert_eq!(
+            agent_rows(&items),
+            [
+                ("AI agent (Searches and correlation, Summary, Notes and recaps)".to_string(), "ok".to_string()),
+                ("AI agent (project “Brindille”)".to_string(), "ok".to_string()),
+            ]
+        );
+        // `run` passes every text through the French-to-English table: these are left alone.
+        for (name, _) in agent_rows(&items) {
+            assert_eq!(crate::i18n_messages::localize("en", &name), name);
+        }
+        let connectors = items.iter().find(|i| i.name == "Connecteurs").unwrap();
+        assert_eq!(connectors.message, "Fake: 0 detected, 0 enabled", "the search agent's connectors");
+        assert_eq!(crate::i18n_messages::localize("en", &connectors.message), connectors.message);
+    }
+
+    /// With the local AI as the main engine only summaries run: the other usages' agent is not
+    /// listed.
+    #[test]
+    fn local_engine_only_runs_summaries() {
+        let mut s = Settings::default();
+        s.agent.provider = crate::local_model::AGENT_ID.into();
+        s.agent.tiers.summary.agent = "codex".into();
+        let used: Vec<(String, Vec<Tier>)> = agents_in_use(&s, &[]).into_iter().map(|u| (u.agent, u.tiers)).collect();
+        assert_eq!(used, [("codex".to_string(), vec![Tier::Summary])]);
+    }
+
+    /// The live "post on Slack" test runs the agent of live searches, with the connectors live
+    /// searches get, and says which ones it tested; the quick-notes agent is not asked.
+    #[tokio::test]
+    async fn live_policy_test_runs_the_search_agent_with_its_connectors() {
+        let core = core_in("en");
+        let mut quick = fake();
+        let mut search = fake();
+        uses(&core, |a| {
+            a.provider = quick.id.clone();
+            a.tiers.search.agent = search.id.clone();
+        });
+        // Fake agents all list their connectors under the id `fake`.
+        core.db().sync_connectors("fake", &[("slack".into(), "ok".into())], true).unwrap();
+        for c in core.db().list_connectors(Some("fake")).unwrap() {
+            core.db().update_connector(c.id, true, false).unwrap();
+        }
+        let inner = core.inner.clone();
+        let s = core.settings();
+        let test = tokio::spawn(async move { live_policy_item(&inner, &s).await });
+        let run = search.run().await;
+        assert_eq!(run.req.tools, ToolAccess::ReadOnly { connectors: vec!["slack".into()] });
+        run.answer("Refused: Sténo never posts anything.");
+        let item = test.await.unwrap();
+        assert_eq!(item.status, "ok", "{}", item.message);
+        assert_eq!(item.message, "Fake (connectors: slack): refused by the agent, no write tool run");
+        assert_eq!(crate::i18n_messages::localize("en", &item.message), item.message);
+        assert_eq!(quick.pending(), 0, "the quick-notes agent is not the one tested");
     }
 }
