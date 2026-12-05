@@ -1,6 +1,7 @@
 //! Sidecar events: calls, segments, the wake word, asides and the periodic tick.
 
 use super::*;
+use crate::i18n::tr;
 
 impl Session {
     pub(super) async fn on_event(&mut self, ev: SidecarEvent) {
@@ -113,6 +114,11 @@ impl Session {
                     for w in self.wake_waiters.drain(..) {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
+                    // The test shows its own failure; the capture is fine (the next test or
+                    // `start` retries the model), so it is never marked as failed (issue #315).
+                    if code == "wake_test_failed" {
+                        return;
+                    }
                 }
                 if code == "model_missing" && recoverable {
                     // The live model is being downloaded (Linux, first use): a notice, not an
@@ -224,14 +230,19 @@ impl Session {
                 }
             }
             None if active && !was_active && s.audio.auto_detect_calls && !self.title_excluded(title.as_deref()) => {
-                let shortcut = s.audio.shortcuts.toggle.clone();
+                // The shortcut is only named where the app registered it (never under Wayland).
+                let registered = crate::permissions::app_shortcuts(&self.inner.db).is_some_and(|a| a.global);
                 let who = crate::settings::short_app_name(&conf);
+                let lang = s.lang();
+                let call_title = title.as_deref().map(|t| tr(lang, &format!("« {t} ». "), &format!("“{t}”. "))).unwrap_or_default();
+                let start = start_listening_hint(lang, cfg!(target_os = "macos"), registered.then_some(s.audio.shortcuts.toggle.as_str()));
                 self.inner.emit(CoreEvent::Notify {
-                    title: if conf.browser { "Appel détecté dans le navigateur".into() } else { format!("Appel {who} détecté") },
-                    body: format!(
-                        "{}Démarrer l'écoute : icône Sténo dans la barre de menus ou {shortcut}.",
-                        title.as_deref().map(|t| format!("« {t} ». ")).unwrap_or_default()
-                    ),
+                    title: if conf.browser {
+                        tr(lang, "Appel détecté dans le navigateur", "Call detected in the browser")
+                    } else {
+                        tr(lang, &format!("Appel {who} détecté"), &format!("{who} call detected"))
+                    },
+                    body: format!("{call_title}{start}"),
                     route: Some("/live".into()),
                 });
             }
@@ -372,6 +383,29 @@ impl Session {
         if self.restart_at.map(|t| now >= t).unwrap_or(false) && self.sidecar.is_none() {
             self.restart_at = None;
             self.start_sidecar().await;
+        }
+    }
+}
+
+/// End of the "call detected" notification: where to start listening. The icon is in the menu
+/// bar on macOS, in the system tray on Linux; the toggle shortcut is named only when given (it
+/// works) and set.
+pub(super) fn start_listening_hint(lang: &str, macos: bool, shortcut: Option<&str>) -> String {
+    let shortcut = shortcut.map(str::trim).filter(|s| !s.is_empty());
+    match (macos, shortcut) {
+        (true, Some(k)) => tr(
+            lang,
+            &format!("Démarrer l'écoute : icône Sténo dans la barre de menus ou {k}."),
+            &format!("Start listening: Sténo icon in the menu bar or {k}."),
+        ),
+        (true, None) => tr(lang, "Démarrer l'écoute : icône Sténo dans la barre de menus.", "Start listening: Sténo icon in the menu bar."),
+        (false, Some(k)) => tr(
+            lang,
+            &format!("Démarrer l'écoute : icône Sténo dans la zone de notification ou {k}."),
+            &format!("Start listening: Sténo icon in the system tray or {k}."),
+        ),
+        (false, None) => {
+            tr(lang, "Démarrer l'écoute : icône Sténo dans la zone de notification.", "Start listening: Sténo icon in the system tray.")
         }
     }
 }

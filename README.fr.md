@@ -360,7 +360,11 @@ son de votre session.
 
 Paquet Debian à la place : `make deb` produit `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`) ; les modèles sont alors téléchargés au
-premier lancement.
+premier lancement. C'est l'un ou l'autre : `make install` s'arrête quand le paquet `steno` est
+installé (deux entrées « Sténo » dans le menu, et `~/.local/bin/steno` masquerait la CLI du
+paquet). Désinstallez d'abord le paquet (`sudo apt remove steno` ; vos données dans
+`~/.local/share/Steno` sont conservées), ou lancez `make install FORCE=1`. Installer le paquet
+avec `scripts/install.sh` supprime une version compilée auparavant.
 
 Particularités de Linux :
 - **Apps de visio** : client Teams non officiel (Teams for Linux), Slack, Zoom, Webex, Discord
@@ -382,9 +386,17 @@ Particularités de Linux :
   agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
   `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
   elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
-  entrées et laisse de côté un calendrier de plus de 64 Mo.
+  entrées et laisse de côté un calendrier de plus de 64 Mo. Les adresses sont relues en
+  arrière-plan : une adresse qui ne répond pas garde sa dernière copie et ne retarde pas les autres.
+- **Langues** : la retranscription de fin de réunion (Canary 180M Flash sous Linux) se fait en
+  français, anglais, espagnol et allemand. Dans une autre langue, choisie dans les réglages ou par
+  un projet, la réunion garde la transcription du direct ; le compte rendu suit toujours la langue
+  du projet.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
+- **Anciens fichiers Word `.doc`** (documents de contexte) : il faut `antiword` ou `catdoc`. Le
+  `.deb` recommande `catdoc`, qu'`apt` installe par défaut ; sinon, `sudo apt install catdoc`.
+  Les `.docx`, `.odt`, PDF et tableurs fonctionnent sans rien installer.
 
 ### Après l'installation
 
@@ -438,7 +450,9 @@ plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.lo
 **Journaux** : `steno.log` (l'app) et `update.log` (les mises à jour) sont dans ce dossier
 `logs/`. Leur taille reste bornée : au-delà de 10 Mo, le fichier est renommé en `steno.log.1`
 (ou `update.log.1`), à la place du précédent, au démarrage suivant de Sténo (à la mise à jour
-suivante pour `update.log`).
+suivante pour `update.log`). Plus de détails dans le journal (`RUST_LOG=debug`) et toutes les
+autres variables d'environnement lues par Sténo :
+[`docs/environment-variables.md`](docs/environment-variables.md) (en anglais).
 
 ## Utilisation
 
@@ -448,7 +462,7 @@ suivante pour `update.log`).
 | Fenêtre | Réunions (compte rendu, transcription, demandes, notes, contexte), Projets, En direct, Recherche, Décisions & actions, Réglages · zoom ⌘+ / ⌘− / ⌘0 (Linux : Ctrl) |
 | Voix | « *OK Sténo, cherche / vérifie / note / résume / annule…* », « *OK Sténo, arrête l'écoute* » (français ou anglais ; mot d'appel et verbes réglables) |
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau). Un raccourci impossible à enregistrer (pris par une autre app, mal écrit) est signalé une fois par une notification et n’est plus affiché dans le menu |
-| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · toutes les commandes : [`docs/cli.md`](docs/cli.md) (en anglais) |
 
 `steno ask` ne sort avec 0 que s'il a affiché une réponse : 1 quand il n'y en a pas (échec de
 l'agent, demande annulée, délai dépassé), 3 quand la demande est refusée par principe (réunion ou
@@ -462,6 +476,27 @@ relancer la commande répare une déclaration qui pointe encore vers un ancien `
 passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
 configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
 
+### Réglages d'équipe
+
+Une équipe peut partager une configuration de départ : vocabulaire de transcription, verbes de
+la voix, mots qui tiennent une réunion à l'écart de la corrélation, titres de réunion exclus,
+conservation plus courte. Partez de
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (valeurs inventées), ou
+exportez les vôtres : Réglages → Import / export → « Générer le TOML », ou
+`steno settings export reglages-equipe.toml`. Chaque membre l'importe depuis le même écran
+(choisir le fichier ou coller son contenu) ou avec `steno settings import reglages-equipe.toml` ;
+`steno settings show` affiche le résultat.
+
+Le fichier ne contient ni chemin ni donnée personnelle. Un import ne change jamais votre nom,
+votre rôle, votre thème, vos périphériques, vos raccourcis, votre dossier d'export, votre commande
+d'agent personnalisée ni vos agents choisis, pas plus que vos choix de clé d'API, de mise à jour
+automatique et de rappel du consentement. Le vocabulaire, les exclusions de corrélation et les
+titres exclus s'ajoutent aux vôtres, sans rien retirer ; la conservation ne peut que raccourcir et
+les budgets d'appels d'outils que baisser ; la corrélation automatique n'est jamais activée ; une
+app de visio ajoutée par le fichier arrive désactivée. La langue de l'interface et le message de
+consentement sont partagés quand le fichier les contient. Toutes les règles :
+[`docs/contracts.md`](docs/contracts.md) §4 (en anglais).
+
 ## Confidentialité
 
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
@@ -469,7 +504,8 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   échec, ou dès la fin d'une réunion confidentielle sans compte rendu local (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
-  pas de compte.
+  pas de compte. Tous les fichiers et dossiers que Sténo garde, et ceux que vous pouvez ajouter pour
+  le personnaliser : [`docs/files.md`](docs/files.md) (en anglais).
 - **Tout supprimer** (Réglages → Confidentialité) efface les réunions, les projets, les dépôts
   et connecteurs enregistrés, les sauvegardes et les journaux, et réécrit la base pour qu'aucun
   texte supprimé n'y reste. Les réglages sont conservés ; les sessions de Claude Code et Codex sont nettoyées,

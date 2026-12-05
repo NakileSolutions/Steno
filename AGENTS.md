@@ -60,9 +60,12 @@ make simulate                     # replays the sample meeting through the whole
 
 Run at least the tests for the area you touched before handing back. CI (Ubuntu) runs
 `npm run check`, Vitest, `cargo test --workspace` (including the Linux sidecar), the perf
-test, Playwright, and builds and installs the `.deb`. The Swift sidecar is **not** tested in
-CI: if you change it, run `swift test` on a Mac. A change to the sidecar protocol must land
-in both sidecars.
+test, Playwright, and builds and installs the `.deb`. On macOS, CI runs `swift build` and
+`swift test` for the Swift sidecar, builds the app and runs clippy on the macOS-only code, but
+only when the change touches macOS code (the Swift sidecar, the Tauri app, the core, the
+protocol: see the `changes` job in `.github/workflows/ci.yml`) or when started by hand; it
+never captures real audio. Check that the macOS job ran and passed, and try capture changes on
+a real Mac. A change to the sidecar protocol must land in both sidecars.
 On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
 ## Non-negotiable rules
@@ -78,7 +81,11 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
    the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).
 4. **Listening never starts or stops on its own** (the end of a call does not stop it).
-5. **The core is the only writer to the database.** The CLI only writes to `jobs`.
+5. **The core is the only writer to the database.** Every write goes through `steno-core`;
+   no other code writes SQL. The `steno` CLI embeds the same core: `ask` and `jobs --run` queue
+   jobs and run them only when the app is not running (heartbeat, `docs/contracts.md` §1);
+   `init`, `settings import`, `import` and `meetings delete` write through the core's methods
+   whether the app runs or not; `steno mcp` opens the database read-only.
 
 ## Conventions
 

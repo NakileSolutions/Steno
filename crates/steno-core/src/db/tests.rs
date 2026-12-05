@@ -269,6 +269,25 @@ fn heartbeat_has_a_single_owner() {
     assert!(db.beat_heartbeat(100).unwrap());
 }
 
+/// A heartbeat dated an hour ahead (written while the clock was ahead, by a process now gone) is
+/// stale, not fresh until the clock catches up (#204); a small skew still counts as fresh.
+#[test]
+fn heartbeat_from_the_future_is_stale() {
+    let db = Db::open_in_memory().unwrap();
+    let ahead = |secs: i64| {
+        let at = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(secs)).unwrap().to_string();
+        db.with(|c| c.execute("UPDATE runtime SET value='999999999', updated_at=?1 WHERE key='app_heartbeat'", [at])).unwrap();
+    };
+    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    ahead(3600);
+    assert!(!db.app_is_running().unwrap());
+    assert!(!db.other_process_running().unwrap());
+    assert!(db.beat_heartbeat(100).unwrap(), "taken over");
+    ahead(2);
+    assert!(db.app_is_running().unwrap(), "small clock skew");
+    assert!(!db.beat_heartbeat(100).unwrap());
+}
+
 #[test]
 fn segments_dans_l_ordre_chronologique_et_retranscription() {
     let db = Db::open_in_memory().unwrap();
@@ -421,6 +440,34 @@ fn suppression_en_cascade() {
 #[test]
 fn migrations_valides() {
     migrations().validate().unwrap();
+}
+
+/// The rows of a meeting are found through an index, not by scanning the whole table: its page,
+/// the list counters and the foreign key actions of a delete look them up by meeting (#194).
+#[test]
+fn per_meeting_lookups_use_an_index() {
+    let db = Db::open_in_memory().unwrap();
+    for sql in [
+        "SELECT * FROM decisions WHERE meeting_id='m'",
+        "UPDATE decisions SET replaced_in=NULL WHERE replaced_in='m'",
+        "SELECT * FROM notes WHERE meeting_id='m'",
+        "SELECT * FROM report_refs WHERE meeting_id='m'",
+        "SELECT * FROM drafts WHERE meeting_id='m'",
+        "SELECT COUNT(*) FROM actions WHERE meeting_id='m' AND status='open'",
+        "DELETE FROM jobs WHERE meeting_id='m'",
+    ] {
+        let plan: Vec<String> = db
+            .with(|c| {
+                let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = st.query_map([], |r| r.get(3))?;
+                rows.collect()
+            })
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.starts_with("SEARCH") && p.contains(" INDEX ")) && !plan.iter().any(|p| p.starts_with("SCAN")),
+            "{sql}: {plan:?}"
+        );
+    }
 }
 
 #[test]
@@ -625,6 +672,26 @@ fn projects_filter_and_detach_meetings() {
 
     db.delete_all().unwrap();
     assert!(db.list_projects(true).unwrap().is_empty());
+}
+
+/// A meeting planned far ahead does not move its project above those used since (#206): the order
+/// follows the last meeting shown.
+#[test]
+fn planned_meeting_does_not_reorder_projects() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    let orion = db.insert_project("Orion").unwrap();
+    for (id, project, started_at, status) in [
+        ("n1", nova, "2026-11-02T10:00:00+01:00", "done"),
+        ("o1", orion, "2026-11-26T10:00:00+01:00", "done"),
+        ("n2", nova, "2027-03-01T10:00:00+01:00", "planned"),
+    ] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        (m.project_id, m.started_at, m.status) = (Some(project), started_at.into(), status.into());
+        db.insert_meeting(&m).unwrap();
+    }
+    let order = db.list_projects(false).unwrap().into_iter().map(|p| p.project.name).collect::<Vec<_>>();
+    assert_eq!(order, ["Orion", "Nova"]);
 }
 
 /// A database created before projects keeps its meetings, now without a project.

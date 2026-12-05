@@ -482,9 +482,6 @@ impl Settings {
         }
         self.agent.max_parallel = self.agent.max_parallel.clamp(1, 8);
         self.audio.silence_ms = self.audio.silence_ms.clamp(500, 3000);
-        if self.audio.end_grace_s == 0 {
-            self.audio.end_grace_s = 60;
-        }
         // Apps de visio : identifiants en minuscules, uniques, avec au moins un bundle.
         // Identifier, name and bundles on one line and bounded (a bundle over its length is
         // dropped, never cut): at most `MAX_CALL_APPS` apps of at most `MAX_APP_BUNDLES` bundles.

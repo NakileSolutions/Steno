@@ -19,6 +19,9 @@ fn steno(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
     let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
     c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn").env("STENO_SERVE_TOKEN", TOKEN);
+    // French unless a test saves another language: the machine's language does not matter
+    // (`LANGUAGE` comes first on Linux and macOS alike).
+    c.env("LANGUAGE", "fr");
     c
 }
 
@@ -95,6 +98,10 @@ fn serveur_mcp_lecture_seule() {
         call(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_transcript","arguments":{"id": id}}}));
     let t = r["result"]["content"][0]["text"].as_str().unwrap();
     assert!(t.contains("verrou de créneau"));
+    // The 45-minute daily comes in pages of a size an MCP client accepts.
+    assert_eq!(r["result"]["structuredContent"]["next_offset"], 150, "{}", r["result"]["structuredContent"]["total"]);
+    let bytes = r.to_string().len();
+    assert!(bytes < 50_000, "{bytes} bytes");
     assert!(!t.contains("entretien annuel"), "les apartés ne sortent jamais");
     let r = call(
         serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_actions","arguments":{"owner":"Marie"}}}),
@@ -961,6 +968,36 @@ fn jobs_run_leaves_diarizations_to_the_app() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// A job waiting for its start time (a summary's context delay, an agent's quota) is listed with
+/// that time, and `steno jobs --run` says it left it for later instead of only "0 run"; a project
+/// job names its project.
+#[test]
+fn jobs_scheduled_for_later_say_when() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    let later = Some("2099-01-01T09:47:00Z");
+    db.enqueue_job_at(steno_core::model::JobKind::Report, Some("m2"), &serde_json::json!({}), later).unwrap();
+    db.enqueue_job_at(steno_core::model::JobKind::ProjectStatus, None, &serde_json::json!({"project_id": 7}), Some("2099-01-02T08:05:00Z"))
+        .unwrap();
+
+    let out = steno(&h).arg("jobs").env("TZ", "UTC").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("#1 report m2 (pending, essais 0) — prévue le 01/01/2099 à 09:47"), "{stdout}");
+    assert!(stdout.contains("#2 project_status projet 7 (pending, essais 0) — prévue le 02/01/2099 à 08:05"), "{stdout}");
+
+    let out = steno(&h).args(["jobs", "--run"]).env("TZ", "UTC").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)"), "{stderr}");
+    assert!(stderr.contains("2 tâche(s) prévue(s) plus tard, la prochaine le 01/01/2099 à 09:47"), "{stderr}");
+    assert_eq!(db.pending_jobs().unwrap().len(), 2);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// `steno ask` running the request itself (the app is not running) cancels it when its timeout
 /// expires, and says so: no job is left `running` for the app to send to the agent again later.
 #[cfg(unix)]
@@ -1485,4 +1522,215 @@ fn daemon_stops_cleanly_on_stop_signals() {
         assert_eq!(heartbeat(&h).as_deref(), Some("stopped"), "SIG{signal}: heartbeat released");
         let _ = std::fs::remove_dir_all(&h);
     }
+}
+
+/// `steno ask` speaks the interface language saved in the settings (`profile.language`), not
+/// French whatever the user chose: its excerpts heading, "nothing found" and request outcomes.
+#[test]
+fn ask_follows_the_interface_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let no_excerpt = || {
+        let out = steno(&h).args(["ask", "--no-ai", "zzz"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    set_language("en");
+    assert!(no_excerpt().contains("No excerpt found in the history."));
+    set_language("fr");
+    assert!(no_excerpt().contains("Aucun extrait trouvé dans l'historique."));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// With `profile.language = "en"`, the wizard, the CLI's own errors and the daemon speak English;
+/// with `"fr"`, French (#352).
+#[test]
+fn init_and_errors_follow_the_interface_language() {
+    let base = fresh_home("lang-rest");
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let export_error = || String::from_utf8_lossy(&steno(&h).arg("export").output().unwrap().stderr).to_string();
+
+    set_language("en");
+    // A typo, then no answer: the end of the input stops the wizard.
+    let (ok, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(!ok);
+    assert!(out.contains("Welcome to Sténo.") && out.contains("2/6 — AI agent"), "{out}");
+    assert!(out.contains("unknown agent: claud. Accepted answers:"), "{out}");
+    assert!(err.contains("Error: input ended: wizard stopped"), "{err}");
+    assert_eq!(export_error().trim(), "Error: give a meeting id or --all");
+
+    set_language("fr");
+    let (_, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(out.contains("Bienvenue dans Sténo.") && out.contains("agent inconnu : claud"), "{out}");
+    assert!(err.contains("Error: entrée terminée : assistant interrompu"), "{err}");
+    assert_eq!(export_error().trim(), "Error: précisez un identifiant de réunion ou --all");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A data folder and a `claude` that is installed (it answers `--version`) but whose runs never
+/// end: each run writes its pid to `<home>/agent.pid`, then sleeps. Returns the data folder and
+/// the `PATH` that puts this `claude` first.
+#[cfg(unix)]
+fn home_with_a_slow_agent(name: &str) -> (PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let h = fresh_home(name);
+    let bin = h.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --version) echo '9.9.9 (slow Claude Code)'; exit 0;; \
+             -p) echo $$ > '{}'; exec sleep 60;; esac; done\nexit 0\n",
+            h.join("agent.pid").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    (h, path)
+}
+
+/// Whether process `pid` still exists (a zombie counts until its parent reaps it).
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// Starts `args` with the slow agent of `home_with_a_slow_agent`, waits until the agent runs, then
+/// presses Ctrl+C (SIGINT to the CLI only: the agent runs in a process group of its own, which the
+/// terminal's Ctrl+C does not reach). The CLI exits with 130 and the agent does not outlive it.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent(name: &str, args: &[&str]) -> PathBuf {
+    let (h, path) = home_with_a_slow_agent(name);
+    ctrl_c_stops_the_agent_in(&h, &path, args, "");
+    h
+}
+
+/// [`ctrl_c_stops_the_agent`] in a data folder prepared by `home_with_a_slow_agent`, with `input`
+/// written to the standard input, which stays open.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent_in(h: &Path, path: &str, args: &[&str], input: &str) {
+    let pid_file = h.join("agent.pid");
+    let mut child =
+        steno(h).env("PATH", path).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let agent = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            break pid;
+        }
+        if std::time::Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("{args:?}: the agent never started ({:?})", child.wait());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{args:?}: {status:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while alive(&agent) {
+        if std::time::Instant::now() > deadline {
+            let _ = Command::new("kill").args(["-KILL", &agent]).status();
+            panic!("{args:?}: the agent (pid {agent}) outlived the CLI");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(stdin);
+}
+
+/// Ctrl+C on `steno ask` stops its agent and cancels the request: no job is left `running`, to be
+/// sent to the agent again at the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_ask_stops_the_agent_and_cancels_the_request() {
+    let h = ctrl_c_stops_the_agent("ask-ctrl-c", &["ask", "--croisee", "--timeout", "60", "où en est le verrou de créneau ?"]);
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    let request: String = db.query_row("SELECT status FROM requests", [], |r| r.get(0)).unwrap();
+    assert_eq!(request, "cancelled");
+    let running: i64 = db.query_row("SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')", [], |r| r.get(0)).unwrap();
+    assert_eq!(running, 0, "no job left to run again");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno doctor --live` stops the agent of its live test.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_doctor_live_stops_the_agent() {
+    let h = ctrl_c_stops_the_agent("doctor-ctrl-c", &["doctor", "--live"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno jobs --run` stops the agent of the job in progress; the job is not given up:
+/// it runs again on the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_jobs_run_stops_the_agent() {
+    let (h, path) = home_with_a_slow_agent("jobs-ctrl-c");
+    // A request queued while the app runs (a fresh heartbeat): `steno ask` leaves it to the app.
+    assert!(steno(&h).env("PATH", &path).arg("jobs").status().unwrap().success());
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    db.execute("INSERT INTO runtime (key, value, updated_at) VALUES ('app_heartbeat', '1', ?1)", [steno_core::now_iso()]).unwrap();
+    let out =
+        steno(&h).env("PATH", &path).args(["ask", "--croisee", "--timeout", "0", "où en est le verrou de créneau ?"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("L'app Sténo traite la demande"), "{}", String::from_utf8_lossy(&out.stderr));
+    db.execute("DELETE FROM runtime WHERE key='app_heartbeat'", []).unwrap();
+
+    ctrl_c_stops_the_agent_in(&h, &path, &["jobs", "--run"], "");
+    let job: (String, String) = db.query_row("SELECT type, status FROM jobs", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(job.0, "request");
+    assert!(matches!(job.1.as_str(), "pending" | "running"), "the job runs again later: {job:?}");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno init` stops the agent of its test call, and stops the wizard at a question too.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_init_stops_the_agent_test_and_the_questions() {
+    let (h, path) = home_with_a_slow_agent("init-ctrl-c");
+    // The installed agent (the default answer), then the test call.
+    ctrl_c_stops_the_agent_in(&h, &path, &["init"], "\n\n");
+
+    let mut child =
+        steno(&h).env("PATH", &path).arg("init").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (mut shown, mut buf) = (Vec::new(), [0u8; 512]);
+    while !String::from_utf8_lossy(&shown).contains("Agent à utiliser") {
+        let n = stdout.read(&mut buf).unwrap();
+        assert!(n > 0, "the first question never came: {}", String::from_utf8_lossy(&shown));
+        shown.extend_from_slice(&buf[..n]);
+    }
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    let _ = std::fs::remove_dir_all(&h);
 }

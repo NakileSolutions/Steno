@@ -125,9 +125,21 @@ fn answer_label(r: &steno_core::model::Request) -> String {
         "cancelled" => "⊘ ",
         _ => "… ",
     };
-    let one_line = base.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = one_line.chars().take(60).collect();
-    format!("{icon}{short}{}", if one_line.chars().count() > 60 { "…" } else { "" })
+    format!("{icon}{}", one_line(&base, 60))
+}
+
+/// Longest meeting or call title shown in the status line and the tooltip, in characters.
+const TITLE_MAX_CHARS: usize = 48;
+
+/// `text` on one line (line breaks, tabs and repeated spaces collapsed into one space), cut
+/// after `max` characters (never inside a UTF-8 sequence) with "…" when it was longer.
+fn one_line(text: &str, max: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(max).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// Reconstruit le sous-menu des dernières réponses.
@@ -187,11 +199,15 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
     match (&st.meeting, st.call.active) {
         // The toggle item stops the meeting in every state, paused included.
         (Some(m), _) => (
-            format!("{} — {}", meeting_status(st, lang), m.title.clone().unwrap_or_else(|| l(lang, "réunion", "meeting"))),
+            format!(
+                "{} — {}",
+                meeting_status(st, lang),
+                m.title.as_deref().map(|t| one_line(t, TITLE_MAX_CHARS)).unwrap_or_else(|| l(lang, "réunion", "meeting"))
+            ),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
         (None, true) => {
-            let title = st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"));
+            let title = st.call.title.as_deref().map(|t| one_line(t, TITLE_MAX_CHARS)).unwrap_or_else(|| l(lang, "sans titre", "untitled"));
             // French typography puts a space before the colon; English does not.
             (format!("{}{}{title}", call_label(st, lang), l(lang, " : ", ": ")), start)
         }
@@ -585,6 +601,43 @@ mod tests {
             call_app: None,
             project_id: None,
         }
+    }
+
+    #[test]
+    fn one_line_collapses_whitespace_and_cuts_on_characters() {
+        assert_eq!(one_line("  Weekly\tsync\n\nteam  ", 48), "Weekly sync team");
+        assert_eq!(one_line("abcdef", 6), "abcdef");
+        assert_eq!(one_line("abcdefg", 6), "abcdef…");
+        // Cut by characters, never inside a multi-byte one (accents, emoji).
+        assert_eq!(one_line("éèêëàâ€😀ü", 8), "éèêëàâ€😀…");
+        assert_eq!(one_line("Point équipe 😀😀", 13), "Point équipe…", "no space before the ellipsis");
+        assert_eq!(one_line("", 10), "");
+    }
+
+    /// Long titles (a browser's whole tab title, a calendar subject with line breaks) do not
+    /// widen the menu: the status line, and the tooltip built from it, stay on one short line.
+    #[test]
+    fn long_titles_are_cut_in_the_status_line() {
+        let long = format!("Revue trimestrielle\ndu programme {}", "Fabrikam ".repeat(15));
+        let st = LiveState { meeting: Some(meeting(&long)), state: "listening".into(), ..LiveState::default() };
+        let status = labels_in(&st, "", "fr").0;
+        assert!(!status.contains('\n'), "{status}");
+        assert!(status.ends_with('…'), "{status}");
+        assert_eq!(status, format!("● Écoute en cours — {}", one_line(&long, TITLE_MAX_CHARS)));
+        assert_eq!(status.chars().count(), "● Écoute en cours — ".chars().count() + TITLE_MAX_CHARS + 1);
+
+        let call = CallState {
+            active: true,
+            app: Some("browser".into()),
+            app_name: None,
+            title: Some(format!("Weekly sync – Fabrikam Ltd – Meet – Mozilla Firefox — {}", "Work profile ".repeat(8))),
+        };
+        let st = LiveState { call, ..LiveState::default() };
+        let status = labels_in(&st, "", "en").0;
+        assert_eq!(status, "Call detected in the browser: Weekly sync – Fabrikam Ltd – Meet – Mozilla Fire…");
+        // A short title is shown whole.
+        let st = LiveState { meeting: Some(meeting("Daily")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Daily");
     }
 
     /// A paused meeting is shown as paused, not as "● Listening" (#422). The toggle item still

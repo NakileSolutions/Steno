@@ -25,6 +25,20 @@ SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)
 LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)
 LLM_FLAGS := $(if $(filter x86_64 amd64,$(ARCH)),GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON,)
 TAURI := app/ui/node_modules/.bin/tauri
+# `make app PROFILE=debug` builds the sidecar, the local AI helper and the app unoptimized: CI
+# uses it to check that the macOS app builds, in a fraction of the release profile's time
+# (Cargo.toml: thin LTO, one codegen unit). Releases, `make install` and `make deb` stay release.
+# Set on the command line only: an environment variable named PROFILE is ignored.
+PROFILE := release
+ifeq ($(filter release debug,$(PROFILE)),)
+$(error PROFILE must be release or debug, not "$(PROFILE)")
+endif
+ifneq ($(filter install deb,$(MAKECMDGOALS)),)
+ifneq ($(PROFILE),release)
+$(error make install and make deb build the release profile: drop PROFILE=$(PROFILE))
+endif
+endif
+CARGO_PROFILE := $(if $(filter release,$(PROFILE)),--release,)
 
 # Linux sidecar: the sherpa-onnx library (ONNX Runtime included) is downloaded beforehand with
 # curl or wget, which follow the system network settings (proxy, certificate authorities).
@@ -32,6 +46,8 @@ SHERPA_VERSION := $(shell sed -n '/^name = "sherpa-onnx-sys"/{n;s/version = "\(.
 SHERPA_ARCH := $(if $(filter aarch64 arm64,$(ARCH)),aarch64,x64)
 SHERPA_ARCHIVE_DIR := $(CURDIR)/target/sherpa-onnx
 SHERPA_ARCHIVE := $(SHERPA_ARCHIVE_DIR)/sherpa-onnx-v$(SHERPA_VERSION)-linux-$(SHERPA_ARCH)-static-lib.tar.bz2
+# SHA-256 of each archive, by version and architecture: checked before the archive is used.
+SHERPA_SHA256 := $(CURDIR)/crates/steno-audio-linux/sherpa-onnx.sha256
 
 # Debian / Ubuntu build packages (Tauri, PulseAudio, WebRTC echo cancellation).
 APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build cmake \
@@ -42,7 +58,7 @@ PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0
 LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* \
   /usr/lib64/libclang*.so* /usr/local/lib/libclang*.so*
 
-.PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
+.PHONY: deps deb test-swift swift-resolved all install check-prereqs check-no-package ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
 all: app cli
 
@@ -114,20 +130,25 @@ ui: app/ui/node_modules
 # Audio sidecar: Swift on macOS, Rust (crates/steno-audio-linux) on Linux.
 ifeq ($(UNAME),Darwin)
 sidecar:
-	cd audio/StenoAudio && swift build -c release
+	cd audio/StenoAudio && swift build -c $(PROFILE)
 	mkdir -p app/src-tauri/binaries
-	cp audio/StenoAudio/.build/release/steno-audio $(SIDECAR)
+	cp audio/StenoAudio/.build/$(PROFILE)/steno-audio $(SIDECAR)
 else ifeq ($(UNAME),Linux)
 $(SHERPA_ARCHIVE):
 	@mkdir -p $(SHERPA_ARCHIVE_DIR)
 	@echo "Downloading sherpa-onnx $(SHERPA_VERSION) (transcription library)…"
-	@url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
-	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi && mv $@.part $@
+	@want=$$(awk -v f="$(notdir $@)" '$$2 == f { print $$1 }' $(SHERPA_SHA256)); \
+	  if [ -z "$$want" ]; then echo "No SHA-256 for $(notdir $@) in $(SHERPA_SHA256): add it (sha256sum of the release file)." >&2; exit 1; fi; \
+	  url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
+	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi || exit 1; \
+	  got=$$(sha256sum $@.part | cut -d' ' -f1); \
+	  if [ "$$got" != "$$want" ]; then rm -f $@.part; echo "$(notdir $@): SHA-256 $$got, expected $$want (file replaced upstream?): refused." >&2; exit 1; fi; \
+	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
-	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build --release -p steno-audio-linux
+	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build $(CARGO_PROFILE) -p steno-audio-linux
 	mkdir -p app/src-tauri/binaries
-	cp target/release/steno-audio-linux $(SIDECAR)
+	cp target/$(PROFILE)/steno-audio-linux $(SIDECAR)
 else
 sidecar: sidecar-placeholder
 endif
@@ -144,20 +165,34 @@ sidecar-placeholder:
 # Local AI helper, bundled with the app like the audio sidecar (no model: they are downloaded
 # on demand from Settings).
 llm:
-	$(LLM_FLAGS) cargo build --release -p steno-llm
+	$(LLM_FLAGS) cargo build $(CARGO_PROFILE) -p steno-llm
 	mkdir -p app/src-tauri/binaries
-	cp target/release/steno-llm-runner $(LLM)
+	cp target/$(PROFILE)/steno-llm-runner $(LLM)
 
 cli:
 	cargo build --release -p steno-cli
 
 app: check-prereqs ui sidecar llm
-	cd app && ui/node_modules/.bin/tauri build $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
+	cd app && ui/node_modules/.bin/tauri build $(if $(filter debug,$(PROFILE)),--debug,) $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
 
 models:
 	$(SIDECAR) --prefetch-models
 
-install: app cli models
+# Linux: a build from source next to the steno package (.deb) would leave two "Sténo" in the
+# applications menu (another desktop-file id), and ~/.local/bin/steno would come before the
+# packaged /usr/bin/steno in PATH. scripts/install.sh removes a build from source after
+# installing the package; this is the other direction. FORCE=1 installs anyway.
+check-no-package:
+ifneq ($(UNAME),Darwin)
+	@if [ -z "$(FORCE)" ] && dpkg-query -W -f='$${Status}' steno 2>/dev/null | grep -q 'install ok installed'; then \
+	  echo "❌ The steno package (.deb) is installed: make install would add a second Sténo to the"; \
+	  echo "   applications menu, and $(BIN_DIR)/steno would hide the packaged CLI."; \
+	  echo "   Remove the package first: sudo apt remove steno   (your data in ~/.local/share/Steno is kept)"; \
+	  echo "   or keep using it. To install the build from source anyway: make install FORCE=1"; exit 1; fi
+endif
+
+# check-no-package first: it stops before the build, which takes minutes.
+install: check-no-package app cli models
 ifeq ($(UNAME),Darwin)
 	mkdir -p $(APP_DIR)
 	rm -rf "$(APP_DIR)/Steno.app"
@@ -218,19 +253,31 @@ else
 	@echo "(Swift tests: macOS only)"
 endif
 
+# Package.swift accepts a range of FluidAudio versions and Package.resolved pins the exact one:
+# fail when they disagree instead of letting SwiftPM resolve again and build whatever tag is
+# newest that day (#254). After a deliberate dependency change, run
+# `cd audio/StenoAudio && swift package resolve` and commit Package.resolved.
+ifeq ($(UNAME),Darwin)
+sidecar test-swift: swift-resolved
+endif
+swift-resolved:
+	cd audio/StenoAudio && swift package --force-resolved-versions resolve
+
 # Rust: unit, functional (CLI as a subprocess), acceptance (fake agent), perf.
 test-rust: sidecar-placeholder ui $(if $(filter Linux,$(UNAME)),$(SHERPA_ARCHIVE))
 	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo test --workspace
 	cargo test -p steno-core --release --test perf -- --ignored
 
-test-ui: app/ui/node_modules
-	cd app/ui && npm run check && npm run test:unit && npm run build
+# The UI is built once (`ui`) however many of these targets one `make` runs.
+test-ui: ui
+	cd app/ui && npm run check && npm run test:unit
 
 # Playwright e2e: mock + real (UI → steno serve → core → fake agent → SQLite).
 # On a fresh Mac: run `cd app/ui && npx playwright install chromium` once.
-test-e2e: app/ui/node_modules
+# Playwright is called directly, as in CI: `npm run test:e2e` would build the UI and the CLI again.
+test-e2e: ui
 	cargo build -p steno-cli
-	cd app/ui && npm run build && npm run test:e2e
+	cd app/ui && npx playwright test --project=maquette --project=reel
 
 # UI + real core in a browser (simulated sidecar, fake agent):
 # open the address it prints: http://127.0.0.1:4180/?backend=http&token=…

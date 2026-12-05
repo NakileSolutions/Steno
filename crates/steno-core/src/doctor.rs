@@ -573,7 +573,7 @@ pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> 
             v.push(item(&name, "error", format!("agent inconnu : {}", u.agent), None));
             continue;
         };
-        v.push(agent_item(&name, a.display_name(), a.detect().await));
+        v.push(agent_item(&name, a.display_name(), a.checked_version(), a.detect().await));
     }
     if let Some(e) = unread {
         v.push(item(
@@ -674,12 +674,9 @@ pub(crate) async fn live_policy_item(inner: &Inner, s: &Settings) -> DoctorItem 
     }
 }
 
-/// Diagnostic complet. `live_policy_test` : interroge réellement l'agent (consomme un appel).
-pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
+/// System checks: OS version, watched call apps, sound server. Blocking (they run programs).
+fn system_items(core: &Core) -> Vec<DoctorItem> {
     let mut v = vec![];
-    let inner = &core.inner;
-
-    // Système
     #[cfg(target_os = "macos")]
     {
         match macos_version() {
@@ -701,6 +698,21 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     linux_checks(core, &mut v);
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     v.push(item("Système", "warn", "système non pris en charge : capture audio indisponible (mode simulation possible)", None));
+    v
+}
+
+/// Diagnostic complet. `live_policy_test` : interroge réellement l'agent (consomme un appel).
+pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
+    let mut v = vec![];
+    let inner = &core.inner;
+
+    // System: runs programs (`sw_vers`, `mdfind`, `flatpak`, `pactl`…) and waits for them, off the
+    // async runtime that the live session and the other commands share.
+    let c = core.clone();
+    match tokio::task::spawn_blocking(move || system_items(&c)).await {
+        Ok(items) => v.extend(items),
+        Err(e) => tracing::warn!("doctor: system checks interrupted: {e}"),
+    }
 
     // Base
     match inner.db.path() {
@@ -805,10 +817,25 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
 }
 
 /// The agent CLI's row: ok with its version only when it is installed and its `--version`
-/// answered; an installed CLI that fails or hangs is an error too.
-fn agent_item(row: &str, name: &str, d: crate::agents::Detection) -> DoctorItem {
+/// answered; an installed CLI that fails or hangs is an error too. A version outside `checked`
+/// (the adapter's [`checked_version`](crate::agents::AgentAdapter::checked_version)), or one
+/// that cannot be read, is a warning.
+fn agent_item(row: &str, name: &str, checked: Option<(u64, u64)>, d: crate::agents::Detection) -> DoctorItem {
     match (d.installed, d.error) {
-        (true, None) => item(row, "ok", format!("{name} — {}", d.version.unwrap_or_else(|| "version inconnue".into())), None),
+        (true, None) => {
+            let version = d.version.unwrap_or_else(|| "version inconnue".into());
+            match checked {
+                Some((major, minor)) if major_minor(&version) != Some((major, minor)) => item(
+                    row,
+                    "warn",
+                    format!("{name} — {version} : version non vérifiée avec Sténo (vérifiée : {major}.{minor}.x)"),
+                    Some(&format!(
+                        "Lancer « steno doctor --live » pour vérifier que l'agent refuse toujours d'écrire ; si ses recherches échouent, installer une version {major}.{minor}.x et signaler le problème."
+                    )),
+                ),
+                _ => item(row, "ok", format!("{name} — {version}"), None),
+            }
+        }
         (true, Some(error)) => item(
             row,
             "error",
@@ -826,9 +853,30 @@ fn agent_item(row: &str, name: &str, d: crate::agents::Detection) -> DoctorItem 
     }
 }
 
+/// `(major, minor)` of the first `X.Y` (or `vX.Y…`) word of a CLI's `--version` answer.
+fn major_minor(version: &str) -> Option<(u64, u64)> {
+    version.split_whitespace().find_map(|word| {
+        let mut parts = word.trim_start_matches('v').split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        Some((major, minor))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system checks, which run programs and wait for them, go to a blocking thread (#375):
+    /// the doctor still lists them, on a single-threaded runtime too.
+    #[tokio::test(flavor = "current_thread")]
+    async fn system_checks_run_off_the_async_runtime() {
+        let core = Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let items = run(&core, false).await;
+        let system = if cfg!(target_os = "macos") { "macOS" } else { "Système" };
+        assert!(items.iter().any(|i| i.name == system), "{items:?}");
+        core.shutdown();
+    }
 
     #[test]
     fn auto_test_politique() {
@@ -841,17 +889,49 @@ mod tests {
     fn agent_installed_with_an_error_is_a_failure() {
         use crate::agents::Detection;
         let ok = Detection { installed: true, version: Some("2.3.1".into()), ..Default::default() };
-        let ok = agent_item("Agent IA", "Claude Code", ok);
+        let ok = agent_item("Agent IA", "Claude Code", None, ok);
         assert_eq!((ok.status.as_str(), ok.message.as_str(), ok.fix), ("ok", "Claude Code — 2.3.1", None));
         let error = "« claude --version » a échoué : Error: Cannot find module x";
         let broken = Detection { installed: true, error: Some(error.into()), ..Default::default() };
-        let broken = agent_item("Agent IA", "Claude Code", broken);
+        let broken = agent_item("Agent IA", "Claude Code", None, broken);
         assert_eq!((broken.status.as_str(), broken.message.as_str()), ("error", format!("Claude Code : {error}").as_str()));
         let en = |t: &str| crate::i18n_messages::localize("en", t);
         assert_eq!(en(&broken.message), "Claude Code: “claude --version” failed: Error: Cannot find module x");
         assert!(en(broken.fix.as_deref().unwrap()).starts_with("The agent's CLI does not start: reinstall"));
         let missing = Detection { installed: false, error: Some("« claude » introuvable dans le PATH".into()), ..Default::default() };
-        assert_eq!(agent_item("Agent IA", "Claude Code", missing).status, "error");
+        assert_eq!(agent_item("Agent IA", "Claude Code", None, missing).status, "error");
+    }
+
+    /// An agent CLI whose version is outside the one Sténo's options were checked against (a new
+    /// major or minor version may rename an option or change its output) is a warning that says
+    /// how to check it; so is a version that cannot be read. Inside it, any patch is fine.
+    #[test]
+    fn agent_version_outside_the_checked_one_is_a_warning() {
+        use crate::agents::Detection;
+        let at = |v: Option<&str>| {
+            let d = Detection { installed: true, version: v.map(String::from), ..Default::default() };
+            agent_item("Agent IA", "Claude Code", Some((2, 1)), d)
+        };
+        for v in ["2.1.0", "2.1.332 (Claude Code)", "v2.1.7"] {
+            let i = at(Some(v));
+            assert_eq!((i.status.as_str(), i.fix), ("ok", None), "{v}");
+        }
+        for v in [Some("99.0.0"), Some("2.2.0 (Claude Code)"), Some("1.1.9"), Some("beta"), None] {
+            let i = at(v);
+            assert_eq!(i.status, "warn", "{v:?}");
+            assert!(i.message.contains("version non vérifiée avec Sténo (vérifiée : 2.1.x)"), "{}", i.message);
+            assert!(i.fix.as_deref().unwrap().contains("steno doctor --live"), "{:?}", i.fix);
+        }
+        let i = at(Some("99.0.0"));
+        let en = |t: &str| crate::i18n_messages::localize("en", t);
+        assert_eq!(en(&i.message), "Claude Code — 99.0.0: version not checked with Sténo (checked: 2.1.x)");
+        assert!(en(i.fix.as_deref().unwrap()).starts_with("Run “steno doctor --live” to check"), "{:?}", i.fix);
+        // No version recorded for the adapter: nothing to compare.
+        let d = Detection { installed: true, version: Some("99.0.0".into()), ..Default::default() };
+        assert_eq!(agent_item("Agent IA", "Codex", None, d).status, "ok");
+        // The record follows the adapter.
+        let claude = crate::agents::adapter_for("claude-code", "").unwrap();
+        assert_eq!(claude.checked_version(), Some((2, 1)));
     }
 
     #[test]

@@ -2,7 +2,7 @@
   import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
@@ -20,7 +20,8 @@
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
-  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../lib/languages';
+  import { SPOKEN_LANGUAGES, cannotRetranscribe, languageName, unlistedLanguage } from '../lib/languages';
+  import { isLinux } from '../lib/platform';
   import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
@@ -90,6 +91,9 @@
   // an older project.
   let loadSeq = 0;
   let saveSeq = 0;
+  /** The project and what meetings and reports change: on opening, after a save and on the core's
+   * events. What only changes elsewhere (settings, templates, repositories, connectors) is read by
+   * `loadConfig`, not here. */
   async function load() {
     // An explicit reload makes a pending event-driven one useless.
     clearTimeout(reloadTimer);
@@ -98,23 +102,14 @@
     const meetingRows = pages(meetings.length);
     const freeRows = pages(unassignedRows);
     try {
-      const [p, ms, rs, acts, decs, tl, s, free, rp, cn] = await Promise.all([
+      const [p, ms, rs, acts, decs, free] = await Promise.all([
         api.getProject(id),
         api.listMeetings({ projectId: id, limit: meetingRows }),
         api.listProjectReports(id),
         api.listActions({ projectId: id }),
         api.listDecisions(undefined, id),
-        api.listReportTemplates(),
-        api.getSettings() as Promise<Settings>,
         api.listMeetings({ noProject: true, limit: freeRows }),
-        api.listRepos().catch(() => [] as Repo[]),
-        api.listConnectors().catch(() => [] as Connector[]),
       ]);
-      // Only what is checked in Settings can be kept by a project.
-      repos = rp.filter((r) => r.use_live || r.use_correlation);
-      connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
-      globalRetention = s.privacy?.transcript_retention_days ?? null;
-      defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || (!contextDirty && document.activeElement?.id !== `pctx-${id}`)) contextText = p.context;
       if (mine !== loadSeq) return;
@@ -124,8 +119,6 @@
       reports = rs;
       actions = acts;
       decisions = decs;
-      templates = tl;
-      defaultTemplate = s.report?.default_template ?? 'standard';
       unassigned = free.filter((m) => m.status !== 'live');
       unassignedRows = free.length;
       unassignedMore = free.length === freeRows;
@@ -137,6 +130,38 @@
       else if (mine === loadSeq) toastError(e);
     }
   }
+
+  /** Settings, templates, repositories and connectors: changed on the Settings page, not by a
+   * meeting or a report. Read on opening and each time the Settings tab opens. A failure keeps the
+   * page and says why. */
+  let configSeq = 0;
+  let configLoaded = false;
+  async function loadConfig() {
+    const mine = ++configSeq;
+    try {
+      const [tl, s, rp, cn] = await Promise.all([
+        api.listReportTemplates(),
+        api.getSettings() as Promise<Settings>,
+        api.listRepos().catch(() => [] as Repo[]),
+        api.listConnectors().catch(() => [] as Connector[]),
+      ]);
+      if (mine !== configSeq) return;
+      templates = tl;
+      defaultTemplate = s.report?.default_template ?? 'standard';
+      globalRetention = s.privacy?.transcript_retention_days ?? null;
+      defaultAgent = s.agent?.provider ?? '';
+      // Only what is checked in Settings can be kept by a project.
+      repos = rp.filter((r) => r.use_live || r.use_correlation);
+      connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
+      configLoaded = true;
+    } catch (e) {
+      if (mine === configSeq) toastError(e);
+    }
+  }
+  $effect(() => {
+    // Read again when the Settings tab opens; and on the next tab change if the first read failed.
+    if (tab === 'settings' || !configLoaded) untrack(() => void loadConfig());
+  });
 
   /** Appends the next page of older meetings: the project's (Meetings tab) or the meetings without a
    * project (attach picker). A reload that starts meanwhile wins: its answer covers the pages shown. */
@@ -1115,6 +1140,7 @@
             {#if unlistedLanguage(project.language, SPOKEN_LANGUAGES)}<option value={project.language}>{languageName(project.language!)}</option>{/if}
           </select>
           <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
+          {#if cannotRetranscribe(project.language, isLinux)}<p class="faint small">{t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
         </div>
       {/if}
     </div>{/key}
@@ -1230,4 +1256,9 @@
   .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }
   .pacts { gap: 6px; }
   .pill-stale { color: var(--accent-text); font-weight: 600; }
+
+  /* Narrow window (text zoomed in): the tabs go on two lines instead of out of the window. */
+  @media (max-width: 680px) {
+    .tabs { flex-wrap: wrap; }
+  }
 </style>

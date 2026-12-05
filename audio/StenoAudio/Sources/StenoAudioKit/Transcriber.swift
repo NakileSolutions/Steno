@@ -35,7 +35,14 @@ protocol FinalRecognizer: AnyObject {
 
 /// Diarisation hors ligne d'un fichier audio.
 protocol SpeakerDiarizer: AnyObject {
+    /// Throws `SpeakerDiarizerError.noSpeech` when nobody speaks in the file.
     func diarize(fileURL: URL) async throws -> [RawSpeakerTurn]
+}
+
+/// Outcomes a `SpeakerDiarizer` reports in its own terms, whatever the engine behind it.
+enum SpeakerDiarizerError: Error, Equatable {
+    /// Nobody spoke in the file (call side silent, microphone muted…): nothing to attribute.
+    case noSpeech
 }
 
 /// Fournisseur de modèles (permet de remplacer FluidAudio sans toucher au reste).

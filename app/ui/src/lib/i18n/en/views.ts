@@ -524,6 +524,8 @@ const en: Record<string, string> = {
   'Langue des réunions': 'Meeting language',
   'Celle des réglages': 'Same as the settings',
   'Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.': 'Live transcription, end-of-meeting retranscription and summary. Also applies to regenerated summaries.',
+  'Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.':
+    'On Linux, the end-of-meeting retranscription only works in French, English, Spanish or German: in this language, the meeting keeps its live transcript.',
 
   'Cette réunion fait-elle partie du projet « {name} » ?': 'Is this meeting part of the “{name}” project?',
   'Ajouter au projet': 'Add to project',

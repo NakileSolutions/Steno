@@ -23,6 +23,18 @@ The system-independent parts are faithful ports of the Swift code, with their te
 segmenter, false-sentence filter, vocabulary correction, spelled-out letters, re-transcription, diarization
 formatting, title heuristics, device sorting, sound cue.
 
+One difference remains in the false-sentence filter (`filters.rs`): it gets **no confidence
+score** on Linux, so its two confidence rules (a 1 to 3 word sentence under 0.35, an English
+interjection under 0.8) never apply; interjections are judged on their duration alone, and
+low-confidence short sentences the model invents on noise are kept. sherpa-onnx computes the
+score (the Parakeet TDT greedy decoder fills `ys_log_probs`, one log-probability per token, in the
+result's JSON), but its Rust binding (`sherpa-onnx` 2.0.3) drops that field when it parses the
+JSON and keeps the stream's raw pointer private. Once `OfflineRecognizerResult` carries
+`ys_log_probs`, the mean token probability can be passed to the filter as on macOS. No proxy
+score is used meanwhile: one derived from the VAD would either stay above the thresholds (every
+frame counted as speech is above 0.35) or depend on the silence around the sentence and also drop
+real short answers ("Oui.").
+
 Measured performance (4 x86_64 cores): Parakeet transcribes about ten times faster than real
 time (5 s of audio in 0.4 s); model loaded in 2 s.
 
@@ -60,6 +72,22 @@ nothing for 30 s fails (`model_missing`, retried at the next `start`); there is 
 duration. A `stop` during the first download of the transcription model does not wait for it: the
 utterances waiting for the model are dropped and the download goes on in the background.
 
+Each download is checked against a SHA-256 pinned in `models.rs` (`Asset::sha256`) before it is
+moved into place: the sherpa-onnx release tags these models come from are not versioned, so an
+asset replaced upstream is refused (`model_missing`) instead of silently installed. Pinned files:
+
+| Model | File | SHA-256 |
+|---|---|---|
+| Parakeet TDT v3 (live) | `asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2` | `1495e91b…b0f9` |
+| Silero VAD | `asr-models/silero_vad.onnx` | `9e2449e1…1fd6` |
+| Canary 180M Flash (retranscription) | `asr-models/sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8.tar.bz2` | `7a38ed8b…9ab9` |
+| pyannote segmentation 3.0 | `speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2` | `24615ee8…6488` |
+| 3D-Speaker ERes2Net | `speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` | `f1ee61be…1498` |
+
+`make sidecar` checks the sherpa-onnx library archive the same way, against
+`sherpa-onnx.sha256` (one line per version and architecture): after a `sherpa-onnx` upgrade, add
+the new archives' `sha256sum` there.
+
 ## Options and variables
 
 ```
@@ -75,10 +103,11 @@ steno-audio --prefetch-models
 | Variable | Effect |
 |---|---|
 | `STENO_TAP_MODE=global` | plan B: all audio from the default output instead of the apps' streams |
-| `STENO_AEC=0` / `STENO_AEC=1` | echo cancellation disabled / forced (default: enabled only when the default output is not a headset, re-evaluated on every output change) |
+| `STENO_AEC=0` / `STENO_AEC=1` | echo cancellation disabled / forced (default: enabled only when the default output is not a headset, re-evaluated on every output change). If the participants' sentences also appear as yours with a Bluetooth speaker that reports no device type, force it with `STENO_AEC=1` |
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
 | `STENO_MODELS_DIR` | models directory |
 | `STENO_PRELOAD_MODELS=1` | loads Parakeet at startup |
+| `STENO_MODELS_OFFLINE=1` | never downloads a model: a missing one fails at once (the protocol tests set it, so `start` needs no network) |
 | `STENO_EMAIL` | the user's address(es), used to identify "me" among the invitees |
 | `STENO_AUDIO_DEBUG=1` | verbose logs; only these DEBUG lines carry the words of the sentences the filter drops or keeps as doubtful and the call window title (INFO lines give the channel, length, duration and whether a title was found). The core copies stderr into `steno.log`, DEBUG lines only when `RUST_LOG` allows `debug`: leave it off before attaching logs to a bug report |
 
@@ -92,7 +121,9 @@ steno-audio --prefetch-models
   transcribed even while the participants are talking;
 - without echo (headset): AEC3 muffled the beginning of sentences spoken while the participants
   were talking, until it converged; hence automatic activation on speakers only (headset output:
-  "headphones" jack, Bluetooth, `device.form_factor` headset/headphone);
+  "headphones" / "headset" port, `device.form_factor` headset/headphone/hands-free/handset; a
+  Bluetooth output counts as a headset only when it publishes no loudspeaker form factor such as
+  `speaker`, `portable`, `hifi` or `car`);
 - selected microphone unplugged (`device_missing`, fallback to the default) then plugged back in
   (resumed), `set_input`, sound server restart while listening (reconnection, streams reopened);
 - full chain `steno serve` → core → this sidecar → meeting notes (fake agent).
