@@ -380,6 +380,22 @@ same signing identity, so its permissions too. On Linux, the install script remo
 build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop entry), so the
 menu does not show Sténo twice.
 
+**Starting at login**: the first-launch assistant asks whether Sténo opens at login (ticked by
+default); change it at any time in Settings → Profile → At login. Sténo then starts in the menu
+bar (status bar on Linux), without a window, and does not listen until you start listening. The
+system entry is `~/Library/LaunchAgents/Steno.plist` on macOS and
+`~/.config/autostart/Steno.desktop` on Linux.
+
+**Uninstalling**: first untick Settings → Profile → At login, which removes that entry (removing
+the app leaves it behind). Then quit Sténo and remove it: on macOS, `/Applications/Steno.app` and
+`~/.local/bin/steno`; on Linux, `sudo apt remove steno` for the prebuilt package, or for a build
+from source `~/.local/lib/steno`, `~/.local/bin/steno`, `~/.local/bin/steno-app` and
+`~/.local/share/applications/steno.desktop`. If the app is already gone, delete the entry by hand:
+`rm ~/Library/LaunchAgents/Steno.plist` (macOS) or `rm ~/.config/autostart/Steno.desktop`
+(Linux). Your meetings, settings and speech models stay in `~/Library/Application Support/Steno/`
+and `~/.local/share/Steno/` (macOS) or `~/.local/share/Steno/` (Linux): delete them too to erase
+everything.
+
 **If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
 newer version after going back to an older one), it says why in a message, then quits. In the
 latter case your data is intact: install the newer version again rather than deleting `steno.db`. The

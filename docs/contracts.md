@@ -622,7 +622,8 @@ Structure (valeurs par défaut) :
                "auto_export_dir": null, "excluded_titles": [],
                "confidential_local_summary": true },
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
-               "theme": "auto" },  // auto | light | dark (thème natif de toutes les fenêtres)
+               "theme": "auto",    // auto | light | dark (thème natif de toutes les fenêtres)
+               "launch_at_login": true },  // desktop app: start at login (null until chosen)
   "report": { "default_template": "standard",   // format utilisé quand la réunion n'en choisit pas
               "ask_context_on_stop": false,      // fenêtre de contexte à l'arrêt (sinon arrêt en un clic)
               "context_delay_s": 60,             // délai avant la rédaction pour ajouter du contexte (0 = immédiat)
@@ -677,6 +678,15 @@ Structure (valeurs par défaut) :
   unless the AI is local only or the meeting confidential, a field to ask about the live meeting. No text during an aside or for a
   confidential meeting. Hidden while the main window is in the foreground. The window is
   excluded from screen capture where macOS honours it (`content_protected`).
+- `profile.launch_at_login` (#406, personal): the desktop app starts at login, in the menu bar
+  (status bar on Linux) without a window and without listening. The app applies it at start and
+  after `save_settings` / `import_settings`: the system entry (`~/Library/LaunchAgents/Steno.plist`
+  on macOS, `~/.config/autostart/Steno.desktop` on Linux, run with `--autostart`) is written
+  (rewritten at start with the app's current path) or removed. `null` until chosen: the
+  first-launch assistant asks on its first step (ticked by default), and its first save (Next or
+  Skip) applies the answer;
+  an install from before the setting keeps its entry as it is (present or removed by hand) and
+  the app saves what it found. `steno serve` and the CLI never touch the entry.
 - `correlation.mode` : `off | on_demand | auto`.
 - `privacy.excluded_titles`: excluded meetings. A meeting whose title contains one of these words
   (case and accents ignored) is still listened to and transcribed, but **confidential**: nothing
@@ -714,7 +724,7 @@ Structure (valeurs par défaut) :
   ni dépôts (aucun chemin, aucune donnée personnelle).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `audio.input_device`,
+  values): `profile.name`, `profile.role`, `profile.theme`, `profile.launch_at_login`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
