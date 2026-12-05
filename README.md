@@ -437,6 +437,24 @@ running it again repairs a registration that still points to a former `steno` (a
 `make install` to the `.deb`, for instance). For OpenCode, add a local MCP server that runs
 `steno mcp` to its configuration by hand ([docs/adapters.md](docs/adapters.md)).
 
+### Team settings
+
+A team can share a starter configuration: transcription vocabulary, voice verbs, words that
+keep a meeting out of correlation, excluded meeting titles, shorter retention. Start from
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (made-up values), or
+export your own: Settings → Import / export → "Generate TOML", or
+`steno settings export team-settings.toml`. Each member imports it from the same screen (choose
+the file or paste it) or with `steno settings import team-settings.toml`; `steno settings show`
+prints the result.
+
+The file holds no path and no personal data. An import never changes your name, role, theme,
+devices, shortcuts, export folder, custom agent command or chosen agents, nor your API key,
+automatic update and consent reminder choices. Vocabulary, correlation exclusions and excluded
+titles are added to yours, never removed; retention can only get shorter and tool-call budgets
+only smaller; automatic correlation is never turned on; a call app the file adds comes disabled.
+The interface language and the consent message are shared when the file has them. Full rules:
+[`docs/contracts.md`](docs/contracts.md) §4.
+
 ## Privacy
 
 - **Audio never leaves your computer.** Transcription runs locally. Temporary audio files are
