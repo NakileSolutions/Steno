@@ -213,8 +213,20 @@ pub(crate) fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
         crate::log::debug(&format!("flux audio illisibles : {e:#}"));
         vec![]
     });
-    let procs: HashMap<u32, ProcInfo> = procinfo::all().into_iter().map(|p| (p.pid, p)).collect();
-    build_snapshot(&clients, &procs, apps, std::process::id())
+    snapshot_of(&clients, procinfo::all, apps, std::process::id())
+}
+
+/// [`build_snapshot`], reading the processes (`all_procs`, about six file accesses per process
+/// in `/proc`) only when some app plays or records sound. Without audio clients, the usual idle
+/// state, no call can start: the process list, used to attribute clients to apps and to find
+/// call windows, would be thrown away.
+fn snapshot_of(clients: &[AudioClient], all_procs: impl FnOnce() -> Vec<ProcInfo>, apps: &[WatchedApp], self_pid: u32) -> CallSnapshot {
+    let procs: HashMap<u32, ProcInfo> = if clients.iter().any(|c| c.pid != Some(self_pid)) {
+        all_procs().into_iter().map(|p| (p.pid, p)).collect()
+    } else {
+        HashMap::new()
+    };
+    build_snapshot(clients, &procs, apps, self_pid)
 }
 
 // MARK: - Moniteur
@@ -424,6 +436,27 @@ mod tests {
         assert_eq!(unknown, vec!["inconnue"]);
         assert_eq!(resolve_capture(&[], &w).0.len(), w.len());
         assert_eq!(resolve_capture(&["x".into()], &w).0.len(), w.len());
+    }
+
+    #[test]
+    fn processes_are_read_only_when_an_app_plays_or_records_sound() {
+        let apps = WatchedApp::catalog();
+        let reads = std::cell::Cell::new(0);
+        let all_procs = || {
+            reads.set(reads.get() + 1);
+            vec![proc_(100, 1, &["slack"]).1]
+        };
+        // Idle, or only Sténo's own streams: no call can start, /proc is not read.
+        let idle = snapshot_of(&[], all_procs, &apps, 999);
+        assert!(idle.apps.iter().all(|a| a.streams.is_empty() && a.pids.is_empty() && !a.input_active));
+        snapshot_of(&[client(ClientKind::Record, 14, 999, "steno-audio", "Sténo")], all_procs, &apps, 999);
+        assert_eq!(reads.get(), 0);
+        // An app records sound: its processes are read to attribute it and find its windows.
+        let snap = snapshot_of(&[client(ClientKind::Record, 11, 100, "", "Chromium")], all_procs, &apps, 999);
+        assert_eq!(reads.get(), 1);
+        let slack = snap.apps.iter().find(|a| a.app.id == "slack").unwrap();
+        assert!(slack.input_active);
+        assert_eq!(slack.pids, vec![100]);
     }
 
     #[test]
