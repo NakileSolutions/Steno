@@ -21,19 +21,20 @@ pub fn extension(format: &str) -> Result<&'static str> {
 }
 
 /// Contenu de l'export au format demandé.
-pub(crate) fn meeting_export(db: &Db, id: &str, format: &str) -> Result<String> {
+/// `lang`: the interface language, for the title line (date format, untitled meeting).
+pub(crate) fn meeting_export(db: &Db, id: &str, format: &str, lang: &str) -> Result<String> {
     match format {
-        "markdown" => meeting_markdown(db, id),
+        "markdown" => meeting_markdown(db, id, lang),
         "txt" | "srt" | "vtt" => {
             let d = db.meeting_detail(id)?.context("réunion introuvable")?;
             let names = crate::prompts::speaker_names(&d.speakers);
             let segs: Vec<Segment> = db.segments(id, false, false)?;
             Ok(match format {
                 "txt" => {
-                    let title = d.meeting.title.clone().unwrap_or_else(|| "Réunion".into());
                     format!(
-                        "{title} — {}\n\n{}\n",
-                        crate::report::meeting_date(&d.meeting),
+                        "{} — {}\n\n{}\n",
+                        crate::report::meeting_title(&d.meeting, lang),
+                        crate::report::meeting_date(&d.meeting, lang),
                         crate::prompts::format_transcript(&segs, &names)
                     )
                 }
@@ -106,18 +107,21 @@ pub(crate) fn display_label(label: &str) -> String {
     }
 }
 
-pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
+pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> {
     let d = db.meeting_detail(id)?.context("réunion introuvable")?;
     let m = &d.meeting;
-    let date = crate::report::meeting_date(m);
-    let title = m.title.clone().unwrap_or_else(|| "Réunion".into());
+    let date = crate::report::meeting_date(m, lang);
+    let title = crate::report::meeting_title(m, lang);
     let mut out = String::new();
     match &d.report {
         Some(r) => {
             out.push_str(r.markdown.trim());
             out.push('\n');
         }
-        None => out.push_str(&format!("# {title} — {date}\n\n_(pas encore de compte rendu)_\n")),
+        None => {
+            let none = crate::i18n::tr(lang, "pas encore de compte rendu", "no summary yet");
+            out.push_str(&format!("# {title} — {date}\n\n_({none})_\n"));
+        }
     }
     // An Actions section in any language (its marker, #230) already lists them.
     if !d.actions.is_empty() && crate::report::section(&out, "Actions").is_none() {
@@ -158,7 +162,8 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
 /// meeting has not switched to confidential in the meantime, and once more after the rename:
 /// a meeting made confidential or deleted while the file was being moved into place loses it,
 /// whichever of this check and the removal that follows the switch comes last.
-pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
+/// `lang`: the interface language, for the title line (see [`meeting_export`]).
+pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<PathBuf>> {
     let Some(p) = auto_export_path(dir, id) else {
         bail!("identifiant de réunion invalide");
     };
@@ -166,7 +171,7 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
     if confidential()? {
         return Ok(None);
     }
-    let md = meeting_markdown(db, id)?;
+    let md = meeting_markdown(db, id, lang)?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{id}.md.tmp"));
     std::fs::write(&tmp, md)?;
@@ -200,14 +205,15 @@ pub(crate) fn remove_auto_export(dir: &Path, id: &str) {
 }
 
 /// Writes `<dir>/<id>.<extension>` in the given format (see [`FORMATS`]) and returns the path.
-pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str) -> Result<PathBuf> {
+/// `lang`: the interface language, for the title line (see [`meeting_export`]).
+pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str, lang: &str) -> Result<PathBuf> {
     if !crate::paths::valid_meeting_id(id) {
         anyhow::bail!("identifiant de réunion invalide");
     }
     let ext = extension(format)?;
     std::fs::create_dir_all(dir)?;
     let p = dir.join(format!("{id}.{ext}"));
-    std::fs::write(&p, meeting_export(db, id, format)?)?;
+    std::fs::write(&p, meeting_export(db, id, format, lang)?)?;
     Ok(p)
 }
 
@@ -291,7 +297,7 @@ mod tests {
             db.insert_meeting(&meeting(id)).unwrap();
             db.save_report(id, md, None, None, false).unwrap();
             db.add_action(id, Some("Lena"), "Notiz schreiben", Some("Freitag")).unwrap();
-            let out = meeting_markdown(&db, id).unwrap();
+            let out = meeting_markdown(&db, id, "fr").unwrap();
             assert_eq!(out.matches("\n## Actions\n").count(), added, "{id}: {out}");
             assert_eq!(out.matches("Notiz schreiben").count(), 1, "{id}: {out}");
         }

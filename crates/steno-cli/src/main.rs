@@ -663,7 +663,7 @@ async fn run() -> Result<ExitCode> {
             match out {
                 Some(dir) => {
                     for id in &ids {
-                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format)?;
+                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format, core.settings().lang())?;
                         eprintln!("{}", p.display());
                     }
                 }
