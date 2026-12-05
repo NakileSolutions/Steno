@@ -145,7 +145,7 @@ impl Db {
             } else if f.no_project == Some(true) {
                 sql.push_str("AND m.project_id IS NULL ");
             }
-            sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
+            sql.push_str(&format!("ORDER BY m.started_at DESC, m.id LIMIT {limit} OFFSET {offset}"));
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
                 Ok(MeetingSummary {
