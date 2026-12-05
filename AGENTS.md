@@ -60,9 +60,12 @@ make simulate                     # replays the sample meeting through the whole
 
 Run at least the tests for the area you touched before handing back. CI (Ubuntu) runs
 `npm run check`, Vitest, `cargo test --workspace` (including the Linux sidecar), the perf
-test, Playwright, and builds and installs the `.deb`. The Swift sidecar is **not** tested in
-CI: if you change it, run `swift test` on a Mac. A change to the sidecar protocol must land
-in both sidecars.
+test, Playwright, and builds and installs the `.deb`. On macOS, CI runs `swift build` and
+`swift test` for the Swift sidecar, builds the app and runs clippy on the macOS-only code, but
+only when the change touches macOS code (the Swift sidecar, the Tauri app, the core, the
+protocol: see the `changes` job in `.github/workflows/ci.yml`) or when started by hand; it
+never captures real audio. Check that the macOS job ran and passed, and try capture changes on
+a real Mac. A change to the sidecar protocol must land in both sidecars.
 On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
 ## Non-negotiable rules
