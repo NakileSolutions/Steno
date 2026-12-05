@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
-  import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents } from '../../lib/agents';
+  import { TIER_ROWS, agentName, isFeaturedAgent, retargetTier, sortAgents, toolBudgetUnenforced } from '../../lib/agents';
   import { modelLists } from '../../lib/models.svelte';
   import type { AgentInfo, Settings, SkillStatus, TestAgentResult } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
@@ -40,7 +40,7 @@
     }
   });
   const skillInstalled = $derived(!!skill && skill.targets.length > 0 && skill.targets.every((x) => x.state === 'current') && skill.mcp.every((m) => m.registered));
-  const skillOutdated = $derived(!!skill && skill.targets.some((x) => x.state === 'outdated'));
+  const skillOutdated = $derived(!!skill && (skill.targets.some((x) => x.state === 'outdated') || skill.mcp.some((m) => !!m.stale)));
   async function installSkill() {
     installing = true;
     try {
@@ -145,7 +145,7 @@
 
 {#if settings.agent.provider === 'custom'}
   <div class="field">
-    <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{run_dir}'}</code>.</span></label>
+    <label class="field-label" for="custom-cmd">{t('Commande')}<span class="hint">{t('Modèle de commande :')} <code>{'{prompt_file}'}</code> {t("= fichier contenant la demande (sinon envoyée sur l'entrée standard),")} <code>{'{model}'}</code>, <code>{'{effort}'}</code> {t('(niveau de réflexion),')} <code>{'{run_dir}'}</code>. {t('Avec ou sans guillemets.')}</span></label>
     <div class="field-body">
       <input id="custom-cmd" class="input mono" bind:value={settings.agent.custom_command} placeholder={'mon-agent --print --input {prompt_file}'} />
     </div>
@@ -166,7 +166,11 @@
   <div class="field-label">{t('Limites')}</div>
   <div class="field-body grid3">
     <label><span class="small muted">{t('Tâches IA en parallèle')}</span><input class="input" type="number" min="1" max="4" bind:value={settings.agent.max_parallel} /></label>
-    <label><span class="small muted">{t('Appels d’outils par demande')}</span><input class="input" type="number" min="1" max="50" bind:value={settings.agent.live_tool_budget} /></label>
+    <div class="cell">
+      <label class="small muted" for="live-budget">{t('Appels d’outils par demande')}</label>
+      {#if toolBudgetUnenforced(settings.agent)}<span id="live-budget-hint" class="faint small">{t('Appliqué avec Claude Code seulement')}</span>{/if}
+      <input id="live-budget" class="input" type="number" min="1" max="50" bind:value={settings.agent.live_tool_budget} aria-describedby={toolBudgetUnenforced(settings.agent) ? 'live-budget-hint' : undefined} />
+    </div>
     <label><span class="small muted">{t('Contexte envoyé (secondes)')}</span><input class="input" type="number" min="10" max="900" step="10" bind:value={settings.agent.live_context_seconds} /></label>
   </div>
 </div>
@@ -198,7 +202,7 @@
   <div class="field-label">{t('Sténo dans votre agent')}<span class="hint">{t('Donne à votre agent (Claude Code, Codex…) un skill et un accès en lecture seule à vos réunions : « refais le compte rendu d’hier au format client », « quelles sont mes actions ouvertes ? ».')}</span></div>
   <div class="field-body">
     {#if skill}
-      {#if skill.targets.length === 0 && skill.mcp.length === 0}
+      {#if skill.targets.length === 0 && skill.mcp.length === 0 && skill.manual.length === 0}
         <p class="faint small">{t('Aucun agent compatible trouvé (Claude Code, Codex…).')}</p>
       {:else}
         <ul class="skill-list small">
@@ -207,8 +211,15 @@
           {/each}
           {#each skill.mcp as m (m.agent)}
             <li>
-              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : t('non déclaré')}
+              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent: m.agent })}</span> · {m.registered ? t('déclaré') : m.stale ? t('déclaré avec une autre commande') : t('non déclaré')}
+              {#if m.stale && !m.registered}<p class="warnline small" role="status">{t('Il lance « {old} » au lieu de « {cmd} » : « Mettre à jour » le remplace.', { old: m.stale, cmd: `${skill.cli ?? 'steno'} mcp` })}</p>{/if}
               {#if m.error}<p class="warnline small" role="status">{t('{agent} a répondu : {error}', { agent: m.agent, error: m.error })}</p>{/if}
+            </li>
+          {/each}
+          {#each skill.manual as agent (agent)}
+            <li>
+              <span class="muted">{t('Serveur MCP « steno » dans {agent}', { agent })}</span> · {t('à ajouter à la main')}
+              <p class="faint small">{t('Son CLI ne sait pas encore le déclarer pour Sténo : ajoutez un serveur MCP local qui lance « {cmd} » à sa configuration.', { cmd: `${skill.cli ?? 'steno'} mcp` })}</p>
             </li>
           {/each}
         </ul>
@@ -262,7 +273,7 @@
   .notice { display: flex; gap: 7px; align-items: flex-start; margin: 10px 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text-2); line-height: 1.5; }
   .notice :global(.icon) { margin-top: 3px; flex: none; color: var(--accent-text); }
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
-  .grid3 label { display: flex; flex-direction: column; gap: 4px; }
+  .grid3 > label, .grid3 > .cell { display: flex; flex-direction: column; gap: 4px; }
   .skill-list { margin: 0 0 6px; padding-left: 18px; line-height: 1.6; }
   .skill-list code { font-size: 0.92em; }
 </style>

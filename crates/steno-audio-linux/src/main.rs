@@ -31,6 +31,8 @@ mod wav;
 #[cfg(target_os = "linux")]
 mod aec;
 #[cfg(target_os = "linux")]
+mod backlog;
+#[cfg(target_os = "linux")]
 mod calendar;
 #[cfg(target_os = "linux")]
 mod calls;

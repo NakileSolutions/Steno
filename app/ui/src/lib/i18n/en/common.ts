@@ -5,6 +5,7 @@ const en: Record<string, string> = {
   '{n} demandes': '{n} requests',
   "Aujourd'hui": 'Today',
   'Hier': 'Yesterday',
+  'Demain': 'Tomorrow',
   '{s} s': '{s}s',
   '{m} min {s} s': '{m} min {s}s',
   '{m} min': '{m} min',

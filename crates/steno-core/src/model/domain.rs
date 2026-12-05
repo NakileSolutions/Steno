@@ -128,6 +128,21 @@ impl JobKind {
             JobKind::CheckActions | JobKind::ProjectStatus | JobKind::Diarize | JobKind::Control => false,
         }
     }
+
+    /// A job that only a core with a live session can run, because it reaches the audio sidecar:
+    /// a core without one (the CLI) leaves it pending for the app.
+    pub const fn needs_the_sidecar(self) -> bool {
+        match self {
+            JobKind::Diarize => true,
+            JobKind::Request
+            | JobKind::Report
+            | JobKind::Correlate
+            | JobKind::CheckActions
+            | JobKind::ProjectStatus
+            | JobKind::Control
+            | JobKind::Export => false,
+        }
+    }
 }
 
 /// Past meetings a request may draw from.

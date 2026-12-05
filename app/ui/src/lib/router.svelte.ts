@@ -5,14 +5,18 @@ export type Route = { path: string; parts: string[]; query: Record<string, strin
 
 /** Analyse un hash (`#/meetings/abc?tab=report`) ; vide → `/meetings`. */
 export function parseHash(hash: string): Route {
-  let raw = hash.replace(/^#/, '');
+  const raw = hash.replace(/^#/, '') || '/meetings';
+  // Split before decoding, then decode each part exactly once: `decodeURI` for the path,
+  // `URLSearchParams` for the query. Decoding the query beforehand would turn a typed `%25`
+  // back into `%` and let `URLSearchParams` decode it again (issue #425).
+  const cut = raw.indexOf('?');
+  let p = cut < 0 ? raw : raw.slice(0, cut);
+  const q = cut < 0 ? '' : raw.slice(cut + 1);
   try {
-    raw = decodeURI(raw);
+    p = decodeURI(p);
   } catch {
-    // Hash mal encodé : on le garde tel quel.
+    // Badly encoded path: kept as is.
   }
-  raw ||= '/meetings';
-  const [p, q = ''] = raw.split('?');
   const path = p.startsWith('/') ? p : '/' + p;
   const query: Record<string, string> = {};
   new URLSearchParams(q).forEach((v, k) => (query[k] = v));
