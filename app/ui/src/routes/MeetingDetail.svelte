@@ -391,7 +391,7 @@
     border-radius: var(--r-pill);
     background: var(--surface-2);
     font-size: var(--fs-micro);
-    color: var(--text-3);
+    color: var(--text-2);
     font-weight: 600;
     display: inline-grid;
     place-items: center;

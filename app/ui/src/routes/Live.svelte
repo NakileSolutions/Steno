@@ -8,9 +8,9 @@
   import { sidecarLabel } from '../lib/sidecar';
   import type { AudioDevice } from '../lib/types';
   import { noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
-  import { href, navigate } from '../lib/router.svelte';
+  import { href } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
-  import { clockDuration, timeS } from '../lib/format';
+  import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
   import { promptDialog, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
@@ -25,6 +25,7 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { requestStop } from '../lib/stop.svelte';
   import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
   import { apiError } from '../lib/errors';
@@ -57,6 +58,8 @@
   let segments = $state<Segment[]>([]);
   let speakers = $state<Speaker[]>([]);
   let requests = $state<Request[]>([]);
+  /** Read out by screen readers when a request is answered or fails (#289). */
+  let announcement = $state('');
   let loadedFor = $state<string | null>(null);
   let scroller: HTMLElement | undefined = $state();
   let stick = $state(true);
@@ -147,6 +150,9 @@
       for (const r of run.reqs) if (!d.requests.some((x) => x.id === r.id)) d.requests.push(r);
       segments = run.deleted.size ? segs.filter((x) => !run.deleted.has(x.id)) : segs;
       speakers = d.speakers;
+      // Answers that came while the event stream was down are announced too.
+      if (resync) announce(d.requests.map((r) => requestAnnouncement(requests.find((x) => x.id === r.id), r)));
+      else announcement = '';
       requests = d.requests;
       loadedFor = id;
       loadError = null;
@@ -209,6 +215,7 @@
         if (r.meeting_id !== meeting?.id) return;
         if (loading?.id === r.meeting_id) loading.reqs.push(r);
         const i = requests.findIndex((x) => x.id === r.id);
+        announce([requestAnnouncement(requests[i], r)]);
         if (i >= 0) requests[i] = r;
         else requests.push(r);
       }),
@@ -238,6 +245,11 @@
     if (stick) unseen = 0;
   }
 
+  function announce(messages: (string | null)[]) {
+    const text = messages.filter(Boolean).join(' ');
+    if (text) announcement = text;
+  }
+
   const visible = $derived(segments.filter((x) => !x.is_echo && !deletes.hidden.has(x.id)));
   const feed = $derived([...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)));
 
@@ -250,7 +262,10 @@
     sending = true;
     try {
       const r = await api.ask(q, meeting?.id);
-      if (!requests.some((x) => x.id === r.id)) requests.push(r);
+      if (!requests.some((x) => x.id === r.id)) {
+        requests.push(r);
+        announce([requestAnnouncement(undefined, r)]);
+      }
       if (loading?.id === r.meeting_id) loading.reqs.push(r);
       query = '';
     } catch (err) {
@@ -284,39 +299,19 @@
     }
   }
   let ctxOpen = $state(false);
-  let ctxMode = $state<'stop' | 'edit'>('edit');
-  /** Arrêt depuis la fenêtre : propose d'abord contexte, documents et format (sauf réunion confidentielle). */
+  /** Stop from the window: context, documents and format first if the setting asks for it (`stop.svelte.ts`). */
   async function askStop() {
-    if (!meeting?.confidential) {
-      try {
-        const st = await api.getSettings();
-        if (st.report?.ask_context_on_stop) {
-          ctxMode = 'stop';
-          ctxOpen = true;
-          return;
-        }
-      } catch {
-        // Réglages illisibles : arrêt direct.
-      }
-    }
-    await stop();
-  }
-  function openContext() {
-    ctxMode = 'edit';
-    ctxOpen = true;
-  }
-  async function stop() {
     busy = true;
-    const id = meeting?.id;
     try {
-      await api.stopMeeting();
-      // Page de la réunion : compte à rebours de la rédaction, contexte et documents à portée.
-      if (id) navigate(`/meetings/${id}`);
+      await requestStop();
     } catch (e) {
       toastError(e);
     } finally {
       busy = false;
     }
+  }
+  function openContext() {
+    ctxOpen = true;
   }
   async function togglePause() {
     busy = true;
@@ -484,7 +479,7 @@
       {#if active}<p class="stophint"><Icon name="info" size={13} />{stopHint()}</p>{/if}
       {#if s.last_error}<p class="err small"><Icon name="warn" size={13} />{s.last_error}</p>{/if}
     </header>
-    <ContextDialog meetingId={meeting.id} mode={ctxMode} bind:open={ctxOpen} onstop={stop} />
+    <ContextDialog meetingId={meeting.id} mode="edit" bind:open={ctxOpen} />
 
     <div class="body">
       <section class="tx" aria-label={t('Transcription en direct')}>
@@ -549,6 +544,7 @@
           </AgentGate>
           <p class="faint tiny">{t('Ou à voix haute : « {search}… », « {note}… »', { search: searchVoice(), note: noteVoice() })}</p>
         </form>
+        <p class="sr-only" role="status" data-request-status>{announcement}</p>
         <div class="feed scroll">
           {#each feed as r (r.id)}
             <RequestCard req={r} compact />
@@ -647,8 +643,8 @@
   .ttl h1 { font: 650 21px/1.25 var(--font-display); letter-spacing: -0.02em; margin-top: 2px; }
   .sub { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-2); }
   .st { font-weight: 650; font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase; }
-  .st.listening { color: var(--live); }
-  .st.paused { color: var(--warn); }
+  .st.listening { color: var(--live-text); }
+  .st.paused { color: var(--warn-text); }
   .st.processing { color: var(--accent-text); }
   .chip {
     display: inline-flex;

@@ -199,7 +199,7 @@
   .attempts li { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-top: 1px solid var(--line); min-height: 34px; }
   .attempts li:first-child { border-top: 0; }
   .n { width: 18px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .rec { display: flex; align-items: center; gap: 8px; color: var(--live); }
+  .rec { display: flex; align-items: center; gap: 8px; color: var(--live-text); }
   .foot { gap: 8px; padding-top: 4px; }
   .trap { margin: 0; padding: 12px 14px; border-left: 3px solid var(--line-strong); background: var(--surface-2); border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.6; }
   .results { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
