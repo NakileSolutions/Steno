@@ -3,7 +3,7 @@
   // pour un usage (contracts.md §4 `agent.tiers`).
   import { tick, untrack } from 'svelte';
   import { api } from '../../lib/api';
-  import { defaultAgentLabel, effortLabel, resolveTierAgent, retargetTier, sortAgents, type TIER_ROWS } from '../../lib/agents';
+  import { agentName, defaultAgentLabel, effortLabel, resolveTierAgent, retargetTier, sortAgents, type TIER_ROWS } from '../../lib/agents';
   import { ensureModels, modelLists } from '../../lib/models.svelte';
   import type { AgentInfo, AgentTier, ModelInfo, TestAgentResult } from '../../lib/types';
   import AgentPicker, { type AgentOption } from '../../lib/components/AgentPicker.svelte';
@@ -50,7 +50,7 @@
     for (const a of sortAgents(agents)) {
       // The local AI only writes summaries: never offered for questions and searches.
       if (a.id === 'local' && row.id !== 'summary') continue;
-      opts.push({ value: a.id, label: a.id === 'local' ? t('IA locale (comptes rendus)') : a.name, logo: a.id, tag: a.installed ? undefined : t('non installé') });
+      opts.push({ value: a.id, label: agentName(a.id, agents), logo: a.id, tag: a.installed ? undefined : t('non installé') });
     }
     if (tier.agent && !agents.some((a) => a.id === tier.agent)) opts.push({ value: tier.agent, label: tier.agent, logo: tier.agent, tag: t('inconnu') });
     return opts;

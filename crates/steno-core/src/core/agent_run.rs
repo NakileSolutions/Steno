@@ -383,7 +383,12 @@ impl Core {
     pub async fn list_models(&self, provider: &str) -> Result<Vec<agents::ModelInfo>> {
         let s = self.settings();
         let adapter = agents::adapter_for(provider, &s.agent.custom_command).context("agent inconnu")?;
-        Ok(agents::output::checked_models(adapter.list_models().await?))
+        let mut models = agents::output::checked_models(adapter.list_models().await?);
+        // The notes are shown next to the model: in the settings' language, like the errors.
+        for m in &mut models {
+            m.note = m.note.take().map(|n| crate::i18n_messages::localize(s.lang(), &n));
+        }
+        Ok(models)
     }
 
     /// Envoie une invite de test à un agent (modèle et niveau de réflexion facultatifs).

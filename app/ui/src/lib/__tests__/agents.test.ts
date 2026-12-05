@@ -3,6 +3,7 @@ import {
   agentName, defaultAgentLabel, defaultTiers, effortLabel, normalizeAgentSettings, resolveTierAgent,
   retargetTier, sortAgents,
 } from '../agents';
+import { setLang } from '../i18n.svelte';
 import { normalizeSettings } from '../listening';
 import type { Settings } from '../types';
 
@@ -33,6 +34,22 @@ describe('agent par défaut', () => {
     expect(defaultAgentLabel('antigravity')).toBe('Agent par défaut (Antigravity)');
     expect(agentName('inconnu')).toBe('inconnu');
     expect(agentName('grok', agents)).toBe('Grok Build');
+  });
+});
+
+describe('agentName', () => {
+  // The core names the custom command in French: Sténo's own name, translated here (issue #363).
+  const agents = [{ id: 'custom', name: 'Commande personnalisée' }, { id: 'local', name: 'IA locale (comptes rendus)' }];
+  it('names the custom command and the local AI in the interface language', () => {
+    try {
+      setLang('en');
+      expect(agentName('custom', agents)).toBe('Custom command');
+      expect(agentName('local', agents)).toBe('Local AI (summaries)');
+      setLang('fr');
+      expect(agentName('custom', agents)).toBe('Commande personnalisée');
+    } finally {
+      setLang('fr');
+    }
   });
 });
 

@@ -603,3 +603,20 @@ async fn expired_meeting_session_retry_uses_the_settings_of_now() {
     ended(jobs).await;
     assert_eq!(core.db().get_request(&r.id).unwrap().unwrap().status, "done");
 }
+
+/// Settings → AI agent shows the notes `list_models` returns next to a model: data, not errors,
+/// so the core gives them in the interface language itself (issue #363).
+#[tokio::test]
+async fn model_notes_follow_the_interface_language() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let notes = |lang: &str| {
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        core.save_settings(s).unwrap();
+        async { core.list_models("claude-code").await.unwrap().into_iter().filter_map(|m| m.note).collect::<Vec<_>>() }
+    };
+    let fr = notes("fr").await;
+    assert!(!fr.is_empty() && fr.iter().all(|n| n == "alias : dernière version"), "{fr:?}");
+    let en = notes("en").await;
+    assert!(en.len() == fr.len() && en.iter().all(|n| n == "alias: latest version"), "{en:?}");
+}
