@@ -384,6 +384,10 @@ Particularités de Linux :
   elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
   entrées et laisse de côté un calendrier de plus de 64 Mo. Les adresses sont relues en
   arrière-plan : une adresse qui ne répond pas garde sa dernière copie et ne retarde pas les autres.
+- **Langues** : la retranscription de fin de réunion (Canary 180M Flash sous Linux) se fait en
+  français, anglais, espagnol et allemand. Dans une autre langue, choisie dans les réglages ou par
+  un projet, la réunion garde la transcription du direct ; le compte rendu suit toujours la langue
+  du projet.
 - **Haut-parleurs** : l'annulation d'écho (WebRTC) retire la voix des participants de votre
   micro quand le son sort par des haut-parleurs ; elle se désactive d'elle-même avec un casque.
 

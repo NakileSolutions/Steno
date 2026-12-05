@@ -361,6 +361,9 @@ Linux specifics:
   would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
   reads the first 100 entries, and leaves out a calendar over 64 MB. Addresses are fetched
   in the background: one that does not answer keeps its last copy and never delays the others.
+- **Languages**: the end-of-meeting re-transcription (Canary 180M Flash on Linux) works in
+  French, English, Spanish and German. In another language, chosen in Settings or by a project,
+  the meeting keeps its live transcript; the summary still follows the project's language.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
 
