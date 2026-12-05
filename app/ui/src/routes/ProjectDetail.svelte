@@ -282,9 +282,17 @@
     if (contextDirty) void save();
   });
 
-  // Installed agents, read once the Settings tab is opened (detection runs the CLIs).
+  // Installed agents, read once the Settings tab is opened (detection runs the CLIs). Not keyed
+  // on an empty list: with no installed agent the answer stays [] (issue #451). A failure lets
+  // the next opening of the tab ask again.
+  let agentsAsked = false;
   $effect(() => {
-    if (tab === 'settings' && !agentsList.length) api.detectAgents().then((l) => (agentsList = l.filter((a) => a.installed))).catch(() => {});
+    if (tab !== 'settings' || agentsAsked) return;
+    agentsAsked = true;
+    api
+      .detectAgents()
+      .then((l) => (agentsList = l.filter((a) => a.installed)))
+      .catch(() => (agentsAsked = false));
   });
   const emptyTier = (): AgentTier => ({ agent: '', model: '', effort: '' });
   const tiersOf = (a: AgentTiers | null | undefined): AgentTiers => ({
