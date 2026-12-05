@@ -110,7 +110,8 @@ fi
 case "$KEY" in
   key::*) printf '%s\n' "${KEY#key::}" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
   ssh-*|sk-ssh-*|ecdsa-*|sk-ecdsa-*) printf '%s\n' "$KEY" > "$TMP/key.pub"; KEY="$TMP/key.pub" ;;
-  "~/"*) KEY="$HOME/${KEY#\~/}" ;;
+  # A literal "~/": git config and --key values are not expanded by a shell.
+  \~/*) KEY="$HOME/${KEY#\~/}" ;;
 esac
 [ -f "$KEY" ] || fail "key not found: $KEY"
 
