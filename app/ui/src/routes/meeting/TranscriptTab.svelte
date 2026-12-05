@@ -266,7 +266,7 @@
   .text { line-height: 1.55; font-size: var(--fs-body); padding: 1px 0; }
   .seg.private .text { color: var(--text-2); font-style: italic; }
   .seg.cmdseg .text { margin: 3px 0; padding: 6px 12px; border-radius: 0 9px 9px 0; background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
-  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-3); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
+  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-2); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
   .cmd {
     display: inline-flex;
     align-items: center;
@@ -277,7 +277,7 @@
     border: 0;
     border-radius: var(--r-pill);
     background: var(--accent-soft-2);
-    color: var(--accent-text);
+    color: color-mix(in srgb, var(--accent-text) 80%, var(--text));
     font: inherit;
     font-size: var(--fs-micro);
     font-weight: 600;

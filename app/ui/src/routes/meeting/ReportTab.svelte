@@ -590,7 +590,7 @@
   .ctxempty .hint { margin: -4px 0 10px; }
   .block { margin-top: 34px; }
   .bh { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 10px; }
-  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-3); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
+  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
   .actions, .refs { list-style: none; margin: 0; padding: 4px 0; overflow: hidden; }
   .actions { padding: 0; }
   .actions li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); transition: background var(--t-fast) var(--ease); }
