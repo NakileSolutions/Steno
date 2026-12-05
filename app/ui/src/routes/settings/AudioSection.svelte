@@ -21,7 +21,7 @@
 
 <CallApps bind:settings={settings} />
 
-<h2 class="group-title">{t('Transcription')}</h2>
+<h2 class="group-title">{t('Transcription vocale')}</h2>
 <div class="field">
   <label class="field-label" for="silence">{t('Fin de phrase')}<span class="hint">{t('Silence qui termine une phrase.')}</span></label>
   <div class="field-body">

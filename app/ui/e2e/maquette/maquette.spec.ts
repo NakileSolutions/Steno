@@ -1144,10 +1144,12 @@ test.describe('Linux', () => {
 test.describe('Linux : panneau de la barre d’état', () => {
   test.use({ viewport: { width: 360, height: 520 } });
 
-  test('raccourci en Ctrl+Alt', async ({ page }) => {
+  // The mock reports Wayland, where the app's global shortcuts do nothing: none is advertised (#420).
+  test('Wayland: the stop hint does not name the global shortcut', async ({ page }) => {
     await page.goto('/?platform=linux#/tray');
     await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
-    await expect(page.getByText('Pour arrêter : bouton, Ctrl+Alt+S, ou dites « Sténo, arrête l’écoute »')).toBeVisible();
+    await expect(page.getByText('Pour arrêter : bouton, ou dites « Sténo, arrête l’écoute »', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ctrl\+Alt\+S/)).toHaveCount(0);
   });
 });
 
