@@ -20,7 +20,7 @@ type Pending = { q: string; scope: number | undefined; resolve: (h: SearchHit[])
 let pending: Pending[] = [];
 
 const hit = (meeting: string, title: string, snippet: string): SearchHit => ({
-  meeting_id: meeting, title, started_at: '2026-11-24T10:00:00+01:00', kind: 'segment', snippet, ts: '2026-11-24T10:05:00+01:00',
+  meeting_id: meeting, title, started_at: '2026-11-24T10:00:00+01:00', kind: 'segment', snippet, ts: '2026-11-24T10:05:00+01:00', segment_id: null,
 });
 const project = (id: number, name: string): ProjectSummary =>
   ({ id, name, archived: false, meeting_count: 2, open_actions: 0, last_meeting_at: null, next_meeting_at: null }) as ProjectSummary;

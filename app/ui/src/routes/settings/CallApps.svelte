@@ -2,7 +2,7 @@
   // Apps de visio surveillées (audio.call_apps) et proposition de démarrage (audio.auto_detect_calls).
   import { tick } from 'svelte';
   import type { Settings } from '../../lib/types';
-  import { callAppId, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
+  import { callAppId, callAppName, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { isLinux } from '../../lib/platform';
@@ -67,16 +67,16 @@
     <div class="arow app" class:off={!app.enabled} data-app={app.id}>
       <span class="aic" aria-hidden="true"><Icon name={app.browser ? 'external' : 'phone'} size={15} /></span>
       <span class="grow">
-        <span class="an"><span class="ellipsis">{app.name}</span>{#if !isBuiltinCallApp(app.id)}<span class="badge outline">{t('Ajoutée')}</span>{/if}</span>
+        <span class="an"><span class="ellipsis">{callAppName(app)}</span>{#if !isBuiltinCallApp(app.id)}<span class="badge outline">{t('Ajoutée')}</span>{/if}</span>
         <span class="bundles" title={app.bundles.join('\n')}>{app.bundles.join(' · ')}</span>
         {#if app.browser}
           <span class="awarn small"><Icon name="warn" size={12} />{t('Attention : capte tout le son du navigateur, y compris les autres onglets.')}</span>
         {/if}
       </span>
       {#if !isBuiltinCallApp(app.id)}
-        <button class="btn ghost sm icon" type="button" onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: app.name })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        <button class="btn ghost sm icon" type="button" onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: callAppName(app) })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       {/if}
-      <input class="switch" type="checkbox" role="switch" bind:checked={app.enabled} aria-label={t('Surveiller {name}', { name: app.name })} />
+      <input class="switch" type="checkbox" role="switch" bind:checked={app.enabled} aria-label={t('Surveiller {name}', { name: callAppName(app) })} />
     </div>
   {/each}
 

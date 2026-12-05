@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SPOKEN_LANGUAGES } from '../../lib/languages';
+  import { SPOKEN_LANGUAGES, languageName, unlistedLanguage } from '../../lib/languages';
   import type { Settings } from '../../lib/types';
   import TagInput from '../../lib/components/TagInput.svelte';
   import CallApps from './CallApps.svelte';
@@ -36,6 +36,7 @@
   <div class="field-body">
     <select id="final-tr" class="input" value={settings.audio.final_transcription ?? 'auto'} onchange={(e) => (settings.audio.final_transcription = e.currentTarget.value)}>
       {#each FINAL_LANGUAGES as [v, l] (v)}<option value={v}>{t(l)}</option>{/each}
+      {#if unlistedLanguage(settings.audio.final_transcription, FINAL_LANGUAGES)}<option value={settings.audio.final_transcription}>{languageName(settings.audio.final_transcription!)}</option>{/if}
     </select>
   </div>
 </div>

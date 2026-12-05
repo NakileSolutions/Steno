@@ -10,6 +10,7 @@ actor Controller {
     private let output: Output
     private let models: SpeechModels
     private let permissions = PermissionsTracker()
+    private let microphone: MicrophoneAuthorization
     private let monitor = CallMonitor()
     private let deviceWatcher = AudioDeviceWatcher()
     private let feedback = FeedbackPlayer()
@@ -25,9 +26,12 @@ actor Controller {
     private var captureRequest: [String] = []
     private var shuttingDown = false
 
-    init(output: Output, backend: SpeechBackend = FluidAudioBackend()) {
+    init(output: Output, backend: SpeechBackend = FluidAudioBackend(),
+         microphone: MicrophoneAuthorization = .system)
+    {
         self.output = output
         self.models = SpeechModels(backend: backend)
+        self.microphone = microphone
     }
 
     /// Démarrage : `ready`, `permissions`, `devices`, surveillance des apps et des
@@ -56,7 +60,7 @@ actor Controller {
 
         await models.setRecognizerFailureHandler { error in
             output.send(.error(code: .modelMissing,
-                               message: "Modèle de transcription indisponible : \(error). Lancez `make install` (téléchargement des modèles) puis réessayez.",
+                               message: "Modèle de transcription indisponible : \(error). Vérifiez la connexion à Internet (le modèle se télécharge au démarrage de l'écoute) ou lancez `steno doctor`.",
                                recoverable: false))
         }
 
@@ -205,10 +209,35 @@ actor Controller {
             Log.warn("start.apps : app(s) non surveillée(s) ignorée(s) : \(selection.unknown.joined(separator: ", "))")
         }
         s.setMicMuted(micMuted)
+        let micPermission = microphone.status()
         // Acknowledge the new session before its audio callbacks can emit segments.
         output.send(.state(.listening))
-        await s.start(tapSource: tapSource(for: snapshot))
+        s.start(tapSource: tapSource(for: snapshot), micPermission: micPermission)
+        if micPermission == .unknown {
+            // The macOS prompt waits for the user, maybe behind other windows: the command loop
+            // must not wait with it, or stop, pause, aside and shutdown would all queue up behind
+            // it. The rest of the capture runs meanwhile; the microphone starts with the answer.
+            Log.info("microphone access not answered yet: capture started without the microphone until the macOS prompt is answered")
+            let request = microphone.request
+            Task { [weak self, weak s] in
+                let answer = await request()
+                guard let s else { return }
+                await self?.microphoneAnswered(answer, for: s)
+            }
+        }
         Log.info("capture démarrée (micro \(inputSelection.label), \(options.room ? "présentiel" : "apps " + selection.apps.map(\.id).joined(separator: ", ")), silence \(options.silenceMs) ms, vocabulaire \(options.vocabulary.count) mots, audio \(options.keepAudio ? "conservé" : "non conservé"))")
+    }
+
+    /// Starts the microphone of `s` once the user has answered the prompt, if `s` is still the
+    /// running capture (a capture stopped meanwhile starts nothing and reports nothing).
+    private func microphoneAnswered(_ answer: PermissionValue, for s: CaptureSession) {
+        guard session === s, !shuttingDown else {
+            Log.info("microphone access answered (\(answer.rawValue)) after the capture stopped: nothing to start")
+            return
+        }
+        Log.info("microphone access answered (\(answer.rawValue))")
+        // The microphone chosen meanwhile (`set_input`) wins over the one of `start`.
+        s.startMic(permission: answer, inputDevice: inputSelection.uid)
     }
 
     private func stop() async {
@@ -244,23 +273,29 @@ actor Controller {
         } else {
             let mic = await PermissionsTracker.requestMicrophoneIfNeeded()
             guard mic != .denied else {
-                output.send(.error(code: .micDenied, message: "Accès au micro refusé : test impossible.", recoverable: false))
+                output.send(.error(code: .wakeTestFailed, message: "Accès au micro refusé : test impossible.", recoverable: false))
                 return
             }
             do {
                 samples = try await MicRecorder.record(seconds: seconds, inputDevice: inputSelection.uid)
             } catch {
-                output.send(.error(code: .deviceChanged, message: "Micro indisponible pour le test : \(error)", recoverable: true))
+                output.send(.error(code: .wakeTestFailed, message: "Micro indisponible pour le test : \(error)", recoverable: true))
                 return
             }
         }
-        guard let recognizer = await models.recognizer() else { return } // model_missing déjà émis
+        guard let recognizer = await models.recognizer() else {
+            // `model_missing` is reported once per load failure; the test still needs its own answer.
+            output.send(.error(code: .wakeTestFailed,
+                               message: "Transcription du test impossible : modèle de transcription indisponible",
+                               recoverable: true))
+            return
+        }
         do {
             // Transcription brute, sans correction par le vocabulaire (c'est ce qu'on teste).
             let text = try await recognizer.transcribe(samples)
             output.send(.wakeTest(text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
         } catch {
-            output.send(.error(code: .asrFailed, message: "Transcription du test impossible : \(error)", recoverable: true))
+            output.send(.error(code: .wakeTestFailed, message: "Transcription du test impossible : \(error)", recoverable: true))
         }
     }
 
@@ -273,7 +308,7 @@ actor Controller {
         do {
             url = try diarizationInput(audioDir: audioDir, file: file)
         } catch {
-            output.send(.error(code: .badCommand, message: "Diarisation impossible : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Diarisation impossible : \(error)", recoverable: true))
             return
         }
         let diarizer: SpeakerDiarizer
@@ -282,7 +317,7 @@ actor Controller {
             diarizer = try await models.diarizer(captureRunning: session != nil)
         } catch {
             Log.error("modèles de diarisation : \(error)")
-            output.send(.error(code: .modelMissing, message: "Modèles de diarisation indisponibles : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Modèles de diarisation indisponibles : \(error)", recoverable: true))
             return
         }
         do {
@@ -294,7 +329,7 @@ actor Controller {
             output.send(.diarization(meetingId: meetingId, turns: []))
         } catch {
             Log.error("diarisation : \(error)")
-            output.send(.error(code: .asrFailed, message: "Diarisation impossible : \(error)", recoverable: true))
+            output.send(.error(code: .diarizeFailed, message: "Diarisation impossible : \(error)", recoverable: true))
         }
         // Whatever the outcome, failures included: the diarization models (~350 MB) must not
         // stay in memory until the next diarization.
@@ -314,7 +349,7 @@ actor Controller {
             recognizer = try await models.finalRecognizer(language: language, captureRunning: session != nil)
         } catch {
             Log.error("modèle de retranscription : \(error)")
-            output.send(.error(code: .modelMissing, message: "Retranscription impossible : \(error)", recoverable: true))
+            output.send(.error(code: .retranscribeFailed, message: "Retranscription impossible : \(error)", recoverable: true))
             return
         }
         let result = await Retranscriber.run(

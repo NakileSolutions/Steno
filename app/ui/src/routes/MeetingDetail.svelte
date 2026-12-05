@@ -33,14 +33,24 @@
 
   // Calendar series of the recurring event the meeting comes from, if any.
   let series = $state<{ id: string; title: string; projectId: number | null } | null>(null);
+  // Reloads can overlap (`steno://meetings` fires for any meeting): only the latest one is applied.
+  let seq = 0;
   async function load() {
+    const mine = ++seq;
     try {
-      detail = await api.getMeeting(id);
+      const d = await api.getMeeting(id);
+      if (mine !== seq) return;
+      detail = d;
       error = null;
       const c = await api.getMeetingContext(id).catch(() => null);
+      if (mine !== seq) return;
       series = c?.series ? { id: c.series, title: c.series_title ?? '', projectId: c.series_project_id ?? null } : null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      if (mine !== seq) return;
+      // A failed background reload keeps the meeting the user is reading; only the first load
+      // replaces the page with the error.
+      if (detail?.meeting.id === id) toastError(e);
+      else error = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -63,10 +73,11 @@
   const callApp = $derived(meetingCallChip(m?.call_app, prefs.callApps));
 
   // Changement d'onglet : on repart du haut (sauf pour une demande ciblée, qui se place seule).
+  // A sentence opened from Search (`?segment=<id>`) places itself too.
   let panel: HTMLElement | undefined = $state();
   $effect(() => {
     void tab;
-    if (panel && !router.route.query.request) panel.scrollTop = 0;
+    if (panel && !router.route.query.request && !router.route.query.segment) panel.scrollTop = 0;
   });
 
   async function rename() {
@@ -174,7 +185,7 @@
     else if (e.key === 'ArrowLeft') j = (i - 1 + TABS.length) % TABS.length;
     if (j < 0) return;
     e.preventDefault();
-    setQuery({ tab: TABS[j].id, request: null });
+    setQuery({ tab: TABS[j].id, request: null, segment: null });
     document.getElementById(`tab-${TABS[j].id}`)?.focus();
   }
 
@@ -294,7 +305,7 @@
             aria-controls="panel"
             tabindex={tab === tb.id ? 0 : -1}
             bind:this={tabEls[tb.id]}
-            onclick={() => setQuery({ tab: tb.id, request: null })}
+            onclick={() => setQuery({ tab: tb.id, request: null, segment: null })}
           >
             {t(tb.label)}{#if counts[tb.id]}<span class="cnt">{counts[tb.id]}</span>{/if}
           </button>
@@ -311,7 +322,7 @@
       {#if tab === 'report'}
         <ReportTab {detail} reload={load} />
       {:else if tab === 'transcript'}
-        <TranscriptTab {detail} />
+        <TranscriptTab {detail} focusId={router.route.query.segment} />
       {:else if tab === 'requests'}
         <RequestsTab {detail} focusId={router.route.query.request} />
       {:else}

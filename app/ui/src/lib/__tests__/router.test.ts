@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { href, navigate, parseHash, router, setQuery } from '../router.svelte';
 
+// Issue #425: the query used to be decoded twice (decodeURI, then URLSearchParams).
+const tricky = ['a%20b', 'x%41y', '100%de', '50%25 budget', '50%', '100%', 'C++', 'a+b', 'a&b', '&', 'été', '#tag', 'q=1', 'why?', ' lead space'];
+
 describe('parseHash', () => {
   it('va sur les réunions par défaut', () => {
     expect(parseHash('')).toEqual({ path: '/meetings', parts: ['meetings'], query: {} });
@@ -23,6 +26,32 @@ describe('parseHash', () => {
 
   it('tolère un hash mal encodé', () => {
     expect(parseHash('#/search?q=100%').path).toBe('/search');
+  });
+
+  it('decodes a query written by URLSearchParams exactly once', () => {
+    for (const v of tricky) {
+      expect(parseHash('#/search?' + new URLSearchParams({ q: v })).query.q, v).toBe(v);
+    }
+  });
+
+  it('decodes a query written with encodeURIComponent exactly once', () => {
+    for (const v of tricky) {
+      expect(parseHash('#/search?q=' + encodeURIComponent(v)).query.q, v).toBe(v);
+    }
+  });
+
+  it('decodes the path exactly once and keeps a literal ? inside a query value', () => {
+    expect(parseHash('#/meetings/50%2525').parts[1]).toBe('50%25');
+    expect(parseHash('#/meetings/r%C3%A9union?tab=report').parts).toEqual(['meetings', 'réunion']);
+    expect(parseHash('#/search?q=why?not').query.q).toBe('why?not');
+  });
+
+  it('keeps a malformed path as is and still reads its query', () => {
+    expect(parseHash('#/meetings/100%?tab=report')).toEqual({
+      path: '/meetings/100%',
+      parts: ['meetings', '100%'],
+      query: { tab: 'report' },
+    });
   });
 });
 
@@ -57,6 +86,23 @@ describe('navigation', () => {
     expect(location.hash).toBe('#/meetings/abc?tab=requests');
     setQuery({ tab: null });
     expect(location.hash).toBe('#/meetings/abc');
+  });
+
+  it('setQuery round-trips tricky queries through the address', () => {
+    for (const v of tricky) {
+      navigate('/search', { replace: true });
+      setQuery({ q: v, project: 'p-1' });
+      expect(router.route.query, v).toEqual({ q: v, project: 'p-1' });
+      expect(parseHash(location.hash).query, v).toEqual({ q: v, project: 'p-1' });
+    }
+  });
+
+  it('a hand-built palette link keeps the query as typed', () => {
+    for (const v of tricky) {
+      navigate(`/search?q=${encodeURIComponent(v)}`);
+      expect(router.route.query.q, v).toBe(v);
+      expect(parseHash(location.hash).query.q, v).toBe(v);
+    }
   });
 
   it('suit les changements de hash faits ailleurs', async () => {
