@@ -231,7 +231,13 @@ final class FluidDiarizer: SpeakerDiarizer {
     }
 
     func diarize(fileURL: URL) async throws -> [RawSpeakerTurn] {
-        let result = try await manager.process(fileURL)
+        let result: DiarizationResult
+        do {
+            result = try await manager.process(fileURL)
+        } catch OfflineDiarizationError.noSpeechDetected {
+            // Reported in the protocol's own terms: callers never depend on FluidAudio's errors.
+            throw SpeakerDiarizerError.noSpeech
+        }
         return result.segments.map {
             RawSpeakerTurn(speakerId: $0.speakerId,
                            start: Double($0.startTimeSeconds),
