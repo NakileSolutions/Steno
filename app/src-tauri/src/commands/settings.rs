@@ -15,12 +15,10 @@ pub(crate) fn get_settings(st: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
+pub(crate) fn save_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, settings: Settings) -> R<Settings> {
     main_window_only(&window)?;
-    let s = st.core.save_settings(settings).map_err(er)?;
-    crate::shortcuts::register(&app, &st.core);
-    crate::apply_theme(&app, &s.profile.theme);
-    Ok(s)
+    // Shortcuts and theme follow through `CoreEvent::SettingsChanged` (`settings_changed`).
+    st.core.save_settings(settings).map_err(er)
 }
 
 #[tauri::command]
@@ -30,12 +28,10 @@ pub(crate) fn export_settings(window: tauri::WebviewWindow, st: State<'_, AppSta
 }
 
 #[tauri::command]
-pub(crate) fn import_settings(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>, toml: String) -> R<Settings> {
+pub(crate) fn import_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, toml: String) -> R<Settings> {
     main_window_only(&window)?;
-    let s = st.core.import_settings(&toml).map_err(er)?;
-    crate::shortcuts::register(&app, &st.core);
-    crate::apply_theme(&app, &s.profile.theme);
-    Ok(s)
+    // Shortcuts and theme follow through `CoreEvent::SettingsChanged` (`settings_changed`).
+    st.core.import_settings(&toml).map_err(er)
 }
 
 #[tauri::command]
