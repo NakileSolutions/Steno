@@ -23,6 +23,17 @@ use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
+/// Timer step while a capture runs or a device refresh is pending.
+const TICK: Duration = Duration::from_millis(200);
+/// Timer step otherwise: only to notice a SIGTERM / SIGINT (its handler can only set
+/// [`SHUTDOWN`]), so an idle sidecar wakes up once a second instead of five times.
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
+/// Pure decision (tested): how long until the next timer step.
+fn tick_interval(session: bool, devices_due: bool) -> Duration {
+    if session || devices_due { TICK } else { IDLE_TICK }
+}
+
 /// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
 #[derive(Default)]
 struct StopSignal {
@@ -156,13 +167,20 @@ impl Controller {
     /// process exit code to `main`, so the controller and its owners are dropped normally.
     pub(crate) fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
         self.boot();
-        let ticker = crossbeam_channel::tick(Duration::from_millis(200));
+        let mut next_tick = Instant::now() + TICK;
         loop {
             if SHUTDOWN.load(Ordering::SeqCst) {
                 self.shutdown("signal");
             }
             if self.shutting_down {
                 return 0;
+            }
+            let now = Instant::now();
+            next_tick = next_tick.min(now + tick_interval(self.session.is_some(), self.devices_due.is_some()));
+            if now >= next_tick {
+                self.tick();
+                next_tick = Instant::now() + tick_interval(self.session.is_some(), self.devices_due.is_some());
+                continue;
             }
             select! {
                 recv(lines) -> l => match l {
@@ -171,7 +189,7 @@ impl Controller {
                 },
                 recv(self.pulse_events) -> e => if let Ok(e) = e { self.pulse_event(e) },
                 recv(self.monitor_events) -> e => if let Ok(e) = e { self.monitor_event(e) },
-                recv(ticker) -> _ => self.tick(),
+                default(next_tick.saturating_duration_since(now)) => {}
             }
         }
     }
@@ -639,6 +657,14 @@ fn live_model_notice(dir: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timer_slows_down_while_idle() {
+        assert_eq!(tick_interval(false, false), IDLE_TICK);
+        assert_eq!(tick_interval(true, false), TICK);
+        assert_eq!(tick_interval(false, true), TICK);
+        assert!(IDLE_TICK >= Duration::from_secs(1));
+    }
 
     /// Issue #327: the first meeting after a package install downloaded the model without a word.
     #[test]
