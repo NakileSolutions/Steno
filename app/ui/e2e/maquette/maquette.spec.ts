@@ -823,6 +823,20 @@ test('interface en anglais : Réglages → Profil → Langue', async ({ page }) 
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
 });
 
+test('English interface: the stop hint and the voice stop command are in English (#443)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  await page.getByLabel('Langue').selectOption('en');
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  const enNav = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(enNav.getByRole('link', { name: 'Meetings', exact: true })).toBeVisible();
+  await page.goto('/#/live');
+  const live = main(page);
+  await live.getByRole('button', { name: 'Start listening' }).click();
+  await expect(live.getByText('To stop: button, ⌃⌥S, or say “Sténo, stop listening”')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, stop listening.'));
+  await expect(live.getByRole('button', { name: 'Stop listening' })).toHaveCount(0);
+});
+
 test('leaving Settings with unsaved changes asks first (#470)', async ({ page }) => {
   await open(page, '/settings?section=profile');
   const role = page.getByLabel('Rôle', { exact: true });
