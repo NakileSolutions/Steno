@@ -26,13 +26,32 @@ pub(crate) fn answer_language(lang: &str) -> &'static str {
     if lang == "en" { "\n\n**Langue** : réponds en anglais (la première ligne reste `TL;DR: …`).\n" } else { "" }
 }
 
+/// The procedure's section headings (`agent/playbooks/compte-rendu.md`), French then English. The
+/// English one is the stable marker of a summary written in another language (#230).
+pub(crate) const REPORT_HEADINGS: [(&str, &str); 9] = [
+    ("En bref", "Summary"),
+    ("Changements importants", "Important changes"),
+    ("Depuis la dernière fois", "Since last time"),
+    ("Décisions", "Decisions"),
+    ("Actions", "Actions"),
+    ("Questions ouvertes", "Open questions"),
+    ("Points techniques", "Technical points"),
+    ("Recherches faites", "Searches during the meeting"),
+    ("Mes notes", "My notes"),
+];
+
 /// Consigne de langue et titres du compte rendu en anglais.
 pub(crate) fn report_language(lang: &str) -> std::borrow::Cow<'static, str> {
     if lang != "en" && lang != "fr" && !lang.is_empty() {
-        // Another language set on the project: same structure, headings translated.
+        // Another language set on the project: same structure, headings translated, each followed
+        // by its English heading in a comment so that Sténo can read the summary back (#230).
+        let markers = REPORT_HEADINGS.iter().map(|(_, en)| format!("`<!-- {en} -->`")).collect::<Vec<_>>().join(", ");
         return format!(
             "\n\n**Langue** : rédige tout le compte rendu dans la langue de code ISO 639-1 « {lang} », \
-             en traduisant aussi les titres de la procédure. Le bloc ```json``` final ne change pas."
+             en traduisant aussi les titres de la procédure. Termine chaque titre `##` de la procédure par \
+             son repère anglais en commentaire HTML, sur la même ligne et tel quel : \
+             `## <titre traduit> <!-- Summary -->`. Le lecteur ne le voit pas ; Sténo s'en sert pour relire \
+             le compte rendu. Repères : {markers}. Le bloc ```json``` final ne change pas."
         )
         .into();
     }
@@ -77,7 +96,9 @@ mod tests {
         assert_eq!(tr("en", "Bonjour", "Hello"), "Hello");
         assert_eq!(tr("fr", "Bonjour", "Hello"), "Bonjour");
         assert!(report_language("en").contains("## Summary"));
-        assert!(report_language("de").contains("« de »"), "another project language: headings translated");
+        let de = report_language("de");
+        assert!(de.contains("« de »"), "another project language: headings translated");
+        assert!(de.contains("`## <titre traduit> <!-- Summary -->`"), "each heading keeps its marker: {de}");
         assert!(report_language("fr").is_empty());
         assert!(answer_language("fr").is_empty());
     }

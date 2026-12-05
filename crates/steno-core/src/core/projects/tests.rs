@@ -883,6 +883,47 @@ fn replaced_decisions() {
     assert_eq!((d[0].replaced_in.as_deref(), d[0].replaced_by.as_deref()), (None, None));
 }
 
+/// A project whose meetings are summarized in German (#230): the next meeting's report request and
+/// the project brief still get the open questions of the last summary.
+#[test]
+fn open_questions_of_a_summary_in_another_language_are_carried() {
+    let core = core();
+    let db = core.db();
+    let p = core.create_project("Orion").unwrap().project.id;
+    let at = |id: &str, day: u8, status: &str| {
+        db.insert_meeting(&Meeting {
+            id: id.into(),
+            title: Some("Lenkungsausschuss Orion".into()),
+            title_source: Some("user".into()),
+            started_at: format!("2026-11-{day:02}T09:30:00+01:00"),
+            ended_at: None,
+            status: status.into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: Some(p),
+        })
+        .unwrap();
+    };
+    at("w1", 23, "done");
+    at("w2", 30, "planned");
+    db.save_report(
+        "w1",
+        "# Lenkungsausschuss\n\n## Offene Fragen <!-- Open questions -->\n- Wer entscheidet?\n\n## Meine Notizen <!-- My notes -->\n- x\n",
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+
+    let m = db.get_meeting("w2").unwrap().unwrap();
+    let c = crate::report::report_context(&core.inner, &m).unwrap().carried.unwrap();
+    assert_eq!(c.questions, "- Wer entscheidet?");
+    assert_eq!(core.project_brief(p, Some("w2")).unwrap().questions, "- Wer entscheidet?");
+}
+
 #[test]
 fn regenerating_a_summary_keeps_what_later_meetings_replaced() {
     let core = core();
