@@ -22,7 +22,7 @@ vi.mock('../api', () => ({
 }));
 
 const hit = (meeting: string, title: string, snippet: string): SearchHit => ({
-  meeting_id: meeting, title, started_at: '2026-11-24T10:00:00+01:00', kind: 'segment', snippet, ts: '2026-11-24T10:05:00+01:00',
+  meeting_id: meeting, title, started_at: '2026-11-24T10:00:00+01:00', kind: 'segment', snippet, ts: '2026-11-24T10:05:00+01:00', segment_id: null,
 });
 const summary = (id: string, title: string): MeetingSummary => ({
   id, title, title_source: 'user', started_at: '2026-11-24T10:00:00+01:00', ended_at: '2026-11-24T10:45:00+01:00', status: 'done',
