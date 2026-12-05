@@ -78,6 +78,8 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `requests.status` : `queued | running | done | error | cancelled | refused`.
 - `runtime` clé `app_heartbeat` : mise à jour toutes les 5 s par l'app. La CLI considère
   que l'app tourne si le battement a moins de 15 s ; sinon elle exécute la tâche elle-même.
+  A heartbeat dated more than 5 s ahead of the clock (written while the clock was ahead) is
+  stale.
   A single process owns the heartbeat: a core does not overwrite another process's fresh
   heartbeat (`steno serve` next to the app), takes it over once it is stale, and only
   marks it stopped on shutdown if it owns it. A core starting while another process's
