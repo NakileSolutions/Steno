@@ -273,11 +273,13 @@ command and every message against both sides. How the core reads the sidecar's l
 {"type":"wake_test","text":"steno cherche quelque chose"}
 {"type":"diarization","meeting_id":"…","turns":[{"t0":12.0,"t1":18.5,"speaker":"S1"}]}
 {"type":"retranscription","meeting_id":"…","items":[{"id":42,"text":"Ce deuxième sujet…"}]}
-{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
+{"type":"calendar","events":[{"id":"…","title":"Revue Nova","start":"…","end":"…","all_day":false,"location":"Salle Héron","url":"https://visio.exemple.fr/nova","notes":"Ordre du jour…","calendar":"Travail","series":"…","attendees":[{"name":"Inès","email":"ines@exemple.fr","status":"accepted","organizer":false,"me":false}]}]}
 {"type":"error","code":"tap_failed","message":"…","recoverable":true}
 ```
 
-- `calendar` : `series` (optional) is the id of the recurring series an occurrence belongs to, the
+- `calendar`: `location`, `url`, `notes` (the event's description) and `calendar` (the name of
+  the calendar it comes from) are optional, `null` when unknown; `attendees` may be empty.
+  `series` (optional) is the id of the recurring series an occurrence belongs to, the
   same for all its occurrences (macOS: the event's identifier; Linux: its `UID`); absent for a
   one-off event, and from older sidecars.
 - `state` : `listening | paused | stopped`.
@@ -353,6 +355,9 @@ command and every message against both sides. How the core reads the sidecar's l
   un processus dont le bundle **commence par** un préfixe appartient à l'app, auxiliaires
   compris). Envoyé par le cœur juste après `ready` puis à chaque changement de réglages.
   Avant le premier `watch`, le sidecar surveille seulement Teams.
+- `start.silence_ms`: silence, in milliseconds, that ends an utterance. Both sidecars clamp it
+  to 300–3000 (`SILENCE_RANGE` in `steno-protocol`); the core sends `audio.silence_ms`, itself
+  kept within 500–3000.
 - `start.apps` : identifiants des apps dont le son est capté (canal `them`) — l'app de
   l'appel en cours si le cœur en connaît une, sinon toutes les apps surveillées. Absent ou
   vide = toutes les apps surveillées.
@@ -378,7 +383,8 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
-- `calendar_events`: a sidecar answers each one with exactly one `calendar` event (an empty
+- `calendar_events`: `from` and `to` are optional ISO 8601 instants; without `from` a sidecar
+  starts now, without `to` it stops 7 days after the start. A sidecar answers each one with exactly one `calendar` event (an empty
   list when there is no calendar source). The answer carries no request id and may come from
   another thread, so the core sends the next `calendar_events` only once the previous one is
   answered, or after 10 s without an answer.
