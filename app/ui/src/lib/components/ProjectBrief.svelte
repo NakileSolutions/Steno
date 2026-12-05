@@ -66,7 +66,7 @@
           <li class:late={isOverdue(a)}>
             <span class="grow">{#if a.owner}<b>{ownerName(a)}</b> — {/if}{a.text}</span>
             {#if a.check}<span class="chk {a.check.status}" title={a.check.evidence}>{t(CHECK_LABEL[a.check.status])}</span>{/if}
-            {#if a.due}<span class="due">{dueLabel(a.due)}</span>{/if}
+            {#if a.due}<span class="due">{#if isOverdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{dueLabel(a.due)}</span>{/if}
           </li>
         {/each}
       </ul>
@@ -103,4 +103,5 @@
   .chk.done { background: var(--accent-soft); color: var(--accent-text); }
   .due { font-size: var(--fs-meta); color: var(--text-3); flex: none; }
   li.late .due { color: var(--warn); font-weight: 600; }
+  li.late .due :global(.icon) { color: var(--warn); margin-right: 3px; }
 </style>

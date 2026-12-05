@@ -14,14 +14,19 @@
   let name = $state('');
   let checked = $state<Record<string, boolean>>({});
   let busy = $state(false);
+  // Project created by an earlier attempt whose meetings could not be attached: a retry adds
+  // them to it instead of creating a second project with the same name.
+  let createdId = $state<number | null>(null);
 
-  const target = $derived(suggestion?.project_id ? projectName(projects.list, suggestion.project_id) : null);
+  const projectId = $derived(suggestion?.project_id ?? createdId);
+  const target = $derived(projectId ? projectName(projects.list, projectId) : null);
   const chosen = $derived(suggestion ? suggestion.meetings.filter((m) => checked[m.id]).map((m) => m.id) : []);
 
   $effect(() => {
     if (suggestion && el && !el.open) {
       name = suggestion.name;
       checked = Object.fromEntries(suggestion.meetings.map((m) => [m.id, true]));
+      createdId = null;
       el.showModal();
     } else if (!suggestion && el?.open) el.close();
   });
@@ -30,7 +35,11 @@
     if (!suggestion || !chosen.length || (!target && !name.trim())) return;
     busy = true;
     try {
-      const id = suggestion.project_id ?? (await api.createProject(name.trim())).id;
+      let id = projectId;
+      if (!id) {
+        id = (await api.createProject(name.trim())).id;
+        createdId = id;
+      }
       const n = await api.setMeetingsProject(chosen, id);
       await loadProjects();
       toast(tn(n, '{n} réunion ajoutée au projet.', '{n} réunions ajoutées au projet.'));
@@ -39,6 +48,8 @@
       navigate(`/projects/${id}`);
     } catch (e) {
       toastError(e);
+      // The project may exist now: show it in the lists and offer to add the meetings to it.
+      if (createdId) await loadProjects();
     } finally {
       busy = false;
     }

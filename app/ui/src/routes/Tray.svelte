@@ -37,6 +37,13 @@
     });
   });
   const startProject = () => (project ? Number(project) : null);
+  // Projects created, renamed, archived or deleted since the panel was mounted (it lives as long
+  // as its window): reload the picker, and drop a choice it no longer offers rather than start
+  // the meeting in an archived or deleted project.
+  async function reloadProjects() {
+    await loadProjects();
+    if (project && !pickable(projects.list).some((p) => String(p.id) === project)) project = '';
+  }
 
   async function loadRecent() {
     try {
@@ -53,8 +60,12 @@
         if (i >= 0) recent[i] = r;
         else loadRecent();
       }),
-      // Meeting switched to confidential or deleted: its requests leave the list.
-      onEvent('steno://meetings', () => loadRecent()),
+      // Meeting switched to confidential or deleted: its requests leave the list. Also sent when
+      // a project changes.
+      onEvent('steno://meetings', () => {
+        loadRecent();
+        void reloadProjects();
+      }),
       onEvent('steno://live', (st) => {
         const c = st.meeting?.confidential ?? false;
         if (c !== confidential) {

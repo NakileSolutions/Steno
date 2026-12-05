@@ -193,6 +193,8 @@ const en: Record<string, string> = {
   '{n} résultats': '{n} results',
   'dans {n} réunion': 'in {n} meeting',
   'dans {n} réunions': 'in {n} meetings',
+  'Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.':
+    'Only the {n} most relevant results of each kind are shown: refine the search to see the others.',
 
   // Décisions & actions
   'Réunion': 'Meeting',
@@ -210,6 +212,7 @@ const en: Record<string, string> = {
   'Fait : {text}': 'Done: {text}',
   'Aucune action en attente.': 'No pending actions.',
   'Aucune action.': 'No actions.',
+  'En retard :': 'Overdue:',
   'Aucune décision sur la période.': 'No decisions in this period.',
 
   // Premier lancement

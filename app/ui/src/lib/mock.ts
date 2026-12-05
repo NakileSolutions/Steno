@@ -1462,7 +1462,9 @@ export function createMockBackend(): Backend {
           }
         }
       }
-      return hits.slice(0, 100);
+      // Like the core: at most 100 sentences, then at most 100 summary lines.
+      const kind = (k: SearchHit['kind']) => hits.filter((h) => h.kind === k).slice(0, 100);
+      return [...kind('segment'), ...kind('report')];
     },
     list_actions: (a) => {
       const f = (a.filter ?? {}) as ActionFilter;
@@ -1973,20 +1975,22 @@ export function createMockBackend(): Backend {
       ];
       return items;
     },
-    get_permissions: () =>
-      isLinux
-        ? {
-            ...permissions,
-            microphone: 'granted',
-            system_audio: 'granted',
-            available: true,
-            platform: 'linux',
-            sound_server: 'PulseAudio (on PipeWire 1.0.5)',
-            session: 'wayland',
-            global_shortcuts: false,
-            app_command: '/usr/bin/steno-app',
-          }
-        : { ...permissions, available: true, platform: 'macos' },
+    get_permissions: () => {
+      if (!isLinux) return { ...permissions, available: true, platform: 'macos' };
+      // `?session=x11`: an X11 session where the app registered its global shortcuts.
+      const x11 = typeof location !== 'undefined' && new URLSearchParams(location.search).get('session') === 'x11';
+      return {
+        ...permissions,
+        microphone: 'granted',
+        system_audio: 'granted',
+        available: true,
+        platform: 'linux',
+        sound_server: 'PulseAudio (on PipeWire 1.0.5)',
+        session: x11 ? 'x11' : 'wayland',
+        global_shortcuts: x11,
+        app_command: '/usr/bin/steno-app',
+      };
+    },
     request_permission: (a) => {
       const k = String(a.kind) as PermissionKind;
       if (!(k in permissions)) throw `Permission inconnue : ${k}`;

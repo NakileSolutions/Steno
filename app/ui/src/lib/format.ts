@@ -82,6 +82,11 @@ export function shortDuration(fromIso: string | null, toIso: string | null): str
   if (!fromIso || !toIso) return null;
   const s = Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000);
   if (!Number.isFinite(s) || s < 0) return null;
+  return secondsDuration(s);
+}
+
+/** Short duration from a number of seconds: "45 s", "1 min 30 s", "10 min". */
+export function secondsDuration(s: number): string {
   if (s < 60) return t('{s} s', { s });
   const m = Math.floor(s / 60);
   return s % 60 ? t('{m} min {s} s', { m, s: s % 60 }) : t('{m} min', { m });
