@@ -190,12 +190,40 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
             format!("{} — {}", meeting_status(st, lang), m.title.clone().unwrap_or_else(|| l(lang, "réunion", "meeting"))),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
+        // Nothing could be recorded: say so, and the toggle item opens the audio settings.
+        (None, _) if capture_broken(st) => (
+            l(lang, "⚠️ Capture audio indisponible", "⚠️ Audio capture unavailable"),
+            l(lang, "Ouvrir les réglages audio…", "Open audio settings…"),
+        ),
         (None, true) => {
             let title = st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"));
             // French typography puts a space before the colon; English does not.
             (format!("{}{}{title}", call_label(st, lang), l(lang, " : ", ": ")), start)
         }
         (None, false) => (l(lang, "En attente — aucune écoute", "Idle — not listening"), start),
+    }
+}
+
+/// Audio capture cannot work outside a meeting: the audio helper (sidecar) is missing or in
+/// error. "Start listening" would only create a meeting with nothing recorded.
+pub(crate) fn capture_broken(st: &LiveState) -> bool {
+    st.meeting.is_none() && matches!(st.sidecar.as_str(), "error" | "missing")
+}
+
+/// Settings screen the toggle item opens while audio capture is broken.
+const AUDIO_SETTINGS_ROUTE: &str = "/settings?section=audio";
+
+/// Tooltip of the icon: the status line, and the capture error's first line (cut) when audio
+/// capture is broken.
+fn tooltip(st: &LiveState, status: &str) -> String {
+    let error = st.last_error.as_deref().filter(|_| capture_broken(st)).and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
+    match error {
+        Some(e) => {
+            let short: String = e.chars().take(80).collect();
+            let more = if e.chars().count() > 80 { "…" } else { "" };
+            format!("Sténo — {status}\n{}{more}", short.trim_end())
+        }
+        None => format!("Sténo — {status}"),
     }
 }
 
@@ -337,6 +365,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, ev| {
             let core = app.state::<crate::AppState>().core.clone();
             match ev.id().as_ref() {
+                "toggle" if capture_broken(&core.live_state()) => show_main(app, Some(AUDIO_SETTINGS_ROUTE)),
                 "toggle" => crate::shortcuts::toggle_listening(app, &core),
                 "room" => {
                     let app = app.clone();
@@ -424,7 +453,8 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
     let (status, toggle) = labels_in(st, &toggle_hint(&core), lang);
     let listening = st.meeting.is_some();
     let confidential = st.meeting.as_ref().map(|m| m.confidential);
-    let key = format!("{status}|{toggle}|{}|{listening}|{}|{}|{confidential:?}", st.state, st.aside, st.mic_muted);
+    let tip = tooltip(st, &status);
+    let key = format!("{status}|{toggle}|{}|{listening}|{}|{}|{confidential:?}|{}|{tip}", st.state, st.aside, st.mic_muted, st.sidecar);
     if let Some(items) = app.try_state::<TrayItems>() {
         let mut shown = items.shown.lock().unwrap_or_else(|e| e.into_inner());
         if *shown == key {
@@ -449,13 +479,13 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
             }
             None => {}
         }
-        let _ = items.room.set_enabled(st.meeting.is_none());
+        let _ = items.room.set_enabled(st.meeting.is_none() && !capture_broken(st));
         // Couper le micro n'a de sens que pendant l'écoute.
         let _ = items.mute.set_enabled(st.meeting.is_some());
         let _ = items.mute.set_checked(st.mic_muted);
     }
     if let Some(tray) = app.tray_by_id("steno") {
-        let _ = tray.set_tooltip(Some(format!("Sténo — {status}")));
+        let _ = tray.set_tooltip(Some(tip));
         let _ = tray.set_title(menu_bar_title(st));
         // Linux: the icon itself shows listening (macOS keeps its template icon).
         #[cfg(not(target_os = "macos"))]
@@ -585,6 +615,50 @@ mod tests {
             call_app: None,
             project_id: None,
         }
+    }
+
+    /// Audio capture broken (sidecar missing or in error) and no meeting: the menu says so
+    /// instead of "Idle", and the toggle item opens the audio settings (#423).
+    #[test]
+    fn broken_capture_is_shown_instead_of_idle() {
+        for sidecar in ["error", "missing"] {
+            let mut st = LiveState { sidecar: sidecar.into(), ..LiveState::default() };
+            assert!(capture_broken(&st), "{sidecar}");
+            assert_eq!(labels_in(&st, "Ctrl+Alt+S", "fr"), ("⚠️ Capture audio indisponible".into(), "Ouvrir les réglages audio…".into()));
+            assert_eq!(labels_in(&st, "Ctrl+Alt+S", "en"), ("⚠️ Audio capture unavailable".into(), "Open audio settings…".into()));
+            // Also while a call is detected: listening would record nothing.
+            st.call = CallState { active: true, app: Some("teams".into()), app_name: None, title: Some("Daily".into()) };
+            assert_eq!(labels_in(&st, "", "en").0, "⚠️ Audio capture unavailable");
+        }
+        // A meeting in progress keeps its own status line (the Live screen shows the error).
+        let st =
+            LiveState { sidecar: "error".into(), meeting: Some(meeting("Weekly sync")), state: "listening".into(), ..LiveState::default() };
+        assert!(!capture_broken(&st));
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Weekly sync");
+        // Starting, running or stopped audio is not broken.
+        for sidecar in ["starting", "running", "stopped"] {
+            let st = LiveState { sidecar: sidecar.into(), ..LiveState::default() };
+            assert!(!capture_broken(&st), "{sidecar}");
+            assert_eq!(labels_in(&st, "", "en").0, "Idle — not listening");
+        }
+    }
+
+    #[test]
+    fn tooltip_adds_the_capture_error_when_broken() {
+        let mut st = LiveState {
+            sidecar: "error".into(),
+            last_error: Some("\nAudio helper exited (code 1)\ndetails".into()),
+            ..LiveState::default()
+        };
+        assert_eq!(tooltip(&st, "⚠️ Audio capture unavailable"), "Sténo — ⚠️ Audio capture unavailable\nAudio helper exited (code 1)");
+        st.last_error = Some("é".repeat(100));
+        assert_eq!(tooltip(&st, "x"), format!("Sténo — x\n{}…", "é".repeat(80)));
+        st.last_error = None;
+        assert_eq!(tooltip(&st, "x"), "Sténo — x");
+        // Running audio: an old error is not shown.
+        st.sidecar = "running".into();
+        st.last_error = Some("old".into());
+        assert_eq!(tooltip(&st, "Idle — not listening"), "Sténo — Idle — not listening");
     }
 
     /// A paused meeting is shown as paused, not as "● Listening" (#422). The toggle item still
