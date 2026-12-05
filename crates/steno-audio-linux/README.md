@@ -75,7 +75,7 @@ steno-audio --prefetch-models
 | Variable | Effect |
 |---|---|
 | `STENO_TAP_MODE=global` | plan B: all audio from the default output instead of the apps' streams |
-| `STENO_AEC=0` / `STENO_AEC=1` | echo cancellation disabled / forced (default: enabled only when the default output is not a headset, re-evaluated on every output change) |
+| `STENO_AEC=0` / `STENO_AEC=1` | echo cancellation disabled / forced (default: enabled only when the default output is not a headset, re-evaluated on every output change). If the participants' sentences also appear as yours with a Bluetooth speaker that reports no device type, force it with `STENO_AEC=1` |
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
 | `STENO_MODELS_DIR` | models directory |
 | `STENO_PRELOAD_MODELS=1` | loads Parakeet at startup |
@@ -93,7 +93,9 @@ steno-audio --prefetch-models
   transcribed even while the participants are talking;
 - without echo (headset): AEC3 muffled the beginning of sentences spoken while the participants
   were talking, until it converged; hence automatic activation on speakers only (headset output:
-  "headphones" jack, Bluetooth, `device.form_factor` headset/headphone);
+  "headphones" / "headset" port, `device.form_factor` headset/headphone/hands-free/handset; a
+  Bluetooth output counts as a headset only when it publishes no loudspeaker form factor such as
+  `speaker`, `portable`, `hifi` or `car`);
 - selected microphone unplugged (`device_missing`, fallback to the default) then plugged back in
   (resumed), `set_input`, sound server restart while listening (reconnection, streams reopened);
 - full chain `steno serve` → core → this sidecar → meeting notes (fake agent).
