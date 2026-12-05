@@ -19,8 +19,8 @@ un serveur MCP local qui lance `steno mcp`, dans sa configuration.
 | `get_meeting` | Titre, dates, intervenants, notes, demandes, décisions, actions d'une réunion. |
 | `get_report` | Compte rendu en Markdown. |
 | `get_transcript` | Transcription (sans les apartés), éventuellement entre deux horodatages. |
-| `list_decisions` | Décisions récentes (`since`, `project`). Une décision remplacée porte `replaced_by`. |
-| `list_actions` | Actions qui / quoi / échéance (`status` : `open` ou `done`, `owner`, `project`), avec `check` quand l'agent les a vérifiées. |
+| `list_decisions` | Décisions, les plus récentes d'abord (`since`, `project`). Une décision remplacée porte `replaced_by`. Par pages de 100 (`limit` jusqu'à 500) : tant que `next_offset` n'est pas `null`, rappelle l'outil avec `offset` égal à `next_offset`. |
+| `list_actions` | Actions qui / quoi / échéance (`status` : `open` ou `done`, `owner`, `project`, `from` / `to` en dates ISO de la réunion), avec `check` quand l'agent les a vérifiées. En cours d'abord, puis les plus récentes ; par pages comme `list_decisions`. |
 | `list_report_templates` | Formats de compte rendu de l'utilisateur (prédéfinis et perso) avec leurs consignes. |
 | `list_projects` | Projets (réunions regroupées par l'utilisateur) : nom, contexte de base, réunions, actions en attente. |
 | `get_project` | Un projet : contexte de base, état, actions en attente avec leur vérification, décisions encore valables. |
