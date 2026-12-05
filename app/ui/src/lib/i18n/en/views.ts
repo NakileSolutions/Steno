@@ -417,6 +417,7 @@ const en: Record<string, string> = {
   'Calendrier': 'Calendar',
   'Prévoir': 'Plan',
   'Prévue': 'Planned',
+  'Prévue, non démarrée': 'Planned, not started',
   'À venir': 'Upcoming',
   'Préparer': 'Prepare',
   'Aucune réunion à venir.': 'No upcoming meetings.',

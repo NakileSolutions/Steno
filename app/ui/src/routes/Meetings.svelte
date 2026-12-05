@@ -145,14 +145,21 @@
     }
   }
 
+  // A planned meeting shown under « À venir » is not repeated in its day. The others stay in
+  // their day: those that match a filter (« À venir » is hidden then), and those planned more
+  // than a day ago that never started, which « À venir » leaves out.
+  const inUpcoming = $derived(new Set(showUpcoming ? (upcoming?.planned ?? []).map((p) => p.id) : []));
   const groups = $derived.by(() => {
     void i18n.lang;
-    return groupByDay(list.filter((m) => m.status !== 'planned'));
+    return groupByDay(list.filter((m) => !inUpcoming.has(m.id)));
   });
+  /** A planned meeting whose time has passed: it was never started. */
+  const missed = (m: MeetingSummary) => m.status === 'planned' && Date.parse(m.started_at) < Date.now();
 
   // ---- Selection of several meetings (rows shown only), then an action on all of them ----
+  // Planned meetings cannot be selected: the bulk deletion leaves them out.
   const selection = createSelection<string>();
-  const shown = $derived(groups.flatMap((g) => g.items.map((m) => m.id)));
+  const shown = $derived(groups.flatMap((g) => g.items.filter((m) => m.status !== 'planned').map((m) => m.id)));
   $effect(() => {
     const rows = shown;
     untrack(() => selection.keep(rows));
@@ -317,13 +324,15 @@
         <h2 class="label day">{g.day}</h2>
         {#each g.items as m (m.id)}
           <div class="mrow">
-            <input
-              type="checkbox"
-              class="pick"
-              checked={selection.has(m.id)}
-              onchange={(e) => selection.toggle(m.id, e.currentTarget.checked)}
-              aria-label={t('Sélectionner « {title} »', { title: m.title ?? t('Réunion sans titre') })}
-            />
+            {#if m.status !== 'planned'}
+              <input
+                type="checkbox"
+                class="pick"
+                checked={selection.has(m.id)}
+                onchange={(e) => selection.toggle(m.id, e.currentTarget.checked)}
+                aria-label={t('Sélectionner « {title} »', { title: m.title ?? t('Réunion sans titre') })}
+              />
+            {/if}
             <a class="mitem" class:sel={selected === m.id} href={href(`/meetings/${m.id}`)} aria-current={selected === m.id ? 'true' : undefined}>
               <div class="row top">
                 <span class="title grow ellipsis">{m.title ?? t('Réunion sans titre')}</span>
@@ -331,7 +340,8 @@
                 {:else}<span class="when">{time(m.started_at)}</span>{/if}
               </div>
               <div class="row meta">
-                <span class="tnum">{duration(m.started_at, m.ended_at)}</span>
+                {#if m.status === 'planned'}<span class="pill acc"><Icon name="calendar" size={11} /> {missed(m) ? t('Prévue, non démarrée') : t('Prévue')}</span>
+                {:else}<span class="tnum">{duration(m.started_at, m.ended_at)}</span>{/if}
                 {#if projectName(projects.list, m.project_id)}<span class="pill proj" title={t('Projet')}><Icon name="project" size={11} /> {projectName(projects.list, m.project_id)}</span>{/if}
                 {#if m.call_app}{@const app = meetingCallChip(m.call_app, prefs.callApps)}<span class="pill app" title={t('Appel {app}', { app: app ?? '' })}><Icon name="phone" size={11} /> {app}</span>{/if}
                 {#if m.confidential}<span class="pill" title={t('Confidentielle')}><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
