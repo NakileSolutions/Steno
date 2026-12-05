@@ -21,12 +21,15 @@ import { effortLabel, normalizeAgentSettings } from './agents';
 import { isLinux } from './platform';
 
 // Skill « Sténo » simulé : pas encore installé.
+// `?mcpStale`: Claude Code runs a former `steno` (moved or deleted), and OpenCode is present.
+const mcpStale = typeof location !== 'undefined' && new URLSearchParams(location.search).has('mcpStale');
 const skillStatus: SkillStatus = {
   targets: [
     { agents: 'Claude Code', path: '~/.claude/skills/steno', state: 'missing' },
     { agents: 'Codex, Gemini CLI, OpenCode…', path: '~/.agents/skills/steno', state: 'missing' },
   ],
-  mcp: [{ agent: 'Claude Code', registered: false }],
+  mcp: [mcpStale ? { agent: 'Claude Code', registered: false, stale: '/opt/old/steno mcp' } : { agent: 'Claude Code', registered: false }],
+  manual: mcpStale ? ['OpenCode'] : [],
   cli: '~/.local/bin/steno',
 };
 
@@ -2167,6 +2170,7 @@ export function createMockBackend(): Backend {
       for (const m of skillStatus.mcp) {
         m.registered = !fail;
         m.error = fail ? 'error: unknown option \'--scope\'' : undefined;
+        if (!fail) m.stale = undefined;
       }
       return clone(skillStatus);
     },

@@ -397,7 +397,10 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 
 Give your agent read-only access to your meetings: `steno skill install` (or Settings →
 Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
-`~/.agents/skills`, and the `steno` MCP server is registered in Claude Code and Codex.
+`~/.agents/skills`, and the `steno` MCP server is registered in Claude Code, Codex and Gemini CLI;
+running it again repairs a registration that still points to a former `steno` (after moving from
+`make install` to the `.deb`, for instance). For OpenCode, add a local MCP server that runs
+`steno mcp` to its configuration by hand ([docs/adapters.md](docs/adapters.md)).
 
 ## Privacy
 

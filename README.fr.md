@@ -420,7 +420,10 @@ plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.lo
 
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et
-`~/.agents/skills`, et le serveur MCP `steno` est déclaré dans Claude Code et Codex.
+`~/.agents/skills`, et le serveur MCP `steno` est déclaré dans Claude Code, Codex et Gemini CLI ;
+relancer la commande répare une déclaration qui pointe encore vers un ancien `steno` (après le
+passage de `make install` au `.deb`, par exemple). Pour OpenCode, ajoutez à la main à sa
+configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](docs/adapters.md)).
 
 ## Confidentialité
 
