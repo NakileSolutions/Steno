@@ -188,6 +188,26 @@ fn install_script_checks_the_macos_the_app_needs() {
     assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
 }
 
+#[test]
+fn workflow_artifacts_expire_within_a_week() {
+    // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
+    // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
+    for (name, workflow) in [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+    ] {
+        // Each step starts with `- `: the upload step runs from its `uses:` line to the next step.
+        let steps: Vec<&str> = workflow.split("\n      - ").collect();
+        let uploads: Vec<&&str> = steps.iter().filter(|s| s.contains("uses: actions/upload-artifact@")).collect();
+        assert!(!uploads.is_empty(), "{name}: no artifact upload found");
+        for upload in uploads {
+            let days = upload.lines().find_map(|l| l.trim().strip_prefix("retention-days:")).map(|d| d.trim().parse::<u32>());
+            assert!(matches!(days, Some(Ok(1..=7))), "{name}: an upload keeps its artifact more than 7 days:\n{upload}");
+        }
+    }
+}
+
 /// The `toolchain:` inputs of a workflow, with the job each one is in.
 fn workflow_toolchains(workflow: &str) -> Vec<(String, String)> {
     let mut job = String::new();
