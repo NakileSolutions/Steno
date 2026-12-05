@@ -64,19 +64,27 @@ impl ProcOutput {
         Ok(())
     }
 
-    /// Why the run failed: cancelled, timed out, or the exit code and the end of stderr (stdout
-    /// when stderr is empty), on a single line (`output::output_tail`).
+    /// Why the run failed: cancelled, timed out, or the exit code and the end of stderr, on a
+    /// single line (`output::output_tail`). Never stdout: for every built-in agent it is a JSON
+    /// stream or object, or the answer itself, which can hold transcript text; errors reported
+    /// there are read by each adapter's parser.
     pub(crate) fn failure(&self, agent: &'static str) -> AgentError {
-        self.failure_as(agent, AgentError::exited)
+        self.failure_as(agent, false, AgentError::exited)
     }
 
     /// [`ProcOutput::failure`] of a command whose output Sténo cannot read (the custom command):
-    /// never told apart as a lost session or an exhausted quota.
+    /// never told apart as a lost session or an exhausted quota, and the end of stdout when
+    /// stderr is empty (its output format is unknown).
     pub(crate) fn generic_failure(&self, agent: &'static str) -> AgentError {
-        self.failure_as(agent, |agent, code, output| AgentError::Exited { agent, code, output })
+        self.failure_as(agent, true, |agent, code, output| AgentError::Exited { agent, code, output })
     }
 
-    fn failure_as(&self, agent: &'static str, exited: fn(&'static str, Option<i32>, String) -> AgentError) -> AgentError {
+    fn failure_as(
+        &self,
+        agent: &'static str,
+        stdout_fallback: bool,
+        exited: fn(&'static str, Option<i32>, String) -> AgentError,
+    ) -> AgentError {
         if self.cancelled {
             return AgentError::Cancelled;
         }
@@ -84,7 +92,7 @@ impl ProcOutput {
             return AgentError::TimedOut { agent };
         }
         let tail = self.stderr_tail.trim();
-        let tail = if tail.is_empty() { self.stdout.trim() } else { tail };
+        let tail = if tail.is_empty() && stdout_fallback { self.stdout.trim() } else { tail };
         exited(agent, self.code, super::output::output_tail(tail))
     }
 }
@@ -574,8 +582,28 @@ mod tests {
         assert!(crate::inbound::text::is_single_line(&output), "{output:?}");
         assert!(output.starts_with('…') && output.ends_with("Error: [0m not logged in"), "{output:?}");
         assert_eq!(output.chars().count(), super::super::output::MESSAGE_MAX_CHARS + 1);
+    }
+
+    /// Made-up output: a JSON-stream agent fails with nothing on stderr. Its stdout holds events
+    /// (with text from the transcript), never an error message for the user.
+    #[test]
+    fn a_failure_never_shows_the_stdout_of_an_agent() {
+        let stdout = concat!(
+            r#"{"type":"system","subtype":"init","session_id":"s-1"}"#,
+            "\n",
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Nadia: the Orion budget moves to March"}]}}"#,
+            "\n",
+        );
+        let out = ProcOutput { code: Some(1), stdout: stdout.into(), ..Default::default() };
+        let message = out.failure("Codex").to_string();
+        assert!(!message.contains("{\"type\"") && !message.contains("Orion"), "{message}");
+        assert_eq!(message, "Codex a échoué (code 1) : aucun message d'erreur");
+        // The custom command's output format is unknown: its stdout stays the fallback.
         let out = ProcOutput { code: Some(2), stdout: "line 1\nline 2\n".into(), ..Default::default() };
-        assert_eq!(out.failure("Codex").to_string(), "Codex a échoué (code Some(2)) : line 1 line 2");
+        assert_eq!(
+            out.generic_failure("La commande personnalisée").to_string(),
+            "La commande personnalisée a échoué (code 2) : line 1 line 2"
+        );
     }
 
     #[test]

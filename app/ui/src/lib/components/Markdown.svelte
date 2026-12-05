@@ -104,7 +104,7 @@
   .md :global(th) {
     text-align: left;
     font-weight: 600;
-    color: var(--text-3);
+    color: var(--text-2);
     font-size: var(--fs-micro);
     text-transform: uppercase;
     letter-spacing: 0.06em;

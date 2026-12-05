@@ -92,13 +92,7 @@ impl WatchedApp {
 
     /// Longueur du plus long préfixe correspondant (sans casse), `None` si aucun.
     pub(crate) fn match_length(&self, candidate: &str) -> Option<usize> {
-        let c = candidate.to_lowercase();
-        self.prefixes
-            .iter()
-            .map(|p| p.to_lowercase())
-            .filter(|p| !p.is_empty() && c.starts_with(p.as_str()))
-            .map(|p| p.chars().count())
-            .max()
+        steno_protocol::bundle_match_length(&self.prefixes, candidate)
     }
 
     /// App à laquelle appartient `candidate` : celle dont le préfixe correspondant est le plus

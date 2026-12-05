@@ -91,6 +91,9 @@ impl AgentAdapter for Gemini {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(API_KEY_ENV)
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: false, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: true }
     }
@@ -112,7 +115,7 @@ impl AgentAdapter for Gemini {
         let bin = installed(BIN).ok_or(AgentError::NotFound { agent: "Gemini CLI", bin: BIN })?;
         let mut cmd = crate::paths::async_command(bin);
         cmd.args(build_args(&req)).current_dir(&req.run_dir);
-        strip_env(&mut cmd, req.allow_api_key, API_KEY_ENV);
+        strip_env(&mut cmd, req.allow_api_key, self.api_keys());
         let out = run_streaming(cmd, Some(req.prompt.clone()), req.timeout, cancel, |_| {}).await?;
         if out.cancelled {
             return Err(AgentError::Cancelled.into());

@@ -2,7 +2,7 @@
 // noms des apps de visio).
 
 import { api, onEvent } from './api';
-import { DEFAULT_CALL_APPS, consentMessage, formatShortcut, normalizeSettings, stopPhrase } from './listening';
+import { DEFAULT_CALL_APPS, consentMessage, formatShortcut, normalizeSettings, notePhrase, searchPhrase, stopPhrase } from './listening';
 import type { CallApp, Settings } from './types';
 import { setLang, t } from './i18n.svelte';
 
@@ -10,6 +10,9 @@ export const prefs = $state({
   wake: 'Sténo',
   /** Configured stop verbs (empty: the interface language's default, see `stopPhrase`). */
   stopVerbs: [] as string[],
+  /** Configured search and note verbs, for the voice hints (`searchVoice`, `noteVoice`). */
+  searchVerbs: [] as string[],
+  noteVerbs: [] as string[],
   toggle: 'Ctrl+Alt+S',
   callApps: DEFAULT_CALL_APPS.map((a) => ({ ...a })) as CallApp[],
   /** Micro choisi (`null` = micro par défaut du système) et son nom au moment du choix. */
@@ -27,6 +30,8 @@ export function setPrefs(s: Settings): void {
   setLang(s.profile?.language ?? 'auto');
   prefs.wake = s.voice.wake_word || 'Sténo';
   prefs.stopVerbs = [...(s.voice.verbs.stop ?? [])];
+  prefs.searchVerbs = [...(s.voice.verbs.search ?? [])];
+  prefs.noteVerbs = [...(s.voice.verbs.note ?? [])];
   prefs.toggle = s.audio.shortcuts.toggle || 'Ctrl+Alt+S';
   prefs.inputDevice = s.audio.input_device ?? null;
   prefs.inputDeviceName = s.audio.input_device_name ?? null;
@@ -59,4 +64,14 @@ export function stopHint(): string {
   return sc
     ? t('Pour arrêter : bouton, {shortcut}, ou dites « {phrase} »', { shortcut: sc, phrase })
     : t('Pour arrêter : bouton, ou dites « {phrase} »', { phrase });
+}
+
+/** « Sténo, cherche » with the configured wake word and search verb, for the voice hints. */
+export function searchVoice(): string {
+  return searchPhrase(prefs.wake, { search: prefs.searchVerbs });
+}
+
+/** « Sténo, note » with the configured wake word and note verb, for the voice hints. */
+export function noteVoice(): string {
+  return notePhrase(prefs.wake, { note: prefs.noteVerbs });
 }

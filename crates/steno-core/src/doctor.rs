@@ -62,10 +62,88 @@ fn flatpak_apps() -> Vec<String> {
 /// (Snap compris, via `/snap/bin`) ou le préfixe (sans casse) d'une app Flatpak installée.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only used by the Linux checks"))]
 pub(crate) fn linux_app_installed(bundles: &[String], flatpaks: &[String], in_path: impl Fn(&str) -> bool) -> bool {
-    bundles.iter().any(|b| {
-        let lower = b.to_lowercase();
-        (!b.contains('/') && in_path(b)) || flatpaks.iter().any(|f| f.to_lowercase().starts_with(&lower))
-    })
+    bundles.iter().any(|b| !b.contains('/') && in_path(b)) || matches_installed_app(bundles, flatpaks)
+}
+
+/// One of the installed apps' identifiers (macOS bundle identifiers, Flatpak application ids)
+/// belongs to the call app whose `bundles` are given, by the rule call detection uses: a
+/// prefix, case ignored ([`steno_protocol::bundle_match_length`]).
+pub(crate) fn matches_installed_app(bundles: &[String], installed: &[String]) -> bool {
+    installed.iter().any(|id| steno_protocol::bundle_match_length(bundles, id).is_some())
+}
+
+/// Spotlight query for the apps whose bundle identifier starts with one of `prefixes`, case
+/// ignored (`None` without a non-empty prefix). `\`, `'` and `*` are escaped, so a prefix is
+/// matched as written.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+pub(crate) fn spotlight_query(prefixes: &[String]) -> Option<String> {
+    let terms: Vec<String> = prefixes
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let escaped = p.replace('\\', "\\\\").replace('\'', "\\'").replace('*', "\\*");
+            format!("kMDItemCFBundleIdentifier == '{escaped}*'c")
+        })
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" || "))
+}
+
+/// App bundles (`*.app` folders) directly in each of `dirs`, or in one of their subfolders that
+/// is not itself an app (`/Applications/Utilities`); a missing folder is skipped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+pub(crate) fn app_bundles_in(dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    fn is_app(p: &std::path::Path) -> bool {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    }
+    fn subdirs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+    }
+    let mut apps = vec![];
+    for dir in dirs {
+        for p in subdirs(dir) {
+            if is_app(&p) {
+                apps.push(p);
+            } else {
+                apps.extend(subdirs(&p).into_iter().filter(|q| is_app(q)));
+            }
+        }
+    }
+    apps
+}
+
+/// Bundle identifier of an installed app (`CFBundleIdentifier` of its `Info.plist`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+fn bundle_identifier(app: &std::path::Path) -> Option<String> {
+    let out = crate::paths::command("plutil")
+        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+        .arg(app.join("Contents").join("Info.plist"))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
+/// Bundle identifiers of the installed apps that may belong to a call app with one of
+/// `prefixes`: those Spotlight finds by prefix, or, when it finds none (indexing off, as on
+/// some managed Macs), those of every app in the usual application folders.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only used by the macOS checks"))]
+fn macos_installed_bundle_ids(prefixes: &[String]) -> Vec<String> {
+    let Some(query) = spotlight_query(prefixes) else { return vec![] };
+    let mut apps: Vec<std::path::PathBuf> = crate::paths::command("mdfind")
+        .arg(query)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(Into::into).collect())
+        .unwrap_or_default();
+    if apps.is_empty() {
+        let mut folders = vec![std::path::PathBuf::from("/Applications"), std::path::PathBuf::from("/System/Applications")];
+        folders.extend(dirs::home_dir().map(|h| h.join("Applications")));
+        apps = app_bundles_in(&folders);
+    }
+    apps.iter().filter_map(|a| bundle_identifier(a)).collect()
 }
 
 /// Le dossier des modèles contient Parakeet (sous-dossier dont le nom contient « parakeet »).
@@ -163,9 +241,56 @@ fn linux_checks(core: &Core, v: &mut Vec<DoctorItem>) {
             "Modèles audio",
             "error",
             format!("modèle de transcription Parakeet absent de {}", models.display()),
-            Some("Lancer `make install` (téléchargement des modèles audio), ou indiquer leur dossier avec STENO_MODELS_DIR."),
+            Some("Vérifier la connexion à Internet puis démarrer l'écoute (le modèle se télécharge à ce moment-là), ou indiquer le dossier des modèles avec STENO_MODELS_DIR."),
         )
     });
+}
+
+/// One item per API key of the environment (`env`) that matters to the selected agent: the
+/// keys its launcher removes unless the settings allow them, or, for the custom command, which
+/// gets the whole environment, the keys known to switch a CLI to API billing.
+pub(crate) fn api_key_items(
+    keys: crate::agents::ApiKeys,
+    allow_api_key: bool,
+    lang: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<DoctorItem> {
+    use crate::agents::ApiKeys;
+    let tr = |fr: &str, en: &str| crate::i18n::tr(lang, fr, en);
+    let name = tr("Clé d'API", "API key");
+    keys.checked()
+        .into_iter()
+        .filter(|k| env(k).is_some_and(|x| !x.is_empty()))
+        .map(|k| match keys {
+            ApiKeys::Passed => item(
+                &name,
+                "warn",
+                tr(
+                    &format!("{k} présente et transmise à votre commande (elle reçoit tout votre environnement)"),
+                    &format!("{k} present and passed to your command (it gets your whole environment)"),
+                ),
+                None,
+            ),
+            _ if allow_api_key => item(
+                &name,
+                "warn",
+                tr(
+                    &format!("{k} présente et autorisée : appels facturés hors abonnement"),
+                    &format!("{k} present and allowed: calls billed outside the subscription"),
+                ),
+                None,
+            ),
+            _ => item(
+                &name,
+                "ok",
+                tr(
+                    &format!("{k} présente mais ignorée (non transmise à l'agent)"),
+                    &format!("{k} present but ignored (not passed to the agent)"),
+                ),
+                None,
+            ),
+        })
+        .collect()
 }
 
 /// Local models for the summaries: which entries of the catalogue this machine can run (memory,
@@ -231,7 +356,10 @@ fn local_model_items(core: &Core) -> Vec<DoctorItem> {
                 &name,
                 "error",
                 inner.tr("programme steno-llm introuvable", "steno-llm program not found"),
-                Some(&inner.tr("Réinstaller Sténo (`make install`).", "Reinstall Sténo (`make install`).")),
+                Some(&inner.tr(
+                    "Réinstaller Sténo : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources.",
+                    "Reinstall Sténo: run the install script again, or `make install` if Sténo is built from source.",
+                )),
             ));
         }
         match st.models.iter().find(|e| e.model.id == st.active) {
@@ -327,16 +455,10 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             )),
             None => v.push(item("macOS", "warn", "version inconnue", None)),
         }
-        // Apps de visio surveillées : lesquelles sont installées (recherche Spotlight par bundle).
-        v.push(call_apps_item(core, |app| {
-            app.bundles.iter().any(|b| {
-                crate::paths::command("mdfind")
-                    .arg(format!("kMDItemCFBundleIdentifier == '{b}'"))
-                    .output()
-                    .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
-                    .unwrap_or(false)
-            })
-        }));
+        // Watched call apps: which are installed, matched by bundle prefix as call detection does.
+        let prefixes: Vec<String> = core.settings().audio.call_apps.into_iter().filter(|a| a.enabled).flat_map(|a| a.bundles).collect();
+        let installed = macos_installed_bundle_ids(&prefixes);
+        v.push(call_apps_item(core, |app| matches_installed_app(&app.bundles, &installed)));
     }
     #[cfg(target_os = "linux")]
     linux_checks(core, &mut v);
@@ -360,9 +482,9 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
             "error",
             "sidecar steno-audio introuvable",
             Some(if cfg!(target_os = "macos") {
-                "Recompiler avec `make install` (il est embarqué dans Steno.app)."
+                "Réinstaller Sténo (steno-audio est embarqué dans Steno.app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             } else {
-                "Réinstaller avec `make install` : steno-audio doit se trouver à côté de steno-app."
+                "Réinstaller Sténo (steno-audio doit se trouver à côté de steno-app) : relancer le script d'installation, ou `make install` si Sténo est compilé depuis les sources."
             }),
         ),
         "starting" => item("Capture audio", "warn", "sidecar en cours de démarrage", None),
@@ -456,19 +578,8 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
         }
         Err(e) => v.push(item("Agent IA", "error", e.to_string(), None)),
     }
-    for k in ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"] {
-        if std::env::var(k).map(|x| !x.is_empty()).unwrap_or(false) {
-            v.push(item(
-                "Clé d'API",
-                if s.agent.allow_api_key { "warn" } else { "ok" },
-                if s.agent.allow_api_key {
-                    format!("{k} présente et autorisée : appels facturés hors abonnement")
-                } else {
-                    format!("{k} présente mais ignorée (non transmise à l'agent)")
-                },
-                None,
-            ));
-        }
+    if let Ok(a) = inner.adapter() {
+        v.extend(api_key_items(a.api_keys(), s.agent.allow_api_key, s.lang(), |k| std::env::var(k).ok()));
     }
 
     v.extend(local_model_items(core));
@@ -550,6 +661,94 @@ mod tests {
         assert!(linux_app_installed(&b(&["slack", "com.slack.slack"]), &flatpaks, path), "préfixe sans casse");
         assert!(linux_app_installed(&b(&["zoom", "us.zoom"]), &flatpaks, path));
         assert!(!linux_app_installed(&b(&["discord", "com.discordapp.Discord"]), &flatpaks, path));
+    }
+
+    /// Environment holding only these variables, with a made-up value.
+    fn env_with(keys: &'static [&'static str]) -> impl Fn(&str) -> Option<String> {
+        move |k| keys.contains(&k).then(|| "sk-made-up-0000".to_string())
+    }
+
+    fn api_keys_of(id: &str) -> crate::agents::ApiKeys {
+        crate::agents::adapter_for(id, "my-ai {prompt_file}").unwrap().api_keys()
+    }
+
+    #[test]
+    fn api_key_check_covers_every_key_the_agent_loses() {
+        let items = api_key_items(api_keys_of("grok"), true, "en", env_with(&["XAI_API_KEY"]));
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].status, "warn");
+        assert_eq!(items[0].name, "API key");
+        assert_eq!(items[0].message, "XAI_API_KEY present and allowed: calls billed outside the subscription");
+
+        // Every key the launcher removes is checked, for every agent that removes keys.
+        for id in ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode"] {
+            let keys = api_keys_of(id);
+            let crate::agents::ApiKeys::Removed(own) = keys else { panic!("{id} removes keys") };
+            for k in own.iter().chain(crate::agents::SECRET_ENV) {
+                let env = |name: &str| (name == *k).then(|| "sk-made-up-0000".to_string());
+                let items = api_key_items(keys, false, "fr", env);
+                assert_eq!(items.len(), 1, "{id}: {k} checked once: {items:?}");
+                assert_eq!(items[0].status, "ok", "{id}: {k}");
+                assert_eq!(items[0].message, format!("{k} présente mais ignorée (non transmise à l'agent)"));
+            }
+        }
+        assert!(api_key_items(api_keys_of("grok"), false, "en", |_| Some(String::new())).is_empty(), "empty value: no key");
+        assert!(api_key_items(api_keys_of("grok"), false, "en", |_| None).is_empty());
+    }
+
+    #[test]
+    fn api_key_check_says_the_custom_command_gets_the_key() {
+        for allow in [false, true] {
+            let items = api_key_items(api_keys_of("custom"), allow, "fr", env_with(&["ANTHROPIC_API_KEY"]));
+            assert_eq!(items.len(), 1, "{items:?}");
+            assert_eq!(items[0].status, "warn");
+            assert!(!items[0].message.contains("non transmise"), "{}", items[0].message);
+            assert_eq!(items[0].message, "ANTHROPIC_API_KEY présente et transmise à votre commande (elle reçoit tout votre environnement)");
+            let en = api_key_items(api_keys_of("custom"), allow, "en", env_with(&["XAI_API_KEY"]));
+            assert_eq!(en[0].message, "XAI_API_KEY present and passed to your command (it gets your whole environment)");
+        }
+        let local = api_key_items(api_keys_of(crate::local_model::AGENT_ID), false, "en", env_with(&["ANTHROPIC_API_KEY"]));
+        assert!(local.is_empty(), "the local model calls no API: {local:?}");
+    }
+
+    #[test]
+    fn macos_call_app_installed_by_bundle_prefix() {
+        let b = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let installed = b(&["com.example.meet.desktop", "org.example.Chat"]);
+        assert!(matches_installed_app(&b(&["com.example.meet"]), &installed), "prefix of an installed app's identifier");
+        assert!(matches_installed_app(&b(&["com.example.nope", "org.example.chat"]), &installed), "case ignored, as the sidecar");
+        assert!(!matches_installed_app(&b(&["com.example.meet.desktop.helper"]), &installed));
+        assert!(!matches_installed_app(&b(&[""]), &installed), "an empty prefix matches nothing");
+        assert!(!matches_installed_app(&b(&["com.example.meet"]), &[]));
+    }
+
+    #[test]
+    fn spotlight_query_matches_bundle_prefixes() {
+        let b = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(spotlight_query(&b(&["com.example.meet"])).as_deref(), Some("kMDItemCFBundleIdentifier == 'com.example.meet*'c"));
+        assert_eq!(
+            spotlight_query(&b(&["com.example.it's", "", r"org.example\x*"])).as_deref(),
+            Some(r"kMDItemCFBundleIdentifier == 'com.example.it\'s*'c || kMDItemCFBundleIdentifier == 'org.example\\x\**'c"),
+            "quote, backslash and star escaped, empty prefixes skipped"
+        );
+        assert_eq!(spotlight_query(&b(&["", ""])), None);
+    }
+
+    #[test]
+    fn app_bundles_listed_in_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let apps = d.path().join("Applications");
+        std::fs::create_dir_all(apps.join("Example Meet.app/Contents")).unwrap();
+        std::fs::create_dir_all(apps.join("Utilities/Example Chat.APP")).unwrap();
+        std::fs::create_dir_all(apps.join("Example Suite.app/Contents/Helpers/Inner.app")).unwrap();
+        std::fs::write(apps.join("notes.app"), b"").unwrap();
+        let mut found = app_bundles_in(&[apps.clone(), d.path().join("absent")]);
+        found.sort();
+        assert_eq!(
+            found,
+            vec![apps.join("Example Meet.app"), apps.join("Example Suite.app"), apps.join("Utilities/Example Chat.APP")],
+            "apps one folder deep, not inside another app, not files"
+        );
     }
 
     #[test]
