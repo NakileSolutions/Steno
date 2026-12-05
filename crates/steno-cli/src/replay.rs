@@ -122,8 +122,9 @@ pub(crate) fn run(file: &Path, speed: f64, exit_at_end: bool) -> Result<()> {
             "watch" | "set_input" | "play" | "mute" => {}
             "devices" => emit(&fake_devices()),
             "wake_test" => emit(&json!({"type": "wake_test", "text": "Sténo, cherche quelque chose."})),
-            "diarize" => emit(&json!({"type": "error", "code": "diarize_failed",
-                                      "message": "diarisation indisponible en simulation", "recoverable": true})),
+            // The core recognises the failure by its code, whatever the message says.
+            "diarize" => emit(&json!({"type": "error", "code": steno_protocol::ErrorCode::DiarizeFailed.as_str(),
+                                      "message": "Diarization is not available in the simulation", "recoverable": true})),
             // Rejeu : pas d'audio, la transcription du fichier est gardée telle quelle.
             "retranscribe" => emit(&json!({"type": "retranscription", "meeting_id": c["meeting_id"], "items": []})),
             "calendar_events" => {

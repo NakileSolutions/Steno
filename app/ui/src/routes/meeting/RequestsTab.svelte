@@ -6,6 +6,7 @@
   import RequestCard from '../../lib/components/RequestCard.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
+  import { searchVoice } from '../../lib/prefs.svelte';
 
   let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
   const m = $derived(detail.meeting);
@@ -47,7 +48,7 @@
     <div class="empty">
       <Icon name="ask" size={24} stroke={1.5} />
       <h2>{t('Aucune demande')}</h2>
-      <p class="small">{t('Pendant une réunion, dites « Sténo, cherche… » ou tapez votre question.')}</p>
+      <p class="small">{t('Pendant une réunion, dites « {phrase}… » ou tapez votre question.', { phrase: searchVoice() })}</p>
     </div>
   {:else}
     <div class="col list">
@@ -63,7 +64,7 @@
   .ask {
     gap: 10px;
     padding: 4px 4px 4px 12px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 12px;
     color: var(--text-3);
     margin-bottom: 18px;
@@ -71,7 +72,7 @@
     box-shadow: var(--shadow-md);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .ask:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .ask:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .ask input { border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; height: 32px; }
   .ask input::placeholder { color: var(--text-3); }
   .list { gap: 12px; }
