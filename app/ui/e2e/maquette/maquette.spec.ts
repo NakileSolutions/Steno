@@ -40,6 +40,24 @@ test.describe('navigation', () => {
     await page.keyboard.press('ControlOrMeta+,');
     await expect(page).toHaveURL(/#\/settings/);
   });
+
+  test('a change of screen titles the window and focuses the new heading', async ({ page }) => {
+    await open(page);
+    await expect(page).toHaveTitle('Réunions — Sténo');
+    await page.locator('body').press('ControlOrMeta+2');
+    await expect(page).toHaveTitle('Projets — Sténo');
+    await expect(main(page).getByRole('heading', { level: 1, name: 'Projets', exact: true })).toBeFocused();
+
+    // From the sidebar too, with the settings page named after the page shown.
+    await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+    await expect(page).toHaveTitle('Agent IA — Sténo');
+    await expect(main(page).getByRole('heading', { level: 1, name: 'Agent IA', exact: true })).toBeFocused();
+
+    // Search keeps the focus in its field.
+    await page.locator('body').press('ControlOrMeta+4');
+    await expect(page).toHaveTitle('Recherche — Sténo');
+    await expect(main(page).locator('[data-search]')).toBeFocused();
+  });
 });
 
 test.describe('barre latérale façon Arc', () => {

@@ -10,6 +10,7 @@
   import { updates, initUpdates, updateBadge } from '../lib/updates.svelte';
   import { api, isTauri } from '../lib/api';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../lib/sections';
+  import { documentTitle, focusView } from '../lib/viewFocus';
   import { clockDuration, relDay } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import { SidebarController, readCollapsed, writeCollapsed, type SidebarState } from '../lib/sidebar';
@@ -121,6 +122,19 @@
   });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
+  });
+
+  // ---- Change of screen: the window title names the view, the focus goes to its heading ----
+  let viewEl = $state<HTMLElement>();
+  $effect(() => {
+    document.title = documentTitle(router.route);
+  });
+  let shownSection: string | undefined;
+  $effect(() => {
+    const next = section;
+    // Not on the first screen: the focus stays where the browser put it.
+    if (shownSection !== undefined && next !== shownSection) tick().then(() => focusView(viewEl));
+    shownSection = next;
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -316,7 +330,7 @@
 
   <main class="content">
     {#key section}
-      <div class="view">
+      <div class="view" bind:this={viewEl}>
         {#if section === 'live'}
           <Live />
         {:else if section === 'search'}
