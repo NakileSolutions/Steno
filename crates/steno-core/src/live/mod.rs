@@ -1,6 +1,7 @@
 //! Session en direct : pilote le sidecar audio, le cycle de vie des réunions, l'écriture
 //! des segments, l'anti-écho, le mot d'appel et l'aparté (PLAN §5.1, §6, §7.1).
 
+mod calendar;
 mod commands;
 mod events;
 mod post_meeting;
@@ -141,7 +142,7 @@ struct Session {
     wake_waiters: Vec<oneshot::Sender<Result<String>>>,
     diarize_waiters: HashMap<String, oneshot::Sender<Result<Vec<Turn>>>>,
     retranscribe_waiters: HashMap<String, oneshot::Sender<Result<Vec<RetranscribedItem>>>>,
-    calendar_waiters: Vec<oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>>>,
+    calendar: calendar::CalendarRequests,
     restart_at: Option<Instant>,
     backoff: Duration,
     t_offset: f64,
@@ -188,7 +189,7 @@ impl Session {
             wake_waiters: vec![],
             diarize_waiters: HashMap::new(),
             retranscribe_waiters: HashMap::new(),
-            calendar_waiters: vec![],
+            calendar: Default::default(),
             restart_at: None,
             backoff: Duration::from_secs(2),
             t_offset: 0.0,
