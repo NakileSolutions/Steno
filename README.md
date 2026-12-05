@@ -490,9 +490,11 @@ status in [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 **Why does the installer sign the app on my Mac?** Sténo has no Apple developer account, so the
 app is not notarized and macOS would block a downloaded copy. The installer first checks the
-package (signed `SHA256SUMS`, GitHub artifact attestation), then signs it on your Mac with a
+package (its SHA-256 must be in the release's `SHA256SUMS`, signed with the release key once the
+maintainer checked the package's GitHub artifact attestation), then signs it on your Mac with a
 certificate created once in your keychain ("Steno Local Signing 2"), so macOS keeps the
-microphone and system audio permissions across updates. See [Installation](#installation) and
+microphone and system audio permissions across updates (if that certificate cannot be used, it
+signs ad hoc and macOS asks for the permissions again after each update). See [Installation](#installation) and
 [`SECURITY.md`](SECURITY.md).
 
 **Does it join the call as a bot?** No. It listens to your computer: your microphone and the

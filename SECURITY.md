@@ -16,7 +16,12 @@ You will be credited in the release notes if you wish.
 
 ## Supported versions
 
-Only the latest version of the main branch receives security fixes.
+Only the **latest published release** (`vX.Y.Z`, listed on the repository's Releases page)
+receives security fixes. A fix is made on `main` and ships in a new release: a published
+release is never changed (`RELEASING.md`), and there is no maintenance branch for older
+versions, so an older version gets a fix only by updating. The app only ever offers the latest
+release (Settings → Updates, `steno update`). If you build from source, use the latest release
+tag or the latest `main`.
 
 ## Security model
 
@@ -177,8 +182,19 @@ Only the latest version of the main branch receives security fixes.
   including by "Delete all data", loses its exported file `<folder>/<meeting id>.md`; an export
   that was being written when it switched removes the file it just wrote. Nothing else in the
   folder is removed. Making it non-confidential again exports it again.
-- The **audio models** are downloaded from Hugging Face on first use; no data is sent during
-  this download.
+- The **audio models** are downloaded on first use, or ahead of time by `make install` and by
+  the macOS installer (`steno-audio --prefetch-models`). No data is sent during this download.
+  - macOS: from Hugging Face (`huggingface.co`, the `FluidInference/…` repositories listed in
+    `NOTICE.md`), through the FluidAudio library;
+  - Linux: from the GitHub releases of the sherpa-onnx project
+    (`https://github.com/k2-fsa/sherpa-onnx/releases/download/…`), over HTTPS, with the usual
+    proxy environment variables (`HTTPS_PROXY`…). No checksum is pinned for these files: the
+    download relies on HTTPS and on that project's releases, and only checks that the expected
+    model files are there once unpacked.
+- **Calendar subscriptions** (Linux): the `.ics` addresses you list in
+  `~/.local/share/Steno/calendars.txt` are fetched over HTTPS only (a plain `http://` entry is
+  ignored), at most every 10 minutes, with the usual proxy environment variables; nothing else
+  is sent with the request.
 - **Local AI models** are downloaded from Hugging Face only when you ask for one in Settings
   (never at install time), with `curl` (your system's proxy and certificate settings apply);
   their SHA-256 is checked against the catalogue (`agent/local-models.json`) before the file is
@@ -187,18 +203,50 @@ Only the latest version of the main branch receives security fixes.
   refused when the disk lacks room. No data is sent during this download.
 - **Updates**: at startup and then every 6 hours, Sténo reads the latest published version
   from GitHub's public API (`api.github.com`), with no authentication and no personal data.
-  This can be turned off in Settings → Updates. Installing fetches the version's tag into your
-  clone (`git fetch`) and rebuilds locally, only if the clone tracks the official repository,
-  the version is exactly `X.Y.Z`, the tag carries this name in its header and is SSH-signed by
-  the release key known to the app (`crates/steno-core/release-signers`, fingerprint checked,
-  GPG disabled), its code is at this version, and it is on `main` and newer than the sources;
-  exactly that commit, unmodified, is built. A prebuilt install (`scripts/install.sh`, also
-  embedded in the app) installs a package only if its SHA-256 is listed in the release's
-  `SHA256SUMS` and that file is signed by the same release key (`ssh-keygen -Y verify`,
-  namespace `steno-release`). The key never goes to GitHub: the maintainer signs on their own
-  computer with `scripts/sign-release.sh`, after checking the signed tag and each package's
-  GitHub attestation. An imported team setting cannot enable automatic
+  This can be turned off in Settings → Updates. Only the latest release is offered, and it is
+  installed when you click "Install" (or `steno update --install`), or by itself if you turn
+  on automatic install (off by default); never during a meeting. A failed install leaves the
+  running version in place. It is installed in one of two ways:
+  - **Prebuilt release** (installed with `scripts/install.sh` or the `.deb`): the app runs the
+    copy of `scripts/install.sh` embedded in the version already installed. It downloads the
+    package, `SHA256SUMS` and `SHA256SUMS.sig` from the release on `github.com`
+    (`NakileSolutions/Steno/releases/download/vX.Y.Z/`), and installs the package only if its
+    SHA-256 is listed in `SHA256SUMS` and that file is signed by the release key the script
+    carries (`ssh-keygen -Y verify`, namespace `steno-release`; the same key as
+    `crates/steno-core/release-signers`, kept identical by a test). Nothing is installed if a
+    check fails. On Linux, `apt-get` installs the `.deb` as root (from the app, `pkexec` asks for
+    your password; from a terminal, `sudo`). On macOS the app is replaced in the folder it runs
+    from and signed again on your Mac (see [Signing](#signing)), then the speech models are
+    downloaded if they are missing. Versions published before 0.7.1 have no signed
+    `SHA256SUMS`: the script installs one only when you ask for it by hand (`sh install.sh
+    0.6.0`; the app never offers an older version), after checking its GitHub artifact
+    attestation with the GitHub CLI (`gh attestation verify`: built by `release.yml` from the
+    version's tag).
+  - **Built from source** (`make install`): installing fetches the version's tag into your
+    clone (`git fetch`) and rebuilds locally, only if the clone tracks the official repository,
+    the version is exactly `X.Y.Z`, the tag carries this name in its header and is SSH-signed by
+    the release key known to the app (`crates/steno-core/release-signers`, fingerprint checked,
+    GPG disabled), its code is at this version, and it is on `main` and newer than the sources;
+    exactly that commit, unmodified, is built. The build downloads its dependencies from their
+    registries (crates.io, npm, GitHub). When the sources cannot be updated, the app offers the
+    prebuilt release instead, only after you confirm.
+
+  The release key never goes to GitHub: the maintainer signs on their own computer with
+  `scripts/sign-release.sh`, after checking the signed tag and each package's GitHub
+  attestation (`RELEASING.md`). An imported team setting cannot enable automatic
   install, API keys or automatic correlation, change the agent or remove an excluded meeting.
+
+**Hosts Sténo contacts**, for a proxy or firewall allowlist (the agent CLI you chose reaches
+its own vendor, under its own configuration, and is not listed here):
+
+| Host | When |
+|---|---|
+| `api.github.com` | Update check (at startup, then every 6 hours, unless turned off); `install.sh` run without a version, to find the latest release |
+| `github.com` | Installing or updating the prebuilt release (package, `SHA256SUMS`, `SHA256SUMS.sig`); Linux audio models (sherpa-onnx releases); `git fetch` of an update built from source |
+| `release-assets.githubusercontent.com` | Where `github.com` redirects release downloads (observed in December 2026; GitHub may change it) |
+| `huggingface.co` and its download CDN (`*.hf.co`, observed in December 2026) | macOS audio models; local AI models, only when you download one in Settings |
+| The `https` addresses in `calendars.txt` | Linux, only for the calendars you listed |
+| `tuf-repo-cdn.sigstore.dev`, `tuf-repo.github.com` | Only `sh install.sh <version>` for a version before 0.7.1: the trust roots the GitHub CLI fetches for `gh attestation verify` |
 
 ### The agent only reads
 
@@ -269,12 +317,29 @@ your session's sound server (PipeWire or PulseAudio).
 
 ### Signing
 
-The app is built on your machine, without an Apple developer account. On macOS,
-`make install` creates once, in your login keychain, a self-signed "Steno Local Signing 2"
-certificate (`scripts/local-signing.sh`) and signs the app with it, so macOS keeps its
-permissions from one version to the next. This certificate never leaves your Mac and is only
-used for apps built there; you can delete it in Keychain Access (the signature then reverts
-to "ad hoc"). Build from a trusted source and review the repository before `make install`.
+Sténo has no Apple developer account: the macOS app is neither signed with a Developer ID nor
+notarized, however it is installed.
+
+- **Prebuilt release**: the Release workflow (`.github/workflows/release.yml`) builds the
+  packages on GitHub's runners from the signed tag, signs the macOS app **ad hoc** there, and
+  attests each package (GitHub artifact attestation, `<file>.sigstore.json`). The maintainer
+  checks these attestations, then signs `SHA256SUMS` with the release key on their own computer
+  (`scripts/sign-release.sh`). On your Mac, once the download is verified (see Updates above),
+  `scripts/install.sh` removes the quarantine flag and signs the app again with the local
+  "Steno Local Signing 2" identity, using the package's own `local-signing.sh`. If that
+  identity cannot be created or used (for example you refuse the keychain prompt), or the
+  package's signing script still pre-authorizes `codesign` (older versions, see below), it
+  signs the app ad hoc instead and says so: macOS then asks for Sténo's permissions again after
+  each update. On Linux the `.deb` carries no signature of its own: its integrity rests on the
+  signed `SHA256SUMS` checked before `apt-get` installs it.
+- **Built from source**: the app is built on your machine. Build from a trusted source and
+  review the repository before `make install`.
+
+In both cases, on macOS, the installer (or `make install`) creates once, in your login
+keychain, a self-signed "Steno Local Signing 2" certificate (`scripts/local-signing.sh`) and
+signs the app with it, so macOS keeps its permissions from one version to the next. This
+certificate never leaves your Mac and is only used for apps signed there; you can delete it in
+Keychain Access (the signature then reverts to "ad hoc").
 
 macOS grants Sténo's permissions (microphone, system audio, calendars, accessibility) to any
 app that carries Sténo's identifier and is signed with this key. So no program may use the key
