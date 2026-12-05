@@ -5,7 +5,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 fn root() -> PathBuf {
@@ -25,21 +24,29 @@ fn steno(home: &Path) -> Command {
     c
 }
 
-/// Dossier de données avec la daily rejouée (préparé une seule fois).
-fn home() -> &'static PathBuf {
-    static H: OnceLock<PathBuf> = OnceLock::new();
-    H.get_or_init(|| {
-        let h = std::env::temp_dir().join(format!("steno-cli-tests-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
-        std::fs::create_dir_all(&h).unwrap();
-        let out =
-            steno(&h).args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"]).output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "simulate : {}", String::from_utf8_lossy(&out.stderr));
-        assert!(stdout.contains("## Décisions"), "{stdout}");
-        assert!(stdout.contains("Marie"), "{stdout}");
-        h
-    })
+/// Data folder with the daily replayed by `steno simulate`, removed when the test ends, even
+/// on failure (#361): every `cargo test` run used to leave its shared folder in the temp
+/// directory. One per test, so a test never sees another's changes.
+struct Home(tempfile::TempDir);
+
+impl std::ops::Deref for Home {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+fn home() -> Home {
+    let h = tempfile::Builder::new().prefix("steno-cli-tests-").tempdir().unwrap();
+    let out = steno(h.path())
+        .args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "simulate : {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("## Décisions"), "{stdout}");
+    assert!(stdout.contains("Marie"), "{stdout}");
+    Home(h)
 }
 
 fn meeting_id(h: &Path) -> String {
@@ -50,7 +57,7 @@ fn meeting_id(h: &Path) -> String {
 
 #[test]
 fn simulate_puis_liste() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["meetings", "--query", "Brindille"]).output().unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.contains("Daily ORION"), "{s}");
@@ -58,7 +65,7 @@ fn simulate_puis_liste() {
 
 #[test]
 fn serveur_mcp_lecture_seule() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let mut child = steno(h).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -113,7 +120,7 @@ fn serveur_mcp_lecture_seule() {
 
 #[test]
 fn export_markdown_sans_apartes() {
-    let h = home();
+    let h = &home();
     let dir = h.join("export");
     let out = steno(h).args(["export", "--all", "--out", dir.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -129,7 +136,7 @@ fn export_markdown_sans_apartes() {
 /// summary and public transcript arrive, its asides never; importing it again changes nothing.
 #[test]
 fn steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = h.join("export-steno");
     let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
@@ -172,7 +179,7 @@ fn steno_file_to_another_install() {
 /// password, imported with the right one.
 #[test]
 fn protected_steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-protected-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -243,7 +250,7 @@ fn protected_steno_file_to_another_install() {
 /// imported again, its meetings go to the project it made, without being duplicated.
 #[test]
 fn project_steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-project-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -337,7 +344,7 @@ fn project_steno_file_to_another_install() {
 /// queued, and the same file is then that meeting; merged again, it adds nothing.
 #[test]
 fn steno_file_merged_into_a_meeting_of_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-merge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -441,7 +448,7 @@ fn only_file(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
 /// each file, a damaged file is named and the others are imported.
 #[test]
 fn selection_archive_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-selection-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -778,7 +785,7 @@ fn newer_database_is_explained_in_the_user_language() {
 
 #[test]
 fn export_transcript_formats_without_asides() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let run = |format: &str| {
         let out = steno(h).args(["export", &id, "--format", format]).output().unwrap();
@@ -1041,7 +1048,7 @@ fn ask_timeout_without_the_app_cancels_the_request() {
 
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["ask", "--no-ai", "verrou de créneau"]).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("Daily ORION"), "{err}");
@@ -1054,7 +1061,7 @@ fn ask_historique_sans_ia_puis_avec() {
 /// combinations that cannot be honoured are usage errors (code 2) before anything runs.
 #[test]
 fn ask_refuses_options_it_cannot_honour() {
-    let h = home();
+    let h = &home();
     let log = h.join("fake-claude-ask-options.log");
     let _ = std::fs::remove_file(&log);
     for args in [
@@ -1072,7 +1079,7 @@ fn ask_refuses_options_it_cannot_honour() {
 
 #[test]
 fn crochet_de_politique() {
-    let h = home();
+    let h = &home();
     let dir = h.join("pol");
     std::fs::create_dir_all(&dir).unwrap();
     let pol = serde_json::json!({
@@ -1132,7 +1139,7 @@ fn toml_policy() -> serde_json::Value {
 
 #[test]
 fn reglages_d_equipe_sans_donnees_perso() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["settings", "export"]).output().unwrap();
     let t = String::from_utf8_lossy(&out.stdout);
     assert!(t.contains("wake_word = \"Sténo\""));
@@ -1187,8 +1194,8 @@ fn served_port(stderr: std::process::ChildStderr) -> u16 {
 
 #[test]
 fn serveur_http_de_l_api() {
-    let h = home().join("serve");
-    std::fs::create_dir_all(&h).unwrap();
+    let dir = tempfile::Builder::new().prefix("steno-cli-serve-").tempdir().unwrap();
+    let h = dir.path().to_path_buf();
     struct Kill(std::process::Child);
     impl Drop for Kill {
         fn drop(&mut self) {
@@ -1306,8 +1313,8 @@ fn replay_without_calendar_reports_no_calendar_source() {
 
 #[test]
 fn http_server_refuses_foreign_requests() {
-    let h = home().join("serve-securite");
-    std::fs::create_dir_all(&h).unwrap();
+    let dir = tempfile::Builder::new().prefix("steno-cli-serve-security-").tempdir().unwrap();
+    let h = dir.path().to_path_buf();
     struct Kill(std::process::Child);
     impl Drop for Kill {
         fn drop(&mut self) {

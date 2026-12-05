@@ -23,17 +23,6 @@ fn fixture() -> PathBuf {
 /// Set in the child processes started by [`run_in_child`].
 const CHILD_MARKER: &str = "STENO_ACCEPTANCE_CHILD";
 
-/// Parent folder of this run's test data folders, created once by the parent test process.
-fn shared_home() -> &'static PathBuf {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!("steno-acceptance-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        home
-    })
-}
-
 /// The core and the fake agents read their configuration from the environment (data folder,
 /// fake agents in `PATH`, their logs), and changing the environment of a running test binary
 /// is undefined behavior. So each test that needs it reruns itself, alone, in a copy of this
@@ -44,9 +33,10 @@ fn run_in_child(test: &str) -> bool {
     }
     // libtest runs each test on a thread named after it: a copied name would run another test.
     assert_eq!(std::thread::current().name(), Some(test), "run_in_child must receive the name of the calling test");
-    // One data folder per test: parallel child processes never share data, runs or logs.
-    let home = shared_home().join(test);
-    std::fs::create_dir_all(&home).unwrap();
+    // One data folder per test: parallel child processes never share data, runs or logs. It
+    // is removed once the test has passed, and kept for inspection when it fails (#361).
+    let dir = tempfile::Builder::new().prefix(&format!("steno-acceptance-{test}-")).tempdir().unwrap();
+    let home = dir.path().to_path_buf();
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -70,12 +60,15 @@ fn run_in_child(test: &str) -> bool {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "{test} failed in its child process ({})\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
+    if !(out.status.success() && stdout.contains("test result: ok. 1 passed")) {
+        let kept = dir.keep();
+        panic!(
+            "{test} failed in its child process ({}), data kept in {}\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+            out.status,
+            kept.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     true
 }
 
