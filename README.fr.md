@@ -450,7 +450,9 @@ plus récente plutôt que de supprimer `steno.db`. Le détail est dans `steno.lo
 **Journaux** : `steno.log` (l'app) et `update.log` (les mises à jour) sont dans ce dossier
 `logs/`. Leur taille reste bornée : au-delà de 10 Mo, le fichier est renommé en `steno.log.1`
 (ou `update.log.1`), à la place du précédent, au démarrage suivant de Sténo (à la mise à jour
-suivante pour `update.log`).
+suivante pour `update.log`). Plus de détails dans le journal (`RUST_LOG=debug`) et toutes les
+autres variables d'environnement lues par Sténo :
+[`docs/environment-variables.md`](docs/environment-variables.md) (en anglais).
 
 ## Utilisation
 

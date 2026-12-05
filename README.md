@@ -421,7 +421,9 @@ details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on ma
 
 **Logs**: `steno.log` (the app) and `update.log` (updates) are in that `logs/` folder. They stay
 bounded: when a file is over 10 MB, it is renamed to `steno.log.1` (or `update.log.1`), replacing
-the previous one, at the next start of Sténo (at the next update for `update.log`).
+the previous one, at the next start of Sténo (at the next update for `update.log`). More detail
+in the log (`RUST_LOG=debug`) and every other environment variable Sténo reads:
+[`docs/environment-variables.md`](docs/environment-variables.md).
 
 ## Usage
 
