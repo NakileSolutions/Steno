@@ -35,6 +35,12 @@ impl FakeRun {
     pub(crate) fn fail(self, err: AgentError) {
         let _cancelled = self.reply.send(Err(err));
     }
+
+    /// Whether Sténo stopped waiting for this run: its future was dropped (which, for a real
+    /// agent CLI, kills the agent's process group) or it was cancelled.
+    pub(crate) fn abandoned(&self) -> bool {
+        self.reply.is_closed()
+    }
 }
 
 /// The test's side of the agent.

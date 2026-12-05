@@ -57,6 +57,10 @@ pub struct CoreOptions {
 /// `runtime` key changed on every settings save (see `Inner::reload_settings_if_changed`).
 const SETTINGS_REV: &str = "settings_rev";
 
+/// Longest wait, once the jobs still running at the shutdown deadline are told to stop, for
+/// their tasks to drop them.
+const STOP_JOBS_GRACE: Duration = Duration::from_millis(200);
+
 /// État partagé entre l'app, la file de tâches et la session en direct.
 pub(crate) struct Inner {
     pub db: Db,
@@ -90,6 +94,10 @@ pub(crate) struct Inner {
     pub audio_devices: Mutex<crate::sidecar::AudioDevices>,
     pub sidecar_spec: Option<SidecarSpec>,
     pub shutdown: CancellationToken,
+    /// Cancelled by `Core::shutdown_and_wait` when jobs are still running at its deadline: their
+    /// tasks drop what they were doing, so an agent run kills its process group instead of
+    /// outliving Sténo, and the job stays `running` for the next start (`recover_jobs`).
+    pub(crate) stop_jobs: CancellationToken,
     /// Owner of the background loops and of the job tasks, awaited by `Core::shutdown_and_wait`.
     pub(crate) tasks: TaskTracker,
 }
@@ -396,6 +404,7 @@ impl Core {
                 audio_devices: Mutex::new(Default::default()),
                 sidecar_spec: opts.sidecar,
                 shutdown: CancellationToken::new(),
+                stop_jobs: CancellationToken::new(),
                 tasks: TaskTracker::new(),
             }),
         })
@@ -460,11 +469,19 @@ impl Core {
 
     /// Signals the shutdown, then waits up to `timeout` for the background loops and the job
     /// tasks to finish (the live session ends the meeting and stops the sidecar). Returns
-    /// `false` when some work was still running at the deadline: an interrupted job is picked
-    /// up again on the next start.
+    /// `false` when some work was still running at the deadline: the jobs still running are
+    /// then stopped (an agent run kills its agent's process group, which would otherwise
+    /// outlive the process) and picked up again on the next start.
     pub async fn shutdown_and_wait(&self, timeout: Duration) -> bool {
         self.shutdown();
-        tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok()
+        if tokio::time::timeout(timeout, self.inner.tasks.wait()).await.is_ok() {
+            return true;
+        }
+        self.inner.stop_jobs.cancel();
+        // Dropping a job is immediate; the wait only lets each job task run once more to do it.
+        // Other work (the live session) may still be running past it.
+        let _ = tokio::time::timeout(STOP_JOBS_GRACE, self.inner.tasks.wait()).await;
+        false
     }
 
     // ------------------------------------------------------------------ réglages

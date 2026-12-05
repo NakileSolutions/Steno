@@ -186,6 +186,21 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
 /// `quit::request_quit`, which asks first during a meeting.
 pub fn quit(app: &tauri::AppHandle) {
     let grace = quit_grace(quit::meeting_live(app));
+    wind_down_and(app, grace, |a| a.exit(0));
+}
+
+/// "Restart" after an update: same wind-down as "Quit Sténo" (refused during a meeting, so
+/// `QUIT_GRACE`), then restarts. `request_restart` from the async runtime goes through
+/// `ExitRequested` / `Exit`, unlike `AppHandle::restart` on the main thread, which restarts at
+/// once and would leave the agent runs of this process behind.
+pub fn restart(app: &tauri::AppHandle) {
+    wind_down_and(app, QUIT_GRACE, tauri::AppHandle::request_restart);
+}
+
+/// Shuts the core down, then, on the async runtime, waits up to `grace` for it to wind down
+/// and ends the app with `end`. Does nothing when the core is already stopping (another quit or
+/// restart is under way).
+fn wind_down_and(app: &tauri::AppHandle, grace: std::time::Duration, end: impl FnOnce(&tauri::AppHandle) + Send + 'static) {
     // Signalled here, before anything else can see the core as stopped: an exit event arriving
     // before the task below runs must find the live session already told to stop.
     if !shutdown_core(app) {
@@ -194,14 +209,20 @@ pub fn quit(app: &tauri::AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let core = a.try_state::<AppState>().map(|st| st.core.clone());
-        if let Some(core) = core {
-            // `shutdown` already ran; calling it again is harmless, the wait is what matters.
-            if !core.shutdown_and_wait(grace).await {
-                tracing::warn!("quit: background work still running after {grace:?}");
-            }
-        }
-        a.exit(0);
+        wind_down_then(core, grace, || end(&a)).await;
     });
+}
+
+/// Waits up to `grace` for the core to wind down (the jobs still running at the deadline are
+/// stopped, killing their agents' process groups), then calls `end`.
+async fn wind_down_then<T>(core: Option<Core>, grace: std::time::Duration, end: impl FnOnce() -> T) -> T {
+    if let Some(core) = core {
+        // `shutdown` may already have run; calling it again is harmless, the wait is what matters.
+        if !core.shutdown_and_wait(grace).await {
+            tracing::warn!("background work still running after {grace:?}");
+        }
+    }
+    end()
 }
 
 /// The menu's "Latest answers" follows `recent_requests`: a request that finished, and any
@@ -770,6 +791,21 @@ mod tests {
         assert_eq!(super::quit_grace(true), super::QUIT_MEETING_GRACE);
         assert!(super::QUIT_MEETING_GRACE > std::time::Duration::from_secs(5));
         assert!(super::QUIT_GRACE < super::QUIT_MEETING_GRACE);
+    }
+
+    /// "Quit Sténo" and "Restart" end the app only once the core has wound down: shut down (no
+    /// job starts any more), its work over or stopped at the deadline. Without a core (startup
+    /// failed), they end it at once.
+    #[test]
+    fn app_ends_only_once_the_core_wound_down() {
+        use steno_core::model::JobKind;
+        use tauri::async_runtime::block_on;
+        let core = super::Core::new(super::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
+        let ended = block_on(super::wind_down_then(Some(core.clone()), super::QUIT_GRACE, || "ended"));
+        assert_eq!(ended, "ended");
+        assert_eq!(block_on(core.run_pending_jobs()).unwrap(), 0, "the core was shut down first");
+        assert_eq!(block_on(super::wind_down_then(None, super::QUIT_GRACE, || "ended")), "ended");
     }
 
     /// Set to "none", the feedback sound is never played by the app.
