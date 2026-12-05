@@ -13,6 +13,8 @@ mod opened;
 mod quit;
 mod shortcuts;
 mod tray;
+#[cfg(test)]
+mod window_capabilities;
 mod windows;
 
 use anyhow::Context;
