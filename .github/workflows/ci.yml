@@ -320,6 +320,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: What the README asks a new user to have (curl, ssh-keygen)
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssh-client
+      # install.sh finds the latest release with an anonymous GitHub API call, which runners'
+      # shared addresses get refused (403, rate limit). The job asks with its token and passes
+      # the version: the downloads and their verification are the same as without it.
+      - name: Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest" | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
+          [ -n "$VERSION" ] || { echo "::error::no latest release found"; exit 1; }
+          echo "STENO_TEST_VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: Keep the speech models out of the run
         run: dpkg-divert --local --rename --divert /usr/bin/steno-audio.real --add /usr/bin/steno-audio
       - name: A tampered download is refused and nothing is installed
@@ -337,7 +348,7 @@ jobs:
           done
           SHIM
           chmod +x "$RUNNER_TEMP/tamper/curl"
-          if PATH="$RUNNER_TEMP/tamper:$PATH" sh scripts/install.sh > "$RUNNER_TEMP/tampered.log" 2>&1; then
+          if PATH="$RUNNER_TEMP/tamper:$PATH" sh scripts/install.sh "$STENO_TEST_VERSION" > "$RUNNER_TEMP/tampered.log" 2>&1; then
             cat "$RUNNER_TEMP/tampered.log"; echo "::error::install.sh installed a tampered package"; exit 1
           fi
           cat "$RUNNER_TEMP/tampered.log"
@@ -345,8 +356,8 @@ jobs:
           if dpkg -s steno >/dev/null 2>&1; then echo "::error::the steno package is installed"; exit 1; fi
       - name: install.sh installs the latest release
         run: |
-          sh scripts/install.sh 2>&1 | tee "$RUNNER_TEMP/install.log"
-          grep -q "✅ Sténo .* is installed" "$RUNNER_TEMP/install.log"
+          sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "✅ Sténo $STENO_TEST_VERSION is installed" "$RUNNER_TEMP/install.log"
           # Every shared library the programs link is there (as in the deb job).
           if ldd /usr/bin/steno-app /usr/bin/steno-audio.real | grep 'not found'; then exit 1; fi
           steno --version && steno-app --version && steno-audio.real --version

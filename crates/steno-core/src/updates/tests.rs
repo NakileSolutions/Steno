@@ -257,7 +257,7 @@ fn ci_runs_the_installer_and_requires_every_job() {
     // install.sh, served from main to every new user, is run for real when it changes, and a
     // tampered download must install nothing (#259).
     let install = ci.split("\n  install:\n").nth(1).unwrap().split("\n  ci-ok:\n").next().unwrap();
-    assert!(install.contains("sh scripts/install.sh 2>&1 | tee"), "{install}");
+    assert!(install.contains(r#"sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee"#), "{install}");
     assert!(
         install.contains("does not match the signed SHA256SUMS. Nothing was installed.") && install.contains("dpkg -s steno"),
         "{install}"
