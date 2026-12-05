@@ -72,6 +72,16 @@ export const defaultCallApps = (): CallApp[] => DEFAULT_CALL_APPS.map((a) => ({ 
 /** App de la liste par défaut (non supprimable, seulement désactivable). */
 export const isBuiltinCallApp = (id: string): boolean => DEFAULT_CALL_APPS.some((a) => a.id === id);
 
+/**
+ * Name of a call app to display. The core saves the built-in apps with their French names, so a
+ * built-in app whose name was never edited is shown in the interface language; a renamed one, or
+ * an added one, is shown as typed.
+ */
+export function callAppName(app: Pick<CallApp, 'id' | 'name'>): string {
+  const builtin = DEFAULT_CALL_APPS.find((a) => a.id === app.id);
+  return builtin && app.name === builtin.name ? t(builtin.name) : app.name;
+}
+
 type Apps = readonly CallApp[] | null | undefined;
 const findApp = (id: string | null | undefined, apps: Apps) => (id ? (apps ?? DEFAULT_CALL_APPS).find((a) => a.id === id) : undefined);
 
@@ -86,7 +96,8 @@ export function isBrowserApp(id: string | null | undefined, apps?: Apps): boolea
  * de l'app (réglages, puis nom transmis par le cœur, puis identifiant).
  */
 export function callAppShortName(id: string | null | undefined, appName?: string | null, apps?: Apps): string {
-  const name = findApp(id, apps)?.name?.trim() || appName?.trim() || findApp(id, DEFAULT_CALL_APPS)?.name || id?.trim() || '';
+  const shown = (n: string | null | undefined) => (n?.trim() ? callAppName({ id: id ?? '', name: n.trim() }) : '');
+  const name = shown(findApp(id, apps)?.name) || shown(appName) || shown(findApp(id, DEFAULT_CALL_APPS)?.name) || id?.trim() || '';
   if (id === 'teams' || /^microsoft teams$/i.test(name)) return 'Teams';
   return name || t('visio');
 }
