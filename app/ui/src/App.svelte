@@ -5,6 +5,7 @@
   import { initCapabilities } from './lib/capabilities.svelte';
   import { hideCurrent, onEvent } from './lib/api';
   import { MAIN_SECTIONS } from './lib/sections';
+  import { prefs } from './lib/prefs.svelte';
   import Dialogs from './lib/components/Dialogs.svelte';
   import Toasts from './lib/components/Toasts.svelte';
   import Tray from './routes/Tray.svelte';
@@ -42,7 +43,7 @@
     }
     if (document.querySelector('dialog[open]')) return;
     const mod = e.metaKey || e.ctrlKey;
-    if (e.key === '/' && !mod && !editable(document.activeElement)) {
+    if (e.key === '/' && !mod && prefs.slashSearch && !editable(document.activeElement)) {
       e.preventDefault();
       let el = document.querySelector<HTMLInputElement>('[data-search]');
       if (!el && !isTray) {

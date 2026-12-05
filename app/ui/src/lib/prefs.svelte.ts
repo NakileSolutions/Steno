@@ -26,6 +26,8 @@ export const prefs = $state({
   finalTranscription: 'auto',
   /** The global toggle shortcut works (false under Wayland or when registration failed). */
   globalShortcuts: true,
+  /** The `/` key alone jumps to the search field (can be turned off, WCAG 2.1.4). */
+  slashSearch: true,
 });
 
 export function setPrefs(s: Settings): void {
@@ -40,6 +42,7 @@ export function setPrefs(s: Settings): void {
   prefs.consentReminder = s.privacy?.consent_reminder ?? true;
   prefs.consentMessage = s.privacy?.consent_message ?? '';
   prefs.finalTranscription = s.audio.final_transcription ?? 'auto';
+  prefs.slashSearch = s.profile?.slash_search ?? true;
   if (Array.isArray(s.audio.call_apps)) prefs.callApps = s.audio.call_apps.map((a) => ({ ...a }));
 }
 

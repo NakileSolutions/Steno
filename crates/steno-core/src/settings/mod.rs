@@ -171,6 +171,10 @@ pub struct ProfileSettings {
     /// the user chooses (first-launch assistant or Settings): the app then keeps an existing
     /// install's system entry as it is, and saves what it found.
     pub launch_at_login: Option<bool>,
+    /// The `/` key, alone, jumps to the search field (going to the Search page when the screen
+    /// has none). A single-character shortcut must be possible to turn off (WCAG 2.1.4, #271):
+    /// speech-recognition users dictate stray characters, and a tremor hits keys by accident.
+    pub slash_search: bool,
 }
 
 impl Default for ProfileSettings {
@@ -183,6 +187,7 @@ impl Default for ProfileSettings {
             theme: "auto".into(),
             language: "auto".into(),
             launch_at_login: None,
+            slash_search: true,
         }
     }
 }

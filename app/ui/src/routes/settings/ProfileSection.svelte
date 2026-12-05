@@ -43,6 +43,13 @@
   </div>
 </div>
 
+<div class="field">
+  <div class="field-label">{t('Raccourci de recherche')}<span class="hint" id="slash-search-hint">{t('Sans modificateur : désactivez-le si vous tapez « / » par erreur ou utilisez la dictée vocale (Contrôle vocal…).')}</span></div>
+  <div class="field-body">
+    <label class="check toggle"><span>{t('Touche « / » pour chercher')}</span><input class="switch" type="checkbox" role="switch" aria-describedby="slash-search-hint" checked={settings.profile.slash_search ?? true} onchange={(e) => (settings.profile.slash_search = e.currentTarget.checked)} /></label>
+  </div>
+</div>
+
 <p class="intro muted">{t('Aide l’agent à rédiger les comptes rendus (« Moi » = vous). Le nom n’est jamais exporté.')}</p>
 <div class="field">
   <label class="field-label" for="p-name">{t('Nom')}</label>
