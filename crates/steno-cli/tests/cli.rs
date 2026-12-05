@@ -1486,3 +1486,144 @@ fn daemon_stops_cleanly_on_stop_signals() {
         let _ = std::fs::remove_dir_all(&h);
     }
 }
+
+/// A data folder and a `claude` that is installed (it answers `--version`) but whose runs never
+/// end: each run writes its pid to `<home>/agent.pid`, then sleeps. Returns the data folder and
+/// the `PATH` that puts this `claude` first.
+#[cfg(unix)]
+fn home_with_a_slow_agent(name: &str) -> (PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let h = fresh_home(name);
+    let bin = h.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --version) echo '9.9.9 (slow Claude Code)'; exit 0;; \
+             -p) echo $$ > '{}'; exec sleep 60;; esac; done\nexit 0\n",
+            h.join("agent.pid").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    (h, path)
+}
+
+/// Whether process `pid` still exists (a zombie counts until its parent reaps it).
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// Starts `args` with the slow agent of `home_with_a_slow_agent`, waits until the agent runs, then
+/// presses Ctrl+C (SIGINT to the CLI only: the agent runs in a process group of its own, which the
+/// terminal's Ctrl+C does not reach). The CLI exits with 130 and the agent does not outlive it.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent(name: &str, args: &[&str]) -> PathBuf {
+    let (h, path) = home_with_a_slow_agent(name);
+    ctrl_c_stops_the_agent_in(&h, &path, args, "");
+    h
+}
+
+/// [`ctrl_c_stops_the_agent`] in a data folder prepared by `home_with_a_slow_agent`, with `input`
+/// written to the standard input, which stays open.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent_in(h: &Path, path: &str, args: &[&str], input: &str) {
+    let pid_file = h.join("agent.pid");
+    let mut child =
+        steno(h).env("PATH", path).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let agent = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            break pid;
+        }
+        if std::time::Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("{args:?}: the agent never started ({:?})", child.wait());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{args:?}: {status:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while alive(&agent) {
+        if std::time::Instant::now() > deadline {
+            let _ = Command::new("kill").args(["-KILL", &agent]).status();
+            panic!("{args:?}: the agent (pid {agent}) outlived the CLI");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(stdin);
+}
+
+/// Ctrl+C on `steno ask` stops its agent and cancels the request: no job is left `running`, to be
+/// sent to the agent again at the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_ask_stops_the_agent_and_cancels_the_request() {
+    let h = ctrl_c_stops_the_agent("ask-ctrl-c", &["ask", "--croisee", "--timeout", "60", "où en est le verrou de créneau ?"]);
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    let request: String = db.query_row("SELECT status FROM requests", [], |r| r.get(0)).unwrap();
+    assert_eq!(request, "cancelled");
+    let running: i64 = db.query_row("SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')", [], |r| r.get(0)).unwrap();
+    assert_eq!(running, 0, "no job left to run again");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno doctor --live` stops the agent of its live test.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_doctor_live_stops_the_agent() {
+    let h = ctrl_c_stops_the_agent("doctor-ctrl-c", &["doctor", "--live"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno jobs --run` stops the agent of the job in progress; the job is not given up:
+/// it runs again on the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_jobs_run_stops_the_agent() {
+    let (h, path) = home_with_a_slow_agent("jobs-ctrl-c");
+    // A request queued while the app runs (a fresh heartbeat): `steno ask` leaves it to the app.
+    assert!(steno(&h).env("PATH", &path).arg("jobs").status().unwrap().success());
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    db.execute("INSERT INTO runtime (key, value, updated_at) VALUES ('app_heartbeat', '1', ?1)", [steno_core::now_iso()]).unwrap();
+    let out =
+        steno(&h).env("PATH", &path).args(["ask", "--croisee", "--timeout", "0", "où en est le verrou de créneau ?"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("L'app Sténo traite la demande"), "{}", String::from_utf8_lossy(&out.stderr));
+    db.execute("DELETE FROM runtime WHERE key='app_heartbeat'", []).unwrap();
+
+    ctrl_c_stops_the_agent_in(&h, &path, &["jobs", "--run"], "");
+    let job: (String, String) = db.query_row("SELECT type, status FROM jobs", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(job.0, "request");
+    assert!(matches!(job.1.as_str(), "pending" | "running"), "the job runs again later: {job:?}");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno init` stops the agent of its test call, and stops the wizard at a question too.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_init_stops_the_agent_test_and_the_questions() {
+    let (h, path) = home_with_a_slow_agent("init-ctrl-c");
+    // The installed agent (the default answer), then the test call.
+    ctrl_c_stops_the_agent_in(&h, &path, &["init"], "\n\n");
+
+    let mut child =
+        steno(&h).env("PATH", &path).arg("init").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (mut shown, mut buf) = (Vec::new(), [0u8; 512]);
+    while !String::from_utf8_lossy(&shown).contains("Agent à utiliser") {
+        let n = stdout.read(&mut buf).unwrap();
+        assert!(n > 0, "the first question never came: {}", String::from_utf8_lossy(&shown));
+        shown.extend_from_slice(&buf[..n]);
+    }
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    let _ = std::fs::remove_dir_all(&h);
+}
