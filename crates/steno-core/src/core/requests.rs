@@ -67,8 +67,9 @@ impl Core {
         cancel_request(&self.inner, id)
     }
 
+    /// The latest requests, errors and refusals in the language of the settings.
     pub fn recent_requests(&self, limit: i64) -> Result<Vec<Request>> {
-        self.inner.db.recent_requests(limit)
+        Ok(self.inner.db.recent_requests(limit)?.into_iter().map(|r| self.inner.localized_request(r)).collect())
     }
 }
 

@@ -43,6 +43,7 @@ const en: Record<string, string> = {
   'en {took}': 'in {took}',
   'Annuler la demande': 'Cancel request',
   'Afficher la réponse': 'Show answer',
+  'Masquer la réponse': 'Hide answer',
   'En attente d’un créneau pour l’agent…': 'Waiting for an agent slot…',
   'L’agent cherche…': 'The agent is searching…',
   'Sources': 'Sources',
@@ -133,6 +134,7 @@ const en: Record<string, string> = {
   'Afficher Sténo': 'Show Sténo',
   'Commande copiée.': 'Command copied.',
   'Session Wayland : les raccourcis globaux de Sténo ne fonctionnent pas. Créez-les dans Paramètres › Clavier › Raccourcis personnalisés, avec ces commandes (Sténo doit être lancé) :': 'Wayland session: Sténo’s global shortcuts don’t work. Create them in Settings › Keyboard › Custom Shortcuts, with these commands (Sténo must be running):',
+  'Les raccourcis globaux de Sténo fonctionnent. Vous pouvez aussi lier ces commandes dans les raccourcis personnalisés du bureau, par exemple pour utiliser d’autres touches, mais pas celles de Sténo (les deux raccourcis se gêneraient) :': 'Sténo’s global shortcuts work. You can also bind these commands in your desktop’s custom shortcuts, for example to use other keys, but not Sténo’s own (the two shortcuts would interfere):',
   'Raccourcis globaux indisponibles. Créez-les dans les raccourcis personnalisés du bureau, avec ces commandes (Sténo doit être lancé) :': 'Global shortcuts are unavailable. Create them in your desktop’s custom shortcuts, with these commands (Sténo must be running):',
   'Copier la commande': 'Copy the command',
   'L’aparté se bascule (une pression pour l’activer, une autre pour le désactiver) : le maintien n’est pas possible avec un raccourci du bureau.': 'The aside toggles (press once to turn it on, again to turn it off): holding the key isn’t possible with a desktop shortcut.',
@@ -375,5 +377,6 @@ const en: Record<string, string> = {
   'Saisissez le mot de passe que l’expéditeur vous a communiqué.': 'Type the password the sender gave you.',
   'Mot de passe du fichier': 'Password of the file',
   'Ouvrir': 'Open',
+  'Fermer le message': 'Dismiss message',
 };
 export default en;

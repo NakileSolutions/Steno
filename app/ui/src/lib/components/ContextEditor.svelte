@@ -1,8 +1,9 @@
 <script lang="ts">
   // Contexte d'une réunion pour le compte rendu : texte libre, format de sortie et documents
   // joints. Utilisé à l'arrêt de l'écoute, pendant la réunion et sur la page de la réunion.
-  // Le texte est enregistré à la sortie du champ (et par `flush()` avant un arrêt).
-  import { onMount } from 'svelte';
+  // The text is saved after a pause in typing, on leaving the field, when the editor goes away
+  // (a shortcut or a route change can remove it without a blur) and by `flush()` before a stop.
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '../api';
   import type { ContextFile, MeetingContext, ReportTemplate, Settings } from '../types';
   import { toastError } from '../ui.svelte';
@@ -42,16 +43,33 @@
   const defaultName = $derived(templates.find((x) => x.id === defaultTemplate)?.name ?? t('Standard'));
   const current = $derived(templates.find((x) => x.id === (ctx?.template ?? inherited?.id ?? defaultTemplate)));
 
-  async function save(template = ctx?.template ?? null) {
-    if (!ctx) return;
-    if (text.trim() === ctx.text && template === ctx.template) return;
-    try {
-      ctx = await api.setMeetingContext(meetingId, text, template);
-      onchange?.(ctx);
-    } catch (e) {
-      toastError(e);
-    }
+  // Saves are sent one at a time, each with the text as it is when its turn comes: an older
+  // save can never land after a newer one.
+  let queue: Promise<void> = Promise.resolve();
+  function save(template?: string | null): Promise<void> {
+    clearTimeout(timer);
+    const run = queue.then(async () => {
+      if (!ctx) return;
+      const tpl = template === undefined ? ctx.template : template;
+      if (text.trim() === ctx.text && tpl === ctx.template) return;
+      try {
+        ctx = await api.setMeetingContext(meetingId, text, tpl);
+        onchange?.(ctx);
+      } catch (e) {
+        toastError(e);
+      }
+    });
+    queue = run;
+    return run;
   }
+
+  // While typing: saved once the user pauses.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function saveSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(() => void save(), 1000);
+  }
+  onDestroy(() => void save());
 
   /** Enregistre le texte en cours de saisie (avant un arrêt d'écoute, par exemple). */
   export async function flush(): Promise<void> {
@@ -122,6 +140,7 @@
     class="input"
     rows={compact ? 3 : 4}
     bind:value={text}
+    oninput={saveSoon}
     onblur={() => save()}
     placeholder={t('De quoi parle la réunion, quel projet, ce qu’il faut surveiller… Ex. « Point Nova : vérifier la TVA belge (19 % dans la règle actuelle) ».')}
     disabled={!ctx}

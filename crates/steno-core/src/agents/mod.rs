@@ -214,6 +214,9 @@ pub(crate) trait AgentAdapter: Send + Sync {
     async fn sync_instructions(&self, run_dir: &Path, instructions: &Instructions) -> Result<()>;
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult>;
+    /// What the agent's process gets of the API keys found in Sténo's environment. `run` strips
+    /// them with [`strip_env`] from this value, and `steno doctor` reports on the same one.
+    fn api_keys(&self) -> ApiKeys;
     /// Removes what the CLI kept of these runs in its own session history, where its location is
     /// known: only files that are unambiguously one of them (see `sessions`). Best effort, never
     /// fails; returns how many sessions were removed. Default: nothing kept, or not covered.
@@ -359,7 +362,7 @@ pub(crate) fn cleanup_run(req: &RunRequest) {
 /// Analyse générique de `<cli> mcp list` : lignes « nom: cible - statut » ou tableau.
 pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
     #[expect(clippy::expect_used, reason = "the pattern is a valid regex literal, exercised by this module's unit tests")]
-    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
+    let re = regex::Regex::new(r"^\s*(?:[✓✗⚠!•*…-]\s+)?(?P<name>[^:]+?):\s+(?P<target>.*?)\s+-\s+(?P<status>.+?)\s*$")
         .expect("valid regex literal");
     let mut v = vec![];
     for line in out.lines() {
@@ -370,14 +373,15 @@ pub(crate) fn parse_mcp_list(out: &str) -> Vec<McpServer> {
         if let Some(c) = re.captures(l) {
             let status_raw = c["status"].to_string();
             let s = status_raw.to_lowercase();
-            let status = if s.contains("connected") && !s.contains("fail") && !s.contains("not") {
-                "connected"
+            // Negative forms first: "disconnected" contains "connected".
+            let status = if ["disconnected", "not connected", "fail", "error", "✗"].iter().any(|w| s.contains(w)) {
+                "failed"
             } else if s.contains("auth") {
                 "needs_auth"
-            } else if s.contains("pending") {
+            } else if s.contains("pending") || s.contains("connecting") {
                 "pending"
-            } else if s.contains("fail") || s.contains("error") || s.contains("✗") {
-                "failed"
+            } else if s.split(|c: char| !c.is_alphanumeric()).any(|w| w == "connected") {
+                "connected"
             } else {
                 "unknown"
             };
@@ -422,10 +426,42 @@ pub(crate) const SECRET_ENV: &[&str] = &[
     "XAI_API_KEY",
 ];
 
-/// Supprime des variables d'environnement (clés d'API) sauf autorisation explicite.
-pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: &[&str]) {
-    if !allow_api_key {
-        for k in keys.iter().chain(SECRET_ENV) {
+/// What an agent's process gets of the API keys found in Sténo's environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApiKeys {
+    /// Removed unless the settings allow them: these keys of the CLI's own, plus [`SECRET_ENV`].
+    Removed(&'static [&'static str]),
+    /// Passed with the whole environment: the custom command, which may call a tool that reads
+    /// its own key.
+    Passed,
+    /// No API is called (Sténo's local model).
+    Unused,
+}
+
+impl ApiKeys {
+    /// Keys that matter to this agent, without duplicates: the ones removed, or for a command
+    /// that gets the whole environment the ones known to switch a CLI to API billing.
+    pub(crate) fn checked(self) -> Vec<&'static str> {
+        let all: Vec<&'static str> = match self {
+            ApiKeys::Removed(own) => own.iter().chain(SECRET_ENV).copied().collect(),
+            ApiKeys::Passed => SECRET_ENV.to_vec(),
+            ApiKeys::Unused => vec![],
+        };
+        let mut keys = Vec::with_capacity(all.len());
+        for k in all {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        keys
+    }
+}
+
+/// Removes the agent's API keys from its environment ([`ApiKeys::Removed`]), unless the settings
+/// allow them.
+pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: ApiKeys) {
+    if !allow_api_key && let ApiKeys::Removed(_) = keys {
+        for k in keys.checked() {
             cmd.env_remove(k);
         }
     }
@@ -622,9 +658,8 @@ mod tests {
                 assert!(!args.iter().any(|a| a == flag), "{agent}: no model flag for {bad:?}");
                 assert!(bad.is_empty() || !args.iter().any(|a| a == bad), "{agent}: {bad:?} left out");
             }
-            let line =
-                custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
-            assert_eq!(line, "ia --model '' '/tmp/p.md'", "custom command: {bad:?} left out");
+            let r = custom::render_full("ia --model {model} {prompt_file}", Path::new("/tmp/p.md"), Path::new("/r"), req.model_arg(), None);
+            assert!(r.env.contains(&("STENO_CMD_MODEL", String::new())), "custom command: {bad:?} left out");
         }
         for good in [
             "claude-opus-4-6",
@@ -664,7 +699,7 @@ mod tests {
     fn api_keys_removed() {
         let removed = |allow: bool| -> Vec<String> {
             let mut c = tokio::process::Command::new("true");
-            strip_env(&mut c, allow, &["CLE_PROPRE_A_L_AGENT"]);
+            strip_env(&mut c, allow, ApiKeys::Removed(&["CLE_PROPRE_A_L_AGENT"]));
             c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
         };
         let r = removed(false);
@@ -675,6 +710,33 @@ mod tests {
             assert!(!r.iter().any(|x| x == k), "{k} reste (Bedrock, Vertex, Azure)");
         }
         assert!(removed(true).is_empty(), "keys allowed in the settings");
+    }
+
+    /// The doctor reports on the very keys the launcher removes, from the adapter's own list.
+    #[test]
+    fn launcher_removes_the_keys_the_doctor_checks() {
+        let removed = |keys: ApiKeys| -> Vec<String> {
+            let mut c = tokio::process::Command::new("true");
+            strip_env(&mut c, false, keys);
+            c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
+        };
+        for id in ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode"] {
+            let keys = adapter_for(id, "").unwrap().api_keys();
+            let mut checked: Vec<String> = keys.checked().iter().map(|k| k.to_string()).collect();
+            let mut r = removed(keys);
+            checked.sort();
+            r.sort();
+            assert_eq!(r, checked, "{id}");
+            for k in SECRET_ENV {
+                assert!(checked.iter().any(|c| c == k), "{id}: {k}");
+            }
+        }
+        assert!(adapter_for("grok", "").unwrap().api_keys().checked().contains(&"XAI_API_KEY"));
+        assert_eq!(adapter_for("custom", "my-ai").unwrap().api_keys(), ApiKeys::Passed);
+        assert!(removed(ApiKeys::Passed).is_empty(), "the custom command gets the whole environment");
+        assert_eq!(ApiKeys::Passed.checked(), SECRET_ENV);
+        assert_eq!(adapter_for(crate::local_model::AGENT_ID, "").unwrap().api_keys(), ApiKeys::Unused);
+        assert!(ApiKeys::Unused.checked().is_empty());
     }
 
     #[cfg(unix)]
@@ -746,6 +808,23 @@ mod tests {
         assert_eq!(v[0].status, "connected");
         assert_eq!(v[1].status, "failed");
         assert_eq!(v[2].status, "needs_auth");
+        // Gemini CLI marks each server with ✓, … or ✗; "Disconnected" contains "connected".
+        let gemini = "Configured MCP servers:\n\n✓ wiki: https://wiki.example.test/mcp (http) - Connected\n… tickets: npx tickets-mcp (stdio) - Connecting\n✗ tracker: npx tracker-mcp (stdio) - Disconnected\n";
+        let v = parse_mcp_list(gemini);
+        let got: Vec<_> = v.iter().map(|s| (s.name.as_str(), s.status.as_str())).collect();
+        assert_eq!(got, vec![("wiki", "connected"), ("tickets", "pending"), ("tracker", "failed")]);
+        for (status, expected) in [
+            ("Not connected", "failed"),
+            ("disconnected", "failed"),
+            ("Error: connection refused", "failed"),
+            ("⚠ Needs authentication", "needs_auth"),
+            ("Pending", "pending"),
+            ("✔ connected (3 tools)", "connected"),
+            ("Reconnecting", "pending"),
+        ] {
+            let v = parse_mcp_list(&format!("notes: npx notes-mcp - {status}"));
+            assert_eq!(v[0].status, expected, "{status}");
+        }
         let table = "Name      Command   Args\natlassian npx       -y mcp\ngitlab    glab      mcp\n";
         let v = parse_mcp_list(table);
         assert_eq!(v.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["atlassian", "gitlab"]);
