@@ -11,7 +11,7 @@
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
-  import { confirmDialog, downloadText, promptDialog, toast, toastError } from '../lib/ui.svelte';
+  import { confirmDialog, downloadText, promptDialog, slug, toast, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
@@ -355,7 +355,7 @@
     if (!project) return;
     try {
       const toml = await api.exportProject(id);
-      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.toml`;
+      const file = `${slug(project.name, t('projet'))}.toml`;
       downloadText(file, toml, 'application/toml');
       toast(t('Modèle exporté : contexte, format, langue, corrélation et agent, sans dépôts, connecteurs ni documents.'));
     } catch (e) {
@@ -399,7 +399,7 @@
     if (!project) return;
     try {
       const md = await api.exportProjectMarkdown(id);
-      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.md`;
+      const file = `${slug(project.name, t('projet'))}.md`;
       downloadText(file, md, 'text/markdown');
     } catch (e) {
       toastError(e);
