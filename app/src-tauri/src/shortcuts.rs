@@ -8,8 +8,10 @@
 //! commande à lier sont notés dans `runtime.app_shortcuts` (lus par `doctor` et l'interface).
 
 use crate::actions::Action;
+use std::sync::Mutex;
 use steno_core::core::Core;
 use steno_core::permissions::AppShortcuts;
+use steno_core::settings::Shortcuts;
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -97,12 +99,31 @@ fn normalize(s: &str) -> String {
         .join("+")
 }
 
+/// Shortcuts of the last registration (`None` before the first one).
+static REGISTERED: Mutex<Option<Shortcuts>> = Mutex::new(None);
+
+/// True when `wanted` must be registered: nothing registered yet, or other shortcuts.
+fn needs_registration(registered: Option<&Shortcuts>, wanted: &Shortcuts) -> bool {
+    registered != Some(wanted)
+}
+
+/// Registers the shortcuts of the current settings unless they are already the registered
+/// ones, whichever process saved them. Main thread (setup, or `run_on_main_thread`).
+pub(crate) fn register_if_changed(app: &AppHandle, core: &Core) {
+    let wanted = core.settings().audio.shortcuts;
+    let mut registered = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    if !needs_registration(registered.as_ref(), &wanted) {
+        return;
+    }
+    register(app, core, &wanted);
+    *registered = Some(wanted);
+}
+
 /// Enregistre les raccourcis globaux. Un échec (raccourci déjà pris, pas de serveur X) ne
 /// bloque rien : les actions restent accessibles par le menu et la ligne de commande.
-pub(crate) fn register(app: &AppHandle, core: &Core) {
+fn register(app: &AppHandle, core: &Core, sc: &Shortcuts) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    let sc = core.settings().audio.shortcuts;
     let mut ok = true;
     let c = core.clone();
     if let Err(err) = gs.on_shortcut(normalize(&sc.aside).as_str(), move |_app, _s, ev| {
@@ -144,6 +165,22 @@ pub(crate) fn register(app: &AppHandle, core: &Core) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings saved by any process (this app, `steno settings import`, `steno init`) re-register
+    /// the global shortcuts only when they differ from the ones registered, and always the first
+    /// time.
+    #[test]
+    fn registers_only_new_shortcuts() {
+        let current = Shortcuts::default();
+        assert!(needs_registration(None, &current), "nothing registered yet");
+        assert!(!needs_registration(Some(&current), &current.clone()));
+        let moved = Shortcuts { toggle: "Ctrl+Alt+L".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &moved));
+        let aside = Shortcuts { aside: "Ctrl+Alt+B".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &aside));
+        let note = Shortcuts { quick_note: "Ctrl+Alt+J".into(), ..current.clone() };
+        assert!(needs_registration(Some(&current), &note));
+    }
 
     #[test]
     fn format() {

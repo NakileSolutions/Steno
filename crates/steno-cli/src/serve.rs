@@ -238,7 +238,9 @@ pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16, token: &str, st
     }
 }
 
-pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()> {
+/// Serves the API until `stop` resolves (a stop signal, see `shutdown_signal`), then stops the
+/// core: the live meeting is ended and the heartbeat released.
+pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>, stop: impl Future<Output = ()> + Send + 'static) -> Result<()> {
     let token = api_token(std::env::var(TOKEN_ENV).ok())?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
@@ -247,10 +249,7 @@ pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>) -> Result<()
          interface : http://{addr}/?backend=http&token={token}"
     );
     let owner = core.clone();
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    serve(listener, core, ui, &token, ctrl_c, DRAIN_GRACE).await?;
+    serve(listener, core, ui, &token, stop, DRAIN_GRACE).await?;
     crate::stop_core(&owner).await;
     Ok(())
 }

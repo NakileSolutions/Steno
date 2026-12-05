@@ -74,6 +74,16 @@ export function resolveTierAgent(tier: Pick<AgentTier, 'agent'> | null | undefin
   return tier?.agent?.trim() || provider;
 }
 
+/**
+ * Whether the tool-call budgets (live requests, correlation) are left unenforced: only Claude
+ * Code's `policy-hook` counts tool calls; other agents get the budget as a line of the prompt.
+ * Both budgets apply to the "Searches and correlation" usage. The local AI runs no tool at all.
+ */
+export function toolBudgetUnenforced(agent: Pick<Settings['agent'], 'provider' | 'tiers'>): boolean {
+  const id = resolveTierAgent(agent.tiers?.search, agent.provider);
+  return id !== 'claude-code' && id !== 'local';
+}
+
 /** Libellé de l'option « agent par défaut » : « Agent par défaut (Claude Code) ». */
 export function defaultAgentLabel(provider: string, agents?: readonly Pick<AgentInfo, 'id' | 'name'>[] | null): string {
   const n = agentName(provider, agents);

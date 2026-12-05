@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentName, defaultAgentLabel, defaultTiers, effortLabel, normalizeAgentSettings, resolveTierAgent,
-  retargetTier, sortAgents,
+  retargetTier, sortAgents, toolBudgetUnenforced,
 } from '../agents';
 import { setLang } from '../i18n.svelte';
 import { normalizeSettings } from '../listening';
@@ -50,6 +50,19 @@ describe('agentName', () => {
     } finally {
       setLang('fr');
     }
+  });
+});
+
+describe('toolBudgetUnenforced', () => {
+  const agent = (provider: string, search = '') => ({ provider, tiers: { ...defaultTiers(), search: { agent: search, model: '', effort: '' } } });
+  it('only Claude Code counts tool calls; the local AI runs none', () => {
+    expect(toolBudgetUnenforced(agent('claude-code'))).toBe(false);
+    expect(toolBudgetUnenforced(agent('local'))).toBe(false);
+    for (const id of ['codex', 'gemini', 'opencode', 'grok', 'antigravity', 'custom']) expect(toolBudgetUnenforced(agent(id))).toBe(true);
+  });
+  it('follows the agent of searches and correlation', () => {
+    expect(toolBudgetUnenforced(agent('claude-code', 'codex'))).toBe(true);
+    expect(toolBudgetUnenforced(agent('codex', 'claude-code'))).toBe(false);
   });
 });
 
