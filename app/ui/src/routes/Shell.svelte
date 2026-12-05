@@ -28,7 +28,7 @@
   import Actions from './Actions.svelte';
   import Projects from './Projects.svelte';
   import Settings from './Settings.svelte';
-  import { t } from '../lib/i18n.svelte';
+  import { t, tn } from '../lib/i18n.svelte';
 
   // ---- Barre latérale : déployée / réduite (mémorisé), aperçu flottant au survol du bord ----
   const storage = (() => {
@@ -263,8 +263,8 @@
         >
           <Icon name={item.icon} size={17} />
           <span class="grow ellipsis">{t(item.label)}</span>
-          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-label={t('Écoute en cours')}></span>{/if}
-          {#if item.id === 'live' && s.pending_requests > 0}<span class="count">{s.pending_requests}</span>{/if}
+          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Écoute en cours')}</span>{/if}
+          {#if item.id === 'live' && s.pending_requests > 0}<span class="count" aria-hidden="true">{s.pending_requests}</span><span class="sr-only">{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
           {#if !(item.id === 'live' && (s.state === 'listening' || s.pending_requests > 0))}<span class="kbd-hint" aria-hidden="true">{modKey}{i + 1}</span>{/if}
         </a>
 
@@ -288,7 +288,7 @@
             <li>
               <a class="subitem" class:active={currentMeeting === m.id} href={href(`/meetings/${m.id}`)} aria-current={currentMeeting === m.id ? 'page' : undefined}>
                 <span class="grow ellipsis">{m.title ?? t('Sans titre')}</span>
-                {#if m.status === 'live'}<span class="dot live small-dot"></span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
+                {#if m.status === 'live'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Réunion en cours')}</span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
               </a>
             </li>
           {/each}
