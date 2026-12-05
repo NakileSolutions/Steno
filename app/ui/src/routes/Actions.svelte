@@ -182,6 +182,6 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
   .due.none { background: transparent; }
-  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn-text); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
 </style>

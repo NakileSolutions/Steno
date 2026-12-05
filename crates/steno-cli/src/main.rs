@@ -87,6 +87,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Pose une question sur l'historique des réunions (ou une recherche croisée avec --croisee).
+    #[command(after_help = ASK_EXIT_STATUS_HELP)]
     Ask {
         question: String,
         /// Recherche croisée (code, Jira, Confluence, Datadog) au lieu de l'historique.
@@ -325,17 +326,47 @@ fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
 }
 
-fn print_request(r: &steno_core::model::Request) -> std::io::Result<()> {
-    match r.status.as_str() {
-        "done" | "refused" => outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?,
-        "error" => eprintln!("❌ {}", r.error.clone().unwrap_or_default()),
-        "cancelled" => eprintln!("Demande annulée."),
-        s => eprintln!("Demande en cours ({s})…"),
-    }
+/// Exit status of `steno ask` for a request refused by design (confidential meeting or project,
+/// local AI only, publishing outside): no answer, but nothing failed either. 2 is clap's usage
+/// error.
+const ASK_REFUSED: u8 = 3;
+
+/// `steno ask --help`: the exit statuses, for scripts.
+const ASK_EXIT_STATUS_HELP: &str = "\
+Code de sortie : 0 réponse affichée ; 1 aucune réponse (échec de l'agent, demande annulée, délai \
+dépassé) ; 3 demande refusée (réunion ou projet confidentiel, IA locale seule, publication).
+Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, timed out); \
+3 request refused (confidential meeting or project, local AI only, publishing).";
+
+/// Prints a finished request and returns the exit status of `steno ask`: success only when an
+/// answer was printed, so that `steno ask … > answer.md && …` stops otherwise.
+fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
+    let code = match r.status.as_str() {
+        "done" => {
+            outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
+            ExitCode::SUCCESS
+        }
+        "refused" => {
+            outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
+            ExitCode::from(ASK_REFUSED)
+        }
+        "error" => {
+            eprintln!("❌ {}", r.error.clone().unwrap_or_default());
+            ExitCode::FAILURE
+        }
+        "cancelled" => {
+            eprintln!("Demande annulée.");
+            ExitCode::FAILURE
+        }
+        s => {
+            eprintln!("Demande en cours ({s})…");
+            ExitCode::FAILURE
+        }
+    };
     if !r.tools_used.is_empty() {
         eprintln!("\nOutils utilisés : {}", r.tools_used.join(", "));
     }
-    Ok(())
+    Ok(code)
 }
 
 async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<steno_core::model::Request> {
@@ -436,7 +467,7 @@ async fn run() -> Result<ExitCode> {
             } else {
                 r
             };
-            print_request(&r)?;
+            code = print_request(&r)?;
         }
         Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
@@ -1076,7 +1107,8 @@ async fn simulate(file: PathBuf, speed: f64, timeout: u64) -> Result<()> {
     let exe = std::env::current_exe()?;
     let spec = SidecarSpec {
         program: exe.display().to_string(),
-        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), speed.to_string()],
+        // `--exit`: the replay quits at the end of the file, which is how the meeting ends.
+        args: vec!["replay".into(), file.display().to_string(), "--speed".into(), speed.to_string(), "--exit".into()],
     };
     let core = open_core(Some(spec))?;
     // The core stops cleanly on every exit path, errors and a closed stdout included.
@@ -1097,7 +1129,6 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
     let m = core.start_meeting(None).await?;
     eprintln!("Écoute démarrée : {}", m.title.clone().unwrap_or_default());
     let mut meeting: Option<String> = None;
-    let mut last_segment = tokio::time::Instant::now();
     let mut seen_segments = 0usize;
     let mut stopped = false;
     loop {
@@ -1108,14 +1139,17 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
             if let CoreEvent::Segment(s) = &ev {
                 meeting = Some(s.meeting_id.clone());
                 seen_segments += 1;
-                last_segment = tokio::time::Instant::now();
             }
             if !matches!(ev, CoreEvent::Segment(_)) {
                 log_event(&ev)?;
             }
         }
-        // Fin du fichier : plus de segment depuis 3 s → on arrête la réunion.
-        if !stopped && seen_segments > 0 && last_segment.elapsed() > Duration::from_secs(3) {
+        // End of the file: the replay has sent its last line and quit (`--exit`). The core reads
+        // every line of a sidecar before it sees the process end, so no segment is left behind,
+        // whatever the pauses in the file and the speed. A pause is not the end: at a real pace,
+        // a silence of a few seconds is common. The meeting stops at once, well before the
+        // core's restart of the sidecar (2 s at least), which then gets no `start`.
+        if !stopped && core.live_state().sidecar != "running" {
             stopped = true;
             eprintln!("{seen_segments} segments reçus ; fin de la réunion.");
             let _ = core.stop_meeting().await;

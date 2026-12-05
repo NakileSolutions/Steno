@@ -56,6 +56,13 @@ impl WavWriter {
         Ok(WavWriter { path: path.to_path_buf(), sample_rate, file, data_bytes: 0, header_bytes: 0, closed: false })
     }
 
+    /// A writer on a file already open, holding `data_bytes` bytes of audio (tests: a file that
+    /// cannot be written, a file at the WAV size limit).
+    #[cfg(test)]
+    pub(crate) fn on_file(path: &Path, file: File, data_bytes: u32) -> Self {
+        WavWriter { path: path.to_path_buf(), sample_rate: 16_000, file, data_bytes, header_bytes: data_bytes, closed: false }
+    }
+
     /// Both pipelines start a new clock at zero, at the same existing file offset.
     pub(crate) fn align_pair(a: &mut Self, b: &mut Self) -> Result<()> {
         let end = a.data_bytes.max(b.data_bytes);
@@ -114,9 +121,10 @@ impl WavWriter {
     }
 
     fn write(&mut self, data: &[u8]) -> Result<()> {
-        // Limite du format WAV (4 Gio) : au-delà on arrête d'écrire plutôt que corrompre.
+        // WAV format limit (4 GiB): an error rather than a corrupt file, so the pipeline reports
+        // that the audio is no longer recorded (about 37 hours at 16 kHz).
         let total = u32::try_from(data.len()).ok().and_then(|n| self.data_bytes.checked_add(n)).filter(|n| *n < u32::MAX - 64);
-        let Some(total) = total else { return Ok(()) };
+        let Some(total) = total else { bail!("limite de 4 Gio du format WAV atteinte") };
         self.file.write_all(data)?;
         self.data_bytes = total;
         if self.data_bytes - self.header_bytes >= HEADER_REFRESH_SECONDS * self.sample_rate * 2 {
@@ -532,6 +540,21 @@ mod tests {
         let s = load_mono_16k(&p).unwrap();
         assert_eq!(s.len(), 16_000 * HEADER_REFRESH_SECONDS as usize);
         std::mem::forget(w); // no close, as after SIGKILL
+    }
+
+    #[test]
+    fn the_wav_size_limit_is_an_error_not_a_silent_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("me.wav");
+        let file = OpenOptions::new().write(true).create_new(true).open(&p).unwrap();
+        // One sample left before the 4 GiB limit.
+        let mut w = WavWriter::on_file(&p, file, u32::MAX - 68);
+        w.append(&[0.5]).unwrap();
+        let e = w.append(&[0.5]).unwrap_err();
+        assert_eq!(format!("{e:#}"), "limite de 4 Gio du format WAV atteinte");
+        assert!(w.append_silence(1).is_err());
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 2);
+        std::mem::forget(w); // `close` would write a header for a 4 GiB file
     }
 
     #[test]

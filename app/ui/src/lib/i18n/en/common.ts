@@ -111,5 +111,8 @@ const en: Record<string, string> = {
   '{n} phrase ajoutée': '{n} sentence added',
   '{n} phrases ajoutées': '{n} sentences added',
   'Un nouveau compte rendu est en préparation.': 'A new summary is being prepared.',
+  // Export file names (issue #444).
+  'réunion': 'meeting',
+  'steno-reglages': 'steno-settings',
 };
 export default en;

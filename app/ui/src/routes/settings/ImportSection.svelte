@@ -48,7 +48,7 @@
       <button class="btn" onclick={doExport}><Icon name="download" size={14} />{t('Générer le TOML')}</button>
       {#if exported}
         <button class="btn ghost" onclick={async () => (await copyText(exported)) && toast(t('TOML copié.'))}><Icon name="copy" size={14} />{t('Copier')}</button>
-        <button class="btn ghost" onclick={() => downloadText('steno-reglages.toml', exported, 'application/toml')}>{t('Télécharger')}</button>
+        <button class="btn ghost" onclick={() => downloadText(`${t('steno-reglages')}.toml`, exported, 'application/toml')}>{t('Télécharger')}</button>
       {/if}
     </div>
     {#if exported}<textarea class="input mono" rows="12" readonly value={exported} aria-label={t('Réglages exportés')}></textarea>{/if}
