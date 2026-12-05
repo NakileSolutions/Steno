@@ -370,6 +370,9 @@ Linux specifics:
   the meeting keeps its live transcript; the summary still follows the project's language.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
+- **Old Word `.doc` files** (context documents) need `antiword` or `catdoc`. The `.deb`
+  recommends `catdoc`, which `apt` installs by default; otherwise run `sudo apt install catdoc`.
+  `.docx`, `.odt`, PDF and spreadsheets work out of the box.
 
 ### After installation
 

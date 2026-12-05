@@ -32,6 +32,8 @@ SHERPA_VERSION := $(shell sed -n '/^name = "sherpa-onnx-sys"/{n;s/version = "\(.
 SHERPA_ARCH := $(if $(filter aarch64 arm64,$(ARCH)),aarch64,x64)
 SHERPA_ARCHIVE_DIR := $(CURDIR)/target/sherpa-onnx
 SHERPA_ARCHIVE := $(SHERPA_ARCHIVE_DIR)/sherpa-onnx-v$(SHERPA_VERSION)-linux-$(SHERPA_ARCH)-static-lib.tar.bz2
+# SHA-256 of each archive, by version and architecture: checked before the archive is used.
+SHERPA_SHA256 := $(CURDIR)/crates/steno-audio-linux/sherpa-onnx.sha256
 
 # Debian / Ubuntu build packages (Tauri, PulseAudio, WebRTC echo cancellation).
 APT_PACKAGES := build-essential pkg-config curl git patch clang libclang-dev meson ninja-build cmake \
@@ -42,7 +44,7 @@ PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0
 LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* \
   /usr/lib64/libclang*.so* /usr/local/lib/libclang*.so*
 
-.PHONY: deps deb test-swift all install check-prereqs check-no-package ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
+.PHONY: deps deb test-swift swift-resolved all install check-prereqs check-no-package ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
 all: app cli
 
@@ -121,8 +123,13 @@ else ifeq ($(UNAME),Linux)
 $(SHERPA_ARCHIVE):
 	@mkdir -p $(SHERPA_ARCHIVE_DIR)
 	@echo "Downloading sherpa-onnx $(SHERPA_VERSION) (transcription library)…"
-	@url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
-	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi && mv $@.part $@
+	@want=$$(awk -v f="$(notdir $@)" '$$2 == f { print $$1 }' $(SHERPA_SHA256)); \
+	  if [ -z "$$want" ]; then echo "No SHA-256 for $(notdir $@) in $(SHERPA_SHA256): add it (sha256sum of the release file)." >&2; exit 1; fi; \
+	  url=https://github.com/k2-fsa/sherpa-onnx/releases/download/v$(SHERPA_VERSION)/$(notdir $@); \
+	  if command -v curl >/dev/null; then curl -fL --retry 3 -o $@.part "$$url"; else wget -O $@.part "$$url"; fi || exit 1; \
+	  got=$$(sha256sum $@.part | cut -d' ' -f1); \
+	  if [ "$$got" != "$$want" ]; then rm -f $@.part; echo "$(notdir $@): SHA-256 $$got, expected $$want (file replaced upstream?): refused." >&2; exit 1; fi; \
+	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
 	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build --release -p steno-audio-linux
@@ -231,6 +238,16 @@ ifeq ($(UNAME),Darwin)
 else
 	@echo "(Swift tests: macOS only)"
 endif
+
+# Package.swift accepts a range of FluidAudio versions and Package.resolved pins the exact one:
+# fail when they disagree instead of letting SwiftPM resolve again and build whatever tag is
+# newest that day (#254). After a deliberate dependency change, run
+# `cd audio/StenoAudio && swift package resolve` and commit Package.resolved.
+ifeq ($(UNAME),Darwin)
+sidecar test-swift: swift-resolved
+endif
+swift-resolved:
+	cd audio/StenoAudio && swift package --force-resolved-versions resolve
 
 # Rust: unit, functional (CLI as a subprocess), acceptance (fake agent), perf.
 test-rust: sidecar-placeholder ui $(if $(filter Linux,$(UNAME)),$(SHERPA_ARCHIVE))

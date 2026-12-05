@@ -219,6 +219,25 @@ fn install_script_checks_the_macos_the_app_needs() {
 }
 
 #[test]
+fn releases_are_x_y_z_only() {
+    // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
+    // the scripts and installers would then refuse, and every script accepts the same versions
+    // as `valid_version`.
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains("tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"), "release.yml starts for vX.Y.Z tags only");
+    assert!(!workflow.contains("--prerelease"), "release.yml drafts no pre-release");
+    let x_y_z = r"grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'";
+    for (name, script) in [
+        ("bump-version.sh", include_str!("../../../../scripts/bump-version.sh")),
+        ("sign-release.sh", include_str!("../../../../scripts/sign-release.sh")),
+        ("install.sh", INSTALL_SCRIPT),
+    ] {
+        assert!(script.contains(x_y_z), "{name} checks the version with {x_y_z}");
+    }
+    assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
+}
+
+#[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
     // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
@@ -275,6 +294,23 @@ fn ci_and_releases_build_with_one_pinned_rust() {
     assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()), "not an exact X.Y.Z Rust version: {pinned:?}");
     assert!(pinned.iter().all(|(_, v)| v == version), "every CI and release job uses the same Rust: {pinned:?}");
     assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
+}
+
+#[test]
+fn swift_builds_use_the_pinned_fluidaudio() {
+    // Package.swift accepts a range of FluidAudio versions: a stale Package.resolved must fail
+    // the build, not be silently resolved again to the newest tag of the day (#254).
+    let check = "swift package --force-resolved-versions resolve";
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains(&format!("swift-resolved:\n\tcd audio/StenoAudio && {check}\n")), "Makefile: swift-resolved");
+    assert!(
+        makefile.contains("ifeq ($(UNAME),Darwin)\nsidecar test-swift: swift-resolved\nendif"),
+        "make sidecar (release.yml) skips the check"
+    );
+    // In CI, before the first `swift build`, which would otherwise re-resolve and rewrite the file.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let (checked, built) = (ci.find(check), ci.find("run: swift build"));
+    assert!(checked.is_some() && checked < built, "ci.yml: the check runs before swift build");
 }
 
 #[test]
