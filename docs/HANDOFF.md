@@ -14,8 +14,9 @@ When this document was first written, three things had **never run**: the Swift 
 sidecar (`audio/StenoAudio`), the real agent CLIs with a real subscription, and Teams capture.
 That was the purpose of phase 0 (`docs/spikes.md`).
 
-Update (November 2026): the Swift sidecar now builds on a Mac and `swift test` passes. CI does
-not run it yet: run it locally when you touch `audio/StenoAudio`. The other spike results
+Update (November 2026): the Swift sidecar now builds on a Mac and `swift test` passes. CI's
+`macos` job runs `swift build` and `swift test` and builds the app when a change touches macOS
+code (or when started by hand); real capture is still only tried on a Mac. The other spike results
 (real calls, real agent CLIs) are tracked in `docs/spikes.md`.
 
 Product rules added after the initial plan (applied everywhere):
@@ -116,7 +117,7 @@ AppIndicator icon, clicking on notifications.
 | Search performance (500 meetings, 150,000 sentences) | ✅ 16 to 75 ms | `cargo test -p steno-core --release --test perf -- --ignored` |
 | Tauri app (commands, events, status bar, shortcuts) | 🟡 compiled and launched on Linux; native macOS menu never seen | command conformance test; manual run under Xvfb |
 | UI (every screen in the plan) | ✅ | Vitest + Playwright (mock and real), screenshots `docs/screenshots/` |
-| Swift sidecar | 🟡 builds on a Mac, unit tests green; not run in CI | `cd audio/StenoAudio && swift test` |
+| Swift sidecar | 🟡 builds on a Mac, unit tests green, also in CI's `macos` job; real capture tried by hand only | `cd audio/StenoAudio && swift test` |
 | Projects, step 1 (issue #116): grouping by hand, Projects tab, base context and format, filters, project at start | ✅ | tests `db::tests::projects_*`, `core::projects::tests`, `prompts::tests::report_with_project_context`, Playwright `projets` (mock and real) |
 | Projects: privacy of what is derived from meetings (status, carried actions, runs in flight), atomic transitions and merges, policy reads that fail closed (issue #151) | ✅ | `core::privacy_tests`, `core::run_scope::tests`, `db::tests::no_swallowed_database_read`, `mcp::tests::confidential_replacements_and_counters_left_out` |
 | Projects, step 21: calendar series linked to a project (sidecars give `series`; occurrences join the project when planned or linked at the start of listening) | ✅ | `core::projects::tests::calendar_series_join_their_project`, sidecar tests (`calendar::tests::mise_en_forme`, `ical`, Swift `CalendarTests`), Playwright `rattacher la série du calendrier` (mock) |
@@ -152,7 +153,7 @@ the commands rather than relying on numbers here.
 | `cd app/ui && npm run test:unit` | Vitest: formatting, markdown sanitizing, router, pure logic |
 | `cd app/ui && npm run test:e2e` | Playwright: `maquette` project (UI + fake backend) and `reel` project (UI → `steno serve` → core → fake `claude` → SQLite) |
 | `make test` | all of the above |
-| `swift test` (in `audio/StenoAudio`) | protocol, vocabulary correction, spelled-out letters, segmenter, hallucination filter, calendar, utilities (macOS only, not in CI) |
+| `swift test` (in `audio/StenoAudio`) | protocol, vocabulary correction, spelled-out letters, segmenter, hallucination filter, calendar, utilities (macOS only; CI's `macos` job, when macOS code changes) |
 
 Test tools:
 - `fixtures/daily-45min.jsonl` (regenerable with `fixtures/generate.py`) with `fixtures/expected.json`;
@@ -242,7 +243,6 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 
 ### P3 — Team and polish
 - Team configuration: write a starter TOML (service vocabulary, verbs, exclusions).
-- Make a real Mac available in CI (`macos` job on `workflow_dispatch` only, since macOS minutes cost more).
 - GDPR consent: information notice for participants (outside the code).
 
 ## 7. Useful commands
