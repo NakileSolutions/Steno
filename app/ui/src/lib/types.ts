@@ -715,6 +715,18 @@ export type ProjectDetail = Project & {
   status?: ProjectStatus | null;
   /** Séries du calendrier dont les occurrences rejoignent le projet. */
   series?: { series: string; title: string }[];
+  /** Last status update while it waits or runs, or when it failed. */
+  status_job?: ProjectJob | null;
+  /** Last check of the open actions while it waits or runs, or when it failed. */
+  check_job?: ProjectJob | null;
+};
+/** A project's job, shown until a run of it ends well (or is cancelled). */
+export type ProjectJob = {
+  state: 'pending' | 'running' | 'error';
+  /** Why it failed (`error`), or why it waits (`pending`: agent out of quota), in the user's language. */
+  error: string | null;
+  /** When it failed. */
+  finished_at: string | null;
 };
 /** Brief avant une réunion du projet, sans IA. */
 export type ProjectBrief = {

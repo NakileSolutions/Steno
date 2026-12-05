@@ -375,5 +375,6 @@ const en: Record<string, string> = {
   'Saisissez le mot de passe que l’expéditeur vous a communiqué.': 'Type the password the sender gave you.',
   'Mot de passe du fichier': 'Password of the file',
   'Ouvrir': 'Open',
+  'Fermer le message': 'Dismiss message',
 };
 export default en;

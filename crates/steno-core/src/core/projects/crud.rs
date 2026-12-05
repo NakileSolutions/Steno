@@ -3,7 +3,7 @@
 use super::{Core, clean_name};
 use crate::core::meetings::decode_document;
 use crate::events::CoreEvent;
-use crate::model::{ProjectDetail, ProjectFile, ProjectReport, ProjectSummary};
+use crate::model::{JobKind, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSummary};
 use anyhow::{Context, Result, bail};
 
 /// Characters of documents sent with each report, as `ProjectDetail::doc_limit` gives it.
@@ -25,7 +25,17 @@ impl Core {
         let doc_chars = files.iter().map(|f| f.chars).sum();
         let status = self.inner.db.project_status(id)?;
         let series = self.inner.db.project_series(id)?;
-        Ok(ProjectDetail { project, files, doc_chars, doc_limit: DOC_LIMIT, status, series })
+        let job = |kind| -> Result<Option<ProjectJob>> {
+            let lang = self.inner.lang();
+            Ok(self
+                .inner
+                .db
+                .last_project_job(kind, id)?
+                .map(|j| ProjectJob { error: j.error.map(|e| crate::i18n_messages::localize(lang, &e)), ..j }))
+        };
+        let status_job = job(JobKind::ProjectStatus)?;
+        let check_job = job(JobKind::CheckActions)?;
+        Ok(ProjectDetail { project, files, doc_chars, doc_limit: DOC_LIMIT, status, series, status_job, check_job })
     }
 
     pub fn create_project(&self, name: &str) -> Result<ProjectDetail> {

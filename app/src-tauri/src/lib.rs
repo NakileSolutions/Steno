@@ -5,6 +5,7 @@
 //! NSWindow pointer that Tauri hands out into a reference (`#[expect(unsafe_code)]`, with its
 //! safety proof).
 
+mod actions;
 mod autostart;
 mod commands;
 mod island;
@@ -306,6 +307,11 @@ fn startup_failed(app: &tauri::AppHandle, error: &anyhow::Error) {
         .show(move |_| handle.exit(STARTUP_FAILURE_EXIT_CODE));
 }
 
+/// A desktop action that launched the app (`steno-app --toggle`) waits up to
+/// `COLD_START_POLLS` × `COLD_START_POLL` for the live session.
+const COLD_START_POLLS: u32 = 300;
+const COLD_START_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Starts the core and the menu bar icon (Tauri `setup`, on the main thread).
 fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
@@ -355,8 +361,14 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     if let Some(action) = action {
         let (handle, c) = (app.handle().clone(), core.clone());
         tauri::async_runtime::spawn(async move {
-            // La session en direct démarre en arrière-plan (`start_background`).
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            // The live session starts in the background (`start_background`): wait for it, for a
+            // while. Past that, the action runs anyway and a failure is notified.
+            for _ in 0..COLD_START_POLLS {
+                if c.live_session_started() {
+                    break;
+                }
+                tokio::time::sleep(COLD_START_POLL).await;
+            }
             shortcuts::run_action(&handle, &c, action);
         });
     }
