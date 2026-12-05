@@ -134,6 +134,7 @@ jobs:
         with:
           name: steno-macos
           path: ${{ steps.pkg.outputs.file }}
+          retention-days: 7
 
   linux:
     name: Debian / Ubuntu package (amd64)
@@ -227,6 +228,7 @@ jobs:
         with:
           name: steno-deb
           path: ${{ steps.pkg.outputs.file }}
+          retention-days: 7
 
   draft-complete:
     name: Draft ready to sign

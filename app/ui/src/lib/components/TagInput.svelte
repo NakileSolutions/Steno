@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n.svelte';
+  import { refocusAfterRemoval } from '../refocus';
   // Liste de mots éditable (Entrée ou virgule pour ajouter, ⌫ pour retirer le dernier).
   let {
     values = $bindable([]),
@@ -8,6 +9,14 @@
     onadd,
   }: { values: string[]; placeholder?: string; label: string; onadd?: (v: string) => boolean | Promise<boolean> } = $props();
   let draft = $state('');
+  let box: HTMLElement | undefined = $state();
+  let field: HTMLInputElement | undefined = $state();
+
+  function remove(i: number) {
+    values = values.filter((_, j) => j !== i);
+    // The focused button went with its word: focus the next word's, else the field.
+    void refocusAfterRemoval(box, '[data-remove]', i, field);
+  }
 
   async function add() {
     const v = draft.trim().replace(/,$/, '').trim();
@@ -29,14 +38,14 @@
   }
 </script>
 
-<div class="tags" role="group" aria-label={label}>
+<div class="tags" role="group" aria-label={label} bind:this={box}>
   {#each values as v, i (v)}
     <span class="tag">
       {v}
-      <button type="button" aria-label={t('Retirer {v}', { v })} onclick={() => (values = values.filter((_, j) => j !== i))}>×</button>
+      <button type="button" data-remove aria-label={t('Retirer {v}', { v })} onclick={() => remove(i)}>×</button>
     </span>
   {/each}
-  <input bind:value={draft} onkeydown={keydown} onblur={add} maxlength="100" placeholder={placeholder ?? t('Ajouter…')} aria-label={t('{label} : ajouter', { label })} />
+  <input bind:this={field} bind:value={draft} onkeydown={keydown} onblur={add} maxlength="100" placeholder={placeholder ?? t('Ajouter…')} aria-label={t('{label} : ajouter', { label })} />
 </div>
 
 <style>

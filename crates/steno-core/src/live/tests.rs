@@ -377,6 +377,27 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert!(!session.next_confidential);
 }
 
+/// A title typed at start names another meeting than the one planned at this hour: a new meeting
+/// is created and the planned one stays planned, with its documents and project (#234). The same
+/// title, or none, still starts the planned meeting.
+#[tokio::test]
+async fn typed_title_does_not_take_over_the_planned_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("planned");
+    (m.title, m.title_source, m.status) = (Some("Revue client Nova".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("Point rapide avec Alex".into()), "user", None, None).await.unwrap();
+    assert_ne!(started.id, "planned");
+    assert_eq!(started.title.as_deref(), Some("Point rapide avec Alex"));
+    assert_eq!(core.db().get_meeting("planned").unwrap().unwrap().status, "planned");
+    session.end_meeting().await.unwrap();
+
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("revue CLIENT nova 12/11".into()), "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned", "the planned meeting's own title");
+}
+
 /// A core whose excluded meetings (Settings → Privacy) hold "RH".
 fn core_excluding_rh() -> crate::core::Core {
     let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
@@ -1164,6 +1185,37 @@ async fn failed_recording_notifies_the_user_and_listening_goes_on() {
     assert_eq!(live.meeting.map(|m| m.id), Some(m.id));
     assert_ne!(live.sidecar, "error");
     assert!(live.last_error.unwrap().contains("no longer being recorded"));
+}
+
+/// A missing microphone or a denied permission is notified in the user's language: the body too,
+/// not only the title (#229).
+#[tokio::test]
+async fn microphone_notifications_are_in_the_interface_language() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    let mut events = core.subscribe();
+    let errors = [
+        ("device_missing", "Micro « Casque USB » introuvable : micro par défaut utilisé.", true),
+        ("mic_denied", "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", false),
+    ];
+    for (code, message, recoverable) in errors {
+        session.on_event(SidecarEvent::Error { code: code.into(), message: message.into(), recoverable }).await;
+    }
+    let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+        .collect();
+    assert_eq!(
+        notified,
+        vec![
+            ("🎙 Microphone not found".to_string(), "Microphone “Casque USB” not found: using the default microphone.".to_string()),
+            ("⚠️ Missing permission".to_string(), crate::i18n_messages::localize("en", errors[1].1),),
+        ]
+    );
+    assert!(!notified[1].1.contains("refusé"), "{}", notified[1].1);
 }
 
 /// Pending diarization, retranscription and wake-word test, each with the receiver its caller

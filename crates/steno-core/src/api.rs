@@ -825,4 +825,58 @@ mod tests {
         let err = dispatch(&core, "nope", Value::Null).await.unwrap_err();
         assert_eq!(err, ApiError::UnknownCommand { command: "nope".into(), message: "unknown command: nope".into() });
     }
+
+    /// An unknown id gets a translated "not found", not SQLite's text, and an empty title or note
+    /// is refused (#205).
+    #[tokio::test]
+    async fn unknown_ids_and_empty_texts_are_refused_in_the_interface_language() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let failed = |m: &str| ApiError::Failed(m.into());
+        for (cmd, args, expected) in [
+            ("add_note", json!({ "meetingId": "absent", "text": "Relire le devis" }), "meeting not found"),
+            ("rename_speaker", json!({ "meetingId": "absent", "label": "Eux-1", "displayName": "Lena" }), "meeting not found"),
+            ("rename_meeting", json!({ "id": "absent", "title": "Point Nova" }), "meeting not found"),
+            ("update_connector", json!({ "id": 999, "useLive": true, "useCorrelation": true }), "connector not found"),
+            (
+                "update_repo",
+                json!({ "repo": { "id": 999, "label": "nova", "path": "/tmp/nova", "use_live": true, "use_correlation": true, "exclude_globs": "" } }),
+                "repository not found",
+            ),
+        ] {
+            assert_eq!(dispatch(&core, cmd, args).await.unwrap_err(), failed(expected), "{cmd}");
+        }
+
+        let mut m = crate::model::Meeting {
+            id: "m".into(),
+            title: Some("Point Nova".into()),
+            title_source: Some("call_window".into()),
+            started_at: "2026-11-30T10:00:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        core.db().insert_meeting(&m).unwrap();
+        let err = dispatch(&core, "rename_meeting", json!({ "id": "m", "title": "  " })).await.unwrap_err();
+        assert_eq!(err, failed("the title is empty"));
+        let err = dispatch(&core, "add_note", json!({ "meetingId": "m", "text": " " })).await.unwrap_err();
+        assert_eq!(err, failed("the note is empty"));
+        m = core.db().get_meeting("m").unwrap().unwrap();
+        assert_eq!((m.title.as_deref(), m.title_source.as_deref()), (Some("Point Nova"), Some("call_window")), "unchanged");
+
+        let nova = core.db().add_repo("/tmp/nova", "nova").unwrap();
+        let orion = core.db().add_repo("/tmp/orion", "orion").unwrap();
+        let taken = json!({ "repo": { "id": orion.id, "label": "orion", "path": nova.path, "use_live": true, "use_correlation": true, "exclude_globs": "" } });
+        let err = dispatch(&core, "update_repo", taken).await.unwrap_err();
+        assert_eq!(err, failed("this folder is already in the repository list"));
+        let renamed = json!({ "repo": { "id": orion.id, "label": "Orion", "path": orion.path, "use_live": false, "use_correlation": true, "exclude_globs": "" } });
+        assert_eq!(dispatch(&core, "update_repo", renamed).await.unwrap()["label"], "Orion");
+    }
 }

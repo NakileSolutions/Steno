@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import { api } from '../../lib/api';
   import type { Settings } from '../../lib/types';
   import { confirmDialog, copyText, downloadText, toast, toastError } from '../../lib/ui.svelte';
@@ -41,9 +42,7 @@
 
 <p class="intro muted">{t('Partagez une configuration de départ avec l’équipe (vocabulaire, verbes, exclusions). Le fichier TOML ne contient ni chemin ni donnée personnelle.')}</p>
 
-<div class="field">
-  <div class="field-label">{t('Exporter')}</div>
-  <div class="field-body">
+<SettingsRow label={t('Exporter')}>
     <div class="row">
       <button class="btn" onclick={doExport}><Icon name="download" size={14} />{t('Générer le TOML')}</button>
       {#if exported}
@@ -52,19 +51,15 @@
       {/if}
     </div>
     {#if exported}<textarea class="input mono" rows="12" readonly value={exported} aria-label={t('Réglages exportés')}></textarea>{/if}
-  </div>
-</div>
-<div class="field">
-  <div class="field-label">{t('Importer')}</div>
-  <div class="field-body">
+</SettingsRow>
+<SettingsRow label={t('Importer')}>
     <div class="row">
       <button class="btn" onclick={() => fileInput?.click()}><Icon name="folder" size={14} />{t('Choisir un fichier .toml…')}</button>
       <input bind:this={fileInput} type="file" accept=".toml,text/plain" hidden onchange={readFile} />
     </div>
     <textarea class="input mono" rows="8" bind:value={toImport} placeholder={t('…ou collez le contenu TOML ici')} aria-label={t('TOML à importer')}></textarea>
     <div><button class="btn primary" onclick={doImport} disabled={!toImport.trim()}>{t('Importer')}</button></div>
-  </div>
-</div>
+</SettingsRow>
 
 <style>
   .intro { margin: 20px 0 0; line-height: 1.5; }

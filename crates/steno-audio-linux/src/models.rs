@@ -116,6 +116,9 @@ pub(crate) fn ensure(asset: Asset) -> Result<()> {
     if asset.present(&dir) {
         return Ok(());
     }
+    if downloads_disabled(std::env::var_os("STENO_MODELS_OFFLINE").as_deref()) {
+        bail!("{} missing, and model downloads are disabled (STENO_MODELS_OFFLINE=1)", asset.label());
+    }
     let _guard = DOWNLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if asset.present(&dir) {
         return Ok(());
@@ -132,6 +135,12 @@ pub(crate) fn ensure(asset: Asset) -> Result<()> {
     }
     crate::log::info(&format!("{} prêt ({:.0} s)", asset.label(), started.elapsed().as_secs_f64()));
     Ok(())
+}
+
+/// Pure decision (tested): `STENO_MODELS_OFFLINE=1` makes a missing model fail at once instead of
+/// being downloaded (tests, machines without network access).
+fn downloads_disabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
 }
 
 /// Longest wait for the server to accept the connection.
@@ -585,6 +594,14 @@ impl ChannelVad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_downloads_can_be_disabled() {
+        assert!(downloads_disabled(Some(std::ffi::OsStr::new("1"))));
+        assert!(!downloads_disabled(Some(std::ffi::OsStr::new("0"))));
+        assert!(!downloads_disabled(Some(std::ffi::OsStr::new(""))));
+        assert!(!downloads_disabled(None));
+    }
     use std::io::Write;
     use std::net::TcpListener;
     use std::time::Instant;
