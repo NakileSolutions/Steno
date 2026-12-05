@@ -97,7 +97,7 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
         }
     };
     if s.agent.provider == "custom" {
-        s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {run_dir})", &s.agent.custom_command)?;
+        s.agent.custom_command = ask("   Modèle de commande ({prompt_file}, {model}, {effort}, {run_dir})", &s.agent.custom_command)?;
     }
     s = core.save_settings(s)?;
     if yes("   Tester l'agent maintenant (un petit appel) ?", true)? {
