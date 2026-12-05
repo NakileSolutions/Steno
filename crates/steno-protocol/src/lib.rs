@@ -22,7 +22,7 @@ pub use command::SidecarCommand;
 pub use event::SidecarEvent;
 pub use types::{
     AudioDevice, AudioDevices, CalendarAttendee, CalendarEvent, CaptureState, Channel, ErrorCode, PermissionValue, RetranscribeItem,
-    RetranscribedItem, Turn, WatchApp,
+    RetranscribedItem, Turn, WatchApp, bundle_match_length,
 };
 
 /// Sounds a `play` command accepts.

@@ -23,11 +23,11 @@
   const canConfirm = $derived(!d?.typeToConfirm || typed.trim() === d.typeToConfirm);
 </script>
 
-<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); done(null); }} aria-labelledby="dlg-title">
+<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); done(null); }} aria-labelledby="dlg-title" aria-describedby={d?.message ? 'dlg-msg' : undefined}>
   {#if d}
     <form method="dialog" onsubmit={(e) => { e.preventDefault(); if (canConfirm) done(d.input ? value : true); }}>
       <h2 id="dlg-title">{d.title}</h2>
-      {#if d.message}<p class="muted msg">{d.message}</p>{/if}
+      {#if d.message}<p id="dlg-msg" class="muted msg">{d.message}</p>{/if}
       {#if d.input}
         <!-- svelte-ignore a11y_autofocus -->
         <input class="input" bind:value placeholder={d.input.placeholder} aria-label={d.input.label ?? d.title} autofocus />
@@ -40,6 +40,7 @@
         </label>
       {/if}
       <div class="row actions">
+        {#if d.alternative}<button type="button" class="btn alt" onclick={() => done(false)}>{d.alternative}</button>{/if}
         <button type="button" class="btn" onclick={() => done(null)}>{t('Annuler')}</button>
         <button type="submit" class="btn {d.danger ? 'danger solid' : 'primary'}" disabled={!canConfirm}>{d.confirm}</button>
       </div>
@@ -64,4 +65,5 @@
   h2 { font-size: var(--fs-h3); }
   .msg { line-height: 1.55; }
   .actions { justify-content: flex-end; margin-top: 8px; }
+  .alt { margin-right: auto; }
 </style>

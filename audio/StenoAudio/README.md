@@ -165,6 +165,10 @@ Practical consequences:
 
 - when launched from a terminal (spikes, `cargo tauri dev`), **the terminal** (Terminal, iTerm…)
   receives the requests and must be authorized;
+- `start` never waits for the user to answer the microphone prompt: while it is open, the capture
+  runs without the microphone (`me` channel), every command (`stop`, `pause`, `aside`,
+  `shutdown`…) is handled as usual, and the microphone starts with the answer (`mic_denied` if
+  refused). An answer that comes after `stop` starts nothing;
 - accessibility (call title) is granted to Steno.app in Réglages Système ›
   Confidentialité et sécurité › Accessibilité (System Settings › Privacy & Security › Accessibility);
 - **to verify in spike S1**: that the authorization granted to Steno.app does cover the sidecar.
@@ -358,9 +362,15 @@ End of stdin stops the sidecar.
 Notable choices:
 
 - A segment's `ts` = local time (with time zone) of the **end** of the utterance; `t0`/`t1` = seconds
-  since `start`, on a monotonic clock. When the tap disappears (Teams restarts, sleep), the
+  since `start`, on a monotonic clock. When the tap disappears (Teams restarts), the
   gap is detected and filled (silence in the WAV, clock advanced): `t0`/`t1` and `them.wav`
   stay aligned with `start`, which lets the core match diarization against segments.
+- A sleep of the Mac is not such a gap: the monotonic clock (`systemUptime`) stops with it, so
+  `t0`/`t1` and the WAV carry on without counting it. Each block also records the wall clock;
+  when it gets ahead of the monotonic clock by 2 s or more, the sentence in progress ends and
+  the later segments' `ts` add the difference (`ClockShifts`): `ts` stays the real time of the
+  sentence, sleep included. The Linux sidecar does the same (`CLOCK_MONOTONIC` does not count a
+  suspend either).
 - Gaps are filled completely, however long (an app closed for an hour): the WAV advances by as
   much as the segmenter clock, so `retranscribe` and diarization cut at the right place. The WAV
   header is rewritten every 5 s of audio: a sidecar killed before `close` still leaves a readable
@@ -390,8 +400,9 @@ Notable choices:
   (the first wins), `name` absent = `id`. A field of the wrong type yields `bad_command`.
 - The built-in catalog (`teams`, `slack`, `zoom`, `meet`) is only used by the command-line modes;
   in protocol mode, only the core's `watch` list counts.
-- `diarize` error codes: `bad_command` (them.wav missing), `model_missing` (diarization models
-  unavailable), `asr_failed` (processing failure).
+- A failed `diarize`, `retranscribe` or `wake_test` answers `diarize_failed`,
+  `retranscribe_failed` or `wake_test_failed` whatever the cause (audio file missing, models
+  unavailable, microphone denied, processing failure); `message` gives the cause.
 - `stop` waits for in-progress utterances to be transcribed (at most 15 s) before emitting
   `state stopped`.
 - Devices: `start.input_device` absent ≠ `null` (absent = last remembered choice). The microphone

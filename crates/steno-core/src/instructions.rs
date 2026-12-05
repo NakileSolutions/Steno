@@ -126,6 +126,19 @@ mod tests {
         assert!(!i.markdown.contains("Procédure : recherche croisée"));
     }
 
+    /// The common instructions name every procedure Sténo ships, and no single call app or
+    /// operating system: they are sent with every meeting, whatever the app and the computer.
+    #[test]
+    fn instructions_name_every_procedure_and_no_platform() {
+        for (name, builtin) in super::PLAYBOOKS {
+            let title = builtin.lines().next().and_then(|l| l.strip_prefix("# Procédure : ")).unwrap_or_else(|| panic!("{name}: no title"));
+            assert!(super::INSTRUCTIONS.contains(title), "{name}: « {title} » is not named in INSTRUCTIONS.md");
+        }
+        for platform in ["Teams", "Zoom", "Mac", "Linux"] {
+            assert!(!super::INSTRUCTIONS.contains(platform), "{platform}");
+        }
+    }
+
     #[test]
     fn language_rule_follows_the_profile_language() {
         let mut s = crate::settings::Settings::default();
