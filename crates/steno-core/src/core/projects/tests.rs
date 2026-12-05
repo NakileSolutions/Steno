@@ -753,6 +753,9 @@ fn action_check_rules() {
     db.add_repo(&dir.path().display().to_string(), "nova").unwrap();
     core.check_project_actions(p).unwrap();
     assert_eq!(err(core.check_project_actions(p)), "une vérification des actions est déjà en cours");
+    let shown = core.project_detail(p).unwrap();
+    assert_eq!(shown.check_job.map(|j| j.state).as_deref(), Some("pending"), "the page shows the check in progress");
+    assert_eq!(shown.status_job, None);
     let src = core.inner.sources_for_project(false, Some(p)).unwrap();
     let prompt = crate::prompts::check_actions("Nova", &crate::action_check::open_actions(&core.inner, p).unwrap(), &src);
     assert!(prompt.contains(&format!("- id {a1} : Publier l'export CSV (responsable : Léa) (échéance : vendredi)")), "{prompt}");
@@ -765,6 +768,7 @@ fn action_check_rules() {
     let conf = ProjectSettings { confidential: true, ..Default::default() };
     core.set_project_settings(p, &conf).unwrap();
     assert_eq!(err(core.check_project_actions(p)), "Vérification des actions impossible : projet confidentiel : aucun appel IA");
+    assert_eq!(core.project_detail(p).unwrap().check_job, None, "cancelled with the project's pending work");
 
     db.set_action_check(a1, Some((CheckStatus::Done, "Fusionné", None))).unwrap();
     core.dismiss_action_check(a1).unwrap();
