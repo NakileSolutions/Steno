@@ -87,22 +87,25 @@ impl Session {
             SidecarEvent::Error { code, message, recoverable } => {
                 tracing::warn!("sidecar : {code} {message}");
                 let msg = format!("{code} : {message}");
+                // Older sidecars sent these failures under a generic code with a French
+                // message: the text match stays for one release as a fallback for them.
+                let legacy = matches!(code.as_str(), "asr_failed" | "model_missing" | "bad_command" | "mic_denied" | "device_changed");
                 let lower = message.to_lowercase();
-                if lower.contains("retranscription") {
+                if code == "retranscribe_failed" || (legacy && lower.contains("retranscription")) {
                     for (_, w) in self.retranscribe_waiters.drain() {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
                     // Sans gravité : le compte rendu suit avec la transcription du direct.
                     return;
                 }
-                if code == "diarize_failed" || code == "diarization_failed" || lower.contains("diarisation") {
+                if code == "diarize_failed" || (legacy && lower.contains("diarisation")) {
                     for (_, w) in self.diarize_waiters.drain() {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
                     // Sans gravité : le compte rendu suit avec « Eux ». Rien à afficher.
                     return;
                 }
-                if code == "wake_test_failed" || (!self.wake_waiters.is_empty() && lower.contains("test")) {
+                if code == "wake_test_failed" || (legacy && lower.contains("test")) {
                     for w in self.wake_waiters.drain(..) {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }

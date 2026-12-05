@@ -816,3 +816,69 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(!core.live_state().aside);
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
 }
+
+/// Pending diarization, retranscription and wake-word test, each with the receiver its caller
+/// awaits.
+struct PendingRequests {
+    wake: oneshot::Receiver<Result<String>>,
+    diarize: oneshot::Receiver<Result<Vec<Turn>>>,
+    retranscribe: oneshot::Receiver<Result<Vec<RetranscribedItem>>>,
+}
+
+fn pending_requests(session: &mut Session) -> PendingRequests {
+    let (wake_tx, wake) = oneshot::channel();
+    let (diarize_tx, diarize) = oneshot::channel();
+    let (retranscribe_tx, retranscribe) = oneshot::channel();
+    session.wake_waiters.push(wake_tx);
+    session.diarize_waiters.insert("synthetic-meeting".into(), diarize_tx);
+    session.retranscribe_waiters.insert("synthetic-meeting".into(), retranscribe_tx);
+    PendingRequests { wake, diarize, retranscribe }
+}
+
+fn sidecar_error(code: &str, message: &str, recoverable: bool) -> SidecarEvent {
+    SidecarEvent::Error { code: code.into(), message: message.into(), recoverable }
+}
+
+/// A failed retranscription, diarization or wake-word test is recognised by its code, whatever
+/// the message's language, and ends only the matching request, at once.
+#[tokio::test]
+async fn failure_codes_end_only_the_matching_request_at_once() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("retranscribe_failed", "Final transcription failed", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    assert!(matches!(p.diarize.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("diarize_failed", "Diarization models unavailable: offline", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
+    let err = p.wake.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+}
+
+/// The text match is only a fallback for an older sidecar, which sent these failures under a
+/// generic code with a French message: an unrelated error that mentions a test does not end the
+/// wake-word test.
+#[tokio::test]
+async fn french_messages_of_older_sidecars_still_end_the_requests() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("device_missing", "Synthetic Test Mic is missing: using the default microphone", true)).await;
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("model_missing", "Retranscription impossible : langue non prise en charge", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Diarisation impossible : boom", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Transcription du test impossible : boom", true)).await;
+    assert!(p.wake.try_recv().unwrap().is_err());
+}
