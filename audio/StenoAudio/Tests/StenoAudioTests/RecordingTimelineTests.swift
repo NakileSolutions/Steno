@@ -15,6 +15,21 @@ private final class UnusedBackend: SpeechBackend {
     func loadDiarizer() async throws -> SpeakerDiarizer { throw SpeechModelError.unavailable("unused") }
 }
 
+/// Errors a pipeline reported, in order.
+private final class ReportedErrors {
+    private let lock = NSLock()
+    private var errors: [(ErrorCode, String)] = []
+
+    func add(_ code: ErrorCode, _ message: String) {
+        lock.lock(); errors.append((code, message)); lock.unlock()
+    }
+
+    func all() -> [(ErrorCode, String)] {
+        lock.lock(); defer { lock.unlock() }
+        return errors
+    }
+}
+
 final class RecordingTimelineTests: XCTestCase {
     private func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("steno-timeline-\(UUID().uuidString)")
@@ -45,6 +60,63 @@ final class RecordingTimelineTests: XCTestCase {
             XCTAssertEqual(Array(bytes[(44 + 16_000 * 2)..<(46 + 16_000 * 2)]), [255, 63])
             XCTAssertEqual(Array(bytes[(44 + 48_000 * 2)..<(46 + 48_000 * 2)]), [255, 63])
         }
+    }
+
+    func testWavSizeLimitIsAnErrorNotASilentDrop() throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("me.wav")
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        // One sample left before the 4 GiB limit.
+        let handle = try FileHandle(forWritingTo: url)
+        let writer = WavWriter(url: url, handle: handle, dataBytes: UInt32.max - 68)
+        try writer.append([0.5])
+        XCTAssertThrowsError(try writer.append([0.5])) { error in
+            XCTAssertEqual("\(error)", "limite de 4 Gio du format WAV atteinte")
+        }
+        XCTAssertThrowsError(try writer.appendSilence(1))
+        XCTAssertEqual(try Data(contentsOf: url).count, 2)
+    }
+
+    @available(macOS 14.2, *)
+    func testFailingRecordingIsReportedOnceAndListeningGoesOn() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let me = dir.appendingPathComponent("me.wav")
+        let them = dir.appendingPathComponent("them.wav")
+        for url in [me, them] { XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil)) }
+        let readOnly = try FileHandle(forReadingFrom: me)
+        let writable = try FileHandle(forWritingTo: them)
+        let writers: [(WavWriter, String)] = [
+            // A handle that cannot write, as when the disk is full from the first write.
+            (WavWriter(url: me, handle: readOnly, dataBytes: 0), "me.wav"),
+            // 4 GiB WAV limit reached after one second of audio (about 37 hours at 16 kHz).
+            (WavWriter(url: them, handle: writable, dataBytes: UInt32.max - 66 - 32_000), "them.wav"),
+        ]
+        for (wav, file) in writers {
+            let reported = ReportedErrors()
+            let pipeline = ChannelPipeline(channel: .me, sessionStartUptime: 0, silenceMs: 1000,
+                vocabulary: [], models: SpeechModels(backend: UnusedBackend()), wav: wav, meter: LevelMeter(),
+                onSegment: { _, _, _ in XCTFail("silent VAD must not emit speech") },
+                onError: { code, message in reported.add(code, message) })
+            // Several seconds of audio, with a gap (silence written to the WAV) in the middle.
+            for (offset, count) in [(0, 16_000), (16_000, 16_000), (64_000, 16_000), (80_000, 512)] {
+                pipeline.feed([Float](repeating: 0.25, count: count), uptime: Double(offset + count) / 16_000)
+            }
+            await pipeline.finish()
+            let elapsed = await pipeline.runVADLoop(vad: SilentVAD())
+            // Listening went on to the end of the stream.
+            XCTAssertEqual(elapsed, 80_512)
+            let errors = reported.all()
+            XCTAssertEqual(errors.count, 1, "\(file): \(errors)")
+            XCTAssertEqual(errors.first?.0, .recordingFailed)
+            let message = errors.first?.1 ?? ""
+            XCTAssertTrue(message.hasPrefix("L'audio de la réunion n'est plus enregistré (\(file) : "), message)
+            XCTAssertTrue(message.hasSuffix(") : la transcription en direct continue."), message)
+        }
+        XCTAssertEqual(try Data(contentsOf: them).count, 32_000)
     }
 
     func testRestartPreservesSamplesAndAlignsBothChannels() throws {

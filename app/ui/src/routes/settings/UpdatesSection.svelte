@@ -84,7 +84,7 @@
 </div>
 
 <div class="field">
-  <div class="field-label">{t('Vérification')}<span class="hint">{t('Au démarrage, puis toutes les 6 heures.')}</span></div>
+  <div class="field-label">{t('Vérification des mises à jour')}<span class="hint">{t('Au démarrage, puis toutes les 6 heures.')}</span></div>
   <div class="field-body">
     <label class="check toggle"><span>{t('Vérifier les nouvelles versions')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.updates!.check} /></label>
   </div>

@@ -3,6 +3,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { i18n, setLang, t, tn } from '../i18n.svelte';
 import en from '../i18n/en/index';
+import common from '../i18n/en/common';
+import views from '../i18n/en/views';
+import settings from '../i18n/en/settings';
+import components from '../i18n/en/components';
 
 const SRC = join(__dirname, '..', '..');
 
@@ -52,5 +56,23 @@ describe('i18n', () => {
     const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
     const bad = Object.entries(en).filter(([fr, e]) => vars(fr) !== vars(e)).map(([fr]) => fr);
     expect(bad).toEqual([]);
+  });
+
+  it('a French text has a single English translation across the dictionaries', () => {
+    // `index.ts` merges the files with object spread: a key defined in two files with two
+    // different values silently keeps the last one, and changes the other screen's text.
+    const dictionaries: Record<string, Record<string, string>> = { common, views, settings, components };
+    const values = new Map<string, Map<string, string[]>>();
+    for (const [file, dict] of Object.entries(dictionaries)) {
+      for (const [fr, value] of Object.entries(dict)) {
+        const byValue = values.get(fr) ?? new Map<string, string[]>();
+        byValue.set(value, [...(byValue.get(value) ?? []), file]);
+        values.set(fr, byValue);
+      }
+    }
+    const conflicts = [...values]
+      .filter(([, byValue]) => byValue.size > 1)
+      .map(([fr, byValue]) => `${fr} : ${[...byValue].map(([v, f]) => `${f.join(', ')} → ${v}`).join(' | ')}`);
+    expect(conflicts).toEqual([]);
   });
 });

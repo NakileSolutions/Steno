@@ -3,6 +3,17 @@
 
 import Foundation
 
+enum WavWriterError: Error, CustomStringConvertible {
+    /// The 4 GiB limit of the WAV format (about 37 hours at 16 kHz).
+    case sizeLimitReached
+
+    var description: String {
+        switch self {
+        case .sizeLimitReached: return "limite de 4 Gio du format WAV atteinte"
+        }
+    }
+}
+
 final class WavWriter {
     let url: URL
     let sampleRate: Int
@@ -45,6 +56,26 @@ final class WavWriter {
         }
         handle = try FileHandle(forWritingTo: url)
         try handle.write(contentsOf: Self.header(sampleRate: sampleRate, dataBytes: 0))
+    }
+
+    /// A writer on a file already open, holding `dataBytes` bytes of audio (tests: a file that
+    /// cannot be written, a file at the WAV size limit).
+    init(url: URL, handle: FileHandle, sampleRate: Int = AudioFormat.sampleRateInt, dataBytes: UInt32) {
+        self.url = url
+        self.sampleRate = sampleRate
+        self.handle = handle
+        self.dataBytes = dataBytes
+        self.headerBytes = dataBytes
+    }
+
+    /// Message of the `recording_failed` error when the files cannot be created.
+    static func notRecordedMessage(_ cause: String) -> String {
+        "L'audio de la réunion n'est pas enregistré (\(cause)) : la transcription en direct continue."
+    }
+
+    /// Message of the `recording_failed` error when a file can no longer be written.
+    static func noLongerRecordedMessage(file: String, error: Error) -> String {
+        "L'audio de la réunion n'est plus enregistré (\(file) : \(error)) : la transcription en direct continue."
     }
 
     /// Only the writer's PCM layout is appendable; stale size fields are expected after a crash.
@@ -119,8 +150,11 @@ final class WavWriter {
     }
 
     private func write(_ data: Data) throws {
-        // Limite du format WAV (4 Gio) : au-delà on arrête d'écrire plutôt que corrompre.
-        guard UInt64(dataBytes) + UInt64(data.count) < UInt64(UInt32.max - 64) else { return }
+        // WAV format limit (4 GiB): an error rather than a corrupt file, so the pipeline reports
+        // that the audio is no longer recorded.
+        guard UInt64(dataBytes) + UInt64(data.count) < UInt64(UInt32.max - 64) else {
+            throw WavWriterError.sizeLimitReached
+        }
         try handle.write(contentsOf: data)
         dataBytes += UInt32(data.count)
         let refreshBytes = UInt32(Self.headerRefreshSeconds * Double(sampleRate)) * 2
