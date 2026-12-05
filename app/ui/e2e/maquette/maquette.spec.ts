@@ -806,6 +806,28 @@ test('interface en anglais : Réglages → Profil → Langue', async ({ page }) 
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
 });
 
+test('leaving Settings with unsaved changes asks first (#470)', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const role = page.getByLabel('Rôle', { exact: true });
+  const saved = await role.inputValue();
+  await role.fill('Architecte des nuages');
+  const ask = page.getByRole('dialog', { name: 'Enregistrer les modifications des réglages ?' });
+
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(role).toHaveValue('Architecte des nuages');
+
+  await page.locator('body').press('ControlOrMeta+1');
+  await ask.getByRole('button', { name: 'Ne pas enregistrer', exact: true }).click();
+  await expect(page).toHaveURL(/#\/meetings$/);
+  await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+  await page.getByRole('link', { name: 'Profil', exact: true }).click();
+  await expect(role).toHaveValue(saved);
+});
+
 test('phase 3 : réunion du calendrier préparée avec l’IA puis démarrée', async ({ page }) => {
   await open(page, '/meetings');
   const list = page.getByRole('region', { name: 'Liste des réunions' });
