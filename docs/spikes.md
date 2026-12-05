@@ -35,7 +35,7 @@ permission granted to Steno.app must cover the embedded sidecar).
 cd audio/StenoAudio && swift build -c release
 .build/release/steno-audio --list-audio-processes        # find Teams' audio processes
 .build/release/steno-audio --spike-record 60 ~/Desktop/s1 # directly from the Terminal
-make install && open ~/Applications/Steno.app             # then start a meeting from the app
+make install && open /Applications/Steno.app              # then start a meeting from the app
 ```
 
 Criteria: audible, separate tracks; unplug / replug the headset → recovery < 5 s.
@@ -145,7 +145,7 @@ destroyed (a minimised one stays).
 
 ## Done in this environment (Linux)
 
-- `cargo test --workspace --exclude steno-app`: 60+ unit tests + 4 acceptance tests
+- `cargo test --workspace --exclude steno-app`: the unit tests and the acceptance tests
   (§5.6 sourced requests / session / refusals, §6.5 wake word 18+/20 and 0 false triggers,
   §7.3 report and correlation, exclusions, confidentiality).
 - Performance: full-text search over 500 meetings / 150,000 sentences: ~16 ms; filtered
