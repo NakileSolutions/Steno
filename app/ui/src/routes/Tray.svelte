@@ -7,7 +7,7 @@
   import { callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { prefs, stopHint } from '../lib/prefs.svelte';
   import type { Request } from '../lib/types';
-  import { duration, relDay, STATUS_CLASS, STATUS_LABEL } from '../lib/format';
+  import { duration, relDay, requestAnnouncement, STATUS_CLASS, STATUS_LABEL } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import { plainText } from '../lib/markdown';
   import Logo from '../lib/Logo.svelte';
@@ -25,6 +25,8 @@
   const themLabel = $derived(meetingCallChip(m?.call_app, prefs.callApps) ?? t('Visio'));
 
   let recent = $state<Request[]>([]);
+  /** Read out by screen readers when one of the latest requests is answered or fails (#289). */
+  let announcement = $state('');
   let query = $state('');
   let busy = $state(false);
   // Projet de la réunion à démarrer : présélectionné d'après le titre de l'appel.
@@ -59,8 +61,10 @@
     const offs = [
       onEvent('steno://request', (r) => {
         const i = recent.findIndex((x) => x.id === r.id);
-        if (i >= 0) recent[i] = r;
-        else loadRecent();
+        if (i >= 0) {
+          announcement = requestAnnouncement(recent[i], r) ?? announcement;
+          recent[i] = r;
+        } else loadRecent();
       }),
       // Meeting switched to confidential or deleted: its requests leave the list. Also sent when
       // a project changes.
@@ -128,7 +132,8 @@
     if (!q || sending) return;
     sending = true;
     try {
-      await api.ask(q, active ? m?.id : undefined);
+      const r = await api.ask(q, active ? m?.id : undefined);
+      announcement = requestAnnouncement(undefined, r) ?? announcement;
       query = '';
       loadRecent();
     } catch (err) {
@@ -249,6 +254,7 @@
 
   <section class="recent">
     <h2 class="label">{t('Dernières réponses')}</h2>
+    <p class="sr-only" role="status" data-request-status>{announcement}</p>
     <ul>
       {#each recent as r (r.id)}
         <li>
