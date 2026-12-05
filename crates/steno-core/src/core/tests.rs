@@ -57,6 +57,22 @@ fn ui_error_control_characters_are_escaped_in_the_log() {
     assert!(!text.contains(['\n', '\r', '\x1b']));
 }
 
+/// Why an agent is not usable (not found, its `--version` failed) is shown in the settings'
+/// language, like the other errors.
+#[tokio::test]
+async fn agent_detection_errors_follow_the_language() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.agent.custom_command = "/nonexistent-demo/agent --prompt {prompt}".into();
+    s.profile.language = "fr".into();
+    core.save_settings(s.clone()).unwrap();
+    let custom = |agents: Vec<agents::AgentInfo>| agents.into_iter().find(|a| a.id == "custom").unwrap().error;
+    assert_eq!(custom(core.detect_agents().await).as_deref(), Some("« /nonexistent-demo/agent » introuvable"));
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    assert_eq!(custom(core.detect_agents().await).as_deref(), Some("“/nonexistent-demo/agent” not found"));
+}
+
 /// Quitting waits for the background loops to stop and for work still in flight when the
 /// shutdown is signalled, up to the deadline.
 #[tokio::test]
