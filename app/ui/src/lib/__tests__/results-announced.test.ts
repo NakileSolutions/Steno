@@ -49,9 +49,10 @@ function typeIn(input: HTMLInputElement, text: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-/** The polite live region that announces the results (one per screen). */
+/** The polite live region that announces the results (one per screen; the one that announces
+ *  answers to questions, `data-request-status`, is a separate region). */
 function status(): HTMLElement {
-  const regions = [...target.querySelectorAll<HTMLElement>('[role="status"]')];
+  const regions = [...target.querySelectorAll<HTMLElement>('[role="status"]:not([data-request-status])')];
   expect(regions).toHaveLength(1);
   return regions[0];
 }

@@ -260,11 +260,11 @@ test.describe('réunions', () => {
     await expect(results.getByRole('link', { name: /Revue d'architecture — export Brindille/ })).toBeVisible();
     await expect(results.locator('mark', { hasText: 'Brindille' }).first()).toBeVisible();
     // Screen readers hear the count, then "no result" (WCAG 4.1.3).
-    await expect(results.getByRole('status')).toHaveText(/^\d+ résultats? dans \d+ réunions?$/);
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText(/^\d+ résultats? dans \d+ réunions?$/);
     await box.fill('zzzintrouvable');
     // The visible message, not the screen reader one.
     await expect(results.locator('.empty').getByText('Aucun résultat pour « zzzintrouvable ».')).toBeVisible();
-    await expect(results.getByRole('status')).toHaveText('Aucun résultat pour « zzzintrouvable ».');
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText('Aucun résultat pour « zzzintrouvable ».');
 
     // La touche / ouvre la recherche depuis n'importe où.
     await nav(page).getByRole('link', { name: 'Décisions & actions' }).click();
