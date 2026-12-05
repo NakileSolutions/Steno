@@ -15,7 +15,8 @@ Swift binary launched by the Sténo core. It only turns audio into text:
 - aside (`aside`), **pause** (`pause` / `resume`: silence on both channels) and microphone muted
   in Sténo (`mute`);
 - wake word test (`wake_test`): records a few seconds of microphone and returns the raw
-  transcription;
+  transcription, with the language hint of live transcription (`start.language` during a
+  capture, `wake_test.language` outside one);
 - call detection in the watched video-call apps (list set by the core, `watch` command) and
   reading of the call title (accessibility);
 - end-of-meeting **retranscription** (`retranscribe`): each sentence again from the kept WAV

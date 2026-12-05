@@ -1334,3 +1334,42 @@ async fn call_detected_notification_follows_the_interface_language() {
         assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
     }
 }
+
+/// The wake-word test asks the sidecar to transcribe in the language live transcription uses,
+/// not the macOS recognizer's French default (#389).
+#[cfg(unix)]
+#[tokio::test]
+async fn wake_test_sends_the_live_language() {
+    let script = r#"while IFS= read -r line; do case "$line" in
+        *'"cmd":"wake_test"'*'"language":"en"'*) printf '%s\n' '{"type":"wake_test","text":"language en"}';;
+        *'"cmd":"wake_test"'*) printf '%s\n' '{"type":"wake_test","text":"no language"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    assert_eq!(core.settings().live_language(), "en");
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (tx, mut rx) = oneshot::channel();
+    session.on_cmd(LiveCmd::WakeTest { seconds: 1, reply: tx }).await;
+    let text = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let ev = recv_opt(&mut session.events).await.expect("the sidecar answers");
+            session.on_event(ev).await;
+            if let Ok(reply) = rx.try_recv() {
+                break reply;
+            }
+        }
+    })
+    .await
+    .expect("answered in time")
+    .unwrap();
+    assert_eq!(text, "language en");
+    session.send(SidecarCommand::Shutdown);
+}

@@ -344,7 +344,7 @@ command and every message against both sides. How the core reads the sidecar's l
 {"cmd":"pause"}             // capture en pause : silence sur les deux canaux (`state: paused`)
 {"cmd":"resume"}            // reprise (`state: listening`)
 {"cmd":"mute","on":true}     // micro coupé dans Sténo : silence à la place du micro
-{"cmd":"wake_test","seconds":8}
+{"cmd":"wake_test","seconds":8,"language":"fr"}
 {"cmd":"diarize","meeting_id":"…","audio_dir":"/…/Caches/Steno/<meeting_id>"}
 {"cmd":"diarize","meeting_id":"…","audio_dir":"…","file":"me.wav"}   // présentiel : le micro (défaut : them.wav)
 {"cmd":"retranscribe","meeting_id":"…","audio_dir":"…","language":"fr","vocabulary":["Atlas"],
@@ -387,6 +387,11 @@ command and every message against both sides. How the core reads the sidecar's l
   `device` (`null` = sortie par défaut). Jamais injecté dans le son de l'app d'appel.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
+- `wake_test.language`: ISO code hinted to the recognizer for the test, so that it transcribes
+  as live transcription would: the core sends the language a meeting without a project language
+  gets (`audio.final_transcription` when set, otherwise the interface language); left out when
+  empty. During a capture, the macOS sidecar uses `start.language` instead (absent from both =
+  `fr`, as for `start`). The Linux sidecar ignores it (its Parakeet takes no hint).
 - `calendar_events`: `from` and `to` are optional ISO 8601 instants; without `from` a sidecar
   starts now, without `to` it stops 7 days after the start. A sidecar answers each one with exactly one `calendar` event (an empty
   list when there is no calendar source). The answer carries no request id and may come from
