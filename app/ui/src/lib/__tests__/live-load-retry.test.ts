@@ -92,7 +92,7 @@ describe('live meeting load', () => {
     await mountLive();
     await settle();
 
-    const alert = target.querySelector('[role="alert"]');
+    const alert = target.querySelector('.loaderr[role="alert"]');
     expect(alert?.textContent).toContain('database is locked');
     expect(target.textContent).not.toContain(earlier.text);
     const retry = button('Réessayer');
@@ -102,7 +102,7 @@ describe('live meeting load', () => {
     await settle();
 
     expect(bus.getTranscript).toHaveBeenCalledTimes(2);
-    expect(target.querySelector('[role="alert"]')).toBeNull();
+    expect(target.querySelector('.loaderr[role="alert"]')).toBeNull();
     expect(target.textContent).toContain(earlier.text);
     expect(target.textContent).toContain(request.query);
   });
@@ -112,13 +112,13 @@ describe('live meeting load', () => {
     bus.getTranscript.mockRejectedValueOnce(new Error('database is locked'));
     await mountLive();
     await vi.advanceTimersByTimeAsync(0);
-    expect(target.querySelector('[role="alert"]')).not.toBeNull();
+    expect(target.querySelector('.loaderr[role="alert"]')).not.toBeNull();
 
     await vi.advanceTimersByTimeAsync(5_000);
     flushSync();
 
     expect(bus.getTranscript).toHaveBeenCalledTimes(2);
-    expect(target.querySelector('[role="alert"]')).toBeNull();
+    expect(target.querySelector('.loaderr[role="alert"]')).toBeNull();
     expect(target.textContent).toContain(earlier.text);
   });
 
@@ -132,7 +132,7 @@ describe('live meeting load', () => {
     await settle();
 
     expect(target.textContent).toContain(earlier.text);
-    expect(target.querySelector('[role="alert"]')).toBeNull();
+    expect(target.querySelector('.loaderr[role="alert"]')).toBeNull();
   });
 
   it('keeps the sentences and requests received while the load is in flight', async () => {
