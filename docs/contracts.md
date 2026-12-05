@@ -869,14 +869,17 @@ both into an `ApiError` (`app/ui/src/lib/errors.ts`).
 In the app, commands that edit settings, meetings (title, notes, speakers, segments, context,
 participants, confidentiality, report), actions, repositories or connectors, delete data (and the
 previews of a bulk deletion), install an update, write a file, export, import or merge a `.steno` file (or an archive of them) or request a permission only answer the main window
-(`main_window_only` in `app/src-tauri/src/commands/mod.rs`). Besides read-only commands, the menu
-bar panel calls `live_state`, `get_settings`, `start_meeting`, `stop_meeting`,
+(`main_window_only` in `app/src-tauri/src/commands/mod.rs`). The other windows may only call the
+commands listed for them in `app/src-tauri/src/window_commands.rs`, checked before any command
+runs: any other command, a new one included, is refused. The menu bar panel calls `live_state`,
+`get_settings`, `get_permissions`, `agent_capabilities`, `start_meeting`, `stop_meeting`,
 `pause_meeting`, `resume_meeting`, `set_mic_muted`, `set_live_confidential`, `ask` (live
-meeting only), `cancel_request`, `recent_requests` and `open_main`; `start_meeting` may carry
-`projectId` (picked in the panel, preselected with `suggest_project`). The island (macOS,
-`audio.island`, window `island`) calls `live_state`, `get_settings`, `agent_capabilities`,
-`get_transcript` (`include_private: false` only), `stop_meeting`, `ask` (live meeting only) and
-`open_main` (`/live`, when its sentences are clicked);
+meeting only), `recent_requests`, `list_projects`, `suggest_project`, `log_ui_error` and
+`open_main`; `start_meeting` may carry `projectId` (picked in the panel, preselected with
+`suggest_project`). The island (macOS, `audio.island`, window `island`) calls `live_state`,
+`get_settings`, `get_permissions`, `agent_capabilities`, `get_transcript` (`include_private:
+false` only), `stop_meeting`, `ask` (live meeting only), `log_ui_error` and `open_main` (`/live`,
+when its sentences are clicked);
 it receives the `steno://island` event (`{ expanded: boolean, notch: { width, height } | null }`,
 points) when it is placed and when the cursor enters or leaves it.
 
