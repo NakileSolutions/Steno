@@ -125,6 +125,17 @@ export function promptDialog(o: { title: string; message?: string; value?: strin
   });
 }
 
+/**
+ * How a scroll requested from script moves: `'auto'` (a jump) when the system asks to reduce
+ * motion, `'smooth'` otherwise. CSS `scroll-behavior` does not override an explicit
+ * `behavior: 'smooth'`, so every `scrollTo` / `scrollIntoView` that wants to glide asks here
+ * (issue #307). Read at each call: the setting can change during a meeting.
+ */
+export function scrollBehavior(): ScrollBehavior {
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return reduce ? 'auto' : 'smooth';
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
