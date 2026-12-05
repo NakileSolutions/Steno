@@ -1,7 +1,7 @@
 // Logique pure autour de l'écoute : jamais de démarrage ni d'arrêt automatique,
 // seulement des propositions (appel détecté dans une app de visio) et des rappels (comment arrêter).
 
-import type { CallApp, LiveCall, LiveState, Settings, VoiceVerbs } from './types';
+import type { CallApp, LiveCall, LiveState, Permissions, Settings, VoiceVerbs } from './types';
 import { normalizeAgentSettings } from './agents';
 import { i18n, t, tk, type Lang } from './i18n.svelte';
 import { platform as currentPlatform, type Platform } from './platform';
@@ -301,6 +301,14 @@ const KEY_NAME: Record<string, string> = {
 const NAME_ORDER = ['Ctrl', 'Alt', 'Maj', 'Super'];
 /** Noms de touches traduits à l'affichage. */
 const TRANSLATED_KEYS = [tk('Maj'), tk('Super'), tk('Espace'), tk('Entrée'), tk('Échap')];
+
+/**
+ * Whether the app's global shortcuts do something: not under Wayland, nor when the app could not
+ * register them (`global_shortcuts === false`). Unknown (`null`, older core, macOS): assumed usable.
+ */
+export function globalShortcutsUsable(p: Pick<Permissions, 'session' | 'global_shortcuts'> | null | undefined): boolean {
+  return p?.global_shortcuts !== false && p?.session !== 'wayland';
+}
 
 /**
  * « Ctrl+Alt+S » → « ⌃⌥S » sur Mac (notation macOS, modificateurs dans l'ordre d'Apple),
