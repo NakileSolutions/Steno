@@ -103,7 +103,7 @@ pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[Report
 
 /// Replaces the meeting's decisions and actions, except those a merged `.steno` file added
 /// (`merged_from`): they stay, and the new ones that are the same (`crate::share::merge::Items`) are
-/// left out.
+/// left out. A decision written again keeps its row (see [`replace_decisions`]).
 fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> rusqlite::Result<()> {
     let now = now_iso();
     let done: Vec<String> = {
@@ -112,17 +112,47 @@ fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &
         rows.collect::<rusqlite::Result<_>>()?
     };
     let (merged_decisions, merged_actions) = (merged_items(t, "decisions", meeting_id)?, merged_items(t, "actions", meeting_id)?);
-    t.execute("DELETE FROM decisions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
+    replace_decisions(t, meeting_id, decisions.iter().filter(|d| !merged_decisions.has(d)), &now)?;
     t.execute("DELETE FROM actions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
-    for d in decisions.iter().filter(|d| !merged_decisions.has(d)) {
-        t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
-    }
     for NewAction { owner, text, due } in actions.iter().filter(|a| !merged_actions.has(&a.text)) {
         let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
         t.execute(
             "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
             params![meeting_id, owner, text, due, status],
         )?;
+    }
+    Ok(())
+}
+
+/// The meeting's decisions become `decisions` (those a merged file added aside). Each one takes the
+/// first row left whose text is the same once normalized (`crate::text::normalize`): the row keeps
+/// its id, date and the mark of a later meeting that replaced it (`replaced_in`), and takes the new
+/// wording. The others are inserted, and the rows left over are deleted.
+fn replace_decisions<'a>(
+    t: &Transaction<'_>,
+    meeting_id: &str,
+    decisions: impl Iterator<Item = &'a String>,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let mut left: Vec<(i64, String)> = {
+        let mut st = t.prepare("SELECT id, COALESCE(text, '') FROM decisions WHERE meeting_id=?1 AND merged_from IS NULL ORDER BY id")?;
+        let rows = st.query_map([meeting_id], |r| Ok((r.get::<_, i64>(0)?, crate::text::normalize(&r.get::<_, String>(1)?))))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let kept: Vec<(&String, Option<i64>)> = decisions
+        .map(|d| {
+            let key = crate::text::normalize(d);
+            (d, left.iter().position(|(_, k)| *k == key).map(|i| left.remove(i).0))
+        })
+        .collect();
+    for (id, _) in left {
+        t.execute("DELETE FROM decisions WHERE id=?1", [id])?;
+    }
+    for (d, id) in kept {
+        match id {
+            Some(id) => t.execute("UPDATE decisions SET text=?2 WHERE id=?1", params![id, d])?,
+            None => t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?,
+        };
     }
     Ok(())
 }
