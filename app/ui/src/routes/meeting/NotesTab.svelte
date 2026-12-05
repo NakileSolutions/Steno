@@ -3,11 +3,10 @@
   import { api } from '../../lib/api';
   import type { MeetingDetail, Note } from '../../lib/types';
   import { time } from '../../lib/format';
-  import { confirmDialog, toast, toastError } from '../../lib/ui.svelte';
+  import { confirmDialog, refocusList, toast, toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { modKey } from '../../lib/platform';
-  import { refocusAfterRemoval } from '../../lib/refocus';
 
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
@@ -60,7 +59,7 @@
       const index = detail.notes.findIndex((x) => x.id === n.id);
       detail.notes = detail.notes.filter((x) => x.id !== n.id);
       // The focused button went with its note: focus the next note's, else the new note field.
-      await refocusAfterRemoval(list, '[data-remove]', index, newNote);
+      await refocusList(list, '[data-remove]', index, newNote);
     } catch (err) {
       toastError(err);
     }

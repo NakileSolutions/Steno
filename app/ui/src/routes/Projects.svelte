@@ -140,7 +140,7 @@
       />
     {/if}
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_no_static_element_interactions (delegated arrow keys of the focused links inside the list) -->
     <div class="plist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if suggestions.length}
         <section class="sugg" aria-label={t('Projets suggérés')}>

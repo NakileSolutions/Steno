@@ -301,7 +301,8 @@ fn node_props(name: &str, p: &Proplist, driver: Option<&str>) -> NodeProps {
         name: name.to_string(),
         bus: prop(p, "device.bus"),
         api: prop(p, "device.api"),
-        form_factor: prop(p, "device.form_factor"),
+        // PipeWire spells the key with a hyphen; pipewire-pulse may pass it through as is.
+        form_factor: prop(p, "device.form_factor").or_else(|| prop(p, "device.form-factor")),
         class: prop(p, "device.class"),
         driver: driver.map(String::from).or_else(|| prop(p, "node.driver")),
         profile: prop(p, "device.profile.name"),

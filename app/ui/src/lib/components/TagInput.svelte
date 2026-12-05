@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n.svelte';
-  import { refocusAfterRemoval } from '../refocus';
+  import { refocusList } from '../ui.svelte';
   // Liste de mots éditable (Entrée ou virgule pour ajouter, ⌫ pour retirer le dernier).
   let {
     values = $bindable([]),
@@ -15,7 +15,7 @@
   function remove(i: number) {
     values = values.filter((_, j) => j !== i);
     // The focused button went with its word: focus the next word's, else the field.
-    void refocusAfterRemoval(box, '[data-remove]', i, field);
+    void refocusList(box, '[data-remove]', i, field);
   }
 
   async function add() {

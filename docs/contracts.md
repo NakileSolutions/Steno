@@ -78,6 +78,8 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `requests.status` : `queued | running | done | error | cancelled | refused`.
 - `runtime` clé `app_heartbeat` : mise à jour toutes les 5 s par l'app. La CLI considère
   que l'app tourne si le battement a moins de 15 s ; sinon elle exécute la tâche elle-même.
+  A heartbeat dated more than 5 s ahead of the clock (written while the clock was ahead) is
+  stale.
   A single process owns the heartbeat: a core does not overwrite another process's fresh
   heartbeat (`steno serve` next to the app), takes it over once it is stale, and only
   marks it stopped on shutdown if it owns it. A core starting while another process's
@@ -314,7 +316,9 @@ command and every message against both sides. How the core reads the sidecar's l
   `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
   whatever the cause: audio file or model missing, unsupported language, microphone denied,
   processing error), and `message` gives the cause for the log. The core ends the matching request
-  on that code, at once, whatever the message's language. Sidecars older than these codes sent
+  on that code, at once, whatever the message's language. These failures concern that request only:
+  whatever `recoverable` says, the core never marks the audio capture as failed for them
+  (`steno doctor`'s "Capture audio" line stays as it was). Sidecars older than these codes sent
   `asr_failed`, `model_missing`, `bad_command`, `mic_denied` or `device_changed` with a French
   message: for one release the core still recognises those by the words « retranscription »,
   « diarisation » and « test » in the message, and only under these codes.
@@ -640,7 +644,6 @@ Structure (valeurs par défaut) :
     ],
     "silence_ms": 1000,
     "vocabulary": [],
-    "end_grace_s": 60,
     "shortcuts": { "toggle": "Ctrl+Alt+S", "aside": "Ctrl+Alt+Space", "quick_note": "Ctrl+Alt+N" },
     "final_transcription": "auto", // end-of-meeting retranscription language: "auto" (interface language), an ISO code ("fr"…) or "off"
     "island": true                // macOS: island at the top centre of the screen while listening
@@ -696,7 +699,8 @@ Structure (valeurs par défaut) :
   `com.slack.Slack`, `zoom`, `us.zoom.Zoom`, `webex`, `discord`, `chrome`, `firefox`…), sans
   FaceTime ; des réglages importés d'un Mac reçoivent ces valeurs en plus des leurs. `browser: true` signale qu'on capte **tout**
   le son du navigateur (autres onglets compris) : désactivé par défaut, avec avertissement.
-  `audio.end_grace_s` : obsolète, ignoré.
+  `audio.end_grace_s` (obsolete) is no longer returned; a saved value or a team file that still
+  has it is read without it.
 - `audio.island` (macOS, default `true`, personal): while a meeting is listened to or paused, a
   small black island at the top centre of the screen with the menu bar. On a screen with a camera
   notch it merges with the notch (window above the menu bar, the notch widened by a side on

@@ -38,7 +38,7 @@
     <form novalidate onsubmit={(e) => { e.preventDefault(); submit(); }}>
       <h2 id="password-title">{t('Fichier protégé par un mot de passe')}</h2>
       <p class="small muted">{t('Saisissez le mot de passe que l’expéditeur vous a communiqué.')}</p>
-      <!-- svelte-ignore a11y_autofocus -->
+      <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
       <input class="input" type="password" autocomplete="off" bind:value={password} aria-label={t('Mot de passe du fichier')} autofocus />
       {#if locked.error}<p class="err small" role="alert">{locked.error}</p>{/if}
       <div class="row actions">

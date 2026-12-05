@@ -360,7 +360,8 @@ Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, ti
 
 /// Prints a finished request and returns the exit status of `steno ask`: success only when an
 /// answer was printed, so that `steno ask … > answer.md && …` stops otherwise.
-fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
+fn print_request(r: &steno_core::model::Request, lang: &str) -> std::io::Result<ExitCode> {
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
     let code = match r.status.as_str() {
         "done" => {
             outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
@@ -375,16 +376,17 @@ fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
             ExitCode::FAILURE
         }
         "cancelled" => {
-            eprintln!("Demande annulée.");
+            eprintln!("{}", tr("Demande annulée.", "Request cancelled."));
             ExitCode::FAILURE
         }
         s => {
-            eprintln!("Demande en cours ({s})…");
+            eprintln!("{}", tr(&format!("Demande en cours ({s})…"), &format!("Request in progress ({s})…")));
             ExitCode::FAILURE
         }
     };
     if !r.tools_used.is_empty() {
-        eprintln!("\nOutils utilisés : {}", r.tools_used.join(", "));
+        let tools = r.tools_used.join(", ");
+        eprintln!("\n{}", tr(&format!("Outils utilisés : {tools}"), &format!("Tools used: {tools}")));
     }
     Ok(code)
 }
@@ -453,15 +455,19 @@ async fn run() -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Ask { question, croisee, meeting, no_ai, timeout } => {
             let core = open_core(None)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
             if !croisee {
                 let hits = core.db().search_relevant(&question, 8)?;
                 if hits.is_empty() {
-                    eprintln!("Aucun extrait trouvé dans l'historique.");
+                    eprintln!("{}", tr("Aucun extrait trouvé dans l'historique.", "No excerpt found in the history."));
                 } else {
-                    eprintln!("Extraits trouvés :");
+                    eprintln!("{}", tr("Extraits trouvés :", "Excerpts found:"));
+                    // French puts a space before the colon.
+                    let colon = tr(" :", ":");
                     for h in &hits {
                         eprintln!(
-                            "  • {} ({}) : {}",
+                            "  • {} ({}){colon} {}",
                             h.title.clone().unwrap_or_else(|| h.meeting_id.clone()),
                             h.started_at.get(..10).unwrap_or(""),
                             h.snippet.replace('\n', " ")
@@ -500,33 +506,52 @@ async fn run() -> Result<ExitCode> {
             } else {
                 r
             };
-            code = print_request(&r)?;
+            code = print_request(&r, core.settings().lang())?;
         }
         Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
             let st = core.check_update().await?;
-            outln!("Version installée : {}", st.current)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+            let current = &st.current;
+            outln!("{}", tr(&format!("Version installée : {current}"), &format!("Installed version: {current}")))?;
             match (&st.latest, st.available) {
-                (None, _) => outln!("Aucune version publiée pour l'instant.")?,
-                (Some(v), false) => outln!("À jour (dernière version publiée : {v}).")?,
+                (None, _) => outln!("{}", tr("Aucune version publiée pour l'instant.", "No published version yet."))?,
+                (Some(v), false) => outln!(
+                    "{}",
+                    tr(&format!("À jour (dernière version publiée : {v})."), &format!("Up to date (latest published version: {v})."))
+                )?,
                 (Some(v), true) => {
-                    outln!("Nouvelle version disponible : {v}{}", st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default())?;
+                    let url = st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default();
+                    outln!("{}", tr(&format!("Nouvelle version disponible : {v}{url}"), &format!("New version available: {v}{url}")))?;
                     if install {
+                        let log = steno_core::paths::logs_dir().join("update.log");
+                        let log = log.display();
                         outln!(
-                            "Installation (quelques minutes, journal : {})…",
-                            steno_core::paths::logs_dir().join("update.log").display()
+                            "{}",
+                            tr(
+                                &format!("Installation (quelques minutes, journal : {log})…"),
+                                &format!("Installing (a few minutes, log: {log})…")
+                            )
                         )?;
                         core.install_update_now(prebuilt).await?;
-                        outln!("Installé : relancez Sténo.")?;
+                        outln!("{}", tr("Installé : relancez Sténo.", "Installed: restart Sténo."))?;
                     } else if let Some(why) = &st.message {
-                        outln!("Installation automatique impossible : {why}")?;
+                        outln!(
+                            "{}",
+                            tr(&format!("Installation automatique impossible : {why}"), &format!("Cannot install automatically: {why}"))
+                        )?;
                         if st.prebuilt_fallback {
                             outln!(
-                                "Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt"
+                                "{}",
+                                tr(
+                                    "Autre possibilité : remplacer cette version compilée par la version précompilée vérifiée : steno update --install --prebuilt",
+                                    "Alternatively, replace this build from source with the verified prebuilt release: steno update --install --prebuilt"
+                                )
                             )?;
                         }
                     } else {
-                        outln!("Pour l'installer : steno update --install")?;
+                        outln!("{}", tr("Pour l'installer : steno update --install", "To install it: steno update --install"))?;
                     }
                 }
             }
@@ -702,7 +727,7 @@ async fn run() -> Result<ExitCode> {
             match out {
                 Some(dir) => {
                     for id in &ids {
-                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format)?;
+                        let p = steno_core::export::export_to_dir_as(core.db(), id, &dir, &format, core.settings().lang())?;
                         eprintln!("{}", p.display());
                     }
                 }

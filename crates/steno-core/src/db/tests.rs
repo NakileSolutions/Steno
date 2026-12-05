@@ -269,6 +269,25 @@ fn heartbeat_has_a_single_owner() {
     assert!(db.beat_heartbeat(100).unwrap());
 }
 
+/// A heartbeat dated an hour ahead (written while the clock was ahead, by a process now gone) is
+/// stale, not fresh until the clock catches up (#204); a small skew still counts as fresh.
+#[test]
+fn heartbeat_from_the_future_is_stale() {
+    let db = Db::open_in_memory().unwrap();
+    let ahead = |secs: i64| {
+        let at = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(secs)).unwrap().to_string();
+        db.with(|c| c.execute("UPDATE runtime SET value='999999999', updated_at=?1 WHERE key='app_heartbeat'", [at])).unwrap();
+    };
+    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    ahead(3600);
+    assert!(!db.app_is_running().unwrap());
+    assert!(!db.other_process_running().unwrap());
+    assert!(db.beat_heartbeat(100).unwrap(), "taken over");
+    ahead(2);
+    assert!(db.app_is_running().unwrap(), "small clock skew");
+    assert!(!db.beat_heartbeat(100).unwrap());
+}
+
 #[test]
 fn segments_dans_l_ordre_chronologique_et_retranscription() {
     let db = Db::open_in_memory().unwrap();

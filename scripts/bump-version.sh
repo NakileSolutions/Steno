@@ -12,6 +12,16 @@ replace "s/^version = \"$OLD\"/version = \"$NEW\"/" Cargo.toml
 replace "s/\"version\": \"$OLD\"/\"version\": \"$NEW\"/" app/src-tauri/tauri.conf.json app/ui/package.json
 replace "s/static let version = \"$OLD\"/static let version = \"$NEW\"/" audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift
 replace "s#<string>$OLD</string>#<string>$NEW</string>#" audio/StenoAudio/Info.plist
+# A pattern that matched nothing (a file not at $OLD, reformatted) changes nothing silently:
+# check that every copy now holds the new version (a core test checks the same).
+for check in "Cargo.toml:^version = \"$NEW\"" \
+  "app/src-tauri/tauri.conf.json:\"version\": \"$NEW\"" \
+  "app/ui/package.json:\"version\": \"$NEW\"" \
+  "audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift:static let version = \"$NEW\"" \
+  "audio/StenoAudio/Info.plist:<string>$NEW</string>"; do
+  f=${check%%:*}
+  grep -q "${check#*:}" "$f" || { echo "error: $f does not hold version $NEW (was it at $OLD?): fix it by hand"; exit 1; }
+done
 (cd app/ui && npm install --package-lock-only --silent >/dev/null)
 # Only the workspace members change in Cargo.lock. No fallback on failure: regenerating the
 # lockfile would upgrade every dependency in the version pull request.

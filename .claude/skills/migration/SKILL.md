@@ -5,9 +5,12 @@ description: Change Sténo's SQLite schema or a setting (new field, new default 
 
 # SQLite schema and settings
 
-Users update in place (`make install` on their clone): their database
-`~/Library/Application Support/Steno/steno.db` and their settings must keep working, with
-no data loss.
+Users update in place, from the prebuilt package (`scripts/install.sh`, the `.deb`, or the
+app's automatic update) or from source (`make install` on their clone): the migrations run at
+the next start, on macOS and Linux alike. Their database and their settings must keep working,
+with no data loss. The database is `steno.db` in the data folder
+(`crates/steno-core/src/paths.rs`): `~/Library/Application Support/Steno/` on macOS,
+`~/.local/share/Steno/` on Linux (`$XDG_DATA_HOME/Steno/` when that variable is set).
 
 ## SQLite schema
 

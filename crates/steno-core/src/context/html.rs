@@ -296,6 +296,14 @@ pub(super) fn decode_entities(s: &str) -> String {
     out
 }
 
+/// Byte offset of the first occurrence of `needle` (ASCII, lower case) in `hay`, ASCII case
+/// ignored. Reads `hay` in place: lowercasing the rest of the document for each skipped element
+/// made many `<script>` blocks quadratic (#215).
+fn find_ascii_case_insensitive(hay: &str, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    hay.as_bytes().windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// HTML : balises retirées (sauf leur rôle de saut de ligne), scripts et styles ignorés,
 /// espaces regroupés comme dans un navigateur, entités décodées.
 pub(super) fn html_text(html: &str) -> String {
@@ -348,7 +356,7 @@ pub(super) fn html_text(html: &str) -> String {
     };
     while !rest.is_empty() {
         if let Some(close) = skip_until {
-            match rest.to_ascii_lowercase().find(close) {
+            match find_ascii_case_insensitive(rest, close) {
                 Some(i) => rest = &rest[i + close.len()..],
                 None => break,
             }

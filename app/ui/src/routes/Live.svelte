@@ -12,7 +12,7 @@
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, requestAnnouncement, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
-  import { promptDialog, scrollBehavior, toastError } from '../lib/ui.svelte';
+  import { promptDialog, refocusList, scrollBehavior, toastError } from '../lib/ui.svelte';
   import { initial, speakerColor, speakerName } from '../lib/components/speakers';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -23,7 +23,6 @@
   import ContextDialog from '../lib/components/ContextDialog.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
-  import { refocusAfterRemoval } from '../lib/refocus';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
   import { transcriptLang } from '../lib/contentLang.svelte';
@@ -113,7 +112,7 @@
   function removeSegment(id: number, index: number) {
     deletes.remove(id);
     // The focused button went with its sentence: focus the next sentence's, else the transcript.
-    void refocusAfterRemoval(scroller, '[data-remove]', index, txSection);
+    void refocusList(scroller, '[data-remove]', index, txSection);
   }
 
   /** Donne un nom à un intervenant reconnu à la voix (« Intervenant 3 » → « Marie »). */
