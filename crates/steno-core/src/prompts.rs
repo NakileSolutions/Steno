@@ -18,6 +18,12 @@ fn clock(t: Option<f64>) -> String {
 /// Transcription lisible : `[mm:ss] Intervenant : texte`, énoncés consécutifs fusionnés.
 /// Les apartés et les échos doivent avoir été filtrés par l'appelant.
 pub(crate) fn format_transcript(segments: &[Segment], names: &HashMap<String, String>) -> String {
+    transcript_with(segments, names, " : ")
+}
+
+/// [`format_transcript`] with `separator` between the speaker and the text (the exports, in the
+/// interface language).
+pub(crate) fn transcript_with(segments: &[Segment], names: &HashMap<String, String>, separator: &str) -> String {
     let mut out = String::new();
     let mut last_speaker = String::new();
     let mut last_t1 = f64::MIN;
@@ -34,7 +40,7 @@ pub(crate) fn format_transcript(segments: &[Segment], names: &HashMap<String, St
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str(&format!("[{}] {} : {}", clock(s.t0), who, s.text.trim()));
+            out.push_str(&format!("[{}] {who}{separator}{}", clock(s.t0), s.text.trim()));
             last_speaker = who;
         }
         last_t1 = s.t1.unwrap_or(last_t1);
