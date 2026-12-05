@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$VERSION" ] || fail "usage: scripts/sign-release.sh X.Y.Z [--key path] [--yes]"
-echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || fail "invalid version: $VERSION (expected X.Y.Z or X.Y.Z-suffix)"
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "invalid version: $VERSION (expected X.Y.Z)"
 TAG="v$VERSION"
 
 for tool in gh git ssh-keygen; do
