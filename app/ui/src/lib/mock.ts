@@ -1171,6 +1171,8 @@ export function createMockBackend(): Backend {
       return null;
     },
     delete_meeting: (a) => {
+      // Like the core: the meeting being listened to is never deleted (listening never stops on its own).
+      if (find(a.id as string).meeting.status === 'live') throw 'Arrêtez l’écoute avant de supprimer cette réunion.';
       withdrawn(find(a.id as string));
       meetings = meetings.filter((m) => m.meeting.id !== a.id);
       emit('steno://meetings', null);
@@ -2195,6 +2197,7 @@ export function createMockBackend(): Backend {
       return null;
     },
     delete_all_data: () => {
+      if (liveStore()) throw 'Arrêtez l’écoute avant de tout supprimer.';
       meetings = [];
       projects = [];
       historyRequests = [];

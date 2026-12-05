@@ -43,6 +43,8 @@ static TABLE: &[(&str, &str)] = &[
     ("la demande est vide", "the request is empty"),
     ("phrase introuvable", "sentence not found"),
     ("la réunion est encore en cours", "the meeting is still in progress"),
+    ("arrêtez l'écoute avant de supprimer cette réunion", "stop listening before deleting this meeting"),
+    ("arrêtez l'écoute avant de tout supprimer", "stop listening before deleting everything"),
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),

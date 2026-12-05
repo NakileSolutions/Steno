@@ -147,6 +147,7 @@ const en: Record<string, string> = {
   'Confidentielle (cliquer pour lever)': 'Confidential (click to lift)',
   'Réunion confidentielle': 'Confidential meeting',
   'Supprimer la réunion': 'Delete meeting',
+  'Arrêtez l’écoute pour supprimer cette réunion': 'Stop listening to delete this meeting',
   'Appel {app}': '{app} call',
   'En direct': 'Live',
   'Corrélée': 'Correlated',

@@ -221,7 +221,8 @@
         <div class="row tools">
           <button class="btn ghost icon" onclick={rename} title={t('Renommer')} aria-label={t('Renommer la réunion')}><Icon name="pencil" /></button>
           <button class="btn ghost icon" class:on={m.confidential} onclick={toggleConfidential} title={m.confidential ? t('Confidentielle (cliquer pour lever)') : t('Marquer confidentielle')} aria-label={t('Réunion confidentielle')} aria-pressed={m.confidential}><Icon name="lock" /></button>
-          <button class="btn ghost icon" onclick={remove} title={t('Supprimer')} aria-label={t('Supprimer la réunion')}><Icon name="trash" /></button>
+          <!-- The meeting being listened to cannot be deleted: listening never stops on its own. -->
+          <button class="btn ghost icon" onclick={remove} disabled={m.status === 'live'} title={m.status === 'live' ? t('Arrêtez l’écoute pour supprimer cette réunion') : t('Supprimer')} aria-label={t('Supprimer la réunion')}><Icon name="trash" /></button>
         </div>
       </div>
       {#if detail.import}

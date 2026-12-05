@@ -16,9 +16,14 @@ impl Db {
         })
     }
 
-    /// Deletes every meeting and project. Returns the ids of the deleted meetings.
+    /// Deletes every meeting and project, refused while a meeting is being listened to (listening
+    /// never stops on its own). Returns the ids of the deleted meetings.
     pub(crate) fn delete_all(&self) -> Result<Vec<String>> {
-        self.tx(|t| {
+        self.try_tx(|t| {
+            let live: bool = t.query_row("SELECT EXISTS (SELECT 1 FROM meetings WHERE status='live')", [], |r| r.get(0))?;
+            if live {
+                bail!("arrêtez l'écoute avant de tout supprimer");
+            }
             let ids = {
                 let mut st = t.prepare("SELECT id FROM meetings")?;
                 let rows = st.query_map([], |r| r.get(0))?;

@@ -410,7 +410,7 @@ fn connecteurs_non_bloquables() {
 #[test]
 fn suppression_en_cascade() {
     let db = Db::open_in_memory().unwrap();
-    db.insert_meeting(&meeting("m1", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m1", "Daily") }).unwrap();
     db.insert_segment(&seg("m1", "me", "bonjour", false)).unwrap();
     db.add_note("m1", "note", "user").unwrap();
     let _withdrawn = db.delete_meeting("m1").unwrap();
@@ -826,7 +826,7 @@ fn shared_meetings_migration() {
     assert!(db.meeting_import("m").unwrap().is_none(), "the user's own meeting");
     let _withdrawn = db.delete_meeting("m").unwrap();
     assert!(db.share_row(&share_id).unwrap().is_none(), "deleted with its meeting");
-    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m2", "Daily") }).unwrap();
     db.meeting_share_id("m2").unwrap();
     db.delete_all().unwrap();
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
@@ -899,7 +899,7 @@ fn meeting_merges_migration() {
     assert_eq!((row.meeting_id.as_str(), row.merged), ("m", true));
     let _withdrawn = db.delete_meeting("m").unwrap();
     assert!(db.share_row("c0ffee00-0000-4000-8000-000000000001").unwrap().is_none(), "deleted with its meeting");
-    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m2", "Daily") }).unwrap();
     db.with(|c| c.execute("INSERT INTO meeting_merges (share_id, meeting_id, merged_at, exported_at) VALUES ('s', 'm2', 'x', 'y')", []))
         .unwrap();
     db.delete_all().unwrap();
@@ -1245,7 +1245,7 @@ fn texts_of_another_version_are_still_read() {
 fn typed_values_are_stored_as_their_texts() {
     let db = Db::open_in_memory().unwrap();
     let column = |sql: &str| db.with(|c| c.query_row(sql, [], |r| r.get::<_, String>(0))).unwrap();
-    db.insert_meeting(&meeting("m", "Point Nova")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m", "Point Nova") }).unwrap();
     db.add_action("m", None, "Publier la note", None).unwrap();
     let action = db.actions("m").unwrap()[0].id;
     for status in CheckStatus::ALL {
@@ -1254,7 +1254,7 @@ fn typed_values_are_stored_as_their_texts() {
     }
     for mode in CorrelationMode::ALL {
         let _withdrawn = db.delete_meeting("m").unwrap();
-        db.insert_meeting(&Meeting { correlation: Some(mode), ..meeting("m", "Point Nova") }).unwrap();
+        db.insert_meeting(&Meeting { correlation: Some(mode), status: "done".into(), ..meeting("m", "Point Nova") }).unwrap();
         assert_eq!(column("SELECT correlation FROM meetings"), mode.as_str());
     }
     for kind in JobKind::ALL {
