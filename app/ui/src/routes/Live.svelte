@@ -36,8 +36,10 @@
   const inPerson = $derived(meeting?.call_app === ROOM);
   // Micro choisi débranché : le sidecar a repris le micro par défaut (liste relue à chaque réunion).
   let inputs = $state<AudioDevice[]>([]);
+  // The id, not the meeting: each `steno://live` event (sound levels, several a second) brings a new object.
+  const meetingId = $derived(meeting?.id ?? null);
   $effect(() => {
-    if (!meeting?.id || !prefs.inputDevice) return;
+    if (!meetingId || !prefs.inputDevice) return;
     api.listAudioDevices().then((d) => (inputs = d.inputs)).catch(() => {});
   });
   const micGone = $derived(isDeviceMissing(prefs.inputDevice, inputs));

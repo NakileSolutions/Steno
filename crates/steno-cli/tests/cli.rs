@@ -850,6 +850,26 @@ fn ask_historique_sans_ia_puis_avec() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("verrou de créneau"));
 }
 
+/// `--no-ai` never reaches the agent, and `--meeting` is never dropped silently: both
+/// combinations that cannot be honoured are usage errors (code 2) before anything runs.
+#[test]
+fn ask_refuses_options_it_cannot_honour() {
+    let h = home();
+    let log = h.join("fake-claude-ask-options.log");
+    let _ = std::fs::remove_file(&log);
+    for args in [
+        &["ask", "--croisee", "--no-ai", "verrou de créneau"][..],
+        &["ask", "--meeting", "some-id", "où en est Nova ?"][..],
+        &["ask", "--meeting", "some-id", "--no-ai", "où en est Nova ?"][..],
+    ] {
+        let out = steno(h).args(args).env("FAKE_CLAUDE_LOG", &log).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert!(out.stdout.is_empty(), "{args:?}: {}", String::from_utf8_lossy(&out.stdout));
+        assert!(!log.exists(), "{args:?}: the agent was called");
+    }
+}
+
 #[test]
 fn crochet_de_politique() {
     let h = home();
