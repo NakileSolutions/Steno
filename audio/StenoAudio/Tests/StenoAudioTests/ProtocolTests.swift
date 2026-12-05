@@ -112,6 +112,7 @@ final class ProtocolTests: XCTestCase {
             .retranscribeFailed: "retranscribe_failed", .wakeTestFailed: "wake_test_failed",
         ]
         for (code, raw) in expected { XCTAssertEqual(code.rawValue, raw) }
+        XCTAssertEqual(ErrorCode.recordingFailed.rawValue, "recording_failed")
     }
 
     func testDevicesEncoding() throws {

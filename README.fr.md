@@ -426,6 +426,11 @@ suivante pour `update.log`).
 | Raccourcis | ⌃⌥S démarrer/arrêter · ⌃⌥Espace aparté (maintenir) · ⌃⌥N note rapide (Linux : Ctrl+Alt+…, ou `steno-app --toggle / --aside / --note` liés dans les réglages du bureau) |
 | CLI | `steno ask "qu'a-t-on décidé sur l'export ?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno export-project <id> [--transcript] [--password-file <fichier>] [--out <dossier>]` · `steno import <fichier>.steno [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno import <fichier>.steno --merge-into <id de réunion>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dossier> [--transcript] [--password-file <fichier>]` · `steno import <fichier>.zip [--project <id>] [--confidential] [--update] [--password-file <fichier>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
 
+`steno ask` ne sort avec 0 que s'il a affiché une réponse : 1 quand il n'y en a pas (échec de
+l'agent, demande annulée, délai dépassé), 3 quand la demande est refusée par principe (réunion ou
+projet confidentiel, IA locale seule, publication à l'extérieur) ; `steno ask "…" > reponse.md && …`
+s'arrête donc là.
+
 Donner à votre agent l'accès aux réunions, en lecture seule : `steno skill install` (ou
 Réglages → Agent → « Sténo dans votre agent »). Le skill est copié dans `~/.claude/skills` et
 `~/.agents/skills`, et le serveur MCP `steno` est déclaré dans Claude Code, Codex et Gemini CLI ;

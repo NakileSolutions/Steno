@@ -8,7 +8,7 @@
   import { sidecarLabel } from '../lib/sidecar';
   import type { AudioDevice } from '../lib/types';
   import { noteVoice, prefs, searchVoice, stopHint } from '../lib/prefs.svelte';
-  import { href, navigate } from '../lib/router.svelte';
+  import { href } from '../lib/router.svelte';
   import type { Request, Segment, Speaker } from '../lib/types';
   import { clockDuration, timeS } from '../lib/format';
   import { insertChrono } from '../lib/group';
@@ -25,6 +25,8 @@
   import { SegmentDeletes } from '../lib/segmentDeletes.svelte';
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
+  import { requestStop } from '../lib/stop.svelte';
+  import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
   import { apiError } from '../lib/errors';
 
@@ -82,7 +84,8 @@
 
   // Pendant l'écoute, sans projet : projet probable proposé (titre, ou habitude jour / heure / app).
   let meetingSuggestion = $state<{ meetingId: string; projectId: number } | null>(null);
-  let suggestionDismissed = $state<string | null>(null);
+  // Kept outside the component: hidden for the meeting even after leaving the Live screen.
+  let suggestionDismissed = $state<string | null>(dismissedFor('project'));
   // Only the meeting and its project matter: the live state changes several times a second.
   const suggestKey = $derived(meeting && !meeting.project_id && s.state !== 'processing' ? meeting.id : null);
   $effect(() => {
@@ -282,39 +285,19 @@
     }
   }
   let ctxOpen = $state(false);
-  let ctxMode = $state<'stop' | 'edit'>('edit');
-  /** Arrêt depuis la fenêtre : propose d'abord contexte, documents et format (sauf réunion confidentielle). */
+  /** Stop from the window: context, documents and format first if the setting asks for it (`stop.svelte.ts`). */
   async function askStop() {
-    if (!meeting?.confidential) {
-      try {
-        const st = await api.getSettings();
-        if (st.report?.ask_context_on_stop) {
-          ctxMode = 'stop';
-          ctxOpen = true;
-          return;
-        }
-      } catch {
-        // Réglages illisibles : arrêt direct.
-      }
-    }
-    await stop();
-  }
-  function openContext() {
-    ctxMode = 'edit';
-    ctxOpen = true;
-  }
-  async function stop() {
     busy = true;
-    const id = meeting?.id;
     try {
-      await api.stopMeeting();
-      // Page de la réunion : compte à rebours de la rédaction, contexte et documents à portée.
-      if (id) navigate(`/meetings/${id}`);
+      await requestStop();
     } catch (e) {
       toastError(e);
     } finally {
       busy = false;
     }
+  }
+  function openContext() {
+    ctxOpen = true;
   }
   async function togglePause() {
     busy = true;
@@ -326,6 +309,13 @@
     } finally {
       busy = false;
     }
+  }
+
+  /** Hides the project suggestion for the current meeting, including the next time the Live screen opens. */
+  function dismissSuggestion() {
+    if (!meeting) return;
+    suggestionDismissed = meeting.id;
+    dismissBanner('project', meeting.id);
   }
 
   // Rappel RGPD : prévenir les participants au début de chaque écoute (une fois par réunion).
@@ -419,7 +409,7 @@
           <Icon name="project" size={15} />
           <p class="grow">{t('Cette réunion fait-elle partie du projet « {name} » ?', { name: offeredProject })}</p>
           <button class="btn sm primary" onclick={() => meetingSuggestion && changeProject(String(meetingSuggestion.projectId))}>{t('Ajouter au projet')}</button>
-          <button class="btn sm ghost icon" onclick={() => (suggestionDismissed = meeting?.id ?? null)} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
+          <button class="btn sm ghost icon" onclick={dismissSuggestion} title={t('Non')} aria-label={t('Ignorer la suggestion de projet')}><Icon name="x" size={13} /></button>
         </div>
       {/if}
       {#if showConsent}
@@ -475,7 +465,7 @@
       {#if active}<p class="stophint"><Icon name="info" size={13} />{stopHint()}</p>{/if}
       {#if s.last_error}<p class="err small"><Icon name="warn" size={13} />{s.last_error}</p>{/if}
     </header>
-    <ContextDialog meetingId={meeting.id} mode={ctxMode} bind:open={ctxOpen} onstop={stop} />
+    <ContextDialog meetingId={meeting.id} mode="edit" bind:open={ctxOpen} />
 
     <div class="body">
       <section class="tx" aria-label={t('Transcription en direct')}>
@@ -638,8 +628,8 @@
   .ttl h1 { font: 650 21px/1.25 var(--font-display); letter-spacing: -0.02em; margin-top: 2px; }
   .sub { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta); color: var(--text-2); }
   .st { font-weight: 650; font-size: var(--fs-micro); letter-spacing: 0.06em; text-transform: uppercase; }
-  .st.listening { color: var(--live); }
-  .st.paused { color: var(--warn); }
+  .st.listening { color: var(--live-text); }
+  .st.paused { color: var(--warn-text); }
   .st.processing { color: var(--accent-text); }
   .chip {
     display: inline-flex;

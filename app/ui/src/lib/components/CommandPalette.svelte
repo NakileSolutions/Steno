@@ -5,8 +5,8 @@
   import { api } from '../api';
   import { navigate } from '../router.svelte';
   import { live } from '../live.svelte';
-  import { isListening, formatShortcut } from '../listening';
-  import { prefs } from '../prefs.svelte';
+  import { isListening } from '../listening';
+  import { toggleShortcut } from '../prefs.svelte';
   import { recent } from '../meetings.svelte';
   import { opened } from '../opened.svelte';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../sections';
@@ -16,6 +16,7 @@
   import type { MeetingSummary } from '../types';
   import { pickable, projects } from '../projects.svelte';
   import { pickStenoFile } from '../stenoFiles.svelte';
+  import { requestStop } from '../stop.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
 
@@ -94,7 +95,7 @@
 
   async function startStop() {
     try {
-      if (isListening(live.s)) await api.stopMeeting();
+      if (isListening(live.s)) await requestStop();
       else {
         await api.startMeeting();
         go('/live');
@@ -122,7 +123,7 @@
   }
 
   const listening = $derived(isListening(live.s));
-  const toggleKey = $derived(formatShortcut(prefs.toggle));
+  const toggleKey = $derived(toggleShortcut());
 
   const actions = $derived.by((): Item[] => {
     const items: Item[] = [

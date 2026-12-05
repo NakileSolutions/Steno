@@ -824,6 +824,8 @@ test('assistant de premier lancement', async ({ page }) => {
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Connecteurs' })).toBeVisible();
   await expect(page.getByText('atlassian')).toBeVisible();
+  await expect(page.getByText('Connexion requise', { exact: true })).toBeVisible();
+  await expect(page.getByText('needs_auth')).toHaveCount(0);
   await expect(page.getByText(/connecteur masqué/)).toBeVisible();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Mot d’appel' })).toBeVisible();
@@ -956,12 +958,20 @@ test('option : fenêtre de contexte à l’arrêt, Entrée pour arrêter directe
   await open(page, '/live');
   await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
   const live = main(page);
-  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   const dlg = page.getByRole('dialog', { name: 'Arrêter l’écoute' });
+  // The sidebar button, from another screen, proposes it too (#478).
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await nav(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
+  await dlg.getByRole('button', { name: 'Continuer l’écoute' }).click();
+  await expect(dlg).toBeHidden();
+  await nav(page).locator('a.live-card').click();
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
   await expect(dlg).toHaveAccessibleDescription(/^Rien n’est obligatoire/);
   await page.keyboard.press('Enter');
   await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/meetings\/./);
 });
 
 test('réglages : formats de compte rendu perso', async ({ page }) => {
@@ -1144,10 +1154,12 @@ test.describe('Linux', () => {
 test.describe('Linux : panneau de la barre d’état', () => {
   test.use({ viewport: { width: 360, height: 520 } });
 
-  test('raccourci en Ctrl+Alt', async ({ page }) => {
+  // The mock reports Wayland, where the app's global shortcuts do nothing: none is advertised (#420).
+  test('Wayland: the stop hint does not name the global shortcut', async ({ page }) => {
     await page.goto('/?platform=linux#/tray');
     await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
-    await expect(page.getByText('Pour arrêter : bouton, Ctrl+Alt+S, ou dites « Sténo, arrête l’écoute »')).toBeVisible();
+    await expect(page.getByText('Pour arrêter : bouton, ou dites « Sténo, arrête l’écoute »', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ctrl\+Alt\+S/)).toHaveCount(0);
   });
 });
 

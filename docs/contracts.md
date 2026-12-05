@@ -296,8 +296,14 @@ command and every message against both sides. How the core reads the sidecar's l
   à chaque branchement / débranchement, et en réponse à `{"cmd":"devices"}`.
 - Code `device_missing` (récupérable) : le micro demandé est absent ; le sidecar utilise le
   micro par défaut et le dit dans `message`.
+- Code `recording_failed` (recoverable): with `start.keep_audio`, the meeting audio is not
+  recorded: `me.wav` / `them.wav` cannot be created (or `audio_dir` is missing), or a write fails
+  during the meeting (disk full, folder removed, 4 GiB WAV limit, about 37 hours). Sent at most
+  once per capture session, as soon as it happens; capture and live transcription go on, and the
+  end-of-meeting retranscription and diarization only cover what was written. The core shows a
+  notification (« Audio de la réunion non enregistré ») that opens the live screen.
 - Codes d'erreur : `mic_denied`, `system_audio_denied`, `tap_failed`, `device_changed`, `device_missing`,
-  `asr_failed`, `model_missing`, `bad_command`, `diarize_failed`, `retranscribe_failed`,
+  `recording_failed`, `asr_failed`, `model_missing`, `bad_command`, `diarize_failed`, `retranscribe_failed`,
   `wake_test_failed`.
 - The `error` event does not say which command it answers: a failed `diarize`, `retranscribe` or
   `wake_test` carries its own code (`diarize_failed`, `retranscribe_failed`, `wake_test_failed`,
@@ -952,6 +958,8 @@ type AudioDevice = { id: string; name: string; default: boolean;
   transport: "builtin" | "usb" | "bluetooth" | "virtual" | "aggregate" | "other" };
 type Connector = { id: number; provider: string; name: string; status: string; detected_at: string;
   use_live: boolean; use_correlation: boolean; write_blockable: boolean };
+  /* status: "connected" | "needs_auth" | "pending" | "failed" | "configured" | "absent" | "unknown";
+     the UI shows a translated label, and "Unknown (token)" for any other value */
 type Repo = { id: number; label: string; path: string; use_live: boolean; use_correlation: boolean;
   exclude_globs: string };
 type WakeCheck = { warnings: string[]; errors: string[]; syllables: number;
