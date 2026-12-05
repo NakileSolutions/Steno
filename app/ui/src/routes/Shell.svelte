@@ -6,10 +6,11 @@
   import { prefs } from '../lib/prefs.svelte';
   import { recent, initRecent } from '../lib/meetings.svelte';
   import { initProjects } from '../lib/projects.svelte';
-  import { markOpened } from '../lib/opened.svelte';
+  import { markOpened, initOpened } from '../lib/opened.svelte';
   import { updates, initUpdates, updateBadge } from '../lib/updates.svelte';
   import { api, isTauri } from '../lib/api';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../lib/sections';
+  import { documentTitle, focusView } from '../lib/viewFocus';
   import { clockDuration, relDay } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import { SidebarController, readCollapsed, writeCollapsed, type SidebarState } from '../lib/sidebar';
@@ -30,7 +31,7 @@
   import Actions from './Actions.svelte';
   import Projects from './Projects.svelte';
   import Settings from './Settings.svelte';
-  import { t } from '../lib/i18n.svelte';
+  import { t, tn } from '../lib/i18n.svelte';
 
   // ---- Barre latérale : déployée / réduite (mémorisé), aperçu flottant au survol du bord ----
   const storage = (() => {
@@ -117,12 +118,26 @@
   onMount(() => {
     initRecent();
     initProjects();
+    initOpened();
     // `.steno` files opened from the OS (double-click, "Open with"), also those received at
     // launch, before this screen was ready.
     return initOpenedFiles();
   });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
+  });
+
+  // ---- Change of screen: the window title names the view, the focus goes to its heading ----
+  let viewEl = $state<HTMLElement>();
+  $effect(() => {
+    document.title = documentTitle(router.route);
+  });
+  let shownSection: string | undefined;
+  $effect(() => {
+    const next = section;
+    // Not on the first screen: the focus stays where the browser put it.
+    if (shownSection !== undefined && next !== shownSection) tick().then(() => focusView(viewEl));
+    shownSection = next;
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -265,8 +280,8 @@
         >
           <Icon name={item.icon} size={17} />
           <span class="grow ellipsis">{t(item.label)}</span>
-          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-label={t('Écoute en cours')}></span>{/if}
-          {#if item.id === 'live' && s.pending_requests > 0}<span class="count">{s.pending_requests}</span>{/if}
+          {#if item.id === 'live' && s.state === 'listening'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Écoute en cours')}</span>{/if}
+          {#if item.id === 'live' && s.pending_requests > 0}<span class="count" aria-hidden="true">{s.pending_requests}</span><span class="sr-only">{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
           {#if !(item.id === 'live' && (s.state === 'listening' || s.pending_requests > 0))}<span class="kbd-hint" aria-hidden="true">{modKey}{i + 1}</span>{/if}
         </a>
 
@@ -290,7 +305,7 @@
             <li>
               <a class="subitem" class:active={currentMeeting === m.id} href={href(`/meetings/${m.id}`)} aria-current={currentMeeting === m.id ? 'page' : undefined}>
                 <span class="grow ellipsis">{m.title ?? t('Sans titre')}</span>
-                {#if m.status === 'live'}<span class="dot live small-dot"></span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
+                {#if m.status === 'live'}<span class="dot live small-dot" aria-hidden="true"></span><span class="sr-only">{t('Réunion en cours')}</span>{:else}<span class="when tnum">{relDay(m.started_at)}</span>{/if}
               </a>
             </li>
           {/each}
@@ -318,7 +333,7 @@
 
   <main class="content">
     {#key section}
-      <div class="view">
+      <div class="view" bind:this={viewEl}>
         {#if section === 'live'}
           <Live />
         {:else if section === 'search'}
@@ -543,7 +558,7 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.2);
   }
   .item.active :global(.icon) { opacity: 1; color: var(--side-accent); }
-  .kbd-hint { font-size: 11px; color: var(--side-text-3); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
+  .kbd-hint { font-size: 11px; color: var(--side-text); opacity: 0; transition: opacity var(--t-fast) var(--ease); font-variant-numeric: tabular-nums; }
   .item:hover .kbd-hint { opacity: 1; }
   .item:focus-visible, .subitem:focus-visible, .collapse:focus-visible, .live-card:focus-visible, .start:focus-visible, .cmdk:focus-visible, .tb-btn:focus-visible, .tb-live:focus-visible {
     outline: 2px solid var(--side-accent);
@@ -571,7 +586,7 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--side-text-3);
+    color: var(--side-text-2);
   }
   .recents { list-style: none; margin: 0; padding: 0; }
   .recents .subitem { padding: 0 10px; height: 30px; }
@@ -589,7 +604,7 @@
   }
   .subitem:hover { background: var(--side-hover); color: var(--side-text); }
   .subitem.active { color: #fff; background: rgba(255, 255, 255, 0.08); }
-  .when { font-size: 11px; color: var(--side-text-3); flex: none; }
+  .when { font-size: 11px; color: var(--side-text-2); flex: none; }
 
   .foot { flex: none; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
   .upd {
@@ -624,22 +639,25 @@
     height: 36px;
     border-radius: 10px;
     border: 0;
-    background: linear-gradient(180deg, #6573f6, #4f5ee8);
+    background: linear-gradient(180deg, #5767ee, #4351dc);
     color: #fff;
     font: inherit;
     font-weight: 600;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px -4px rgba(79, 94, 232, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    transition: filter var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+    transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
-  .start:hover:not(:disabled) { filter: brightness(1.08); }
-  .start:active:not(:disabled) { transform: scale(0.985); filter: brightness(0.96); }
+  /* White label at 4.5:1 or more on every part of the gradient (WCAG 1.4.3, #273): hover and press
+     darken the background; a brightness filter would lighten it, or dim the label too. */
+  .start:hover:not(:disabled) { background: linear-gradient(180deg, #4a59e2, #3846cc); }
+  .start:active:not(:disabled) { transform: scale(0.985); }
+  .start:not(.stop):active:not(:disabled) { background: linear-gradient(180deg, #4351dc, #333fc0); }
   .start.stop {
     background: rgba(255, 99, 105, 0.1);
     color: #ffb1b4;
     box-shadow: inset 0 0 0 1px rgba(255, 99, 105, 0.4);
     font-weight: 500;
   }
-  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); filter: none; }
+  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); }
   .stopsq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
   .start:disabled { opacity: 0.5; }
 

@@ -15,6 +15,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run it replaces, so the macOS runner and the .deb
+# build are not spent on a superseded commit. Runs on main are never cancelled: each merged
+# commit keeps its own result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Rust, Clippy and rustdoc warnings fail the build, and so do Cargo's own lints
 # (unused_dependencies, missing_lints_inheritance), which `-D warnings` does not reach.
 env:
@@ -23,14 +30,14 @@ env:
 jobs:
   linux:
     # Required status check: this exact name must stay in sync with .github/rulesets/main.json
-    # (required_status_checks). It will be renamed together with the ruleset.
+    # (required_status_checks) until the ruleset requires the `CI` job at the end of this file.
     name: Tests (cœur, CLI, politique lecture seule, UI)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
@@ -45,11 +52,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
-      - name: System dependencies (Tauri app, Linux audio sidecar, test sound server)
+      - name: System dependencies (Tauri app, Linux audio sidecar, test sound server, update signature tests)
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
-            libpulse-dev meson ninja-build clang libclang-dev pulseaudio pulseaudio-utils
+            libpulse-dev meson ninja-build clang libclang-dev pulseaudio pulseaudio-utils openssh-client
       - name: Test sound server (virtual outputs and microphone)
         run: |
           pulseaudio -D --exit-idle-time=-1
@@ -60,6 +67,10 @@ jobs:
       - name: UI (dependencies, checks, unit tests, build)
         working-directory: app/ui
         run: npm ci && npm run check && npm run test:unit && npm run build
+      # The checkout has no tags: updates::tests::real_version_tag_verified checks the embedded
+      # release key against this published, signed tag, and fails without it.
+      - name: Release tag for the update signature test
+        run: git fetch --depth=1 --no-tags origin tag v0.2.2
       - name: Rust tests (unit, CLI functional, acceptance with the fake agent, command conformance)
         run: make sidecar-placeholder && cargo test --workspace --locked
       - name: The local AI helper holds no network code
@@ -92,7 +103,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -160,7 +171,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
@@ -177,12 +188,31 @@ jobs:
           cache-dependency-path: app/ui/package-lock.json
       - name: Build packages
         run: make deps
+      - name: Desktop entries are valid
+        # Placeholders replaced as `make install` (sed) and the .deb (Tauri's template) do.
+        # desktop-file-validate exits 0 on hints (such as several main categories, which
+        # list the app more than once in menus): any output fails the step.
+        run: |
+          sudo apt-get install -y desktop-file-utils
+          mkdir -p "$RUNNER_TEMP/desktop"
+          sed -e 's|@EXEC@|/usr/lib/steno/steno-app|g' packaging/linux/steno.desktop > "$RUNNER_TEMP/desktop/steno.desktop"
+          sed -e 's|{{exec}}|steno-app|g; s|{{icon}}|steno-app|g' packaging/linux/steno-deb.desktop > "$RUNNER_TEMP/desktop/steno-deb.desktop"
+          if grep -n -e '@EXEC@' -e '{{' "$RUNNER_TEMP"/desktop/*.desktop; then
+            echo "::error::a desktop entry has a placeholder this check does not replace"; exit 1
+          fi
+          out=$(desktop-file-validate "$RUNNER_TEMP"/desktop/*.desktop 2>&1) || { echo "$out"; exit 1; }
+          if [ -n "$out" ]; then echo "$out"; exit 1; fi
       - name: .deb package (app, sidecar, CLI)
         run: make deb
-      - name: Package installs and sidecar responds
+      - name: Package installs and its programs start
         run: |
           sudo apt-get install -y ./target/release/bundle/deb/*.deb
-          steno-audio --version && steno --help >/dev/null
+          # Every shared library the app and the sidecar link must be found. `steno-app
+          # --version` loads them all and exits before any window starts (no display needed).
+          if ldd /usr/bin/steno-app /usr/bin/steno-audio | grep 'not found'; then
+            echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
+          fi
+          steno-app --version && steno-audio --version && steno --help >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: steno-deb
@@ -223,7 +253,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
           components: clippy
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -237,3 +267,21 @@ jobs:
       # just built what the workspace embeds (app/ui/dist and the sidecar binary).
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # The one check the main ruleset should require: it passes only when every job above
+  # succeeded or was skipped (macos, by the path filter). A failed or cancelled job, including
+  # `changes` (whose failure skips macos), fails it. `always()` makes it run, and report, even
+  # then: a skipped required check would count as passed. List every new job in `needs`.
+  ci-ok:
+    name: CI
+    if: always()
+    needs: [linux, lint, msrv, deb, changes, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" >/dev/null

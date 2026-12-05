@@ -13,6 +13,7 @@
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import Meter from '../lib/components/Meter.svelte';
+  import LiveAnnouncer from '../lib/components/LiveAnnouncer.svelte';
   import { t, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects, suggestedProject } from '../lib/projects.svelte';
 
@@ -37,6 +38,13 @@
     });
   });
   const startProject = () => (project ? Number(project) : null);
+  // Projects created, renamed, archived or deleted since the panel was mounted (it lives as long
+  // as its window): reload the picker, and drop a choice it no longer offers rather than start
+  // the meeting in an archived or deleted project.
+  async function reloadProjects() {
+    await loadProjects();
+    if (project && !pickable(projects.list).some((p) => String(p.id) === project)) project = '';
+  }
 
   async function loadRecent() {
     try {
@@ -53,8 +61,12 @@
         if (i >= 0) recent[i] = r;
         else loadRecent();
       }),
-      // Meeting switched to confidential or deleted: its requests leave the list.
-      onEvent('steno://meetings', () => loadRecent()),
+      // Meeting switched to confidential or deleted: its requests leave the list. Also sent when
+      // a project changes.
+      onEvent('steno://meetings', () => {
+        loadRecent();
+        void reloadProjects();
+      }),
       onEvent('steno://live', (st) => {
         const c = st.meeting?.confidential ?? false;
         if (c !== confidential) {
@@ -107,16 +119,21 @@
     }
   }
 
+  // A question being sent: a second Enter before the core answers would queue it twice.
+  let sending = $state(false);
   async function ask(e: SubmitEvent) {
     e.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       await api.ask(q, active ? m?.id : undefined);
       query = '';
       loadRecent();
     } catch (err) {
       toastError(err);
+    } finally {
+      sending = false;
     }
   }
 
@@ -126,6 +143,7 @@
 </script>
 
 <div class="tray">
+  <LiveAnnouncer />
   <header class="th">
     <span class="tlogo"><Logo size={16} /></span>
     <span class="name">Sténo</span>
@@ -171,7 +189,7 @@
             aria-label={s.mic_muted ? t('Rétablir votre micro dans Sténo') : t('Couper votre micro dans Sténo')}
           ><Icon name={s.mic_muted ? 'micoff' : 'mic'} size={15} /></button>
           <label class="check small conf" title={t('Aucun appel à l’IA pour cette réunion')}>
-            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => api.setLiveConfidential(e.currentTarget.checked).catch(toastError)} />
+            <input class="switch" type="checkbox" role="switch" checked={!!m.confidential} onchange={(e) => { const input = e.currentTarget; api.setLiveConfidential(input.checked).catch((err) => { input.checked = !!live.s.meeting?.confidential; toastError(err); }); }} />
             {t('Confidentielle')}
           </label>
         </div>
@@ -214,7 +232,7 @@
     <Icon name="ask" size={15} />
     <AgentGate block align="start">
       {#snippet children(off)}
-        <input data-search bind:value={query} disabled={off} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
+        <input data-search bind:value={query} disabled={off} readonly={sending} aria-busy={sending} placeholder={t('Demander à Sténo…')} aria-label={t('Demande rapide')} />
       {/snippet}
     </AgentGate>
     <kbd>↩</kbd>
@@ -353,14 +371,14 @@
     margin: 12px 10px 4px;
     height: 36px;
     padding: 0 8px 0 11px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: 10px;
     background: var(--tray-surface);
     color: var(--text-3);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .ask:focus-within { border-color: var(--focus); box-shadow: var(--ring); color: var(--accent-text); }
+  .ask:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); color: var(--accent-text); }
   .ask input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
   .ask input::placeholder { color: var(--text-3); }
   .recent { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 6px; }

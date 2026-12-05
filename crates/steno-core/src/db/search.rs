@@ -74,7 +74,7 @@ impl Db {
         self.with(|c| {
             let mut out = vec![];
             let mut st = c.prepare(
-                "SELECT s.meeting_id, m.title, m.started_at, snippet(segments_fts, 0, '', '', '…', 16), s.ts \
+                "SELECT s.meeting_id, m.title, m.started_at, snippet(segments_fts, 0, '', '', '…', 16), s.ts, s.id \
                  FROM segments_fts JOIN segments s ON s.id = segments_fts.rowid JOIN meetings m ON m.id = s.meeting_id \
                  WHERE segments_fts MATCH ?1 AND s.private = 0 AND s.is_echo = 0 AND (?3 OR m.confidential = 0) \
                    AND (?4 IS NULL OR m.project_id = ?4) \
@@ -88,6 +88,7 @@ impl Db {
                     kind: "segment".into(),
                     snippet: r.get(3)?,
                     ts: r.get(4)?,
+                    segment_id: Some(r.get(5)?),
                 })
             })?;
             for h in rows {
@@ -107,6 +108,7 @@ impl Db {
                     kind: "report".into(),
                     snippet: r.get(3)?,
                     ts: None,
+                    segment_id: None,
                 })
             })?;
             for h in rows {

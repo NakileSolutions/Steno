@@ -46,6 +46,9 @@ pub(crate) struct Utterance {
     /// Position juste après le dernier échantillon.
     pub end_sample: usize,
     pub sample_rate: usize,
+    /// Seconds the wall clock had moved ahead of the sample clock when the utterance ended
+    /// (time the computer slept, which `t0`/`t1` do not count). Set by the pipeline.
+    pub clock_shift: f64,
 }
 
 impl Utterance {
@@ -215,6 +218,7 @@ impl UtteranceSegmenter {
                 start_sample: self.buffer_start,
                 end_sample: self.buffer_start + keep,
                 sample_rate: self.config.sample_rate,
+                clock_shift: 0.0,
             });
         }
         // La fin du tampon (silence) sert de pré-roll au prochain énoncé.
@@ -238,6 +242,7 @@ impl UtteranceSegmenter {
             start_sample: self.buffer_start,
             end_sample: self.buffer_start + cut,
             sample_rate: self.config.sample_rate,
+            clock_shift: 0.0,
         };
         self.buffer_start += cut;
         self.speech_samples = self.buffer.len();

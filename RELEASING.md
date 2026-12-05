@@ -72,7 +72,8 @@ public API, every 6 hours) and offer to install it:
 
 - **A package job fails**: the release stays an unpublished draft that users never see. Fix
   the cause if it is in the workflow environment and re-run the failed jobs; the draft is
-  reused.
+  reused. Both jobs build with the exact Rust version pinned in `release.yml`, so a re-run
+  uses the same compiler as the first attempt (CONTRIBUTING.md, "Rust version").
 - **The code itself is wrong**: never move or delete the tag. Delete the draft, fix it on
   `main`, and release the next patch version.
 - **Signed, not published** (answered no, or `gh` failed): run the script again, or publish
