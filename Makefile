@@ -42,7 +42,7 @@ PKG_CONFIG_LIBS := webkit2gtk-4.1 gtk+-3.0 ayatana-appindicator3-0.1 librsvg-2.0
 LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* \
   /usr/lib64/libclang*.so* /usr/local/lib/libclang*.so*
 
-.PHONY: deps deb test-swift all install check-prereqs ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
+.PHONY: deps deb test-swift all install check-prereqs check-no-package ui sidecar sidecar-placeholder llm cli app models test test-rust test-ui test-e2e serve dev simulate fixtures clean mcp-config
 
 all: app cli
 
@@ -157,7 +157,21 @@ app: check-prereqs ui sidecar llm
 models:
 	$(SIDECAR) --prefetch-models
 
-install: app cli models
+# Linux: a build from source next to the steno package (.deb) would leave two "Sténo" in the
+# applications menu (another desktop-file id), and ~/.local/bin/steno would come before the
+# packaged /usr/bin/steno in PATH. scripts/install.sh removes a build from source after
+# installing the package; this is the other direction. FORCE=1 installs anyway.
+check-no-package:
+ifneq ($(UNAME),Darwin)
+	@if [ -z "$(FORCE)" ] && dpkg-query -W -f='$${Status}' steno 2>/dev/null | grep -q 'install ok installed'; then \
+	  echo "❌ The steno package (.deb) is installed: make install would add a second Sténo to the"; \
+	  echo "   applications menu, and $(BIN_DIR)/steno would hide the packaged CLI."; \
+	  echo "   Remove the package first: sudo apt remove steno   (your data in ~/.local/share/Steno is kept)"; \
+	  echo "   or keep using it. To install the build from source anyway: make install FORCE=1"; exit 1; fi
+endif
+
+# check-no-package first: it stops before the build, which takes minutes.
+install: check-no-package app cli models
 ifeq ($(UNAME),Darwin)
 	mkdir -p $(APP_DIR)
 	rm -rf "$(APP_DIR)/Steno.app"

@@ -358,7 +358,11 @@ son de votre session.
 
 Paquet Debian à la place : `make deb` produit `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`) ; les modèles sont alors téléchargés au
-premier lancement.
+premier lancement. C'est l'un ou l'autre : `make install` s'arrête quand le paquet `steno` est
+installé (deux entrées « Sténo » dans le menu, et `~/.local/bin/steno` masquerait la CLI du
+paquet). Désinstallez d'abord le paquet (`sudo apt remove steno` ; vos données dans
+`~/.local/share/Steno` sont conservées), ou lancez `make install FORCE=1`. Installer le paquet
+avec `scripts/install.sh` supprime une version compilée auparavant.
 
 Particularités de Linux :
 - **Apps de visio** : client Teams non officiel (Teams for Linux), Slack, Zoom, Webex, Discord
