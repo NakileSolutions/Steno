@@ -5,6 +5,7 @@
   import { live, clock, STATE_LABEL } from '../lib/live.svelte';
   import { ROOM, callOffer, isListening, meetingCallChip } from '../lib/listening';
   import { isDeviceMissing, missingInputLabel } from '../lib/audio';
+  import { sidecarLabel } from '../lib/sidecar';
   import type { AudioDevice } from '../lib/types';
   import { consentToCopy, prefs, stopHint } from '../lib/prefs.svelte';
   import { href, navigate } from '../lib/router.svelte';
@@ -332,7 +333,7 @@
             {/if}
             {#if micGone}<span class="chip micgone" title={missingInputLabel(prefs.inputDeviceName, prefs.inputDevice)}><Icon name="mic" size={11} />{t('micro par défaut')}</span>{/if}
             {#if s.pending_requests}<span class="pend"><span class="spin" aria-hidden="true"></span>{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
-            {#if s.sidecar !== 'running'}<span class="warn">{t('Audio : {state}', { state: s.sidecar })}</span>{/if}
+            {#if s.sidecar !== 'running'}<span class="warn">{sidecarLabel(s.sidecar)}</span>{/if}
           </p>
           <h1 class="ellipsis">{meeting.title ?? t('Réunion sans titre')}</h1>
         </div>
