@@ -12,7 +12,7 @@
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
   import { confirmDialog, downloadText, promptDialog, toast, toastError } from '../lib/ui.svelte';
-  import { initial, speakerColor } from '../lib/components/speakers';
+  import { initial, ownerName, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
@@ -765,7 +765,7 @@
                     </div>
                   {/if}
                 </div>
-                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
+                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(ownerName(a))}</span>{/if}{ownerName(a)}</span>
                 <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{a.due ? shortDate(a.due) : ''}</span>
               </li>
             {/each}

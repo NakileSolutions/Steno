@@ -9,11 +9,13 @@ use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-/// An action followed by its meeting's title and start.
+/// An action followed by its meeting's title and start, then the name given to its owner's
+/// speaker in that meeting (`LEFT JOIN speakers s` on the owner's label).
 fn listed_action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
     let mut a = action_row(r)?;
     a.meeting_title = r.get(10)?;
     a.meeting_started_at = r.get(11)?;
+    a.owner_display_name = r.get(12)?;
     Ok(a)
 }
 
@@ -349,8 +351,9 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
-                 m.title, m.started_at \
+                 m.title, m.started_at, s.display_name \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                 LEFT JOIN speakers s ON s.meeting_id=a.meeting_id AND s.label=a.owner \
                  WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY m.started_at DESC, a.id",
             )?;
             let rows = st.query_map([project_id], listed_action_row)?;
@@ -362,8 +365,9 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
-                 m.title, m.started_at \
+                 m.title, m.started_at, s.display_name \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                 LEFT JOIN speakers s ON s.meeting_id=a.meeting_id AND s.label=a.owner \
                  WHERE (?1 IS NULL OR a.status=?1) \
                    AND (?2 IS NULL OR a.owner LIKE '%' || ?2 || '%') \
                    AND (?3 IS NULL OR m.started_at >= ?3) \

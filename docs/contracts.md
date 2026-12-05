@@ -823,6 +823,7 @@ type Decision = { id: number; meeting_id: string; text: string; created_at: stri
   replaced_in?: string | null /* meeting whose decision replaced this one */; replaced_by?: string | null };
 type Action = { id: number; meeting_id: string; owner: string | null; text: string; due: string | null;
   status: "open" | "done"; meeting_title?: string | null; meeting_started_at?: string;
+  owner_display_name?: string /* listed actions: name given to the owner's speaker label in its meeting */;
   check?: ActionCheck };
 // Agent check of an action (`check_project_actions`): a suggestion, never applied by itself.
 type ActionCheck = { status: "done" | "in_progress" | "not_started" | "unknown"; evidence: string;

@@ -346,6 +346,44 @@ fn actions_conservent_leur_etat() {
     assert_eq!(db.list_actions(&ActionFilter { status: Some("open".into()), ..Default::default() }).unwrap().len(), 1);
 }
 
+/// Listed actions carry the name given to their owner's speaker in their own meeting, so the
+/// Actions page, the project page and the brief show it as the meeting does (issue #463).
+#[test]
+fn listed_actions_carry_owner_speaker_name() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    for id in ["a", "b"] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        m.project_id = Some(nova);
+        db.insert_meeting(&m).unwrap();
+    }
+    let owned = |owner: &str| NewAction { owner: Some(owner.into()), text: format!("tâche de {owner}"), ..Default::default() };
+    db.replace_decisions_actions("a", &[], &[owned("Eux-2"), owned("Moi"), owned("Léa")]).unwrap();
+    db.replace_decisions_actions("b", &[], &[owned("Eux-2")]).unwrap();
+    db.rename_speaker("a", "Eux-2", "Sacha").unwrap();
+    db.rename_speaker("b", "Moi", "Camille").unwrap();
+
+    let names = |actions: Vec<Action>| {
+        let mut v: Vec<_> = actions.into_iter().map(|a| (a.meeting_id, a.owner.unwrap_or_default(), a.owner_display_name)).collect();
+        v.sort();
+        v
+    };
+    let expected = vec![
+        ("a".to_string(), "Eux-2".to_string(), Some("Sacha".to_string())),
+        ("a".into(), "Léa".into(), None),
+        ("a".into(), "Moi".into(), None),
+        // Another meeting's « Eux-2 » is another person.
+        ("b".into(), "Eux-2".into(), None),
+    ];
+    assert_eq!(names(db.list_actions(&ActionFilter::default()).unwrap()), expected);
+    assert_eq!(names(db.readable_open_actions(nova).unwrap()), expected);
+    // The meeting's own page has its speakers: its actions carry no name.
+    assert!(db.actions("a").unwrap().iter().all(|a| a.owner_display_name.is_none()));
+    // Sent only when there is one.
+    let json = serde_json::to_value(db.list_actions(&ActionFilter::default()).unwrap()).unwrap();
+    assert_eq!(json.as_array().unwrap().iter().filter(|a| a.get("owner_display_name").is_some()).count(), 1);
+}
+
 #[test]
 fn connecteurs_non_bloquables() {
     let db = Db::open_in_memory().unwrap();

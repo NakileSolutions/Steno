@@ -578,7 +578,8 @@ export function createMockBackend(): Backend {
 
   function actionWithMeeting(a: Action): Action {
     const s = meetings.find((m) => m.meeting.id === a.meeting_id);
-    return { ...clone(a), meeting_title: s?.meeting.title ?? null, meeting_started_at: s?.meeting.started_at };
+    const named = s?.speakers.find((p) => p.label === a.owner)?.display_name;
+    return { ...clone(a), meeting_title: s?.meeting.title ?? null, meeting_started_at: s?.meeting.started_at, ...(named ? { owner_display_name: named } : {}) };
   }
 
   function syllables(word: string): number {
