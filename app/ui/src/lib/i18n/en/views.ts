@@ -421,6 +421,7 @@ const en: Record<string, string> = {
   'Préparer': 'Prepare',
   'Aucune réunion à venir.': 'No upcoming meetings.',
   'Afficher les réunions de mon calendrier': 'Show meetings from my calendar',
+  'Autoriser l’accès au calendrier dans les Réglages Système': 'Allow calendar access in System Settings',
   '{n} invité': '{n} guest',
   '{n} invités': '{n} guests',
   'Réunion prévue': 'Planned meeting',
