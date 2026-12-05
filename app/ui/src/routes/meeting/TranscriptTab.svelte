@@ -13,6 +13,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
+  import { refocusAfterRemoval } from '../../lib/refocus';
   import { transcriptLang } from '../../lib/contentLang.svelte';
 
   // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
@@ -88,6 +89,12 @@
 
   /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
   const deletes = new SegmentDeletes();
+  let privateSwitch: HTMLInputElement | undefined = $state();
+  function removeSegment(id: number, index: number) {
+    deletes.remove(id);
+    // The focused button went with its sentence: focus the next sentence's, else the toolbar switch.
+    void refocusAfterRemoval(list, '[data-remove]', index, privateSwitch);
+  }
 
   const kept = $derived(segments.filter((s) => !deletes.hidden.has(s.id)));
   const visible = $derived(kept.filter((s) => !s.is_echo));
@@ -203,7 +210,7 @@
     {/each}
     <span class="grow"></span>
     <label class="check small priv-toggle" title={t('Les phrases dites en aparté ne sont jamais envoyées à l’IA')}>
-      <input class="switch" type="checkbox" role="switch" bind:checked={showPrivate} /> {t('Afficher les phrases privées')}{#if showPrivate && privateCount} ({privateCount}){/if}
+      <input class="switch" type="checkbox" role="switch" bind:this={privateSwitch} bind:checked={showPrivate} /> {t('Afficher les phrases privées')}{#if showPrivate && privateCount} ({privateCount}){/if}
     </label>
     <Menu icon="share" items={exportItems} title={t('Exporter la transcription (apartés exclus)')} />
   </div>
@@ -234,7 +241,7 @@
             {/if}
           </p>
         </div>
-        <button class="del" onclick={() => deletes.remove(s.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+        <button class="del" data-remove onclick={() => removeSegment(s.id, i)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}
   </ol>

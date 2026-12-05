@@ -507,7 +507,7 @@ test.describe('réglages', () => {
     await expect(rejected.getByText('creneau', { exact: true })).toBeVisible();
     await expect(rejected.getByText('scenario', { exact: true })).toBeVisible();
 
-    const variants = page.getByRole('group', { name: 'Variantes' });
+    const variants = page.getByRole('group', { name: 'Variantes', exact: true });
     await page.getByLabel('Variantes : ajouter').fill('inscrit');
     await page.getByLabel('Variantes : ajouter').press('Enter');
     await expect(page.getByText('« inscrit » refusée')).toBeVisible();
@@ -528,7 +528,7 @@ test.describe('réglages', () => {
 
   test('voice: changing the wake word flags the old one’s variants and removes them in one click (#480)', async ({ page }) => {
     await open(page, '/settings?section=voice');
-    const variants = page.getByRole('group', { name: 'Variantes' });
+    const variants = page.getByRole('group', { name: 'Variantes', exact: true });
     await expect(variants.getByRole('button', { name: 'Retirer stenau', exact: true })).toBeVisible();
     const remove = page.getByRole('button', { name: 'Retirer les variantes de « Sténo »' });
     await expect(remove).toHaveCount(0);
