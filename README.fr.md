@@ -467,7 +467,8 @@ configuration un serveur MCP local qui lance `steno mcp` ([docs/adapters.md](doc
   échec, ou dès la fin d'une réunion confidentielle (rétention réglable, 0 jour par défaut).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
-  pas de compte.
+  pas de compte. Tous les fichiers et dossiers que Sténo garde, et ceux que vous pouvez ajouter pour
+  le personnaliser : [`docs/files.md`](docs/files.md) (en anglais).
 - **Sauvegardes** (copies complètes de la base, droits 600) dans le dossier `backups/` à côté
   d'elle : une par jour d'utilisation, gardée 7 jours au plus (moins avec une rétention des
   transcriptions plus courte), et les deux dernières faites avant une mise à jour de la base.

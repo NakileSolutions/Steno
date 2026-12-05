@@ -440,7 +440,8 @@ running it again repairs a registration that still points to a former `steno` (a
   confidential meeting without a local summary ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
-  no account.
+  no account. Every file and folder Sténo keeps, and the ones you can add to customise it:
+  [`docs/files.md`](docs/files.md).
 - **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
   connectors, backups and logs, and rewrites the database so no deleted text is left in it.
   Settings are kept; Claude Code and Codex sessions are cleaned, not the history of other agent
