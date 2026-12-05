@@ -355,8 +355,44 @@ fn merge_paths(lists: &[&OsStr], extra: &[PathBuf]) -> OsString {
 /// `PATH` it already has, and an interactive shell would take over the terminal's foreground
 /// process group (Ctrl-C would reach the shell, not Sténo).
 fn login_shell_path() -> &'static OsStr {
-    static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
-    LOGIN_PATH.get_or_init(|| if has_controlling_terminal() { OsString::new() } else { probe_login_shell().unwrap_or_default() })
+    LOGIN_PATH.get_or_init(ask_login_shell)
+}
+
+fn ask_login_shell() -> OsString {
+    if has_controlling_terminal() { OsString::new() } else { probe_login_shell().unwrap_or_default() }
+}
+
+static LOGIN_PATH: OnceLock<OsString> = OnceLock::new();
+
+/// Asks the login shell for its `PATH` now, on a thread of its own, rather than at the first
+/// program lookup: `steno serve` and the app call it as they start (#375).
+pub fn warm_up_program_lookup() {
+    let spawned = std::thread::Builder::new().name("login-shell-path".into()).spawn(|| {
+        tracing::debug!("PATH: {} directories", std::env::split_paths(&effective_path()).count());
+    });
+    if let Err(e) = spawned {
+        tracing::debug!("login shell PATH asked at the first lookup: {e}");
+    }
+}
+
+/// Waits, off the async runtime, until the login shell's `PATH` is known. The probe can take up
+/// to [`LOGIN_SHELL_TIMEOUT`]: an async function about to look a program up calls this first,
+/// so the probe (or a wait for the one [`warm_up_program_lookup`] started) never holds a Tokio
+/// worker that sidecar events and agent output share (#375). Immediate once it is known.
+pub(crate) async fn program_lookup_ready() {
+    init_off_runtime(&LOGIN_PATH, ask_login_shell).await;
+}
+
+/// Fills `cell` with `init` on Tokio's blocking pool, unless it is already filled.
+async fn init_off_runtime(cell: &'static OnceLock<OsString>, init: fn() -> OsString) {
+    if cell.get().is_none()
+        && let Err(e) = tokio::task::spawn_blocking(move || {
+            cell.get_or_init(init);
+        })
+        .await
+    {
+        tracing::debug!("login shell PATH: {e}");
+    }
 }
 
 fn has_controlling_terminal() -> bool {
@@ -586,6 +622,34 @@ mod tests {
         assert!(system_only.iter().all(|d| !d.starts_with("/home/ines")));
         assert_eq!(standard_dirs(Some(OsStr::new(""))), system_only);
         assert_eq!(standard_dirs(Some(OsStr::new("relative/home"))), system_only);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn program_lookup_waits_off_the_async_runtime() {
+        // A slow login shell (up to 10 s) must not stall the runtime the live session and agent
+        // output share: on a single-threaded one, another task keeps running meanwhile (#375).
+        static SLOW: OnceLock<OsString> = OnceLock::new();
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        init_off_runtime(&SLOW, || {
+            std::thread::sleep(Duration::from_millis(300));
+            "/opt/made-up/bin".into()
+        })
+        .await;
+        assert_eq!(SLOW.get().map(OsString::as_os_str), Some(OsStr::new("/opt/made-up/bin")));
+        assert!(ticks.load(std::sync::atomic::Ordering::SeqCst) >= 5, "the runtime stalled during the probe");
+        // Known: no second probe.
+        init_off_runtime(&SLOW, || unreachable!("asked twice")).await;
+        ticker.abort();
+        // The real one: known once it returns.
+        program_lookup_ready().await;
+        assert!(LOGIN_PATH.get().is_some());
     }
 
     #[test]
