@@ -44,6 +44,12 @@ enum ErrorCode: String, Codable, Equatable {
     case asrFailed = "asr_failed"
     case modelMissing = "model_missing"
     case badCommand = "bad_command"
+    /// A `diarize` command failed (audio file missing, models unavailable, processing error).
+    case diarizeFailed = "diarize_failed"
+    /// A `retranscribe` command failed (model unavailable or unsupported language).
+    case retranscribeFailed = "retranscribe_failed"
+    /// A `wake_test` command failed (microphone or recognizer unavailable, transcription error).
+    case wakeTestFailed = "wake_test_failed"
 }
 
 struct SegmentPayload: Equatable {

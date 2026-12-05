@@ -46,13 +46,13 @@
     gap: 4px;
     padding: 4px;
     min-height: 30px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     border-radius: var(--radius);
     background: var(--surface);
     box-shadow: var(--shadow-xs);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
   }
-  .tags:focus-within { border-color: var(--focus); box-shadow: var(--ring); }
+  .tags:focus-within { border-color: var(--focus); box-shadow: var(--field-ring); }
   .tag {
     display: inline-flex;
     align-items: center;
