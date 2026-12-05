@@ -525,6 +525,15 @@ TVA \{21 %\}\tab Belgique\line \uc1\u8364?\~50\par
     assert_eq!(t, "Comité de pilotage\nTVA {21 %}\tBelgique\n€\u{a0}50\nGras’ok");
 }
 
+/// The `.deb` recommends a converter that `legacy_doc_text` tries, so a default `apt install`
+/// (which installs recommended packages) reads old Word `.doc` files (#185).
+#[test]
+fn deb_recommends_a_legacy_word_converter() {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    let recommends = conf.pointer("/bundle/linux/deb/recommends").and_then(|r| r.as_array()).expect("deb recommends");
+    assert!(recommends.iter().any(|r| r == "catdoc" || r == "antiword"), "{recommends:?}");
+}
+
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn ancien_word_sans_outil() {

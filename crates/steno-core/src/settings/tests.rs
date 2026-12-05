@@ -212,6 +212,36 @@ language = "en"
     assert_eq!(m, Settings::default());
 }
 
+/// The starter team file in `docs/` imports, and every value it sets is applied: a key renamed
+/// or removed in the settings (silently ignored on import) fails here.
+#[test]
+fn team_settings_example_imports() {
+    let text = include_str!("../../../../docs/team-settings.example.toml");
+    let merged = serde_json::to_value(Settings::default().merge_team_toml(text).unwrap()).unwrap();
+    let mut file: toml::Table = toml::from_str(text).unwrap();
+    assert_eq!(file.remove("steno_format"), Some(toml::Value::Integer(1)));
+    let file = serde_json::to_value(file).unwrap();
+    fn leaves(path: String, v: &serde_json::Value, out: &mut Vec<(String, serde_json::Value)>) {
+        match v.as_object() {
+            Some(fields) => fields.iter().for_each(|(k, v)| leaves(format!("{path}/{k}"), v, out)),
+            None => out.push((path, v.clone())),
+        }
+    }
+    let mut set = Vec::new();
+    leaves(String::new(), &file, &mut set);
+    assert!(set.len() > 5, "{set:?}");
+    let personal: Vec<String> = PERSONAL_FIELDS.iter().map(|(s, f)| format!("/{s}/{f}")).collect();
+    for (path, value) in set {
+        assert!(!personal.iter().any(|p| path.starts_with(p.as_str())), "personal field in the example: {path}");
+        let got = merged.pointer(&path).unwrap_or_else(|| panic!("unknown settings key in the example: {path}"));
+        match value.as_array() {
+            // Merged lists: the file's entries are added to the user's own.
+            Some(entries) => assert!(entries.iter().all(|e| got.as_array().unwrap().contains(e)), "{path}: {got}"),
+            None => assert_eq!(got, &value, "{path}"),
+        }
+    }
+}
+
 #[test]
 fn team_toml_adds_vocabulary() {
     let mut cur = Settings::default();

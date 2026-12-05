@@ -72,7 +72,8 @@ CLI `steno`: same core; `steno serve` = same API over HTTP + SSE (e2e tests, bro
 Key points:
 - **A single source of truth for the API**: `docs/contracts.md` §5. The Tauri app
   (`app/src-tauri/src/commands/`, one file per domain) and `steno serve` (`steno_core::api::dispatch`) expose
-  exactly the same commands (110 in November 2026). Two tests check this:
+  exactly the same commands (110 in November 2026). Three tests check this:
+  - `api::tests::contract_table_lists_exactly_the_commands` (the §5 table lists exactly `COMMANDS`);
   - `api::tests::toutes_les_commandes_du_contrat_sont_connues`;
   - `tests::commandes_tauri_conformes_au_contrat`.
 - **Agent security** (`crates/steno-core/src/policy/`, `agents/claude_code.rs`). With Claude Code:
@@ -255,7 +256,7 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
 - Playwright test of the ⌘K palette (`maquette.spec.ts`, ↑↓ navigation): an isolated failure was seen once, then it passed more than 30 times. If the failure comes back, look for what closes the palette right after a navigation (focus loss, view transition).
 
 ### P3 — Team and polish
-- Team configuration: write a starter TOML (service vocabulary, verbs, exclusions).
+- ~~Team configuration: write a starter TOML (service vocabulary, verbs, exclusions).~~ Done: `docs/team-settings.example.toml`, checked by `settings::tests::team_settings_example_imports`; README → "Team settings".
 - GDPR consent: information notice for participants (outside the code).
 
 ## 7. Useful commands
@@ -269,6 +270,7 @@ make install                  # on a Mac: build, sign, install Steno.app + CLI +
 steno doctor [--live]        # diagnostic
 STENO_HOME=/tmp/x steno …   # isolated data folder
 RUST_LOG=debug                # verbose logs (app: ~/Library/Application Support/Steno/logs/)
+                              # every variable: docs/environment-variables.md
 ```
 
 ## 8. Known pitfalls

@@ -442,6 +442,34 @@ fn migrations_valides() {
     migrations().validate().unwrap();
 }
 
+/// The rows of a meeting are found through an index, not by scanning the whole table: its page,
+/// the list counters and the foreign key actions of a delete look them up by meeting (#194).
+#[test]
+fn per_meeting_lookups_use_an_index() {
+    let db = Db::open_in_memory().unwrap();
+    for sql in [
+        "SELECT * FROM decisions WHERE meeting_id='m'",
+        "UPDATE decisions SET replaced_in=NULL WHERE replaced_in='m'",
+        "SELECT * FROM notes WHERE meeting_id='m'",
+        "SELECT * FROM report_refs WHERE meeting_id='m'",
+        "SELECT * FROM drafts WHERE meeting_id='m'",
+        "SELECT COUNT(*) FROM actions WHERE meeting_id='m' AND status='open'",
+        "DELETE FROM jobs WHERE meeting_id='m'",
+    ] {
+        let plan: Vec<String> = db
+            .with(|c| {
+                let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = st.query_map([], |r| r.get(3))?;
+                rows.collect()
+            })
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.starts_with("SEARCH") && p.contains(" INDEX ")) && !plan.iter().any(|p| p.starts_with("SCAN")),
+            "{sql}: {plan:?}"
+        );
+    }
+}
+
 #[test]
 fn ouverture_fichier_et_permissions() {
     let dir = tempfile::tempdir().unwrap();
@@ -644,6 +672,26 @@ fn projects_filter_and_detach_meetings() {
 
     db.delete_all().unwrap();
     assert!(db.list_projects(true).unwrap().is_empty());
+}
+
+/// A meeting planned far ahead does not move its project above those used since (#206): the order
+/// follows the last meeting shown.
+#[test]
+fn planned_meeting_does_not_reorder_projects() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    let orion = db.insert_project("Orion").unwrap();
+    for (id, project, started_at, status) in [
+        ("n1", nova, "2026-11-02T10:00:00+01:00", "done"),
+        ("o1", orion, "2026-11-26T10:00:00+01:00", "done"),
+        ("n2", nova, "2027-03-01T10:00:00+01:00", "planned"),
+    ] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        (m.project_id, m.started_at, m.status) = (Some(project), started_at.into(), status.into());
+        db.insert_meeting(&m).unwrap();
+    }
+    let order = db.list_projects(false).unwrap().into_iter().map(|p| p.project.name).collect::<Vec<_>>();
+    assert_eq!(order, ["Orion", "Nova"]);
 }
 
 /// A database created before projects keeps its meetings, now without a project.

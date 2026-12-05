@@ -15,7 +15,8 @@ Swift binary launched by the Sténo core. It only turns audio into text:
 - aside (`aside`), **pause** (`pause` / `resume`: silence on both channels) and microphone muted
   in Sténo (`mute`);
 - wake word test (`wake_test`): records a few seconds of microphone and returns the raw
-  transcription;
+  transcription, with the language hint of live transcription (`start.language` during a
+  capture, `wake_test.language` outside one);
 - call detection in the watched video-call apps (list set by the core, `watch` command) and
   reading of the call title (accessibility);
 - end-of-meeting **retranscription** (`retranscribe`): each sentence again from the kept WAV
@@ -55,6 +56,8 @@ Useful environment variables:
 |---|---|
 | `STENO_TAP_MODE=global` | plan B: tap on all of the Mac's audio except Sténo (if an app outputs audio through an unidentified process) |
 | `STENO_VAD=energy` | energy-based VAD instead of Silero |
+| `STENO_PRELOAD_MODELS=1` | loads the live transcription models at startup instead of at the first `start` |
+| `STENO_CANARY_UNITS=ane` | loads Canary on the Neural Engine instead of the GPU (not advised: loading there took over 30 minutes) |
 | `STENO_MODELS_DIR=<dir>` | models directory for all four models, one subfolder each (`parakeet-tdt-v3`, `silero-vad`, `diarizer`, `canary-1b-v2`); otherwise FluidAudio's default cache |
 | `STENO_AUDIO_DEBUG=1` | verbose logs on stderr; only these DEBUG lines carry the words of the sentences the filter drops or keeps as doubtful and the call window title (INFO lines give the channel, length, duration and whether a title was found). The core copies stderr into `steno.log`, DEBUG lines only when `RUST_LOG` allows `debug`: leave it off before attaching logs to a bug report |
 
@@ -171,7 +174,9 @@ into `steno.log`. Closing stdin (or sending `{"cmd":"shutdown"}`) stops the side
 The `Info.plist` of **Steno.app** (`app/src-tauri/Info.plist`) must contain the same usage
 descriptions as `audio/StenoAudio/Info.plist`: `NSMicrophoneUsageDescription`,
 `NSAudioCaptureUsageDescription`, `NSCalendarsFullAccessUsageDescription` and
-`NSCalendarsUsageDescription`.
+`NSCalendarsUsageDescription`. Those texts are French; macOS shows the English or French ones of
+`app/src-tauri/macos/<lang>.lproj/InfoPlist.strings` (copied into `Contents/Resources` by
+`bundle.macOS.files`) according to the system language: change all three files together.
 
 ### TCC permissions: who holds them?
 
@@ -442,14 +447,19 @@ Notable choices:
 
 ## Points À VÉRIFIER (to verify) on the Mac
 
-The code was written without a Swift toolchain or macOS SDK: it must be built and tested on the Mac.
-Uncertain points, in order of priority:
+The code was first written without a Swift toolchain or macOS SDK. Since then it builds on a
+Mac and `swift test` passes, and the maintainer ran the spikes there: S1 (Teams, Slack), S3 and
+S4 passed, S2 is mostly fine (`docs/spikes.md`, update of 30 November 2026). Points still
+uncertain, in order of priority (the settled ones say so):
 
 1. **TCC inheritance** by the sidecar launched from Steno.app (S1, step 6); otherwise Rust plan B.
+   *Settled (30 November 2026): S1 passed with the sidecar launched by the app; no plan B.*
 2. **FluidAudio API** (taken from v0.18.4, details at the top of `FluidAudioBackend.swift`):
    `AsrModels.downloadAndLoad(to:version:)`, `AsrManager.transcribe(_:decoderState:language:)`
    (FluidAudio's README still shows `transcribe(samples)`), `language: .french`,
    `VadManager.processStreamingChunk`, `OfflineDiarizerManager.prepareModels()/process(_:)`.
+   *Settled for the signatures (30 November 2026): the sidecar builds against FluidAudio 0.18.4
+   and S2 transcribes; the behavior points at the top of `FluidAudioBackend.swift` stay with S2.*
 3. **App audio processes** (S1, S1-bis): actual bundles of Teams (`com.microsoft.teams2*`?),
    Slack (`com.tinyspeck.slackmacgap*`), Zoom (`us.zoom.xos`, `us.zoom.CptHost`? — prefixes of the
    built-in catalog) and browsers; whether a rendering process exists outside the prefixes and
@@ -470,10 +480,12 @@ Uncertain points, in order of priority:
    (« Réunion Zoom »?); Meet tab (« Meet – <événement> », exact separator); `AXMain`
    and `AXFocusedWindow` attributes (compared with `CFEqual`).
 9. `proc_pidinfo` / `PROC_PIDTBSDINFO` reachable through `import Darwin` (process ancestry).
+   *Settled (30 November 2026): the sidecar builds on a Mac.*
 10. Receiving `NSWorkspace.didWakeNotification` in a binary without `NSApplication`
     (`RunLoop.main.run()` loop).
 11. Linker option `-sectcreate __TEXT __info_plist` (`unsafeFlags`) accepted by
     `swift build` for the root package.
+    *Settled (30 November 2026): `swift build` accepts it.*
 12. Actual end-of-sentence → segment latency (< 3 s targeted) with `silence_ms = 1000` and 256 ms
     VAD frames.
 13. **`NSWorkspace.shared.runningApplications`** read on the monitor queue (off the main thread)
@@ -505,7 +517,7 @@ Uncertain points, in order of priority:
 
 ## To test first on a Mac
 
-1. `swift build -c release` then `swift test` (fix any compilation errors).
+1. `swift build -c release` then `swift test`.
 2. Full spike S1, especially step 6 (launch from an empty Tauri app), then S1-bis (Slack,
    Zoom, Meet).
 3. Spike S2 on the S1 recordings (`--spike-transcribe`).
