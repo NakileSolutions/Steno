@@ -456,7 +456,8 @@ pub trait AgentAdapter: Send + Sync {
     fn id(&self) -> &'static str;            // "claude-code" | "codex" | "antigravity" | "grok" | "gemini" | "opencode" | "custom" | "local"
     fn display_name(&self) -> &'static str;
     fn support(&self) -> Support;            // Supported | Experimental | Generic
-    async fn detect(&self) -> Detection;     // { installed, version, path, error }
+    async fn detect(&self) -> Detection;     // { installed, version, path, error }; installed with an error:
+                                             // found, but `--version` failed or hung (no version, not usable)
     fn capabilities(&self) -> Capabilities;
     fn efforts(&self) -> Vec<&'static str> { vec![] }   // reasoning levels the CLI accepts (empty = not adjustable)
     fn lists_models(&self) -> bool { false }            // true: list_models asks the CLI; false: static suggestions

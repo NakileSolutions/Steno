@@ -375,8 +375,14 @@ impl<'a> AgentCall<'a> {
 impl Core {
     // ------------------------------------------------------------------ agents
 
+    /// The known agents; why one is not usable (`error`) is in the settings' language.
     pub async fn detect_agents(&self) -> Vec<agents::AgentInfo> {
-        agents::detect_all(&self.settings().agent.custom_command).await
+        let s = self.settings();
+        let mut agents = agents::detect_all(&s.agent.custom_command).await;
+        for a in &mut agents {
+            a.error = a.error.take().map(|e| crate::i18n_messages::localize(s.lang(), &e));
+        }
+        agents
     }
 
     /// Modèles proposés par un agent (liste indicative ; la saisie libre reste possible).

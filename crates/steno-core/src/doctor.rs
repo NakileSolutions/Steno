@@ -532,17 +532,7 @@ pub(crate) async fn agent_items(inner: &Inner, s: &Settings) -> Vec<DoctorItem> 
             v.push(item(&name, "error", format!("agent inconnu : {}", u.agent), None));
             continue;
         };
-        let d = a.detect().await;
-        if d.installed {
-            v.push(item(&name, "ok", format!("{} — {}", a.display_name(), d.version.unwrap_or_else(|| "version inconnue".into())), None));
-        } else {
-            v.push(item(
-                &name,
-                "error",
-                format!("{} : {}", a.display_name(), d.error.unwrap_or_default()),
-                Some("Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA."),
-            ));
-        }
+        v.push(agent_item(&name, a.display_name(), a.detect().await));
     }
     if let Some(e) = unread {
         v.push(item(
@@ -773,6 +763,28 @@ pub async fn run(core: &Core, live_policy_test: bool) -> Vec<DoctorItem> {
     v.into_iter().map(|i| DoctorItem { name: tr(&i.name), message: tr(&i.message), fix: i.fix.as_deref().map(tr), ..i }).collect()
 }
 
+/// The agent CLI's row: ok with its version only when it is installed and its `--version`
+/// answered; an installed CLI that fails or hangs is an error too.
+fn agent_item(row: &str, name: &str, d: crate::agents::Detection) -> DoctorItem {
+    match (d.installed, d.error) {
+        (true, None) => item(row, "ok", format!("{name} — {}", d.version.unwrap_or_else(|| "version inconnue".into())), None),
+        (true, Some(error)) => item(
+            row,
+            "error",
+            format!("{name} : {error}"),
+            Some(
+                "Le CLI de l'agent ne démarre pas : le réinstaller ou le mettre à jour (et Node.js s'il en dépend), ou en choisir un autre dans Réglages → Agent IA.",
+            ),
+        ),
+        (false, error) => item(
+            row,
+            "error",
+            format!("{name} : {}", error.unwrap_or_default()),
+            Some("Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA."),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,6 +792,25 @@ mod tests {
     #[test]
     fn auto_test_politique() {
         policy_self_test().unwrap();
+    }
+
+    /// An agent CLI that is installed but whose `--version` fails (or hangs) is an error, not
+    /// a healthy agent whose version would be its error message.
+    #[test]
+    fn agent_installed_with_an_error_is_a_failure() {
+        use crate::agents::Detection;
+        let ok = Detection { installed: true, version: Some("2.3.1".into()), ..Default::default() };
+        let ok = agent_item("Agent IA", "Claude Code", ok);
+        assert_eq!((ok.status.as_str(), ok.message.as_str(), ok.fix), ("ok", "Claude Code — 2.3.1", None));
+        let error = "« claude --version » a échoué : Error: Cannot find module x";
+        let broken = Detection { installed: true, error: Some(error.into()), ..Default::default() };
+        let broken = agent_item("Agent IA", "Claude Code", broken);
+        assert_eq!((broken.status.as_str(), broken.message.as_str()), ("error", format!("Claude Code : {error}").as_str()));
+        let en = |t: &str| crate::i18n_messages::localize("en", t);
+        assert_eq!(en(&broken.message), "Claude Code: “claude --version” failed: Error: Cannot find module x");
+        assert!(en(broken.fix.as_deref().unwrap()).starts_with("The agent's CLI does not start: reinstall"));
+        let missing = Detection { installed: false, error: Some("« claude » introuvable dans le PATH".into()), ..Default::default() };
+        assert_eq!(agent_item("Agent IA", "Claude Code", missing).status, "error");
     }
 
     #[test]
