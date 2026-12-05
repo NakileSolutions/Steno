@@ -16,6 +16,7 @@
   import type { MeetingSummary } from '../types';
   import { pickable, projects } from '../projects.svelte';
   import { pickStenoFile } from '../stenoFiles.svelte';
+  import { requestStop } from '../stop.svelte';
   import Icon from './Icon.svelte';
   import { t } from '../i18n.svelte';
 
@@ -94,7 +95,7 @@
 
   async function startStop() {
     try {
-      if (isListening(live.s)) await api.stopMeeting();
+      if (isListening(live.s)) await requestStop();
       else {
         await api.startMeeting();
         go('/live');

@@ -951,6 +951,113 @@ async fn sidecar_exit_fails_the_sent_and_the_queued_calendar_requests() {
     assert!(queued_answer.await.unwrap().is_err());
 }
 
+/// A sentence of `channel` heard from `t0` for 3 s; `private` is the sidecar's own flag (a
+/// sentence recorded while the aside key was held but transcribed after its release).
+async fn sentence_at(session: &mut Session, channel: &str, t0: f64, text: &str, private: bool) {
+    session
+        .on_event(SidecarEvent::Segment {
+            ts: now_iso(),
+            t0: Some(t0),
+            t1: Some(t0 + 3.0),
+            channel: channel.into(),
+            text: text.into(),
+            private,
+            speaker: None,
+        })
+        .await;
+}
+
+/// The grace after the aside key is released has run out: the next tick may close the request.
+async fn end_of_aside_grace(session: &mut Session) {
+    if session.aside_flush_at.is_some() {
+        session.aside_flush_at = Some(Instant::now() - Duration::from_millis(1));
+    }
+    session.on_tick().await;
+}
+
+const REMOTE_SENTENCE: &str = "le projet Nova passe en recette vendredi, la démo client est décalée";
+
+/// Issue #228: without echo cancellation, a remote participant heard on the loudspeakers while
+/// the aside key is held is not part of the user's private question.
+#[tokio::test]
+async fn aside_ignores_the_echo_of_a_remote_sentence_heard_first() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    assert!(session.aside_buf.is_empty());
+    // The echo stays private: marking it does not move it into the shared transcript.
+    let echo = core.db().segments(&m.id, true, true).unwrap().into_iter().find(|s| s.channel == "me").unwrap();
+    assert!(echo.private);
+    assert!(echo.is_echo);
+}
+
+/// Issue #228: the microphone may be transcribed before the call's channel; the `them` copy that
+/// comes just after still takes the echo out of the request.
+#[tokio::test]
+async fn aside_ignores_an_echo_whose_remote_copy_arrives_later() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    let echo = core.db().segments(&m.id, true, true).unwrap().into_iter().find(|s| s.channel == "me").unwrap();
+    assert!(echo.private);
+    assert!(echo.is_echo);
+}
+
+/// Issue #228: a private sentence transcribed at the very end of the grace waits a little longer
+/// before the request is closed, so its `them` copy can still arrive and take it out.
+#[tokio::test]
+async fn aside_waits_for_the_remote_copy_of_a_late_sentence() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    session.aside_flush_at = Some(Instant::now() - Duration::from_millis(1));
+    // Recorded while the key was held, transcribed after its release, just as the grace ends.
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, true).await;
+    session.on_tick().await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty(), "the request waits for the call's channel");
+    assert_eq!(session.aside_buf.len(), 1);
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    assert!(session.aside_flush_at.is_none());
+}
+
+/// A genuine private question still goes through, without the echo heard while it was asked.
+#[tokio::test]
+async fn aside_keeps_the_users_own_question_without_the_echo() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 14.0, "quel budget avait-on validé pour la refonte du portail", false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    let requests = core.db().requests(&m.id).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].origin, "hotkey");
+    assert!(requests[0].query.contains("budget"), "{}", requests[0].query);
+    assert!(!requests[0].query.contains("Nova"), "{}", requests[0].query);
+    let mine: Vec<_> = core.db().segments(&m.id, true, true).unwrap().into_iter().filter(|s| s.channel == "me").collect();
+    assert!(mine.iter().all(|s| s.private));
+    assert_eq!(mine.iter().filter(|s| s.is_echo).count(), 1);
+}
+
 /// The sidecar can no longer write the meeting audio (disk full, folder removed, 4 GiB limit):
 /// the user is told at once, in their language, and listening goes on.
 #[tokio::test]

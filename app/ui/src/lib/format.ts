@@ -1,6 +1,8 @@
 // Formatage des dates, durées et libellés (langue de l'interface).
 
 import { locale, t, tk } from './i18n.svelte';
+import { plainText } from './markdown';
+import type { Request } from './types';
 
 /** Formateurs `Intl` mis en cache par locale et par options. */
 const cache = new Map<string, Intl.DateTimeFormat>();
@@ -137,6 +139,23 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: tk('Annulée'),
   refused: tk('Refusée'),
 };
+/**
+ * What a screen reader is told when a request finishes (#289), or `null`: only when it leaves the
+ * queue (or is first seen finished) as answered, failed or refused. Cancelled requests, and the
+ * voice commands that cancel a request or stop the listening, are not answers.
+ */
+export function requestAnnouncement(prev: Request | undefined, next: Request): string | null {
+  if (prev && prev.status !== 'queued' && prev.status !== 'running') return null;
+  if (next.intent === 'cancel' || next.intent === 'stop') return null;
+  const query = next.query;
+  if (next.status === 'done') {
+    const summary = plainText(next.summary);
+    return summary ? t('Réponse prête pour « {query} » : {summary}', { query, summary }) : t('Réponse prête : {query}', { query });
+  }
+  if (next.status === 'error') return t('La demande a échoué : {query}', { query });
+  if (next.status === 'refused') return t('Demande refusée : {query}', { query });
+  return null;
+}
 export const STATUS_CLASS: Record<string, string> = {
   queued: '',
   running: 'warn',
