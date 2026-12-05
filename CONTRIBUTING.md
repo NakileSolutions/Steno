@@ -72,8 +72,9 @@ is a separate decision (`rust-version` and the MSRV job together).
   template pre-fills these sections. Issues have bug report and feature request forms.
 - **Signed commits are required** (GPG or SSH): the `main` ruleset rejects unsigned commits.
   See [GitHub's guide to signing commits](https://docs.github.com/authentication/managing-commit-signature-verification/signing-commits).
-- `main` requires the CI check to pass on a branch **up to date** with `main`: rebase on
-  `main` when GitHub asks for it.
+- `main` requires the `CI` check, which passes only when every CI job passed or was skipped
+  by its path filter. The branch does not have to be up to date with `main` to merge; merge
+  or rebase on `main` when your pull request conflicts with it.
 - The maintainer reviews and merges.
 
 ## Security
