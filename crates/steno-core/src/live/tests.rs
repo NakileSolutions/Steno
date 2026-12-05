@@ -1418,6 +1418,8 @@ async fn call_detected_notification_follows_the_interface_language() {
             }
         }
         core.save_settings(s).unwrap();
+        let shortcuts = crate::permissions::AppShortcuts { global: true, command: "steno-app".into() };
+        crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
         let mut session = Session::new(core.inner.clone(), false);
         let mut events = core.subscribe();
         session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
@@ -1426,6 +1428,48 @@ async fn call_detected_notification_follows_the_interface_language() {
             .collect();
         assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
     }
+}
+
+/// The "call detected" notification names the toggle shortcut only where it works: not under
+/// Wayland nor when its registration failed (the app records `global: false`), nor before the
+/// app recorded anything (#420).
+#[tokio::test]
+async fn call_detected_notification_names_the_shortcut_only_when_it_works() {
+    let tray = if cfg!(target_os = "macos") { "menu bar" } else { "system tray" };
+    for recorded in [None, Some(false)] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        s.audio.shortcuts.toggle = "Ctrl+Alt+S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        if let Some(global) = recorded {
+            let shortcuts = crate::permissions::AppShortcuts { global, command: "steno-app".into() };
+            crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
+        }
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: None }).await;
+        let bodies: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { body, .. } = e { Some(body) } else { None })
+            .collect();
+        assert_eq!(bodies, vec![format!("Start listening: Sténo icon in the {tray}.")], "{recorded:?}");
+    }
+}
+
+#[test]
+pub(super) fn start_listening_hint_drops_a_missing_or_empty_shortcut() {
+    assert_eq!(
+        events::start_listening_hint("fr", false, Some("Ctrl+Alt+S")),
+        "Démarrer l'écoute : icône Sténo dans la zone de notification ou Ctrl+Alt+S."
+    );
+    assert_eq!(events::start_listening_hint("en", true, Some("  ")), "Start listening: Sténo icon in the menu bar.");
+    assert_eq!(events::start_listening_hint("fr", true, None), "Démarrer l'écoute : icône Sténo dans la barre de menus.");
+    assert_eq!(events::start_listening_hint("en", false, None), "Start listening: Sténo icon in the system tray.");
 }
 
 /// The wake-word test asks the sidecar to transcribe in the language live transcription uses,
