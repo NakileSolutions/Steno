@@ -484,13 +484,17 @@ export function defaultSettings(): Settings {
       strict: false,
       prefixes: ['ok', 'dis', 'hey'],
       variants: ['steno', 'stenau', 'stenot'],
+      // Copy of the core's `default_verbs()` (`settings/voice.rs`), French then English; `wake.test.ts` checks it.
       verbs: {
-        search: ['cherche', 'recherche', 'regarde', 'trouve'],
-        check: ['vérifie', 'confirme'],
-        note: ['note', 'ajoute une action', 'retiens'],
-        recap: ['résume', 'récap', 'récapitule'],
-        cancel: ['annule'],
-        stop: ["arrête l'écoute", "arrête d'écouter", 'arrête la transcription', 'termine la réunion', 'fin de la réunion'],
+        search: ['cherche', 'recherche', 'regarde', 'trouve', 'search', 'find', 'look up', 'look for'],
+        check: ['vérifie', 'confirme', 'check', 'verify', 'confirm'],
+        note: ['note', 'ajoute une action', 'retiens', 'take a note', 'add an action', 'remember'],
+        recap: ['résume', 'récap', 'récapitule', 'summarize', 'summarise', 'recap'],
+        cancel: ['annule', 'cancel'],
+        stop: [
+          "arrête l'écoute", "arrête d'écouter", 'arrête la transcription', 'termine la réunion', 'fin de la réunion',
+          'stop listening', 'end the meeting',
+        ],
       },
       feedback: 'system',
       feedback_device: null,
