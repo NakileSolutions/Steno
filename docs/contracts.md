@@ -418,6 +418,10 @@ pub trait AgentAdapter: Send + Sync {
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>,
                  cancel: CancellationToken) -> Result<RunResult>;
+    // What the agent's process gets of the environment's API keys: Removed(own keys) (stripped,
+    // with SECRET_ENV, unless allow_api_key) | Passed (custom: whole environment) | Unused (local).
+    // `run` strips from this value and `steno doctor` reports on the same one.
+    fn api_keys(&self) -> ApiKeys;
     // Deleted meetings: removes what the CLI kept of these runs in its own session history
     // (best effort, never fails, returns how many sessions were removed). Default: nothing.
     fn forget_sessions(&self, runs: &[RunTrace]) -> usize { 0 }

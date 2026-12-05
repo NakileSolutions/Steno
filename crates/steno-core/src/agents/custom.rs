@@ -231,6 +231,9 @@ impl AgentAdapter for Custom {
             Err(_) => Detection { installed: false, error: Some(format!("« {first} » introuvable")), ..Default::default() },
         }
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Passed
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: false, stream_json: false, read_only_files: false, tool_deny_list: false, extra_dirs: false }
     }

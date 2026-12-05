@@ -120,6 +120,9 @@ impl AgentAdapter for FakeAdapter {
     async fn detect(&self) -> Detection {
         Detection { installed: true, ..Default::default() }
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Removed(&[])
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities { resume_session: self.resume, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
     }
