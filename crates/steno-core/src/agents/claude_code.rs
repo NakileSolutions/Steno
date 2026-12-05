@@ -304,6 +304,9 @@ impl AgentAdapter for ClaudeCode {
     async fn detect(&self) -> Detection {
         detect_binary(BIN).await
     }
+    fn checked_version(&self) -> Option<(u64, u64)> {
+        Some((2, 1))
+    }
     fn api_keys(&self) -> ApiKeys {
         ApiKeys::Removed(API_KEY_ENV)
     }

@@ -509,6 +509,11 @@ static TABLE: &[(&str, &str)] = &[
     ("macOS {} : les process taps Core Audio demandent macOS 14.2+", "macOS {}: Core Audio process taps require macOS 14.2+"),
     ("version inconnue", "unknown version"),
     ("{} — version inconnue", "{} — unknown version"),
+    ("{} — {} : version non vérifiée avec Sténo (vérifiée : {})", "{} — {}: version not checked with Sténo (checked: {})"),
+    (
+        "Lancer « steno doctor --live » pour vérifier que l'agent refuse toujours d'écrire ; si ses recherches échouent, installer une version {} et signaler le problème.",
+        "Run “steno doctor --live” to check that the agent still refuses to write; if its searches fail, install a {} version and report the problem.",
+    ),
     ("aucune app de visio surveillée n'est installée", "none of the monitored video call apps is installed"),
     ("surveillées et installées : {}", "monitored and installed: {}"),
     ("surveillées et installées : {} (absentes : {})", "monitored and installed: {} (missing: {})"),
