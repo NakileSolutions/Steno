@@ -654,6 +654,17 @@ fn repo_ids_migration() {
     assert!(db.add_repo("/dev/back", "back").is_ok_and(|r| r.id == 2), "paths stay unique");
 }
 
+/// Adding a folder that is already listed returns the existing repository, with its label kept.
+#[test]
+fn re_adding_a_path_keeps_its_label() {
+    let db = Db::open_in_memory().unwrap();
+    let first = db.add_repo("/dev/front", "front").unwrap();
+    let mut renamed = first.clone();
+    renamed.label = "Mon front".into();
+    db.update_repo(&renamed).unwrap();
+    let again = db.add_repo("/dev/front", "web").unwrap();
+    assert_eq!(again.id, first.id, "same repository");
+    assert_eq!(again.label, "Mon front", "re-adding a path keeps its label");
 /// Meetings shared as `.steno` files (issue #539): the table is added to an existing database, a
 /// meeting gets its share id once, the row goes with its meeting, and « delete everything » empties it.
 #[test]

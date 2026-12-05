@@ -24,8 +24,14 @@
       const path = await api.pickFolder();
       if (!path) return;
       const r = await api.addRepo(path);
-      repos.push(r);
-      toast(t('Dépôt « {label} » ajouté.', { label: r.label }));
+      const i = repos.findIndex((x) => x.id === r.id);
+      if (i >= 0) {
+        repos[i] = r;
+        toast(t('Dépôt « {label} » déjà dans la liste.', { label: r.label }));
+      } else {
+        repos.push(r);
+        toast(t('Dépôt « {label} » ajouté.', { label: r.label }));
+      }
     } catch (e) {
       toastError(e);
     }

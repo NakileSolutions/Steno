@@ -83,10 +83,21 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
             continue;
         }
         let abs = path.canonicalize()?;
-        let label = abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let label = ask("   Libellé", &label)?;
-        core.db().add_repo(&abs.display().to_string(), &label)?;
-        outln!("   ✅ ajouté")?;
+        let repo_path = abs.display().to_string();
+        let existing = core.db().list_repos()?.into_iter().find(|r| r.path == repo_path);
+        let fallback_label = abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let default_label = existing.as_ref().map(|r| r.label.as_str()).unwrap_or(&fallback_label);
+        let label = ask("   Libellé", default_label)?;
+        let mut repo = core.db().add_repo(&repo_path, &label)?;
+        if repo.label != label {
+            repo.label = label;
+            core.db().update_repo(&repo)?;
+        }
+        if existing.is_some() {
+            outln!("   ↪ dépôt déjà dans la liste")?;
+        } else {
+            outln!("   ✅ ajouté")?;
+        }
     }
     outln!()?;
 

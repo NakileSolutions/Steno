@@ -568,12 +568,15 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
                 return Err(ApiError::InvalidArgument(format!("dossier introuvable : {path}")));
             }
             let abs = p.canonicalize().map_err(|x| x.to_string())?;
-            let label = a
-                .opt::<String>("label")?
-                .filter(|l| !l.trim().is_empty())
-                .or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string()))
-                .unwrap_or_default();
-            ok(db.add_repo(&abs.display().to_string(), &label).map_err(e)?)
+            let explicit = a.opt::<String>("label")?.filter(|l| !l.trim().is_empty());
+            let label = explicit.clone().or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
+            let mut repo = db.add_repo(&abs.display().to_string(), &label).map_err(e)?;
+            // An existing folder keeps its label, unless the caller passed a new one explicitly.
+            if let Some(label) = explicit {
+                repo.label = label;
+                repo = db.update_repo(&repo).map_err(e)?;
+            }
+            ok(repo)
         }
         "update_repo" => ok(db.update_repo(&a.get::<Repo>("repo")?).map_err(e)?),
         "remove_repo" => ok(db.remove_repo(a.get("id")?).map_err(e)?),
@@ -801,5 +804,22 @@ mod tests {
         assert_eq!(err, ApiError::Failed("meeting not found".into()));
         let err = dispatch(&core, "nope", Value::Null).await.unwrap_err();
         assert_eq!(err, ApiError::UnknownCommand { command: "nope".into(), message: "unknown command: nope".into() });
+    }
+
+    #[tokio::test]
+    async fn add_repo_applies_an_explicit_label_to_an_existing_folder() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let dir = std::env::temp_dir().join("steno-add-repo-label-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.display().to_string();
+        let first = dispatch(&core, "add_repo", serde_json::json!({ "path": path })).await.unwrap();
+        // Adding the same folder again without a label keeps the label it has.
+        let again = dispatch(&core, "add_repo", serde_json::json!({ "path": path, "label": "" })).await.unwrap();
+        assert_eq!(again["id"], first["id"]);
+        assert_eq!(again["label"], first["label"]);
+        // An explicit label on a folder already listed is applied.
+        let renamed = dispatch(&core, "add_repo", serde_json::json!({ "path": path, "label": "Mon front" })).await.unwrap();
+        assert_eq!(renamed["id"], first["id"]);
+        assert_eq!(renamed["label"], "Mon front");
     }
 }

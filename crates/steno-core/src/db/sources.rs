@@ -22,7 +22,7 @@ impl Db {
         self.with(|c| {
             c.execute(
                 "INSERT INTO repos (label, path, use_live, use_correlation, exclude_globs) VALUES (?1,?2,1,1,'') \
-                 ON CONFLICT(path) DO UPDATE SET label=excluded.label",
+                 ON CONFLICT(path) DO NOTHING",
                 params![label, path],
             )?;
             c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1", [path], repo_row)
