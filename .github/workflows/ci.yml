@@ -15,6 +15,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run it replaces, so the macOS runner and the .deb
+# build are not spent on a superseded commit. Runs on main are never cancelled: each merged
+# commit keeps its own result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Rust, Clippy and rustdoc warnings fail the build, and so do Cargo's own lints
 # (unused_dependencies, missing_lints_inheritance), which `-D warnings` does not reach.
 env:
