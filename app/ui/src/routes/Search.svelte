@@ -8,7 +8,7 @@
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
-  import { groupHits } from '../lib/group';
+  import { SEARCH_LIMIT, dateRange, groupHits, searchCapped } from '../lib/group';
   import { projects, loadProjects } from '../lib/projects.svelte';
   import { t, tn } from '../lib/i18n.svelte';
 
@@ -102,6 +102,8 @@
   }
 
   const groups = $derived(groupHits(hits));
+  const range = $derived(dateRange(groups));
+  const capped = $derived(searchCapped(hits));
 
   /** A report excerpt opens the report; a sentence opens the transcript at that sentence. */
   function hitLink(meetingId: string, h: SearchHit): string {
@@ -154,6 +156,7 @@
 
     {#if searched}
       <p class="faint small count tnum">{tn(hits.length, '{n} résultat', '{n} résultats')} {tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}</p>
+      {#if capped}<p class="faint small count">{t('Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.', { n: SEARCH_LIMIT })}</p>{/if}
     {/if}
 
     {#each groups as g (g.id)}
@@ -190,7 +193,7 @@
         </div>
       {/if}
     {/each}
-    {#if groups.length}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(groups.at(-1)!.started_at), to: shortDate(groups[0].started_at) })}</p>{/if}
+    {#if range}<p class="faint tiny tnum">{t('Dates : {from} → {to}', { from: shortDate(range.from), to: shortDate(range.to) })}</p>{/if}
   </div>
 </div>
 
