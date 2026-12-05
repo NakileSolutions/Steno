@@ -279,7 +279,7 @@ const en: Record<string, string> = {
   'Arrêter l’écoute': 'Stop listening',
   'termine la réunion': 'ends the meeting',
   'Mot d’appel': 'Wake word',
-  'Seul, en début de phrase ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.': 'On its own, at the start of a sentence; with a prefix (“OK Sténo”), anywhere in the sentence. Microphone only.',
+  'Seul, en début de phrase ou après une pause ; précédé d’un préfixe (« OK Sténo »), n’importe où dans la phrase. Micro uniquement.': 'On its own, at the start of a sentence or after a pause; with a prefix (“OK Sténo”), anywhere in the sentence. Microphone only.',
   'Tester…': 'Test…',
   'vérification…': 'checking…',
   'Aucun risque repéré.': 'No risks found.',
