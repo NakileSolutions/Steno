@@ -315,6 +315,39 @@ fn every_workflow_job_has_a_timeout() {
     }
 }
 
+/// The body of a workflow job: from its two-space-indented key to the next job.
+fn workflow_job<'a>(workflow: &'a str, job: &str) -> &'a str {
+    let start = workflow.find(&format!("\n  {job}:\n")).unwrap_or_else(|| panic!("no job {job}")) + 1;
+    let rest = &workflow[start..];
+    // The next line indented by exactly two spaces (not a comment) starts another job.
+    let next_job = rest.match_indices("\n  ").map(|(i, _)| i).find(|&i| !rest[i + 3..].starts_with([' ', '#', '\n']));
+    &rest[..next_job.unwrap_or(rest.len())]
+}
+
+#[test]
+fn macos_ci_job_is_cached_and_builds_debug() {
+    // macOS minutes are the dearest and this job was the slowest of the workflow: it rebuilt
+    // every dependency and FluidAudio from scratch, in the release profile (#252).
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let macos = workflow_job(ci, "macos");
+    assert!(macos.contains("uses: Swatinem/rust-cache@"), "no Rust cache:\n{macos}");
+    assert!(macos.contains("cache: npm"), "no npm cache:\n{macos}");
+    assert!(macos.contains("uses: actions/cache@") && macos.contains("path: audio/StenoAudio/.build"), "no SwiftPM cache:\n{macos}");
+    assert!(macos.contains("make app PROFILE=debug") && !macos.contains("swift build -c release"), "release build:\n{macos}");
+    // Every check the job ran is still there.
+    for step in ["swift test", "cargo clippy --workspace --all-targets --locked -- -D warnings"] {
+        assert!(macos.contains(step), "{step} is gone:\n{macos}");
+    }
+    // A release is built from a clean slate: no Rust or SwiftPM cache another run could have filled.
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    assert!(!release.contains("rust-cache") && !release.contains("actions/cache@"), "release.yml restores a build cache");
+    // The Makefile's debug profile is the one CI uses, and it reaches every build of `make app`.
+    let makefile = include_str!("../../../../Makefile");
+    for line in ["swift build -c $(PROFILE)", "cargo build $(CARGO_PROFILE) -p steno-llm", "$(if $(filter debug,$(PROFILE)),--debug,)"] {
+        assert!(makefile.contains(line), "Makefile: {line} is gone");
+    }
+}
+
 /// Local signing script (`make install` and `install.sh` run it on macOS).
 const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
 
