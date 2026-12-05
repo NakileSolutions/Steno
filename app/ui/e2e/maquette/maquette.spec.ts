@@ -863,6 +863,38 @@ test.describe('panneau de barre de menu', () => {
     await page.getByRole('button', { name: 'Ouvrir Sténo' }).click();
     await expect(page).toHaveURL(/#\/meetings/);
   });
+
+  // Started from the panel, the main window may never open: the reminder must show here too (#453).
+  for (const action of ['Copier le message', 'Masquer le rappel']) {
+    test(`consent reminder: “${action}” hides it in the panel and on the Live screen (#453)`, async ({ page }) => {
+      await page.goto('/#/tray');
+      await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+      const reminder = page.getByText('Prévenez les participants que la réunion est transcrite.');
+      await expect(reminder).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copier le message' })).toBeVisible();
+      await page.getByRole('button', { name: action, exact: true }).click();
+      await expect(reminder).toHaveCount(0);
+      // Same page, so the fake backend keeps the meeting live.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => (location.hash = '#/live'));
+      await expect(main(page).getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+      await expect(reminder).toHaveCount(0);
+    });
+  }
+
+  test('consent reminder hidden on the Live screen stays hidden in the panel (#453)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/live');
+    await page.getByRole('button', { name: 'Démarrer l’écoute' }).first().click();
+    const reminder = page.getByText('Prévenez les participants que la réunion est transcrite.');
+    await expect(reminder).toBeVisible();
+    await page.getByRole('button', { name: 'Masquer le rappel' }).click();
+    await expect(reminder).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 520 });
+    await page.evaluate(() => (location.hash = '#/tray'));
+    await expect(page.locator('.tray').getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await expect(reminder).toHaveCount(0);
+  });
 });
 
 test.describe('thème sombre', () => {
