@@ -323,7 +323,7 @@ actor Controller {
         do {
             let turns = try await runDiarization(fileURL: url, diarizer: diarizer)
             output.send(.diarization(meetingId: meetingId, turns: turns))
-        } catch where String(describing: error).contains("noSpeechDetected") {
+        } catch SpeakerDiarizerError.noSpeech {
             // Personne n'a parlé côté appel (test seul, micro coupé…) : rien à attribuer.
             Log.info("diarisation : aucune voix dans \(file)")
             output.send(.diarization(meetingId: meetingId, turns: []))

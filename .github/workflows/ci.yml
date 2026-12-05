@@ -122,6 +122,21 @@ jobs:
       # Settings in rustfmt.toml. Fix locally with `cargo fmt --all`.
       - name: rustfmt
         run: cargo fmt --all --check
+      # install.sh is served from main to every new user (README) and runs under dash on Debian /
+      # Ubuntu and bash's POSIX mode on macOS, where a bashism only fails at run time. ShellCheck
+      # reads each script's dialect from its shebang. Run locally: shellcheck -S warning scripts/*.sh
+      - name: Shell scripts (shellcheck, dash and bash --posix syntax)
+        run: |
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+          shellcheck --severity=warning scripts/*.sh
+          for f in scripts/*.sh; do
+            case "$(head -n 1 "$f")" in
+              '#!/bin/sh') dash -n "$f" && bash --posix -n "$f" ;;
+              *bash) bash -n "$f" ;;
+              *) echo "$f: unexpected shebang"; exit 1 ;;
+            esac
+          done
       - name: UI build (the Tauri app embeds app/ui/dist)
         working-directory: app/ui
         run: npm ci && npm run build
@@ -230,13 +245,15 @@ jobs:
   # touches macOS code (Swift sidecar, Tauri app, or the core, CLI and local AI helper that it
   # bundles), the workspace manifest or lockfile (lints, profiles, dependencies), the Cargo
   # configuration, the UI's dependencies (the Tauri CLI builds the app) or this workflow. When
-  # the changed files cannot be listed, it runs: a skipped build would go unnoticed.
+  # the changed files cannot be listed, it runs: a skipped build would go unnoticed. The same
+  # goes for the installer job, on scripts/install.sh or this workflow (and on demand).
   changes:
     name: Changed paths
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       macos: ${{ steps.diff.outputs.macos }}
+      install: ${{ steps.diff.outputs.install }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -246,11 +263,18 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = workflow_dispatch ]; then
-            echo "macos=${{ inputs.macos }}" >> "$GITHUB_OUTPUT"; exit 0
+            echo "macos=${{ inputs.macos }}" >> "$GITHUB_OUTPUT"
+            echo "install=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if ! files=$(git diff --name-only "$BASE" HEAD); then
             echo "::warning::cannot list the files changed since '$BASE': building on macOS anyway"
-            echo "macos=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "install=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if grep -qE '^(scripts/install\.sh|\.github/workflows/ci\.yml)$' <<< "$files"; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "install=false" >> "$GITHUB_OUTPUT"
           fi
           if grep -qE '^(audio/StenoAudio/|app/src-tauri/|app/ui/package(-lock)?\.json$|crates/steno-(core|protocol|cli|llm)/|Makefile$|Cargo\.(toml|lock)$|\.cargo/|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
@@ -266,6 +290,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Package.resolved pins FluidAudio: a stale one fails here, before any `swift build`
+      # could silently resolve again and rewrite it (#254). The steps below then build exactly
+      # the pinned revision, as `make app` in release.yml does (Makefile, swift-resolved).
+      - name: Swift dependencies match Package.resolved
+        working-directory: audio/StenoAudio
+        run: swift package --force-resolved-versions resolve
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
@@ -283,15 +313,87 @@ jobs:
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # scripts/install.sh is served from main to every new user (README): run it for real, as a new
+  # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc
+  # the .deb supports) and Debian 12. A tampered download must fail and install nothing. The
+  # speech models (about 700 MB) are not downloaded: a dpkg diversion keeps steno-audio off
+  # /usr/bin, so the installer skips that step. Its macOS branch is not run here.
+  install:
+    name: Installer (${{ matrix.image }})
+    needs: changes
+    if: needs.changes.outputs.install == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "debian:12"]
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash # with pipefail: `install.sh | tee` fails when install.sh does
+    env:
+      # Root in the container: apt-get runs without sudo (`env apt-get …`).
+      STENO_SUDO: env
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: What the README asks a new user to have (curl, ssh-keygen)
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssh-client
+      # install.sh finds the latest release with an anonymous GitHub API call, which runners'
+      # shared addresses get refused (403, rate limit). The job asks with its token and passes
+      # the version: the downloads and their verification are the same as without it.
+      - name: Latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest" | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)
+          [ -n "$VERSION" ] || { echo "::error::no latest release found"; exit 1; }
+          echo "STENO_TEST_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Keep the speech models out of the run
+        run: dpkg-divert --local --rename --divert /usr/bin/steno-audio.real --add /usr/bin/steno-audio
+      - name: A tampered download is refused and nothing is installed
+        run: |
+          # A curl that appends one byte to the package it downloads, the release's signed
+          # SHA256SUMS staying intact.
+          mkdir -p "$RUNNER_TEMP/tamper"
+          cat > "$RUNNER_TEMP/tamper/curl" <<'SHIM'
+          #!/bin/sh
+          /usr/bin/curl "$@" || exit $?
+          prev=
+          for a in "$@"; do
+            if [ "$prev" = -o ] && [ "${a%.deb}" != "$a" ]; then printf 'X' >> "$a"; fi
+            prev=$a
+          done
+          SHIM
+          chmod +x "$RUNNER_TEMP/tamper/curl"
+          if PATH="$RUNNER_TEMP/tamper:$PATH" sh scripts/install.sh "$STENO_TEST_VERSION" > "$RUNNER_TEMP/tampered.log" 2>&1; then
+            cat "$RUNNER_TEMP/tampered.log"; echo "::error::install.sh installed a tampered package"; exit 1
+          fi
+          cat "$RUNNER_TEMP/tampered.log"
+          grep -q "does not match the signed SHA256SUMS. Nothing was installed." "$RUNNER_TEMP/tampered.log"
+          if dpkg -s steno >/dev/null 2>&1; then echo "::error::the steno package is installed"; exit 1; fi
+      - name: install.sh installs the latest release
+        run: |
+          sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "✅ Sténo $STENO_TEST_VERSION is installed" "$RUNNER_TEMP/install.log"
+          # Every shared library the programs link is there (as in the deb job). The released
+          # app may not answer --version without a display (older versions start GTK first):
+          # its libraries are what this job can check.
+          if ldd /usr/bin/steno-app /usr/bin/steno-audio.real | grep 'not found'; then exit 1; fi
+          steno --version && steno-audio.real --version
+
   # The one check the main ruleset requires (.github/rulesets/main.json, required_status_checks:
   # keep this name in sync with it): it passes only when every job above
-  # succeeded or was skipped (macos, by the path filter). A failed or cancelled job, including
-  # `changes` (whose failure skips macos), fails it. `always()` makes it run, and report, even
+  # succeeded or was skipped (macos and install, by the path filter). A failed or cancelled
+  # job, including `changes` (whose failure skips macos and install), fails it. `always()` makes it run, and report, even
   # then: a skipped required check would count as passed. List every new job in `needs`.
   ci-ok:
     name: CI
     if: always()
-    needs: [linux, lint, msrv, deb, changes, macos]
+    needs: [linux, lint, msrv, deb, changes, macos, install]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

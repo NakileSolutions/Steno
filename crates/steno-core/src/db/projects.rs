@@ -200,7 +200,8 @@ impl Db {
         self.with(|c| c.query_row("SELECT EXISTS (SELECT 1 FROM projects WHERE id=?1 AND confidential=0)", [id], |r| r.get(0)))
     }
 
-    /// Projects with their counters, most recently used first (archived ones only on request).
+    /// Projects with their counters, most recently used first (archived ones only on request). A
+    /// planned meeting does not count as a use: the order follows `last_meeting_at`.
     pub fn list_projects(&self, include_archived: bool) -> Result<Vec<ProjectSummary>> {
         self.list_projects_where(include_archived, true)
     }
@@ -226,7 +227,8 @@ impl Db {
                      ORDER BY unixepoch(m.started_at) LIMIT 1) \
                  FROM projects p WHERE (?1 OR p.archived = 0) AND (?2 OR p.confidential = 0) \
                  ORDER BY p.archived, COALESCE((SELECT MAX(unixepoch(m.started_at)) FROM meetings m \
-                   WHERE m.project_id=p.id AND (?2 OR m.confidential=0)), unixepoch(p.created_at)) DESC, p.id DESC"
+                   WHERE m.project_id=p.id AND m.status <> 'planned' AND (?2 OR m.confidential=0)), \
+                   unixepoch(p.created_at)) DESC, p.id DESC"
             ))?;
             let rows = st.query_map([include_archived, include_confidential], |r| {
                 Ok(ProjectSummary {

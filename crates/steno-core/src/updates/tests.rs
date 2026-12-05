@@ -219,6 +219,25 @@ fn install_script_checks_the_macos_the_app_needs() {
 }
 
 #[test]
+fn releases_are_x_y_z_only() {
+    // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
+    // the scripts and installers would then refuse, and every script accepts the same versions
+    // as `valid_version`.
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains("tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"), "release.yml starts for vX.Y.Z tags only");
+    assert!(!workflow.contains("--prerelease"), "release.yml drafts no pre-release");
+    let x_y_z = r"grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'";
+    for (name, script) in [
+        ("bump-version.sh", include_str!("../../../../scripts/bump-version.sh")),
+        ("sign-release.sh", include_str!("../../../../scripts/sign-release.sh")),
+        ("install.sh", INSTALL_SCRIPT),
+    ] {
+        assert!(script.contains(x_y_z), "{name} checks the version with {x_y_z}");
+    }
+    assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
+}
+
+#[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
     // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
@@ -236,6 +255,33 @@ fn workflow_artifacts_expire_within_a_week() {
             assert!(matches!(days, Some(Ok(1..=7))), "{name}: an upload keeps its artifact more than 7 days:\n{upload}");
         }
     }
+}
+
+#[test]
+fn ci_runs_the_installer_and_requires_every_job() {
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    // The one required check (ci-ok) waits for every other job: one missing from its `needs`
+    // could fail without blocking the merge.
+    let mut jobs: Vec<&str> = ci
+        .lines()
+        .skip_while(|l| *l != "jobs:")
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|j| !j.starts_with([' ', '#']) && *j != "ci-ok")
+        .collect();
+    let needs = ci.lines().skip_while(|l| *l != "  ci-ok:").find_map(|l| l.trim().strip_prefix("needs: [")).unwrap();
+    let mut needed: Vec<&str> = needs.trim_end_matches(']').split(',').map(str::trim).collect();
+    jobs.sort();
+    needed.sort();
+    assert_eq!(needed, jobs, "ci-ok needs every job");
+    // install.sh, served from main to every new user, is run for real when it changes, and a
+    // tampered download must install nothing (#259).
+    let install = ci.split("\n  install:\n").nth(1).unwrap().split("\n  ci-ok:\n").next().unwrap();
+    assert!(install.contains(r#"sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee"#), "{install}");
+    assert!(
+        install.contains("does not match the signed SHA256SUMS. Nothing was installed.") && install.contains("dpkg -s steno"),
+        "{install}"
+    );
+    assert!(ci.contains(r"grep -qE '^(scripts/install\.sh|"), "the installer job no longer runs when install.sh changes");
 }
 
 /// The `toolchain:` inputs of a workflow, with the job each one is in.
@@ -275,6 +321,23 @@ fn ci_and_releases_build_with_one_pinned_rust() {
     assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()), "not an exact X.Y.Z Rust version: {pinned:?}");
     assert!(pinned.iter().all(|(_, v)| v == version), "every CI and release job uses the same Rust: {pinned:?}");
     assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
+}
+
+#[test]
+fn swift_builds_use_the_pinned_fluidaudio() {
+    // Package.swift accepts a range of FluidAudio versions: a stale Package.resolved must fail
+    // the build, not be silently resolved again to the newest tag of the day (#254).
+    let check = "swift package --force-resolved-versions resolve";
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains(&format!("swift-resolved:\n\tcd audio/StenoAudio && {check}\n")), "Makefile: swift-resolved");
+    assert!(
+        makefile.contains("ifeq ($(UNAME),Darwin)\nsidecar test-swift: swift-resolved\nendif"),
+        "make sidecar (release.yml) skips the check"
+    );
+    // In CI, before the first `swift build`, which would otherwise re-resolve and rewrite the file.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let (checked, built) = (ci.find(check), ci.find("run: swift build"));
+    assert!(checked.is_some() && checked < built, "ci.yml: the check runs before swift build");
 }
 
 #[test]
