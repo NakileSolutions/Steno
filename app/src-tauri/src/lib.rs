@@ -16,6 +16,7 @@ mod shortcuts;
 mod tray;
 #[cfg(test)]
 mod window_capabilities;
+mod window_commands;
 mod windows;
 
 use anyhow::Context;
@@ -485,7 +486,8 @@ pub fn run() {
             WindowEvent::Focused(focused) if win.label() == "main" => island::main_focused(win.app_handle(), *focused),
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
+        // Which window may call which command: `window_commands.rs`, checked before any command runs.
+        .invoke_handler(window_commands::guarded(tauri::generate_handler![
             commands::live_state,
             commands::start_meeting,
             commands::stop_meeting,
@@ -621,7 +623,7 @@ pub fn run() {
             commands::open_main,
             commands::pause_meeting,
             commands::resume_meeting,
-        ])
+        ]))
         .build(tauri::generate_context!());
     let app = match built {
         Ok(app) => app,
