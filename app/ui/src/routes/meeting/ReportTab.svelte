@@ -496,11 +496,11 @@
   }
   .ver { width: auto; height: 28px; font-size: var(--fs-meta); max-width: 260px; font-weight: 500; }
   .gen { display: flex; align-items: center; gap: 6px; margin: -8px 0 18px; }
-  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-weight: 500; font-size: var(--fs-micro); }
-  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn-text); font-weight: 500; font-size: var(--fs-micro); }
+  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn-text); }
   .quota { flex-wrap: wrap; }
   .quota p { margin: 0; color: var(--text); }
-  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err-text); }
   .failed p { margin: 0; color: var(--text); }
   .why { white-space: pre-wrap; overflow-wrap: anywhere; }
   .alt { margin: 14px 0 6px; }
