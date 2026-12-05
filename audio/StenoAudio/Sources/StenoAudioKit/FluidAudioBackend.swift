@@ -243,7 +243,7 @@ final class FluidDiarizer: SpeakerDiarizer {
 // MARK: - Spike : comparaison de modèles (seul fichier autorisé à dépendre de FluidAudio)
 
 extension Spikes {
-    /// Parakeet v3 (filtre « french ») contre Nemotron Unified 0.6B (langue imposée : fr).
+    /// Parakeet v3 (filtre « french ») contre Canary 1B v2 (langue imposée : fr).
 
     static func compareASR(files: [URL]) async -> Int32 {
         do {
