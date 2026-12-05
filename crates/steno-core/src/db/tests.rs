@@ -92,6 +92,20 @@ fn segments_fts_et_apartes() {
 }
 
 #[test]
+fn search_hits_name_the_sentence_they_come_from() {
+    let db = Db::open_in_memory().unwrap();
+    db.insert_meeting(&meeting("m1", "Daily ORION")).unwrap();
+    db.insert_segment(&seg("m1", "them", "Bonjour à tous", false)).unwrap();
+    let s = db.insert_segment(&seg("m1", "them", "On garde la date du douze mars", false)).unwrap();
+    db.save_report("m1", "# Daily ORION\n\nLa date du douze mars est gardée", None, None, false).unwrap();
+    let hits = db.search("douze mars", 10).unwrap();
+    let seg_hit = hits.iter().find(|h| h.kind == "segment").unwrap();
+    assert_eq!(seg_hit.segment_id, Some(s.id), "the transcript can open at this sentence");
+    let rep_hit = hits.iter().find(|h| h.kind == "report").unwrap();
+    assert_eq!(rep_hit.segment_id, None);
+}
+
+#[test]
 fn fts_ignores_tokens_without_letters_or_digits() {
     assert_eq!(fts_query("Daily - Équipe").as_deref(), Some("\"Daily\"* \"Équipe\"*"));
     assert_eq!(fts_query("---"), None);

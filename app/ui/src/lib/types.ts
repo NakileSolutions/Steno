@@ -319,6 +319,8 @@ export type SearchHit = {
   kind: 'segment' | 'report';
   snippet: string;
   ts: string | null;
+  /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
+  segment_id: number | null;
 };
 
 export type LiveState = {

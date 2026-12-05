@@ -1458,13 +1458,13 @@ export function createMockBackend(): Backend {
       for (const s of meetings.filter((m) => !a.projectId || m.meeting.project_id === Number(a.projectId))) {
         for (const seg of s.segments) {
           if (!seg.private && !seg.is_echo && fold(seg.text).includes(fq))
-            hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts });
+            hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'segment', snippet: seg.text, ts: seg.ts, segment_id: seg.id });
         }
         const md = s.reports.at(-1)?.markdown;
         if (md) {
           for (const line of md.split('\n')) {
             if (fold(line).includes(fq) && !line.startsWith('# '))
-              hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'report', snippet: line.replace(/^[#\-|*\s]+/, '').replace(/[`*]/g, '').replace(/\s*\|\s*/g, ' · ').replace(/ · $/, ''), ts: null });
+              hits.push({ meeting_id: s.meeting.id, title: s.meeting.title, started_at: s.meeting.started_at, kind: 'report', snippet: line.replace(/^[#\-|*\s]+/, '').replace(/[`*]/g, '').replace(/\s*\|\s*/g, ' · ').replace(/ · $/, ''), ts: null, segment_id: null });
           }
         }
       }
