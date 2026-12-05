@@ -211,8 +211,15 @@ pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -
 /// `running` until the next start.
 async fn execute_supervised(inner: &Arc<Inner>, job: Job) {
     let claimed = job.clone();
-    let i = inner.clone();
-    let Err(err) = inner.tasks.spawn(async move { execute(&i, job).await }).await else { return };
+    let (i, id) = (inner.clone(), job.id);
+    // Dropped when the shutdown deadline passes (`Core::shutdown_and_wait`): an agent run then
+    // kills its process group, and the job, still `running`, is picked up again on the next start.
+    let task = inner.tasks.spawn(async move {
+        if i.stop_jobs.run_until_cancelled(execute(&i, job)).await.is_none() {
+            tracing::warn!(job = id, "job stopped by the shutdown: it runs again on the next start");
+        }
+    });
+    let Err(err) = task.await else { return };
     // Cancelled rather than panicked: the runtime is shutting down, and `recover_jobs` picks
     // the job up again on the next start.
     if !err.is_panic() {
@@ -1367,6 +1374,29 @@ mod tests {
         assert_eq!(status(&core, answering), "error");
         assert_eq!(core.db().get_request("r1").unwrap().unwrap().status, "error");
         assert_eq!(status(&core, behind), "pending");
+    }
+
+    /// Quitting or restarting while an agent run outlasts the grace period: the run is stopped
+    /// (dropping it kills the agent CLI's process group) instead of being left behind with
+    /// nobody reading its output, and its job stays `running`, so the next start runs it once.
+    #[tokio::test]
+    async fn shutdown_stops_agent_runs_still_going_at_the_deadline() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut agent = crate::agents::fake::FakeAgent::install(&core);
+        insert_meeting(&core, "m1", "ended", false);
+        core.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
+        let job = core.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+        let jobs = run_jobs(&core);
+        let run = agent.run().await;
+
+        assert!(!core.shutdown_and_wait(Duration::from_millis(50)).await, "the summary was still being written");
+        assert!(run.abandoned(), "the agent run was stopped, not left running");
+        assert!(core.inner.tasks.is_empty(), "no job task outlives the shutdown");
+        assert_eq!(ended(jobs).await, 1);
+        assert_eq!(status(&core, job), "running", "left for the next start");
+
+        recover_jobs(&core.inner);
+        assert_eq!(status(&core, job), "pending", "run again, once, by the next start");
     }
 
     /// The slot is freed on every exit path of the task holding it, cancellation included.
