@@ -853,6 +853,9 @@ async fn run() -> Result<ExitCode> {
                 let parts: Vec<String> = c.split_whitespace().map(String::from).collect();
                 parts.split_first().map(|(p, a)| SidecarSpec { program: p.clone(), args: a.to_vec() })
             });
+            // Started by a service manager, without a terminal: the login shell is asked for its
+            // PATH now rather than at the first agent lookup.
+            steno_core::paths::warm_up_program_lookup();
             // Before the core starts: a signal received from then on stops it cleanly.
             let stop = shutdown_signal()?;
             let core = open_core(spec)?;
@@ -861,6 +864,7 @@ async fn run() -> Result<ExitCode> {
         }
         Cmd::Daemon { sidecar } => {
             let spec = (!sidecar.is_empty()).then(|| SidecarSpec { program: sidecar[0].clone(), args: sidecar[1..].to_vec() });
+            steno_core::paths::warm_up_program_lookup();
             // Before the core starts: a signal received from then on stops it cleanly.
             let stop = shutdown_signal()?;
             tokio::pin!(stop);
