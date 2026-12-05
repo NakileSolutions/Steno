@@ -186,18 +186,14 @@ export function highlight(text: string, query: string): string {
   return out.replace(new RegExp(`(${terms.map(esc).join('|')})`, 'gi'), '<mark>$1</mark>');
 }
 
-const foldTerm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-
 /**
- * Extrait de recherche lisible : retire les marqueurs « » que le moteur plein texte place autour
- * des termes trouvés (on surligne nous-mêmes), la syntaxe markdown des comptes rendus (titres,
- * puces, gras, code) et normalise les points de suspension. Les guillemets d'origine autour
- * d'autre chose qu'un terme cherché sont conservés.
+ * Readable search excerpt: removes the markdown syntax of reports (headings, bullets, bold, code)
+ * and normalises ellipses. The core's `snippet()` calls add no marker around the matched terms
+ * (the UI highlights them itself), so quotation marks in the text are the speaker's own and are
+ * kept. `_query` is unused; it stays so the callers need no change.
  */
-export function cleanSnippet(snippet: string, query: string): string {
-  const terms = query.trim().split(/\s+/).filter((t) => t.length > 1).map(foldTerm);
+export function cleanSnippet(snippet: string, _query?: string): string {
   return snippet
-    .replace(/«\s?([^«»\s]+)\s?»/g, (all, w: string) => (terms.some((t) => foldTerm(w).startsWith(t)) ? w : all))
     .replace(/(^|\s)#{1,6}\s+/g, '$1')
     .replace(/^[-*]\s+/, '')
     .replace(/\s[-*]\s+(?=\S)/g, ' · ')
