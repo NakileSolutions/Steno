@@ -214,6 +214,9 @@ pub(crate) trait AgentAdapter: Send + Sync {
     async fn sync_instructions(&self, run_dir: &Path, instructions: &Instructions) -> Result<()>;
     async fn apply_policy(&self, policy: &ReadOnlyPolicy, run_dir: &Path) -> Result<()>;
     async fn run(&self, req: RunRequest, events: mpsc::Sender<AgentEvent>, cancel: CancellationToken) -> Result<RunResult>;
+    /// What the agent's process gets of the API keys found in Sténo's environment. `run` strips
+    /// them with [`strip_env`] from this value, and `steno doctor` reports on the same one.
+    fn api_keys(&self) -> ApiKeys;
     /// Removes what the CLI kept of these runs in its own session history, where its location is
     /// known: only files that are unambiguously one of them (see `sessions`). Best effort, never
     /// fails; returns how many sessions were removed. Default: nothing kept, or not covered.
@@ -422,10 +425,42 @@ pub(crate) const SECRET_ENV: &[&str] = &[
     "XAI_API_KEY",
 ];
 
-/// Supprime des variables d'environnement (clés d'API) sauf autorisation explicite.
-pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: &[&str]) {
-    if !allow_api_key {
-        for k in keys.iter().chain(SECRET_ENV) {
+/// What an agent's process gets of the API keys found in Sténo's environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApiKeys {
+    /// Removed unless the settings allow them: these keys of the CLI's own, plus [`SECRET_ENV`].
+    Removed(&'static [&'static str]),
+    /// Passed with the whole environment: the custom command, which may call a tool that reads
+    /// its own key.
+    Passed,
+    /// No API is called (Sténo's local model).
+    Unused,
+}
+
+impl ApiKeys {
+    /// Keys that matter to this agent, without duplicates: the ones removed, or for a command
+    /// that gets the whole environment the ones known to switch a CLI to API billing.
+    pub(crate) fn checked(self) -> Vec<&'static str> {
+        let all: Vec<&'static str> = match self {
+            ApiKeys::Removed(own) => own.iter().chain(SECRET_ENV).copied().collect(),
+            ApiKeys::Passed => SECRET_ENV.to_vec(),
+            ApiKeys::Unused => vec![],
+        };
+        let mut keys = Vec::with_capacity(all.len());
+        for k in all {
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        keys
+    }
+}
+
+/// Removes the agent's API keys from its environment ([`ApiKeys::Removed`]), unless the settings
+/// allow them.
+pub(crate) fn strip_env(cmd: &mut tokio::process::Command, allow_api_key: bool, keys: ApiKeys) {
+    if !allow_api_key && let ApiKeys::Removed(_) = keys {
+        for k in keys.checked() {
             cmd.env_remove(k);
         }
     }
@@ -660,7 +695,7 @@ mod tests {
     fn api_keys_removed() {
         let removed = |allow: bool| -> Vec<String> {
             let mut c = tokio::process::Command::new("true");
-            strip_env(&mut c, allow, &["CLE_PROPRE_A_L_AGENT"]);
+            strip_env(&mut c, allow, ApiKeys::Removed(&["CLE_PROPRE_A_L_AGENT"]));
             c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
         };
         let r = removed(false);
@@ -671,6 +706,33 @@ mod tests {
             assert!(!r.iter().any(|x| x == k), "{k} reste (Bedrock, Vertex, Azure)");
         }
         assert!(removed(true).is_empty(), "keys allowed in the settings");
+    }
+
+    /// The doctor reports on the very keys the launcher removes, from the adapter's own list.
+    #[test]
+    fn launcher_removes_the_keys_the_doctor_checks() {
+        let removed = |keys: ApiKeys| -> Vec<String> {
+            let mut c = tokio::process::Command::new("true");
+            strip_env(&mut c, false, keys);
+            c.as_std().get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k.to_string_lossy().to_string()).collect()
+        };
+        for id in ["claude-code", "codex", "antigravity", "grok", "gemini", "opencode"] {
+            let keys = adapter_for(id, "").unwrap().api_keys();
+            let mut checked: Vec<String> = keys.checked().iter().map(|k| k.to_string()).collect();
+            let mut r = removed(keys);
+            checked.sort();
+            r.sort();
+            assert_eq!(r, checked, "{id}");
+            for k in SECRET_ENV {
+                assert!(checked.iter().any(|c| c == k), "{id}: {k}");
+            }
+        }
+        assert!(adapter_for("grok", "").unwrap().api_keys().checked().contains(&"XAI_API_KEY"));
+        assert_eq!(adapter_for("custom", "my-ai").unwrap().api_keys(), ApiKeys::Passed);
+        assert!(removed(ApiKeys::Passed).is_empty(), "the custom command gets the whole environment");
+        assert_eq!(ApiKeys::Passed.checked(), SECRET_ENV);
+        assert_eq!(adapter_for(crate::local_model::AGENT_ID, "").unwrap().api_keys(), ApiKeys::Unused);
+        assert!(ApiKeys::Unused.checked().is_empty());
     }
 
     #[cfg(unix)]

@@ -34,6 +34,9 @@ Les options des CLI changent vite : à chaque mise à jour d'un agent, relancer
   the subscription (OpenCode also loses its providers' keys). Cloud credentials (`AWS_*`,
   `GOOGLE_APPLICATION_CREDENTIALS`, Azure) are kept, so Claude Code on Bedrock or Vertex keeps
   working. The `custom` command receives the full environment.
+- `steno doctor` checks the same keys (each adapter's `api_keys()`, with `SECRET_ENV`): a key
+  present in the environment is reported as ignored, as allowed (billed outside the
+  subscription) or, with the `custom` command, as passed to the command.
 - Repository exclusions (`Repo.exclude_globs`) are enforced by the `PreToolUse` hook, so only
   with Claude Code: Codex (read-only sandbox) and OpenCode can still read excluded files in a
   ticked repository.

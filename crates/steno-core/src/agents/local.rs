@@ -137,6 +137,9 @@ impl AgentAdapter for Local {
         };
         Detection { installed: error.is_none(), version: installed.map(|m| m.name), path: helper.map(|p| p.display().to_string()), error }
     }
+    fn api_keys(&self) -> ApiKeys {
+        ApiKeys::Unused
+    }
     fn capabilities(&self) -> Capabilities {
         // No tool at all: it cannot read or write anything.
         Capabilities { resume_session: false, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
