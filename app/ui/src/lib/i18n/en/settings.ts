@@ -60,7 +60,7 @@ const en: Record<string, string> = {
   'Italien': 'Italian',
   'Portugais': 'Portuguese',
   'Néerlandais': 'Dutch',
-  'Transcription': 'Transcription',
+  'Transcription vocale': 'Transcription',
   'Fin de phrase': 'End of sentence',
   'Île pendant l’écoute': 'Island while listening',
   'En haut au centre de l’écran, fondue dans l’encoche de la caméra (sinon juste sous la barre de menus) : l’écoute en cours et sa durée. Au survol : les dernières phrases, Arrêter et Demander à Sténo. Masquée quand la fenêtre de Sténo est au premier plan ; aucun texte en aparté ni en réunion confidentielle.':
@@ -264,7 +264,7 @@ const en: Record<string, string> = {
   'journal :': 'log:',
   'Voir la version sur GitHub': 'View release on GitHub',
   'Sources :': 'Sources:',
-  'Vérification': 'Checking for updates',
+  'Vérification des mises à jour': 'Checking for updates',
   'Au démarrage, puis toutes les 6 heures.': 'At startup, then every 6 hours.',
   'Vérifier les nouvelles versions': 'Check for new versions',
   'Installation automatique': 'Automatic installation',
