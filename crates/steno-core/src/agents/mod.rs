@@ -197,6 +197,13 @@ pub(crate) trait AgentAdapter: Send + Sync {
     fn display_name(&self) -> &'static str;
     fn support(&self) -> Support;
     async fn detect(&self) -> Detection;
+    /// The CLI version Sténo's options and output parsing were checked against, as
+    /// `(major, minor)`: any patch of it. `steno doctor` warns about an installed version outside
+    /// it, since a new version may rename an option or change its output (PLAN §13). Mirrored by
+    /// the "Version checked" column of `docs/adapters.md`. Default: no version checked yet.
+    fn checked_version(&self) -> Option<(u64, u64)> {
+        None
+    }
     fn capabilities(&self) -> Capabilities;
     /// Niveaux de réflexion acceptés par le CLI (vide = non réglable).
     fn efforts(&self) -> Vec<&'static str> {

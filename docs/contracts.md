@@ -102,6 +102,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `steno ask` while the app is not running) never claims it: it stays `pending` for the app,
   which alone reaches the sidecar (run without it, the summary would name nobody and delete the
   recording). `steno jobs` marks it as waiting for the app.
+- `steno jobs` lists a pending job whose `not_before` is still to come with that time, in local
+  time ("prévue à 10:47"), and a project job with its project (`projet 7`); `steno jobs --run`
+  leaves such jobs for later and says how many and when the next one starts.
 - `jobs.type = 'request'`: someone is waiting for its answer. Pending `request` jobs are claimed
   before any other job (oldest first among them, then the other jobs oldest first), and may use one
   slot beyond `agent.max_parallel`: background AI jobs (`report`, `correlate`, `check_actions`,
@@ -343,7 +346,7 @@ command and every message against both sides. How the core reads the sidecar's l
 {"cmd":"pause"}             // capture paused: silence on both channels (`state: paused`)
 {"cmd":"resume"}            // resumed (`state: listening`)
 {"cmd":"mute","on":true}     // microphone muted in Sténo: silence instead of the microphone
-{"cmd":"wake_test","seconds":8}
+{"cmd":"wake_test","seconds":8,"language":"fr"}
 {"cmd":"diarize","meeting_id":"…","audio_dir":"/…/Caches/Steno/<meeting_id>"}
 {"cmd":"diarize","meeting_id":"…","audio_dir":"…","file":"me.wav"}   // in person: the microphone (default: them.wav)
 {"cmd":"retranscribe","meeting_id":"…","audio_dir":"…","language":"fr","vocabulary":["Atlas"],
@@ -386,6 +389,11 @@ command and every message against both sides. How the core reads the sidecar's l
   (`null` = default output). Never injected into the call app's sound.
 - `wake_test.seconds`: recording length, clamped to 1–30 s by both sidecars (default 8); the
   core never asks for more.
+- `wake_test.language`: ISO code hinted to the recognizer for the test, so that it transcribes
+  as live transcription would: the core sends the language a meeting without a project language
+  gets (`audio.final_transcription` when set, otherwise the interface language); left out when
+  empty. During a capture, the macOS sidecar uses `start.language` instead (absent from both =
+  `fr`, as for `start`). The Linux sidecar ignores it (its Parakeet takes no hint).
 - `calendar_events`: `from` and `to` are optional ISO 8601 instants; without `from` a sidecar
   starts now, without `to` it stops 7 days after the start. A sidecar answers each one with exactly one `calendar` event (an empty
   list when there is no calendar source). The answer carries no request id and may come from
@@ -475,6 +483,8 @@ pub trait AgentAdapter: Send + Sync {
     fn support(&self) -> Support;            // Supported | Experimental | Generic
     async fn detect(&self) -> Detection;     // { installed, version, path, error }; installed with an error:
                                              // found, but `--version` failed or hung (no version, not usable)
+    fn checked_version(&self) -> Option<(u64, u64)> { None }   // (major, minor) checked with Sténo (Claude Code: 2.1);
+                                             // `steno doctor` warns about another or unreadable version
     fn capabilities(&self) -> Capabilities;
     fn efforts(&self) -> Vec<&'static str> { vec![] }   // reasoning levels the CLI accepts (empty = not adjustable)
     fn lists_models(&self) -> bool { false }            // true: list_models asks the CLI; false: static suggestions

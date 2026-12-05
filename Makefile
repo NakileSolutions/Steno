@@ -25,6 +25,20 @@ SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)
 LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)
 LLM_FLAGS := $(if $(filter x86_64 amd64,$(ARCH)),GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON,)
 TAURI := app/ui/node_modules/.bin/tauri
+# `make app PROFILE=debug` builds the sidecar, the local AI helper and the app unoptimized: CI
+# uses it to check that the macOS app builds, in a fraction of the release profile's time
+# (Cargo.toml: thin LTO, one codegen unit). Releases, `make install` and `make deb` stay release.
+# Set on the command line only: an environment variable named PROFILE is ignored.
+PROFILE := release
+ifeq ($(filter release debug,$(PROFILE)),)
+$(error PROFILE must be release or debug, not "$(PROFILE)")
+endif
+ifneq ($(filter install deb,$(MAKECMDGOALS)),)
+ifneq ($(PROFILE),release)
+$(error make install and make deb build the release profile: drop PROFILE=$(PROFILE))
+endif
+endif
+CARGO_PROFILE := $(if $(filter release,$(PROFILE)),--release,)
 
 # Linux sidecar: the sherpa-onnx library (ONNX Runtime included) is downloaded beforehand with
 # curl or wget, which follow the system network settings (proxy, certificate authorities).
@@ -116,9 +130,9 @@ ui: app/ui/node_modules
 # Audio sidecar: Swift on macOS, Rust (crates/steno-audio-linux) on Linux.
 ifeq ($(UNAME),Darwin)
 sidecar:
-	cd audio/StenoAudio && swift build -c release
+	cd audio/StenoAudio && swift build -c $(PROFILE)
 	mkdir -p app/src-tauri/binaries
-	cp audio/StenoAudio/.build/release/steno-audio $(SIDECAR)
+	cp audio/StenoAudio/.build/$(PROFILE)/steno-audio $(SIDECAR)
 else ifeq ($(UNAME),Linux)
 $(SHERPA_ARCHIVE):
 	@mkdir -p $(SHERPA_ARCHIVE_DIR)
@@ -132,9 +146,9 @@ $(SHERPA_ARCHIVE):
 	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
-	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build --release -p steno-audio-linux
+	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build $(CARGO_PROFILE) -p steno-audio-linux
 	mkdir -p app/src-tauri/binaries
-	cp target/release/steno-audio-linux $(SIDECAR)
+	cp target/$(PROFILE)/steno-audio-linux $(SIDECAR)
 else
 sidecar: sidecar-placeholder
 endif
@@ -151,15 +165,15 @@ sidecar-placeholder:
 # Local AI helper, bundled with the app like the audio sidecar (no model: they are downloaded
 # on demand from Settings).
 llm:
-	$(LLM_FLAGS) cargo build --release -p steno-llm
+	$(LLM_FLAGS) cargo build $(CARGO_PROFILE) -p steno-llm
 	mkdir -p app/src-tauri/binaries
-	cp target/release/steno-llm-runner $(LLM)
+	cp target/$(PROFILE)/steno-llm-runner $(LLM)
 
 cli:
 	cargo build --release -p steno-cli
 
 app: check-prereqs ui sidecar llm
-	cd app && ui/node_modules/.bin/tauri build $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
+	cd app && ui/node_modules/.bin/tauri build $(if $(filter debug,$(PROFILE)),--debug,) $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
 
 models:
 	$(SIDECAR) --prefetch-models
