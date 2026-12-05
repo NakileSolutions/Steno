@@ -174,6 +174,8 @@ const en: Record<string, string> = {
   'Non corrélées': 'Not correlated',
   'Avec des actions ouvertes': 'With open actions',
   'Aucune réunion ne correspond.': 'No matching meetings.',
+  '{n} réunion trouvée': '{n} meeting found',
+  '{n} réunions trouvées': '{n} meetings found',
   'Aucune réunion pour l’instant.': 'No meetings yet.',
   'Afficher les réunions plus anciennes': 'Show older meetings',
   'Direct': 'Live',

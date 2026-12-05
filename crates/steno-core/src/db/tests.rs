@@ -906,6 +906,46 @@ fn meeting_merges_migration() {
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_merges", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
 }
 
+/// Where an action comes from (issue #188): an action saved before the column was a summary's,
+/// except one with the same text as a note of its meeting (noted by voice or typed while listening),
+/// which a summary written again keeps.
+#[test]
+fn action_sources_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 019: before `020_action_sources.sql`.
+    Migrations::new(MIGRATIONS[..19].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES
+           ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0), ('o', 'Daily', '2026-11-03T09:30:00+01:00', 'done', 0);
+         INSERT INTO notes (meeting_id, ts, text, source) VALUES
+           ('m', '2026-11-02T09:40:00+01:00', 'Appeler le fournisseur', 'voice'), ('o', '2026-11-03T09:40:00+01:00', 'Relire la note', 'user');
+         INSERT INTO actions (meeting_id, text, due, status) VALUES
+           ('m', 'Appeler le fournisseur', NULL, 'open'), ('m', 'Relire la note', 'lundi', 'open');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    let sources = db
+        .with(|c| {
+            let mut st = c.prepare("SELECT text, source, due_restated FROM actions ORDER BY id")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    assert_eq!(
+        sources,
+        [("Appeler le fournisseur".to_string(), "user".to_string(), 0), ("Relire la note".to_string(), "summary".to_string(), 0)]
+    );
+    db.replace_decisions_actions("m", &[], &[]).unwrap();
+    assert_eq!(db.actions("m").unwrap().iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Appeler le fournisseur"]);
+    // Noted from now on: the user's too.
+    db.add_action("m", None, "Préparer la démo", None).unwrap();
+    db.replace_decisions_actions("m", &[], &[]).unwrap();
+    assert_eq!(db.actions("m").unwrap().len(), 2);
+}
+
 /// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
 /// be decoded is left as it is (it fails closed).
 #[test]

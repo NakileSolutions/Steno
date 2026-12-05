@@ -85,7 +85,9 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   is attached. A project can set its meetings' language (an English-speaking client, for
   example): transcription, re-transcription and summary. Each summary of a project starts with
   "Since last time": what happened to the actions and questions the previous meetings left open
-  (an action restated in the meeting is not duplicated). A project can also narrow Sténo's
+  (an action restated in the meeting is not duplicated). Regenerating a summary keeps your
+  progress on its actions: the ones ticked done (even reworded), the ones you noted while listening,
+  and a due date a later meeting moved. A project can also narrow Sténo's
   settings for its meetings: readable folders and connectors, correlation, a shorter transcript
   retention, or make them all confidential. It can also use another agent, model or reasoning
   level per use (searches, summary, notes). A project can be exported as a TOML template and

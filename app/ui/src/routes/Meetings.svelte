@@ -60,17 +60,30 @@
     return f;
   }
 
+  // Said by screen readers after a search or a filter change, not after a reload caused by an
+  // event (a meeting updated while the list is filtered), so it is spoken once per search.
+  let resultsStatus = $state('');
+  let announce = false;
+
   // Every request (first page, reload, older page) takes a number: only the latest one's answer
   // is shown, so an older page that answers after the filters changed is dropped.
   let seq = 0;
   /** Loads the first `rows` meetings of the current filters, replacing the list. */
-  async function load(rows = PAGE) {
+  async function load(rows = PAGE, announceResults = false) {
     const my = ++seq;
+    if (announceResults) announce = true;
     try {
       const l = await api.listMeetings({ ...filter(), limit: rows });
       if (my === seq) {
         list = l;
         more = l.length === rows;
+        if (announce) {
+          announce = false;
+          // Announced only with a query or a filter: « À venir » is hidden then, so every meeting
+          // answered (planned ones included) is listed in its day.
+          const n = l.length;
+          resultsStatus = !query.trim() && !activeFilters ? '' : n ? tn(n, '{n} réunion trouvée', '{n} réunions trouvées') : t('Aucune réunion ne correspond.');
+        }
       }
     } catch (e) {
       toastError(e);
@@ -101,13 +114,13 @@
       if (my === seq) loadingMore = false;
     }
   }
-  const loadSoon = debounce(() => load(), 180);
+  const loadSoon = debounce(() => load(PAGE, true), 180);
 
   $effect(() => {
     // Reload on every filter change. The text query is not part of it: it goes through the
     // debounce (`loadSoon`), otherwise every keystroke would run one more search.
     void [period, from, to, correlated, openActions, project];
-    untrack(() => load());
+    untrack(() => load(PAGE, true));
   });
 
   // ---- À venir : réunions prévues et calendrier ----
@@ -303,6 +316,7 @@
       />
     {/if}
 
+    <p class="sr-only" role="status">{resultsStatus}</p>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="mlist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if loading && !list.length}
