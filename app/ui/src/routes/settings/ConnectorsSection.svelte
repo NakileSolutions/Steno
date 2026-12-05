@@ -6,6 +6,7 @@
   import { toastError } from '../../lib/ui.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
+  import { connectorStatus } from '../../lib/connectors';
 
   let { provider }: { provider: string } = $props();
   let list = $state<Connector[]>([]);
@@ -52,14 +53,17 @@
   </thead>
   <tbody>
     {#each shown as c (c.id)}
+      {@const st = connectorStatus(c.status)}
       <tr class:blocked={!c.write_blockable}>
         <td>
           <strong>{c.name}</strong>
           {#if !c.write_blockable}
             <p class="why small">{t('L’agent ne sait pas bloquer les outils d’écriture de ce connecteur : il ne peut pas être activé.')}</p>
+          {:else if st.hint}
+            <p class="why small">{st.hint}</p>
           {/if}
         </td>
-        <td><span class="st small"><span class="sdot" class:on={/connect|ok/i.test(c.status)}></span>{c.status} · {relDay(c.detected_at)}</span></td>
+        <td><span class="st small"><span class="sdot" class:on={st.ok}></span>{st.label} · {relDay(c.detected_at)}</span></td>
         <td class="c">
           <input class="switch" type="checkbox" role="switch" checked={c.use_live} disabled={!c.write_blockable} onchange={(e) => update(c, e.currentTarget.checked, c.use_correlation)} aria-label={t('{name} en direct', { name: c.name })} />
         </td>

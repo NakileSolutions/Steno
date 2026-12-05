@@ -10,6 +10,7 @@
 use crate::actions::Action;
 use std::sync::Mutex;
 use steno_core::core::Core;
+use steno_core::i18n::tr;
 use steno_core::permissions::AppShortcuts;
 use steno_core::settings::Shortcuts;
 use tauri::AppHandle;
@@ -99,6 +100,106 @@ fn normalize(s: &str) -> String {
         .join("+")
 }
 
+/// One of the three global shortcuts (Settings › Audio & transcription).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Which {
+    Aside,
+    Toggle,
+    QuickNote,
+}
+
+impl Which {
+    /// Name of the field in Settings, in the settings language.
+    fn label(self, lang: &str) -> String {
+        match self {
+            Which::Toggle => tr(lang, "Démarrer / arrêter l’écoute", "Start / stop listening"),
+            Which::Aside => tr(lang, "Aparté (maintenir)", "Aside (hold)"),
+            Which::QuickNote => tr(lang, "Note rapide", "Quick note"),
+        }
+    }
+}
+
+/// A shortcut the plugin refused (misspelled, or already taken by another app): which one,
+/// and the text typed in Settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refused {
+    which: Which,
+    text: String,
+}
+
+/// Shortcuts refused by the last [`register`]: the tray drops the hint of a refused toggle
+/// shortcut, and a refusal is only notified once.
+static REFUSED: Mutex<Vec<Refused>> = Mutex::new(Vec::new());
+
+fn refused() -> std::sync::MutexGuard<'static, Vec<Refused>> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The "start / stop listening" shortcut was not refused by the last registration.
+pub(crate) fn toggle_registered() -> bool {
+    !refused().iter().any(|r| r.which == Which::Toggle)
+}
+
+/// Tries every non-empty shortcut with `try_one` and returns those it refused.
+fn try_all(sc: &Shortcuts, mut try_one: impl FnMut(Which, &str) -> Result<(), String>) -> Vec<Refused> {
+    let mut out = Vec::new();
+    for (which, text) in [(Which::Aside, &sc.aside), (Which::Toggle, &sc.toggle), (Which::QuickNote, &sc.quick_note)] {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if let Err(err) = try_one(which, text) {
+            tracing::warn!("shortcut {which:?} \"{text}\" refused: {err}");
+            out.push(Refused { which, text: text.clone() });
+        }
+    }
+    out
+}
+
+/// Refusals that the user was not told about yet (the previous registration did not have them).
+fn newly_refused(previous: &[Refused], current: &[Refused]) -> Vec<Refused> {
+    current.iter().filter(|r| !previous.contains(r)).cloned().collect()
+}
+
+/// Notification (title, body) naming the refused shortcuts and pointing to Settings.
+fn refusal_notice(lang: &str, refused: &[Refused]) -> Option<(String, String)> {
+    let (last, rest) = refused.split_last()?;
+    let en = lang == "en";
+    let name = |r: &Refused| {
+        if en { format!("“{}” ({})", r.which.label(lang), r.text) } else { format!("« {} » ({})", r.which.label(lang), r.text) }
+    };
+    let names = if rest.is_empty() {
+        name(last)
+    } else {
+        let head = rest.iter().map(name).collect::<Vec<_>>().join(", ");
+        format!("{head} {} {}", tr(lang, "et", "and"), name(last))
+    };
+    Some(if rest.is_empty() {
+        (
+            tr(lang, "Raccourci indisponible", "Shortcut unavailable"),
+            format!(
+                "{names} {}",
+                tr(
+                    lang,
+                    "n’a pas pu être activé : il est déjà pris par une autre app, ou mal écrit. Choisissez-en un autre dans Réglages › Audio & transcription.",
+                    "could not be turned on: another app already uses it, or it is misspelled. Pick another one in Settings › Audio & transcription."
+                )
+            ),
+        )
+    } else {
+        (
+            tr(lang, "Raccourcis indisponibles", "Shortcuts unavailable"),
+            format!(
+                "{names} {}",
+                tr(
+                    lang,
+                    "n’ont pas pu être activés : ils sont déjà pris par une autre app, ou mal écrits. Choisissez-en d’autres dans Réglages › Audio & transcription.",
+                    "could not be turned on: another app already uses them, or they are misspelled. Pick others in Settings › Audio & transcription."
+                )
+            ),
+        )
+    })
+}
+
 /// Shortcuts of the last registration (`None` before the first one).
 static REGISTERED: Mutex<Option<Shortcuts>> = Mutex::new(None);
 
@@ -119,36 +220,33 @@ pub(crate) fn register_if_changed(app: &AppHandle, core: &Core) {
     *registered = Some(wanted);
 }
 
-/// Enregistre les raccourcis globaux. Un échec (raccourci déjà pris, pas de serveur X) ne
-/// bloque rien : les actions restent accessibles par le menu et la ligne de commande.
+/// Registers the global shortcuts. A failure (shortcut already taken or misspelled, no X server)
+/// blocks nothing: the actions stay available from the menu and the command line. A refused
+/// shortcut is notified once (outside Wayland, where the Settings screen explains the
+/// desktop shortcuts instead) and the menu stops advertising it.
 fn register(app: &AppHandle, core: &Core, sc: &Shortcuts) {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    let mut ok = true;
-    let c = core.clone();
-    if let Err(err) = gs.on_shortcut(normalize(&sc.aside).as_str(), move |_app, _s, ev| {
-        c.set_aside(ev.state() == ShortcutState::Pressed);
-    }) {
-        ok = false;
-        tracing::warn!("raccourci d'aparté « {} » refusé : {err}", sc.aside);
-    }
-    let c = core.clone();
-    if let Err(err) = gs.on_shortcut(normalize(&sc.toggle).as_str(), move |app, _s, ev| {
-        if ev.state() == ShortcutState::Pressed {
-            toggle_listening(app, &c);
-        }
-    }) {
-        ok = false;
-        tracing::warn!("raccourci « {} » refusé : {err}", sc.toggle);
-    }
-    if let Err(err) = gs.on_shortcut(normalize(&sc.quick_note).as_str(), move |app, _s, ev| {
-        if ev.state() == ShortcutState::Pressed {
-            crate::tray::show_panel(app);
-        }
-    }) {
-        ok = false;
-        tracing::warn!("raccourci « {} » refusé : {err}", sc.quick_note);
-    }
+    let now_refused = try_all(sc, |which, text| {
+        let c = core.clone();
+        let accel = normalize(text);
+        let r = match which {
+            Which::Aside => gs.on_shortcut(accel.as_str(), move |_app, _s, ev| {
+                c.set_aside(ev.state() == ShortcutState::Pressed);
+            }),
+            Which::Toggle => gs.on_shortcut(accel.as_str(), move |app, _s, ev| {
+                if ev.state() == ShortcutState::Pressed {
+                    toggle_listening(app, &c);
+                }
+            }),
+            Which::QuickNote => gs.on_shortcut(accel.as_str(), move |app, _s, ev| {
+                if ev.state() == ShortcutState::Pressed {
+                    crate::tray::show_panel(app);
+                }
+            }),
+        };
+        r.map_err(|e| e.to_string())
+    });
     let wayland = steno_core::permissions::session_type().as_deref() == Some("wayland");
     if wayland {
         tracing::info!(
@@ -156,9 +254,22 @@ fn register(app: &AppHandle, core: &Core, sc: &Shortcuts) {
             app_command()
         );
     }
-    let state = AppShortcuts { global: ok && !wayland, command: app_command() };
+    let state = AppShortcuts { global: now_refused.is_empty() && !wayland, command: app_command() };
     if let Err(e) = steno_core::permissions::record_app_shortcuts(core.db(), &state) {
         tracing::warn!("état des raccourcis : {e:#}");
+    }
+    let (new, toggle_changed) = {
+        let mut previous = refused();
+        let was_registered = !previous.iter().any(|r| r.which == Which::Toggle);
+        let new = newly_refused(&previous, &now_refused);
+        *previous = now_refused;
+        (new, was_registered != !previous.iter().any(|r| r.which == Which::Toggle))
+    };
+    if toggle_changed {
+        crate::tray::refresh_shortcut(app);
+    }
+    if !wayland && let Some((title, body)) = refusal_notice(core.settings().lang(), &new) {
+        crate::notify::show(app, &title, &body, Some("/settings?section=audio"));
     }
 }
 
@@ -187,6 +298,67 @@ mod tests {
         assert_eq!(normalize("Ctrl+Alt+Space"), "Control+Alt+Space");
         assert_eq!(normalize("ctrl+alt+s"), "Control+Alt+S");
         assert_eq!(normalize("Cmd+Shift+N"), "Super+Shift+N");
+    }
+
+    #[test]
+    fn misspelled_shortcut_is_refused_by_the_parser() {
+        use tauri_plugin_global_shortcut::Shortcut;
+        assert!(normalize("Ctrl+Alt+Espace").parse::<Shortcut>().is_ok());
+        assert!(normalize("Ctrl+Alt+Espacee").parse::<Shortcut>().is_err());
+    }
+
+    fn settings(toggle: &str, aside: &str, quick_note: &str) -> Shortcuts {
+        Shortcuts { toggle: toggle.into(), aside: aside.into(), quick_note: quick_note.into() }
+    }
+
+    #[test]
+    fn every_refused_shortcut_is_reported_and_empty_ones_are_skipped() {
+        let mut tried = Vec::new();
+        let refused = try_all(&settings("Cmd+Shift+L", "Ctrl+Alt+Space", " "), |which, text| {
+            tried.push(which);
+            if text == "Cmd+Shift+L" { Err("already registered".into()) } else { Ok(()) }
+        });
+        assert_eq!(tried, vec![Which::Aside, Which::Toggle], "an empty field is not registered");
+        assert_eq!(refused, vec![Refused { which: Which::Toggle, text: "Cmd+Shift+L".into() }]);
+    }
+
+    #[test]
+    fn only_new_refusals_are_notified() {
+        let toggle = Refused { which: Which::Toggle, text: "Cmd+Shift+L".into() };
+        let aside = Refused { which: Which::Aside, text: "Ctrl+Alt+Espacee".into() };
+        assert_eq!(newly_refused(&[], std::slice::from_ref(&toggle)), vec![toggle.clone()]);
+        assert!(newly_refused(std::slice::from_ref(&toggle), std::slice::from_ref(&toggle)).is_empty(), "told once");
+        assert_eq!(newly_refused(std::slice::from_ref(&toggle), &[toggle.clone(), aside.clone()]), vec![aside.clone()]);
+        let other_text = Refused { which: Which::Toggle, text: "Cmd+Shift+K".into() };
+        assert_eq!(newly_refused(std::slice::from_ref(&toggle), std::slice::from_ref(&other_text)), vec![other_text]);
+    }
+
+    #[test]
+    fn refusal_notice_names_the_shortcut_and_points_to_settings() {
+        assert_eq!(refusal_notice("fr", &[]), None);
+        let toggle = Refused { which: Which::Toggle, text: "Cmd+Shift+L".into() };
+        let (title, body) = refusal_notice("en", std::slice::from_ref(&toggle)).unwrap();
+        assert_eq!(title, "Shortcut unavailable");
+        assert_eq!(
+            body,
+            "“Start / stop listening” (Cmd+Shift+L) could not be turned on: another app already uses it, or it is misspelled. Pick another one in Settings › Audio & transcription."
+        );
+        let (title, body) = refusal_notice("fr", std::slice::from_ref(&toggle)).unwrap();
+        assert_eq!(title, "Raccourci indisponible");
+        assert_eq!(
+            body,
+            "« Démarrer / arrêter l’écoute » (Cmd+Shift+L) n’a pas pu être activé : il est déjà pris par une autre app, ou mal écrit. Choisissez-en un autre dans Réglages › Audio & transcription."
+        );
+        let both = [toggle, Refused { which: Which::Aside, text: "Ctrl+Alt+Espacee".into() }];
+        let (title, body) = refusal_notice("en", &both).unwrap();
+        assert_eq!(title, "Shortcuts unavailable");
+        assert!(body.starts_with("“Start / stop listening” (Cmd+Shift+L) and “Aside (hold)” (Ctrl+Alt+Espacee) could not"), "{body}");
+        let (title, body) = refusal_notice("fr", &both).unwrap();
+        assert_eq!(title, "Raccourcis indisponibles");
+        assert!(
+            body.starts_with("« Démarrer / arrêter l’écoute » (Cmd+Shift+L) et « Aparté (maintenir) » (Ctrl+Alt+Espacee) n’ont pas"),
+            "{body}"
+        );
     }
 
     #[test]

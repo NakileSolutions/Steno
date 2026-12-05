@@ -12,6 +12,7 @@
   import Translated from '../lib/components/Translated.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
+  import { connectorStatus } from '../lib/connectors';
   import { upsertById } from '../lib/group';
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
@@ -62,6 +63,8 @@
     loading = true;
     try {
       settings = await api.getSettings();
+      // Asked here, ticked by default: saving this step registers Sténo to start at login.
+      settings.profile.launch_at_login ??= true;
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -275,7 +278,7 @@
           <ul class="repos">
             {#each blockable as c (c.id)}
               <li>
-                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{c.status}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
+                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{connectorStatus(c.status).label}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
               </li>
             {:else}
               <li class="faint">{refreshing ? t('Détection…') : t('Aucun connecteur activable.')}</li>
@@ -311,6 +314,12 @@
               </label>
             {/each}
           </div>
+        {/if}
+        {#if STEPS[step].id === 'permissions'}
+          <label class="check toggle login">
+            <span>{t('Ouvrir Sténo à l’ouverture de session')}<span class="faint small block">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></span>
+            <input class="switch" type="checkbox" role="switch" bind:checked={settings.profile.launch_at_login} />
+          </label>
         {/if}
 
         <div class="nav row">
@@ -406,6 +415,7 @@
   .errc { color: var(--err); }
   .warnc { color: var(--warn); }
   .strict { gap: 10px; }
+  .login { gap: 16px; }
   .later { display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; }
   .later :global(.icon) { margin-top: 3px; flex: none; }
   .later a { color: var(--accent-text); font-weight: 500; }

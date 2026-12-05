@@ -186,6 +186,8 @@ final class ChannelPipeline {
 
     private var wavFailed = false
 
+    /// A failed write (disk full, folder removed, 4 GiB limit) ends the recording of this
+    /// channel, reported once; listening goes on.
     private func writeWav(_ body: (WavWriter) throws -> Void) {
         guard let wav, !wavFailed else { return }
         do {
@@ -193,6 +195,7 @@ final class ChannelPipeline {
         } catch {
             wavFailed = true
             Log.error("écriture de \(wav.url.lastPathComponent) impossible : \(error)")
+            onError(.recordingFailed, WavWriter.noLongerRecordedMessage(file: wav.url.lastPathComponent, error: error))
         }
     }
 

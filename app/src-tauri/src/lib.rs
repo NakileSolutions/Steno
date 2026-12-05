@@ -6,6 +6,7 @@
 //! safety proof).
 
 mod actions;
+mod autostart;
 mod commands;
 mod island;
 mod notify;
@@ -239,12 +240,16 @@ fn needs_answers_refresh(ev: &CoreEvent) -> bool {
 
 /// Settings saved by any process: this app's windows, `steno settings import`, `steno init`,
 /// or `steno serve` (the core reloads them, `reload_settings_if_changed`). Language or shortcut:
-/// native menu labels; the island may be turned on or off; then shortcuts and theme.
+/// native menu labels; the island may be turned on or off; then shortcuts, theme and launch at
+/// login (once at start instead, `autostart::apply_at_start`).
 fn settings_changed(app: &tauri::AppHandle, core: &Core) {
     tray::relabel(app);
     island::refresh(app, &core.live_state());
     let (a, c) = (app.clone(), core.clone());
-    let _ = app.run_on_main_thread(move || apply_native_settings(&a, &c));
+    let _ = app.run_on_main_thread(move || {
+        apply_native_settings(&a, &c);
+        autostart::apply(&a, c.settings().profile.launch_at_login);
+    });
 }
 
 /// Applies the current settings to what the system holds for the app: the global shortcuts
@@ -387,25 +392,9 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
         tracing::warn!("app menu Quit item: {e}");
     }
     apply_native_settings(app.handle(), &core);
+    autostart::apply_at_start(app.handle(), &core, first_run);
     if first_run {
-        use tauri_plugin_autostart::ManagerExt;
-        if !app.autolaunch().is_enabled().unwrap_or(false) {
-            let _ = app.autolaunch().enable();
-        }
         tray::show_main(app.handle(), None);
-    } else {
-        // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
-        // lancement avec le chemin et les arguments actuels.
-        use tauri_plugin_autostart::ManagerExt;
-        match app.autolaunch().is_enabled() {
-            Ok(true) => {
-                if let Err(e) = app.autolaunch().enable() {
-                    tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
-                }
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
-        }
     }
     let args: Vec<String> = std::env::args().collect();
     let action = shortcuts::cli_action(&args);

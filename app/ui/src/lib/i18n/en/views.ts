@@ -67,7 +67,6 @@ const en: Record<string, string> = {
     'Mute your microphone in Sténo: your speech is no longer transcribed (the call audio still is)',
   'Micro coupé': 'Mic muted',
   'Couper mon micro': 'Mute my mic',
-  'Micro': 'Mic',
   'Maintenir pour parler en aparté, ou l’activer une fois pour le verrouiller (lecteur d’écran, Contrôle vocal) : vos phrases sont privées et exclues du compte rendu':
     'Hold to speak aside, or activate it once to lock it on (screen reader, Voice Control): what you say stays private and is left out of the summary',
   'Aparté en cours…': 'Speaking aside…',
@@ -259,7 +258,6 @@ const en: Record<string, string> = {
     'Code folders the agent can read (never modify) to answer your questions.',
   'Retirer {label}': 'Remove {label}',
   'Aucun dossier pour l’instant (facultatif).': 'No folders yet (optional).',
-  'Ajouter un dossier…': 'Add folder…',
   'Serveurs MCP de votre agent (Jira, Datadog…). Seuls ceux dont l’écriture peut être bloquée sont proposés.':
     'Your agent’s MCP servers (Jira, Datadog…). Only those whose write access can be blocked are offered.',
   'Détection…': 'Detecting…',
@@ -268,7 +266,6 @@ const en: Record<string, string> = {
   'Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.':
     'While listening, say “{word}, search…” to run a search, and “{word}, stop listening” to end the meeting. Only your microphone can trigger it.',
   'Tester…': 'Test…',
-  'Aucun risque repéré.': 'No issues found.',
   'Mode strict (exiger « OK {w} »)': 'Strict mode (require “OK {w}”)',
   'Après le compte rendu, Sténo peut le croiser avec le code et les connecteurs pour repérer les contradictions.':
     'After the summary, Sténo can cross-check it against your code and connectors to spot contradictions.',
@@ -281,7 +278,6 @@ const en: Record<string, string> = {
   'Après chaque réunion. Consomme davantage de quota.': 'After every meeting. Uses more quota.',
   'Précédent': 'Back',
   'Passer': 'Skip',
-  'Terminer': 'Finish',
   'Suivant': 'Next',
   'Impossible de lire les réglages': 'Couldn’t read the settings',
   'Réessayez, ou passez l’assistant : il ne se rouvrira pas et rien ne sera enregistré. Tout se règle ensuite dans les Réglages.':
@@ -425,6 +421,7 @@ const en: Record<string, string> = {
   'Préparer': 'Prepare',
   'Aucune réunion à venir.': 'No upcoming meetings.',
   'Afficher les réunions de mon calendrier': 'Show meetings from my calendar',
+  'Autoriser l’accès au calendrier dans les Réglages Système': 'Allow calendar access in System Settings',
   '{n} invité': '{n} guest',
   '{n} invités': '{n} guests',
   'Réunion prévue': 'Planned meeting',

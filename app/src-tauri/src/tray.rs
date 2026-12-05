@@ -229,14 +229,24 @@ pub(crate) fn menu_bar_title(st: &LiveState) -> Option<&'static str> {
     }
 }
 
-/// Raccourci affiché à côté de « Démarrer l'écoute » : rien sous Wayland, où les raccourcis
-/// globaux de l'app ne fonctionnent pas.
+/// Shortcut shown next to "Start listening": none under Wayland, where the app's global
+/// shortcuts do nothing, nor when the shortcut could not be registered.
 fn toggle_hint(core: &steno_core::core::Core) -> String {
-    if steno_core::permissions::session_type().as_deref() == Some("wayland") {
-        String::new()
-    } else {
-        core.settings().audio.shortcuts.toggle
-    }
+    let wayland = steno_core::permissions::session_type().as_deref() == Some("wayland");
+    menu_hint(&core.settings().audio.shortcuts.toggle, wayland, crate::shortcuts::toggle_registered())
+}
+
+/// Shortcut to show in the menu (pure function, tested).
+fn menu_hint(shortcut: &str, wayland: bool, registered: bool) -> String {
+    if wayland || !registered { String::new() } else { shortcut.to_string() }
+}
+
+/// The toggle shortcut was registered or refused: rewrites the "Start listening" label.
+pub(crate) fn refresh_shortcut(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let core = app.state::<crate::AppState>().core.clone();
+    refresh(app, &core.live_state());
 }
 
 /// « Appel Teams détecté », « Appel Slack détecté », « Appel détecté dans le navigateur ».
@@ -516,6 +526,13 @@ fn core_lang(app: &AppHandle) -> &'static str {
 mod tests {
     use super::*;
     use steno_core::events::CallState;
+
+    #[test]
+    fn menu_shows_the_toggle_shortcut_only_when_it_works() {
+        assert_eq!(menu_hint("Ctrl+Alt+S", false, true), "Ctrl+Alt+S");
+        assert_eq!(menu_hint("Ctrl+Alt+S", true, true), "", "Wayland: app shortcuts do nothing");
+        assert_eq!(menu_hint("Cmd+Shift+L", false, false), "", "refused: the menu must not advertise it");
+    }
 
     #[test]
     fn libelles_du_menu() {

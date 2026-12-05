@@ -927,6 +927,34 @@ fn island_defaults_on_for_saved_audio_settings() {
     assert!(!Settings::load(&db).unwrap().audio.island);
 }
 
+/// Launch at login (#406) is unset in settings saved before it existed, so the app can tell an
+/// existing install (keep its current system entry) from a choice; a choice is kept as saved.
+#[test]
+fn launch_at_login_is_unset_until_chosen() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("profile", r#"{"name":"Camille","theme":"dark"}"#).unwrap();
+    let s = Settings::load(&db).unwrap();
+    assert_eq!(s.profile.launch_at_login, None);
+    assert_eq!(s.profile.theme, "dark");
+    let mut off = s.clone();
+    off.profile.launch_at_login = Some(false);
+    off.save(&db).unwrap();
+    assert_eq!(Settings::load(&db).unwrap().profile.launch_at_login, Some(false));
+}
+
+/// Launch at login belongs to this computer: never exported, and an import keeps the user's own.
+#[test]
+fn team_toml_keeps_launch_at_login_personal() {
+    let mut s = Settings::default();
+    s.profile.launch_at_login = Some(false);
+    let t = s.to_team_toml().unwrap();
+    assert!(!t.contains("launch_at_login"), "{t}");
+    let mut mine = Settings::default();
+    mine.profile.launch_at_login = Some(true);
+    let merged = mine.merge_team_toml("[profile]\nlaunch_at_login = false\n").unwrap();
+    assert_eq!(merged.profile.launch_at_login, Some(true));
+}
+
 /// The team export starts with its format version, which an import reads and never keeps; an
 /// export made before it existed has none and still imports.
 #[test]

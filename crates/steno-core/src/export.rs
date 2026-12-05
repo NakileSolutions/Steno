@@ -105,7 +105,8 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
         }
         None => out.push_str(&format!("# {title} — {date}\n\n_(pas encore de compte rendu)_\n")),
     }
-    if !d.actions.is_empty() && !out.contains("## Actions") {
+    // An Actions section in any language (its marker, #230) already lists them.
+    if !d.actions.is_empty() && crate::report::section(&out, "Actions").is_none() {
         out.push_str("\n## Actions\n");
         for a in &d.actions {
             let check = if a.status == "done" { "x" } else { " " };
@@ -230,6 +231,44 @@ mod tests {
         assert!(!srt.contains("secret"));
         let vtt = subtitles(&segs, &names, true);
         assert!(vtt.starts_with("WEBVTT\n\n00:00:01.500 --> 00:00:03.250\n<v Marie>Bonjour."));
+    }
+
+    /// The export adds the meeting's actions when the summary has no Actions section, not when it
+    /// has one in another language (#230).
+    #[test]
+    fn actions_added_once_whatever_the_summary_language() {
+        let db = Db::open_in_memory().unwrap();
+        let meeting = |id: &str| crate::model::Meeting {
+            id: id.into(),
+            title: Some("Lenkungsausschuss".into()),
+            title_source: Some("user".into()),
+            started_at: "2026-11-23T09:30:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        let summaries = [
+            (
+                "de",
+                "# Lenkungsausschuss\n\n## Maßnahmen — wer / was / bis wann <!-- Actions — who / what / due -->\n- **Lena** — Notiz schreiben — Freitag\n",
+                0,
+            ),
+            ("fr", "# Comité\n\n## Actions — qui / quoi / échéance\n- **Lena** — Notiz schreiben — Freitag\n", 0),
+            ("none", "# Comité\n\n## Décisions\n- Garder Postgres\n", 1),
+        ];
+        for (id, md, added) in summaries {
+            db.insert_meeting(&meeting(id)).unwrap();
+            db.save_report(id, md, None, None, false).unwrap();
+            db.add_action(id, Some("Lena"), "Notiz schreiben", Some("Freitag")).unwrap();
+            let out = meeting_markdown(&db, id).unwrap();
+            assert_eq!(out.matches("\n## Actions\n").count(), added, "{id}: {out}");
+            assert_eq!(out.matches("Notiz schreiben").count(), 1, "{id}: {out}");
+        }
     }
 
     #[test]

@@ -167,6 +167,10 @@ pub struct ProfileSettings {
     pub theme: String,
     /// Langue de l'interface et des comptes rendus : `auto` (langue du système), `fr` ou `en`.
     pub language: String,
+    /// Start the desktop app at login, in the menu bar without a window (#406). `None` until
+    /// the user chooses (first-launch assistant or Settings): the app then keeps an existing
+    /// install's system entry as it is, and saves what it found.
+    pub launch_at_login: Option<bool>,
 }
 
 impl Default for ProfileSettings {
@@ -178,6 +182,7 @@ impl Default for ProfileSettings {
             jira_key_pattern: r"[A-Z][A-Z0-9]+-\d+".into(),
             theme: "auto".into(),
             language: "auto".into(),
+            launch_at_login: None,
         }
     }
 }

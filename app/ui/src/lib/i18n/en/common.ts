@@ -111,5 +111,12 @@ const en: Record<string, string> = {
   '{n} phrase ajoutée': '{n} sentence added',
   '{n} phrases ajoutées': '{n} sentences added',
   'Un nouveau compte rendu est en préparation.': 'A new summary is being prepared.',
+  'Réponse prête pour « {query} » : {summary}': 'Answer ready for “{query}”: {summary}',
+  'Réponse prête : {query}': 'Answer ready: {query}',
+  'La demande a échoué : {query}': 'Request failed: {query}',
+  'Demande refusée : {query}': 'Request refused: {query}',
+  // Export file names (issue #444).
+  'réunion': 'meeting',
+  'steno-reglages': 'steno-settings',
 };
 export default en;
