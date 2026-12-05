@@ -123,6 +123,42 @@ describe('deleting a transcript sentence', () => {
       expect(target.textContent).not.toContain(segment.text);
     });
 
+    it(`${view}: the deletion waits while the Undo toast is hovered`, async () => {
+      await open(view);
+      await clickTrash();
+      const bar = document.createElement('div');
+      document.body.appendChild(bar);
+      const shown = mount(Toasts, { target: bar });
+      flushSync();
+      const el = bar.querySelector<HTMLElement>('.toast')!;
+      el.dispatchEvent(new Event('pointerenter'));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(deleteSegment).not.toHaveBeenCalled();
+      expect(toasts.list).toHaveLength(1);
+      el.dispatchEvent(new Event('pointerleave'));
+      await vi.advanceTimersByTimeAsync(6_500);
+      expect(deleteSegment).toHaveBeenCalledTimes(1);
+      expect(toasts.list).toHaveLength(0);
+      await unmount(shown);
+      bar.remove();
+    });
+
+    it(`${view}: closing the Undo toast deletes the sentence at once`, async () => {
+      await open(view);
+      await clickTrash();
+      const bar = document.createElement('div');
+      document.body.appendChild(bar);
+      const shown = mount(Toasts, { target: bar });
+      flushSync();
+      bar.querySelector<HTMLButtonElement>('button[aria-label="Fermer le message"]')!.click();
+      await settle();
+      expect(deleteSegment).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(deleteSegment).toHaveBeenCalledTimes(1);
+      await unmount(shown);
+      bar.remove();
+    });
+
     it(`${view}: leaving the screen deletes the pending sentence at once`, async () => {
       await open(view);
       await clickTrash();
