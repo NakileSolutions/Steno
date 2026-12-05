@@ -87,6 +87,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Pose une question sur l'historique des réunions (ou une recherche croisée avec --croisee).
+    #[command(after_help = ASK_EXIT_STATUS_HELP)]
     Ask {
         question: String,
         /// Recherche croisée (code, Jira, Confluence, Datadog) au lieu de l'historique.
@@ -325,17 +326,47 @@ fn open_core(sidecar: Option<SidecarSpec>) -> Result<Core> {
     Core::new(db, CoreOptions { hook_exe: std::env::current_exe().ok(), sidecar })
 }
 
-fn print_request(r: &steno_core::model::Request) -> std::io::Result<()> {
-    match r.status.as_str() {
-        "done" | "refused" => outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?,
-        "error" => eprintln!("❌ {}", r.error.clone().unwrap_or_default()),
-        "cancelled" => eprintln!("Demande annulée."),
-        s => eprintln!("Demande en cours ({s})…"),
-    }
+/// Exit status of `steno ask` for a request refused by design (confidential meeting or project,
+/// local AI only, publishing outside): no answer, but nothing failed either. 2 is clap's usage
+/// error.
+const ASK_REFUSED: u8 = 3;
+
+/// `steno ask --help`: the exit statuses, for scripts.
+const ASK_EXIT_STATUS_HELP: &str = "\
+Code de sortie : 0 réponse affichée ; 1 aucune réponse (échec de l'agent, demande annulée, délai \
+dépassé) ; 3 demande refusée (réunion ou projet confidentiel, IA locale seule, publication).
+Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, timed out); \
+3 request refused (confidential meeting or project, local AI only, publishing).";
+
+/// Prints a finished request and returns the exit status of `steno ask`: success only when an
+/// answer was printed, so that `steno ask … > answer.md && …` stops otherwise.
+fn print_request(r: &steno_core::model::Request) -> std::io::Result<ExitCode> {
+    let code = match r.status.as_str() {
+        "done" => {
+            outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
+            ExitCode::SUCCESS
+        }
+        "refused" => {
+            outln!("{}", r.answer_md.clone().or(r.summary.clone()).unwrap_or_default())?;
+            ExitCode::from(ASK_REFUSED)
+        }
+        "error" => {
+            eprintln!("❌ {}", r.error.clone().unwrap_or_default());
+            ExitCode::FAILURE
+        }
+        "cancelled" => {
+            eprintln!("Demande annulée.");
+            ExitCode::FAILURE
+        }
+        s => {
+            eprintln!("Demande en cours ({s})…");
+            ExitCode::FAILURE
+        }
+    };
     if !r.tools_used.is_empty() {
         eprintln!("\nOutils utilisés : {}", r.tools_used.join(", "));
     }
-    Ok(())
+    Ok(code)
 }
 
 async fn wait_request(core: &Core, id: &str, timeout: u64) -> Result<steno_core::model::Request> {
@@ -436,7 +467,7 @@ async fn run() -> Result<ExitCode> {
             } else {
                 r
             };
-            print_request(&r)?;
+            code = print_request(&r)?;
         }
         Cmd::Update { install, prebuilt } => {
             let core = open_core(None)?;
