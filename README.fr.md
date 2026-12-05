@@ -384,7 +384,8 @@ Particularités de Linux :
 dans la barre latérale. « Installer » (Réglages → Mises à jour) procède alors de l'une de deux
 façons, et il ne reste qu'à redémarrer :
 - si vous avez compilé Sténo depuis les sources, il met vos sources sur la version publiée puis
-  relance `make install` ;
+  relance `make install`, en basse priorité (`nice`, et la classe disque « idle » sous Linux)
+  pour qu'une réunion qui commence pendant la compilation ne soit pas ralentie ;
 - si vous avez installé la version précompilée, il télécharge la nouvelle, vérifie sa
   signature et l'installe. Sur Mac, l'app est signée à nouveau
   avec votre identité locale ; sous Linux, `pkexec` demande votre mot de passe.
