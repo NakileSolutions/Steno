@@ -213,6 +213,7 @@ const en: Record<string, string> = {
   'Fait : {text}': 'Done: {text}',
   'Aucune action en attente.': 'No pending actions.',
   'Aucune action.': 'No actions.',
+  'En retard :': 'Overdue:',
   'Aucune décision sur la période.': 'No decisions in this period.',
 
   // Premier lancement

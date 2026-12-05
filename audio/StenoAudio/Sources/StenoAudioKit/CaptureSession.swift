@@ -119,10 +119,12 @@ final class CaptureSession {
         }
 
         let uptime = startUptime
+        let date = startDate
         let makePipeline = { [weak self] (channel: Channel, wav: WavWriter?) -> ChannelPipeline in
             ChannelPipeline(
                 channel: channel,
                 sessionStartUptime: uptime,
+                sessionStartDate: date,
                 silenceMs: config.silenceMs,
                 vocabulary: config.vocabulary,
                 language: config.language,
@@ -407,10 +409,16 @@ final class CaptureSession {
 
     private func emitSegment(_ utterance: Utterance, channel: Channel, text: String, speaker: String?) {
         let isPrivate = channel == .me && isAside(t0: utterance.t0, t1: utterance.t1)
-        let ts = Timestamp.iso8601(startDate.addingTimeInterval(utterance.t1))
+        let ts = Timestamp.iso8601(Self.segmentDate(start: startDate, utterance: utterance))
         output.send(.segment(SegmentPayload(ts: ts, t0: utterance.t0, t1: utterance.t1,
                                             channel: channel, text: text, isPrivate: isPrivate,
                                             speaker: speaker)))
+    }
+
+    /// Wall-clock time of the end of `utterance`: `t1` does not count the time the Mac slept,
+    /// `clockShift` adds it back.
+    static func segmentDate(start: Date, utterance: Utterance) -> Date {
+        start.addingTimeInterval(utterance.t1 + utterance.clockShift)
     }
 
     private static let systemAudioDeniedMessage = "Accès à l'audio système refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Enregistrement audio du système."

@@ -310,6 +310,21 @@ export function startMeetingArgs(title?: string, inPerson = false, projectId?: n
   return { ...(title ? { title } : {}), ...(inPerson ? { inPerson: true } : {}), ...(projectId ? { projectId } : {}) };
 }
 
+/**
+ * Largest document attached to a meeting or a project: the core's `context::MAX_FILE_BYTES`
+ * (crates/steno-core/src/context/mod.rs, contract §5, 20 MB). The core stays the authority;
+ * checking here first spares the WebView from reading and base64-encoding a file it would
+ * refuse anyway. `document-size.test.ts` keeps both values equal.
+ */
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
+
+/** Refuses a document over `MAX_DOCUMENT_BYTES` before it is read, with the core's message. */
+function checkDocumentSize(file: File): void {
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    throw new ApiError(t('« {name} » dépasse {n} Mo', { name: file.name, n: MAX_DOCUMENT_BYTES / 1024 / 1024 }));
+  }
+}
+
 /** Contenu d'un fichier en base64 (sans l'en-tête `data:`). */
 export async function fileBase64(file: Blob): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -361,8 +376,10 @@ export const api = {
   setMeetingContext: (id: string, text: string, template: string | null) =>
     call<MeetingContext>('set_meeting_context', { id, text, template }),
   /** Joint un fichier choisi dans la page : son contenu part en base64, le texte est extrait par le cœur. */
-  addContextFile: async (id: string, file: File) =>
-    call<ContextFile>('add_context_file', { id, name: file.name, data: await fileBase64(file) }),
+  addContextFile: async (id: string, file: File) => {
+    checkDocumentSize(file);
+    return call<ContextFile>('add_context_file', { id, name: file.name, data: await fileBase64(file) });
+  },
   deleteContextFile: (fileId: number) => call<null>('delete_context_file', { fileId }),
   listReportTemplates: () => call<ReportTemplate[]>('list_report_templates'),
   stenoSkillStatus: () => call<SkillStatus>('steno_skill_status'),
@@ -525,8 +542,10 @@ export const api = {
     call<BulkOutcome<number>>('preview_delete_projects', { ids, deleteMeetings }),
   /** Deletes these projects; their meetings are detached, or deleted with `deleteMeetings`. */
   deleteProjects: (ids: number[], deleteMeetings: boolean) => call<BulkOutcome<number>>('delete_projects', { ids, deleteMeetings }),
-  addProjectFile: async (id: number, file: File) =>
-    call<ProjectFile>('add_project_file', { id, name: file.name, data: await fileBase64(file) }),
+  addProjectFile: async (id: number, file: File) => {
+    checkDocumentSize(file);
+    return call<ProjectFile>('add_project_file', { id, name: file.name, data: await fileBase64(file) });
+  },
   deleteProjectFile: (fileId: number) => call<null>('delete_project_file', { fileId }),
   listProjectReports: (id: number) => call<ProjectReport[]>('list_project_reports', { id }),
   /** Rattache une réunion à un projet (`null` : la détache). */

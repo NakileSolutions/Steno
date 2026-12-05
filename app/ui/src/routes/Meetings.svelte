@@ -338,6 +338,7 @@
                 {#if m.correlated}<span class="pill" title={t('Compte rendu corrélé')}><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}
                 {#if m.open_actions}<span class="pill acc" title={t('Actions ouvertes')}><Icon name="actions" size={11} /> {tn(m.open_actions, '{n} action', '{n} actions')}</span>{/if}
                 {#if m.status === 'processing'}<span class="pill">{t('Traitement…')}</span>{/if}
+                {#if m.status === 'error'}<span class="pill err" title={t('Le compte rendu n’a pas pu être rédigé')}><Icon name="warn" size={11} /> {t('Erreur')}</span>{/if}
               </div>
               {#if m.snippet}
                 <p class="snippet">{@html highlight(cleanSnippet(m.snippet, query), query)}</p>
@@ -458,6 +459,7 @@
   }
   .mitem.sel .pill { background: var(--bg); }
   .pill.acc { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }
+  .pill.err { background: var(--err-soft); color: var(--err); box-shadow: none; }
   .snippet {
     margin-top: 6px;
     color: var(--text-2);
