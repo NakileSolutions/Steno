@@ -316,7 +316,7 @@
   .seg:focus { outline: none; }
   .seg .text { transition: background 600ms var(--ease), box-shadow 600ms var(--ease); }
   .seg.flash .text, .seg:focus-visible .text { border-radius: 6px; background: var(--accent-soft-2); box-shadow: 0 0 0 3px var(--accent-soft-2); }
-  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-3); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
+  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-2); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
   .cmd {
     display: inline-flex;
     align-items: center;
@@ -327,7 +327,7 @@
     border: 0;
     border-radius: var(--r-pill);
     background: var(--accent-soft-2);
-    color: var(--accent-text);
+    color: color-mix(in srgb, var(--accent-text) 80%, var(--text));
     font: inherit;
     font-size: var(--fs-micro);
     font-weight: 600;
