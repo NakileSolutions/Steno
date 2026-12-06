@@ -1,8 +1,31 @@
-use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure};
+use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker, tools_blocker};
 use super::install::{app_dir_of, build_release};
 use super::verify::{check_release_commit, git};
 use super::*;
+use std::ffi::OsStr;
 use std::process::Command;
+
+/// `git -C <dir>` for the repositories the tests create, without the user's global or system
+/// configuration (signing program, hooks through `core.hooksPath`…): the tests get the same
+/// result on every machine, and nothing of the user's runs on their commits.
+fn test_git(dir: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").args(["-c", "core.hooksPath=/dev/null", "-C"]).arg(dir);
+    c
+}
+
+/// Folder of empty executables named `names`, to stand for installed tools in a `PATH`.
+#[cfg(unix)]
+fn fake_tools(dir: &Path, names: &[&str]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in names {
+        std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
 
 #[test]
 fn known_install_failures_are_explained() {
@@ -54,15 +77,23 @@ fn known_install_failures_are_explained() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn outils_manquants() {
-    let nowhere = std::ffi::OsStr::new("/dossier/inexistant");
-    assert_eq!(missing_tools(nowhere).len(), if cfg!(target_os = "macos") { 3 } else { 5 });
+    let nowhere = OsStr::new("/dossier/inexistant");
+    let all = if cfg!(target_os = "macos") { vec!["cargo", "npm", "make"] } else { vec!["cargo", "npm", "make", "pkg-config", "cc"] };
+    assert_eq!(missing_tools(nowhere).len(), all.len());
     assert!(missing_tools(nowhere).iter().all(|t| t.contains(": ")), "each tool says how to install it");
-    assert!(
-        missing_tools(&crate::paths::effective_path()).iter().all(|t| !t.starts_with("make")),
-        "make est présent sur la machine de test"
-    );
+    // Tools found in the given PATH only, whatever this machine has installed.
+    let d = tempfile::tempdir().unwrap();
+    let only_make = fake_tools(&d.path().join("make"), &["make"]);
+    let missing = missing_tools(only_make.as_os_str());
+    assert_eq!(missing.len(), all.len() - 1, "{missing:?}");
+    assert!(missing.iter().all(|t| !t.starts_with("make")), "{missing:?}");
+    let everything = fake_tools(&d.path().join("all"), &all);
+    assert_eq!(missing_tools(everything.as_os_str()), Vec::<&str>::new());
+    let e = tools_blocker(nowhere).unwrap();
+    assert!(e.contains("outils manquants") && e.contains("Rust: https://rustup.rs"), "{e}");
 }
 
 #[test]
@@ -91,6 +122,18 @@ fn embedded_install_script_verifies_the_release() {
     ] {
         assert!(INSTALL_SCRIPT.contains(needle), "install.sh no longer contains {needle}");
     }
+}
+
+/// Issue #327: on Linux too, the speech models are downloaded right after the package, so that
+/// the first meeting transcribes at once. A failed download does not fail the install.
+#[test]
+fn install_script_prefetches_the_speech_models_on_linux() {
+    let start = INSTALL_SCRIPT.find("if [ \"$OS\" = Linux ]; then").expect("no Linux install branch");
+    let linux = &INSTALL_SCRIPT[start..];
+    let linux = &linux[..linux.find("exit 0").expect("the Linux branch no longer ends with exit 0")];
+    assert!(linux.contains("/usr/bin/steno-audio"), "the packaged sidecar is not used");
+    assert!(linux.contains("--prefetch-models \\\n"), "the models are not downloaded after the package");
+    assert!(linux.contains("|| say \"Model download failed"), "a failed download must not fail the install");
 }
 
 /// Value of `NAME='…'` (or `NAME=…`) in the install script.
@@ -125,6 +168,36 @@ fn every_future_release_is_signed() {
 }
 
 #[test]
+fn every_copy_of_the_version_agrees() {
+    // scripts/bump-version.sh rewrites the version in each of these files; each one has its own
+    // consumer (.deb Version and Steno.app's version: tauri.conf.json; the macOS sidecar's
+    // `ready` message: Protocol.swift). One left behind would ship a package whose version
+    // disagrees with the app's (#244).
+    let json = |text: &str| -> serde_json::Value { serde_json::from_str(text).unwrap() };
+    let tauri = json(include_str!("../../../../app/src-tauri/tauri.conf.json"));
+    let package = json(include_str!("../../../../app/ui/package.json"));
+    let lock = json(include_str!("../../../../app/ui/package-lock.json"));
+    let plist = include_str!("../../../../audio/StenoAudio/Info.plist");
+    let plist_version = plist
+        .split("<key>CFBundleShortVersionString</key>")
+        .nth(1)
+        .and_then(|rest| rest.trim_start().strip_prefix("<string>")?.split("</string>").next());
+    let swift = include_str!("../../../../audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift");
+    let swift_version = swift.lines().find_map(|l| l.trim().strip_prefix("static let version = \"")?.strip_suffix('"'));
+    let copies = [
+        ("app/src-tauri/tauri.conf.json", tauri["version"].as_str()),
+        ("app/ui/package.json", package["version"].as_str()),
+        ("app/ui/package-lock.json", lock["version"].as_str()),
+        ("app/ui/package-lock.json (packages[\"\"])", lock["packages"][""]["version"].as_str()),
+        ("audio/StenoAudio/Info.plist", plist_version),
+        ("audio/StenoAudio/Sources/StenoAudioKit/Protocol.swift", swift_version),
+    ];
+    for (file, version) in copies {
+        assert_eq!(version, Some(CURRENT), "{file} disagrees with Cargo.toml ({CURRENT}): scripts/bump-version.sh");
+    }
+}
+
+#[test]
 fn install_script_checks_the_glibc_the_package_depends_on() {
     // install.sh refuses, before downloading, a system older than the package's libc6
     // dependency (which the Release workflow checks against the binaries it builds).
@@ -143,6 +216,219 @@ fn install_script_checks_the_macos_the_app_needs() {
     let min = conf["bundle"]["macOS"]["minimumSystemVersion"].as_str().unwrap();
     assert_eq!(install_script_value("MIN_MACOS"), min, "update MIN_MACOS in scripts/install.sh");
     assert!(INSTALL_SCRIPT.contains("older \"$MACOS.0\" \"$MIN_MACOS.0\""), "install.sh no longer checks the macOS version");
+}
+
+#[test]
+fn committed_main_ruleset_requires_the_aggregate_ci_check() {
+    // .github/rulesets/ is the source of truth for the live rulesets (#238, scripts/check-rulesets.sh):
+    // the one required check is ci.yml's aggregate job, which waits for every other job (#239).
+    let main: serde_json::Value = serde_json::from_str(include_str!("../../../../.github/rulesets/main.json")).unwrap();
+    let rules = main["rules"].as_array().unwrap();
+    let checks = rules.iter().find(|r| r["type"] == "required_status_checks").unwrap();
+    let contexts: Vec<&str> =
+        checks["parameters"]["required_status_checks"].as_array().unwrap().iter().map(|c| c["context"].as_str().unwrap()).collect();
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let aggregate = ci.split("\n  ci-ok:\n").nth(1).unwrap().lines().find_map(|l| l.trim().strip_prefix("name: ")).unwrap();
+    assert_eq!(contexts, [aggregate], "main.json requires ci.yml's ci-ok job, by its name");
+    let types: Vec<&str> = rules.iter().map(|r| r["type"].as_str().unwrap()).collect();
+    for rule in ["pull_request", "required_signatures", "required_linear_history", "non_fast_forward", "deletion"] {
+        assert!(types.contains(&rule), "main.json lost {rule}");
+    }
+    let tags: serde_json::Value = serde_json::from_str(include_str!("../../../../.github/rulesets/tags.json")).unwrap();
+    assert_eq!(tags["target"], "tag");
+}
+
+#[test]
+fn releases_are_x_y_z_only() {
+    // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
+    // the scripts and installers would then refuse, and every script accepts the same versions
+    // as `valid_version`.
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains("tags: [\"v[0-9]+.[0-9]+.[0-9]+\"]"), "release.yml starts for vX.Y.Z tags only");
+    assert!(!workflow.contains("--prerelease"), "release.yml drafts no pre-release");
+    let x_y_z = r"grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'";
+    for (name, script) in [
+        ("bump-version.sh", include_str!("../../../../scripts/bump-version.sh")),
+        ("sign-release.sh", include_str!("../../../../scripts/sign-release.sh")),
+        ("install.sh", INSTALL_SCRIPT),
+    ] {
+        assert!(script.contains(x_y_z), "{name} checks the version with {x_y_z}");
+    }
+    assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
+}
+
+#[test]
+fn workflow_artifacts_expire_within_a_week() {
+    // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB
+    // .deb piled up in the repository's artifacts, where it could pass for a release (#251).
+    for (name, workflow) in [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+    ] {
+        // Each step starts with `- `: the upload step runs from its `uses:` line to the next step.
+        let steps: Vec<&str> = workflow.split("\n      - ").collect();
+        let uploads: Vec<&&str> = steps.iter().filter(|s| s.contains("uses: actions/upload-artifact@")).collect();
+        assert!(!uploads.is_empty(), "{name}: no artifact upload found");
+        for upload in uploads {
+            let days = upload.lines().find_map(|l| l.trim().strip_prefix("retention-days:")).map(|d| d.trim().parse::<u32>());
+            assert!(matches!(days, Some(Ok(1..=7))), "{name}: an upload keeps its artifact more than 7 days:\n{upload}");
+        }
+    }
+}
+
+#[test]
+fn ci_runs_the_installer_and_requires_every_job() {
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    // The one required check (ci-ok) waits for every other job: one missing from its `needs`
+    // could fail without blocking the merge.
+    let mut jobs: Vec<&str> = ci
+        .lines()
+        .skip_while(|l| *l != "jobs:")
+        .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|j| !j.starts_with([' ', '#']) && *j != "ci-ok")
+        .collect();
+    let needs = ci.lines().skip_while(|l| *l != "  ci-ok:").find_map(|l| l.trim().strip_prefix("needs: [")).unwrap();
+    let mut needed: Vec<&str> = needs.trim_end_matches(']').split(',').map(str::trim).collect();
+    jobs.sort();
+    needed.sort();
+    assert_eq!(needed, jobs, "ci-ok needs every job");
+    // install.sh, served from main to every new user, is run for real when it changes, and a
+    // tampered download must install nothing (#259).
+    let install = ci.split("\n  install:\n").nth(1).unwrap().split("\n  ci-ok:\n").next().unwrap();
+    assert!(install.contains(r#"sh scripts/install.sh "$STENO_TEST_VERSION" 2>&1 | tee"#), "{install}");
+    assert!(
+        install.contains("does not match the signed SHA256SUMS. Nothing was installed.") && install.contains("dpkg -s steno"),
+        "{install}"
+    );
+    assert!(ci.contains(r"grep -qE '^(scripts/install\.sh|"), "the installer job no longer runs when install.sh changes");
+}
+
+/// The `toolchain:` inputs of a workflow, with the job each one is in.
+fn workflow_toolchains(workflow: &str) -> Vec<(String, String)> {
+    let mut job = String::new();
+    let mut found = Vec::new();
+    for line in workflow.lines() {
+        // Jobs are the two-space-indented keys under `jobs:`.
+        if let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && !name.starts_with([' ', '#'])
+        {
+            job = name.to_string();
+        }
+        if let Some(value) = line.trim_start().strip_prefix("toolchain:") {
+            let value = value.split(" #").next().unwrap_or(value);
+            found.push((job.clone(), value.trim().trim_matches('"').to_string()));
+        }
+    }
+    found
+}
+
+#[test]
+fn ci_and_releases_build_with_one_pinned_rust() {
+    // Not "stable": a new Rust release would bring new warn-by-default lints, which turn every
+    // pull request red, and a re-run release job would use another compiler (#257). Every job
+    // installs the same exact version (CONTRIBUTING.md says how to bump it), except the MSRV
+    // job, which checks the oldest Rust Cargo.toml accepts.
+    let ci = workflow_toolchains(include_str!("../../../../.github/workflows/ci.yml"));
+    let release = workflow_toolchains(include_str!("../../../../.github/workflows/release.yml"));
+    let rust_version =
+        include_str!("../../../../Cargo.toml").lines().find_map(|l| l.strip_prefix("rust-version = \"")?.strip_suffix('"')).unwrap();
+    let (msrv, pinned): (Vec<_>, Vec<_>) = ci.iter().chain(&release).partition(|(job, _)| job == "msrv");
+    assert_eq!(msrv.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(), [rust_version], "MSRV job and rust-version in Cargo.toml");
+    assert!(pinned.len() >= 6, "{pinned:?}");
+    let version = &pinned[0].1;
+    let parts: Vec<&str> = version.split('.').collect();
+    assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()), "not an exact X.Y.Z Rust version: {pinned:?}");
+    assert!(pinned.iter().all(|(_, v)| v == version), "every CI and release job uses the same Rust: {pinned:?}");
+    assert!(!newer(rust_version, version), "pinned Rust {version} is older than the MSRV {rust_version}");
+}
+
+#[test]
+fn swift_builds_use_the_pinned_fluidaudio() {
+    // Package.swift accepts a range of FluidAudio versions: a stale Package.resolved must fail
+    // the build, not be silently resolved again to the newest tag of the day (#254).
+    let check = "swift package --force-resolved-versions resolve";
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains(&format!("swift-resolved:\n\tcd audio/StenoAudio && {check}\n")), "Makefile: swift-resolved");
+    assert!(
+        makefile.contains("ifeq ($(UNAME),Darwin)\nsidecar test-swift: swift-resolved\nendif"),
+        "make sidecar (release.yml) skips the check"
+    );
+    // In CI, before the first `swift build`, which would otherwise re-resolve and rewrite the file.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let (checked, built) = (ci.find(check), ci.find("run: swift build"));
+    assert!(checked.is_some() && checked < built, "ci.yml: the check runs before swift build");
+}
+
+#[test]
+fn every_workflow_job_has_a_timeout() {
+    // Without `timeout-minutes`, GitHub waits 360 minutes: a hung test, sound server or macOS
+    // runner would hold the job (and, on a release, the unfinished draft) for six hours (#241).
+    let workflows = [
+        ("ci.yml", include_str!("../../../../.github/workflows/ci.yml")),
+        ("release.yml", include_str!("../../../../.github/workflows/release.yml")),
+        ("contributors.yml", include_str!("../../../../.github/workflows/contributors.yml")),
+        ("advisories.yml", include_str!("../../../../.github/workflows/advisories.yml")),
+    ];
+    // A new workflow is checked too: listed above, or this fails.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut on_disk: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    on_disk.sort();
+    let mut listed: Vec<String> = workflows.iter().map(|(name, _)| name.to_string()).collect();
+    listed.sort();
+    assert_eq!(listed, on_disk, "every workflow file is listed here");
+    for (name, workflow) in workflows {
+        let mut jobs: Vec<(String, bool)> = Vec::new();
+        let lines = workflow.lines().skip_while(|l| *l != "jobs:").skip(1);
+        for line in lines {
+            // Jobs are the two-space-indented keys under `jobs:`.
+            if let Some(job) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !job.starts_with([' ', '#'])
+            {
+                jobs.push((job.to_string(), false));
+            } else if line.starts_with("    timeout-minutes: ")
+                && let Some(last) = jobs.last_mut()
+            {
+                last.1 = true;
+            }
+        }
+        assert!(!jobs.is_empty(), "{name}: no job found");
+        let missing: Vec<&str> = jobs.iter().filter(|(_, timeout)| !timeout).map(|(job, _)| job.as_str()).collect();
+        assert!(missing.is_empty(), "{name}: jobs without timeout-minutes: {missing:?}");
+    }
+}
+
+/// The body of a workflow job: from its two-space-indented key to the next job.
+fn workflow_job<'a>(workflow: &'a str, job: &str) -> &'a str {
+    let start = workflow.find(&format!("\n  {job}:\n")).unwrap_or_else(|| panic!("no job {job}")) + 1;
+    let rest = &workflow[start..];
+    // The next line indented by exactly two spaces (not a comment) starts another job.
+    let next_job = rest.match_indices("\n  ").map(|(i, _)| i).find(|&i| !rest[i + 3..].starts_with([' ', '#', '\n']));
+    &rest[..next_job.unwrap_or(rest.len())]
+}
+
+#[test]
+fn macos_ci_job_is_cached_and_builds_debug() {
+    // macOS minutes are the dearest and this job was the slowest of the workflow: it rebuilt
+    // every dependency and FluidAudio from scratch, in the release profile (#252).
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let macos = workflow_job(ci, "macos");
+    assert!(macos.contains("uses: Swatinem/rust-cache@"), "no Rust cache:\n{macos}");
+    assert!(macos.contains("cache: npm"), "no npm cache:\n{macos}");
+    assert!(macos.contains("uses: actions/cache@") && macos.contains("path: audio/StenoAudio/.build"), "no SwiftPM cache:\n{macos}");
+    assert!(macos.contains("make app PROFILE=debug") && !macos.contains("swift build -c release"), "release build:\n{macos}");
+    // Every check the job ran is still there.
+    for step in ["swift test", "cargo clippy --workspace --all-targets --locked -- -D warnings"] {
+        assert!(macos.contains(step), "{step} is gone:\n{macos}");
+    }
+    // A release is built from a clean slate: no Rust or SwiftPM cache another run could have filled.
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    assert!(!release.contains("rust-cache") && !release.contains("actions/cache@"), "release.yml restores a build cache");
+    // The Makefile's debug profile is the one CI uses, and it reaches every build of `make app`.
+    let makefile = include_str!("../../../../Makefile");
+    for line in ["swift build -c $(PROFILE)", "cargo build $(CARGO_PROFILE) -p steno-llm", "$(if $(filter debug,$(PROFILE)),--debug,)"] {
+        assert!(makefile.contains(line), "Makefile: {line} is gone");
+    }
 }
 
 /// Local signing script (`make install` and `install.sh` run it on macOS).
@@ -206,9 +492,8 @@ exit 0
 #[cfg(unix)]
 #[test]
 fn signing_script_replaces_the_old_identity_once() {
-    if !Path::new("/usr/bin/openssl").exists() {
-        return;
-    }
+    // The script runs /usr/bin/openssl (present on macOS and Ubuntu): no silent pass without it.
+    assert!(Path::new("/usr/bin/openssl").exists(), "this test needs /usr/bin/openssl: sudo apt install openssl");
     let d = tempfile::tempdir().unwrap();
     let keychain = d.path().join("keychain");
     std::fs::create_dir_all(&keychain).unwrap();
@@ -358,40 +643,60 @@ fn release_notes_and_date_are_checked_before_they_are_shown() {
 
 #[test]
 fn sources_modifiees_ou_autre_branche() {
+    // The git checks alone: the build tools installed on this machine play no part.
     let d = tempfile::tempdir().unwrap();
-    let g = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(d.path()).args(args).output().unwrap().status.success());
+    let g = |args: &[&str]| {
+        let o = test_git(d.path()).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+    };
     g(&["init", "-q", "-b", "main"]);
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
     std::fs::write(d.path().join("Makefile"), "all:\n").unwrap();
-    assert!(install_blocker(Some(d.path())).unwrap().contains("origin"), "no remote: install impossible");
+    assert!(sources_blocker(d.path()).unwrap().contains("origin"), "no remote: install impossible");
     g(&["remote", "add", "origin", "https://github.com/NakileSolutions/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).is_none(), "fichier non suivi : sans effet");
+    assert!(sources_blocker(d.path()).is_none(), "fichier non suivi : sans effet");
     g(&["add", "Makefile"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("modifications locales"));
+    assert!(sources_blocker(d.path()).unwrap().contains("modifications locales"));
     g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "m"]);
     g(&["checkout", "-q", "-b", "essai"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("essai"));
+    assert!(sources_blocker(d.path()).unwrap().contains("essai"));
     assert!(install_blocker(None).is_some());
     g(&["checkout", "-q", "main"]);
     g(&["remote", "set-url", "origin", "https://github.com/quelquun/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).unwrap().contains("dépôt officiel"));
+    assert!(sources_blocker(d.path()).unwrap().contains("dépôt officiel"));
     g(&["remote", "set-url", "origin", "https://github.com/NakileSolutions/Steno.git"]);
-    assert!(install_blocker(Some(d.path())).is_none());
+    assert!(sources_blocker(d.path()).is_none());
+}
+
+/// Throwaway SSH signing key `<dir>/cle` made with the `ssh-keygen` found in `path`; returns
+/// its public key. The signature checks cannot run without `ssh-keygen` (the update itself
+/// needs it): its absence fails the tests instead of letting them pass untested.
+fn throwaway_key(dir: &Path, path: &OsStr) -> String {
+    let key = dir.join("cle");
+    let run = Command::new("ssh-keygen").env("PATH", path).args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).output();
+    match run {
+        Ok(o) if o.status.success() => std::fs::read_to_string(key.with_extension("pub")).unwrap(),
+        Ok(o) => panic!("ssh-keygen failed: {}", String::from_utf8_lossy(&o.stderr)),
+        Err(e) => panic!("ssh-keygen (OpenSSH) is needed to test the update signature checks ({e}): sudo apt install openssh-client"),
+    }
+}
+
+#[test]
+#[should_panic(expected = "ssh-keygen (OpenSSH) is needed")]
+fn missing_ssh_keygen_fails_the_signature_tests() {
+    let d = tempfile::tempdir().unwrap();
+    throwaway_key(d.path(), OsStr::new("/dossier/inexistant"));
 }
 
 /// Test repository with a tag signed by a throwaway SSH key.
-fn signed_repo() -> Option<(tempfile::TempDir, String)> {
+fn signed_repo() -> (tempfile::TempDir, String) {
     let d = tempfile::tempdir().unwrap();
     let key = d.path().join("cle");
-    let ok = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"]).arg(&key).status().ok()?.success();
-    if !ok {
-        return None;
-    }
-    let pubkey = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    let pubkey = throwaway_key(d.path(), &crate::paths::effective_path());
     let repo = d.path().join("depot");
     std::fs::create_dir_all(&repo).unwrap();
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -416,9 +721,7 @@ fn signed_repo() -> Option<(tempfile::TempDir, String)> {
          -----BEGIN SSH SIGNATURE-----\nZmF1eA==\n-----END SSH SIGNATURE-----\n\
          -----BEGIN PGP SIGNATURE-----\nZmF1eA==\n-----END PGP SIGNATURE-----\n"
     );
-    let mut mk = Command::new("git")
-        .arg("-C")
-        .arg(&repo)
+    let mut mk = test_git(&repo)
         .args(["hash-object", "-t", "tag", "-w", "--stdin", "--literally"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -429,12 +732,12 @@ fn signed_repo() -> Option<(tempfile::TempDir, String)> {
     let sha = String::from_utf8_lossy(&mk.wait_with_output().unwrap().stdout).trim().to_string();
     g(&["update-ref", "refs/tags/v9.9.5", &sha]);
     let signers = format!("publication@test namespaces=\"git\" {}", pubkey.trim());
-    Some((d, signers))
+    (d, signers)
 }
 
 #[test]
 fn tag_signed_by_a_release_key() {
-    let Some((d, signers)) = signed_repo() else { return };
+    let (d, signers) = signed_repo();
     let repo = d.path().join("depot");
     assert!(verify_tag(&repo, "v9.9.9", &signers).is_ok());
     assert!(verify_tag(&repo, "v9.9.8", &signers).unwrap_err().to_string().contains("signé"));
@@ -448,10 +751,16 @@ fn tag_signed_by_a_release_key() {
 
 #[test]
 fn real_version_tag_verified() {
-    // Published tags present in the clone (not in CI, where the repository is copied without tags).
+    // The embedded key against a real published tag. A clone has the tags; CI fetches this one
+    // (ci.yml), and so must a clone made without tags.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if git(&root, &["cat-file", "-t", "refs/tags/v0.2.2"]).ok().as_deref() == Some("tag") {
-        assert!(verify_tag(&root, "v0.2.2", RELEASE_SIGNERS).is_ok());
+    assert_eq!(
+        git(&root, &["cat-file", "-t", "refs/tags/v0.2.2"]).ok().as_deref(),
+        Some("tag"),
+        "the release tag v0.2.2 is missing from this clone: git fetch --no-tags origin tag v0.2.2"
+    );
+    if let Err(e) = verify_tag(&root, "v0.2.2", RELEASE_SIGNERS) {
+        panic!("{e:#}");
     }
 }
 
@@ -463,10 +772,10 @@ fn release_key_fingerprint() {
 
 #[test]
 fn version_commit_checked() {
-    let Some((d, _)) = signed_repo() else { return };
+    let (d, _) = signed_repo();
     let repo = d.path().join("depot");
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?}");
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -509,7 +818,7 @@ fn retry_after_a_failed_build_builds_the_release_again() {
     let repo = d.path().join("depot");
     std::fs::create_dir_all(&repo).unwrap();
     let g = |args: &[&str]| {
-        let o = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        let o = test_git(&repo).args(args).output().unwrap();
         assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
@@ -623,7 +932,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "installed", "\"Restart\" stays offered during the check");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed", "\"Restart\" stays offered after the check");
     assert_eq!(st.message, message);
     assert!(st.available, "the running binary is still the old version");
@@ -632,7 +941,7 @@ async fn check_after_install_keeps_restart_and_installs_nothing() {
 
     // A newer version published before the restart: restarting is still what to do first.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.10")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.10"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref()), ("installed", Some("9.9.10")));
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -644,13 +953,13 @@ async fn failed_check_after_install_keeps_restart() {
     let inner = core.inner.clone();
     let message = installed(&inner, "9.9.9");
     assert!(start_check(&inner));
-    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable"))).is_err());
+    assert!(finish_check(&inner, Err(anyhow::anyhow!("GitHub injoignable")), InstallHere::now()).is_err());
     let st = inner.update_status();
     assert_eq!(st.state, "installed", "a network failure does not hide \"Restart\"");
     assert_eq!(st.message, message);
     // And the next successful check does not fall back to "idle" either.
     assert!(start_check(&inner));
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!(st.state, "installed");
     assert!(!auto_install_due(&st));
     core.shutdown();
@@ -662,7 +971,7 @@ async fn check_without_install_offers_the_new_version() {
     let inner = core.inner.clone();
     assert!(start_check(&inner));
     assert_eq!(inner.update_status().state, "checking");
-    let st = finish_check(&inner, Ok(Some(release("v9.9.9")))).unwrap();
+    let st = finish_check(&inner, Ok(Some(release("v9.9.9"))), InstallHere::now()).unwrap();
     assert_eq!((st.state.as_str(), st.latest.as_deref(), st.available), ("idle", Some("9.9.9"), true));
     assert_eq!(auto_install_due(&st), st.can_install, "installed automatically when this computer can");
     // An install in progress is left alone.

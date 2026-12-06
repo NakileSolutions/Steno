@@ -132,3 +132,47 @@ describe('aperçu au survol', () => {
     expect(changes).toEqual([]);
   });
 });
+
+describe('narrow window (text zoomed in)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('shows the sidebar collapsed without saving it, and restores the saved mode when wide again', () => {
+    const { c, changes, saved } = make(false);
+    c.setNarrow(true);
+    expect(c.mode).toBe('collapsed');
+    expect(c.visible).toBe(false);
+    expect(changes).toEqual([{ mode: 'collapsed', peek: 'hidden' }]);
+    c.setNarrow(true);
+    expect(changes).toHaveLength(1);
+    c.setNarrow(false);
+    expect(c.mode).toBe('expanded');
+    expect(saved).toEqual([]);
+  });
+
+  it('the toggle opens the sidebar over the content and closes it, without saving', () => {
+    const { c, saved } = make(false);
+    c.setNarrow(true);
+    c.toggle();
+    expect(c.peek).toBe('shown');
+    expect(c.mode).toBe('collapsed');
+    // It stays open when the pointer leaves it: it was asked for.
+    c.panelEnter();
+    c.panelLeave();
+    vi.advanceTimersByTime(PEEK_HIDE_DELAY * 4);
+    expect(c.peek).toBe('shown');
+    c.toggle();
+    expect(c.peek).toBe('hidden');
+    expect(c.mode).toBe('collapsed');
+    expect(saved).toEqual([]);
+  });
+
+  it('a collapsed saved mode stays collapsed when wide again', () => {
+    const { c } = make(true);
+    c.setNarrow(true);
+    c.toggle();
+    c.setNarrow(false);
+    expect(c.mode).toBe('collapsed');
+    expect(c.peek).toBe('hidden');
+  });
+});

@@ -105,12 +105,16 @@ export type Decision = {
   replaced_in?: string | null;
   /** Texte de la décision qui l'a remplacée. */
   replaced_by?: string | null;
+  /** Title of its meeting, given by `list_decisions` only. */
+  meeting_title?: string | null;
 };
 
 export type Action = {
   id: number;
   meeting_id: string;
   owner: string | null;
+  /** Name given to the owner's speaker label in its meeting, when there is one (listed actions). */
+  owner_display_name?: string | null;
   text: string;
   due: string | null;
   status: 'open' | 'done';
@@ -317,6 +321,8 @@ export type SearchHit = {
   kind: 'segment' | 'report';
   snippet: string;
   ts: string | null;
+  /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
+  segment_id: number | null;
 };
 
 export type LiveState = {
@@ -501,8 +507,6 @@ export type Settings = {
     call_apps: CallApp[];
     silence_ms: number;
     vocabulary: string[];
-    /** Obsolète : la fin d'un appel ne termine plus la réunion. Conservé tel quel s'il est présent. */
-    end_grace_s?: number;
     shortcuts: { toggle: string; aside: string; quick_note: string };
     /** Retranscription de fin de réunion, langue imposée (`fr`…) ; `off` = transcription du direct. `auto` (default): the interface language. */
     final_transcription?: string;
@@ -522,7 +526,18 @@ export type Settings = {
     /** Compte rendu par l'IA locale pour les réunions confidentielles (D-001), si un modèle est téléchargé. */
     confidential_local_summary: boolean;
   };
-  profile: { name: string; role: string; team: string; jira_key_pattern: string; theme?: 'auto' | 'light' | 'dark'; language?: 'auto' | 'fr' | 'en' };
+  profile: {
+    name: string;
+    role: string;
+    team: string;
+    jira_key_pattern: string;
+    theme?: 'auto' | 'light' | 'dark';
+    language?: 'auto' | 'fr' | 'en';
+    /** Desktop app: start at login, in the menu bar without a window (`null` until chosen). */
+    launch_at_login?: boolean | null;
+    /** The `/` key alone jumps to the search field (WCAG 2.1.4: can be turned off). */
+    slash_search?: boolean;
+  };
   /** Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso (enregistrés sur cet ordinateur). */
   report: ReportSettings;
   /** Mises à jour : vérification (API GitHub publique) et installation automatique hors réunion. */
@@ -537,8 +552,11 @@ export type ReportTemplate = { id: string; name: string; description: string; in
 /** Skill « Sténo » et serveur MCP dans les agents de l'utilisateur. */
 export type SkillStatus = {
   targets: { agents: string; path: string; state: 'missing' | 'current' | 'outdated' }[];
-  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué. */
-  mcp: { agent: string; registered: boolean; error?: string }[];
+  /** `error` : ce que le CLI de l'agent a répondu au dernier essai de déclaration, s'il a échoué.
+   * `stale`: the command the agent runs instead of the current `steno mcp` (`registered` is then false). */
+  mcp: { agent: string; registered: boolean; error?: string; stale?: string }[];
+  /** Agents present whose `steno` MCP server must be added by hand (OpenCode). */
+  manual: string[];
   cli: string | null;
 };
 /** Format proposé par l'agent à partir d'un exemple. */

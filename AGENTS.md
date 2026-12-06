@@ -39,7 +39,7 @@ see *Language* below.
 | `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire, WebRTC AEC, sherpa-onnx |
 | `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
-| `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`) |
+| `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`), sidecar protocol golden files (`protocol/`) |
 
 ## Commands
 
@@ -60,9 +60,12 @@ make simulate                     # replays the sample meeting through the whole
 
 Run at least the tests for the area you touched before handing back. CI (Ubuntu) runs
 `npm run check`, Vitest, `cargo test --workspace` (including the Linux sidecar), the perf
-test, Playwright, and builds and installs the `.deb`. The Swift sidecar is **not** tested in
-CI: if you change it, run `swift test` on a Mac. A change to the sidecar protocol must land
-in both sidecars.
+test, Playwright, and builds and installs the `.deb`. On macOS, CI runs `swift build` and
+`swift test` for the Swift sidecar, builds the app and runs clippy on the macOS-only code, but
+only when the change touches macOS code (the Swift sidecar, the Tauri app, the core, the
+protocol: see the `changes` job in `.github/workflows/ci.yml`) or when started by hand; it
+never captures real audio. Check that the macOS job ran and passed, and try capture changes on
+a real Mac. A change to the sidecar protocol must land in both sidecars.
 On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
 ## Non-negotiable rules
@@ -78,7 +81,11 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
    to the agent the user picked. A confidential meeting or project makes **no AI call that leaves
    the computer** (only the local model may summarize it: `docs/decisions.md`, D-001).
 4. **Listening never starts or stops on its own** (the end of a call does not stop it).
-5. **The core is the only writer to the database.** The CLI only writes to `jobs`.
+5. **The core is the only writer to the database.** Every write goes through `steno-core`;
+   no other code writes SQL. The `steno` CLI embeds the same core: `ask` and `jobs --run` queue
+   jobs and run them only when the app is not running (heartbeat, `docs/contracts.md` §1);
+   `init`, `settings import`, `import` and `meetings delete` write through the core's methods
+   whether the app runs or not; `steno mcp` opens the database read-only.
 
 ## Conventions
 
@@ -160,8 +167,10 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Clippy's test exemptions (`clippy.toml`) only cover `#[test]` functions and `#[cfg(test)]`
   items: each file under `tests/` starts with `#![cfg(test)]` so its helpers are covered too.
 - `steno-core` unit tests get their own data and cache folders, one per test thread
-  (`paths::user_dir`): no unit test reaches the user's real ones. Integration tests and the CLI
-  do not go through it: set `STENO_HOME` on the child process.
+  (`paths::user_dir`), removed when the thread ends, even after a failure: no unit test reaches
+  the user's real ones, and a folder is never shared between threads (a test's spawned threads
+  and tokio workers each get their own). Integration tests and the CLI do not go through it:
+  set `STENO_HOME` on the child process.
 - Playwright `getByText('…')` matches substrings, case-insensitively: right after a click it can
   match the button just clicked and pass before the screen changes. Use `{ exact: true }`, or a
   role locator for what the action should produce (its `name` is a substring match too unless
@@ -169,6 +178,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Swift: a finished `Task` keeps its result until the runtime drops its own reference, which
   can happen just after the awaiting caller resumes. A weak reference to that result may still
   be non-nil for a moment after its owner released the task (`SpeechModelsTests`).
+- The update signature tests (`steno-core`, `updates::tests`) need `ssh-keygen` (OpenSSH) and the
+  signed release tag `v0.2.2` in the clone: without them they fail instead of passing untested. A
+  clone made without tags: `git fetch --depth=1 --no-tags origin tag v0.2.2` (CI does the same).
 - The `steno-llm` tests that need a real model (`#[ignore]`, `STENO_LLM_TEST_MODEL=<file.gguf>`)
   must run one at a time, by name: llama.cpp's backend can be started only once per process
   (`BackendAlreadyInitialized`).

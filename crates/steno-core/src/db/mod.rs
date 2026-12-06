@@ -1,6 +1,7 @@
 //! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
 mod domain;
+mod instant_tests;
 mod jobs;
 mod maintenance;
 mod meetings;
@@ -55,6 +56,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/017_shared_meetings.sql"),
     include_str!("migrations/018_shared_projects.sql"),
     include_str!("migrations/019_meeting_merges.sql"),
+    include_str!("migrations/020_action_sources.sql"),
+    include_str!("migrations/021_meeting_indexes.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {
@@ -102,7 +105,7 @@ impl Db {
             let known = i64::try_from(MIGRATIONS.len())?;
             if current > known {
                 anyhow::bail!(
-                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : installez la dernière version",
+                    "la base de données {} a été écrite par une version plus récente de Sténo (schéma {current}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
                     path.display(),
                     MIGRATIONS.len()
                 );

@@ -213,8 +213,20 @@ pub(crate) fn scan(pulse: &Pulse, apps: &[WatchedApp]) -> CallSnapshot {
         crate::log::debug(&format!("flux audio illisibles : {e:#}"));
         vec![]
     });
-    let procs: HashMap<u32, ProcInfo> = procinfo::all().into_iter().map(|p| (p.pid, p)).collect();
-    build_snapshot(&clients, &procs, apps, std::process::id())
+    snapshot_of(&clients, procinfo::all, apps, std::process::id())
+}
+
+/// [`build_snapshot`], reading the processes (`all_procs`, about six file accesses per process
+/// in `/proc`) only when some app plays or records sound. Without audio clients, the usual idle
+/// state, no call can start: the process list, used to attribute clients to apps and to find
+/// call windows, would be thrown away.
+fn snapshot_of(clients: &[AudioClient], all_procs: impl FnOnce() -> Vec<ProcInfo>, apps: &[WatchedApp], self_pid: u32) -> CallSnapshot {
+    let procs: HashMap<u32, ProcInfo> = if clients.iter().any(|c| c.pid != Some(self_pid)) {
+        all_procs().into_iter().map(|p| (p.pid, p)).collect()
+    } else {
+        HashMap::new()
+    };
+    build_snapshot(clients, &procs, apps, self_pid)
 }
 
 // MARK: - Moniteur
@@ -277,13 +289,32 @@ impl CallMonitor {
     }
 }
 
-fn read_title(x11: &mut Option<crate::x11::X11>, x11_retry: &mut std::time::Instant, app: &AppSnapshot) -> Option<String> {
+/// Delay before trying X11 again after a failed or lost connection.
+const X11_RETRY: Duration = Duration::from_secs(30);
+
+/// Title of the call window of `app`, `None` when unknown. The X11 connection is opened on
+/// first use and replaced when it breaks (X server or XWayland restarted): dropped at once,
+/// reopened by `connect` at the first lookup [`X11_RETRY`] later.
+fn read_title<S: crate::x11::WindowSource>(
+    x11: &mut Option<S>,
+    x11_retry: &mut std::time::Instant,
+    connect: impl FnOnce() -> Option<S>,
+    app: &AppSnapshot,
+) -> Option<String> {
     if x11.is_none() && std::time::Instant::now() >= *x11_retry {
-        *x11 = crate::x11::X11::connect();
-        *x11_retry = std::time::Instant::now() + Duration::from_secs(30);
+        *x11 = connect();
+        *x11_retry = std::time::Instant::now() + X11_RETRY;
     }
     let conn = x11.as_ref()?;
-    let windows = conn.windows(&app.pids.iter().copied().collect());
+    let windows = match conn.windows(&app.pids.iter().copied().collect()) {
+        Ok(w) => w,
+        Err(crate::x11::ConnectionLost(e)) => {
+            crate::log::info(&format!("X11 connection lost ({e}): window titles unknown until it is reopened"));
+            *x11 = None;
+            *x11_retry = std::time::Instant::now() + X11_RETRY;
+            return None;
+        }
+    };
     if windows.is_empty() {
         return None;
     }
@@ -343,7 +374,7 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
             let t = tracking.entry(entry.app.id.clone()).or_default();
             match t.activity.update(entry.input_active) {
                 Transition::Started => {
-                    t.title = read_title(&mut x11, &mut x11_retry, entry);
+                    t.title = read_title(&mut x11, &mut x11_retry, crate::x11::X11::connect, entry);
                     crate::log::info(&call_started_line(&entry.app.name, t.title.as_deref()));
                     if let Some(title) = &t.title {
                         crate::log::debug(&format!("call {}: window title « {title} »", entry.app.name));
@@ -359,7 +390,7 @@ fn run(pulse: Pulse, rx: Receiver<Cmd>, events: Sender<MonitorEvent>) {
                     // Le titre est figé dès qu'on en trouve un plausible.
                     if t.activity.active
                         && t.title.is_none()
-                        && let Some(title) = read_title(&mut x11, &mut x11_retry, entry)
+                        && let Some(title) = read_title(&mut x11, &mut x11_retry, crate::x11::X11::connect, entry)
                     {
                         t.title = Some(title.clone());
                         let _ = events.send(MonitorEvent::Call { app: entry.app.clone(), active: true, title: Some(title) });
@@ -404,6 +435,42 @@ mod tests {
         (pid, ProcInfo { pid, ppid: Some(ppid), names: names.iter().map(|n| n.to_string()).collect() })
     }
 
+    /// Fake X11 connection: answers with one window, or fails as a broken connection would.
+    struct FakeX11 {
+        broken: bool,
+    }
+
+    impl crate::x11::WindowSource for FakeX11 {
+        fn windows(&self, _: &HashSet<u32>) -> Result<Vec<crate::titles::WindowCandidate>, crate::x11::ConnectionLost> {
+            if self.broken {
+                return Err(crate::x11::ConnectionLost("broken pipe".into()));
+            }
+            Ok(vec![crate::titles::WindowCandidate { title: "Budget review".into(), is_main: true, is_focused: true }])
+        }
+    }
+
+    #[test]
+    fn a_broken_x11_connection_is_dropped_and_reopened_after_the_retry_delay() {
+        let entry = AppSnapshot { app: WatchedApp::new("chat", "Chat", &["chat"]), streams: vec![], pids: vec![42], input_active: true };
+        let mut retry = std::time::Instant::now();
+        let mut x11 = None;
+        let title = read_title(&mut x11, &mut retry, || Some(FakeX11 { broken: false }), &entry);
+        assert_eq!(title.as_deref(), Some("Budget review"));
+
+        // The X server restarts: the connection is dropped, not kept for good.
+        x11 = Some(FakeX11 { broken: true });
+        assert_eq!(read_title(&mut x11, &mut retry, || panic!("reconnected without waiting"), &entry), None);
+        assert!(x11.is_none(), "a broken connection must be dropped");
+        // Not reopened before the retry delay...
+        assert_eq!(read_title(&mut x11, &mut retry, || panic!("reconnected without waiting"), &entry), None);
+        assert!(retry > std::time::Instant::now() + X11_RETRY - Duration::from_secs(5));
+        // ...but once it has passed, and the title comes back.
+        retry = std::time::Instant::now();
+        let title = read_title(&mut x11, &mut retry, || Some(FakeX11 { broken: false }), &entry);
+        assert_eq!(title.as_deref(), Some("Budget review"));
+        assert!(x11.is_some());
+    }
+
     #[test]
     fn anti_rebond() {
         let mut a = CallActivity::default();
@@ -424,6 +491,27 @@ mod tests {
         assert_eq!(unknown, vec!["inconnue"]);
         assert_eq!(resolve_capture(&[], &w).0.len(), w.len());
         assert_eq!(resolve_capture(&["x".into()], &w).0.len(), w.len());
+    }
+
+    #[test]
+    fn processes_are_read_only_when_an_app_plays_or_records_sound() {
+        let apps = WatchedApp::catalog();
+        let reads = std::cell::Cell::new(0);
+        let all_procs = || {
+            reads.set(reads.get() + 1);
+            vec![proc_(100, 1, &["slack"]).1]
+        };
+        // Idle, or only Sténo's own streams: no call can start, /proc is not read.
+        let idle = snapshot_of(&[], all_procs, &apps, 999);
+        assert!(idle.apps.iter().all(|a| a.streams.is_empty() && a.pids.is_empty() && !a.input_active));
+        snapshot_of(&[client(ClientKind::Record, 14, 999, "steno-audio", "Sténo")], all_procs, &apps, 999);
+        assert_eq!(reads.get(), 0);
+        // An app records sound: its processes are read to attribute it and find its windows.
+        let snap = snapshot_of(&[client(ClientKind::Record, 11, 100, "", "Chromium")], all_procs, &apps, 999);
+        assert_eq!(reads.get(), 1);
+        let slack = snap.apps.iter().find(|a| a.app.id == "slack").unwrap();
+        assert!(slack.input_active);
+        assert_eq!(slack.pids, vec![100]);
     }
 
     #[test]

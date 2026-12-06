@@ -8,7 +8,7 @@
 //! et le mode aparté.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -49,6 +49,12 @@ impl TapTargets {
     pub(crate) fn label(&self) -> String {
         if self.app_names.is_empty() { "aucune app".into() } else { self.app_names.join(", ") }
     }
+}
+
+/// Message of a failed app stream capture (retried later). Written in French, the source
+/// language, with the same wording as the macOS sidecar, so the core translates it.
+fn app_capture_failed(targets: &TapTargets, e: &anyhow::Error) -> String {
+    format!("Capture du son de {} impossible ({e:#}). Nouvel essai en cours.", targets.label())
 }
 
 /// Plan B : tout le son de la sortie par défaut (`STENO_TAP_MODE=global`).
@@ -281,6 +287,19 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether a stream is waiting to be (re)opened at `now`: a wanted app stream that is not
+    /// open and whose retry delay has passed, or, with `global` capture, the global stream.
+    /// Healthy captures have nothing due, so `Session::tick` asks the sound server for nothing.
+    fn retry_due(&self, now: Instant, global: bool) -> bool {
+        if global {
+            return self.global.is_none() && self.global_retry.as_ref().is_none_or(|(_, at)| now >= *at);
+        }
+        self.targets
+            .streams
+            .iter()
+            .any(|target| !self.streams.contains_key(target) && self.retry_at.get(target).is_none_or(|at| now >= *at))
+    }
+
     fn stream_ended(&mut self, id: u64) {
         self.streams.retain(|_, active| *active != id);
         if self.global.as_ref().is_some_and(|(active, _)| *active == id) {
@@ -303,6 +322,30 @@ pub(crate) struct Session {
     errors: Arc<RateLimiter>,
 }
 
+/// Opens `me.wav` and `them.wav` in `audio_dir` when the meeting audio is kept (both aligned at
+/// the same offset when resumed). `Err` is the message of the `recording_failed` error: the
+/// capture then goes on without any file.
+fn open_recordings(keep_audio: bool, audio_dir: Option<&Path>) -> Result<(Option<WavWriter>, Option<WavWriter>), String> {
+    if !keep_audio {
+        return Ok((None, None));
+    }
+    let not_recorded = |cause: String| {
+        log::error(&format!("meeting audio not recorded: {cause}"));
+        format!("L'audio de la réunion n'est pas enregistré ({cause}) : la transcription en direct continue.")
+    };
+    let Some(dir) = audio_dir else { return Err(not_recorded("aucun dossier audio : audio_dir".into())) };
+    let open = || -> anyhow::Result<(WavWriter, WavWriter)> {
+        let mut me = WavWriter::create(&dir.join("me.wav"), 16_000)?;
+        let mut them = WavWriter::create(&dir.join("them.wav"), 16_000)?;
+        WavWriter::align_pair(&mut me, &mut them)?;
+        Ok((me, them))
+    };
+    match open() {
+        Ok((me, them)) => Ok((Some(me), Some(them))),
+        Err(e) => Err(not_recorded(format!("{e:#}"))),
+    }
+}
+
 fn report(errors: &RateLimiter, code: ErrorCode, message: String, recoverable: bool) {
     if errors.allow(code.as_str()) {
         log::send(&Outgoing::Error { code, message, recoverable });
@@ -323,27 +366,18 @@ impl Session {
         let meter = Arc::new(LevelMeter::default());
         let errors = Arc::new(RateLimiter::new(30));
 
-        let (mut me_wav, mut them_wav) = (None, None);
-        if cfg.keep_audio {
-            match &cfg.audio_dir {
-                Some(dir) => match (WavWriter::create(&dir.join("me.wav"), 16_000), WavWriter::create(&dir.join("them.wav"), 16_000)) {
-                    (Ok(mut a), Ok(mut b)) => match WavWriter::align_pair(&mut a, &mut b) {
-                        Ok(()) => {
-                            me_wav = Some(a);
-                            them_wav = Some(b);
-                        }
-                        Err(e) => log::error(&format!("cannot align resumed recordings: {e:#}")),
-                    },
-                    (Err(e), _) | (_, Err(e)) => log::error(&format!("impossible de créer les WAV dans {} : {e:#}", dir.display())),
-                },
-                None => log::warn("keep_audio sans audio_dir : aucun fichier audio ne sera écrit"),
-            }
-        }
+        let (me_wav, them_wav) = open_recordings(cfg.keep_audio, cfg.audio_dir.as_deref()).unwrap_or_else(|message| {
+            report(&errors, ErrorCode::RecordingFailed, message, true);
+            (None, None)
+        });
+        // The two channels' files usually fail together (disk full): the user is told once.
+        let recording_reported = Arc::new(AtomicBool::new(false));
 
         let flags: Arc<Mutex<Flags>> = Arc::new(Mutex::new(Flags::default()));
         let make = |channel: Channel, wav: Option<WavWriter>| {
             let flags = flags.clone();
             let errors = errors.clone();
+            let recording_reported = recording_reported.clone();
             let start_wall = start_wall.clone();
             ChannelPipeline::start(PipelineConfig {
                 channel,
@@ -367,12 +401,14 @@ impl Session {
                     let ts = iso8601(&start_wall.saturating_add(end));
                     log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
                 }),
-                on_error: Arc::new(move |code, msg, recoverable| {
-                    if code == ErrorCode::ModelMissing {
-                        log::send(&Outgoing::Error { code, message: msg, recoverable });
-                    } else {
-                        report(&errors, code, msg, recoverable);
+                on_error: Arc::new(move |code, msg, recoverable| match code {
+                    ErrorCode::ModelMissing => log::send(&Outgoing::Error { code, message: msg, recoverable }),
+                    ErrorCode::RecordingFailed => {
+                        if !recording_reported.swap(true, Ordering::SeqCst) {
+                            log::send(&Outgoing::Error { code, message: msg, recoverable });
+                        }
                     }
+                    _ => report(&errors, code, msg, recoverable),
                 }),
             })
         };
@@ -579,7 +615,7 @@ impl Session {
                 .ok_or_else(|| anyhow::anyhow!("capture sink is unavailable"))?;
             self.open_app_stream(RecordSource::SinkInput { index, monitor_source: monitor })
         }) {
-            report(&self.errors, ErrorCode::TapFailed, format!("Cannot capture app audio ({e:#}); retrying in 5 seconds"), true);
+            report(&self.errors, ErrorCode::TapFailed, app_capture_failed(&a.targets, &e), true);
         }
         if a.waiting && !a.streams.is_empty() {
             a.waiting = false;
@@ -655,12 +691,19 @@ impl Session {
         self.reconcile(devices);
     }
 
-    /// Retry missing microphone and app streams; healthy streams stay open.
+    /// Retry missing microphone and app streams; healthy streams stay open. `devices` (a round
+    /// trip to the sound server) is only called when a retry is due, never for a healthy or
+    /// `room` session.
     pub(crate) fn tick(&self, devices: impl FnOnce() -> Option<DeviceSnapshot>) {
+        let now = Instant::now();
         let due = {
             let m = lock(&self.mic);
-            m.stream.is_none() && m.retry_at.map(|t| Instant::now() >= t).unwrap_or(false)
+            m.stream.is_none() && m.retry_at.map(|t| now >= t).unwrap_or(false)
         };
+        let apps_due = !self.cfg.room && lock(&self.apps).retry_due(now, global_mode());
+        if !due && !apps_due {
+            return;
+        }
         if let Some(d) = devices() {
             if due {
                 self.open_mic(&d);
@@ -743,6 +786,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recordings_that_cannot_be_created_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        // Kept audio: both files are created.
+        let (me, them) = open_recordings(true, Some(&dir.path().join("m1"))).unwrap();
+        assert!(me.is_some() && them.is_some());
+        // Audio not kept: no file, no error.
+        let (me, them) = open_recordings(false, Some(&dir.path().join("m2"))).unwrap();
+        assert!(me.is_none() && them.is_none());
+        assert!(!dir.path().join("m2").exists());
+        // The folder cannot be created (a file is in the way), or no folder was given.
+        let blocker = dir.path().join("not-a-folder");
+        std::fs::write(&blocker, b"").unwrap();
+        for audio_dir in [Some(blocker.join("m3")), None] {
+            let message = open_recordings(true, audio_dir.as_deref()).err().unwrap();
+            assert!(message.starts_with("L'audio de la réunion n'est pas enregistré ("), "{message}");
+            assert!(message.ends_with(") : la transcription en direct continue."), "{message}");
+        }
+    }
+
+    #[test]
+    fn app_capture_failure_is_written_in_the_source_language() {
+        let targets = TapTargets { app_names: vec!["Teams".into(), "Slack".into()], streams: vec![(42, 7)] };
+        let e = anyhow::anyhow!("capture sink is unavailable");
+        // The pattern the core translates (`steno-core`, i18n_messages.rs).
+        assert_eq!(
+            app_capture_failed(&targets, &e),
+            "Capture du son de Teams, Slack impossible (capture sink is unavailable). Nouvel essai en cours."
+        );
+    }
+
+    #[test]
     fn unchanged_targets_retry_failures_and_ended_streams_without_reopening_healthy_ones() {
         let now = Instant::now();
         let mut apps = AppState { targets: TapTargets { streams: vec![(42, 7), (43, 7)], ..Default::default() }, ..Default::default() };
@@ -776,6 +850,34 @@ mod tests {
         assert_eq!(apps.streams[&(42, 7)], 4);
         assert_eq!(apps.streams[&(43, 7)], 2);
         assert_eq!(attempts.len(), 4);
+    }
+
+    #[test]
+    fn a_retry_is_due_only_for_missing_streams_past_their_delay() {
+        let now = Instant::now();
+        let mut apps = AppState { targets: TapTargets { streams: vec![(42, 7), (43, 7)], ..Default::default() }, ..Default::default() };
+        assert!(apps.retry_due(now, false), "streams never opened");
+        let mut fail_42 = |target: PlaybackStream| if target.0 == 42 { anyhow::bail!("simulated open failure") } else { Ok(2) };
+        apps.open_missing(now, &mut fail_42);
+        assert!(!apps.retry_due(now + Duration::from_secs(1), false), "the failed stream waits for its delay");
+        assert!(apps.retry_due(now + APP_RETRY_DELAY, false));
+        apps.open_missing(now + APP_RETRY_DELAY, |_| Ok(3));
+        // Every target open: nothing due, however much time passes.
+        assert!(!apps.retry_due(now + APP_RETRY_DELAY * 10, false));
+        apps.stream_ended(3);
+        assert!(apps.retry_due(now + APP_RETRY_DELAY * 10, false), "an ended stream is reopened");
+        // No target (the app plays nothing yet): nothing to open.
+        assert!(!AppState::default().retry_due(now, false));
+
+        let mut global = AppState::default();
+        assert!(global.retry_due(now, true));
+        global.open_global(now, "monitor", || Ok(1)).unwrap();
+        assert!(!global.retry_due(now + APP_RETRY_DELAY * 10, true));
+        global.stream_ended(1);
+        assert!(global.retry_due(now + APP_RETRY_DELAY, true));
+        assert!(global.open_global(now + APP_RETRY_DELAY, "monitor", || anyhow::bail!("simulated open failure")).is_err());
+        assert!(!global.retry_due(now + APP_RETRY_DELAY + Duration::from_secs(1), true));
+        assert!(global.retry_due(now + APP_RETRY_DELAY * 2, true));
     }
 
     #[test]

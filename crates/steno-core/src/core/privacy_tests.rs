@@ -1593,7 +1593,11 @@ fn answers_do_not_follow_their_meeting_to_another_project() {
 /// away.
 #[test]
 fn an_empty_meeting_takes_nothing_away() {
-    let cases = withdrawals().into_iter().flat_map(|(how, w)| ["planned", "done", "live"].map(|status| (how, status, w)));
+    // The meeting being listened to cannot be deleted (issue #190).
+    let cases = withdrawals()
+        .into_iter()
+        .flat_map(|(how, w)| ["planned", "done", "live"].map(|status| (how, status, w)))
+        .filter(|&(how, status, _)| (how, status) != ("deleted", "live"));
     for (how, status, withdraw) in cases {
         let core = core();
         let db = core.db();

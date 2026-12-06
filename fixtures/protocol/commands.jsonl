@@ -1,0 +1,23 @@
+{"cmd":"watch","apps":[{"id":"teams","name":"Microsoft Teams","bundles":["com.microsoft.teams2","com.microsoft.teams"]},{"id":"meet","name":"Google Meet","bundles":["com.google.Chrome"]}]}
+{"cmd":"start","vocabulary":["Hublot","Kubernetes"],"silence_ms":1000,"keep_audio":true,"audio_dir":"/tmp/steno/2026-11-26-daily","apps":["teams"],"input_device":null,"language":"fr"}
+{"cmd":"start","vocabulary":[],"silence_ms":800,"keep_audio":false,"audio_dir":"/tmp/steno/2026-11-27-atelier","apps":[],"input_device":"usb-casque-42","room":true,"language":"en"}
+{"cmd":"start","vocabulary":[],"silence_ms":1200,"keep_audio":false,"audio_dir":"/tmp/steno/2026-11-28-point","apps":[],"input_device":null}
+{"cmd":"set_input","device":null}
+{"cmd":"set_input","device":"usb-casque-42"}
+{"cmd":"devices"}
+{"cmd":"play","sound":"detect","device":null}
+{"cmd":"play","sound":"detect","device":"BuiltInSpeakerDevice"}
+{"cmd":"stop"}
+{"cmd":"aside","on":true}
+{"cmd":"mute","on":false}
+{"cmd":"pause"}
+{"cmd":"resume"}
+{"cmd":"wake_test","seconds":8}
+{"cmd":"diarize","meeting_id":"2026-11-26-daily","audio_dir":"/tmp/steno/2026-11-26-daily"}
+{"cmd":"diarize","meeting_id":"2026-11-27-atelier","audio_dir":"/tmp/steno/2026-11-27-atelier","file":"me.wav"}
+{"cmd":"retranscribe","meeting_id":"2026-11-26-daily","audio_dir":"/tmp/steno/2026-11-26-daily","language":"fr","vocabulary":["Hublot"],"items":[{"id":12,"file":"them.wav","t0":3.5,"t1":7.25},{"id":13,"file":"me.wav","t0":8.0,"t1":11.0}]}
+{"cmd":"permissions"}
+{"cmd":"request_permission","kind":"system_audio"}
+{"cmd":"calendar_events","from":"2026-11-26T00:00:00+01:00","to":"2026-12-03T00:00:00+01:00"}
+{"cmd":"calendar_events"}
+{"cmd":"shutdown"}

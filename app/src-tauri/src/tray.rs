@@ -125,9 +125,21 @@ fn answer_label(r: &steno_core::model::Request) -> String {
         "cancelled" => "⊘ ",
         _ => "… ",
     };
-    let one_line = base.split_whitespace().collect::<Vec<_>>().join(" ");
-    let short: String = one_line.chars().take(60).collect();
-    format!("{icon}{short}{}", if one_line.chars().count() > 60 { "…" } else { "" })
+    format!("{icon}{}", one_line(&base, 60))
+}
+
+/// Longest meeting or call title shown in the status line and the tooltip, in characters.
+const TITLE_MAX_CHARS: usize = 48;
+
+/// `text` on one line (line breaks, tabs and repeated spaces collapsed into one space), cut
+/// after `max` characters (never inside a UTF-8 sequence) with "…" when it was longer.
+fn one_line(text: &str, max: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max {
+        return collapsed;
+    }
+    let cut: String = collapsed.chars().take(max).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// Reconstruit le sous-menu des dernières réponses.
@@ -185,18 +197,49 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
     let toggle_hint = if shortcut.is_empty() { String::new() } else { format!("  ({shortcut})") };
     let start = format!("{}{toggle_hint}", l(lang, "Démarrer l'écoute", "Start listening"));
     match (&st.meeting, st.call.active) {
+        // The toggle item stops the meeting in every state, paused included.
         (Some(m), _) => (
             format!(
                 "{} — {}",
-                l(lang, "● Écoute en cours", "● Listening"),
-                m.title.clone().unwrap_or_else(|| l(lang, "réunion", "meeting"))
+                meeting_status(st, lang),
+                m.title.as_deref().map(|t| one_line(t, TITLE_MAX_CHARS)).unwrap_or_else(|| l(lang, "réunion", "meeting"))
             ),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
         ),
+        // Nothing could be recorded: say so, and the toggle item opens the audio settings.
+        (None, _) if capture_broken(st) => (
+            l(lang, "⚠️ Capture audio indisponible", "⚠️ Audio capture unavailable"),
+            l(lang, "Ouvrir les réglages audio…", "Open audio settings…"),
+        ),
         (None, true) => {
-            (format!("{} : {}", call_label(st, lang), st.call.title.clone().unwrap_or_else(|| l(lang, "sans titre", "untitled"))), start)
+            let title = st.call.title.as_deref().map(|t| one_line(t, TITLE_MAX_CHARS)).unwrap_or_else(|| l(lang, "sans titre", "untitled"));
+            // French typography puts a space before the colon; English does not.
+            (format!("{}{}{title}", call_label(st, lang), l(lang, " : ", ": ")), start)
         }
         (None, false) => (l(lang, "En attente — aucune écoute", "Idle — not listening"), start),
+    }
+}
+
+/// Audio capture cannot work outside a meeting: the audio helper (sidecar) is missing or in
+/// error. "Start listening" would only create a meeting with nothing recorded.
+pub(crate) fn capture_broken(st: &LiveState) -> bool {
+    st.meeting.is_none() && matches!(st.sidecar.as_str(), "error" | "missing")
+}
+
+/// Settings screen the toggle item opens while audio capture is broken.
+const AUDIO_SETTINGS_ROUTE: &str = "/settings?section=audio";
+
+/// Tooltip of the icon: the status line, and the capture error's first line (cut) when audio
+/// capture is broken.
+fn tooltip(st: &LiveState, status: &str) -> String {
+    let error = st.last_error.as_deref().filter(|_| capture_broken(st)).and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
+    match error {
+        Some(e) => {
+            let short: String = e.chars().take(80).collect();
+            let more = if e.chars().count() > 80 { "…" } else { "" };
+            format!("Sténo — {status}\n{}{more}", short.trim_end())
+        }
+        None => format!("Sténo — {status}"),
     }
 }
 
@@ -209,25 +252,55 @@ pub(crate) fn pause_label(st: &LiveState, lang: &str) -> String {
     }
 }
 
-/// Raccourci affiché à côté de « Démarrer l'écoute » : rien sous Wayland, où les raccourcis
-/// globaux de l'app ne fonctionnent pas.
-fn toggle_hint(core: &steno_core::core::Core) -> String {
-    if steno_core::permissions::session_type().as_deref() == Some("wayland") {
-        String::new()
-    } else {
-        core.settings().audio.shortcuts.toggle
+/// Start of the status line during a meeting. A state this menu does not know is shown as
+/// listening, as before.
+fn meeting_status(st: &LiveState, lang: &str) -> String {
+    match st.state.as_str() {
+        "paused" => l(lang, "⏸ En pause", "⏸ Paused"),
+        "processing" => l(lang, "Traitement", "Processing"),
+        _ => l(lang, "● Écoute en cours", "● Listening"),
     }
+}
+
+/// Text next to the menu bar icon: the recording dot while listening, a pause marker while
+/// paused, nothing when nothing is being recorded (no meeting, or the meeting is finishing).
+pub(crate) fn menu_bar_title(st: &LiveState) -> Option<&'static str> {
+    st.meeting.as_ref()?;
+    match st.state.as_str() {
+        "paused" => Some("‖"),
+        "processing" => None,
+        _ => Some("●"),
+    }
+}
+
+/// Shortcut shown next to "Start listening": none under Wayland, where the app's global
+/// shortcuts do nothing, nor when the shortcut could not be registered.
+fn toggle_hint(core: &steno_core::core::Core) -> String {
+    let wayland = steno_core::permissions::session_type().as_deref() == Some("wayland");
+    menu_hint(&core.settings().audio.shortcuts.toggle, wayland, crate::shortcuts::toggle_registered())
+}
+
+/// Shortcut to show in the menu (pure function, tested).
+fn menu_hint(shortcut: &str, wayland: bool, registered: bool) -> String {
+    if wayland || !registered { String::new() } else { shortcut.to_string() }
+}
+
+/// The toggle shortcut was registered or refused: rewrites the "Start listening" label.
+pub(crate) fn refresh_shortcut(app: &AppHandle) {
+    let Some(items) = app.try_state::<TrayItems>() else { return };
+    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let core = app.state::<crate::AppState>().core.clone();
+    refresh(app, &core.live_state());
 }
 
 /// « Appel Teams détecté », « Appel Slack détecté », « Appel détecté dans le navigateur ».
 fn call_label(st: &LiveState, lang: &str) -> String {
-    let en = lang == "en";
     match (st.call.app.as_deref(), st.call.app_name.as_deref()) {
         (Some("browser"), _) => l(lang, "Appel détecté dans le navigateur", "Call detected in the browser"),
         (Some("teams"), _) => l(lang, "Appel Teams détecté", "Teams call detected"),
         (_, Some(name)) => {
             let name = name.split(" (").next().unwrap_or(name);
-            if en { format!("{name} call detected") } else { format!("Appel {name} détecté") }
+            l(lang, &format!("Appel {name} détecté"), &format!("{name} call detected"))
         }
         _ => l(lang, "Appel détecté", "Call detected"),
     }
@@ -308,6 +381,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, ev| {
             let core = app.state::<crate::AppState>().core.clone();
             match ev.id().as_ref() {
+                "toggle" if capture_broken(&core.live_state()) => show_main(app, Some(AUDIO_SETTINGS_ROUTE)),
                 "toggle" => crate::shortcuts::toggle_listening(app, &core),
                 "room" => {
                     let app = app.clone();
@@ -395,7 +469,8 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
     let (status, toggle) = labels_in(st, &toggle_hint(&core), lang);
     let listening = st.meeting.is_some();
     let confidential = st.meeting.as_ref().map(|m| m.confidential);
-    let key = format!("{status}|{toggle}|{}|{listening}|{}|{}|{confidential:?}", st.state, st.aside, st.mic_muted);
+    let tip = tooltip(st, &status);
+    let key = format!("{status}|{toggle}|{}|{listening}|{}|{}|{confidential:?}|{}|{tip}", st.state, st.aside, st.mic_muted, st.sidecar);
     if let Some(items) = app.try_state::<TrayItems>() {
         let mut shown = items.shown.lock().unwrap_or_else(|e| e.into_inner());
         if *shown == key {
@@ -420,15 +495,14 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
             }
             None => {}
         }
-        let _ = items.room.set_enabled(st.meeting.is_none());
+        let _ = items.room.set_enabled(st.meeting.is_none() && !capture_broken(st));
         // Couper le micro n'a de sens que pendant l'écoute.
         let _ = items.mute.set_enabled(st.meeting.is_some());
         let _ = items.mute.set_checked(st.mic_muted);
     }
     if let Some(tray) = app.tray_by_id("steno") {
-        let _ = tray.set_tooltip(Some(format!("Sténo — {status}")));
-        // Point rouge à côté de l'icône pendant l'écoute.
-        let _ = tray.set_title(if st.meeting.is_some() { Some("●") } else { None });
+        let _ = tray.set_tooltip(Some(tip));
+        let _ = tray.set_title(menu_bar_title(st));
         // Linux: the icon itself shows listening (macOS keeps its template icon).
         #[cfg(not(target_os = "macos"))]
         if let Some(items) = app.try_state::<TrayItems>()
@@ -500,6 +574,13 @@ mod tests {
     use steno_core::events::CallState;
 
     #[test]
+    fn menu_shows_the_toggle_shortcut_only_when_it_works() {
+        assert_eq!(menu_hint("Ctrl+Alt+S", false, true), "Ctrl+Alt+S");
+        assert_eq!(menu_hint("Ctrl+Alt+S", true, true), "", "Wayland: app shortcuts do nothing");
+        assert_eq!(menu_hint("Cmd+Shift+L", false, false), "", "refused: the menu must not advertise it");
+    }
+
+    #[test]
     fn libelles_du_menu() {
         let mut st = LiveState::default();
         assert_eq!(labels(&st, "Ctrl+Alt+S"), ("En attente — aucune écoute".into(), "Démarrer l'écoute  (Ctrl+Alt+S)".into()));
@@ -511,6 +592,8 @@ mod tests {
         assert_eq!(labels(&st, "").0, "Appel Slack détecté : Huddle #flotte");
         st.call.app = Some("browser".into());
         assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : Huddle #flotte");
+        st.call.title = None;
+        assert_eq!(labels(&st, "").0, "Appel détecté dans le navigateur : sans titre");
         st.meeting = Some(steno_core::model::Meeting {
             id: "m".into(),
             title: Some("Daily".into()),
@@ -531,6 +614,163 @@ mod tests {
         assert_eq!(pause_label(&st, "fr"), "Mettre l'écoute en pause");
         st.state = "paused".into();
         assert_eq!(pause_label(&st, "en"), "Resume listening");
+    }
+
+    fn meeting(title: &str) -> steno_core::model::Meeting {
+        steno_core::model::Meeting {
+            id: "m".into(),
+            title: Some(title.into()),
+            title_source: None,
+            started_at: String::new(),
+            ended_at: None,
+            status: "live".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        }
+    }
+
+    /// Audio capture broken (sidecar missing or in error) and no meeting: the menu says so
+    /// instead of "Idle", and the toggle item opens the audio settings (#423).
+    #[test]
+    fn broken_capture_is_shown_instead_of_idle() {
+        for sidecar in ["error", "missing"] {
+            let mut st = LiveState { sidecar: sidecar.into(), ..LiveState::default() };
+            assert!(capture_broken(&st), "{sidecar}");
+            assert_eq!(labels_in(&st, "Ctrl+Alt+S", "fr"), ("⚠️ Capture audio indisponible".into(), "Ouvrir les réglages audio…".into()));
+            assert_eq!(labels_in(&st, "Ctrl+Alt+S", "en"), ("⚠️ Audio capture unavailable".into(), "Open audio settings…".into()));
+            // Also while a call is detected: listening would record nothing.
+            st.call = CallState { active: true, app: Some("teams".into()), app_name: None, title: Some("Daily".into()) };
+            assert_eq!(labels_in(&st, "", "en").0, "⚠️ Audio capture unavailable");
+        }
+        // A meeting in progress keeps its own status line (the Live screen shows the error).
+        let st =
+            LiveState { sidecar: "error".into(), meeting: Some(meeting("Weekly sync")), state: "listening".into(), ..LiveState::default() };
+        assert!(!capture_broken(&st));
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Weekly sync");
+        // Starting, running or stopped audio is not broken.
+        for sidecar in ["starting", "running", "stopped"] {
+            let st = LiveState { sidecar: sidecar.into(), ..LiveState::default() };
+            assert!(!capture_broken(&st), "{sidecar}");
+            assert_eq!(labels_in(&st, "", "en").0, "Idle — not listening");
+        }
+    }
+
+    #[test]
+    fn tooltip_adds_the_capture_error_when_broken() {
+        let mut st = LiveState {
+            sidecar: "error".into(),
+            last_error: Some("\nAudio helper exited (code 1)\ndetails".into()),
+            ..LiveState::default()
+        };
+        assert_eq!(tooltip(&st, "⚠️ Audio capture unavailable"), "Sténo — ⚠️ Audio capture unavailable\nAudio helper exited (code 1)");
+        st.last_error = Some("é".repeat(100));
+        assert_eq!(tooltip(&st, "x"), format!("Sténo — x\n{}…", "é".repeat(80)));
+        st.last_error = None;
+        assert_eq!(tooltip(&st, "x"), "Sténo — x");
+        // Running audio: an old error is not shown.
+        st.sidecar = "running".into();
+        st.last_error = Some("old".into());
+        assert_eq!(tooltip(&st, "Idle — not listening"), "Sténo — Idle — not listening");
+    }
+
+    #[test]
+    fn one_line_collapses_whitespace_and_cuts_on_characters() {
+        assert_eq!(one_line("  Weekly\tsync\n\nteam  ", 48), "Weekly sync team");
+        assert_eq!(one_line("abcdef", 6), "abcdef");
+        assert_eq!(one_line("abcdefg", 6), "abcdef…");
+        // Cut by characters, never inside a multi-byte one (accents, emoji).
+        assert_eq!(one_line("éèêëàâ€😀ü", 8), "éèêëàâ€😀…");
+        assert_eq!(one_line("Point équipe 😀😀", 13), "Point équipe…", "no space before the ellipsis");
+        assert_eq!(one_line("", 10), "");
+    }
+
+    /// Long titles (a browser's whole tab title, a calendar subject with line breaks) do not
+    /// widen the menu: the status line, and the tooltip built from it, stay on one short line.
+    #[test]
+    fn long_titles_are_cut_in_the_status_line() {
+        let long = format!("Revue trimestrielle\ndu programme {}", "Fabrikam ".repeat(15));
+        let st = LiveState { meeting: Some(meeting(&long)), state: "listening".into(), ..LiveState::default() };
+        let status = labels_in(&st, "", "fr").0;
+        assert!(!status.contains('\n'), "{status}");
+        assert!(status.ends_with('…'), "{status}");
+        assert_eq!(status, format!("● Écoute en cours — {}", one_line(&long, TITLE_MAX_CHARS)));
+        assert_eq!(status.chars().count(), "● Écoute en cours — ".chars().count() + TITLE_MAX_CHARS + 1);
+
+        let call = CallState {
+            active: true,
+            app: Some("browser".into()),
+            app_name: None,
+            title: Some(format!("Weekly sync – Fabrikam Ltd – Meet – Mozilla Firefox — {}", "Work profile ".repeat(8))),
+        };
+        let st = LiveState { call, ..LiveState::default() };
+        let status = labels_in(&st, "", "en").0;
+        assert_eq!(status, "Call detected in the browser: Weekly sync – Fabrikam Ltd – Meet – Mozilla Fire…");
+        // A short title is shown whole.
+        let st = LiveState { meeting: Some(meeting("Daily")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Daily");
+    }
+
+    /// A paused meeting is shown as paused, not as "● Listening" (#422). The toggle item still
+    /// stops the meeting while paused, so its label stays "Stop listening".
+    #[test]
+    fn paused_meeting_is_shown_as_paused() {
+        let st = LiveState { state: "paused".into(), meeting: Some(meeting("Weekly sync")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "fr"), ("⏸ En pause — Weekly sync".into(), "Arrêter l'écoute".into()));
+        assert_eq!(labels_in(&st, "", "en"), ("⏸ Paused — Weekly sync".into(), "Stop listening".into()));
+        assert_eq!(menu_bar_title(&st), Some("‖"));
+    }
+
+    /// After "Stop listening", the meeting stays in the live state while the sidecar drains:
+    /// nothing is recorded any more, so neither the status line nor the menu bar says so.
+    #[test]
+    fn processing_meeting_is_not_shown_as_listening() {
+        let st = LiveState { state: "processing".into(), meeting: Some(meeting("Weekly sync")), ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "fr").0, "Traitement — Weekly sync");
+        assert_eq!(labels_in(&st, "", "en").0, "Processing — Weekly sync");
+        assert_eq!(menu_bar_title(&st), None);
+    }
+
+    /// The recording dot shows while listening, and for any state this menu does not know
+    /// (the previous behaviour); never without a meeting.
+    #[test]
+    fn menu_bar_dot_follows_the_live_state() {
+        let mut st = LiveState::default();
+        assert_eq!(menu_bar_title(&st), None);
+        st.meeting = Some(meeting("Weekly sync"));
+        st.state = "listening".into();
+        assert_eq!(menu_bar_title(&st), Some("●"));
+        assert_eq!(labels_in(&st, "", "en").0, "● Listening — Weekly sync");
+        st.state = "something-new".into();
+        assert_eq!(menu_bar_title(&st), Some("●"));
+        assert_eq!(labels_in(&st, "", "fr").0, "● Écoute en cours — Weekly sync");
+    }
+
+    /// English has no space before the colon (French typography only).
+    #[test]
+    fn call_status_line_follows_settings_language() {
+        let call =
+            CallState { active: true, app: Some("teams".into()), app_name: Some("Microsoft Teams".into()), title: Some("Daily".into()) };
+        let mut st = LiveState { call, ..LiveState::default() };
+        assert_eq!(labels_in(&st, "", "en").0, "Teams call detected: Daily");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Teams détecté : Daily");
+        st.call = CallState {
+            active: true,
+            app: Some("slack".into()),
+            app_name: Some("Slack (Huddle)".into()),
+            title: Some("Huddle #fleet".into()),
+        };
+        assert_eq!(labels_in(&st, "", "en").0, "Slack call detected: Huddle #fleet");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel Slack détecté : Huddle #fleet");
+        st.call.app = Some("browser".into());
+        st.call.title = None;
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected in the browser: untitled");
+        st.call = CallState { active: true, app: None, app_name: None, title: Some("Planning".into()) };
+        assert_eq!(labels_in(&st, "", "en").0, "Call detected: Planning");
+        assert_eq!(labels_in(&st, "", "fr").0, "Appel détecté : Planning");
     }
 
     #[test]

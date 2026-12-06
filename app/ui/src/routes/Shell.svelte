@@ -6,10 +6,11 @@
   import { prefs } from '../lib/prefs.svelte';
   import { recent, initRecent } from '../lib/meetings.svelte';
   import { initProjects } from '../lib/projects.svelte';
-  import { markOpened } from '../lib/opened.svelte';
+  import { markOpened, initOpened } from '../lib/opened.svelte';
   import { updates, initUpdates, updateBadge } from '../lib/updates.svelte';
   import { api, isTauri } from '../lib/api';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../lib/sections';
+  import { documentTitle, focusView } from '../lib/viewFocus';
   import { clockDuration, relDay } from '../lib/format';
   import { toastError } from '../lib/ui.svelte';
   import { SidebarController, readCollapsed, writeCollapsed, type SidebarState } from '../lib/sidebar';
@@ -21,6 +22,8 @@
   import ProjectImportDialog from '../lib/components/ProjectImportDialog.svelte';
   import ArchiveImportDialog from '../lib/components/ArchiveImportDialog.svelte';
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
+  import ContextDialog from '../lib/components/ContextDialog.svelte';
+  import { requestStop, stopDialog, stopNow } from '../lib/stop.svelte';
   import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
@@ -46,6 +49,19 @@
     onChange: (st) => (sb = st),
     persist: (v) => writeCollapsed(storage, v),
   });
+  // Text zoomed in (⌘+) or a small window: under this width the docked sidebar would squeeze
+  // the content, so it is shown collapsed, without changing the saved choice.
+  const narrowQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 820px)') : null;
+  let narrow = $state(false);
+  function onNarrow() {
+    narrow = narrowQuery?.matches ?? false;
+    ctl.setNarrow(narrow);
+  }
+  onNarrow();
+  onMount(() => {
+    narrowQuery?.addEventListener('change', onNarrow);
+    return () => narrowQuery?.removeEventListener('change', onNarrow);
+  });
   const collapsed = $derived(sb.mode === 'collapsed');
   const peeking = $derived(collapsed && sb.peek === 'shown');
 
@@ -60,8 +76,8 @@
     ctl.toggle();
     await tick();
     // Le focus suit le bouton de bascule visible.
-    if (sb.mode === 'collapsed' && fromSide) floatBtn?.focus();
-    else if (sb.mode === 'expanded' && fromFloat) sideBtn?.focus();
+    if (!ctl.visible && fromSide) floatBtn?.focus();
+    else if (ctl.visible && fromFloat) sideBtn?.focus();
   }
 
   function pin() {
@@ -115,12 +131,26 @@
   onMount(() => {
     initRecent();
     initProjects();
+    initOpened();
     // `.steno` files opened from the OS (double-click, "Open with"), also those received at
     // launch, before this screen was ready.
     return initOpenedFiles();
   });
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
+  });
+
+  // ---- Change of screen: the window title names the view, the focus goes to its heading ----
+  let viewEl = $state<HTMLElement>();
+  $effect(() => {
+    document.title = documentTitle(router.route);
+  });
+  let shownSection: string | undefined;
+  $effect(() => {
+    const next = section;
+    // Not on the first screen: the focus stays where the browser put it.
+    if (shownSection !== undefined && next !== shownSection) tick().then(() => focusView(viewEl));
+    shownSection = next;
   });
 
   function onkeydown(e: KeyboardEvent) {
@@ -141,7 +171,7 @@
   async function startStop() {
     busy = true;
     try {
-      if (isLive) await api.stopMeeting();
+      if (isLive) await requestStop();
       else {
         await api.startMeeting();
         navigate('/live');
@@ -199,7 +229,7 @@
     <div class="edge" aria-hidden="true" onpointerenter={() => ctl.edgeEnter()} onpointerleave={() => ctl.edgeLeave()}></div>
   {/if}
 
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events (delegated click of the links inside, which fire it with Enter too) -->
   <nav
     class="side"
     class:peek={peeking}
@@ -217,12 +247,12 @@
     <div class="brand">
       <span class="logo"><Logo size={20} /></span>
       <span class="name">Sténo</span>
-      {#if peeking}
+      {#if peeking && !narrow}
         <button class="collapse" onclick={pin} title={t('Épingler la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Épingler la barre latérale')} aria-expanded="false" aria-controls="sidebar">
           <Icon name="pin" size={15} />
         </button>
       {:else}
-        <button class="collapse" bind:this={sideBtn} onclick={toggle} title={t('Replier la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Replier la barre latérale')} aria-expanded={!collapsed} aria-controls="sidebar">
+        <button class="collapse" bind:this={sideBtn} onclick={toggle} title={t('Replier la barre latérale ({k})', { k: `${modKey}\\` })} aria-label={t('Replier la barre latérale')} aria-expanded={!collapsed || peeking} aria-controls="sidebar">
           <Icon name="sidebar" size={16} />
         </button>
       {/if}
@@ -316,7 +346,7 @@
 
   <main class="content">
     {#key section}
-      <div class="view">
+      <div class="view" bind:this={viewEl}>
         {#if section === 'live'}
           <Live />
         {:else if section === 'search'}
@@ -341,6 +371,9 @@
 <ProjectImportDialog />
 <ArchiveImportDialog />
 <PasswordDialog />
+{#if stopDialog.meetingId}
+  <ContextDialog meetingId={stopDialog.meetingId} mode="stop" bind:open={stopDialog.open} onstop={stopNow} />
+{/if}
 
 <style>
   .shell {
@@ -619,22 +652,25 @@
     height: 36px;
     border-radius: 10px;
     border: 0;
-    background: linear-gradient(180deg, #6573f6, #4f5ee8);
+    background: linear-gradient(180deg, #5767ee, #4351dc);
     color: #fff;
     font: inherit;
     font-weight: 600;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px -4px rgba(79, 94, 232, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    transition: filter var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+    transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
-  .start:hover:not(:disabled) { filter: brightness(1.08); }
-  .start:active:not(:disabled) { transform: scale(0.985); filter: brightness(0.96); }
+  /* White label at 4.5:1 or more on every part of the gradient (WCAG 1.4.3, #273): hover and press
+     darken the background; a brightness filter would lighten it, or dim the label too. */
+  .start:hover:not(:disabled) { background: linear-gradient(180deg, #4a59e2, #3846cc); }
+  .start:active:not(:disabled) { transform: scale(0.985); }
+  .start:not(.stop):active:not(:disabled) { background: linear-gradient(180deg, #4351dc, #333fc0); }
   .start.stop {
     background: rgba(255, 99, 105, 0.1);
     color: #ffb1b4;
     box-shadow: inset 0 0 0 1px rgba(255, 99, 105, 0.4);
     font-weight: 500;
   }
-  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); filter: none; }
+  .start.stop:hover:not(:disabled) { background: rgba(255, 99, 105, 0.17); }
   .stopsq { width: 10px; height: 10px; border-radius: 2.5px; background: currentColor; }
   .start:disabled { opacity: 0.5; }
 
@@ -710,4 +746,11 @@
   /* Sans View Transitions : simple fondu au changement de section. */
   :global(html:not(.vt)) .view { animation: view-in 180ms var(--ease-out) both; }
   @keyframes view-in { from { opacity: 0; transform: translateY(4px); } }
+
+  /* ---------- Narrow window (text zoomed in) ----------
+     The screens stack their panes (their own `max-width: 680px` blocks); what still does not fit
+     scrolls instead of being cut off. */
+  @media (max-width: 680px) {
+    .content { overflow: auto; }
+  }
 </style>

@@ -2,7 +2,8 @@
 """Faux CLI « claude » pour les tests : imite `claude -p --output-format stream-json`,
 `claude --version` et `claude mcp list`, et appelle réellement le crochet PreToolUse
 déclaré dans le fichier `--settings` (pour tester la politique lecture seule de bout en bout).
-Variable FAKE_CLAUDE_LOG : fichier où journaliser les arguments reçus."""
+Variable FAKE_CLAUDE_LOG : fichier où journaliser les arguments reçus.
+FAKE_CLAUDE_MCP_FAIL: while this file exists, `claude mcp list` fails (not signed in)."""
 import json
 import os
 import re
@@ -16,8 +17,12 @@ if os.environ.get("FAKE_CLAUDE_LOG"):
         f.write(json.dumps(args) + "\n")
 
 if "--version" in args or "-v" in args:
-    print("9.9.9 (Claude Code factice)")
+    print("2.1.332 (Claude Code factice)")
     sys.exit(0)
+if args[:2] == ["mcp", "list"] and os.path.exists(os.environ.get("FAKE_CLAUDE_MCP_FAIL", "")):
+    print("Checking MCP server health…")
+    print("Error: not logged in, run /login", file=sys.stderr)
+    sys.exit(1)
 if args[:2] == ["mcp", "list"]:
     print("Checking MCP server health…\n")
     print("claude.ai Atlassian: https://mcp.atlassian.com/v1/sse - ✓ Connected")

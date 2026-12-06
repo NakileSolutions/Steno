@@ -1,6 +1,7 @@
 //! Session en direct : pilote le sidecar audio, le cycle de vie des réunions, l'écriture
 //! des segments, l'anti-écho, le mot d'appel et l'aparté (PLAN §5.1, §6, §7.1).
 
+mod calendar;
 mod commands;
 mod events;
 mod post_meeting;
@@ -96,6 +97,10 @@ impl LiveHandle {
 
 /// Délai avant de clore la commande d'aparté après le relâchement du raccourci.
 const ASIDE_GRACE: Duration = Duration::from_millis(2500);
+/// Minimum wait after the last private sentence before closing the aside request: the call
+/// channel's copy of a loudspeaker echo arrives within it and takes the echo out of the request
+/// (issue #228), the same guard as for a spoken stop command.
+const ASIDE_ECHO_GUARD: Duration = crate::wake::assembler::STOP_FLUSH_AFTER;
 
 /// A transcribed sentence received from the sidecar (`SidecarEvent::Segment`).
 struct IncomingSegment<'a> {
@@ -117,6 +122,8 @@ struct Session {
     capturing: bool,
     /// Open only after this Start is acknowledged; remains open during Stop drain.
     accepting_segments: bool,
+    /// Stop sent, sidecar still draining: the published state stays `processing`.
+    ending: bool,
     detector: Detector,
     assembler: CommandAssembler,
     echo: EchoFilter,
@@ -135,7 +142,7 @@ struct Session {
     wake_waiters: Vec<oneshot::Sender<Result<String>>>,
     diarize_waiters: HashMap<String, oneshot::Sender<Result<Vec<Turn>>>>,
     retranscribe_waiters: HashMap<String, oneshot::Sender<Result<Vec<RetranscribedItem>>>>,
-    calendar_waiters: Vec<oneshot::Sender<Result<Vec<crate::planning::CalendarEvent>>>>,
+    calendar: calendar::CalendarRequests,
     restart_at: Option<Instant>,
     backoff: Duration,
     t_offset: f64,
@@ -143,6 +150,9 @@ struct Session {
     levels: Levels,
     last_level_emit: Instant,
     close_stale: bool,
+    /// Notice of the live model's first download (a recoverable `model_missing`), shown in
+    /// `last_error` until the first sentence proves the model is ready.
+    model_notice: Option<String>,
 }
 
 /// `close_stale`: close a meeting left live by a crash. False when another process (the app)
@@ -165,6 +175,7 @@ impl Session {
             meeting: None,
             capturing: false,
             accepting_segments: false,
+            ending: false,
             detector,
             assembler: CommandAssembler::new(),
             echo: EchoFilter::new(),
@@ -181,7 +192,7 @@ impl Session {
             wake_waiters: vec![],
             diarize_waiters: HashMap::new(),
             retranscribe_waiters: HashMap::new(),
-            calendar_waiters: vec![],
+            calendar: Default::default(),
             restart_at: None,
             backoff: Duration::from_secs(2),
             t_offset: 0.0,
@@ -189,6 +200,7 @@ impl Session {
             levels: Levels { me: -90.0, them: -90.0 },
             last_level_emit: Instant::now(),
             close_stale,
+            model_notice: None,
         }
     }
 }

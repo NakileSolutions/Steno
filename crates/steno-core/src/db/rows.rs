@@ -109,6 +109,7 @@ pub(super) fn action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
         status: r.get::<_, Option<String>>(5)?.unwrap_or_else(|| "open".into()),
         meeting_title: None,
         meeting_started_at: None,
+        owner_display_name: None,
         check: match r.get::<_, Option<CheckStatus>>(6)? {
             Some(status) => Some(ActionCheck {
                 status,
@@ -145,7 +146,7 @@ pub(super) fn connector_row(r: &Row<'_>) -> rusqlite::Result<Connector> {
     })
 }
 
-pub(super) const JOB_COLS: &str = "id, type, meeting_id, payload, status, attempts, created_at, error, claim";
+pub(super) const JOB_COLS: &str = "id, type, meeting_id, payload, status, attempts, created_at, error, claim, not_before";
 
 pub(super) fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
     let payload: Option<String> = r.get(3)?;
@@ -159,5 +160,6 @@ pub(super) fn job_row(r: &Row<'_>) -> rusqlite::Result<Job> {
         created_at: r.get(6)?,
         error: r.get(7)?,
         claim: r.get(8)?,
+        not_before: r.get(9)?,
     })
 }

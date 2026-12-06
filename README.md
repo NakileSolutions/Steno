@@ -85,7 +85,9 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   is attached. A project can set its meetings' language (an English-speaking client, for
   example): transcription, re-transcription and summary. Each summary of a project starts with
   "Since last time": what happened to the actions and questions the previous meetings left open
-  (an action restated in the meeting is not duplicated). A project can also narrow Sténo's
+  (an action restated in the meeting is not duplicated). Regenerating a summary keeps your
+  progress on its actions: the ones ticked done (even reworded), the ones you noted while listening,
+  and a due date a later meeting moved. A project can also narrow Sténo's
   settings for its meetings: readable folders and connectors, correlation, a shorter transcript
   retention, or make them all confidential. It can also use another agent, model or reasoning
   level per use (searches, summary, notes). A project can be exported as a TOML template and
@@ -245,7 +247,10 @@ read it before running it if you like. A given version: `sh install.sh 0.4.1`.
 
 What it installs: on macOS, `/Applications/Steno.app` (`APP_DIR=…` to change it) and the CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), then the speech models; on Linux, the `steno` package
-(app, CLI, desktop entry). Then launch Sténo and run `steno doctor`.
+(app, CLI, desktop entry), then the speech models (about 700 MB, once). Then launch Sténo and
+run `steno doctor`. With the `.deb` alone (`apt install`), the models are downloaded at the first
+meeting, which says so and transcribes once they are ready; `steno-audio --prefetch-models`
+downloads them beforehand.
 
 To build from source instead (contributors, Intel Macs, other Linux systems), follow the
 sections below.
@@ -334,7 +339,11 @@ session's sound server.
 
 Debian package instead: `make deb` produces `target/release/bundle/deb/Steno_<version>_*.deb`
 (`sudo apt install ./target/release/bundle/deb/*.deb`); the models are then downloaded on
-first launch.
+first launch. Use one or the other: `make install` stops when the `steno` package is installed
+(two "Sténo" entries in the menu, and `~/.local/bin/steno` would hide the packaged CLI). Remove
+the package first (`sudo apt remove steno`; your data in `~/.local/share/Steno` is kept), or run
+`make install FORCE=1`. Installing the package with `scripts/install.sh` removes a previous
+build from source.
 
 Linux specifics:
 - **Video-conferencing apps**: the unofficial Teams client (Teams for Linux), Slack, Zoom,
@@ -353,16 +362,25 @@ Linux specifics:
   Other calendars: one `.ics` URL or file per line in `~/.local/share/Steno/calendars.txt`
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
   calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
-  would send the secret link unencrypted, so it is ignored, with a warning in the log.
+  would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
+  reads the first 100 entries, and leaves out a calendar over 64 MB. Addresses are fetched
+  in the background: one that does not answer keeps its last copy and never delays the others.
+- **Languages**: the end-of-meeting re-transcription (Canary 180M Flash on Linux) works in
+  French, English, Spanish and German. In another language, chosen in Settings or by a project,
+  the meeting keeps its live transcript; the summary still follows the project's language.
 - **Speakers**: echo cancellation (WebRTC) removes the participants' voices from your mic when
   sound plays through speakers; it turns itself off with a headset.
+- **Old Word `.doc` files** (context documents) need `antiword` or `catdoc`. The `.deb`
+  recommends `catdoc`, which `apt` installs by default; otherwise run `sudo apt install catdoc`.
+  `.docx`, `.odt`, PDF and spreadsheets work out of the box.
 
 ### After installation
 
 **Updates**: Sténo checks GitHub for a new published version and shows it in the sidebar.
 "Install" (Settings → Updates) then works in one of two ways, and you only need to restart:
 - if you built Sténo from source, it moves your sources to the published version and runs
-  `make install` again;
+  `make install` again, at low priority (`nice`, and the idle disk class on Linux) so that a
+  meeting starting during the build is not slowed down;
 - if you installed the prebuilt release, it downloads the new one, verifies its signature
   and installs it. On a Mac the app is signed again with your local
   identity; on Linux, `pkexec` asks for your password.
@@ -379,24 +397,82 @@ same signing identity, so its permissions too. On Linux, the install script remo
 build from `~/.local` (`lib/steno`, `bin/steno`, `bin/steno-app`, the desktop entry), so the
 menu does not show Sténo twice.
 
+**Starting at login**: the first-launch assistant asks whether Sténo opens at login (ticked by
+default); change it at any time in Settings → Profile → At login. Sténo then starts in the menu
+bar (status bar on Linux), without a window, and does not listen until you start listening. The
+system entry is `~/Library/LaunchAgents/Steno.plist` on macOS and
+`~/.config/autostart/Steno.desktop` on Linux.
+
+**Uninstalling**: first untick Settings → Profile → At login, which removes that entry (removing
+the app leaves it behind). If you added Sténo to your agent (`steno skill install`, or Settings),
+run `steno skill uninstall`: it removes the skill from `~/.claude/skills/steno` and
+`~/.agents/skills/steno`, and the `steno` MCP server from Claude Code, Codex and Gemini CLI,
+which would otherwise keep starting a server that is gone (OpenCode: remove it from its
+configuration by hand). Then quit Sténo and remove it: on macOS, `/Applications/Steno.app` and
+`~/.local/bin/steno`; on Linux, `sudo apt remove steno` for the prebuilt package, or for a build
+from source `~/.local/lib/steno`, `~/.local/bin/steno`, `~/.local/bin/steno-app`,
+`~/.local/share/applications/steno.desktop`, `~/.local/share/mime/packages/steno.xml` and the
+`steno.png` icons in `~/.local/share/icons/hicolor/*/apps/`. From a clone of the sources,
+`make uninstall` does both steps (the skill, then those files). If the app is already gone,
+delete the login entry by hand: `rm ~/Library/LaunchAgents/Steno.plist` (macOS) or
+`rm ~/.config/autostart/Steno.desktop` (Linux). Your meetings, settings and speech models stay in
+`~/Library/Application Support/Steno/` and `~/.local/share/Steno/` (macOS) or
+`~/.local/share/Steno/` (Linux): delete them too to erase everything, with the cache
+(`~/Library/Caches/Steno` on macOS, `~/.cache/Steno` on Linux). On macOS, the "Steno Local
+Signing 2" identity stays in the login keychain (Keychain Access: delete it), and the permissions
+you granted stay listed until `tccutil reset All app.getsteno.steno`.
+
 **If Sténo cannot start** (its database cannot be opened: disk full, or a database written by a
-newer version after going back to an older one), it says why in a message, then quits. The
+newer version after going back to an older one), it says why in a message, then quits. In the
+latter case your data is intact: install the newer version again rather than deleting `steno.db`. The
 details are in `steno.log`, in `~/Library/Application Support/Steno/logs/` on macOS and
 `~/.local/share/Steno/logs/` on Linux.
+
+**Logs**: `steno.log` (the app) and `update.log` (updates) are in that `logs/` folder. They stay
+bounded: when a file is over 10 MB, it is renamed to `steno.log.1` (or `update.log.1`), replacing
+the previous one, at the next start of Sténo (at the next update for `update.log`). More detail
+in the log (`RUST_LOG=debug`) and every other environment variable Sténo reads:
+[`docs/environment-variables.md`](docs/environment-variables.md).
 
 ## Usage
 
 | Where | What |
 |---|---|
 | Menu bar (status bar on Linux) | Start / stop listening, in-person meeting, pause, mute mic, latest answers, open Sténo |
-| Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings |
+| Window | Meetings (summary, transcript, requests, notes, context), Projects, Live, Search, Decisions & actions, Settings · zoom ⌘+ / ⌘− / ⌘0 (Linux: Ctrl) |
 | Voice | "*Hey Sténo, search / check / take a note / summarize / cancel…*", "*Hey Sténo, stop listening*" (French or English; wake word and verbs are configurable) |
-| Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings) |
-| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` |
+| Shortcuts | ⌃⌥S start/stop · ⌃⌥Space aside (hold) · ⌃⌥N quick note (Linux: Ctrl+Alt+…, or `steno-app --toggle / --aside / --note` bound in the desktop settings). A shortcut that cannot be registered (taken by another app, misspelled) is reported once by a notification and no longer shown in the menu |
+| CLI | `steno ask "what did we decide about the export?"` · `steno export <id> [--format txt|srt|vtt]` · `steno export <id> --format steno [--transcript] [--password-file <file>] [--out <dir>]` · `steno export-project <id> [--transcript] [--password-file <file>] [--out <dir>]` · `steno import <file>.steno [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno import <file>.steno --merge-into <meeting id>` · `steno export-selection --meetings <id>… | --projects <id>… --out <dir> [--transcript] [--password-file <file>]` · `steno import <file>.zip [--project <id>] [--confidential] [--update] [--password-file <file>]` · `steno meetings delete <id>… [--yes]` · `steno doctor` · `steno mcp` · `steno skill install` · every command: [`docs/cli.md`](docs/cli.md) |
+
+`steno ask` exits with 0 only when it printed an answer: 1 when there is none (agent failure,
+request cancelled, timed out), 3 when the request is refused by design (confidential meeting or
+project, local AI only, publishing outside), so `steno ask "…" > answer.md && …` stops there.
 
 Give your agent read-only access to your meetings: `steno skill install` (or Settings →
 Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
-`~/.agents/skills`, and the `steno` MCP server is registered in Claude Code and Codex.
+`~/.agents/skills`, and the `steno` MCP server is registered in Claude Code, Codex and Gemini CLI;
+running it again repairs a registration that still points to a former `steno` (after moving from
+`make install` to the `.deb`, for instance). For OpenCode, add a local MCP server that runs
+`steno mcp` to its configuration by hand ([docs/adapters.md](docs/adapters.md)).
+`steno skill uninstall` removes the skill and the server again.
+
+### Team settings
+
+A team can share a starter configuration: transcription vocabulary, voice verbs, words that
+keep a meeting out of correlation, excluded meeting titles, shorter retention. Start from
+[`docs/team-settings.example.toml`](docs/team-settings.example.toml) (made-up values), or
+export your own: Settings → Import / export → "Generate TOML", or
+`steno settings export team-settings.toml`. Each member imports it from the same screen (choose
+the file or paste it) or with `steno settings import team-settings.toml`; `steno settings show`
+prints the result.
+
+The file holds no path and no personal data. An import never changes your name, role, theme,
+devices, shortcuts, export folder, custom agent command or chosen agents, nor your API key,
+automatic update and consent reminder choices. Vocabulary, correlation exclusions and excluded
+titles are added to yours, never removed; retention can only get shorter and tool-call budgets
+only smaller; automatic correlation is never turned on; a call app the file adds comes disabled.
+The interface language and the consent message are shared when the file has them. Full rules:
+[`docs/contracts.md`](docs/contracts.md) §4.
 
 ## Privacy
 
@@ -405,7 +481,8 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
   confidential meeting without a local summary ends (configurable retention, 0 days by default).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
-  no account.
+  no account. Every file and folder Sténo keeps, and the ones you can add to customise it:
+  [`docs/files.md`](docs/files.md).
 - **Delete everything** (Settings → Privacy) erases meetings, projects, saved repositories and
   connectors, backups and logs, and rewrites the database so no deleted text is left in it.
   Settings are kept; Claude Code and Codex sessions are cleaned, not the history of other agent
@@ -440,10 +517,13 @@ Agent → "Sténo in your agent"). The skill is copied to `~/.claude/skills` and
 - **Asides** (held shortcut) are excluded from the summary, the export, search, `steno mcp` and
   notifications.
 - **The agent only reads** and does not receive the environment's API keys that would switch it
-  from your subscription to API billing, unless explicitly enabled.
+  from your subscription to API billing, unless explicitly enabled. Limiting its reads to the
+  ticked repositories and the tool-call budget are enforced with Claude Code only (per-agent
+  table in [`SECURITY.md`](SECURITY.md#the-agent-only-reads)).
 - **Tell participants** the meeting is being transcribed: Sténo offers a message ready to paste
   into the call chat (in the interface language until you edit it). Depending on your country and context, their consent may be required
-  (GDPR in Europe).
+  (GDPR in Europe). The reminder shows on the Live screen and in the menu bar panel; hiding it in
+  one hides it in the other for that meeting.
 
 Details and vulnerability reporting: [`SECURITY.md`](SECURITY.md).
 
@@ -468,7 +548,7 @@ crates/steno-cli/   `steno` CLI: ask, doctor, init, export, mcp, serve, replay, 
 app/src-tauri/       Tauri 2 app (menu bar, notifications, global shortcuts)
 app/ui/              Svelte 5 + Vite UI
 agent/               the agent's instructions, playbooks and skill, read-only policy
-fixtures/            45-minute synthetic meeting and fake agent CLIs for tests
+fixtures/            45-minute synthetic meeting, fake agent CLIs and sidecar protocol golden files for tests
 docs/                component contracts, agent adapters, spikes, handoff
 ```
 
@@ -490,9 +570,11 @@ status in [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 **Why does the installer sign the app on my Mac?** Sténo has no Apple developer account, so the
 app is not notarized and macOS would block a downloaded copy. The installer first checks the
-package (signed `SHA256SUMS`, GitHub artifact attestation), then signs it on your Mac with a
+package (its SHA-256 must be in the release's `SHA256SUMS`, signed with the release key once the
+maintainer checked the package's GitHub artifact attestation), then signs it on your Mac with a
 certificate created once in your keychain ("Steno Local Signing 2"), so macOS keeps the
-microphone and system audio permissions across updates. See [Installation](#installation) and
+microphone and system audio permissions across updates (if that certificate cannot be used, it
+signs ad hoc and macOS asks for the permissions again after each update). See [Installation](#installation) and
 [`SECURITY.md`](SECURITY.md).
 
 **Does it join the call as a bot?** No. It listens to your computer: your microphone and the

@@ -2,24 +2,26 @@
   import AgentGate from '../lib/components/AgentGate.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
   import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
-  import { dayLabel, duration, relDay, shortDate, time } from '../lib/format';
-  import { groupByDay, isOverdue } from '../lib/group';
+  import { agentName } from '../lib/agents';
+  import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
+  import { byStart, groupByDay, isOverdue } from '../lib/group';
   import { isListening } from '../lib/listening';
   import { live } from '../lib/live.svelte';
   import { loadProjects, projects } from '../lib/projects.svelte';
-  import { confirmDialog, downloadText, promptDialog, toast, toastError } from '../lib/ui.svelte';
-  import { initial, speakerColor } from '../lib/components/speakers';
+  import { confirmDialog, downloadText, promptDialog, refocusList, slug, toast, toastError } from '../lib/ui.svelte';
+  import { initial, ownerName, speakerColor } from '../lib/components/speakers';
   import Icon from '../lib/components/Icon.svelte';
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
-  import { SPOKEN_LANGUAGES, languageLabel } from '../lib/languages';
+  import { SPOKEN_LANGUAGES, cannotRetranscribe, languageName, unlistedLanguage } from '../lib/languages';
+  import { isLinux } from '../lib/platform';
   import { projectShareItem } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: number } = $props();
@@ -49,6 +51,14 @@
   let repos = $state<Repo[]>([]);
   let connectors = $state<Connector[]>([]);
   let globalRetention = $state<number | null>(null);
+  // Retention choices, none longer than the settings'. A stored value that is none of them (an
+  // imported template, settings lowered since) gets its own option, or the select would be blank
+  // and the first change would replace it unseen.
+  const retentionChoices = $derived.by(() => {
+    const days = [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention);
+    const cur = project?.retention_days;
+    return cur && !days.includes(cur) ? [...days, cur].sort((a, b) => a - b) : days;
+  });
   let agentsList = $state<AgentInfo[]>([]);
   let defaultAgent = $state('');
   const USES = [
@@ -57,6 +67,19 @@
     { id: 'quick', label: tk('Notes et récapitulatifs') },
   ] as const;
   let attachId = $state('');
+  /** Meetings asked for at a time, in the Meetings tab and in the attach picker; a button asks for
+   * the next, older page. */
+  const PAGE = 100;
+  /** The last page of the project's meetings, or of the meetings without a project, was full:
+   * older ones may follow. */
+  let meetingsMore = $state(false);
+  let unassignedMore = $state(false);
+  /** Meetings without a project loaded so far, live ones included (`unassigned` leaves them out). */
+  let unassignedRows = 0;
+  let loadingMore = $state(false);
+  /** Whole pages covering `n` meetings: a reload keeps as many as are shown, so a list the user
+   * extended does not shrink under them. */
+  const pages = (n: number) => Math.max(PAGE, Math.ceil(n / PAGE) * PAGE);
   let actionStatus = $state<'open' | 'done' | 'all'>('open');
   let contextText = $state('');
   // Edited and not saved yet: a reload (event from another save) must not put the old text back.
@@ -68,54 +91,130 @@
   // an older project.
   let loadSeq = 0;
   let saveSeq = 0;
+  /** The project and what meetings and reports change: on opening, after a save and on the core's
+   * events. What only changes elsewhere (settings, templates, repositories, connectors) is read by
+   * `loadConfig`, not here. */
   async function load() {
+    // An explicit reload makes a pending event-driven one useless.
+    clearTimeout(reloadTimer);
     const mine = ++loadSeq;
     const saves = saveSeq;
+    const meetingRows = pages(meetings.length);
+    const freeRows = pages(unassignedRows);
     try {
-      const [p, ms, rs, acts, decs, tl, s, free, rp, cn] = await Promise.all([
+      const [p, ms, rs, acts, decs, free] = await Promise.all([
         api.getProject(id),
-        api.listMeetings({ projectId: id, limit: 500 }),
+        api.listMeetings({ projectId: id, limit: meetingRows }),
         api.listProjectReports(id),
         api.listActions({ projectId: id }),
         api.listDecisions(undefined, id),
-        api.listReportTemplates(),
-        api.getSettings() as Promise<Settings>,
-        api.listMeetings({ noProject: true, limit: 100 }),
-        api.listRepos().catch(() => [] as Repo[]),
-        api.listConnectors().catch(() => [] as Connector[]),
+        api.listMeetings({ noProject: true, limit: freeRows }),
       ]);
-      // Only what is checked in Settings can be kept by a project.
-      repos = rp.filter((r) => r.use_live || r.use_correlation);
-      connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
-      globalRetention = s.privacy?.transcript_retention_days ?? null;
-      defaultAgent = s.agent?.provider ?? '';
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || (!contextDirty && document.activeElement?.id !== `pctx-${id}`)) contextText = p.context;
       if (mine !== loadSeq) return;
       if (saves === saveSeq && !draft) project = p;
       meetings = ms;
+      meetingsMore = ms.length === meetingRows;
       reports = rs;
       actions = acts;
       decisions = decs;
-      templates = tl;
-      defaultTemplate = s.report?.default_template ?? 'standard';
       unassigned = free.filter((m) => m.status !== 'live');
+      unassignedRows = free.length;
+      unassignedMore = free.length === freeRows;
       error = null;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      // Only the first load replaces the page with the error: a failed reload keeps the page the
+      // user is reading and editing, and says why. A reload overtaken by a later one says nothing.
+      if (!project) error = e instanceof Error ? e.message : String(e);
+      else if (mine === loadSeq) toastError(e);
     }
+  }
+
+  /** Settings, templates, repositories and connectors: changed on the Settings page, not by a
+   * meeting or a report. Read on opening and each time the Settings tab opens. A failure keeps the
+   * page and says why. */
+  let configSeq = 0;
+  let configLoaded = false;
+  async function loadConfig() {
+    const mine = ++configSeq;
+    try {
+      const [tl, s, rp, cn] = await Promise.all([
+        api.listReportTemplates(),
+        api.getSettings() as Promise<Settings>,
+        api.listRepos().catch(() => [] as Repo[]),
+        api.listConnectors().catch(() => [] as Connector[]),
+      ]);
+      if (mine !== configSeq) return;
+      templates = tl;
+      defaultTemplate = s.report?.default_template ?? 'standard';
+      globalRetention = s.privacy?.transcript_retention_days ?? null;
+      defaultAgent = s.agent?.provider ?? '';
+      // Only what is checked in Settings can be kept by a project.
+      repos = rp.filter((r) => r.use_live || r.use_correlation);
+      connectors = cn.filter((c) => c.write_blockable && c.status !== 'absent' && (c.use_live || c.use_correlation));
+      configLoaded = true;
+    } catch (e) {
+      if (mine === configSeq) toastError(e);
+    }
+  }
+  $effect(() => {
+    // Read again when the Settings tab opens; and on the next tab change if the first read failed.
+    if (tab === 'settings' || !configLoaded) untrack(() => void loadConfig());
+  });
+
+  /** Appends the next page of older meetings: the project's (Meetings tab) or the meetings without a
+   * project (attach picker). A reload that starts meanwhile wins: its answer covers the pages shown. */
+  async function loadOlder(which: 'project' | 'unassigned') {
+    const mine = loadSeq;
+    loadingMore = true;
+    try {
+      const page = await api.listMeetings(
+        which === 'project' ? { projectId: id, limit: PAGE, offset: meetings.length } : { noProject: true, limit: PAGE, offset: unassignedRows },
+      );
+      if (mine !== loadSeq) return;
+      // A meeting added meanwhile shifts the pages: never list one twice.
+      if (which === 'project') {
+        const ids = new Set(meetings.map((m) => m.id));
+        meetings = [...meetings, ...page.filter((m) => !ids.has(m.id))];
+        meetingsMore = page.length === PAGE;
+      } else {
+        const ids = new Set(unassigned.map((m) => m.id));
+        unassigned = [...unassigned, ...page.filter((m) => m.status !== 'live' && !ids.has(m.id))];
+        unassignedRows += page.length;
+        unassignedMore = page.length === PAGE;
+      }
+    } catch (e) {
+      toastError(e);
+    } finally {
+      loadingMore = false;
+    }
+  }
+
+  // Core events come in bursts (a summary written, a job ended, several meetings changed): they
+  // are coalesced into one reload.
+  const RELOAD_DELAY_MS = 300;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleReload() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void load(), RELOAD_DELAY_MS);
   }
 
   // Question to the AI about this project's meetings only.
   let question = $state('');
   let answer = $state<Request | null>(null);
+  // A question being sent: a second Enter or click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askProject() {
     const q = question.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       answer = await api.askHistory(q, id);
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
@@ -133,18 +232,24 @@
   onMount(() => {
     load();
     const uns = [
-      onEvent('steno://meetings', () => load()),
-      onEvent('steno://report', () => load()),
+      onEvent('steno://meetings', scheduleReload),
+      // A report of another project's meeting changes nothing here.
+      onEvent('steno://report', (r) => {
+        if (meetings.some((m) => m.id === r.meeting_id)) scheduleReload();
+      }),
       onEvent('steno://request', (r) => {
         if (answer && r.id === answer.id) answer = r;
       }),
       // The answer may have arrived while the event stream was down.
       onResync(() => void refreshAnswer()),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      clearTimeout(reloadTimer);
+      uns.forEach((u) => u());
+    };
   });
 
-  const planned = $derived(meetings.filter((m) => m.status === 'planned').sort((a, b) => a.started_at.localeCompare(b.started_at)));
+  const planned = $derived(meetings.filter((m) => m.status === 'planned').sort(byStart));
   const groups = $derived.by(() => {
     void i18n.lang;
     return groupByDay(meetings.filter((m) => m.status !== 'planned'));
@@ -170,8 +275,14 @@
   const listening = $derived(isListening(live.s) || live.s.state === 'processing');
   const overLimit = $derived(!!project && project.doc_chars > project.doc_limit);
 
+  // Past meetings of the project: those loaded, or the project list's count while older pages are
+  // not loaded yet.
+  const pastCount = $derived.by(() => {
+    const loaded = meetings.filter((m) => m.status !== 'planned').length;
+    return meetingsMore ? Math.max(loaded, projects.list.find((p) => p.id === id)?.meeting_count ?? 0) : loaded;
+  });
   const counts = $derived({
-    meetings: meetings.filter((m) => m.status !== 'planned').length ? String(meetings.filter((m) => m.status !== 'planned').length) : '',
+    meetings: pastCount ? String(pastCount) : '',
     reports: reports.length ? String(reports.length) : '',
     actions: openActions.length ? String(openActions.length) : '',
     decisions: decisions.length ? String(decisions.length) : '',
@@ -202,7 +313,17 @@
     await save({ context: contextText });
   }
 
-  async function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}) {
+  // Saves are sent one at a time, each built on the previous answer: an older one can never
+  // land after a newer one and undo it.
+  let saveQueue: Promise<void> = Promise.resolve();
+  function save(patch: { name?: string; context?: string; template?: string | null; language?: string | null } = {}): Promise<void> {
+    clearTimeout(contextTimer);
+    const run = saveQueue.then(() => saveNow(patch));
+    saveQueue = run;
+    return run;
+  }
+
+  async function saveNow(patch: { name?: string; context?: string; template?: string | null; language?: string | null }) {
     if (!project) return;
     const name = patch.name ?? project.name;
     const context = patch.context ?? contextText;
@@ -215,9 +336,10 @@
     }
     try {
       project = await api.updateProject(id, name, context, template, language);
-      // Text typed while the save was on its way stays (it is saved on the next blur).
+      // Text typed while the save was on its way stays (it is saved after the next pause).
       if (contextText.trim() === context.trim()) {
-        contextText = project.context;
+        // The field being typed in keeps its text as is (a trailing space, for instance).
+        if (document.activeElement?.id !== `pctx-${id}`) contextText = project.context;
         contextDirty = false;
       }
       await loadProjects();
@@ -226,9 +348,29 @@
     }
   }
 
-  // Installed agents, read once the Settings tab is opened (detection runs the CLIs).
+  // Base context: saved once the user pauses typing, on leaving the field, and when the page
+  // goes away (a shortcut or a route change can remove the field without a blur).
+  let contextTimer: ReturnType<typeof setTimeout> | undefined;
+  function contextInput() {
+    contextDirty = true;
+    clearTimeout(contextTimer);
+    contextTimer = setTimeout(() => void save(), 1000);
+  }
+  onDestroy(() => {
+    if (contextDirty) void save();
+  });
+
+  // Installed agents, read once the Settings tab is opened (detection runs the CLIs). Not keyed
+  // on an empty list: with no installed agent the answer stays [] (issue #451). A failure lets
+  // the next opening of the tab ask again.
+  let agentsAsked = false;
   $effect(() => {
-    if (tab === 'settings' && !agentsList.length) api.detectAgents().then((l) => (agentsList = l.filter((a) => a.installed))).catch(() => {});
+    if (tab !== 'settings' || agentsAsked) return;
+    agentsAsked = true;
+    api
+      .detectAgents()
+      .then((l) => (agentsList = l.filter((a) => a.installed)))
+      .catch(() => (agentsAsked = false));
   });
   const emptyTier = (): AgentTier => ({ agent: '', model: '', effort: '' });
   const tiersOf = (a: AgentTiers | null | undefined): AgentTiers => ({
@@ -294,6 +436,24 @@
     if (!draft) await loadProjects();
   }
 
+  /**
+   * Saves a change made with a checkbox or radio, then makes it show the settings again. Svelte
+   * writes `checked` only when the saved value changes: after a cancelled confirmation or a failed
+   * save, the box would keep the state the user clicked. `on` reads the box's state from settings.
+   */
+  async function saveCheck(e: Event, patch: Partial<ProjectSettings>, on: (s: ProjectSettings) => boolean) {
+    const input = e.currentTarget as HTMLInputElement;
+    await saveSettings(patch);
+    const shown = on(latest());
+    if (input.type === 'radio' && !shown) {
+      // Each choice here is a pair: the other radio is the one to check again.
+      const other = [...document.getElementsByName(input.name)].find((r) => r !== input);
+      if (other instanceof HTMLInputElement) other.checked = true;
+    } else {
+      input.checked = shown;
+    }
+  }
+
   function toggleIn<T>(list: T[] | null | undefined, all: T[], item: T, on: boolean): T[] {
     const cur = list ?? all;
     return on ? [...new Set([...cur, item])] : cur.filter((x) => x !== item);
@@ -321,7 +481,7 @@
 
   async function remove(withMeetings: boolean) {
     if (!project) return;
-    const n = meetings.length;
+    const n = pastCount + planned.length;
     const ok = await confirmDialog(
       withMeetings
         ? {
@@ -355,7 +515,7 @@
     if (!project) return;
     try {
       const toml = await api.exportProject(id);
-      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.toml`;
+      const file = `${slug(project.name, t('projet'))}.toml`;
       downloadText(file, toml, 'application/toml');
       toast(t('Modèle exporté : contexte, format, langue, corrélation et agent, sans dépôts, connecteurs ni documents.'));
     } catch (e) {
@@ -399,7 +559,7 @@
     if (!project) return;
     try {
       const md = await api.exportProjectMarkdown(id);
-      const file = `${project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'projet'}.md`;
+      const file = `${slug(project.name, t('projet'))}.md`;
       downloadText(file, md, 'text/markdown');
     } catch (e) {
       toastError(e);
@@ -519,10 +679,22 @@
     }
   }
 
+  let actionList: HTMLUListElement | undefined = $state();
+  let actionFilter: HTMLSelectElement | undefined = $state();
+  let actionAnnouncement = $state('');
+
   async function toggleAction(a: Action, done: boolean) {
+    const index = shownActions.indexOf(a);
     try {
       await api.setActionStatus(a.id, done ? 'done' : 'open');
       a.status = done ? 'done' : 'open';
+      // Emptied first so that the same message twice is read twice.
+      actionAnnouncement = '';
+      await tick();
+      actionAnnouncement = done ? t('Action marquée comme faite.') : t('Action rouverte.');
+      // With a status filter the row leaves the list at once: the focus goes on to the next
+      // action instead of falling back to the top of the window (issue #291).
+      await refocusList(actionList, 'input.tick', index, actionFilter);
     } catch (e) {
       toastError(e);
     }
@@ -605,7 +777,7 @@
         <span class="mi"><Icon name="meetings" size={13} />{tn(counts.meetings ? Number(counts.meetings) : 0, '{n} réunion', '{n} réunions')}</span>
         {#if openActions.length}<span class="mi"><Icon name="actions" size={13} />{tn(openActions.length, '{n} action en attente', '{n} actions en attente')}</span>{/if}
         <span class="mi"><Icon name="note" size={13} />{t('Format : {name}', { name: templateName(project.template) })}</span>
-        {#if languageLabel(project.language)}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: t(languageLabel(project.language)!) })}</span>{/if}
+        {#if project.language}<span class="mi"><Icon name="mic" size={13} />{t('Langue : {name}', { name: languageName(project.language) })}</span>{/if}
         {#if project.archived}<span class="badge">{t('Archivé')}</span>{/if}
       </div>
       <div class="tabs" role="tablist" aria-label={t('Sections du projet')} tabindex="-1" onkeydown={tabKey}>
@@ -626,6 +798,9 @@
               {#each unassigned as m (m.id)}<option value={m.id}>{m.title ?? t('Réunion sans titre')} — {shortDate(m.started_at)}</option>{/each}
             </select>
             <button class="btn sm" onclick={attach} disabled={!attachId}>{t('Rattacher')}</button>
+            {#if unassignedMore}
+              <button class="btn ghost sm" onclick={() => loadOlder('unassigned')} disabled={loadingMore}>{t('Proposer des réunions plus anciennes')}</button>
+            {/if}
           </div>
         {/if}
         {#if planned.length}
@@ -633,7 +808,7 @@
           {#each planned as m (m.id)}
             <div class="mrow">
               <a class="grow mlink" href={href(`/meetings/${m.id}`)}><span class="title ellipsis">{m.title ?? t('Réunion sans titre')}</span></a>
-              <span class="when">{relDay(m.started_at)} · {time(m.started_at)}</span>
+              <span class="when">{upcomingDay(m.started_at)} · {time(m.started_at)}</span>
             </div>
           {/each}
         {/if}
@@ -653,6 +828,9 @@
             </div>
           {/each}
         {/each}
+        {#if meetingsMore}
+          <button class="btn ghost sm older" onclick={() => loadOlder('project')} disabled={loadingMore}>{t('Afficher les réunions plus anciennes')}</button>
+        {/if}
         {#if !meetings.length}
           <div class="empty"><Icon name="meetings" size={24} stroke={1.5} /><p>{t('Aucune réunion dans ce projet.')}</p>
             <p class="small faint">{t('Choisissez le projet en démarrant l’écoute, ou depuis la page d’une réunion.')}</p></div>
@@ -663,7 +841,7 @@
             <AgentGate block align="start">
               {#snippet children(off)}
                 <input class="input grow" bind:value={question} disabled={off} placeholder={t('Ex. Qu’a-t-on décidé pour l’export ?')} aria-label={t('Question sur ce projet')} />
-                <button class="btn" type="submit" disabled={off || !question.trim()}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
+                <button class="btn" type="submit" disabled={off || !question.trim() || sending}><Icon name="ask" size={14} />{t('Demander à l’IA')}</button>
               {/snippet}
             </AgentGate>
           </form>
@@ -728,7 +906,7 @@
         {/each}
       {:else if tab === 'actions'}
         <div class="row filters">
-          <select class="input" bind:value={actionStatus} aria-label={t('Statut')}>
+          <select class="input" bind:value={actionStatus} bind:this={actionFilter} aria-label={t('Statut')}>
             <option value="open">{t('À faire')}</option>
             <option value="done">{t('Faites')}</option>
             <option value="all">{t('Toutes')}</option>
@@ -745,8 +923,9 @@
           {/if}
         </div>
         {#if openActions.length}{@render jobNote(project.check_job, CHECK_FAILED)}{/if}
+        <p class="sr-only" role="status">{actionAnnouncement}</p>
         {#if shownActions.length}
-          <ul class="list">
+          <ul class="list" bind:this={actionList}>
             {#each shownActions as a (a.id)}
               <li class:done={a.status === 'done'}>
                 <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggleAction(a, e.currentTarget.checked)} aria-label={t('Fait : {text}', { text: a.text })} />
@@ -765,7 +944,7 @@
                     </div>
                   {/if}
                 </div>
-                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(a.owner)}</span>{/if}{a.owner ?? '—'}</span>
+                <span class="owner">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(ownerName(a))}</span>{/if}{ownerName(a)}</span>
                 <span class="due" class:late={isOverdue(a)} class:none={!a.due}>{#if isOverdue(a)}<Icon name="warn" size={11} /><span class="sr-only">{t('En retard :')}</span>{/if}{a.due ? shortDate(a.due) : ''}</span>
               </li>
             {/each}
@@ -801,12 +980,12 @@
           <p class="faint small">{t('Ces réglages restreignent ceux de Sténo pour les réunions du projet : ils n’ajoutent jamais un dépôt, un connecteur ni une durée de conservation.')}</p>
 
           <span class="lbl">{t('Dossiers lisibles')}</span>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={() => saveSettings({ repoIds: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={() => saveSettings({ repoIds: repos.map((r) => r.id) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids == null} onchange={(e) => saveCheck(e, { repoIds: null }, (s) => s.repoIds == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="prepos-{id}" checked={project.repo_ids != null} onchange={(e) => saveCheck(e, { repoIds: repos.map((r) => r.id) }, (s) => s.repoIds != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.repo_ids != null}
             <div class="picks">
               {#each repos as r (r.id)}
-                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveSettings({ repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) })} /> {r.label || r.path}</label>
+                <label class="check small"><input type="checkbox" checked={project.repo_ids.includes(r.id)} onchange={(e) => saveCheck(e, { repoIds: toggleIn(latest().repoIds, repos.map((x) => x.id), r.id, e.currentTarget.checked) }, (s) => !!s.repoIds?.includes(r.id))} /> {r.label || r.path}</label>
               {:else}
                 <p class="faint small">{t('Aucun dépôt coché dans les réglages.')}</p>
               {/each}
@@ -814,12 +993,12 @@
           {/if}
 
           <span class="lbl">{t('Connecteurs')}</span>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={() => saveSettings({ connectors: null })} /> {t('Tous ceux cochés dans les réglages')}</label>
-          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={() => saveSettings({ connectors: connectors.map((c) => c.name) })} /> {t('Seulement ceux-ci :')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors == null} onchange={(e) => saveCheck(e, { connectors: null }, (s) => s.connectors == null)} /> {t('Tous ceux cochés dans les réglages')}</label>
+          <label class="check small"><input type="radio" name="pconn-{id}" checked={project.connectors != null} onchange={(e) => saveCheck(e, { connectors: connectors.map((c) => c.name) }, (s) => s.connectors != null)} /> {t('Seulement ceux-ci :')}</label>
           {#if project.connectors != null}
             <div class="picks">
               {#each connectors as c (c.id)}
-                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveSettings({ connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) })} /> {c.name}</label>
+                <label class="check small"><input type="checkbox" checked={project.connectors.includes(c.name)} onchange={(e) => saveCheck(e, { connectors: toggleIn(latest().connectors, connectors.map((x) => x.name), c.name, e.currentTarget.checked) }, (s) => !!s.connectors?.includes(c.name))} /> {c.name}</label>
               {:else}
                 <p class="faint small">{t('Aucun connecteur coché dans les réglages.')}</p>
               {/each}
@@ -834,7 +1013,7 @@
               <span class="small">{t(u.label)}</span>
               <select class="input" value={tier.agent} onchange={(e) => setTier(u.id, { agent: e.currentTarget.value })} aria-label={t('Agent : {use}', { use: t(u.label) })}>
                 <option value="">{t('Comme les réglages')}</option>
-                {#each agentsList as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                {#each agentsList as a (a.id)}<option value={a.id}>{agentName(a.id, agentsList)}</option>{/each}
                 {#if tier.agent && !agentsList.some((a) => a.id === tier.agent)}<option value={tier.agent}>{tier.agent}</option>{/if}
               </select>
               <input class="input" value={tier.model} placeholder={t('Modèle (comme les réglages)')} onchange={(e) => setTier(u.id, { model: e.currentTarget.value.trim() })} aria-label={t('Modèle : {use}', { use: t(u.label) })} />
@@ -857,7 +1036,7 @@
           <label class="lbl" for="pret-{id}">{t('Conservation des transcriptions')}</label>
           <select id="pret-{id}" class="input tpl" value={project.retention_days ? String(project.retention_days) : ''} onchange={(e) => saveSettings({ retentionDays: e.currentTarget.value ? Number(e.currentTarget.value) : null })}>
             <option value="">{globalRetention ? t('Comme les réglages ({n} jours)', { n: globalRetention }) : t('Comme les réglages (sans limite)')}</option>
-            {#each [7, 30, 90, 180, 365].filter((d) => !globalRetention || d <= globalRetention) as d (d)}<option value={String(d)}>{t('{n} jours', { n: d })}</option>{/each}
+            {#each retentionChoices as d (d)}<option value={String(d)}>{globalRetention && d > globalRetention ? t('{n} jours (limite des réglages : {m} jours)', { n: d, m: globalRetention }) : t('{n} jours', { n: d })}</option>{/each}
           </select>
 
           <span class="lbl">{t('Séries du calendrier')}</span>
@@ -875,7 +1054,7 @@
             <p class="faint small">{t('Aucune. Depuis une réunion issue d’un événement récurrent du calendrier, « Rattacher toute la série » y fait entrer toutes ses occurrences.')}</p>
           {/if}
 
-          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveSettings({ confidential: e.currentTarget.checked })} /> {t('Projet confidentiel')}</label>
+          <label class="check conf"><input type="checkbox" checked={!!project.confidential} onchange={(e) => saveCheck(e, { confidential: e.currentTarget.checked }, (s) => s.confidential)} /> {t('Projet confidentiel')}</label>
           <p class="faint small">{project.confidential ? t('Les réunions du projet sont confidentielles : aucun appel à une IA qui quitte l’ordinateur (un compte rendu par l’IA locale seulement). Si vous décochez, celles qui existent le restent.') : t('Aucun appel à une IA qui quitte l’ordinateur pour les réunions du projet (un compte rendu par l’IA locale seulement), et elles sont exclues des questions sur l’historique et de steno mcp.')}</p>
         </div>
       {:else}
@@ -907,7 +1086,7 @@
             class="input"
             rows="6"
             bind:value={contextText}
-            oninput={() => (contextDirty = true)}
+            oninput={contextInput}
             onblur={() => save()}
             placeholder={t('Objectif, vocabulaire, chiffres et règles à surveiller… Ex. « Refonte Nova : mise en production fin mars, TVA belge à 21 % ».')}
           ></textarea>
@@ -958,8 +1137,10 @@
           <select id="plang-{id}" class="input tpl" value={project.language ?? ''} onchange={(e) => save({ language: e.currentTarget.value || null })}>
             <option value="">{t('Celle des réglages')}</option>
             {#each SPOKEN_LANGUAGES as [code, label] (code)}<option value={code}>{t(label)}</option>{/each}
+            {#if unlistedLanguage(project.language, SPOKEN_LANGUAGES)}<option value={project.language}>{languageName(project.language!)}</option>{/if}
           </select>
           <p class="faint small">{t('Transcription en direct, retranscription de fin de réunion et compte rendu. S’applique aussi aux comptes rendus régénérés.')}</p>
+          {#if cannotRetranscribe(project.language, isLinux)}<p class="faint small">{t('Sous Linux, la retranscription de fin de réunion ne se fait qu’en français, anglais, espagnol ou allemand : dans cette langue, la réunion garde la transcription du direct.')}</p>{/if}
         </div>
       {/if}
     </div>{/key}
@@ -1001,11 +1182,12 @@
   .tabs button { position: relative; border: 0; background: none; height: 36px; padding: 0 10px 2px; font: inherit; font-weight: 500; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
   .tabs button:hover { color: var(--text); }
   .tabs button[aria-selected='true'] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-  .cnt { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-micro); color: var(--text-3); font-weight: 600; display: inline-grid; place-items: center; }
+  .cnt { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-micro); color: var(--text-2); font-weight: 600; display: inline-grid; place-items: center; }
   .tabs button[aria-selected='true'] .cnt { background: var(--accent-soft); color: var(--accent-text); }
   .panel { flex: 1; min-height: 0; padding: 20px 32px 48px; animation: appear var(--t) var(--ease); }
   .day { padding: 14px 0 6px; }
-  .attach { gap: 8px; margin-bottom: 8px; }
+  .attach { gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .older { display: flex; margin: 10px auto 0; }
   .attach .input { max-width: 420px; height: 30px; font-size: 12.5px; }
   .mrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; }
   .mrow:hover { background: var(--hover); }
@@ -1038,7 +1220,7 @@
   .avatar.xs { width: 20px; height: 20px; font-size: 10px; }
   .due { min-width: 64px; height: 22px; display: inline-grid; place-items: center; padding: 0 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); }
   .due.none { background: transparent; }
-  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .due.late { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: var(--warn-soft); color: var(--warn-text); font-weight: 600; }
   .bullet { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-soft); color: var(--ok); flex: none; margin-top: 1px; }
   .ctx { display: flex; flex-direction: column; gap: 8px; max-width: 720px; }
   .lbl { font-weight: 600; font-size: var(--fs-ui); margin-top: 6px; }
@@ -1074,4 +1256,9 @@
   .ptext { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.45; }
   .pacts { gap: 6px; }
   .pill-stale { color: var(--accent-text); font-weight: 600; }
+
+  /* Narrow window (text zoomed in): the tabs go on two lines instead of out of the window. */
+  @media (max-width: 680px) {
+    .tabs { flex-wrap: wrap; }
+  }
 </style>

@@ -15,6 +15,15 @@ export function groupByDay(list: MeetingSummary[]): { day: string; items: Meetin
   return out;
 }
 
+/**
+ * Sort order of meetings by start, oldest first, comparing instants: a time keeps the offset of
+ * the place and season it was written in (`09:00+01:00` is before `08:30-05:00`).
+ */
+export function byStart(a: Pick<MeetingSummary, 'started_at'>, b: Pick<MeetingSummary, 'started_at'>): number {
+  const d = Date.parse(a.started_at) - Date.parse(b.started_at);
+  return Number.isNaN(d) ? a.started_at.localeCompare(b.started_at) : d;
+}
+
 export type HitGroup = { id: string; title: string | null; started_at: string; hits: SearchHit[] };
 
 /** Regroupe les résultats de recherche par réunion, dans l'ordre d'arrivée. */
@@ -84,4 +93,12 @@ export function insertChrono<T extends { t0: number | null }>(list: T[], item: T
   }
   list.splice(i, 0, item);
   return i;
+}
+
+/** Replaces the item of `list` with the same id as `item`, or appends it; true when appended. */
+export function upsertById<T extends { id: number }>(list: T[], item: T): boolean {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i < 0) list.push(item);
+  else list[i] = item;
+  return i < 0;
 }

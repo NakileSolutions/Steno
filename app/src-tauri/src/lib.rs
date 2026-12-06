@@ -6,6 +6,7 @@
 //! safety proof).
 
 mod actions;
+mod autostart;
 mod commands;
 mod island;
 mod notify;
@@ -15,6 +16,7 @@ mod shortcuts;
 mod tray;
 #[cfg(test)]
 mod window_capabilities;
+mod window_commands;
 mod windows;
 
 use anyhow::Context;
@@ -51,7 +53,10 @@ fn init_logs() {
     let _ = steno_core::paths::migrate_legacy();
     let dir = steno_core::paths::logs_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("steno.log"));
+    let path = dir.join("steno.log");
+    // Bounded log: above the limit, the previous run's file becomes `steno.log.1`.
+    let rotated = steno_core::paths::rotate_log(&path, steno_core::paths::LOG_ROTATE_BYTES);
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&path);
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     match file {
         Ok(f) => {
@@ -60,6 +65,11 @@ fn init_logs() {
         Err(_) => {
             let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
         }
+    }
+    match rotated {
+        Ok(true) => tracing::info!("previous log moved to steno.log.1 (over {} bytes)", steno_core::paths::LOG_ROTATE_BYTES),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("log rotation failed: {e}"),
     }
 }
 
@@ -178,6 +188,21 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
 /// `quit::request_quit`, which asks first during a meeting.
 pub fn quit(app: &tauri::AppHandle) {
     let grace = quit_grace(quit::meeting_live(app));
+    wind_down_and(app, grace, |a| a.exit(0));
+}
+
+/// "Restart" after an update: same wind-down as "Quit Sténo" (refused during a meeting, so
+/// `QUIT_GRACE`), then restarts. `request_restart` from the async runtime goes through
+/// `ExitRequested` / `Exit`, unlike `AppHandle::restart` on the main thread, which restarts at
+/// once and would leave the agent runs of this process behind.
+pub fn restart(app: &tauri::AppHandle) {
+    wind_down_and(app, QUIT_GRACE, tauri::AppHandle::request_restart);
+}
+
+/// Shuts the core down, then, on the async runtime, waits up to `grace` for it to wind down
+/// and ends the app with `end`. Does nothing when the core is already stopping (another quit or
+/// restart is under way).
+fn wind_down_and(app: &tauri::AppHandle, grace: std::time::Duration, end: impl FnOnce(&tauri::AppHandle) + Send + 'static) {
     // Signalled here, before anything else can see the core as stopped: an exit event arriving
     // before the task below runs must find the live session already told to stop.
     if !shutdown_core(app) {
@@ -186,14 +211,20 @@ pub fn quit(app: &tauri::AppHandle) {
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let core = a.try_state::<AppState>().map(|st| st.core.clone());
-        if let Some(core) = core {
-            // `shutdown` already ran; calling it again is harmless, the wait is what matters.
-            if !core.shutdown_and_wait(grace).await {
-                tracing::warn!("quit: background work still running after {grace:?}");
-            }
-        }
-        a.exit(0);
+        wind_down_then(core, grace, || end(&a)).await;
     });
+}
+
+/// Waits up to `grace` for the core to wind down (the jobs still running at the deadline are
+/// stopped, killing their agents' process groups), then calls `end`.
+async fn wind_down_then<T>(core: Option<Core>, grace: std::time::Duration, end: impl FnOnce() -> T) -> T {
+    if let Some(core) = core {
+        // `shutdown` may already have run; calling it again is harmless, the wait is what matters.
+        if !core.shutdown_and_wait(grace).await {
+            tracing::warn!("background work still running after {grace:?}");
+        }
+    }
+    end()
 }
 
 /// The menu's "Latest answers" follows `recent_requests`: a request that finished, and any
@@ -210,12 +241,16 @@ fn needs_answers_refresh(ev: &CoreEvent) -> bool {
 
 /// Settings saved by any process: this app's windows, `steno settings import`, `steno init`,
 /// or `steno serve` (the core reloads them, `reload_settings_if_changed`). Language or shortcut:
-/// native menu labels; the island may be turned on or off; then shortcuts and theme.
+/// native menu labels; the island may be turned on or off; then shortcuts, theme and launch at
+/// login (once at start instead, `autostart::apply_at_start`).
 fn settings_changed(app: &tauri::AppHandle, core: &Core) {
     tray::relabel(app);
     island::refresh(app, &core.live_state());
     let (a, c) = (app.clone(), core.clone());
-    let _ = app.run_on_main_thread(move || apply_native_settings(&a, &c));
+    let _ = app.run_on_main_thread(move || {
+        apply_native_settings(&a, &c);
+        autostart::apply(&a, c.settings().profile.launch_at_login);
+    });
 }
 
 /// Applies the current settings to what the system holds for the app: the global shortcuts
@@ -358,25 +393,9 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
         tracing::warn!("app menu Quit item: {e}");
     }
     apply_native_settings(app.handle(), &core);
+    autostart::apply_at_start(app.handle(), &core, first_run);
     if first_run {
-        use tauri_plugin_autostart::ManagerExt;
-        if !app.autolaunch().is_enabled().unwrap_or(false) {
-            let _ = app.autolaunch().enable();
-        }
         tray::show_main(app.handle(), None);
-    } else {
-        // L'app a pu être déplacée (ex. vers /Applications) : on réécrit l'agent de
-        // lancement avec le chemin et les arguments actuels.
-        use tauri_plugin_autostart::ManagerExt;
-        match app.autolaunch().is_enabled() {
-            Ok(true) => {
-                if let Err(e) = app.autolaunch().enable() {
-                    tracing::warn!("mise à jour du lancement à l'ouverture de session : {e}");
-                }
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!("état du lancement à l'ouverture de session : {e}"),
-        }
     }
     let args: Vec<String> = std::env::args().collect();
     let action = shortcuts::cli_action(&args);
@@ -467,7 +486,8 @@ pub fn run() {
             WindowEvent::Focused(focused) if win.label() == "main" => island::main_focused(win.app_handle(), *focused),
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
+        // Which window may call which command: `window_commands.rs`, checked before any command runs.
+        .invoke_handler(window_commands::guarded(tauri::generate_handler![
             commands::live_state,
             commands::start_meeting,
             commands::stop_meeting,
@@ -603,7 +623,7 @@ pub fn run() {
             commands::open_main,
             commands::pause_meeting,
             commands::resume_meeting,
-        ])
+        ]))
         .build(tauri::generate_context!());
     let app = match built {
         Ok(app) => app,
@@ -705,6 +725,62 @@ mod tests {
         assert_eq!(registered, contract);
     }
 
+    /// A command without `async` runs on the main thread: while it waits for the database (the
+    /// daily backup, a write from the CLI), every window, the menu and the shortcuts freeze.
+    /// Every command that calls the core is `async` (or `#[tauri::command(async)]`), except the
+    /// few that must run on the main thread, listed here with their reason.
+    #[test]
+    fn core_commands_run_off_the_main_thread() {
+        const MAIN_THREAD: &[&str] = &[
+            // Only a send on the live session's channel, and the order matters: holding the
+            // aside button sends on then off back to back, which the async runtime could swap.
+            "set_aside",
+            "set_mic_muted",
+        ];
+        let sources = [
+            include_str!("commands/live.rs"),
+            include_str!("commands/meetings.rs"),
+            include_str!("commands/projects.rs"),
+            include_str!("commands/settings.rs"),
+            include_str!("commands/system.rs"),
+        ];
+        let mut found = Vec::new();
+        let mut on_main_thread = Vec::new();
+        for src in sources {
+            for item in src.split("#[tauri::command").skip(1) {
+                let (attr, rest) = item.split_once(']').unwrap();
+                let fn_at = rest.find("fn ").unwrap();
+                let name = rest[fn_at + 3..].split(['(', '<']).next().unwrap().trim();
+                let is_async = attr.contains("async") || rest[..fn_at].contains("async");
+                // The body, braces matched from the first one after the signature.
+                let open = fn_at + rest[fn_at..].find('{').unwrap();
+                let mut depth = 0;
+                let close = rest[open..]
+                    .char_indices()
+                    .find_map(|(i, c)| {
+                        depth += match c {
+                            '{' => 1,
+                            '}' => -1,
+                            _ => 0,
+                        };
+                        (depth == 0).then_some(open + i)
+                    })
+                    .unwrap();
+                found.push(name);
+                if !is_async && rest[open..close].contains("st.core") {
+                    on_main_thread.push(name);
+                }
+            }
+        }
+        // Every module is scanned: the commands found are the commands registered.
+        let mut registered: Vec<&str> = steno_core::api::COMMANDS.to_vec();
+        registered.sort();
+        found.sort();
+        assert_eq!(found, registered);
+        on_main_thread.sort();
+        assert_eq!(on_main_thread, MAIN_THREAD, "commands calling the core on the main thread");
+    }
+
     /// The startup error dialog says what failed, in the settings' language, and where the log is.
     #[test]
     fn startup_error_message_has_cause_and_log() {
@@ -762,6 +838,21 @@ mod tests {
         assert_eq!(super::quit_grace(true), super::QUIT_MEETING_GRACE);
         assert!(super::QUIT_MEETING_GRACE > std::time::Duration::from_secs(5));
         assert!(super::QUIT_GRACE < super::QUIT_MEETING_GRACE);
+    }
+
+    /// "Quit Sténo" and "Restart" end the app only once the core has wound down: shut down (no
+    /// job starts any more), its work over or stopped at the deadline. Without a core (startup
+    /// failed), they end it at once.
+    #[test]
+    fn app_ends_only_once_the_core_wound_down() {
+        use steno_core::model::JobKind;
+        use tauri::async_runtime::block_on;
+        let core = super::Core::new(super::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
+        let ended = block_on(super::wind_down_then(Some(core.clone()), super::QUIT_GRACE, || "ended"));
+        assert_eq!(ended, "ended");
+        assert_eq!(block_on(core.run_pending_jobs()).unwrap(), 0, "the core was shut down first");
+        assert_eq!(block_on(super::wind_down_then(None, super::QUIT_GRACE, || "ended")), "ended");
     }
 
     /// Set to "none", the feedback sound is never played by the app.

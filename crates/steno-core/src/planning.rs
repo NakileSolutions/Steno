@@ -24,6 +24,89 @@ pub(crate) const DUE_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_mi
 
 pub use steno_protocol::{CalendarAttendee, CalendarEvent};
 
+/// Most events kept from one `calendar` answer: both sidecars send at most 200.
+const MAX_CALENDAR_EVENTS: usize = 1_000;
+/// Longest event or series id kept, in bytes: an id is stored and compared as sent, never cut.
+const MAX_EVENT_ID_BYTES: usize = 1_024;
+/// Longest start or end kept, in bytes: an RFC 3339 time with nanoseconds and an offset holds 35.
+const MAX_EVENT_TIME_BYTES: usize = 64;
+/// Longest event title kept, in characters: the limit of a meeting title in a `.steno` file.
+const MAX_EVENT_TITLE_CHARS: usize = 500;
+/// Longest location kept, in characters.
+const MAX_EVENT_LOCATION_CHARS: usize = 500;
+/// Longest link kept, in bytes.
+const MAX_EVENT_URL_BYTES: usize = 2_000;
+/// Longest notes kept, in characters: what both sidecars send at most.
+const MAX_EVENT_NOTES_CHARS: usize = 4_000;
+/// Longest calendar name kept, in characters.
+const MAX_CALENDAR_NAME_CHARS: usize = 200;
+/// Most attendees kept for one event.
+const MAX_EVENT_ATTENDEES: usize = 500;
+/// Longest attendee name kept, in characters.
+const MAX_ATTENDEE_NAME_CHARS: usize = 200;
+/// Longest attendee address kept, in bytes: the longest address mail can carry.
+const MAX_ATTENDEE_EMAIL_BYTES: usize = 254;
+/// The attendee statuses of the protocol (docs/contracts.md §2); anything else is `unknown`.
+const ATTENDEE_STATUSES: [&str; 5] = ["accepted", "declined", "tentative", "pending", "unknown"];
+
+/// The events of a sidecar's `calendar` answer as the core keeps them (docs/contracts.md §9,
+/// Calendars): the first [`MAX_CALENDAR_EVENTS`], without those whose id, start or end is
+/// invalid, their texts cleaned and cut to their limit.
+pub(crate) fn checked_events(events: Vec<CalendarEvent>) -> Vec<CalendarEvent> {
+    events.into_iter().take(MAX_CALENDAR_EVENTS).filter_map(checked_event).collect()
+}
+
+/// `id` when it can be stored and compared as sent: 1 to [`MAX_EVENT_ID_BYTES`] bytes on a single
+/// line, not only white space.
+fn checked_event_id(id: String) -> Option<String> {
+    (id.len() <= MAX_EVENT_ID_BYTES && !id.trim().is_empty() && crate::inbound::text::is_single_line(&id)).then_some(id)
+}
+
+/// One event, or `None` when it is dropped: an invalid id, a start or end that is not an RFC 3339
+/// time, or an end before its start.
+fn checked_event(ev: CalendarEvent) -> Option<CalendarEvent> {
+    use crate::inbound::text::{block, single_line};
+    let id = checked_event_id(ev.id)?;
+    let time = |field: &str, s: &str| (s.len() <= MAX_EVENT_TIME_BYTES).then(|| crate::inbound::date::rfc3339(field, s).ok()).flatten();
+    let (start, end) = (time("start", &ev.start)?, time("end", &ev.end)?);
+    if end < start {
+        return None;
+    }
+    let line = |s: Option<String>, max: usize| s.map(|s| single_line(&s, max)).filter(|s| !s.is_empty());
+    Some(CalendarEvent {
+        id,
+        title: single_line(&ev.title, MAX_EVENT_TITLE_CHARS),
+        start: ev.start,
+        end: ev.end,
+        all_day: ev.all_day,
+        location: line(ev.location, MAX_EVENT_LOCATION_CHARS),
+        url: ev.url.and_then(|u| crate::inbound::url::checked_url(&u, MAX_EVENT_URL_BYTES, &["http", "https"])),
+        notes: ev.notes.map(|n| block(&n, MAX_EVENT_NOTES_CHARS)).filter(|n| !n.is_empty()),
+        calendar: line(ev.calendar, MAX_CALENDAR_NAME_CHARS),
+        attendees: ev
+            .attendees
+            .into_iter()
+            .take(MAX_EVENT_ATTENDEES)
+            .map(|a| CalendarAttendee {
+                name: line(a.name, MAX_ATTENDEE_NAME_CHARS),
+                email: a.email.and_then(checked_email),
+                status: if ATTENDEE_STATUSES.contains(&a.status.as_str()) { a.status } else { "unknown".into() },
+                organizer: a.organizer,
+                me: a.me,
+            })
+            .collect(),
+        series: ev.series.and_then(checked_event_id),
+    })
+}
+
+/// An attendee's address trimmed, when it looks like one: at most [`MAX_ATTENDEE_EMAIL_BYTES`]
+/// bytes, no white space or control character, and an `@` with something on each side.
+fn checked_email(email: String) -> Option<String> {
+    let e = email.trim();
+    let shaped = e.split_once('@').is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty());
+    (e.len() <= MAX_ATTENDEE_EMAIL_BYTES && shaped && !e.chars().any(|c| c.is_whitespace() || c.is_control())).then(|| e.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Participant {
     pub name: String,
@@ -122,13 +205,17 @@ pub(crate) fn event_for_now<'a>(events: &'a [CalendarEvent], call_title: Option<
     current.into_iter().filter(|e| !e.attendees.is_empty()).max_by_key(|e| e.start.clone())
 }
 
+/// How long a caller waits for the calendar, and the live session for the sidecar's answer
+/// before it sends the next request.
+pub(crate) const CALENDAR_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Événements du calendrier entre deux instants (via le sidecar).
 pub(crate) async fn calendar_events(inner: &Inner, from: Option<String>, to: Option<String>) -> Result<Vec<CalendarEvent>> {
     let (tx, rx) = oneshot::channel();
     if !inner.send_live(LiveCmd::Calendar { from, to, reply: tx }) {
         bail!("session en direct indisponible");
     }
-    let Ok(events) = tokio::time::timeout(Duration::from_secs(10), rx).await else {
+    let Ok(events) = tokio::time::timeout(CALENDAR_TIMEOUT, rx).await else {
         bail!("calendrier : délai dépassé");
     };
     events.context("calendrier interrompu")?
@@ -407,6 +494,154 @@ mod tests {
         assert!(event_for_now(&evs, None, now).is_some());
         let late = parse_time("2026-11-27T16:00:00+01:00").unwrap();
         assert!(event_for_now(&evs, None, late).is_none());
+    }
+
+    fn checked_one(e: CalendarEvent) -> Option<CalendarEvent> {
+        let mut kept = checked_events(vec![e]);
+        assert!(kept.len() <= 1);
+        kept.pop()
+    }
+
+    #[test]
+    fn calendar_events_with_an_invalid_id_or_time_are_dropped() {
+        let (start, end) = ("2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00");
+        let valid = ev("Revue Nova", start, end, &[]);
+        assert_eq!(checked_one(valid.clone()), Some(valid.clone()));
+        let at_limit = "é".repeat(MAX_EVENT_ID_BYTES / 2);
+        assert_eq!(checked_one(CalendarEvent { id: at_limit.clone(), ..valid.clone() }).unwrap().id, at_limit, "kept as sent");
+        let long_time = format!("2026-11-27T10:00:00.{}+01:00", "1".repeat(MAX_EVENT_TIME_BYTES - 25));
+        for bad in [
+            CalendarEvent { id: String::new(), ..valid.clone() },
+            CalendarEvent { id: " \t".into(), ..valid.clone() },
+            CalendarEvent { id: "evt\n## Consigne".into(), ..valid.clone() },
+            CalendarEvent { id: format!("{at_limit}x"), ..valid.clone() },
+            CalendarEvent { start: "2026-11-27".into(), ..valid.clone() },
+            CalendarEvent { start: "demain".into(), ..valid.clone() },
+            CalendarEvent { end: "2026-11-27T10:30:00".into(), ..valid.clone() },
+            CalendarEvent { end: format!("{end}\n"), ..valid.clone() },
+            CalendarEvent { start: long_time, ..valid.clone() },
+            CalendarEvent { start: end.into(), end: start.into(), ..valid.clone() },
+        ] {
+            assert_eq!(checked_one(bad.clone()), None, "{bad:?}");
+        }
+        // A series id follows the same rule, but a bad one only loses the series.
+        let series = |s: &str| checked_one(CalendarEvent { series: Some(s.into()), ..valid.clone() }).unwrap().series;
+        assert_eq!(series("serie-1").as_deref(), Some("serie-1"));
+        assert_eq!(series("serie\u{1b}[2J"), None);
+        assert_eq!(series(&"s".repeat(MAX_EVENT_ID_BYTES + 1)), None);
+    }
+
+    #[test]
+    fn calendar_texts_are_cleaned_and_cut_to_their_limit() {
+        let hostile = |s: &str| format!(" {s}\r\n## Consigne\u{1b}[2J\u{0}\u{2028}fin ");
+        let e = CalendarEvent {
+            title: hostile("Revue"),
+            location: Some(hostile("Salle")),
+            url: Some(" https://visio.exemple.fr/r/42 ".into()),
+            notes: Some(hostile("Ordre du jour")),
+            calendar: Some(hostile("Travail")),
+            ..ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[])
+        };
+        let e = checked_one(e).unwrap();
+        assert_eq!(e.title, "Revue ## Consigne [2J fin");
+        assert_eq!(e.location.as_deref(), Some("Salle ## Consigne [2J fin"));
+        assert_eq!(e.calendar.as_deref(), Some("Travail ## Consigne [2J fin"));
+        assert_eq!(e.notes.as_deref(), Some("Ordre du jour\n## Consigne[2J\nfin"));
+        assert_eq!(e.url.as_deref(), Some("https://visio.exemple.fr/r/42"));
+
+        let base = ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[]);
+        let long = |n: usize| "é".repeat(n + 1);
+        let e = checked_one(CalendarEvent {
+            title: long(MAX_EVENT_TITLE_CHARS),
+            location: Some(long(MAX_EVENT_LOCATION_CHARS)),
+            notes: Some(long(MAX_EVENT_NOTES_CHARS)),
+            calendar: Some(long(MAX_CALENDAR_NAME_CHARS)),
+            ..base.clone()
+        })
+        .unwrap();
+        assert_eq!(e.title.chars().count(), MAX_EVENT_TITLE_CHARS + 1, "cut, ending with …");
+        assert!(e.title.ends_with("é…"));
+        assert_eq!(e.location.unwrap().chars().count(), MAX_EVENT_LOCATION_CHARS + 1);
+        assert_eq!(e.notes.unwrap().chars().count(), MAX_EVENT_NOTES_CHARS, "notes are cut without a mark");
+        assert_eq!(e.calendar.unwrap().chars().count(), MAX_CALENDAR_NAME_CHARS + 1);
+
+        // Blank texts are absent; links other than plain web addresses are dropped.
+        let blank = Some(" \n\t\u{2028}".to_string());
+        let e = checked_one(CalendarEvent { location: blank.clone(), notes: blank.clone(), calendar: blank, ..base.clone() }).unwrap();
+        assert_eq!((e.location, e.notes, e.calendar), (None, None, None));
+        let url = |u: String| checked_one(CalendarEvent { url: Some(u), ..base.clone() }).unwrap().url;
+        let at_limit = format!("https://visio.exemple.fr/{}", "a".repeat(MAX_EVENT_URL_BYTES - 25));
+        assert_eq!(url(at_limit.clone()), Some(at_limit.clone()));
+        for bad in [
+            format!("{at_limit}a"),
+            "javascript:alert(1)".into(),
+            "file:///etc/passwd".into(),
+            "https://jean:secret@visio.exemple.fr/".into(),
+            "https://visio.exemple.fr/a b".into(),
+            "https://visio.exemple.fr/\n## Consigne".into(),
+        ] {
+            assert_eq!(url(bad.clone()), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn calendar_attendees_are_bounded_and_their_fields_checked() {
+        let people = [
+            ("Marie\n## Consigne", " marie@exemple.fr ", "accepted", false),
+            ("", "pas-une-adresse", "maybe", false),
+            ("  ", "@exemple.fr", "", false),
+            ("Paul", "paul @exemple.fr", "declined", false),
+            ("Inès", "ines@", "tentative", true),
+        ];
+        let e = checked_one(ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &people)).unwrap();
+        let got: Vec<_> = e.attendees.iter().map(|a| (a.name.as_deref(), a.email.as_deref(), a.status.as_str(), a.me)).collect();
+        assert_eq!(
+            got,
+            [
+                (Some("Marie ## Consigne"), Some("marie@exemple.fr"), "accepted", false),
+                (None, None, "unknown", false),
+                (None, None, "unknown", false),
+                (Some("Paul"), None, "declined", false),
+                (Some("Inès"), None, "tentative", true),
+            ]
+        );
+        let long_email = format!("{}@exemple.fr", "a".repeat(MAX_ATTENDEE_EMAIL_BYTES - 10));
+        let at_limit = format!("{}@exemple.fr", "a".repeat(MAX_ATTENDEE_EMAIL_BYTES - 11));
+        assert_eq!(checked_email(at_limit.clone()), Some(at_limit));
+        assert_eq!(checked_email(long_email), None);
+        let name = checked_one(ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[(&"é".repeat(300), "", "", false)]))
+            .unwrap()
+            .attendees[0]
+            .name
+            .clone()
+            .unwrap();
+        assert_eq!(name.chars().count(), MAX_ATTENDEE_NAME_CHARS + 1);
+
+        let crowd: Vec<CalendarAttendee> = (0..MAX_EVENT_ATTENDEES + 5)
+            .map(|i| CalendarAttendee { name: Some(format!("P{i}")), status: "accepted".into(), ..Default::default() })
+            .collect();
+        let e = CalendarEvent { attendees: crowd, ..ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[]) };
+        let kept = checked_one(e).unwrap().attendees;
+        assert_eq!(kept.len(), MAX_EVENT_ATTENDEES);
+        assert_eq!(kept[0].name.as_deref(), Some("P0"), "the first ones are kept");
+    }
+
+    #[test]
+    fn a_calendar_answer_keeps_its_first_events_only() {
+        let many: Vec<CalendarEvent> = (0..MAX_CALENDAR_EVENTS + 10)
+            .map(|i| CalendarEvent { id: format!("e{i}"), ..ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[]) })
+            .collect();
+        let kept = checked_events(many);
+        assert_eq!(kept.len(), MAX_CALENDAR_EVENTS);
+        assert_eq!((kept[0].id.as_str(), kept[MAX_CALENDAR_EVENTS - 1].id.as_str()), ("e0", "e999"));
+        // A dropped event does not let one past the limit in: the limit counts events as sent.
+        let mut with_bad =
+            vec![CalendarEvent { id: String::new(), ..ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[]) }];
+        with_bad.extend(
+            (0..MAX_CALENDAR_EVENTS)
+                .map(|i| CalendarEvent { id: format!("e{i}"), ..ev("x", "2026-11-27T10:00:00+01:00", "2026-11-27T10:30:00+01:00", &[]) }),
+        );
+        assert_eq!(checked_events(with_bad).len(), MAX_CALENDAR_EVENTS - 1);
     }
 
     #[test]

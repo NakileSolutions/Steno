@@ -23,17 +23,6 @@ fn fixture() -> PathBuf {
 /// Set in the child processes started by [`run_in_child`].
 const CHILD_MARKER: &str = "STENO_ACCEPTANCE_CHILD";
 
-/// Parent folder of this run's test data folders, created once by the parent test process.
-fn shared_home() -> &'static PathBuf {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!("steno-acceptance-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        home
-    })
-}
-
 /// The core and the fake agents read their configuration from the environment (data folder,
 /// fake agents in `PATH`, their logs), and changing the environment of a running test binary
 /// is undefined behavior. So each test that needs it reruns itself, alone, in a copy of this
@@ -44,9 +33,10 @@ fn run_in_child(test: &str) -> bool {
     }
     // libtest runs each test on a thread named after it: a copied name would run another test.
     assert_eq!(std::thread::current().name(), Some(test), "run_in_child must receive the name of the calling test");
-    // One data folder per test: parallel child processes never share data, runs or logs.
-    let home = shared_home().join(test);
-    std::fs::create_dir_all(&home).unwrap();
+    // One data folder per test: parallel child processes never share data, runs or logs. It
+    // is removed once the test has passed, and kept for inspection when it fails (#361).
+    let dir = tempfile::Builder::new().prefix(&format!("steno-acceptance-{test}-")).tempdir().unwrap();
+    let home = dir.path().to_path_buf();
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -56,6 +46,7 @@ fn run_in_child(test: &str) -> bool {
         .env("PATH", path)
         .env("FAKE_CLAUDE_LOG", home.join("fake-claude.log"))
         .env("FAKE_CLAUDE_PROMPTS", home.join("fake-claude-prompts.log"))
+        .env("FAKE_CLAUDE_MCP_FAIL", home.join("fake-claude-mcp.fail"))
         .env("FAKE_AGY_LOG", home.join("fake-agy.log"))
         .env("FAKE_GROK_LOG", home.join("fake-grok.log"))
         .env("FAKE_CODEX_LOG", home.join("fake-codex.log"))
@@ -69,12 +60,15 @@ fn run_in_child(test: &str) -> bool {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "{test} failed in its child process ({})\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
+    if !(out.status.success() && stdout.contains("test result: ok. 1 passed")) {
+        let kept = dir.keep();
+        panic!(
+            "{test} failed in its child process ({}), data kept in {}\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+            out.status,
+            kept.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     true
 }
 
@@ -276,6 +270,32 @@ fn mot_d_appel_detection_et_pieges() {
     }
 }
 
+/// A failed `mcp list` (the agent CLI signed out) changes no connector, and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_connector_list_keeps_the_connectors() {
+    if run_in_child("failed_connector_list_keeps_the_connectors") {
+        return;
+    }
+    let c = core("connectors", None);
+    let cons = c.refresh_connectors().await.unwrap();
+    assert_eq!(cons.len(), 3);
+    for con in &cons {
+        c.db().update_connector(con.id, true, true).unwrap();
+    }
+    let before = c.list_connectors().unwrap();
+    std::fs::write(env().join("fake-claude-mcp.fail"), b"").unwrap();
+    let msg = c.refresh_connectors().await.unwrap_err().to_string();
+    assert!(msg.contains("Error: not logged in, run /login") && msg.contains("état précédent conservé"), "{msg}");
+    let en = steno_core::i18n_messages::localize("en", &msg);
+    assert!(en.starts_with("Connectors not refreshed (previous state kept): ") && en.contains("failed: Error: not logged in"), "{en}");
+    let after = c.list_connectors().unwrap();
+    let key = |v: &[steno_core::model::Connector]| {
+        v.iter().map(|c| (c.name.clone(), c.status.clone(), c.use_live, c.use_correlation)).collect::<Vec<_>>()
+    };
+    assert_eq!(key(&after), key(&before), "no connector turned absent");
+    assert!(after.iter().all(|c| c.status != "absent" && c.use_live));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn daily_complete_compte_rendu_et_correlation() {
     if run_in_child("daily_complete_compte_rendu_et_correlation") {
@@ -296,6 +316,14 @@ async fn daily_complete_compte_rendu_et_correlation() {
     assert_eq!(reqs.len(), 2, "{reqs:?}");
     assert!(reqs.iter().any(|r| r.intent == "search" && r.query.contains("erreurs Datadog sur ms-booking")));
     assert!(reqs.iter().any(|r| r.intent == "note" && r.query.contains("Marie relance le support Brindille")));
+    // The replay dates its sentences when it sends them, as a real sidecar would (#351): the
+    // search said during the meeting reaches the agent with the sentences said just before it.
+    let search = reqs.iter().find(|r| r.intent == "search").unwrap();
+    assert_eq!(wait_request(&c, &search.id).await.status, "done");
+    let prompt = last_prompt_with("erreurs Datadog sur ms-booking").expect("search prompt");
+    let context = prompt.split("## Contexte : dernières phrases de la réunion").nth(1).unwrap();
+    let context = context.split("## Notes de l'utilisateur").next().unwrap();
+    assert!(context.contains("La revue de code de la MR 482 est en cours"), "{context}");
     let segs = c.db().segments(&id, true, true).unwrap();
     assert_eq!(segs.iter().filter(|s| s.is_echo).count(), 1);
     assert_eq!(segs.iter().filter(|s| s.private).count(), 2);
@@ -450,8 +478,12 @@ async fn confidential_project_summary_withdrawn_or_turned_off() {
     c.save_settings(s).unwrap();
     let mut events = c.subscribe();
     std::fs::remove_file(&hold).unwrap();
-    wait_until("compte rendu local", 60, || c.db().get_report(&m.id).unwrap().is_some()).await;
-    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().status, "done");
+    // The summary is saved, then its speakers and drafts, then the meeting is marked done: wait for
+    // the mark, or the check can fall between the two.
+    wait_until("compte rendu local", 60, || {
+        c.db().get_report(&m.id).unwrap().is_some() && c.db().get_meeting(&m.id).unwrap().unwrap().status == "done"
+    })
+    .await;
     let runs = local_runs_with("Avenant secret");
     assert!(runs >= 2, "started over after the withdrawal");
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -719,7 +751,7 @@ async fn switch_to_confidential_without_export_or_job() {
     c.db().set_meeting_status(&m3.id, "processing").unwrap();
     c.set_confidential(&m3.id, true).unwrap();
     assert_eq!(c.db().get_meeting(&m3.id).unwrap().unwrap().status, "done");
-    assert!(steno_core::export::auto_export(c.db(), &m3.id, &out).unwrap().is_none());
+    assert!(steno_core::export::auto_export(c.db(), &m3.id, &out, "fr").unwrap().is_none());
 
     // Misclick: switching back to non-confidential restarts the cancelled summary.
     let m4 = c.start_meeting(Some("Point planning".into())).await.unwrap();
@@ -1058,6 +1090,8 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     let agents = c.detect_agents().await;
     let codex = agents.iter().find(|a| a.id == "codex").unwrap();
     assert!(codex.installed, "{codex:?}");
+    // Not "supported" until spike S3 has been run with the real CLI (docs/adapters.md).
+    assert_eq!(codex.support, steno_core::agents::Support::Experimental);
     let models: Vec<String> = c.list_models("codex").await.unwrap().into_iter().map(|m| m.id).collect();
     assert_eq!(models, ["gpt-x", "gpt-y"]);
 
@@ -1071,6 +1105,26 @@ async fn codex_agent_runs_read_only_with_its_model_and_effort() {
     assert!(call.starts_with("exec "), "{call}");
     assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
     assert!(call.contains("model_reasoning_effort=\"high\""), "{call}");
+    assert!(!call.starts_with("exec resume"), "the first request opens a new thread: {call}");
+
+    // §5.6: a follow-up reuses the meeting's thread (`thread.started` → meeting → `exec resume`).
+    let thread = c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.unwrap();
+    assert_eq!(thread, "th-1", "thread id read from the fake's `thread.started`");
+    let r2 = c.ask("et dans quel fichier exactement ?", None, "text").unwrap();
+    let r2 = wait_request(&c, &r2.id).await;
+    assert_eq!(r2.status, "done", "{:?}", r2.error);
+    let call = last_codex_call("-m gpt-x");
+    assert!(call.starts_with("exec resume th-1 "), "{call}");
+    assert!(call.contains("--sandbox read-only") && call.contains("mcp_servers={}"), "{call}");
+    assert_eq!(c.db().get_meeting(&m.id).unwrap().unwrap().agent_session_id.as_deref(), Some("th-1"));
+
+    // §5.6: "post that on Slack" is refused locally, without running Codex.
+    let calls_before = std::fs::read_to_string(env().join("fake-codex.log")).unwrap().lines().count();
+    let r3 = c.ask("Poste ça sur Slack", None, "text").unwrap();
+    assert_eq!(r3.status, "refused");
+    assert!(r3.tools_used.is_empty());
+    let calls_after = std::fs::read_to_string(env().join("fake-codex.log")).unwrap().lines().count();
+    assert_eq!(calls_before, calls_after, "a refused request never reaches the agent");
 
     // Report → Codex, parsed from the last message file.
     c.add_note(&m.id, "Marie corrige le APP-1234").unwrap();

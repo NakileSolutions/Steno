@@ -5,7 +5,7 @@ use super::rows::{connector_row, repo_row};
 use crate::model::*;
 use crate::now_iso;
 use anyhow::Result;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 impl Db {
     // ---------------------------------------------------------------- dépôts
@@ -22,6 +22,20 @@ impl Db {
         self.with(|c| {
             c.execute(
                 "INSERT INTO repos (label, path, use_live, use_correlation, exclude_globs) VALUES (?1,?2,1,1,'') \
+                 ON CONFLICT(path) DO UPDATE SET label=excluded.label",
+                params![label, path],
+            )?;
+            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE path=?1", [path], repo_row)
+        })
+    }
+
+    /// Adds the folder at `path` labelled `label`, or returns the entry already listed for it as it
+    /// is: adding a folder twice never resets the label the user gave it (issue #479). `add_repo`
+    /// is for a label chosen explicitly, which renames an existing entry.
+    pub fn add_repo_keeping_label(&self, path: &str, label: &str) -> Result<Repo> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO repos (label, path, use_live, use_correlation, exclude_globs) VALUES (?1,?2,1,1,'') \
                  ON CONFLICT(path) DO NOTHING",
                 params![label, path],
             )?;
@@ -29,13 +43,24 @@ impl Db {
         })
     }
 
+    /// # Errors
+    ///
+    /// Fails with « dépôt introuvable » for an unknown id, and when `r.path` is another listed
+    /// repository's folder.
     pub fn update_repo(&self, r: &Repo) -> Result<Repo> {
-        self.with(|c| {
-            c.execute(
+        self.try_tx(|t| {
+            let other: Option<i64> = t.query_row("SELECT id FROM repos WHERE path=?1", [&r.path], |row| row.get(0)).optional()?;
+            if other.is_some_and(|id| id != r.id) {
+                anyhow::bail!("ce dossier est déjà dans la liste des dépôts");
+            }
+            let changed = t.execute(
                 "UPDATE repos SET label=?2, path=?3, use_live=?4, use_correlation=?5, exclude_globs=?6 WHERE id=?1",
                 params![r.id, r.label, r.path, r.use_live as i64, r.use_correlation as i64, r.exclude_globs],
             )?;
-            c.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE id=?1", [r.id], repo_row)
+            if changed == 0 {
+                anyhow::bail!("dépôt introuvable");
+            }
+            Ok(t.query_row("SELECT id, label, path, use_live, use_correlation, exclude_globs FROM repos WHERE id=?1", [r.id], repo_row)?)
         })
     }
 
@@ -97,16 +122,22 @@ impl Db {
         })
     }
 
+    /// # Errors
+    ///
+    /// Fails with « connecteur introuvable » for an unknown id.
     pub fn update_connector(&self, id: i64, use_live: bool, use_correlation: bool) -> Result<Connector> {
-        self.with(|c| {
-            let wb: i64 = c.query_row("SELECT write_blockable FROM connectors WHERE id=?1", [id], |r| r.get(0))?;
+        self.try_tx(|t| {
+            let Some(wb) = t.query_row("SELECT write_blockable FROM connectors WHERE id=?1", [id], |r| r.get::<_, i64>(0)).optional()?
+            else {
+                anyhow::bail!("connecteur introuvable");
+            };
             let (l, co) = if wb == 0 { (false, false) } else { (use_live, use_correlation) };
-            c.execute("UPDATE connectors SET use_live=?2, use_correlation=?3 WHERE id=?1", params![id, l as i64, co as i64])?;
-            c.query_row(
+            t.execute("UPDATE connectors SET use_live=?2, use_correlation=?3 WHERE id=?1", params![id, l as i64, co as i64])?;
+            Ok(t.query_row(
                 "SELECT id, provider, name, status, detected_at, use_live, use_correlation, write_blockable FROM connectors WHERE id=?1",
                 [id],
                 connector_row,
-            )
+            )?)
         })
     }
 }

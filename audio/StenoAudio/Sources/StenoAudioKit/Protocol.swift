@@ -41,9 +41,18 @@ enum ErrorCode: String, Codable, Equatable {
     case deviceChanged = "device_changed"
     /// Micro demandé introuvable (ou débranché) : le micro par défaut est utilisé.
     case deviceMissing = "device_missing"
+    /// The meeting audio (`me.wav` / `them.wav`) cannot be created or written: listening goes on
+    /// without it. Sent at most once per capture session.
+    case recordingFailed = "recording_failed"
     case asrFailed = "asr_failed"
     case modelMissing = "model_missing"
     case badCommand = "bad_command"
+    /// A `diarize` command failed (audio file missing, models unavailable, processing error).
+    case diarizeFailed = "diarize_failed"
+    /// A `retranscribe` command failed (model unavailable or unsupported language).
+    case retranscribeFailed = "retranscribe_failed"
+    /// A `wake_test` command failed (microphone or recognizer unavailable, transcription error).
+    case wakeTestFailed = "wake_test_failed"
 }
 
 struct SegmentPayload: Equatable {
@@ -307,7 +316,9 @@ enum Command: Equatable {
     /// Pause / reprise : rien n'est transcrit pendant la pause (silence sur les deux canaux).
     case pause
     case resume
-    case wakeTest(seconds: Double)
+    /// `language`: spoken language hint for the test outside a capture (ISO code, lowercased);
+    /// nil = field absent. During a capture, the language of `start` applies.
+    case wakeTest(seconds: Double, language: String? = nil)
     /// `file` : fichier de `audioDir` à analyser (`them.wav` par défaut, `me.wav` en présentiel).
     case diarize(meetingId: String, audioDir: String, file: String = "them.wav")
     /// Retranscription de fin de réunion, langue imposée (`fr`…).
@@ -446,7 +457,9 @@ enum CommandParser {
                 let p = try decoder.decode(WakeTestPayload.self, from: data)
                 var seconds = p.seconds ?? 8
                 if !seconds.isFinite { seconds = 8 }
-                return .success(.wakeTest(seconds: min(max(seconds, 1), 30)))
+                let language = p.language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return .success(.wakeTest(seconds: min(max(seconds, 1), 30),
+                                          language: language?.isEmpty == false ? language : nil))
 
             case "diarize":
                 let p = try decoder.decode(DiarizePayload.self, from: data)
@@ -637,6 +650,7 @@ enum CommandParser {
 
     private struct WakeTestPayload: Decodable {
         let seconds: Double?
+        let language: String?
     }
 
     private struct CalendarEventsPayload: Decodable {

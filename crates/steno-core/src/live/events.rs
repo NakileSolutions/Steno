@@ -1,6 +1,7 @@
 //! Sidecar events: calls, segments, the wake word, asides and the periodic tick.
 
 use super::*;
+use crate::i18n::tr;
 
 impl Session {
     pub(super) async fn on_event(&mut self, ev: SidecarEvent) {
@@ -16,18 +17,21 @@ impl Session {
                     &serde_json::json!({"microphone": microphone, "system_audio": system_audio, "accessibility": accessibility, "calendar": calendar}).to_string(),
                 );
             }
-            SidecarEvent::Calendar { events } => {
-                *self.inner.calendar_cache.lock().unwrap_or_else(|e| e.into_inner()) = events.clone();
-                for w in self.calendar_waiters.drain(..) {
-                    let _ = w.send(Ok(events.clone()));
-                }
-            }
+            SidecarEvent::Calendar { events } => self.on_calendar_answer(events),
             SidecarEvent::Call { active, app, title } => self.on_call(&app, active, title).await,
             SidecarEvent::TeamsCall { active, title } => self.on_call("teams", active, title).await,
             SidecarEvent::Segment { ts, t0, t1, channel, text, private, speaker } => {
                 let segment = IncomingSegment { ts, t0, t1, channel: &channel, text: &text, private, live_speaker: speaker.as_deref() };
                 if let Err(e) = self.on_segment(segment) {
                     tracing::error!("segment non enregistré : {e:#}");
+                }
+                // A sentence means the live model is ready: its download notice is over.
+                if let Some(notice) = self.model_notice.take() {
+                    self.inner.set_live_state(|s| {
+                        if s.last_error.as_ref() == Some(&notice) {
+                            s.last_error = None;
+                        }
+                    });
                 }
             }
             SidecarEvent::Devices { inputs, outputs } => {
@@ -45,7 +49,8 @@ impl Session {
                 if self.capturing && matches!(state.as_str(), "listening" | "recording") {
                     self.accepting_segments = true;
                 }
-                if self.meeting.is_some() {
+                // Not while a stopped meeting drains: its state stays `processing`.
+                if self.meeting.is_some() && !self.ending {
                     let st = if self.paused {
                         "paused".to_string()
                     } else if state == "stopped" {
@@ -87,25 +92,45 @@ impl Session {
             SidecarEvent::Error { code, message, recoverable } => {
                 tracing::warn!("sidecar : {code} {message}");
                 let msg = format!("{code} : {message}");
+                // Older sidecars sent these failures under a generic code with a French
+                // message: the text match stays for one release as a fallback for them.
+                let legacy = matches!(code.as_str(), "asr_failed" | "model_missing" | "bad_command" | "mic_denied" | "device_changed");
                 let lower = message.to_lowercase();
-                if lower.contains("retranscription") {
+                if code == "retranscribe_failed" || (legacy && lower.contains("retranscription")) {
                     for (_, w) in self.retranscribe_waiters.drain() {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
                     // Sans gravité : le compte rendu suit avec la transcription du direct.
                     return;
                 }
-                if code == "diarize_failed" || code == "diarization_failed" || lower.contains("diarisation") {
+                if code == "diarize_failed" || (legacy && lower.contains("diarisation")) {
                     for (_, w) in self.diarize_waiters.drain() {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
                     // Sans gravité : le compte rendu suit avec « Eux ». Rien à afficher.
                     return;
                 }
-                if code == "wake_test_failed" || (!self.wake_waiters.is_empty() && lower.contains("test")) {
+                if code == "wake_test_failed" || (legacy && lower.contains("test")) {
                     for w in self.wake_waiters.drain(..) {
                         let _ = w.send(Err(anyhow!(msg.clone())));
                     }
+                    // The test shows its own failure; the capture is fine (the next test or
+                    // `start` retries the model), so it is never marked as failed (issue #315).
+                    if code == "wake_test_failed" {
+                        return;
+                    }
+                }
+                if code == "model_missing" && recoverable {
+                    // The live model is being downloaded (Linux, first use): a notice, not an
+                    // error, shown without its code until the first sentence (issue #327).
+                    self.inner.set_live_state(|s| s.last_error = Some(message.clone()));
+                    self.inner.emit(CoreEvent::Notify {
+                        title: self.inner.tr("⏳ Préparation de la transcription", "⏳ Preparing transcription"),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
+                        route: Some("/live".into()),
+                    });
+                    self.model_notice = Some(message);
+                    return;
                 }
                 self.inner.set_live_state(|s| {
                     s.last_error = Some(msg.clone());
@@ -116,14 +141,23 @@ impl Session {
                 if code == "device_missing" {
                     self.inner.emit(CoreEvent::Notify {
                         title: self.inner.tr("🎙 Micro introuvable", "🎙 Microphone not found"),
-                        body: message.clone(),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
                         route: Some("/settings/audio".into()),
+                    });
+                }
+                if code == "recording_failed" {
+                    // Sent once per capture: without the audio files, the end-of-meeting speaker
+                    // identification and retranscription only cover what was recorded.
+                    self.inner.emit(CoreEvent::Notify {
+                        title: self.inner.tr("🎙 Audio de la réunion non enregistré", "🎙 Meeting audio not recorded"),
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
+                        route: Some("/live".into()),
                     });
                 }
                 if !recoverable && matches!(code.as_str(), "mic_denied" | "system_audio_denied") {
                     self.inner.emit(CoreEvent::Notify {
                         title: self.inner.tr("⚠️ Permission manquante", "⚠️ Missing permission"),
-                        body: message,
+                        body: crate::i18n_messages::localize(self.inner.lang(), &message),
                         route: Some("/settings/audio".into()),
                     });
                 }
@@ -147,9 +181,7 @@ impl Session {
         for (_, w) in self.retranscribe_waiters.drain() {
             let _ = w.send(Err(anyhow!("le sidecar audio s'est arrêté")));
         }
-        for w in self.calendar_waiters.drain(..) {
-            let _ = w.send(Err(anyhow!("le sidecar audio s'est arrêté")));
-        }
+        self.fail_calendar_requests("le sidecar audio s'est arrêté");
         self.inner.set_live_state(|s| s.sidecar = "error".into());
         self.restart_at = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(Duration::from_secs(60));
@@ -198,14 +230,19 @@ impl Session {
                 }
             }
             None if active && !was_active && s.audio.auto_detect_calls && !self.title_excluded(title.as_deref()) => {
-                let shortcut = s.audio.shortcuts.toggle.clone();
+                // The shortcut is only named where the app registered it (never under Wayland).
+                let registered = crate::permissions::app_shortcuts(&self.inner.db).is_some_and(|a| a.global);
                 let who = crate::settings::short_app_name(&conf);
+                let lang = s.lang();
+                let call_title = title.as_deref().map(|t| tr(lang, &format!("« {t} ». "), &format!("“{t}”. "))).unwrap_or_default();
+                let start = start_listening_hint(lang, cfg!(target_os = "macos"), registered.then_some(s.audio.shortcuts.toggle.as_str()));
                 self.inner.emit(CoreEvent::Notify {
-                    title: if conf.browser { "Appel détecté dans le navigateur".into() } else { format!("Appel {who} détecté") },
-                    body: format!(
-                        "{}Démarrer l'écoute : icône Sténo dans la barre de menus ou {shortcut}.",
-                        title.as_deref().map(|t| format!("« {t} ». ")).unwrap_or_default()
-                    ),
+                    title: if conf.browser {
+                        tr(lang, "Appel détecté dans le navigateur", "Call detected in the browser")
+                    } else {
+                        tr(lang, &format!("Appel {who} détecté"), &format!("{who} call detected"))
+                    },
+                    body: format!("{call_title}{start}"),
                     route: Some("/live".into()),
                 });
             }
@@ -257,7 +294,9 @@ impl Session {
         })?;
         let mut seg = seg;
         if me {
-            if !private && self.echo.check_me(seg.id, a, b, text) {
+            // Private sentences too: the loudspeaker echo of the call heard while the aside key is
+            // held is not part of the request (issue #228). The mark keeps the sentence private.
+            if self.echo.check_me(seg.id, a, b, text) {
                 self.inner.db.mark_echo(seg.id)?;
                 seg.is_echo = true;
                 self.echo_ids.insert(seg.id);
@@ -280,6 +319,10 @@ impl Session {
                 // Seuls les apartés déclenchés par le raccourci forment une demande.
                 if self.aside || self.aside_flush_at.is_some() {
                     self.aside_buf.push((seg.id, seg.text.clone()));
+                    // Key released: give the call channel's copy of an echo time to arrive.
+                    if let Some(at) = self.aside_flush_at {
+                        self.aside_flush_at = Some(at.max(Instant::now() + ASIDE_ECHO_GUARD));
+                    }
                 }
             } else {
                 let u = Utterance { id: seg.id, t0: a, t1: b, text: seg.text.clone() };
@@ -305,6 +348,9 @@ impl Session {
 
     pub(super) fn flush_aside(&mut self) {
         self.aside_flush_at = None;
+        // Sentences found to be an echo of the call after they were buffered are left out.
+        let echo_ids = &self.echo_ids;
+        self.aside_buf.retain(|(id, _)| !echo_ids.contains(id));
         if self.aside_buf.is_empty() {
             return;
         }
@@ -333,9 +379,33 @@ impl Session {
         {
             tracing::error!("fin de réunion : {e:#}");
         }
+        self.expire_calendar_request(now);
         if self.restart_at.map(|t| now >= t).unwrap_or(false) && self.sidecar.is_none() {
             self.restart_at = None;
             self.start_sidecar().await;
+        }
+    }
+}
+
+/// End of the "call detected" notification: where to start listening. The icon is in the menu
+/// bar on macOS, in the system tray on Linux; the toggle shortcut is named only when given (it
+/// works) and set.
+pub(super) fn start_listening_hint(lang: &str, macos: bool, shortcut: Option<&str>) -> String {
+    let shortcut = shortcut.map(str::trim).filter(|s| !s.is_empty());
+    match (macos, shortcut) {
+        (true, Some(k)) => tr(
+            lang,
+            &format!("Démarrer l'écoute : icône Sténo dans la barre de menus ou {k}."),
+            &format!("Start listening: Sténo icon in the menu bar or {k}."),
+        ),
+        (true, None) => tr(lang, "Démarrer l'écoute : icône Sténo dans la barre de menus.", "Start listening: Sténo icon in the menu bar."),
+        (false, Some(k)) => tr(
+            lang,
+            &format!("Démarrer l'écoute : icône Sténo dans la zone de notification ou {k}."),
+            &format!("Start listening: Sténo icon in the system tray or {k}."),
+        ),
+        (false, None) => {
+            tr(lang, "Démarrer l'écoute : icône Sténo dans la zone de notification.", "Start listening: Sténo icon in the system tray.")
         }
     }
 }

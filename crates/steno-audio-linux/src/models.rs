@@ -87,6 +87,19 @@ impl Asset {
         })
     }
 
+    /// SHA-256 of the file at [`Asset::url`], as published when this version was tested. The
+    /// release tags of these models are not versioned (an asset can be replaced upstream): a
+    /// download that does not match is refused, never installed.
+    fn sha256(self) -> &'static str {
+        match self {
+            Asset::Parakeet => "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+            Asset::Silero => "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+            Asset::Canary => "7a38ed8b13f014ad632b09ff8d22e0c6f1359dd046af9235d281dfae841b9ab9",
+            Asset::Segmentation => "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+            Asset::Embedding => "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Asset::Parakeet => "Parakeet TDT v3 (transcription)",
@@ -116,21 +129,31 @@ pub(crate) fn ensure(asset: Asset) -> Result<()> {
     if asset.present(&dir) {
         return Ok(());
     }
+    if downloads_disabled(std::env::var_os("STENO_MODELS_OFFLINE").as_deref()) {
+        bail!("{} missing, and model downloads are disabled (STENO_MODELS_OFFLINE=1)", asset.label());
+    }
     let _guard = DOWNLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if asset.present(&dir) {
         return Ok(());
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("création de {}", dir.display()))?;
+    remove_stale_partials(&dir);
     let url = asset.url();
     crate::log::info(&format!("téléchargement de {} ({url})", asset.label()));
     let started = std::time::Instant::now();
     let agent = download_agent(READ_TIMEOUT).build();
-    download(&agent, &url, &dir, &asset.target(&dir), asset.label())?;
+    download(&agent, &url, asset.sha256(), &dir, &asset.target(&dir), asset.label())?;
     if !asset.present(&dir) {
         bail!("{} incomplet après téléchargement", asset.label());
     }
     crate::log::info(&format!("{} prêt ({:.0} s)", asset.label(), started.elapsed().as_secs_f64()));
     Ok(())
+}
+
+/// Pure decision (tested): `STENO_MODELS_OFFLINE=1` makes a missing model fail at once instead of
+/// being downloaded (tests, machines without network access).
+fn downloads_disabled(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
 }
 
 /// Longest wait for the server to accept the connection.
@@ -148,17 +171,28 @@ fn download_agent(read_timeout: Duration) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(CONNECT_TIMEOUT).timeout_read(read_timeout)
 }
 
-/// Downloads `url` into `target` (a `.tar.bz2` archive is extracted: it must hold a folder
-/// named like `target`), through a temporary folder in `dir`.
-fn download(agent: &ureq::Agent, url: &str, dir: &Path, target: &Path, label: &str) -> Result<()> {
+/// Downloads `url`, whose SHA-256 must be `sha256`, into `target` (a `.tar.bz2` archive is
+/// extracted: it must hold a folder named like `target`), through a temporary folder in `dir`.
+fn download(agent: &ureq::Agent, url: &str, sha256: &str, dir: &Path, target: &Path, label: &str) -> Result<()> {
     let resp = agent.get(url).call().map_err(|e| anyhow!("téléchargement de {label} impossible : {e}"))?;
-    let tmp = tempdir_in(dir)?;
-    let reader = resp.into_reader();
+    unpack(resp.into_reader(), url, sha256, dir, target, label)
+}
+
+/// Writes the body `reader` of `url` into `target`, as [`download`] describes. The body's SHA-256
+/// is checked before anything is moved into place. The temporary folder is removed whatever
+/// happens, so a cut, truncated or altered download leaves nothing behind.
+fn unpack(reader: impl std::io::Read, url: &str, sha256: &str, dir: &Path, target: &Path, label: &str) -> Result<()> {
+    let tmp = PartialDir::create_in(dir)?;
+    let mut reader = HashingReader::new(reader);
     if url.ends_with(".tar.bz2") {
-        let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(reader));
-        archive.unpack(&tmp).map_err(|e| read_error(e, label)).with_context(|| format!("extraction de {label}"))?;
+        let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(&mut reader));
+        archive.unpack(&tmp.0).map_err(|e| read_error(e, label)).with_context(|| format!("extraction de {label}"))?;
+        // The archive can end before the compressed stream does: the rest counts in the digest.
+        std::io::copy(&mut archive.into_inner(), &mut std::io::sink()).map_err(|e| read_error(e, label))?;
+        std::io::copy(&mut reader, &mut std::io::sink()).map_err(|e| read_error(e, label))?;
+        check_sha256(&reader.hex_digest(), sha256, label)?;
         let name = target.file_name().with_context(|| format!("model path without a file name: {}", target.display()))?;
-        let extracted = tmp.join(name);
+        let extracted = tmp.0.join(name);
         if !extracted.is_dir() {
             bail!("archive inattendue pour {label}");
         }
@@ -167,13 +201,48 @@ fn download(agent: &ureq::Agent, url: &str, dir: &Path, target: &Path, label: &s
         }
         std::fs::rename(&extracted, target)?;
     } else {
-        let file = tmp.join("download");
+        let file = tmp.0.join("download");
         let mut out = std::fs::File::create(&file)?;
-        std::io::copy(&mut { reader }, &mut out).map_err(|e| read_error(e, label))?;
+        std::io::copy(&mut reader, &mut out).map_err(|e| read_error(e, label))?;
+        check_sha256(&reader.hex_digest(), sha256, label)?;
         std::fs::rename(&file, target)?;
     }
-    let _ = std::fs::remove_dir_all(&tmp);
     Ok(())
+}
+
+/// Refuses a download whose SHA-256 (`got`) is not the pinned one.
+fn check_sha256(got: &str, expected: &str, label: &str) -> Result<()> {
+    if !got.eq_ignore_ascii_case(expected) {
+        bail!(
+            "download of {label} refused: its SHA-256 ({got}) is not the expected one ({expected}); the file may have been replaced upstream"
+        );
+    }
+    Ok(())
+}
+
+/// Reads through `inner`, hashing every byte read (SHA-256).
+struct HashingReader<R> {
+    inner: R,
+    hasher: sha2::Sha256,
+}
+
+impl<R: std::io::Read> HashingReader<R> {
+    fn new(inner: R) -> Self {
+        HashingReader { inner, hasher: sha2::Digest::new() }
+    }
+
+    /// Lowercase hexadecimal SHA-256 of what was read so far.
+    fn hex_digest(&self) -> String {
+        sha2::Digest::finalize(self.hasher.clone()).iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        sha2::Digest::update(&mut self.hasher, &buf[..n]);
+        Ok(n)
+    }
 }
 
 /// A read that timed out says so (the bare socket error reads "Resource temporarily unavailable").
@@ -186,10 +255,42 @@ fn read_error(e: std::io::Error, label: &str) -> anyhow::Error {
     }
 }
 
-fn tempdir_in(dir: &Path) -> Result<PathBuf> {
-    let p = dir.join(format!(".partiel-{}-{}", std::process::id(), jiff::Timestamp::now().as_millisecond()));
-    std::fs::create_dir_all(&p)?;
-    Ok(p)
+/// Name prefix of the temporary download folders, followed by `<pid>-<ms>`.
+const PARTIAL_PREFIX: &str = ".partiel-";
+
+/// A temporary download folder in the models directory, removed when dropped.
+struct PartialDir(PathBuf);
+
+impl PartialDir {
+    fn create_in(dir: &Path) -> Result<Self> {
+        let p = dir.join(format!("{PARTIAL_PREFIX}{}-{}", std::process::id(), jiff::Timestamp::now().as_millisecond()));
+        std::fs::create_dir_all(&p).with_context(|| format!("création de {}", p.display()))?;
+        Ok(Self(p))
+    }
+}
+
+impl Drop for PartialDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Removes the temporary download folders left in `dir` by this process or by one that has
+/// ended (a crash, a kill during a download). Those of another running process may be a
+/// download in progress (`--prefetch-models` next to the app): they stay. Called under
+/// `DOWNLOAD_LOCK`, so none of this process's is in use.
+fn remove_stale_partials(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(PARTIAL_PREFIX)) else { continue };
+        let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
+        let running = pid.is_some_and(|p| p != std::process::id() && Path::new(&format!("/proc/{p}")).exists());
+        if !running {
+            crate::log::info(&format!("removing an unfinished model download: {}", entry.path().display()));
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// `--prefetch-models` : tous les modèles (transcription, VAD, retranscription, diarisation).
@@ -363,9 +464,17 @@ pub(crate) fn diarize(samples: &[f32]) -> Result<Vec<crate::post::RawSpeakerTurn
 // MARK: - Partage
 
 /// Charge le modèle de transcription une seule fois, à la demande, et le partage entre les canaux.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct SpeechModels {
     inner: Arc<Mutex<ModelsState>>,
+    /// Loads the recognizer ([`Recognizer::load`]; another function in tests).
+    loader: fn() -> Result<Recognizer>,
+}
+
+impl Default for SpeechModels {
+    fn default() -> Self {
+        Self::with_loader(Recognizer::load)
+    }
 }
 
 #[derive(Default)]
@@ -384,6 +493,10 @@ struct ModelsState {
 const STILL_DOWNLOADING: &str = "the transcription model is still downloading";
 
 impl SpeechModels {
+    fn with_loader(loader: fn() -> Result<Recognizer>) -> Self {
+        Self { inner: Arc::default(), loader }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, ModelsState> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -426,7 +539,7 @@ impl SpeechModels {
 
     fn load(&self) {
         let started = std::time::Instant::now();
-        let result = Recognizer::load();
+        let result = (self.loader)();
         let mut st = self.state();
         // The session that wanted the model ended during its download: it is on disk now, but
         // memory goes back to the idle level (the next session loads it in a few seconds).
@@ -470,6 +583,14 @@ impl SpeechModels {
             st.waits_interrupted = true;
             crate::log::warn("stop during the transcription model download: utterances waiting for it are dropped");
         }
+    }
+
+    /// The recognizer for a wake-word test outside a session: like `start`, a new test tries
+    /// again a model that failed to load earlier (no network at the first download), instead
+    /// of failing at once with the cached error until a meeting is started.
+    pub(crate) fn recognizer_for_wake_test(&self) -> Result<Arc<Recognizer>, (String, bool)> {
+        self.retry_if_failed();
+        self.recognizer()
     }
 
     /// Après un échec (ex. pas de réseau au premier téléchargement), permet de réessayer.
@@ -528,6 +649,14 @@ impl ChannelVad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_downloads_can_be_disabled() {
+        assert!(downloads_disabled(Some(std::ffi::OsStr::new("1"))));
+        assert!(!downloads_disabled(Some(std::ffi::OsStr::new("0"))));
+        assert!(!downloads_disabled(Some(std::ffi::OsStr::new(""))));
+        assert!(!downloads_disabled(None));
+    }
     use std::io::Write;
     use std::net::TcpListener;
     use std::time::Instant;
@@ -561,14 +690,117 @@ mod tests {
         let (d, t) = (dir.path().to_path_buf(), target.clone());
         let started = Instant::now();
         std::thread::spawn(move || {
-            let _ = tx.send(download(&agent, &url, &d, &t, "Silero VAD"));
+            let _ = tx.send(download(&agent, &url, Asset::Silero.sha256(), &d, &t, "Silero VAD"));
         });
         let result = rx.recv_timeout(Duration::from_secs(4)).expect("the stalled download must end on its own");
         let err = format!("{:#}", result.expect_err("a stalled download is an error"));
         assert!(err.contains("stalled"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
         assert!(!target.exists());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
         server.join().unwrap();
+    }
+
+    /// Names of the temporary download folders left in `dir`.
+    fn partial_dirs(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with(PARTIAL_PREFIX))
+            .collect()
+    }
+
+    /// A `.tar.bz2` archive holding `folder/tokens.txt` with `size` bytes.
+    fn model_archive(folder: &str, size: usize) -> Vec<u8> {
+        let mut builder = tar::Builder::new(bzip2::write::BzEncoder::new(vec![], bzip2::Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(size as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, format!("{folder}/tokens.txt"), &vec![b'a'; size][..]).unwrap();
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_truncated_archive_leaves_no_partial_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("modele");
+        let archive = model_archive("modele", 200_000);
+        let truncated = &archive[..archive.len() / 2];
+        let err =
+            unpack(truncated, "https://exemple.org/modele.tar.bz2", &sha256_hex(truncated), dir.path(), &target, "Modèle").unwrap_err();
+        assert!(format!("{err:#}").contains("Modèle"), "{err:#}");
+        assert!(!target.exists());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
+        // An archive without the expected folder fails the same way, and leaves nothing behind.
+        let other = model_archive("autre", 10);
+        assert!(unpack(&other[..], "https://exemple.org/modele.tar.bz2", &sha256_hex(&other), dir.path(), &target, "Modèle").is_err());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
+        // A complete archive is moved into place.
+        unpack(&archive[..], "https://exemple.org/modele.tar.bz2", &sha256_hex(&archive), dir.path(), &target, "Modèle").unwrap();
+        assert!(target.join("tokens.txt").is_file());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        let mut r = HashingReader::new(bytes);
+        std::io::copy(&mut r, &mut std::io::sink()).unwrap();
+        r.hex_digest()
+    }
+
+    #[test]
+    fn the_hashing_reader_gives_the_sha256_of_what_it_read() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    }
+
+    #[test]
+    fn every_model_has_a_pinned_sha256() {
+        for a in Asset::ALL {
+            let d = a.sha256();
+            assert!(d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{a:?}: {d}");
+        }
+    }
+
+    #[test]
+    fn a_download_that_differs_by_one_byte_is_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        // A plain file: one byte changed.
+        let target = dir.path().join("vad.onnx");
+        let expected = sha256_hex(b"weights v1");
+        let err = unpack(&b"weights v2"[..], "https://exemple.org/vad.onnx", &expected, dir.path(), &target, "VAD").unwrap_err();
+        assert!(format!("{err:#}").contains("SHA-256"), "{err:#}");
+        assert!(!target.exists());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
+        unpack(&b"weights v1"[..], "https://exemple.org/vad.onnx", &expected, dir.path(), &target, "VAD").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"weights v1");
+        // An archive that extracts fine but is not the pinned one.
+        let target = dir.path().join("modele");
+        let archive = model_archive("modele", 1_000);
+        let mut other = archive.clone();
+        other.push(0);
+        let err =
+            unpack(&other[..], "https://exemple.org/modele.tar.bz2", &sha256_hex(&archive), dir.path(), &target, "Modèle").unwrap_err();
+        assert!(format!("{err:#}").contains("SHA-256"), "{err:#}");
+        assert!(!target.exists());
+        assert_eq!(partial_dirs(dir.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn stale_partial_folders_of_ended_processes_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        // A process id above the kernel's limit (pid_max ≤ 2^22) is never running.
+        let stale = dir.path().join(format!("{PARTIAL_PREFIX}99999999-1"));
+        let mine = dir.path().join(format!("{PARTIAL_PREFIX}{}-1", std::process::id()));
+        // The parent of this test process is running: its folder may be a download in progress.
+        let live = dir.path().join(format!("{PARTIAL_PREFIX}{}-1", std::os::unix::process::parent_id()));
+        for d in [&stale, &mine, &live] {
+            std::fs::create_dir_all(d.join("sous-dossier")).unwrap();
+        }
+        std::fs::write(dir.path().join("silero_vad.onnx"), b"model").unwrap();
+        remove_stale_partials(dir.path());
+        assert_eq!(partial_dirs(dir.path()), vec![live.file_name().unwrap().to_string_lossy().into_owned()]);
+        assert!(dir.path().join("silero_vad.onnx").is_file());
     }
 
     /// Calls `recognizer()` on a thread; the receiver gets its result.
@@ -609,6 +841,23 @@ mod tests {
         }
         // The failure of the load is reported once, by the first caller that sees it.
         assert_eq!(next.recv_timeout(Duration::from_secs(2)).unwrap(), Err(("network unreachable".to_string(), true)));
+    }
+
+    #[test]
+    fn a_wake_word_test_retries_a_model_that_failed_to_load() {
+        static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fn offline() -> Result<Recognizer> {
+            LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(anyhow!("network unreachable"))
+        }
+        let models = SpeechModels::with_loader(offline);
+        assert_eq!(models.recognizer().map(|_| ()), Err(("network unreachable".to_string(), true)));
+        // Callers during a session get the cached failure without a new download each time.
+        assert_eq!(models.recognizer().map(|_| ()), Err(("network unreachable".to_string(), false)));
+        assert_eq!(LOADS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // A new wake-word test tries again (the network may be back), and reports the failure anew.
+        assert_eq!(models.recognizer_for_wake_test().map(|_| ()), Err(("network unreachable".to_string(), true)));
+        assert_eq!(LOADS.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]

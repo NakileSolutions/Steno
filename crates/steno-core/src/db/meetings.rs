@@ -80,7 +80,7 @@ impl Db {
     pub fn live_meeting(&self) -> Result<Option<Meeting>> {
         self.with(|c| {
             c.query_row(
-                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY started_at DESC LIMIT 1"),
+                &format!("SELECT {MEETING_COLS} FROM meetings WHERE status='live' ORDER BY unixepoch(started_at) DESC LIMIT 1"),
                 [],
                 meeting_row,
             )
@@ -145,7 +145,9 @@ impl Db {
             } else if f.no_project == Some(true) {
                 sql.push_str("AND m.project_id IS NULL ");
             }
-            sql.push_str(&format!("ORDER BY m.started_at DESC LIMIT {limit} OFFSET {offset}"));
+            // The id breaks ties between equal start times, so the pages asked with `offset` follow one
+            // order: no meeting shown twice, none skipped.
+            sql.push_str(&format!("ORDER BY unixepoch(m.started_at) DESC, m.id DESC LIMIT {limit} OFFSET {offset}"));
             let mut st = c.prepare(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
                 Ok(MeetingSummary {
@@ -186,8 +188,16 @@ impl Db {
         Ok(())
     }
 
+    /// Gives the meeting the title the user typed. An empty title is refused: it would stop the
+    /// automatic titles (`title_source = 'user'`).
     pub(crate) fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
-        self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
+        if title.trim().is_empty() {
+            anyhow::bail!("le titre est vide");
+        }
+        let changed = self.with(|c| c.execute("UPDATE meetings SET title=?2, title_source='user' WHERE id=?1", params![id, title]))?;
+        if changed == 0 {
+            anyhow::bail!("réunion introuvable");
+        }
         Ok(())
     }
 
@@ -237,7 +247,7 @@ impl Db {
     /// Identifiants des N dernières réunions terminées.
     pub(crate) fn recent_meeting_ids(&self, n: i64) -> Result<Vec<String>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id FROM meetings ORDER BY started_at DESC LIMIT ?1")?;
+            let mut st = c.prepare("SELECT id FROM meetings ORDER BY unixepoch(started_at) DESC LIMIT ?1")?;
             let rows = st.query_map([n], |r| r.get(0))?;
             rows.collect()
         })
@@ -301,12 +311,16 @@ impl Db {
 
     /// Réunions prévues, de la plus proche à la plus lointaine (celles de plus d'un jour dans le
     /// passé sont ignorées).
+    ///
+    /// Planned times keep the offset of the zone they were planned in, so they are compared and
+    /// sorted as instants (`unixepoch`, which applies the offset), never as text.
     pub(crate) fn planned_meetings(&self) -> Result<Vec<Meeting>> {
-        let now = jiff::ZonedDateTime::now();
-        let since = steno_protocol::iso8601(&now.checked_sub(jiff::SignedDuration::from_hours(24))?);
+        let since = jiff::Timestamp::now().checked_sub(jiff::SignedDuration::from_hours(24))?.as_second();
         self.with(|c| {
-            let mut st =
-                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at >= ?1 ORDER BY started_at"))?;
+            let mut st = c.prepare(&format!(
+                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND unixepoch(started_at) >= ?1 \
+                 ORDER BY unixepoch(started_at)"
+            ))?;
             let rows = st.query_map([since], meeting_row)?;
             rows.collect()
         })
@@ -314,17 +328,21 @@ impl Db {
 
     /// Réunion prévue à reprendre maintenant : heure prévue entre `before` avant et `after`
     /// après `now`, la plus proche.
+    ///
+    /// The window is compared as instants (`unixepoch`, which applies the offset): a meeting
+    /// planned in another time zone, or before a DST change, is still found.
     pub(crate) fn due_planned_meeting(
         &self,
         now: &jiff::ZonedDateTime,
         before: jiff::SignedDuration,
         after: jiff::SignedDuration,
     ) -> Result<Option<Meeting>> {
-        let lo = steno_protocol::iso8601(&now.checked_sub(after)?);
-        let hi = steno_protocol::iso8601(&now.checked_add(before)?);
+        let lo = now.timestamp().checked_sub(after)?.as_second();
+        let hi = now.timestamp().checked_add(before)?.as_second();
         let list: Vec<Meeting> = self.with(|c| {
-            let mut st =
-                c.prepare(&format!("SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND started_at BETWEEN ?1 AND ?2"))?;
+            let mut st = c.prepare(&format!(
+                "SELECT {MEETING_COLS} FROM meetings WHERE status='planned' AND unixepoch(started_at) BETWEEN ?1 AND ?2"
+            ))?;
             let rows = st.query_map([lo, hi], meeting_row)?;
             rows.collect()
         })?;
@@ -372,7 +390,7 @@ impl Db {
         self.with(|c| {
             c.query_row(
                 "SELECT x.meeting_id FROM meeting_context x JOIN meetings m ON m.id = x.meeting_id WHERE x.event_id=?1 \
-                 ORDER BY m.started_at DESC LIMIT 1",
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 1",
                 [event_id],
                 |r| r.get(0),
             )
@@ -436,7 +454,7 @@ impl Db {
                 "SELECT m.title, mc.template FROM meetings m JOIN meeting_context mc ON mc.meeting_id = m.id \
                  WHERE mc.template IS NOT NULL AND mc.template <> '' AND m.id <> ?1 AND m.title IS NOT NULL \
                  AND COALESCE(m.title_source, '') IN ('user', 'calendar', 'call_window') \
-                 ORDER BY m.started_at DESC LIMIT 500",
+                 ORDER BY unixepoch(m.started_at) DESC LIMIT 500",
             )?;
             let rows = st
                 .query_map([exclude_meeting], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?

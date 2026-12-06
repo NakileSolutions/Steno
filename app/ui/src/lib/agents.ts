@@ -60,8 +60,9 @@ const AGENT_NAMES: Record<string, string> = {
 export function agentName(id: string | null | undefined, agents?: readonly Pick<AgentInfo, 'id' | 'name'>[] | null): string {
   const k = id?.trim() ?? '';
   const known = AGENT_NAMES[k];
-  // The local AI's name is Sténo's own: translated here rather than taken from the core.
-  if (k === 'local') return t(AGENT_NAMES.local);
+  // The local AI's and the custom command's names are Sténo's own: translated here rather than
+  // taken from the core.
+  if (k === 'local' || k === 'custom') return t(AGENT_NAMES[k]);
   return agents?.find((a) => a.id === k)?.name || (known ? t(known) : k);
 }
 
@@ -71,6 +72,16 @@ export const defaultTiers = (): AgentTiers => ({ search: emptyTier(), summary: e
 /** Agent réellement utilisé pour un usage : celui choisi, sinon l'agent par défaut. */
 export function resolveTierAgent(tier: Pick<AgentTier, 'agent'> | null | undefined, provider: string): string {
   return tier?.agent?.trim() || provider;
+}
+
+/**
+ * Whether the tool-call budgets (live requests, correlation) are left unenforced: only Claude
+ * Code's `policy-hook` counts tool calls; other agents get the budget as a line of the prompt.
+ * Both budgets apply to the "Searches and correlation" usage. The local AI runs no tool at all.
+ */
+export function toolBudgetUnenforced(agent: Pick<Settings['agent'], 'provider' | 'tiers'>): boolean {
+  const id = resolveTierAgent(agent.tiers?.search, agent.provider);
+  return id !== 'claude-code' && id !== 'local';
 }
 
 /** Libellé de l'option « agent par défaut » : « Agent par défaut (Claude Code) ». */

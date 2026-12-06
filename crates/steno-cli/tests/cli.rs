@@ -5,7 +5,6 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 fn root() -> PathBuf {
@@ -19,24 +18,35 @@ fn steno(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
     let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
     c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn").env("STENO_SERVE_TOKEN", TOKEN);
+    // French unless a test saves another language: the machine's language does not matter
+    // (`LANGUAGE` comes first on Linux and macOS alike).
+    c.env("LANGUAGE", "fr");
     c
 }
 
-/// Dossier de données avec la daily rejouée (préparé une seule fois).
-fn home() -> &'static PathBuf {
-    static H: OnceLock<PathBuf> = OnceLock::new();
-    H.get_or_init(|| {
-        let h = std::env::temp_dir().join(format!("steno-cli-tests-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
-        std::fs::create_dir_all(&h).unwrap();
-        let out =
-            steno(&h).args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"]).output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "simulate : {}", String::from_utf8_lossy(&out.stderr));
-        assert!(stdout.contains("## Décisions"), "{stdout}");
-        assert!(stdout.contains("Marie"), "{stdout}");
-        h
-    })
+/// Data folder with the daily replayed by `steno simulate`, removed when the test ends, even
+/// on failure (#361): every `cargo test` run used to leave its shared folder in the temp
+/// directory. One per test, so a test never sees another's changes.
+struct Home(tempfile::TempDir);
+
+impl std::ops::Deref for Home {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+fn home() -> Home {
+    let h = tempfile::Builder::new().prefix("steno-cli-tests-").tempdir().unwrap();
+    let out = steno(h.path())
+        .args(["simulate", root().join("fixtures/daily-45min.jsonl").to_str().unwrap(), "--timeout", "120"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "simulate : {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("## Décisions"), "{stdout}");
+    assert!(stdout.contains("Marie"), "{stdout}");
+    Home(h)
 }
 
 fn meeting_id(h: &Path) -> String {
@@ -47,7 +57,7 @@ fn meeting_id(h: &Path) -> String {
 
 #[test]
 fn simulate_puis_liste() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["meetings", "--query", "Brindille"]).output().unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.contains("Daily ORION"), "{s}");
@@ -55,7 +65,7 @@ fn simulate_puis_liste() {
 
 #[test]
 fn serveur_mcp_lecture_seule() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let mut child = steno(h).arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
@@ -95,6 +105,10 @@ fn serveur_mcp_lecture_seule() {
         call(serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_transcript","arguments":{"id": id}}}));
     let t = r["result"]["content"][0]["text"].as_str().unwrap();
     assert!(t.contains("verrou de créneau"));
+    // The 45-minute daily comes in pages of a size an MCP client accepts.
+    assert_eq!(r["result"]["structuredContent"]["next_offset"], 150, "{}", r["result"]["structuredContent"]["total"]);
+    let bytes = r.to_string().len();
+    assert!(bytes < 50_000, "{bytes} bytes");
     assert!(!t.contains("entretien annuel"), "les apartés ne sortent jamais");
     let r = call(
         serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_actions","arguments":{"owner":"Marie"}}}),
@@ -106,7 +120,7 @@ fn serveur_mcp_lecture_seule() {
 
 #[test]
 fn export_markdown_sans_apartes() {
-    let h = home();
+    let h = &home();
     let dir = h.join("export");
     let out = steno(h).args(["export", "--all", "--out", dir.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -122,7 +136,7 @@ fn export_markdown_sans_apartes() {
 /// summary and public transcript arrive, its asides never; importing it again changes nothing.
 #[test]
 fn steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = h.join("export-steno");
     let out = steno(h).args(["export", &id, "--format", "steno", "--transcript", "--out", dir.to_str().unwrap()]).output().unwrap();
@@ -165,7 +179,7 @@ fn steno_file_to_another_install() {
 /// password, imported with the right one.
 #[test]
 fn protected_steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-protected-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -236,7 +250,7 @@ fn protected_steno_file_to_another_install() {
 /// imported again, its meetings go to the project it made, without being duplicated.
 #[test]
 fn project_steno_file_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-project-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -330,7 +344,7 @@ fn project_steno_file_to_another_install() {
 /// queued, and the same file is then that meeting; merged again, it adds nothing.
 #[test]
 fn steno_file_merged_into_a_meeting_of_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-merge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -339,7 +353,19 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let file = dir.join(format!("{id}.steno"));
 
-    // The recipient's own recording of the daily: a sentence the daily has too, and one of its own.
+    // The recipient's own recording of the daily: a sentence the daily has too, and one of its own,
+    // at the times the daily was recorded (a sentence is matched by the wall clock).
+    let (started_at, ended_at, said_at): (String, Option<String>, String) = {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        let (started_at, ended_at) =
+            db.query_row("SELECT started_at, ended_at FROM meetings WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let said_at = db
+            .query_row("SELECT ts FROM segments WHERE meeting_id = ?1 AND text LIKE 'Bonjour à tous, on commence la daily%'", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        (started_at, ended_at, said_at)
+    };
     let other = dir.join("recipient");
     std::fs::create_dir_all(&other).unwrap();
     let target = "2026-11-26-1030-synthetic-daily";
@@ -349,8 +375,8 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
             id: target.into(),
             title: Some("Synthetic daily".into()),
             title_source: Some("user".into()),
-            started_at: "2026-11-26T10:30:00+01:00".into(),
-            ended_at: Some("2026-11-26T11:15:00+01:00".into()),
+            started_at,
+            ended_at,
             status: "done".into(),
             confidential: false,
             agent_provider: None,
@@ -361,12 +387,12 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
         })
         .unwrap();
         for (ts, t0, channel, text) in [
-            ("2026-11-26T10:30:34+01:00", 34.0, "them", "Bonjour à tous, on commence la daily ?"),
-            ("2026-11-26T10:30:52+01:00", 52.0, "me", "Je note les points de chacun dans le compte rendu partagé."),
+            (&said_at, 34.0, "them", "Bonjour à tous, on commence la daily ?"),
+            (&said_at, 52.0, "me", "Je note les points de chacun dans le compte rendu partagé."),
         ] {
             db.insert_segment(&steno_core::db::NewSegment {
                 meeting_id: target.into(),
-                ts: ts.into(),
+                ts: ts.clone(),
                 t0: Some(t0),
                 t1: Some(t0 + 3.0),
                 channel: channel.into(),
@@ -434,7 +460,7 @@ fn only_file(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
 /// each file, a damaged file is named and the others are imported.
 #[test]
 fn selection_archive_to_another_install() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let dir = std::env::temp_dir().join(format!("steno-cli-selection-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -683,9 +709,95 @@ fn simulate_refuses_without_steno_home() {
     }
 }
 
+/// `steno meetings --limit` refuses what the core cannot honour (it lists 1 to 5,000 meetings)
+/// instead of silently listing one meeting or 5,000.
+#[test]
+fn meetings_limit_out_of_range_is_refused() {
+    let h = std::env::temp_dir().join(format!("steno-cli-meetings-limit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    for limit in ["0", "-5", "5001"] {
+        let out = steno(&h).args(["meetings", &format!("--limit={limit}")]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "--limit={limit}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--limit"), "--limit={limit}");
+    }
+    for limit in ["1", "5000"] {
+        let out = steno(&h).args(["meetings", "--limit", limit]).output().unwrap();
+        assert!(out.status.success(), "--limit {limit}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// `steno simulate --speed N` records every segment of the file, even after a pause longer than
+/// a few seconds of real time, and ends the meeting once the file is finished (#339).
+#[test]
+fn simulate_at_a_real_pace_records_segments_after_a_long_pause() {
+    let h = std::env::temp_dir().join(format!("steno-cli-simulate-pace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    // A 10 s gap in the file: 5 s of real time at speed 2.
+    let file = h.join("pause.jsonl");
+    std::fs::write(
+        &file,
+        concat!(
+            r#"{"type": "teams_call", "active": true, "title": "Point Tortue"}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:01+01:00", "t0": 0.0, "t1": 1.0, "channel": "them", "text": "Le prototype du jardin partagé est prêt.", "private": false}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:11+01:00", "t0": 10.0, "t1": 11.0, "channel": "them", "text": "Les arrosoirs arrivent jeudi matin.", "private": false}"#,
+            "\n",
+            r#"{"type": "segment", "ts": "2026-11-26T09:00:12+01:00", "t0": 11.2, "t1": 12.0, "channel": "them", "text": "La serre ouvre lundi prochain.", "private": false}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let out = steno(&h).args(["simulate", file.to_str().unwrap(), "--speed", "2", "--timeout", "60"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "simulate: {err}");
+    let id = meeting_id(&h);
+    let out = steno(&h).args(["export", &id, "--format", "txt"]).output().unwrap();
+    let txt = String::from_utf8_lossy(&out.stdout);
+    let sentences = ["Le prototype du jardin partagé est prêt.", "Les arrosoirs arrivent jeudi matin.", "La serre ouvre lundi prochain."];
+    for sentence in sentences {
+        assert!(txt.contains(sentence), "missing {sentence:?}: {txt}\n{err}");
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Back on an older Sténo after a migration: the CLI says, in the user's language, that the
+/// database comes from a newer version and that the data is intact, not a migration library error.
+#[test]
+fn newer_database_is_explained_in_the_user_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-newer-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let ok = steno(&h).arg("jobs").output().unwrap();
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    let db = h.join("steno.db");
+    rusqlite::Connection::open(&db).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let before = std::fs::read(&db).unwrap();
+    let out = steno(&h)
+        .arg("jobs")
+        .env("LANGUAGE", "en")
+        .env("LANG", "en_US.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("RUST_BACKTRACE")
+        .env_remove("RUST_LIB_BACKTRACE")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("was written by a newer version of Sténo (schema version 99"), "{err}");
+    assert!(err.contains("your data is unchanged"), "{err}");
+    assert!(!err.contains("rusqlite_migration") && !err.contains("version plus récente"), "{err}");
+    assert_eq!(std::fs::read(&db).unwrap(), before, "the database must not be touched");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn export_transcript_formats_without_asides() {
-    let h = home();
+    let h = &home();
     let id = meeting_id(h);
     let run = |format: &str| {
         let out = steno(h).args(["export", &id, "--format", format]).output().unwrap();
@@ -802,9 +914,153 @@ fn meetings_delete_asks_for_yes_then_deletes() {
     let _ = std::fs::remove_dir_all(&h);
 }
 
+/// `steno ask` only exits with 0 when it printed an answer, so that `steno ask … > answer.md &&
+/// …` stops: an agent that fails gives 1 (the error on stderr, nothing on stdout), a request
+/// refused by design (here: publishing outside) gives 3.
+#[cfg(unix)]
+#[test]
+fn ask_exit_status_says_whether_there_is_an_answer() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-exit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    let bin = h.join("bin");
+    let data = h.join("data");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    // A `claude` that is installed (it answers `--version`) but fails every run.
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --version ] && { echo '9.9.9 (failing Claude Code)'; exit 0; }; done\necho boom >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    let ask = |question: &str| steno(&data).env("PATH", &path).args(["ask", "--croisee", "--timeout", "60", question]).output().unwrap();
+
+    let out = ask("où en est le verrou de créneau ?");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("boom"), "{err}");
+    assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+
+    let out = ask("publie le compte rendu sur Slack");
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!out.stdout.is_empty(), "the refusal says why");
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// `steno jobs --run` has no audio sidecar: a pending diarization stays pending for the app,
+/// which says so, instead of ending without speakers and queueing the summary.
+#[test]
+fn jobs_run_leaves_diarizations_to_the_app() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-diarize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    db.insert_meeting(&steno_core::model::Meeting {
+        id: "ended-call".into(),
+        title: Some("Synthetic ended call".into()),
+        title_source: Some("user".into()),
+        started_at: "2026-11-24T10:00:00+01:00".into(),
+        ended_at: Some("2026-11-24T10:30:00+01:00".into()),
+        status: "processing".into(),
+        confidential: false,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    })
+    .unwrap();
+    db.enqueue_job(steno_core::model::JobKind::Diarize, Some("ended-call"), &serde_json::json!({})).unwrap();
+
+    let out = steno(&h).args(["jobs", "--run"]).output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("diarize ended-call") && stdout.contains("attend l'app Sténo"), "{stdout}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)") && stderr.contains("1 tâche(s) laissée(s) à l'app Sténo"), "{stderr}");
+    let jobs = db.pending_jobs().unwrap();
+    assert_eq!(jobs.len(), 1, "no summary queued: {jobs:?}");
+    assert_eq!((jobs[0].kind, jobs[0].status.as_str()), (steno_core::model::JobKind::Diarize, "pending"));
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// A job waiting for its start time (a summary's context delay, an agent's quota) is listed with
+/// that time, and `steno jobs --run` says it left it for later instead of only "0 run"; a project
+/// job names its project.
+#[test]
+fn jobs_scheduled_for_later_say_when() {
+    let h = std::env::temp_dir().join(format!("steno-cli-jobs-later-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    let later = Some("2099-01-01T09:47:00Z");
+    db.enqueue_job_at(steno_core::model::JobKind::Report, Some("m2"), &serde_json::json!({}), later).unwrap();
+    db.enqueue_job_at(steno_core::model::JobKind::ProjectStatus, None, &serde_json::json!({"project_id": 7}), Some("2099-01-02T08:05:00Z"))
+        .unwrap();
+
+    let out = steno(&h).arg("jobs").env("TZ", "UTC").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("#1 report m2 (pending, essais 0) — prévue le 01/01/2099 à 09:47"), "{stdout}");
+    assert!(stdout.contains("#2 project_status projet 7 (pending, essais 0) — prévue le 02/01/2099 à 08:05"), "{stdout}");
+
+    let out = steno(&h).args(["jobs", "--run"]).env("TZ", "UTC").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("0 tâche(s) exécutée(s)"), "{stderr}");
+    assert!(stderr.contains("2 tâche(s) prévue(s) plus tard, la prochaine le 01/01/2099 à 09:47"), "{stderr}");
+    assert_eq!(db.pending_jobs().unwrap().len(), 2);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// `steno ask` running the request itself (the app is not running) cancels it when its timeout
+/// expires, and says so: no job is left `running` for the app to send to the agent again later.
+#[cfg(unix)]
+#[test]
+fn ask_timeout_without_the_app_cancels_the_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-timeout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    let bin = h.join("bin");
+    let data = h.join("data");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    // A `claude` that is installed (it answers `--version`) but never answers a question.
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --version ] && { echo '9.9.9 (slow Claude Code)'; exit 0; }; done\nsleep 30\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+
+    let started = std::time::Instant::now();
+    let out = steno(&data).env("PATH", &path).args(["ask", "--croisee", "--timeout", "2", "bonjour"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("délai dépassé : demande annulée"), "{err}");
+    assert!(!err.contains("continue dans l'app"), "no app is running: {err}");
+    assert!(started.elapsed() < Duration::from_secs(20), "the agent is not waited for: {:?}", started.elapsed());
+
+    let db = steno_core::db::Db::open(&data.join("steno.db")).unwrap();
+    assert!(db.pending_jobs().unwrap().is_empty(), "{:?}", db.pending_jobs().unwrap());
+    drop(db);
+    let raw = rusqlite::Connection::open(data.join("steno.db")).unwrap();
+    let status: Vec<String> =
+        raw.prepare("SELECT status FROM requests").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(status, ["cancelled"]);
+    drop(raw);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 #[test]
 fn ask_historique_sans_ia_puis_avec() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["ask", "--no-ai", "verrou de créneau"]).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("Daily ORION"), "{err}");
@@ -817,7 +1073,7 @@ fn ask_historique_sans_ia_puis_avec() {
 /// combinations that cannot be honoured are usage errors (code 2) before anything runs.
 #[test]
 fn ask_refuses_options_it_cannot_honour() {
-    let h = home();
+    let h = &home();
     let log = h.join("fake-claude-ask-options.log");
     let _ = std::fs::remove_file(&log);
     for args in [
@@ -835,7 +1091,7 @@ fn ask_refuses_options_it_cannot_honour() {
 
 #[test]
 fn crochet_de_politique() {
-    let h = home();
+    let h = &home();
     let dir = h.join("pol");
     std::fs::create_dir_all(&dir).unwrap();
     let pol = serde_json::json!({
@@ -895,7 +1151,7 @@ fn toml_policy() -> serde_json::Value {
 
 #[test]
 fn reglages_d_equipe_sans_donnees_perso() {
-    let h = home();
+    let h = &home();
     let out = steno(h).args(["settings", "export"]).output().unwrap();
     let t = String::from_utf8_lossy(&out.stdout);
     assert!(t.contains("wake_word = \"Sténo\""));
@@ -950,8 +1206,8 @@ fn served_port(stderr: std::process::ChildStderr) -> u16 {
 
 #[test]
 fn serveur_http_de_l_api() {
-    let h = home().join("serve");
-    std::fs::create_dir_all(&h).unwrap();
+    let dir = tempfile::Builder::new().prefix("steno-cli-serve-").tempdir().unwrap();
+    let h = dir.path().to_path_buf();
     struct Kill(std::process::Child);
     impl Drop for Kill {
         fn drop(&mut self) {
@@ -1069,8 +1325,8 @@ fn replay_without_calendar_reports_no_calendar_source() {
 
 #[test]
 fn http_server_refuses_foreign_requests() {
-    let h = home().join("serve-securite");
-    std::fs::create_dir_all(&h).unwrap();
+    let dir = tempfile::Builder::new().prefix("steno-cli-serve-security-").tempdir().unwrap();
+    let h = dir.path().to_path_buf();
     struct Kill(std::process::Child);
     impl Drop for Kill {
         fn drop(&mut self) {
@@ -1123,4 +1379,398 @@ fn http_server_refuses_foreign_requests() {
     let (c, b) = http(port, "POST", "/api/invoke/live_state", "");
     assert_eq!(c, 200, "no meeting was started by the refused requests: {b}");
     assert!(b.contains("\"meeting\":null"), "{b}");
+}
+
+/// Runs `steno init` in a fresh data folder `h`, with `home` as the home folder and `answers` piped
+/// in; returns (success, stdout, stderr). Fails after 60 s instead of hanging on a question.
+fn init_with(h: &Path, home: &Path, answers: &str) -> (bool, String, String) {
+    let mut child =
+        steno(h).arg("init").env("HOME", home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(answers.as_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("`steno init` still running after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+}
+
+fn settings_of(h: &Path) -> serde_json::Value {
+    let out = steno(h).args(["settings", "show"]).output().unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// A mistyped agent is refused and asked again (the number shown in the list is accepted), a `~/`
+/// repository path is the home folder's, and the end of the input stops the wizard instead of
+/// taking every default.
+#[test]
+fn init_asks_again_for_an_unknown_agent_and_expands_the_home_folder() {
+    let base = std::env::temp_dir().join(format!("steno-cli-init-agent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(home.join("code/booking")).unwrap();
+    // Agent: a typo, then the number of Codex in the list; no test call; one repository; then the
+    // input ends.
+    let (ok, out, err) = init_with(&h, &home, "claud\n2\nn\n~/code/booking\n\n\n");
+    assert!(!ok, "the end of the input stops the wizard: {out}");
+    assert!(out.contains("agent inconnu : claud"), "{out}");
+    assert!(out.contains("claude-code, codex"), "the accepted ids are listed: {out}");
+    assert!(out.contains("✅ ajouté"), "{out}");
+    assert!(!out.contains("dossier introuvable"), "{out}");
+    assert!(!out.contains("Terminé"), "{out}");
+    assert!(err.contains("entrée terminée"), "{err}");
+    assert_eq!(settings_of(&h)["agent"]["provider"], "codex");
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    let path: String = db.query_row("SELECT path FROM repos", [], |r| r.get(0)).unwrap();
+    assert_eq!(PathBuf::from(path), home.join("code/booking").canonicalize().unwrap());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A correlation mode is read whatever its case, and an unknown one is refused and asked again.
+#[test]
+fn init_asks_again_for_an_unknown_correlation_mode() {
+    let base = std::env::temp_dir().join(format!("steno-cli-init-mode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    // Claude Code (by name), no test call, no repository, the three connectors of the fake CLI left
+    // off, the default wake word and strictness, then a wrong mode and a capitalised one.
+    let (ok, out, err) = init_with(&h, &home, "claude code\nn\n\n\n\n\n\n\nautomatique\nAuto\n");
+    assert!(ok, "{out}\n{err}");
+    assert!(out.contains("mode inconnu : automatique"), "{out}");
+    assert!(out.contains("off, on_demand, auto"), "{out}");
+    assert!(out.contains("Terminé"), "{out}");
+    let s = settings_of(&h);
+    assert_eq!(s["agent"]["provider"], "claude-code");
+    assert_eq!(s["correlation"]["mode"], "auto");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A data folder of its own for a long-running command stopped by a signal.
+#[cfg(unix)]
+fn fresh_home(name: &str) -> PathBuf {
+    let h = std::env::temp_dir().join(format!("steno-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    h
+}
+
+/// The value of the core's heartbeat in `home`'s database (`None` before the first beat).
+#[cfg(unix)]
+fn heartbeat(home: &Path) -> Option<String> {
+    let db = rusqlite::Connection::open(home.join("steno.db")).ok()?;
+    db.query_row("SELECT value FROM runtime WHERE key='app_heartbeat'", [], |r| r.get(0)).ok()
+}
+
+/// Waits until `child` owns the heartbeat of `home`, so that a later check of its release means
+/// something.
+#[cfg(unix)]
+fn wait_for_heartbeat(home: &Path, child: &std::process::Child) {
+    let pid = child.id().to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while heartbeat(home).as_deref() != Some(pid.as_str()) {
+        assert!(std::time::Instant::now() < deadline, "the heartbeat never named the process: {:?}", heartbeat(home));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Sends `signal` (`TERM`, `HUP`, `INT`) to `child`, then waits up to 30 s for it to exit.
+#[cfg(unix)]
+fn stop_with(child: &mut std::process::Child, signal: &str) -> std::process::ExitStatus {
+    let sent = Command::new("kill").args([format!("-{signal}"), child.id().to_string()]).status().unwrap();
+    assert!(sent.success(), "kill -{signal}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("still running 30 s after SIG{signal}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `steno serve` stopped by SIGTERM (`kill`, `systemctl stop`, `timeout`) or SIGHUP (closed
+/// terminal) stops like Ctrl+C (SIGINT): the live meeting is ended, the heartbeat released, and the
+/// process exits with success.
+#[cfg(unix)]
+#[test]
+fn serve_stops_cleanly_on_stop_signals() {
+    for signal in ["TERM", "HUP", "INT"] {
+        let h = fresh_home(&format!("serve-sig{}", signal.to_lowercase()));
+        let mut child =
+            steno(&h).args(["serve", "--port", "0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let port = served_port(child.stderr.take().unwrap());
+        let (c, b) = http(port, "POST", "/api/invoke/start_meeting", r#"{"title":"Signal test"}"#);
+        assert_eq!(c, 200, "{b}");
+        wait_for_heartbeat(&h, &child);
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        let live: i64 = db.query_row("SELECT count(*) FROM meetings WHERE status='live'", [], |r| r.get(0)).unwrap();
+        assert_eq!(live, 1, "SIG{signal}: the meeting is live before the signal");
+        let status = stop_with(&mut child, signal);
+        assert!(status.success(), "SIG{signal}: {status:?}");
+        let (status, ended_at): (String, Option<String>) =
+            db.query_row("SELECT status, ended_at FROM meetings", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(status != "live" && ended_at.is_some(), "SIG{signal}: meeting left {status} (ended at {ended_at:?})");
+        assert_eq!(heartbeat(&h).as_deref(), Some("stopped"), "SIG{signal}: heartbeat released");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}
+
+/// `steno daemon`, stopped by its service manager (SIGTERM), a closed terminal (SIGHUP) or Ctrl+C
+/// (SIGINT), stops cleanly too: the heartbeat is released and the process exits with success.
+#[cfg(unix)]
+#[test]
+fn daemon_stops_cleanly_on_stop_signals() {
+    for signal in ["TERM", "HUP", "INT"] {
+        let h = fresh_home(&format!("daemon-sig{}", signal.to_lowercase()));
+        let mut child = steno(&h).arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        wait_for_heartbeat(&h, &child);
+        let status = stop_with(&mut child, signal);
+        assert!(status.success(), "SIG{signal}: {status:?}");
+        assert_eq!(heartbeat(&h).as_deref(), Some("stopped"), "SIG{signal}: heartbeat released");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}
+
+/// `steno skill uninstall` removes the skill that `steno skill install` copied, even when the
+/// agent that reads its folder is gone, and says so.
+#[test]
+fn skill_uninstall_removes_the_skill() {
+    let base = std::env::temp_dir().join(format!("steno-cli-skill-uninstall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    let skill = home.join(".agents/skills/steno");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: steno\n---\n").unwrap();
+    // No agent CLI in the PATH: only the skill folders are touched.
+    let out = steno(&h).env("HOME", &home).env("PATH", "/usr/bin:/bin").args(["skill", "uninstall"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!skill.exists(), "{stdout}");
+    assert!(stdout.contains("absent") && stdout.contains(".claude/skills/steno"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// `steno ask` speaks the interface language saved in the settings (`profile.language`), not
+/// French whatever the user chose: its excerpts heading, "nothing found" and request outcomes.
+#[test]
+fn ask_follows_the_interface_language() {
+    let h = std::env::temp_dir().join(format!("steno-cli-ask-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(&h).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let no_excerpt = || {
+        let out = steno(&h).args(["ask", "--no-ai", "zzz"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    set_language("en");
+    assert!(no_excerpt().contains("No excerpt found in the history."));
+    set_language("fr");
+    assert!(no_excerpt().contains("Aucun extrait trouvé dans l'historique."));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// With `profile.language = "en"`, the wizard, the CLI's own errors and the daemon speak English;
+/// with `"fr"`, French (#352).
+#[test]
+fn init_and_errors_follow_the_interface_language() {
+    let base = fresh_home("lang-rest");
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    assert!(steno(&h).arg("jobs").status().unwrap().success());
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let export_error = || String::from_utf8_lossy(&steno(&h).arg("export").output().unwrap().stderr).to_string();
+
+    set_language("en");
+    // A typo, then no answer: the end of the input stops the wizard.
+    let (ok, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(!ok);
+    assert!(out.contains("Welcome to Sténo.") && out.contains("2/6 — AI agent"), "{out}");
+    assert!(out.contains("unknown agent: claud. Accepted answers:"), "{out}");
+    assert!(err.contains("Error: input ended: wizard stopped"), "{err}");
+    assert_eq!(export_error().trim(), "Error: give a meeting id or --all");
+
+    set_language("fr");
+    let (_, out, err) = init_with(
+        &h, &home, "claud
+",
+    );
+    assert!(out.contains("Bienvenue dans Sténo.") && out.contains("agent inconnu : claud"), "{out}");
+    assert!(err.contains("Error: entrée terminée : assistant interrompu"), "{err}");
+    assert_eq!(export_error().trim(), "Error: précisez un identifiant de réunion ou --all");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A data folder and a `claude` that is installed (it answers `--version`) but whose runs never
+/// end: each run writes its pid to `<home>/agent.pid`, then sleeps. Returns the data folder and
+/// the `PATH` that puts this `claude` first.
+#[cfg(unix)]
+fn home_with_a_slow_agent(name: &str) -> (PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let h = fresh_home(name);
+    let bin = h.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --version) echo '9.9.9 (slow Claude Code)'; exit 0;; \
+             -p) echo $$ > '{}'; exec sleep 60;; esac; done\nexit 0\n",
+            h.join("agent.pid").display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}:{}", bin.display(), root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    (h, path)
+}
+
+/// Whether process `pid` still exists (a zombie counts until its parent reaps it).
+#[cfg(unix)]
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+/// Starts `args` with the slow agent of `home_with_a_slow_agent`, waits until the agent runs, then
+/// presses Ctrl+C (SIGINT to the CLI only: the agent runs in a process group of its own, which the
+/// terminal's Ctrl+C does not reach). The CLI exits with 130 and the agent does not outlive it.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent(name: &str, args: &[&str]) -> PathBuf {
+    let (h, path) = home_with_a_slow_agent(name);
+    ctrl_c_stops_the_agent_in(&h, &path, args, "");
+    h
+}
+
+/// [`ctrl_c_stops_the_agent`] in a data folder prepared by `home_with_a_slow_agent`, with `input`
+/// written to the standard input, which stays open.
+#[cfg(unix)]
+fn ctrl_c_stops_the_agent_in(h: &Path, path: &str, args: &[&str], input: &str) {
+    let pid_file = h.join("agent.pid");
+    let mut child =
+        steno(h).env("PATH", path).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let agent = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            break pid;
+        }
+        if std::time::Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("{args:?}: the agent never started ({:?})", child.wait());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{args:?}: {status:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while alive(&agent) {
+        if std::time::Instant::now() > deadline {
+            let _ = Command::new("kill").args(["-KILL", &agent]).status();
+            panic!("{args:?}: the agent (pid {agent}) outlived the CLI");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(stdin);
+}
+
+/// Ctrl+C on `steno ask` stops its agent and cancels the request: no job is left `running`, to be
+/// sent to the agent again at the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_ask_stops_the_agent_and_cancels_the_request() {
+    let h = ctrl_c_stops_the_agent("ask-ctrl-c", &["ask", "--croisee", "--timeout", "60", "où en est le verrou de créneau ?"]);
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    let request: String = db.query_row("SELECT status FROM requests", [], |r| r.get(0)).unwrap();
+    assert_eq!(request, "cancelled");
+    let running: i64 = db.query_row("SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')", [], |r| r.get(0)).unwrap();
+    assert_eq!(running, 0, "no job left to run again");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno doctor --live` stops the agent of its live test.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_doctor_live_stops_the_agent() {
+    let h = ctrl_c_stops_the_agent("doctor-ctrl-c", &["doctor", "--live"]);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno jobs --run` stops the agent of the job in progress; the job is not given up:
+/// it runs again on the app's next start.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_jobs_run_stops_the_agent() {
+    let (h, path) = home_with_a_slow_agent("jobs-ctrl-c");
+    // A request queued while the app runs (a fresh heartbeat): `steno ask` leaves it to the app.
+    assert!(steno(&h).env("PATH", &path).arg("jobs").status().unwrap().success());
+    let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+    db.execute("INSERT INTO runtime (key, value, updated_at) VALUES ('app_heartbeat', '1', ?1)", [steno_core::now_iso()]).unwrap();
+    let out =
+        steno(&h).env("PATH", &path).args(["ask", "--croisee", "--timeout", "0", "où en est le verrou de créneau ?"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("L'app Sténo traite la demande"), "{}", String::from_utf8_lossy(&out.stderr));
+    db.execute("DELETE FROM runtime WHERE key='app_heartbeat'", []).unwrap();
+
+    ctrl_c_stops_the_agent_in(&h, &path, &["jobs", "--run"], "");
+    let job: (String, String) = db.query_row("SELECT type, status FROM jobs", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(job.0, "request");
+    assert!(matches!(job.1.as_str(), "pending" | "running"), "the job runs again later: {job:?}");
+    drop(db);
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+/// Ctrl+C on `steno init` stops the agent of its test call, and stops the wizard at a question too.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_init_stops_the_agent_test_and_the_questions() {
+    let (h, path) = home_with_a_slow_agent("init-ctrl-c");
+    // The installed agent (the default answer), then the test call.
+    ctrl_c_stops_the_agent_in(&h, &path, &["init"], "\n\n");
+
+    let mut child =
+        steno(&h).env("PATH", &path).arg("init").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let (mut shown, mut buf) = (Vec::new(), [0u8; 512]);
+    while !String::from_utf8_lossy(&shown).contains("Agent à utiliser") {
+        let n = stdout.read(&mut buf).unwrap();
+        assert!(n > 0, "the first question never came: {}", String::from_utf8_lossy(&shown));
+        shown.extend_from_slice(&buf[..n]);
+    }
+    let status = stop_with(&mut child, "INT");
+    assert_eq!(status.code(), Some(130), "{status:?}");
+    let _ = std::fs::remove_dir_all(&h);
 }

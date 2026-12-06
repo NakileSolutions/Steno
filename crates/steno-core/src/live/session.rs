@@ -201,7 +201,9 @@ impl Session {
         let now = jiff::ZonedDateTime::now();
         let call_title = self.current_call().and_then(|c| c.1.clone()).or_else(|| title.clone());
         // Réunion prévue à cette heure-ci : on la reprend (contexte, documents, participants).
-        if let Some(p) = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)? {
+        // Not when the user typed another title: that is another meeting (#234).
+        let due = self.inner.db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER)?;
+        if let Some(p) = due.filter(|p| source != "user" || title.as_deref().is_none_or(|t| same_meeting_title(t, p.title.as_deref()))) {
             let started = steno_protocol::iso8601(&now);
             // A planned meeting of a confidential project (or moved into one) is confidential, and so
             // are the one the user asked to keep so before it started and an excluded meeting
@@ -217,7 +219,7 @@ impl Session {
         let id = self.inner.db.new_meeting_id(&now, title.as_deref())?;
         let m = Meeting {
             id,
-            title: Some(title.clone().unwrap_or_else(|| format!("Réunion du {}", now.strftime("%d/%m à %H:%M")))),
+            title: Some(title.clone().unwrap_or_else(|| inferred_title(&now, s.lang()))),
             title_source: Some(if title.is_some() { source.to_string() } else { "inferred".into() }),
             started_at: steno_protocol::iso8601(&now),
             ended_at: None,
@@ -305,7 +307,10 @@ impl Session {
         self.end_at = None;
         if self.send(SidecarCommand::Stop) {
             // Own the meeting until the sidecar drains. Commands, including the next
-            // Start, stay queued while final segments are persisted to this meeting.
+            // Start, stay queued while final segments are persisted to this meeting:
+            // the UI shows `processing` and does not offer to start another one.
+            self.ending = true;
+            self.inner.set_live_state(|st| st.state = "processing".into());
             let deadline = tokio::time::Instant::now() + drain_timeout;
             loop {
                 match tokio::time::timeout_at(deadline, recv_opt(&mut self.events)).await {
@@ -324,6 +329,7 @@ impl Session {
                 }
             }
         }
+        self.ending = false;
         self.capturing = false;
         self.accepting_segments = false;
         if let Some(a) = self.assembler.flush(&self.detector) {
@@ -331,13 +337,16 @@ impl Session {
         }
         self.flush_aside();
         let Some(m) = self.meeting.take() else { return Ok(()) };
-        self.inner.db.end_meeting(&m.id, &now_iso())?;
+        let ended = self.inner.db.end_meeting(&m.id, &now_iso());
+        // Published even if the write failed: the session no longer holds the meeting, and a
+        // state left `processing` would keep the UI's start button disabled.
         self.inner.set_live_state(|st| {
             st.state = "idle".into();
             st.meeting = None;
             st.aside = false;
             st.levels = Levels { me: -90.0, them: -90.0 };
         });
+        ended?;
         self.aside = false;
         self.paused = false;
         // Réunion suivante : micro rétabli (comme dans l'app de visio).
@@ -458,4 +467,21 @@ pub(super) fn stale_meeting_end(started_at: &str, last_segment_ts: Option<&str>,
         .filter(|t| range.contains(t))
         .max()
         .map_or_else(|| started_at.to_string(), |end| steno_protocol::iso8601(&end.to_zoned_datetime(start.time_zone().clone())))
+}
+
+/// Title of a meeting started without one and without a call window title, in the interface
+/// language: « Réunion du 30/11 à 14:05 », "Meeting on Nov 30 at 14:05".
+pub(super) fn inferred_title(now: &jiff::ZonedDateTime, lang: &str) -> String {
+    crate::i18n::tr(
+        lang,
+        &format!("Réunion du {}", now.strftime("%d/%m à %H:%M")),
+        &format!("Meeting on {}", now.strftime("%b %-d at %H:%M")),
+    )
+}
+
+/// A title the user typed names this planned meeting: the same title once dates, numbers and the
+/// call app's suffix are left out (`text::title_key`).
+fn same_meeting_title(typed: &str, planned: Option<&str>) -> bool {
+    let key = crate::text::title_key(typed);
+    !key.is_empty() && planned.is_some_and(|p| crate::text::title_key(p) == key)
 }

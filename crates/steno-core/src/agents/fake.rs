@@ -35,6 +35,12 @@ impl FakeRun {
     pub(crate) fn fail(self, err: AgentError) {
         let _cancelled = self.reply.send(Err(err));
     }
+
+    /// Whether Sténo stopped waiting for this run: its future was dropped (which, for a real
+    /// agent CLI, kills the agent's process group) or it was cancelled.
+    pub(crate) fn abandoned(&self) -> bool {
+        self.reply.is_closed()
+    }
 }
 
 /// The test's side of the agent.
@@ -53,6 +59,10 @@ struct FakeAdapter {
     deaf: bool,
     resume: bool,
     prepare: Mutex<Option<Prepare>>,
+    /// What `detect` reports; installed by default.
+    detection: Mutex<Option<Detection>>,
+    /// How long `detect` takes (a CLI slow to start).
+    detect_delay: Mutex<Duration>,
 }
 
 /// How a fake agent behaves.
@@ -85,7 +95,14 @@ impl FakeAgent {
     pub(crate) fn new(Behaviour { deaf, resume }: Behaviour) -> FakeAgent {
         let (tx, runs) = mpsc::unbounded_channel();
         let id = format!("fake-{}", uuid::Uuid::new_v4());
-        let adapter = Arc::new(FakeAdapter { runs: tx, deaf, resume, prepare: Mutex::default() });
+        let adapter = Arc::new(FakeAdapter {
+            runs: tx,
+            deaf,
+            resume,
+            prepare: Mutex::default(),
+            detection: Mutex::default(),
+            detect_delay: Mutex::default(),
+        });
         INSTALLED.lock().unwrap().insert(id.clone(), adapter.clone());
         FakeAgent { id, adapter, runs }
     }
@@ -93,6 +110,21 @@ impl FakeAgent {
     /// Acts while the next run is being prepared, before it reaches the agent.
     pub(crate) fn while_preparing(&self, action: impl FnOnce() + Send + 'static) {
         *self.adapter.prepare.lock().unwrap() = Some(Box::new(action));
+    }
+
+    /// How long the agent's detection takes from now on.
+    pub(crate) fn set_detect_delay(&self, delay: Duration) {
+        *self.adapter.detect_delay.lock().unwrap() = delay;
+    }
+
+    /// The adapter, as `adapter_for` returns it.
+    pub(crate) fn adapter(&self) -> Arc<dyn AgentAdapter> {
+        self.adapter.clone()
+    }
+
+    /// What the agent's detection reports from now on (a CLI missing from the `PATH`, broken…).
+    pub(crate) fn set_detection(&self, detection: Detection) {
+        *self.adapter.detection.lock().unwrap() = Some(detection);
     }
 
     /// The next run, once it reached the agent.
@@ -118,7 +150,10 @@ impl AgentAdapter for FakeAdapter {
         Support::Supported
     }
     async fn detect(&self) -> Detection {
-        Detection { installed: true, ..Default::default() }
+        let delay = *self.detect_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        let set = self.detection.lock().unwrap().clone();
+        set.unwrap_or(Detection { installed: true, ..Default::default() })
     }
     fn api_keys(&self) -> ApiKeys {
         ApiKeys::Removed(&[])

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync } from '../../lib/api';
   import type { MeetingDetail, Segment } from '../../lib/types';
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
   import { setQuery } from '../../lib/router.svelte';
-  import { copyText, slug, toast, toastError } from '../../lib/ui.svelte';
+  import { copyText, refocusList, scrollBehavior, slug, toast, toastError } from '../../lib/ui.svelte';
   import { saveExport, type ExportFormat } from '../../lib/exporting';
   import { stenoShareItem } from '../../lib/stenoFiles.svelte';
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
@@ -13,9 +13,14 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
+  import { transcriptLang } from '../../lib/contentLang.svelte';
 
-  let { detail }: { detail: MeetingDetail } = $props();
+  // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
+  let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
   const m = $derived(detail.meeting);
+  // The id string, not `m.id`: the page replaces `detail` on every reload, and an effect reading
+  // `m.id` would refetch the whole transcript each time.
+  const meetingId = $derived(detail.meeting.id);
 
   let segments = $state<Segment[]>([]);
   let showPrivate = $state(false);
@@ -25,7 +30,7 @@
 
   async function load() {
     try {
-      segments = await api.getTranscript(m.id, showPrivate);
+      segments = await api.getTranscript(meetingId, showPrivate);
       loaded = true;
     } catch (e) {
       toastError(e);
@@ -83,12 +88,46 @@
 
   /** Removes a sentence that was never said (transcription error), with a few seconds to undo. */
   const deletes = new SegmentDeletes();
+  let privateSwitch: HTMLInputElement | undefined = $state();
+  function removeSegment(id: number, index: number) {
+    deletes.remove(id);
+    // The focused button went with its sentence: focus the next sentence's, else the toolbar switch.
+    void refocusList(list, '[data-remove]', index, privateSwitch);
+  }
 
   const kept = $derived(segments.filter((s) => !deletes.hidden.has(s.id)));
   const visible = $derived(kept.filter((s) => !s.is_echo));
   const echoCount = $derived(kept.length - visible.length);
   const privateCount = $derived(kept.filter((s) => s.private).length);
   const labels = $derived([...new Set([...detail.speakers.map((s) => s.label), ...kept.map((s) => s.speaker)])]);
+
+  // Opened at a sentence: once it is shown (the transcript loads after the tab), it is scrolled
+  // into view, highlighted for a moment and given the focus (keyboard and screen reader users
+  // land on it too). Done once per sentence, not again when the transcript reloads.
+  let list: HTMLElement | undefined = $state();
+  let flashed = $state<number | null>(null);
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  let revealed: string | undefined;
+  $effect(() => {
+    const id = focusId;
+    if (!loaded || !id || id === revealed || !visible.some((s) => String(s.id) === id)) return;
+    revealed = id;
+    untrack(() => void reveal(Number(id)));
+  });
+  $effect(() => () => clearTimeout(flashTimer));
+
+  async function reveal(id: number) {
+    flashed = id;
+    await tick();
+    const el = list?.querySelector<HTMLElement>(`[data-segment="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
+    // Focusable by script only (not a Tab stop); it stays so, or the focus would be lost.
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashed = null), 2500);
+  }
 
   async function startEdit(label: string, key: string) {
     editing = { label, key };
@@ -112,14 +151,24 @@
     }
   }
 
+  /** Enter or Escape removes the field: put focus back on the speaker button, not on `<body>`. */
+  async function refocus(key: string) {
+    await tick();
+    document.getElementById(`sp-btn-${key}`)?.focus();
+  }
+
   function editKey(e: KeyboardEvent) {
+    if (!editing) return;
+    const { key } = editing;
     if (e.key === 'Enter') {
       e.preventDefault();
       saveEdit();
+      refocus(key);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       editing = null;
+      refocus(key);
     }
   }
 </script>
@@ -140,7 +189,9 @@
     <button
       class="sp"
       style="--c: {speakerColor(label)}"
+      id="sp-btn-{key}"
       onclick={() => startEdit(label, key)}
+      aria-label={t('Renommer {name}', { name: speakerName(label, detail.speakers) })}
       title={label === 'Moi' ? t('Moi') : t('{label} — cliquer pour renommer', { label })}
     >
       {#if key.startsWith('bar-')}<span class="avatar mini" aria-hidden="true">{initial(speakerName(label, detail.speakers))}</span>{/if}
@@ -158,7 +209,7 @@
     {/each}
     <span class="grow"></span>
     <label class="check small priv-toggle" title={t('Les phrases dites en aparté ne sont jamais envoyées à l’IA')}>
-      <input class="switch" type="checkbox" role="switch" bind:checked={showPrivate} /> {t('Afficher les phrases privées')}{#if showPrivate && privateCount} ({privateCount}){/if}
+      <input class="switch" type="checkbox" role="switch" bind:this={privateSwitch} bind:checked={showPrivate} /> {t('Afficher les phrases privées')}{#if showPrivate && privateCount} ({privateCount}){/if}
     </label>
     <Menu icon="share" items={exportItems} title={t('Exporter la transcription (apartés exclus)')} />
   </div>
@@ -171,15 +222,15 @@
     <div class="empty"><Icon name="wave" size={22} stroke={1.5} /><p>{t('Aucune phrase transcrite.')}</p></div>
   {/if}
 
-  <ol class="segs">
+  <ol class="segs" bind:this={list}>
     {#each visible as s, i (s.id)}
       {@const sameAsPrev = i > 0 && visible[i - 1].speaker === s.speaker && !visible[i - 1].private && !s.private}
-      <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} style="--c: {speakerColor(s.speaker)}">
+      <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} class:flash={flashed === s.id} data-segment={s.id} style="--c: {speakerColor(s.speaker)}">
         <time class="ts" datetime={s.ts} title={t('{offset} depuis le début', { offset: offset(s.t0) })}>{timeS(s.ts)}</time>
         <span class="av">{#if !sameAsPrev}<span class="avatar" aria-hidden="true">{initial(speakerName(s.speaker, detail.speakers))}</span>{/if}</span>
         <div class="bc">
           {#if !sameAsPrev}<div class="who">{@render speakerTag(s.speaker, `seg-${s.id}`)}</div>{/if}
-          <p class="text">
+          <p class="text" lang={transcriptLang(m.project_id)}>
             {#if s.private}<span class="priv" title={t('Aparté : exclu du compte rendu')}><Icon name="lock" size={11} /> {t('Privé')}</span>{/if}
             {s.text}
             {#if s.request_id}
@@ -189,7 +240,7 @@
             {/if}
           </p>
         </div>
-        <button class="del" onclick={() => deletes.remove(s.id)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+        <button class="del" data-remove onclick={() => removeSegment(s.id, i)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
       </li>
     {/each}
   </ol>
@@ -219,7 +270,7 @@
   .sp {
     border: 0;
     background: transparent;
-    color: var(--c);
+    color: color-mix(in srgb, var(--c) 80%, var(--text));
     font: inherit;
     font-weight: 600;
     font-size: var(--fs-meta);
@@ -236,8 +287,8 @@
   .toolbar .sp { background: color-mix(in srgb, var(--c) 10%, transparent); padding-left: 3px; }
   .sp:hover { background: color-mix(in srgb, var(--c) 16%, transparent); }
   .who .sp { margin-left: -8px; height: 20px; }
-  .avatar.mini { width: 18px; height: 18px; font-size: 9.5px; --c: inherit; color: var(--c); }
-  .orig { font-weight: 500; opacity: 0.65; font-size: var(--fs-micro); }
+  .avatar.mini { width: 18px; height: 18px; font-size: 9.5px; --c: inherit; }
+  .orig { font-weight: 500; color: var(--text-2); font-size: var(--fs-micro); }
   .sp-input {
     height: 24px;
     width: 130px;
@@ -266,7 +317,11 @@
   .text { line-height: 1.55; font-size: var(--fs-body); padding: 1px 0; }
   .seg.private .text { color: var(--text-2); font-style: italic; }
   .seg.cmdseg .text { margin: 3px 0; padding: 6px 12px; border-radius: 0 9px 9px 0; background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
-  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-3); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
+  /* The sentence opened from Search: highlighted for a moment, then while it keeps a visible focus. */
+  .seg:focus { outline: none; }
+  .seg .text { transition: background 600ms var(--ease), box-shadow 600ms var(--ease); }
+  .seg.flash .text, .seg:focus-visible .text { border-radius: 6px; background: var(--accent-soft-2); box-shadow: 0 0 0 3px var(--accent-soft-2); }
+  .priv { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: var(--fs-micro); color: var(--text-2); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
   .cmd {
     display: inline-flex;
     align-items: center;
@@ -277,7 +332,7 @@
     border: 0;
     border-radius: var(--r-pill);
     background: var(--accent-soft-2);
-    color: var(--accent-text);
+    color: color-mix(in srgb, var(--accent-text) 80%, var(--text));
     font: inherit;
     font-size: var(--fs-micro);
     font-weight: 600;

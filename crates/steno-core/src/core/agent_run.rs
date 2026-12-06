@@ -221,6 +221,8 @@ impl Inner {
         if local_only && !is_local(adapter) {
             bail!("réunion confidentielle : aucun appel IA");
         }
+        // The adapter looks its program up from this async task.
+        crate::paths::program_lookup_ready().await;
         let res = adapter.run(req, tx, cancel).await.and_then(|r| agents::output::checked_result(adapter.display_name(), r));
         Ok(Attempt { res, withdrawn: run.withdrawn() })
     }
@@ -375,15 +377,26 @@ impl<'a> AgentCall<'a> {
 impl Core {
     // ------------------------------------------------------------------ agents
 
+    /// The known agents; why one is not usable (`error`) is in the settings' language.
     pub async fn detect_agents(&self) -> Vec<agents::AgentInfo> {
-        agents::detect_all(&self.settings().agent.custom_command).await
+        let s = self.settings();
+        let mut agents = agents::detect_all(&s.agent.custom_command).await;
+        for a in &mut agents {
+            a.error = a.error.take().map(|e| crate::i18n_messages::localize(s.lang(), &e));
+        }
+        agents
     }
 
     /// Modèles proposés par un agent (liste indicative ; la saisie libre reste possible).
     pub async fn list_models(&self, provider: &str) -> Result<Vec<agents::ModelInfo>> {
         let s = self.settings();
         let adapter = agents::adapter_for(provider, &s.agent.custom_command).context("agent inconnu")?;
-        Ok(agents::output::checked_models(adapter.list_models().await?))
+        let mut models = agents::output::checked_models(adapter.list_models().await?);
+        // The notes are shown next to the model: in the settings' language, like the errors.
+        for m in &mut models {
+            m.note = m.note.take().map(|n| crate::i18n_messages::localize(s.lang(), &n));
+        }
+        Ok(models)
     }
 
     /// Envoie une invite de test à un agent (modèle et niveau de réflexion facultatifs).
@@ -406,6 +419,7 @@ impl Core {
         let run_dir = crate::paths::runs_dir().join("_test");
         let instructions = crate::instructions::build(&s);
         agents::prepare_run_dir(adapter.as_ref(), &run_dir, &instructions, &ReadOnlyPolicy::no_tools()).await?;
+        crate::paths::program_lookup_ready().await;
         let start = std::time::Instant::now();
         let (tx, _rx) = mpsc::channel(64);
         let r = adapter
@@ -442,10 +456,13 @@ impl Core {
         })
     }
 
-    /// Relit les connecteurs MCP de l'agent choisi.
+    /// Relit les connecteurs MCP de l'agent choisi. When the list cannot be read (the CLI failed,
+    /// did not answer or could not start), the stored connectors are left as they are and the
+    /// error says so.
     pub async fn refresh_connectors(&self) -> Result<Vec<Connector>> {
         let adapter = self.inner.adapter()?;
-        let servers = agents::output::checked_servers(adapter.list_mcp().await?);
+        let listed = adapter.list_mcp().await.map_err(|e| anyhow::anyhow!("Connecteurs non relus (état précédent conservé) : {e:#}"))?;
+        let servers = agents::output::checked_servers(listed);
         let list: Vec<(String, String)> = servers.into_iter().map(|s| (s.name, s.status)).collect();
         self.inner.db.sync_connectors(adapter.id(), &list, adapter.capabilities().tool_deny_list)?;
         self.inner.db.list_connectors(Some(adapter.id()))

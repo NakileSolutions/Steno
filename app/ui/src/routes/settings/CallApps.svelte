@@ -2,10 +2,11 @@
   // Apps de visio surveillées (audio.call_apps) et proposition de démarrage (audio.auto_detect_calls).
   import { tick } from 'svelte';
   import type { Settings } from '../../lib/types';
-  import { callAppId, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
+  import { callAppId, callAppName, isBuiltinCallApp, isValidBundle, parseBundles } from '../../lib/listening';
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { isLinux } from '../../lib/platform';
+  import { refocusList } from '../../lib/ui.svelte';
 
   let { settings = $bindable() }: { settings: Settings } = $props();
 
@@ -14,6 +15,8 @@
   let bundleText = $state('');
   let error = $state('');
   let nameInput: HTMLInputElement | undefined = $state();
+  let list: HTMLElement | undefined = $state();
+  let addButton: HTMLButtonElement | undefined = $state();
 
   const newId = $derived(callAppId(name, settings.audio.call_apps.map((a) => a.id)));
 
@@ -49,12 +52,15 @@
     cancel();
   }
   function remove(id: string) {
+    const index = settings.audio.call_apps.filter((a) => !isBuiltinCallApp(a.id)).findIndex((a) => a.id === id);
     settings.audio.call_apps = settings.audio.call_apps.filter((a) => a.id !== id);
+    // The focused button went with its app: focus the next added app's, else "Ajouter une app".
+    void refocusList(list, '[data-remove]', index, addButton);
   }
 </script>
 
 <h2 class="group-title">{t('Apps de visio')}</h2>
-<div class="apps" role="group" aria-label={t('Apps de visio')}>
+<div class="apps" role="group" aria-label={t('Apps de visio')} bind:this={list}>
   <label class="arow">
     <span class="grow">
       <span class="an">{t('Proposer de démarrer l’écoute quand un appel commence')}</span>
@@ -67,16 +73,16 @@
     <div class="arow app" class:off={!app.enabled} data-app={app.id}>
       <span class="aic" aria-hidden="true"><Icon name={app.browser ? 'external' : 'phone'} size={15} /></span>
       <span class="grow">
-        <span class="an"><span class="ellipsis">{app.name}</span>{#if !isBuiltinCallApp(app.id)}<span class="badge outline">{t('Ajoutée')}</span>{/if}</span>
+        <span class="an"><span class="ellipsis">{callAppName(app)}</span>{#if !isBuiltinCallApp(app.id)}<span class="badge outline">{t('Ajoutée')}</span>{/if}</span>
         <span class="bundles" title={app.bundles.join('\n')}>{app.bundles.join(' · ')}</span>
         {#if app.browser}
           <span class="awarn small"><Icon name="warn" size={12} />{t('Attention : capte tout le son du navigateur, y compris les autres onglets.')}</span>
         {/if}
       </span>
       {#if !isBuiltinCallApp(app.id)}
-        <button class="btn ghost sm icon" type="button" onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: app.name })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        <button class="btn ghost sm icon" type="button" data-remove onclick={() => remove(app.id)} aria-label={t('Supprimer {name}', { name: callAppName(app) })} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
       {/if}
-      <input class="switch" type="checkbox" role="switch" bind:checked={app.enabled} aria-label={t('Surveiller {name}', { name: app.name })} />
+      <input class="switch" type="checkbox" role="switch" bind:checked={app.enabled} aria-label={t('Surveiller {name}', { name: callAppName(app) })} />
     </div>
   {/each}
 
@@ -102,7 +108,7 @@
     </form>
   {:else}
     <div class="arow foot">
-      <button class="btn sm" type="button" onclick={open}><Icon name="plus" size={13} />{t('Ajouter une app')}</button>
+      <button class="btn sm" type="button" bind:this={addButton} onclick={open}><Icon name="plus" size={13} />{t('Ajouter une app')}</button>
     </div>
   {/if}
 </div>

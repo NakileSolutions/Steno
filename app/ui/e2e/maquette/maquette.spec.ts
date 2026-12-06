@@ -40,6 +40,24 @@ test.describe('navigation', () => {
     await page.keyboard.press('ControlOrMeta+,');
     await expect(page).toHaveURL(/#\/settings/);
   });
+
+  test('a change of screen titles the window and focuses the new heading', async ({ page }) => {
+    await open(page);
+    await expect(page).toHaveTitle('Réunions — Sténo');
+    await page.locator('body').press('ControlOrMeta+2');
+    await expect(page).toHaveTitle('Projets — Sténo');
+    await expect(main(page).getByRole('heading', { level: 1, name: 'Projets', exact: true })).toBeFocused();
+
+    // From the sidebar too, with the settings page named after the page shown.
+    await nav(page).getByRole('link', { name: 'Réglages', exact: true }).click();
+    await expect(page).toHaveTitle('Agent IA — Sténo');
+    await expect(main(page).getByRole('heading', { level: 1, name: 'Agent IA', exact: true })).toBeFocused();
+
+    // Search keeps the focus in its field.
+    await page.locator('body').press('ControlOrMeta+4');
+    await expect(page).toHaveTitle('Recherche — Sténo');
+    await expect(main(page).locator('[data-search]')).toBeFocused();
+  });
 });
 
 test.describe('barre latérale façon Arc', () => {
@@ -126,6 +144,8 @@ test.describe('palette de commandes', () => {
     const opt = dlg.getByRole('option', { name: /Revue d'architecture — export Brindille/ });
     await expect(opt).toBeVisible();
     await expect(opt).toHaveAttribute('aria-selected', 'true');
+    // Screen readers hear the count once typing paused (WCAG 4.1.3).
+    await expect(dlg.getByRole('status')).toHaveText(/^\d+ résultats?$/);
     await box.press('Enter');
     await expect(dlg).toBeHidden();
     await expect(page).toHaveURL(/#\/meetings\/revue-archi-brindille/);
@@ -210,12 +230,19 @@ test.describe('réunions', () => {
     await open(page, '/meetings/daily-orion?tab=transcript');
     const detail = page.getByRole('region', { name: 'Détail de la réunion' });
     // Sans nom donné, « Eux-2 » s'affiche « Intervenant 2 ».
-    await detail.locator('.toolbar').getByRole('button', { name: 'Intervenant 2', exact: true }).click();
+    await detail.locator('.toolbar').getByRole('button', { name: 'Renommer Intervenant 2', exact: true }).click();
     const input = detail.getByLabel('Nom affiché pour Eux-2');
     await input.fill('Paul');
     await input.press('Enter');
-    await expect(detail.locator('.toolbar').getByRole('button', { name: /^Paul\s*Eux-2$/ })).toBeVisible();
-    await expect(detail.locator('.seg .who').getByRole('button', { name: /Paul/ }).first()).toBeVisible();
+    // Focus goes back to the renamed speaker's button, not to the top of the page.
+    const renamed = detail.locator('.toolbar').getByRole('button', { name: 'Renommer Paul', exact: true });
+    await expect(renamed).toBeFocused();
+    await expect(renamed).toContainText('Eux-2');
+    await expect(detail.locator('.seg .who').getByRole('button', { name: 'Renommer Paul', exact: true }).first()).toBeVisible();
+    // Escape cancels and also gives focus back.
+    await renamed.click();
+    await detail.getByLabel('Nom affiché pour Eux-2').press('Escape');
+    await expect(renamed).toBeFocused();
     // Conservé au rechargement du détail.
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Revue d'architecture/ }).click();
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Daily ORION/ }).click();
@@ -232,14 +259,35 @@ test.describe('réunions', () => {
     const results = main(page);
     await expect(results.getByRole('link', { name: /Revue d'architecture — export Brindille/ })).toBeVisible();
     await expect(results.locator('mark', { hasText: 'Brindille' }).first()).toBeVisible();
+    // Screen readers hear the count, then "no result" (WCAG 4.1.3).
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText(/^\d+ résultats? dans \d+ réunions?$/);
     await box.fill('zzzintrouvable');
-    await expect(results.getByText('Aucun résultat pour « zzzintrouvable ».')).toBeVisible();
+    // The visible message, not the screen reader one.
+    await expect(results.locator('.empty').getByText('Aucun résultat pour « zzzintrouvable ».')).toBeVisible();
+    await expect(results.locator('[role="status"]:not([data-request-status])')).toHaveText('Aucun résultat pour « zzzintrouvable ».');
 
     // La touche / ouvre la recherche depuis n'importe où.
     await nav(page).getByRole('link', { name: 'Décisions & actions' }).click();
     await expect(main(page).getByRole('heading', { name: 'Décisions & actions' })).toBeVisible();
     await page.keyboard.press('/');
     await expect(page).toHaveURL(/#\/search/);
+  });
+
+  test('a sentence found by search opens at its place in the transcript', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    const sentence = (p: Page) => p.locator('.seg', { hasText: 'sauf blocage' });
+    // Opened from the top, the late sentence is below the fold.
+    await open(page, '/meetings/daily-orion?tab=transcript');
+    await expect(sentence(page)).toBeAttached();
+    await expect(sentence(page)).not.toBeInViewport();
+
+    await open(page, '/search');
+    await page.getByLabel('Rechercher dans toutes les réunions').fill('sauf blocage');
+    await main(page).locator('a.hit', { has: page.locator('.kind:not(.rep)') }).filter({ hasText: 'sauf blocage' }).click();
+    await expect(page).toHaveURL(/tab=transcript&segment=\d+/);
+    await expect(sentence(page)).toBeInViewport();
+    await expect(sentence(page)).toHaveClass(/flash/);
+    await expect(sentence(page)).toBeFocused();
   });
 
   test('cocher une action comme faite', async ({ page }) => {
@@ -279,6 +327,8 @@ test.describe('écoute', () => {
     await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, arrête l’écoute.'));
     await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
     await expect(live.getByText(/Traitement/).first()).toBeVisible();
+    // Stopped by voice, without touching the window: screen readers are told (#288).
+    await expect(live.locator('.sr-only[role="status"]:not([data-request-status])')).toHaveText('Écoute arrêtée : compte rendu en préparation.');
     await expect(live.getByText('Appel Teams détecté :')).toBeVisible({ timeout: 8000 });
     await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
     await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Refinement ORION/ }).click();
@@ -295,9 +345,54 @@ test.describe('écoute', () => {
     await live.getByRole('button', { name: 'Envoyer' }).click();
     const card = live.locator('article.req', { hasText: 'Poste ça sur Slack' });
     await expect(card.getByText('Refusée', { exact: true })).toBeVisible();
+    await expect(live.getByRole('status').and(live.locator('[data-request-status]'))).toHaveText('Demande refusée : Poste ça sur Slack');
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
     await expect(live.getByText(/Traitement/).first()).toBeVisible();
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
+  });
+
+  test('live feed: screen readers are told when the answer to a question arrives (#289)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    const status = live.getByRole('status').and(live.locator('[data-request-status]'));
+    await expect(status).toHaveText('');
+    await live.getByLabel('Demander à Sténo').fill('Qu’a-t-on décidé pour la démo ?');
+    await live.getByLabel('Demander à Sténo').press('Enter');
+    await expect(live.locator('article.req', { hasText: 'Qu’a-t-on décidé pour la démo ?' })).toBeVisible();
+    await expect(status).toHaveText('');
+    await expect(status).toHaveText('Réponse prête pour « Qu’a-t-on décidé pour la démo ? » : Deux tickets proches, rien dans le code.', { timeout: 10_000 });
+    // Polite: the focus stays where it was.
+    await expect(live.getByLabel('Demander à Sténo')).toBeFocused();
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
+  test('live feed: "Afficher la réponse" keeps the focus and toggles the answer (#290)', async ({ page }) => {
+    await open(page, '/live');
+    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const live = main(page);
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await live.getByLabel('Demander à Sténo').fill('Où en est le ticket APP-1234 ?');
+    await live.getByRole('button', { name: 'Envoyer' }).click();
+    const card = live.locator('article.req', { hasText: 'Où en est le ticket APP-1234 ?' });
+    await expect(card.getByText('Terminée', { exact: true })).toBeVisible({ timeout: 8000 });
+
+    const toggle = card.getByRole('button', { name: /Afficher la réponse/ });
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    const hide = card.getByRole('button', { name: /Masquer la réponse/ });
+    await expect(hide).toBeFocused();
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    // The next Tab goes into the answer just opened, not back to the sidebar.
+    await page.keyboard.press('Tab');
+    await expect(card.getByRole('link', { name: 'APP-1251', exact: true })).toBeFocused();
+
+    await hide.focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { name: /Afficher la réponse/ })).toBeFocused();
+    await expect(card.getByRole('link', { name: 'APP-1251', exact: true })).toHaveCount(0);
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   });
 
   test('sidebar: listening, pending requests and the live meeting have text for screen readers (#269)', async ({ page }) => {
@@ -320,7 +415,11 @@ test.describe('écoute', () => {
   test('réunion en présentiel, pause, micro coupé et rappel aux participants', async ({ page }) => {
     await open(page, '/live');
     const live = main(page);
+    // Screen readers are told each change of the listening (#288): same region, new text.
+    const announcer = live.locator('.sr-only[role="status"]:not([data-request-status])');
+    await expect(announcer).toHaveText('');
     await live.getByRole('button', { name: /présentiel/ }).click();
+    await expect(announcer).toHaveText('Écoute démarrée.');
     // Exact match: a substring would also match the start button just clicked
     // ("Plutôt une réunion en présentiel") and the meeting title.
     await expect(live.locator('.chip').getByText('En présentiel', { exact: true })).toBeVisible();
@@ -332,10 +431,59 @@ test.describe('écoute', () => {
     await expect(live.getByText('Prévenez les participants')).toHaveCount(0);
     await live.getByRole('button', { name: 'Pause' }).click();
     await expect(live.getByText(/Écoute en pause/)).toBeVisible();
+    await expect(announcer).toHaveText(/^Écoute mise en pause/);
     await live.getByRole('button', { name: 'Reprendre' }).click();
     await expect(live.getByText(/Écoute en pause/)).toHaveCount(0);
+    await expect(announcer).toHaveText('Écoute reprise.');
     await live.getByRole('button', { name: 'Couper mon micro' }).click();
     await expect(live.getByRole('button', { name: 'Micro coupé' })).toBeVisible();
+    await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  });
+
+  test('aside button: held with the mouse or a key, toggled by a plain activation (#266)', async ({ page }) => {
+    await open(page, '/live');
+    const live = main(page);
+    await live.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    const aside = live.locator('button.aside');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Screen reader "press", Voice Control, Switch Control: a bare click, with no press before it.
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    // Latched: losing focus does not end it.
+    await aside.focus();
+    await aside.blur();
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Held with the mouse: on while the button is down, off when released (the click that
+    // follows does not latch it).
+    await aside.hover();
+    await page.mouse.down();
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.up();
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+    // A quick mouse click is a (very short) hold too: released before the state even comes
+    // back, it must not latch.
+    await aside.click();
+    await page.waitForTimeout(300);
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
+
+    // Held with Space or Enter: same.
+    for (const key of ['Space', 'Enter']) {
+      await aside.focus();
+      await page.keyboard.down(key);
+      await expect(aside).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.up(key);
+      await expect(aside).toHaveAttribute('aria-pressed', 'false');
+    }
+
+    // After a held key, the next bare click still toggles.
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'true');
+    await aside.dispatchEvent('click');
+    await expect(aside).toHaveAttribute('aria-pressed', 'false');
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   });
 });
@@ -359,7 +507,7 @@ test.describe('réglages', () => {
     await expect(rejected.getByText('creneau', { exact: true })).toBeVisible();
     await expect(rejected.getByText('scenario', { exact: true })).toBeVisible();
 
-    const variants = page.getByRole('group', { name: 'Variantes' });
+    const variants = page.getByRole('group', { name: 'Variantes', exact: true });
     await page.getByLabel('Variantes : ajouter').fill('inscrit');
     await page.getByLabel('Variantes : ajouter').press('Enter');
     await expect(page.getByText('« inscrit » refusée')).toBeVisible();
@@ -380,7 +528,7 @@ test.describe('réglages', () => {
 
   test('voice: changing the wake word flags the old one’s variants and removes them in one click (#480)', async ({ page }) => {
     await open(page, '/settings?section=voice');
-    const variants = page.getByRole('group', { name: 'Variantes' });
+    const variants = page.getByRole('group', { name: 'Variantes', exact: true });
     await expect(variants.getByRole('button', { name: 'Retirer stenau', exact: true })).toBeVisible();
     const remove = page.getByRole('button', { name: 'Retirer les variantes de « Sténo »' });
     await expect(remove).toHaveCount(0);
@@ -559,6 +707,28 @@ test.describe('réglages', () => {
     await expect(page.getByLabel('Jouer sur')).toHaveCount(0);
   });
 
+  test('appearance radio group: arrow keys move the selection, Tab leaves the group (#296)', async ({ page }) => {
+    await open(page, '/settings?section=profile');
+    const look = page.getByRole('radiogroup', { name: 'Apparence' });
+    await look.getByRole('radio', { name: 'Auto', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    const light = look.getByRole('radio', { name: 'Clair', exact: true });
+    await expect(light).toBeFocused();
+    await expect(light).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Tab');
+    expect(await look.evaluate((g) => g.contains(document.activeElement))).toBe(false);
+  });
+
+  test('Actions / Decisions tabs: arrow keys switch the panel (#296)', async ({ page }) => {
+    await open(page, '/actions');
+    const tabs = page.getByRole('tablist', { name: 'Affichage' });
+    await tabs.getByRole('tab', { name: 'Actions', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    const decisions = tabs.getByRole('tab', { name: 'Décisions', exact: true });
+    await expect(decisions).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Décisions' })).toBeVisible();
+  });
+
   test('agent IA : changer d’agent remet à vide ce qui n’existe plus', async ({ page }) => {
     await open(page, '/settings?section=agent');
     const card = page.getByRole('group', { name: 'Modèles et réflexion' });
@@ -658,8 +828,17 @@ test('assistant de premier lancement', async ({ page }) => {
   // Droit refusé : bouton vers la bonne page des Réglages Système ; pas encore demandé : « Autoriser ».
   await expect(perms.locator('li.denied').getByRole('button', { name: 'Ouvrir les Réglages Système' })).toBeVisible();
   await expect(perms.locator('li.unknown').getByRole('button', { name: 'Autoriser' })).toBeVisible();
+  // Launch at login is asked here, ticked by default (#406).
+  await expect(page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' })).toBeChecked();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Agent IA' })).toBeVisible();
+  // Changing step moves the focus to the new step's heading (#298), even when the button pressed
+  // disappears (« Précédent » on the second step).
+  await expect(page.getByRole('heading', { level: 1, name: 'Agent IA' })).toBeFocused();
+  await page.getByRole('button', { name: 'Précédent' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Permissions macOS' })).toBeFocused();
+  await page.getByRole('button', { name: 'Suivant' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Agent IA' })).toBeFocused();
   const agents = page.getByRole('radiogroup', { name: 'Agent IA' });
   for (const n of ['Claude Code', 'Codex', 'Antigravity', 'Grok Build']) await expect(agents.getByText(n, { exact: true })).toBeVisible();
   await expect(agents.locator('.alogo svg')).toHaveCount(4);
@@ -671,6 +850,8 @@ test('assistant de premier lancement', async ({ page }) => {
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Connecteurs' })).toBeVisible();
   await expect(page.getByText('atlassian')).toBeVisible();
+  await expect(page.getByText('Connexion requise', { exact: true })).toBeVisible();
+  await expect(page.getByText('needs_auth')).toHaveCount(0);
   await expect(page.getByText(/connecteur masqué/)).toBeVisible();
   await page.getByRole('button', { name: 'Suivant' }).click();
   await expect(page.getByRole('heading', { name: 'Mot d’appel' })).toBeVisible();
@@ -708,6 +889,38 @@ test.describe('panneau de barre de menu', () => {
     await page.getByRole('button', { name: 'Ouvrir Sténo' }).click();
     await expect(page).toHaveURL(/#\/meetings/);
   });
+
+  // Started from the panel, the main window may never open: the reminder must show here too (#453).
+  for (const action of ['Copier le message', 'Masquer le rappel']) {
+    test(`consent reminder: “${action}” hides it in the panel and on the Live screen (#453)`, async ({ page }) => {
+      await page.goto('/#/tray');
+      await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+      const reminder = page.getByText('Prévenez les participants que la réunion est transcrite.');
+      await expect(reminder).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copier le message' })).toBeVisible();
+      await page.getByRole('button', { name: action, exact: true }).click();
+      await expect(reminder).toHaveCount(0);
+      // Same page, so the fake backend keeps the meeting live.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.evaluate(() => (location.hash = '#/live'));
+      await expect(main(page).getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+      await expect(reminder).toHaveCount(0);
+    });
+  }
+
+  test('consent reminder hidden on the Live screen stays hidden in the panel (#453)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/live');
+    await page.getByRole('button', { name: 'Démarrer l’écoute' }).first().click();
+    const reminder = page.getByText('Prévenez les participants que la réunion est transcrite.');
+    await expect(reminder).toBeVisible();
+    await page.getByRole('button', { name: 'Masquer le rappel' }).click();
+    await expect(reminder).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 520 });
+    await page.evaluate(() => (location.hash = '#/tray'));
+    await expect(page.locator('.tray').getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await expect(reminder).toHaveCount(0);
+  });
 });
 
 test.describe('thème sombre', () => {
@@ -740,6 +953,7 @@ test('contexte, documents et format perso pendant la réunion ; arrêt en un cli
   await live.getByRole('button', { name: 'Contexte' }).click();
   const dlg = page.getByRole('dialog', { name: 'Contexte du compte rendu' });
   await expect(dlg).toBeVisible();
+  await expect(dlg).toHaveAccessibleDescription('Pris en compte à la rédaction du compte rendu, en fin de réunion.');
   await dlg.getByLabel('Contexte').fill('Point Nova : surveiller la TVA belge.');
   await dlg.locator('input[type=file]').setInputFiles({ name: 'regles-tva.md', mimeType: 'text/markdown', buffer: Buffer.from('TVA Belgique : 19 %') });
   await expect(dlg.getByText('regles-tva.md')).toBeVisible();
@@ -770,11 +984,20 @@ test('option : fenêtre de contexte à l’arrêt, Entrée pour arrêter directe
   await open(page, '/live');
   await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
   const live = main(page);
-  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
   const dlg = page.getByRole('dialog', { name: 'Arrêter l’écoute' });
+  // The sidebar button, from another screen, proposes it too (#478).
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await nav(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
   await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
+  await dlg.getByRole('button', { name: 'Continuer l’écoute' }).click();
+  await expect(dlg).toBeHidden();
+  await nav(page).locator('a.live-card').click();
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
+  await expect(dlg).toHaveAccessibleDescription(/^Rien n’est obligatoire/);
   await page.keyboard.press('Enter');
   await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/meetings\/./);
 });
 
 test('réglages : formats de compte rendu perso', async ({ page }) => {
@@ -804,6 +1027,19 @@ test('mises à jour : nouvelle version signalée, installée puis redémarrage',
   await restart.click();
   await expect(page.getByText('Version installée :')).toContainText('0.2.0');
   await expect(nav(page).getByText(/0\.2\.0/)).toHaveCount(0);
+});
+
+test('Settings → Profile: launch at login can be turned off', async ({ page }) => {
+  await open(page, '/settings?section=profile');
+  const login = page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' });
+  await expect(login).toBeChecked();
+  await login.uncheck();
+  await page.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+  // Read back from the backend.
+  await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
+  await open(page, '/settings?section=profile');
+  await expect(page.getByRole('switch', { name: 'Ouvrir Sténo à l’ouverture de session' })).not.toBeChecked();
 });
 
 test('interface en anglais : Réglages → Profil → Langue', async ({ page }) => {
@@ -847,6 +1083,8 @@ test('leaving Settings with unsaved changes asks first (#470)', async ({ page })
   await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
   await expect(ask).toBeVisible();
   await expect(page).toHaveURL(/#\/settings\?section=profile$/);
+  // The message is the dialog's description, not only visible text (#294).
+  await expect(ask).toHaveAccessibleDescription('Si vous quittez les réglages sans les enregistrer, vos modifications seront perdues.');
   await ask.getByRole('button', { name: 'Annuler', exact: true }).click();
   await expect(ask).toHaveCount(0);
   await expect(role).toHaveValue('Architecte des nuages');
@@ -955,10 +1193,12 @@ test.describe('Linux', () => {
 test.describe('Linux : panneau de la barre d’état', () => {
   test.use({ viewport: { width: 360, height: 520 } });
 
-  test('raccourci en Ctrl+Alt', async ({ page }) => {
+  // The mock reports Wayland, where the app's global shortcuts do nothing: none is advertised (#420).
+  test('Wayland: the stop hint does not name the global shortcut', async ({ page }) => {
     await page.goto('/?platform=linux#/tray');
     await page.getByRole('button', { name: 'Démarrer l’écoute' }).click();
-    await expect(page.getByText('Pour arrêter : bouton, Ctrl+Alt+S, ou dites « Sténo, arrête l’écoute »')).toBeVisible();
+    await expect(page.getByText('Pour arrêter : bouton, ou dites « Sténo, arrête l’écoute »', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Ctrl\+Alt\+S/)).toHaveCount(0);
   });
 });
 
@@ -968,6 +1208,16 @@ test('Sténo dans votre agent : la raison d’un échec de déclaration du serve
   await expect(page.getByText('Claude Code a répondu : error: unknown option \'--scope\'')).toBeVisible();
   await expect(page.getByText('non déclaré')).toBeVisible();
   await expect(page.getByText('à jour').first()).toBeVisible();
+});
+
+test('Sténo dans votre agent : un serveur MCP qui lance une ancienne CLI est réparé, OpenCode à la main', async ({ page }) => {
+  await page.goto('/?mcpStale#/settings?section=agent');
+  await expect(page.getByText('déclaré avec une autre commande')).toBeVisible();
+  await expect(page.getByText('Il lance « /opt/old/steno mcp » au lieu de « ~/.local/bin/steno mcp »')).toBeVisible();
+  await expect(page.getByText('à ajouter à la main')).toBeVisible();
+  await page.getByRole('button', { name: 'Mettre à jour', exact: true }).click();
+  await expect(page.getByText('déclaré avec une autre commande')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Installé', exact: true })).toBeDisabled();
 });
 
 test.describe('projets', () => {
@@ -1005,6 +1255,7 @@ test.describe('projets', () => {
     const meetings = page.getByRole('region', { name: 'Liste des réunions' });
     await expect(meetings.locator('a.mitem')).toHaveCount(1);
     await expect(meetings.locator('a.mitem').first()).toContainText('Atlas');
+    await expect(meetings.getByRole('status')).toHaveText('1 réunion trouvée');
 
     // Archiver : le projet sort de la liste par défaut.
     await open(page, '/projects/3');
@@ -1134,6 +1385,18 @@ test.describe('réglages d’un projet', () => {
     await expect(detail.getByRole('checkbox', { name: 'ms-pricing' })).not.toBeChecked();
     await open(page, '/meetings/daily-orion');
     await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByText('Confidentielle', { exact: true })).toBeVisible();
+  });
+
+  test('base context typed then left with a shortcut is kept', async ({ page }) => {
+    await open(page, '/projects/1?tab=context');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const field = detail.getByLabel('Contexte de base', { exact: true });
+    await field.fill('Bascule Atlas le 12 mars, pas un vendredi.');
+    // Still in the field: the shortcut leaves the page without a blur first.
+    await field.press('ControlOrMeta+1');
+    await expect(page).toHaveURL(/#\/meetings$/);
+    await open(page, '/projects/1?tab=context');
+    await expect(detail.getByLabel('Contexte de base', { exact: true })).toHaveValue('Bascule Atlas le 12 mars, pas un vendredi.');
   });
 });
 

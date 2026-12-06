@@ -6,7 +6,7 @@
   import type { ProjectSuggestion } from '../lib/types';
   import SuggestionDialog from '../lib/components/SuggestionDialog.svelte';
   import { projects, loadProjects } from '../lib/projects.svelte';
-  import { relDay } from '../lib/format';
+  import { relDay, upcomingDay } from '../lib/format';
   import { promptDialog, toast, toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import ProjectDetail from './ProjectDetail.svelte';
@@ -140,7 +140,7 @@
       />
     {/if}
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- svelte-ignore a11y_no_static_element_interactions (delegated arrow keys of the focused links inside the list) -->
     <div class="plist scroll" class:selecting={selection.size > 0} onkeydown={listKeydown}>
       {#if suggestions.length}
         <section class="sugg" aria-label={t('Projets suggérés')}>
@@ -163,6 +163,13 @@
             <div class="skel-item"><span class="skeleton" style="width: {60 - k * 10}%"></span></div>
           {/each}
         </div>
+      {:else if !list.length && projects.list.length}
+        <!-- Only archived projects: say so, rather than pitch a first project (a duplicate). -->
+        <div class="empty">
+          <Icon name="project" size={24} stroke={1.5} />
+          <p>{tn(archivedCount, 'Votre projet est archivé.', 'Tous vos projets sont archivés.')}</p>
+          <button class="btn sm" onclick={() => (showArchived = true)}>{tn(archivedCount, 'Afficher le projet archivé', 'Afficher les {n} projets archivés')}</button>
+        </div>
       {:else if !list.length}
         <div class="empty">
           <Icon name="project" size={24} stroke={1.5} />
@@ -183,12 +190,12 @@
           <a class="pitem" class:sel={selected === p.id} href={href(`/projects/${p.id}`)} aria-current={selected === p.id ? 'true' : undefined}>
             <div class="row top">
               <span class="title grow ellipsis">{p.name}</span>
-              {#if p.last_meeting_at}<span class="when">{relDay(p.last_meeting_at)}</span>{/if}
+              {#if p.last_meeting_at}<span class="when" title={t('Dernière réunion')}><span class="sr-only">{t('Dernière réunion :')}</span> {relDay(p.last_meeting_at)}</span>{/if}
             </div>
             <div class="row meta">
               <span>{tn(p.meeting_count, '{n} réunion', '{n} réunions')}</span>
               {#if p.open_actions}<span class="pill acc"><Icon name="actions" size={11} /> {tn(p.open_actions, '{n} action', '{n} actions')}</span>{/if}
-              {#if p.next_meeting_at}<span class="pill"><Icon name="calendar" size={11} /> {relDay(p.next_meeting_at)}</span>{/if}
+              {#if p.next_meeting_at}<span class="pill" title={t('Prochaine réunion')}><Icon name="calendar" size={11} /><span class="sr-only">{t('Prochaine réunion :')}</span> {upcomingDay(p.next_meeting_at)}</span>{/if}
               {#if p.archived}<span class="pill">{t('Archivé')}</span>{/if}
             </div>
           </a>
@@ -255,4 +262,10 @@
   .skel-item { padding: 0 8px; }
   .detailpane { min-width: 0; min-height: 0; height: 100%; background: var(--surface); }
   .empty.full { height: 100%; }
+
+  /* Narrow window (text zoomed in): the list above the project, which keeps most of the height. */
+  @media (max-width: 680px) {
+    .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 34%) minmax(360px, 1fr); }
+    .listpane { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
 </style>

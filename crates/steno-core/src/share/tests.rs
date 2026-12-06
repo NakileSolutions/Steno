@@ -1077,22 +1077,23 @@ fn update_replaces_references_and_keeps_more_recent_checks() {
             (a.text.as_str(), c.status.as_str(), c.evidence.as_str(), c.url.as_deref(), instant(&c.checked_at))
         })
         .collect();
+    // The sender's summary written again kept its two earlier actions in their place.
     assert_eq!(
         checks,
         [
-            (
-                "Publier la note de migration",
-                "done",
-                "Note publiée",
-                Some("https://wiki.example.test/nova/note"),
-                instant("2026-11-27T10:00:00Z")
-            ),
             (
                 "Préparer les tests de charge",
                 "done",
                 "Rapport publié",
                 Some("https://ci.example.test/nova/42"),
                 instant("2026-11-26T12:00:00+01:00")
+            ),
+            (
+                "Publier la note de migration",
+                "done",
+                "Note publiée",
+                Some("https://wiki.example.test/nova/note"),
+                instant("2026-11-27T10:00:00Z")
             ),
             ("Réserver la salle", "in_progress", "Demande envoyée", None, instant("2026-11-21T10:00:00Z")),
         ]

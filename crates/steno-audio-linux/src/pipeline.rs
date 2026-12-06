@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
+use crate::backlog::{self, Limits, STOP_DRAIN_BUDGET, StopDeadline};
 use crate::filters::{VocabularyCorrector, hallucination, normalize_letters};
 use crate::levels::LevelMeter;
 use crate::models::{ChannelVad, SpeechModels, VAD_FRAME};
@@ -39,6 +40,8 @@ pub(crate) struct ChannelPipeline {
     tx: Option<Sender<Chunk>>,
     vad: Option<JoinHandle<()>>,
     asr: Option<JoinHandle<()>>,
+    /// Set by `finish`: when the ASR thread gives up what is left of its backlog.
+    stop: Arc<StopDeadline>,
 }
 
 /// Écart minimal entre l'horloge et l'audio reçu pour considérer qu'il y a un trou.
@@ -112,26 +115,29 @@ impl ChannelPipeline {
         let (utx, urx) = unbounded::<Utterance>();
         let channel = cfg.channel;
         let seg_config = SegmenterConfig { silence_ms: cfg.silence_ms as usize, ..Default::default() };
-        let (start, start_wall, wav, meter) = (cfg.session_start, cfg.session_start_wall, cfg.wav, cfg.meter);
+        let (start, start_wall, wav, meter, wav_error) =
+            (cfg.session_start, cfg.session_start_wall, cfg.wav, cfg.meter, cfg.on_error.clone());
         #[expect(
             clippy::expect_used,
             reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
         )]
         let vad = std::thread::Builder::new()
             .name(format!("steno.vad.{}", channel.as_str()))
-            .spawn(move || vad_loop((channel, start, start_wall), seg_config, wav, meter, rx, utx))
+            .spawn(move || vad_loop((channel, start, start_wall), seg_config, (wav, wav_error), meter, rx, utx))
             .expect("thread VAD");
         let corrector = VocabularyCorrector::new(&cfg.vocabulary);
         let (models, language, on_segment, on_error) = (cfg.models, cfg.language, cfg.on_segment, cfg.on_error);
+        let stop = Arc::new(StopDeadline::default());
+        let asr_stop = stop.clone();
         #[expect(
             clippy::expect_used,
             reason = "spawning a thread only fails when the OS is out of threads or memory; `std::thread::spawn` panics in that case too"
         )]
         let asr = std::thread::Builder::new()
             .name(format!("steno.asr.{}", channel.as_str()))
-            .spawn(move || asr_loop(channel, models, corrector, language, urx, on_segment, on_error))
+            .spawn(move || asr_loop((channel, start), models, corrector, language, (urx, asr_stop), on_segment, on_error))
             .expect("thread ASR");
-        ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr) }
+        ChannelPipeline { tx: Some(tx), vad: Some(vad), asr: Some(asr), stop }
     }
 
     pub(crate) fn sender(&self) -> PipelineFeed {
@@ -139,7 +145,9 @@ impl ChannelPipeline {
     }
 
     /// Termine le flux : vide le segmenteur, transcrit les énoncés restants, ferme le WAV.
+    /// Transcription stops at `STOP_DRAIN_BUDGET`; what is left then is reported (`backlog`).
     pub(crate) fn finish(&mut self) {
+        self.stop.set(Instant::now() + STOP_DRAIN_BUDGET);
         self.tx = None;
         if let Some(h) = self.vad.take() {
             let _ = h.join();
@@ -174,20 +182,26 @@ impl PipelineFeed {
 fn vad_loop(
     clock: (Channel, Instant, jiff::Timestamp),
     config: SegmenterConfig,
-    wav: Option<WavWriter>,
+    (wav, on_error): (Option<WavWriter>, ErrorFn),
     meter: Arc<LevelMeter>,
     rx: Receiver<Chunk>,
     out: Sender<Utterance>,
 ) {
     let mut vad = ChannelVad::make();
     crate::log::info(&format!("canal {} : VAD {}", clock.0.as_str(), vad.name()));
-    consume_chunks(clock, config, wav, meter, rx, out, |frame| vad.probability(frame));
+    consume_chunks(clock, config, (wav, &on_error), meter, rx, out, |frame| vad.probability(frame));
+}
+
+/// Message of the `recording_failed` error sent when a channel's WAV can no longer be written.
+fn recording_stopped(path: &std::path::Path, e: &anyhow::Error) -> String {
+    let file = path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default();
+    format!("L'audio de la réunion n'est plus enregistré ({file} : {e:#}) : la transcription en direct continue.")
 }
 
 fn consume_chunks(
     (channel, start, start_wall): (Channel, Instant, jiff::Timestamp),
     config: SegmenterConfig,
-    mut wav: Option<WavWriter>,
+    (mut wav, on_error): (Option<WavWriter>, &ErrorFn),
     meter: Arc<LevelMeter>,
     rx: Receiver<Chunk>,
     out: Sender<Utterance>,
@@ -198,12 +212,15 @@ fn consume_chunks(
     let rate = SAMPLE_RATE as f64;
     let gap_threshold = samples(GAP_THRESHOLD_SECONDS * rate);
     let mut wav_failed = false;
+    // A failed write (disk full, folder removed, 4 GiB limit) ends the recording of this channel,
+    // reported once; listening goes on.
     let mut write_wav = |wav: &mut Option<WavWriter>, f: &mut dyn FnMut(&mut WavWriter) -> anyhow::Result<()>| {
         if let (Some(w), false) = (wav.as_mut(), wav_failed)
             && let Err(e) = f(w)
         {
             wav_failed = true;
             crate::log::error(&format!("écriture de {} impossible : {e:#}", w.path.display()));
+            on_error(ErrorCode::RecordingFailed, recording_stopped(&w.path, &e), true);
         }
     };
     let mut shifts = ClockShifts::default();
@@ -275,16 +292,22 @@ fn consume_chunks(
 }
 
 fn asr_loop(
-    channel: Channel,
+    (channel, start): (Channel, Instant),
     models: SpeechModels,
     corrector: VocabularyCorrector,
     language: Option<String>,
-    rx: Receiver<Utterance>,
+    (rx, stop): (Receiver<Utterance>, Arc<StopDeadline>),
     on_segment: SegmentFn,
     on_error: ErrorFn,
 ) {
-    for u in rx.iter() {
-        let recognizer = match models.recognizer() {
+    let report = |code, message, recoverable| on_error(code, message, recoverable);
+    backlog::run((channel, start), &rx, &stop, &Limits::default(), report, |u| {
+        // Waiting for the model (none once loaded; minutes for its first download) is not
+        // transcription lag: `backlog` leaves that time out.
+        let asked = Instant::now();
+        let recognizer = models.recognizer();
+        let waited = asked.elapsed();
+        let recognizer = match recognizer {
             Ok(r) => r,
             Err((msg, first)) => {
                 if first {
@@ -296,7 +319,7 @@ fn asr_loop(
                         false,
                     );
                 }
-                continue;
+                return waited;
             }
         };
         let started = Instant::now();
@@ -304,13 +327,15 @@ fn asr_loop(
             Ok(raw) => {
                 let text = corrector.correct(&normalize_letters(raw.trim(), language.as_deref()));
                 if text.is_empty() {
-                    continue;
+                    return waited;
                 }
+                // No confidence on Linux yet: the sherpa-onnx binding drops the token
+                // log-probabilities (README, "false-sentence filter").
                 if let Some(why) = hallucination::rejection(&text, None, u.duration(), hallucination::rms_db(&u.samples)) {
                     // The words stay out of steno.log: only the debug level prints them.
                     crate::log::info(&rejected_line(channel.as_str(), &text, u.duration(), &why));
                     crate::log::debug(&format!("channel {}: dropped text « {text} »", channel.as_str()));
-                    continue;
+                    return waited;
                 }
                 crate::log::debug(&format!(
                     "canal {} : {:.1} s transcrits en {:.2} s",
@@ -322,7 +347,8 @@ fn asr_loop(
             }
             Err(e) => on_error(ErrorCode::AsrFailed, format!("Transcription impossible : {e:#}"), true),
         }
-    }
+        waited
+    });
 }
 
 /// INFO line for a sentence the false-sentence filter dropped: channel, length, duration and
@@ -334,6 +360,7 @@ fn rejected_line(channel: &str, text: &str, duration: f64, why: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::time::Duration;
 
     #[test]
@@ -341,6 +368,59 @@ mod tests {
         let line = rejected_line("me", "OK, 42k then", 0.84, "phrase courte peu fiable");
         assert_eq!(line, "channel me: sentence dropped (12 chars, 0.8 s): phrase courte peu fiable");
         assert!(!line.contains("42k"));
+    }
+
+    /// An error callback, and a function returning the errors it received so far.
+    fn error_sink() -> (ErrorFn, impl Fn() -> Vec<(ErrorCode, String, bool)>) {
+        let errors = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = errors.clone();
+        (Arc::new(move |code, message, recoverable| sink.lock().unwrap().push((code, message, recoverable))), move || {
+            errors.lock().unwrap().clone()
+        })
+    }
+
+    #[test]
+    fn a_failing_recording_is_reported_once_and_listening_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let at_limit = dir.path().join("them.wav");
+        let writers = [
+            // Disk full from the first write.
+            (WavWriter::on_file(&dir.path().join("me.wav"), File::options().write(true).open("/dev/full").unwrap(), 0), "me.wav"),
+            // 4 GiB WAV limit reached after one second of audio (about 37 hours at 16 kHz).
+            (WavWriter::on_file(&at_limit, File::create(&at_limit).unwrap(), u32::MAX - 66 - 32_000), "them.wav"),
+        ];
+        for (wav, file) in writers {
+            let (start, start_wall) = (Instant::now(), jiff::Timestamp::now());
+            let (tx, rx) = unbounded();
+            let (out, _) = unbounded();
+            // Several seconds of audio, with a gap (silence written to the WAV) in the middle.
+            for (offset, count) in [(0, 16_000), (16_000, 16_000), (64_000, 16_000), (80_000, 512)] {
+                let after = Duration::from_secs_f64((offset + count) as f64 / 16_000.0);
+                let wall = start_wall + jiff::SignedDuration::try_from(after).unwrap();
+                tx.send(Chunk { samples: vec![0.25; count], at: start + after, wall }).unwrap();
+            }
+            drop(tx);
+            let (on_error, errors) = error_sink();
+            let elapsed = consume_chunks(
+                (Channel::Me, start, start_wall),
+                SegmenterConfig::default(),
+                (Some(wav), &on_error),
+                Arc::new(LevelMeter::default()),
+                rx,
+                out,
+                |_| 0.0,
+            );
+            // Listening went on to the end of the stream.
+            assert_eq!(elapsed, 80_512);
+            let errors = errors();
+            assert_eq!(errors.len(), 1, "{file}: {errors:?}");
+            let (code, message, recoverable) = &errors[0];
+            assert_eq!(*code, ErrorCode::RecordingFailed);
+            assert!(*recoverable);
+            assert!(message.starts_with(&format!("L'audio de la réunion n'est plus enregistré ({file} : ")), "{message}");
+            assert!(message.ends_with(") : la transcription en direct continue."), "{message}");
+        }
+        assert_eq!(std::fs::metadata(&at_limit).unwrap().len(), 32_000);
     }
 
     #[test]
@@ -360,7 +440,7 @@ mod tests {
             let elapsed = consume_chunks(
                 (Channel::Me, start, start_wall),
                 SegmenterConfig::default(),
-                Some(WavWriter::create(&path, 16_000).unwrap()),
+                (Some(WavWriter::create(&path, 16_000).unwrap()), &error_sink().0),
                 Arc::new(LevelMeter::default()),
                 rx,
                 out,
@@ -395,7 +475,7 @@ mod tests {
         consume_chunks(
             (Channel::Me, start, start_wall),
             SegmenterConfig::default(),
-            None,
+            (None, &error_sink().0),
             Arc::new(LevelMeter::default()),
             rx,
             out,

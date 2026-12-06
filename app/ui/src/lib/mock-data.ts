@@ -520,7 +520,7 @@ export function defaultSettings(): Settings {
       consent_message: DEFAULT_CONSENT_MESSAGE,
       confidential_local_summary: true,
     },
-    profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', language: 'fr' },
+    profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', language: 'fr', launch_at_login: true, slash_search: true },
     updates: { check: true, auto_install: false },
     report: { default_template: 'standard', ask_context_on_stop: false, context_delay_s: 60, templates: [{ id: 'perso-note-comex', name: 'Note COMEX', instructions: 'Trois puces au plus, ton exécutif, chiffres en gras.' }] },
   };
@@ -534,7 +534,7 @@ const none = { resume_session: false, stream_json: false, read_only_files: false
 export function seedAgents(): AgentInfo[] {
   return [
     { id: 'claude-code', name: 'Claude Code', support: 'supported', installed: true, version: '2.3.1', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
-    { id: 'codex', name: 'Codex', support: 'supported', installed: true, version: '0.98.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
+    { id: 'codex', name: 'Codex', support: 'experimental', installed: true, version: '0.98.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: false },
     { id: 'antigravity', name: 'Antigravity', support: 'experimental', installed: true, version: '1.2.0', error: null, capabilities: caps(true), efforts: [...EFFORTS_MAX], lists_models: true },
     { id: 'grok', name: 'Grok Build', support: 'experimental', installed: true, version: '0.4.2', error: null, capabilities: caps(true), efforts: ['low', 'medium', 'high', 'xhigh'], lists_models: true },
     { id: 'gemini', name: 'Gemini CLI', support: 'experimental', installed: false, version: null, error: 'Introuvable dans le PATH', capabilities: { ...caps(false), resume_session: false }, efforts: [], lists_models: false },
@@ -593,11 +593,11 @@ export function seedAudioDevices(): AudioDevices {
 export function seedConnectors(): Connector[] {
   const now = iso(dayAt(0, 8, 55));
   return [
-    { id: 1, provider: 'claude-code', name: 'atlassian', status: 'connecté', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
-    { id: 2, provider: 'claude-code', name: 'datadog', status: 'connecté', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
-    { id: 3, provider: 'claude-code', name: 'gitlab', status: 'connecté', detected_at: now, use_live: false, use_correlation: true, write_blockable: true },
-    { id: 4, provider: 'claude-code', name: 'slack', status: 'connecté', detected_at: now, use_live: false, use_correlation: false, write_blockable: false },
-    { id: 5, provider: 'claude-code', name: 'figma', status: 'authentification requise', detected_at: now, use_live: false, use_correlation: false, write_blockable: true },
+    { id: 1, provider: 'claude-code', name: 'atlassian', status: 'connected', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
+    { id: 2, provider: 'claude-code', name: 'datadog', status: 'connected', detected_at: now, use_live: true, use_correlation: true, write_blockable: true },
+    { id: 3, provider: 'claude-code', name: 'gitlab', status: 'connected', detected_at: now, use_live: false, use_correlation: true, write_blockable: true },
+    { id: 4, provider: 'claude-code', name: 'slack', status: 'connected', detected_at: now, use_live: false, use_correlation: false, write_blockable: false },
+    { id: 5, provider: 'claude-code', name: 'figma', status: 'needs_auth', detected_at: now, use_live: false, use_correlation: false, write_blockable: true },
   ];
 }
 

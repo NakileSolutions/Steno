@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEARCH_LIMIT, dateRange, groupByDay, groupHits, insertChrono, isOverdue, searchCapped } from '../group';
+import { SEARCH_LIMIT, byStart, dateRange, groupByDay, groupHits, insertChrono, isOverdue, searchCapped } from '../group';
 import type { MeetingSummary, SearchHit } from '../types';
 
 beforeEach(() => {
@@ -32,9 +32,17 @@ describe('groupByDay', () => {
   });
 });
 
+describe('byStart', () => {
+  it('sorts by instant whatever the offset each time was written with', () => {
+    // 08:00 UTC in Paris, 13:30 UTC in New York: the later one sorts first as text.
+    const list = [m('new-york', '2026-11-30T08:30:00-05:00'), m('paris', '2026-11-30T09:00:00+01:00')];
+    expect(list.sort(byStart).map((x) => x.id)).toEqual(['paris', 'new-york']);
+  });
+});
+
 describe('groupHits', () => {
   it('regroupe par réunion dans l’ordre d’arrivée', () => {
-    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null });
+    const h = (meeting_id: string, snippet: string): SearchHit => ({ meeting_id, title: meeting_id, started_at: '2026-11-26T10:00:00+01:00', kind: 'segment', snippet, ts: null, segment_id: null });
     const g = groupHits([h('x', '1'), h('y', '2'), h('x', '3')]);
     expect(g.map((x) => [x.id, x.hits.map((i) => i.snippet)])).toEqual([['x', ['1', '3']], ['y', ['2']]]);
   });
@@ -65,7 +73,7 @@ describe('dateRange', () => {
 });
 
 describe('searchCapped', () => {
-  const h = (kind: SearchHit['kind'], i: number): SearchHit => ({ meeting_id: `m${i % 7}`, title: null, started_at: '2026-11-26T10:00:00+01:00', kind, snippet: String(i), ts: null });
+  const h = (kind: SearchHit['kind'], i: number): SearchHit => ({ meeting_id: `m${i % 7}`, title: null, started_at: '2026-11-26T10:00:00+01:00', kind, snippet: String(i), ts: null, segment_id: null });
   const many = (kind: SearchHit['kind'], n: number) => Array.from({ length: n }, (_, i) => h(kind, i));
   it('is set when the sentences or the summaries reached the limit', () => {
     expect(SEARCH_LIMIT).toBe(100);

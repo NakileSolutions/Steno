@@ -122,6 +122,99 @@ done
     }
 }
 
+/// A pause and Sténo's mic mute survive a sidecar restart: the new process gets `start`, then
+/// `mute` and `pause` again, and the live state stays paused even when the new process reports
+/// `listening`. The mute is lifted when the meeting ends (#231).
+#[cfg(unix)]
+#[tokio::test]
+async fn pause_and_mute_survive_a_sidecar_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    // Each process logs the commands it reads, prefixed by its run number. The first one
+    // crashes on `pause`; the second reports `listening` then a marker error after it.
+    let script = r#"
+n=$(($(cat "$1/runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$1/runs"
+while IFS= read -r line; do
+    printf '%s %s\n' "$n" "$line" >> "$1/commands.log"
+    case "$line" in
+        *'"cmd":"start"'*) printf '%s\n' '{"type":"state","state":"listening"}' ;;
+        *'"cmd":"pause"'*)
+            [ "$n" -eq 1 ] && exit 1
+            printf '%s\n' '{"type":"state","state":"listening"}'
+            printf '%s\n' '{"type":"error","code":"test_marker","message":"after pause","recoverable":true}'
+            ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), script.into(), "fake-sidecar".into(), dir.path().display().to_string()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    // A short restart backoff instead of the real 2 s.
+    let mut session = Session::new(core.inner.clone(), false);
+    session.backoff = Duration::from_millis(50);
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { session.run(rx).await });
+    let handle = LiveHandle { tx };
+    let log = dir.path().join("commands.log");
+    let commands_of = |run: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        text.lines().filter_map(|l| l.strip_prefix(run)?.strip_prefix(' ').map(str::to_string)).collect()
+    };
+    let wait_for = async |what: &str, ready: &dyn Fn() -> bool| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !ready() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "timed out waiting for {what}; commands read: {:?}",
+                commands_of("1").into_iter().chain(commands_of("2")).collect::<Vec<_>>()
+            )
+        });
+    };
+
+    let (reply, started) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some("Synthetic pause meeting".into()), in_person: false, project_id: None, reply });
+    let m = started.await.unwrap().unwrap();
+    handle.send(LiveCmd::Mute(true));
+    handle.send(LiveCmd::Pause(true));
+    wait_for("the restarted sidecar's marker", &|| core.live_state().last_error.is_some_and(|e| e.contains("test_marker"))).await;
+
+    let first = commands_of("1");
+    assert!(
+        first.iter().any(|c| c.contains(r#""cmd":"mute","on":true"#)) && first.last().unwrap().contains(r#""cmd":"pause""#),
+        "{first:?}"
+    );
+    let second = commands_of("2");
+    let position = |needle: &str| second.iter().position(|c| c.contains(needle));
+    let (start, mute, pause) = (position(r#""cmd":"start""#), position(r#""cmd":"mute","on":true"#), position(r#""cmd":"pause""#));
+    assert!(start.is_some() && mute.is_some() && pause.is_some(), "restarted sidecar: {second:?}");
+    assert!(start < pause, "pause re-sent after start: {second:?}");
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted, state.sidecar.as_str()), ("paused", true, "running"), "{state:?}");
+
+    let (reply, stopped) = oneshot::channel();
+    handle.send(LiveCmd::Stop { reply });
+    stopped.await.unwrap().unwrap();
+    wait_for("the unmute after the meeting", &|| commands_of("2").iter().any(|c| c.contains(r#""cmd":"mute","on":false"#))).await;
+    let state = core.live_state();
+    assert_eq!((state.state.as_str(), state.mic_muted), ("idle", false), "{state:?}");
+
+    handle.send(LiveCmd::Shutdown);
+    tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
+}
+
 /// With a 0-day retention, a confidential meeting has nothing left to process once it ends: its
 /// recording goes at once. Another meeting keeps it for its summary.
 #[tokio::test]
@@ -189,6 +282,47 @@ async fn missing_stop_acknowledgement_retires_the_old_process() {
     assert!(session.meeting.is_none());
     assert!(core.db().get_meeting(&m.id).unwrap().unwrap().ended_at.is_some());
     assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Final during retirement");
+}
+
+/// Between "stop" and the sidecar's drain boundary the live state is `processing`, still on the
+/// meeting, and a late `listening` from the sidecar does not bring back the listening screen.
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_reports_processing_until_the_sidecar_has_drained() {
+    let script = r#"while IFS= read -r line; do case "$line" in *'"cmd":"stop"'*)
+        printf '%s\n' '{"type":"state","state":"listening"}'
+        printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"me","text":"Last words","private":false}'
+        printf '%s\n' '{"type":"state","state":"stopped"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let m = test_meeting(&format!("processing-{}", uuid::Uuid::new_v4()));
+    core.db().insert_meeting(&m).unwrap();
+    session.meeting = Some(m.clone());
+    session.capturing = true;
+    session.accepting_segments = true;
+    core.inner.set_live_state(|s| {
+        s.state = "listening".into();
+        s.meeting = Some(m.clone());
+    });
+    let mut events = core.subscribe();
+    session.end_meeting().await.unwrap();
+    let states: Vec<(String, Option<String>)> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Live(s) = e { Some((s.state, s.meeting.map(|m| m.id))) } else { None })
+        .collect();
+    let first = states.iter().position(|(s, _)| s == "processing").expect("a processing state is published");
+    assert_eq!(states[first].1.as_deref(), Some(m.id.as_str()), "the meeting stays shown while it finishes");
+    assert!(states[first..].iter().all(|(s, _)| s == "processing" || s == "idle"), "no listening after stop: {states:?}");
+    assert_eq!(states.last().map(|(s, m)| (s.as_str(), m.is_none())), Some(("idle", true)));
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap()[0].text, "Last words");
+    session.send(SidecarCommand::Shutdown);
+    let _ = std::fs::remove_dir_all(crate::paths::cache_dir().join(&m.id));
 }
 
 #[cfg(unix)]
@@ -334,6 +468,27 @@ async fn planned_meeting_started_elsewhere_stops_the_runs_that_read_it() {
     assert_eq!((started.id.as_str(), started.project_id, started.confidential), ("planned", Some(to), true));
     assert!(cancel.is_cancelled() && run.withdrawn());
     assert!(!session.next_confidential);
+}
+
+/// A title typed at start names another meeting than the one planned at this hour: a new meeting
+/// is created and the planned one stays planned, with its documents and project (#234). The same
+/// title, or none, still starts the planned meeting.
+#[tokio::test]
+async fn typed_title_does_not_take_over_the_planned_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut m = test_meeting("planned");
+    (m.title, m.title_source, m.status) = (Some("Revue client Nova".into()), Some("calendar".into()), "planned".into());
+    core.db().insert_meeting(&m).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("Point rapide avec Alex".into()), "user", None, None).await.unwrap();
+    assert_ne!(started.id, "planned");
+    assert_eq!(started.title.as_deref(), Some("Point rapide avec Alex"));
+    assert_eq!(core.db().get_meeting("planned").unwrap().unwrap().status, "planned");
+    session.end_meeting().await.unwrap();
+
+    let mut session = Session::new(core.inner.clone(), false);
+    let started = session.create_meeting(Some("revue CLIENT nova 12/11".into()), "user", None, None).await.unwrap();
+    assert_eq!(started.id, "planned", "the planned meeting's own title");
 }
 
 /// A core whose excluded meetings (Settings → Privacy) hold "RH".
@@ -815,4 +970,543 @@ async fn toggle_aside_flips_the_session_flag_during_a_meeting() {
     assert!(!session.aside);
     assert!(!core.live_state().aside);
     assert!(core.db().segments(&m.id, true, true).unwrap()[0].private);
+}
+
+/// What the Linux sidecar sends at `start` when the live model must be downloaded first.
+const MODEL_DOWNLOAD_NOTICE: &str = "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.";
+
+/// Issue #327: during the first download of the live model, the user is told why nothing is
+/// transcribed yet (screen and notification), and the notice goes away with the first sentence.
+#[tokio::test]
+async fn model_download_notice_is_shown_until_the_first_sentence() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    session.inner.set_live_state(|s| s.sidecar = "running".into());
+    let mut events = core.subscribe();
+    session.on_event(SidecarEvent::Error { code: "model_missing".into(), message: MODEL_DOWNLOAD_NOTICE.into(), recoverable: true }).await;
+    let live = core.live_state();
+    assert_eq!(live.last_error.as_deref(), Some(MODEL_DOWNLOAD_NOTICE), "shown as is, without the error code");
+    assert_eq!(live.sidecar, "running");
+    let notified =
+        std::iter::from_fn(|| events.try_recv().ok()).any(|e| matches!(e, CoreEvent::Notify { body, .. } if body == MODEL_DOWNLOAD_NOTICE));
+    assert!(notified, "a notification says the model is being downloaded");
+
+    my_sentence(&mut session, "The synthetic model is ready").await;
+    assert_eq!(core.live_state().last_error, None);
+}
+
+/// A sentence does not hide an error that came after the download notice.
+#[tokio::test]
+async fn a_sentence_keeps_a_later_error() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    session.on_event(SidecarEvent::Error { code: "model_missing".into(), message: MODEL_DOWNLOAD_NOTICE.into(), recoverable: true }).await;
+    session
+        .on_event(SidecarEvent::Error {
+            code: "tap_failed".into(),
+            message: "Capture du son du système impossible (x). Nouvel essai en cours.".into(),
+            recoverable: true,
+        })
+        .await;
+    my_sentence(&mut session, "The synthetic microphone still works").await;
+    assert_eq!(
+        core.live_state().last_error.as_deref(),
+        Some("tap_failed : Capture du son du système impossible (x). Nouvel essai en cours.")
+    );
+}
+
+/// Issue #190: deleting the meeting being listened to, alone or with "Delete everything", is
+/// refused: listening never stops on its own (AGENTS.md rule 4), and a deleted meeting left
+/// recording would lose every new sentence and its audio. Once it has ended, it can be deleted.
+#[tokio::test]
+async fn the_meeting_being_listened_to_cannot_be_deleted() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    let audio = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&audio).unwrap();
+    std::fs::write(audio.join("them.wav"), b"RIFF").unwrap();
+
+    let err = core.delete_meeting(&m.id).unwrap_err().to_string();
+    assert_eq!(crate::i18n_messages::localize("en", &err), "stop listening before deleting this meeting");
+    let err = core.delete_all_data().unwrap_err().to_string();
+    assert_eq!(crate::i18n_messages::localize("en", &err), "stop listening before deleting everything");
+    assert_eq!(core.db().get_meeting(&m.id).unwrap().unwrap().status, "live");
+    assert!(audio.join("them.wav").exists(), "the audio being recorded is kept");
+    my_sentence(&mut session, "The synthetic sentence is still saved").await;
+    assert_eq!(core.db().segments(&m.id, true, true).unwrap().len(), 1);
+
+    session.end_meeting().await.unwrap();
+    core.delete_meeting(&m.id).unwrap();
+    assert!(core.db().get_meeting(&m.id).unwrap().is_none());
+    assert!(!audio.exists());
+}
+
+/// Fake sidecar that answers each `calendar_events` command with one event titled after the
+/// request's `from`, the first answer late: the Linux sidecar answers each request on its own
+/// thread, so answers can come back in any order.
+#[cfg(unix)]
+fn calendar_sidecar_core() -> crate::core::Core {
+    let script = r#"n=0
+while IFS= read -r line; do case "$line" in
+    *'"cmd":"calendar_events"'*)
+        n=$((n + 1))
+        from=${line#*\"from\":\"}
+        from=${from%%\"*}
+        answer="{\"type\":\"calendar\",\"events\":[{\"id\":\"$from\",\"title\":\"$from\",\"start\":\"$from\",\"end\":\"$from\"}]}"
+        if [ "$n" -eq 1 ]; then (sleep 0.5; printf '%s\n' "$answer") & else printf '%s\n' "$answer"; fi
+        ;;
+    *'"cmd":"shutdown"'*) exit 0 ;;
+esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() })
+        .unwrap()
+}
+
+fn calendar_request(from: &str) -> (LiveCmd, oneshot::Receiver<Result<Vec<crate::planning::CalendarEvent>>>) {
+    let (reply, answer) = oneshot::channel();
+    (LiveCmd::Calendar { from: Some(from.into()), to: None, reply }, answer)
+}
+
+fn titles(answer: Result<Vec<crate::planning::CalendarEvent>>) -> Vec<String> {
+    answer.unwrap().into_iter().map(|e| e.title).collect()
+}
+
+/// Two calendar requests in flight (the meeting's link and the "Upcoming" list) each get the
+/// answer to their own range, even when the sidecar answers the second one first (#225).
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_calendar_requests_each_get_their_own_answer() {
+    let core = calendar_sidecar_core();
+    let handle = spawn(core.inner.clone(), false);
+    let (link, link_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (upcoming, upcoming_answer) = calendar_request("2026-12-04T10:00:00Z");
+    handle.send(link);
+    handle.send(upcoming);
+    let (link_answer, upcoming_answer) =
+        tokio::time::timeout(Duration::from_secs(5), async { (link_answer.await.unwrap(), upcoming_answer.await.unwrap()) }).await.unwrap();
+    assert_eq!(titles(link_answer), ["2026-12-04T08:00:00Z"]);
+    assert_eq!(titles(upcoming_answer), ["2026-12-04T10:00:00Z"]);
+    handle.send(LiveCmd::Shutdown);
+    core.inner.tasks.close();
+    tokio::time::timeout(Duration::from_secs(5), core.inner.tasks.wait()).await.unwrap();
+}
+
+/// A calendar request the sidecar never answers is given up after the callers' timeout, and
+/// the requests queued behind it go out.
+#[cfg(unix)]
+#[tokio::test]
+async fn unanswered_calendar_request_does_not_block_the_next_ones() {
+    let core = idle_sidecar_core();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (lost, lost_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (next, mut next_answer) = calendar_request("2026-12-04T10:00:00Z");
+    session.on_cmd(lost).await;
+    session.on_cmd(next).await;
+    session.expire_calendar_request(Instant::now());
+    assert!(matches!(next_answer.try_recv(), Err(oneshot::error::TryRecvError::Empty)), "the first request still has time");
+    session.expire_calendar_request(Instant::now() + crate::planning::CALENDAR_TIMEOUT);
+    assert!(lost_answer.await.unwrap().is_err());
+    let event = crate::planning::CalendarEvent { title: "Synthetic sync".into(), ..Default::default() };
+    session.on_event(SidecarEvent::Calendar { events: vec![event] }).await;
+    assert_eq!(titles(next_answer.await.unwrap()), ["Synthetic sync"]);
+    if let Some(sc) = session.sidecar.take() {
+        sc.shutdown().await;
+    }
+}
+
+/// When the sidecar stops, the calendar request it was answering and those queued behind it fail.
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_exit_fails_the_sent_and_the_queued_calendar_requests() {
+    let core = idle_sidecar_core();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (sent, sent_answer) = calendar_request("2026-12-04T08:00:00Z");
+    let (queued, queued_answer) = calendar_request("2026-12-04T10:00:00Z");
+    session.on_cmd(sent).await;
+    session.on_cmd(queued).await;
+    if let Some(sc) = session.sidecar.take() {
+        sc.shutdown().await;
+    }
+    session.on_sidecar_exit();
+    assert!(sent_answer.await.unwrap().is_err());
+    assert!(queued_answer.await.unwrap().is_err());
+}
+
+/// A sentence of `channel` heard from `t0` for 3 s; `private` is the sidecar's own flag (a
+/// sentence recorded while the aside key was held but transcribed after its release).
+async fn sentence_at(session: &mut Session, channel: &str, t0: f64, text: &str, private: bool) {
+    session
+        .on_event(SidecarEvent::Segment {
+            ts: now_iso(),
+            t0: Some(t0),
+            t1: Some(t0 + 3.0),
+            channel: channel.into(),
+            text: text.into(),
+            private,
+            speaker: None,
+        })
+        .await;
+}
+
+/// The grace after the aside key is released has run out: the next tick may close the request.
+async fn end_of_aside_grace(session: &mut Session) {
+    if session.aside_flush_at.is_some() {
+        session.aside_flush_at = Some(Instant::now() - Duration::from_millis(1));
+    }
+    session.on_tick().await;
+}
+
+const REMOTE_SENTENCE: &str = "le projet Nova passe en recette vendredi, la démo client est décalée";
+
+/// Issue #228: without echo cancellation, a remote participant heard on the loudspeakers while
+/// the aside key is held is not part of the user's private question.
+#[tokio::test]
+async fn aside_ignores_the_echo_of_a_remote_sentence_heard_first() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    assert!(session.aside_buf.is_empty());
+    // The echo stays private: marking it does not move it into the shared transcript.
+    let echo = core.db().segments(&m.id, true, true).unwrap().into_iter().find(|s| s.channel == "me").unwrap();
+    assert!(echo.private);
+    assert!(echo.is_echo);
+}
+
+/// Issue #228: the microphone may be transcribed before the call's channel; the `them` copy that
+/// comes just after still takes the echo out of the request.
+#[tokio::test]
+async fn aside_ignores_an_echo_whose_remote_copy_arrives_later() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    let echo = core.db().segments(&m.id, true, true).unwrap().into_iter().find(|s| s.channel == "me").unwrap();
+    assert!(echo.private);
+    assert!(echo.is_echo);
+}
+
+/// Issue #228: a private sentence transcribed at the very end of the grace waits a little longer
+/// before the request is closed, so its `them` copy can still arrive and take it out.
+#[tokio::test]
+async fn aside_waits_for_the_remote_copy_of_a_late_sentence() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    session.aside_flush_at = Some(Instant::now() - Duration::from_millis(1));
+    // Recorded while the key was held, transcribed after its release, just as the grace ends.
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, true).await;
+    session.on_tick().await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty(), "the request waits for the call's channel");
+    assert_eq!(session.aside_buf.len(), 1);
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    end_of_aside_grace(&mut session).await;
+    assert!(core.db().requests(&m.id).unwrap().is_empty());
+    assert!(session.aside_flush_at.is_none());
+}
+
+/// A genuine private question still goes through, without the echo heard while it was asked.
+#[tokio::test]
+async fn aside_keeps_the_users_own_question_without_the_echo() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    session.on_cmd(LiveCmd::Aside(true)).await;
+    sentence_at(&mut session, "them", 10.0, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 10.2, REMOTE_SENTENCE, false).await;
+    sentence_at(&mut session, "me", 14.0, "quel budget avait-on validé pour la refonte du portail", false).await;
+    session.on_cmd(LiveCmd::Aside(false)).await;
+    end_of_aside_grace(&mut session).await;
+    let requests = core.db().requests(&m.id).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].origin, "hotkey");
+    assert!(requests[0].query.contains("budget"), "{}", requests[0].query);
+    assert!(!requests[0].query.contains("Nova"), "{}", requests[0].query);
+    let mine: Vec<_> = core.db().segments(&m.id, true, true).unwrap().into_iter().filter(|s| s.channel == "me").collect();
+    assert!(mine.iter().all(|s| s.private));
+    assert_eq!(mine.iter().filter(|s| s.is_echo).count(), 1);
+}
+
+/// The sidecar can no longer write the meeting audio (disk full, folder removed, 4 GiB limit):
+/// the user is told at once, in their language, and listening goes on.
+#[tokio::test]
+async fn failed_recording_notifies_the_user_and_listening_goes_on() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    let mut events = core.subscribe();
+    session
+        .on_event(SidecarEvent::Error {
+            code: "recording_failed".into(),
+            message: "L'audio de la réunion n'est plus enregistré (them.wav : limite de 4 Gio du format WAV atteinte) : la transcription en direct continue.".into(),
+            recoverable: true,
+        })
+        .await;
+    let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Notify { title, body, route } = e { Some((title, body, route)) } else { None })
+        .collect();
+    assert_eq!(
+        notified,
+        vec![(
+            "🎙 Meeting audio not recorded".to_string(),
+            "The meeting audio is no longer being recorded (them.wav: 4 GiB WAV size limit reached): the live transcript continues."
+                .to_string(),
+            Some("/live".to_string()),
+        )]
+    );
+    let live = core.live_state();
+    assert_eq!(live.meeting.map(|m| m.id), Some(m.id));
+    assert_ne!(live.sidecar, "error");
+    assert!(live.last_error.unwrap().contains("no longer being recorded"));
+}
+
+/// A missing microphone or a denied permission is notified in the user's language: the body too,
+/// not only the title (#229).
+#[tokio::test]
+async fn microphone_notifications_are_in_the_interface_language() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    start_without_sidecar(&mut session).await;
+    let mut events = core.subscribe();
+    let errors = [
+        ("device_missing", "Micro « Casque USB » introuvable : micro par défaut utilisé.", true),
+        ("mic_denied", "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", false),
+    ];
+    for (code, message, recoverable) in errors {
+        session.on_event(SidecarEvent::Error { code: code.into(), message: message.into(), recoverable }).await;
+    }
+    let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+        .collect();
+    assert_eq!(
+        notified,
+        vec![
+            ("🎙 Microphone not found".to_string(), "Microphone “Casque USB” not found: using the default microphone.".to_string()),
+            ("⚠️ Missing permission".to_string(), crate::i18n_messages::localize("en", errors[1].1),),
+        ]
+    );
+    assert!(!notified[1].1.contains("refusé"), "{}", notified[1].1);
+}
+
+/// Pending diarization, retranscription and wake-word test, each with the receiver its caller
+/// awaits.
+struct PendingRequests {
+    wake: oneshot::Receiver<Result<String>>,
+    diarize: oneshot::Receiver<Result<Vec<Turn>>>,
+    retranscribe: oneshot::Receiver<Result<Vec<RetranscribedItem>>>,
+}
+
+fn pending_requests(session: &mut Session) -> PendingRequests {
+    let (wake_tx, wake) = oneshot::channel();
+    let (diarize_tx, diarize) = oneshot::channel();
+    let (retranscribe_tx, retranscribe) = oneshot::channel();
+    session.wake_waiters.push(wake_tx);
+    session.diarize_waiters.insert("synthetic-meeting".into(), diarize_tx);
+    session.retranscribe_waiters.insert("synthetic-meeting".into(), retranscribe_tx);
+    PendingRequests { wake, diarize, retranscribe }
+}
+
+fn sidecar_error(code: &str, message: &str, recoverable: bool) -> SidecarEvent {
+    SidecarEvent::Error { code: code.into(), message: message.into(), recoverable }
+}
+
+/// A failed retranscription, diarization or wake-word test is recognised by its code, whatever
+/// the message's language, and ends only the matching request, at once.
+#[tokio::test]
+async fn failure_codes_end_only_the_matching_request_at_once() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("retranscribe_failed", "Final transcription failed", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    assert!(matches!(p.diarize.try_recv(), Err(TryRecvError::Empty)));
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("diarize_failed", "Diarization models unavailable: offline", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    core.inner.set_live_state(|s| s.sidecar = "running".into());
+    session.on_event(sidecar_error("wake_test_failed", "Transcription model unavailable", false)).await;
+    let err = p.wake.try_recv().unwrap().unwrap_err();
+    assert_eq!(err.to_string(), "wake_test_failed : Transcription model unavailable");
+    // A failed wake-word test does not mark the audio capture as failed (issue #315).
+    assert_eq!(core.live_state().sidecar, "running");
+}
+
+/// The text match is only a fallback for an older sidecar, which sent these failures under a
+/// generic code with a French message: an unrelated error that mentions a test does not end the
+/// wake-word test.
+#[tokio::test]
+async fn french_messages_of_older_sidecars_still_end_the_requests() {
+    use oneshot::error::TryRecvError;
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let mut p = pending_requests(&mut session);
+
+    session.on_event(sidecar_error("device_missing", "Synthetic Test Mic is missing: using the default microphone", true)).await;
+    assert!(matches!(p.wake.try_recv(), Err(TryRecvError::Empty)));
+
+    session.on_event(sidecar_error("model_missing", "Retranscription impossible : langue non prise en charge", true)).await;
+    assert!(p.retranscribe.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Diarisation impossible : boom", true)).await;
+    assert!(p.diarize.try_recv().unwrap().is_err());
+    session.on_event(sidecar_error("asr_failed", "Transcription du test impossible : boom", true)).await;
+    assert!(p.wake.try_recv().unwrap().is_err());
+}
+
+/// A meeting started without a title is named in the interface language (#212).
+#[test]
+fn untitled_meeting_is_named_in_the_interface_language() {
+    let now = steno_protocol::parse_rfc3339("2026-11-03T14:05:00+01:00").unwrap();
+    assert_eq!(session::inferred_title(&now, "en"), "Meeting on Nov 3 at 14:05");
+    assert_eq!(session::inferred_title(&now, "fr"), "Réunion du 03/11 à 14:05");
+}
+
+#[tokio::test]
+async fn untitled_meeting_started_in_english_is_called_meeting() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = session.create_meeting(None, "user", None, None).await.unwrap();
+    assert!(m.title.as_deref().is_some_and(|t| t.starts_with("Meeting on ")), "{m:?}");
+    assert_eq!(m.title_source.as_deref(), Some("inferred"));
+}
+
+/// The "call detected" notification is in the interface language, with its quotes (#211).
+#[tokio::test]
+async fn call_detected_notification_follows_the_interface_language() {
+    let tray = if cfg!(target_os = "macos") { ("barre de menus", "menu bar") } else { ("zone de notification", "system tray") };
+    for (lang, title, body) in [
+        ("en", "Zoom call detected", format!("“Weekly sync”. Start listening: Sténo icon in the {} or ⌥⌘S.", tray.1)),
+        ("fr", "Appel Zoom détecté", format!("« Weekly sync ». Démarrer l'écoute : icône Sténo dans la {} ou ⌥⌘S.", tray.0)),
+    ] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = lang.into();
+        s.audio.shortcuts.toggle = "⌥⌘S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        let shortcuts = crate::permissions::AppShortcuts { global: true, command: "steno-app".into() };
+        crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: Some("Weekly sync".into()) }).await;
+        let notified: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { title, body, .. } = e { Some((title, body)) } else { None })
+            .collect();
+        assert_eq!(notified, vec![(title.to_string(), body)], "{lang}");
+    }
+}
+
+/// The "call detected" notification names the toggle shortcut only where it works: not under
+/// Wayland nor when its registration failed (the app records `global: false`), nor before the
+/// app recorded anything (#420).
+#[tokio::test]
+async fn call_detected_notification_names_the_shortcut_only_when_it_works() {
+    let tray = if cfg!(target_os = "macos") { "menu bar" } else { "system tray" };
+    for recorded in [None, Some(false)] {
+        let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        s.audio.shortcuts.toggle = "Ctrl+Alt+S".into();
+        for a in &mut s.audio.call_apps {
+            if a.id == "zoom" {
+                a.enabled = true;
+            }
+        }
+        core.save_settings(s).unwrap();
+        if let Some(global) = recorded {
+            let shortcuts = crate::permissions::AppShortcuts { global, command: "steno-app".into() };
+            crate::permissions::record_app_shortcuts(&core.inner.db, &shortcuts).unwrap();
+        }
+        let mut session = Session::new(core.inner.clone(), false);
+        let mut events = core.subscribe();
+        session.on_event(SidecarEvent::Call { active: true, app: "zoom".into(), title: None }).await;
+        let bodies: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|e| if let CoreEvent::Notify { body, .. } = e { Some(body) } else { None })
+            .collect();
+        assert_eq!(bodies, vec![format!("Start listening: Sténo icon in the {tray}.")], "{recorded:?}");
+    }
+}
+
+#[test]
+pub(super) fn start_listening_hint_drops_a_missing_or_empty_shortcut() {
+    assert_eq!(
+        events::start_listening_hint("fr", false, Some("Ctrl+Alt+S")),
+        "Démarrer l'écoute : icône Sténo dans la zone de notification ou Ctrl+Alt+S."
+    );
+    assert_eq!(events::start_listening_hint("en", true, Some("  ")), "Start listening: Sténo icon in the menu bar.");
+    assert_eq!(events::start_listening_hint("fr", true, None), "Démarrer l'écoute : icône Sténo dans la barre de menus.");
+    assert_eq!(events::start_listening_hint("en", false, None), "Start listening: Sténo icon in the system tray.");
+}
+
+/// The wake-word test asks the sidecar to transcribe in the language live transcription uses,
+/// not the macOS recognizer's French default (#389).
+#[cfg(unix)]
+#[tokio::test]
+async fn wake_test_sends_the_live_language() {
+    let script = r#"while IFS= read -r line; do case "$line" in
+        *'"cmd":"wake_test"'*'"language":"en"'*) printf '%s\n' '{"type":"wake_test","text":"language en"}';;
+        *'"cmd":"wake_test"'*) printf '%s\n' '{"type":"wake_test","text":"no language"}';;
+        *'"cmd":"shutdown"'*) exit 0;; esac; done"#;
+    let spec = SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut s = core.settings();
+    s.profile.language = "en".into();
+    core.save_settings(s).unwrap();
+    assert_eq!(core.settings().live_language(), "en");
+    let mut session = Session::new(core.inner.clone(), false);
+    session.start_sidecar().await;
+    let (tx, mut rx) = oneshot::channel();
+    session.on_cmd(LiveCmd::WakeTest { seconds: 1, reply: tx }).await;
+    let text = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let ev = recv_opt(&mut session.events).await.expect("the sidecar answers");
+            session.on_event(ev).await;
+            if let Ok(reply) = rx.try_recv() {
+                break reply;
+            }
+        }
+    })
+    .await
+    .expect("answered in time")
+    .unwrap();
+    assert_eq!(text, "language en");
+    session.send(SidecarCommand::Shutdown);
 }

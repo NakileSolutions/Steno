@@ -105,16 +105,17 @@ impl Core {
     // ------------------------------------------------------------------ mot d'appel
 
     pub fn check_wake_word(&self, word: &str, strict: bool) -> Result<crate::wake::check::WakeCheck> {
-        crate::wake::check::check_wake_word(word, strict, Some(&self.inner.db))
+        crate::wake::check::check_wake_word(word, strict, Some(&self.inner.db), self.inner.lang())
     }
 
     pub fn generate_variants(&self, word: &str) -> crate::wake::variants::VariantCheck {
-        let vocab = self.settings().audio.vocabulary;
-        crate::wake::variants::check(word, &crate::wake::variants::generate(word), &vocab)
+        let settings = self.settings();
+        crate::wake::variants::check(word, &crate::wake::variants::generate(word), &settings.audio.vocabulary, settings.lang())
     }
 
     pub fn check_variants(&self, word: &str, variants: &[String]) -> crate::wake::variants::VariantCheck {
-        crate::wake::variants::check(word, variants, &self.settings().audio.vocabulary)
+        let settings = self.settings();
+        crate::wake::variants::check(word, variants, &settings.audio.vocabulary, settings.lang())
     }
 
     pub fn wake_detect(&self, text: &str) -> Option<crate::wake::Detection> {

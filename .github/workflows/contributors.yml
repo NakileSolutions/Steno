@@ -4,6 +4,12 @@ name: Contributors
 # the `claude` account and bots (scripts/contributors.py). The image is published on the
 # `assets` branch, which only holds generated files: main is never written to.
 # A pull request that changes the generator renders the image as a workflow artifact only.
+#
+# Two jobs, so that the code that may come from a pull request never holds a write token:
+# `render` runs the generator with a read-only token on every event; `publish` only runs on
+# main, does not check out or run any code from the repository, and pushes the image that
+# `render` produced. Never use `pull_request_target` here: it would hand the write token to a
+# pull request's code.
 on:
   push:
     branches: [main]
@@ -14,30 +20,51 @@ on:
 permissions:
   contents: read
 
+# One queue per ref: pull requests (refs/pull/N/merge) never cancel the main publication
+# (refs/heads/main), nor the other way round. A newer commit on a pull request cancels the
+# older run; runs on main queue instead, so a merge's wall update is never lost.
 concurrency:
-  group: contributors
-  cancel-in-progress: true
+  group: contributors-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  wall:
+  render:
     name: Contributor wall
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Render contributors.svg
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/contributors.py --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/contributors.svg"
-      - name: Keep the image (dry run)
-        if: github.event_name == 'pull_request'
+      - name: Keep the image
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: contributors-svg
           path: ${{ runner.temp }}/contributors.svg
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish the contributor wall
+    needs: render
+    # main only (push or manual run), never a pull request or another branch.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: contributors-svg
+          path: ${{ runner.temp }}
       - name: Publish on the assets branch
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

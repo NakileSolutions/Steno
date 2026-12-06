@@ -1,6 +1,6 @@
 <script lang="ts">
   // Assistant de premier lancement (PLAN §14) : 6 étapes.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api';
   import { setPrefs } from '../lib/prefs.svelte';
   import { navigate } from '../lib/router.svelte';
@@ -9,8 +9,11 @@
   import { toast, toastError } from '../lib/ui.svelte';
   import Logo from '../lib/Logo.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import Translated from '../lib/components/Translated.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
   import { sortAgents } from '../lib/agents';
+  import { connectorStatus } from '../lib/connectors';
+  import { upsertById } from '../lib/group';
   import WakeTest from './settings/WakeTest.svelte';
   import Permissions from '../lib/components/Permissions.svelte';
   import { t, tk, tn } from '../lib/i18n.svelte';
@@ -38,6 +41,19 @@
   let wake = $state<WakeCheck | null>(null);
   let wakeTesting = $state(false);
   let saving = $state(false);
+  let pane = $state<HTMLElement>();
+
+  /**
+   * Shows step `i` and moves the focus to its heading (WCAG 2.4.3): the button pressed may be
+   * gone (« Précédent » on the second step) or left below content that just changed.
+   */
+  async function goTo(i: number) {
+    step = i;
+    await tick();
+    const h = pane?.querySelector<HTMLElement>('h1');
+    h?.setAttribute('tabindex', '-1');
+    h?.focus();
+  }
 
   // Error from reading the settings: the steps need them, so the pane offers a retry or a skip.
   let loadError = $state<string | null>(null);
@@ -47,6 +63,8 @@
     loading = true;
     try {
       settings = await api.getSettings();
+      // Asked here, ticked by default: saving this step registers Sténo to start at login.
+      settings.profile.launch_at_login ??= true;
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -80,13 +98,8 @@
       const p = await api.pickFolder();
       if (!p) return;
       const r = await api.addRepo(p);
-      const i = repos.findIndex((x) => x.id === r.id);
-      if (i >= 0) {
-        repos[i] = r;
-        toast(t('Dépôt « {label} » déjà dans la liste.', { label: r.label }));
-      } else {
-        repos.push(r);
-      }
+      // A folder already listed comes back as its existing entry (#479).
+      if (!upsertById(repos, r)) toast(t('« {label} » est déjà dans la liste.', { label: r.label }));
     } catch (e) {
       toastError(e);
     }
@@ -125,8 +138,14 @@
   $effect(() => {
     if (settings && STEPS[step].id === 'wake') checkWake(settings.voice.wake_word);
   });
+  // Detected once, when the step is first shown (the agent CLI runs each time); « Rafraîchir »
+  // asks again. Not keyed on an empty list: an agent with no MCP server answers [] (issue #451).
+  let connectorsAsked = false;
   $effect(() => {
-    if (STEPS[step].id === 'connectors' && !connectors.length) refreshConnectors();
+    if (STEPS[step].id === 'connectors' && !connectorsAsked) {
+      connectorsAsked = true;
+      refreshConnectors();
+    }
   });
 
   async function persist() {
@@ -139,7 +158,7 @@
     saving = true;
     try {
       await persist();
-      if (step < STEPS.length - 1) step++;
+      if (step < STEPS.length - 1) await goTo(step + 1);
       else {
         await api.completeOnboarding();
         toast(t('Sténo est prêt.'));
@@ -200,7 +219,7 @@
     <ol class="steps">
       {#each STEPS as s, i (s.id)}
         <li class:cur={i === step} class:done={i < step}>
-          <button onclick={() => (i <= step ? (step = i) : null)} disabled={i > step} aria-current={i === step ? 'step' : undefined}>
+          <button onclick={() => (i <= step ? goTo(i) : null)} disabled={i > step} aria-current={i === step ? 'step' : undefined}>
             <span class="num">{#if i < step}<Icon name="check" size={12} stroke={2} />{:else}{i + 1}{/if}</span>
             {t(s.label)}
           </button>
@@ -210,7 +229,7 @@
     <p class="tiny note">{t('Tout reste sur cet ordinateur. Vous pourrez tout modifier dans les Réglages.')}</p>
   </aside>
 
-  <main class="pane scroll">
+  <main class="pane scroll" bind:this={pane}>
     {#if settings}
       <div class="inner">
         {#key step}<span class="illus" aria-hidden="true"><Icon name={STEPS[step].icon} size={24} stroke={1.6} /></span>{/key}
@@ -233,17 +252,18 @@
           <p class="lead">{t('Choisissez le CLI d’agent déjà connecté à votre abonnement. Sténo ne l’appelle que sur demande et en fin de réunion.')}</p>
           <div class="choices" role="radiogroup" aria-label={t('Agent IA')}>
             {#each obAgents as a (a.id)}
-              <label class="choice" class:sel={settings.agent.provider === a.id} class:off={!a.installed}>
-                <input type="radio" name="ob-agent" value={a.id} bind:group={settings.agent.provider} disabled={!a.installed} />
+              <label class="choice" class:sel={settings.agent.provider === a.id} class:off={!a.installed || !!a.error}>
+                <input type="radio" name="ob-agent" value={a.id} bind:group={settings.agent.provider} disabled={!a.installed || !!a.error} />
                 <AgentLogo id={a.id} name={a.name} size={20} />
-                <span class="grow"><strong>{a.name}</strong> <span class="faint small">{a.installed ? (a.version ?? t('installé')) : (a.error ?? t('non installé'))}</span></span>
+                <span class="grow"><strong>{a.name}</strong> <span class="faint small">{a.error ?? (a.installed ? (a.version ?? t('installé')) : t('non installé'))}</span></span>
                 <span class="badge {a.support === 'supported' ? 'ok' : a.support === 'experimental' ? 'warn' : ''}">{a.support === 'supported' ? t('Supporté') : a.support === 'experimental' ? t('Expérimental') : t('Générique')}</span>
               </label>
             {/each}
           </div>
           <div class="row">
             <button class="btn" onclick={testAgent} disabled={testing}>{testing ? t('Test en cours…') : t('Tester l’agent')}</button>
-            {#if testResult}<span class="small res" class:okc={testResult.ok} class:errc={!testResult.ok}><Icon name={testResult.ok ? 'check' : 'x'} size={13} stroke={2} />{testResult.message}</span>{/if}
+            <!-- Always in the page, so that the result arriving in it is announced (issue #299). -->
+            <span class="small res" class:okc={testResult?.ok} class:errc={testResult && !testResult.ok} role="status">{#if testResult}<Icon name={testResult.ok ? 'check' : 'x'} size={13} stroke={2} />{testResult.message}{/if}</span>
           </div>
           <p class="small faint later"><Icon name="info" size={13} /><span>{t('Modèle et niveau de réflexion se règlent pour les recherches, le compte rendu et les notes.')} <a href="#/settings?section=agent" onclick={modelsLater}>{t('Choisir les modèles plus tard dans Réglages')}</a></span></p>
 
@@ -265,7 +285,7 @@
           <ul class="repos">
             {#each blockable as c (c.id)}
               <li>
-                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{c.status}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
+                <label class="check toggle grow"><span><Icon name="plug" size={14} /> <strong>{c.name}</strong> <span class="faint small">{connectorStatus(c.status).label}</span></span><input class="switch" type="checkbox" role="switch" checked={c.use_live || c.use_correlation} onchange={(e) => setConnector(c, e.currentTarget.checked)} /></label>
               </li>
             {:else}
               <li class="faint">{refreshing ? t('Détection…') : t('Aucun connecteur activable.')}</li>
@@ -276,18 +296,19 @@
 
         {:else if STEPS[step].id === 'wake'}
           <h1>{t('Mot d’appel')}</h1>
-          <p class="lead">{t('Pendant l’écoute, dites « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', cherche… » pour lancer une recherche, et « ')}<strong>{settings.voice.wake_word || '…'}</strong>{t(', arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}</p>
+          <p class="lead"><Translated text={t('Pendant l’écoute, dites « {word}, cherche… » pour lancer une recherche, et « {word}, arrête l’écoute » pour terminer la réunion. Seul votre micro peut le déclencher.')}>{#snippet word()}<strong>{settings?.voice.wake_word || '…'}</strong>{/snippet}</Translated></p>
           <div class="row">
             <input class="input lg wake" bind:value={settings.voice.wake_word} aria-label={t('Mot d’appel')} />
-            <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length}><Icon name="mic" size={14} />{t('Tester…')}</button>
+            <button class="btn" onclick={openWakeTest} disabled={!!wake?.errors.length} aria-describedby="ob-wake-checks"><Icon name="mic" size={14} />{t('Tester…')}</button>
           </div>
-          {#if wake}
-            <div class="msgs">
+          <!-- Recomputed as the user types: announced, and they say why "Tester…" is disabled (issue #299). -->
+          <div class="msgs" id="ob-wake-checks" aria-live="polite">
+            {#if wake}
               {#each wake.errors as e}<p class="errc small">✕ {stripLeadingIcon(e)}</p>{/each}
               {#each wake.warnings as w}<p class="warnc small">⚠ {stripLeadingIcon(w)}</p>{/each}
               {#if !wake.errors.length && !wake.warnings.length}<p class="okc small">✓ {t('Aucun risque repéré.')}</p>{/if}
-            </div>
-          {/if}
+            {/if}
+          </div>
           <label class="check strict"><input class="switch" type="checkbox" role="switch" bind:checked={settings.voice.strict} /> {t('Mode strict (exiger « OK {w} »)', { w: settings.voice.wake_word })}</label>
 
         {:else}
@@ -302,9 +323,15 @@
             {/each}
           </div>
         {/if}
+        {#if STEPS[step].id === 'permissions'}
+          <label class="check toggle login">
+            <span>{t('Ouvrir Sténo à l’ouverture de session')}<span class="faint small block">{isLinux ? t('Sténo démarre dans la barre d’état, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.') : t('Sténo démarre dans la barre des menus, sans fenêtre. Il n’écoute que lorsque vous démarrez l’écoute.')}</span></span>
+            <input class="switch" type="checkbox" role="switch" bind:checked={settings.profile.launch_at_login} />
+          </label>
+        {/if}
 
         <div class="nav row">
-          {#if step > 0}<button class="btn" onclick={() => step--}>{t('Précédent')}</button>{/if}
+          {#if step > 0}<button class="btn" onclick={() => goTo(step - 1)}>{t('Précédent')}</button>{/if}
           <span class="grow"></span>
           <button class="btn ghost" onclick={skip}>{t('Passer')}</button>
           <button class="btn primary nextbtn" onclick={next} disabled={saving}>{step === STEPS.length - 1 ? t('Terminer') : t('Suivant')}{#if step < STEPS.length - 1}<Icon name="chevron" size={14} stroke={2} />{/if}</button>
@@ -376,6 +403,8 @@
     animation: appear 200ms var(--ease);
   }
   .inner h1 { font-size: 26px; margin-top: -8px; }
+  /* Focused by goTo() to read the new step; not a control, so no focus ring. */
+  .inner h1:focus { outline: none; }
   .lead { color: var(--text-2); font-size: 14.5px; line-height: 1.6; }
   .repos { list-style: none; margin: 0; padding: 4px 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
   .repos li { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); animation: appear var(--t) var(--ease) both; }
@@ -394,6 +423,7 @@
   .errc { color: var(--err); }
   .warnc { color: var(--warn); }
   .strict { gap: 10px; }
+  .login { gap: 16px; }
   .later { display: flex; align-items: flex-start; gap: 7px; line-height: 1.5; }
   .later :global(.icon) { margin-top: 3px; flex: none; }
   .later a { color: var(--accent-text); font-weight: 500; }

@@ -167,6 +167,14 @@ pub struct ProfileSettings {
     pub theme: String,
     /// Langue de l'interface et des comptes rendus : `auto` (langue du système), `fr` ou `en`.
     pub language: String,
+    /// Start the desktop app at login, in the menu bar without a window (#406). `None` until
+    /// the user chooses (first-launch assistant or Settings): the app then keeps an existing
+    /// install's system entry as it is, and saves what it found.
+    pub launch_at_login: Option<bool>,
+    /// The `/` key, alone, jumps to the search field (going to the Search page when the screen
+    /// has none). A single-character shortcut must be possible to turn off (WCAG 2.1.4, #271):
+    /// speech-recognition users dictate stray characters, and a tremor hits keys by accident.
+    pub slash_search: bool,
 }
 
 impl Default for ProfileSettings {
@@ -178,6 +186,8 @@ impl Default for ProfileSettings {
             jira_key_pattern: r"[A-Z][A-Z0-9]+-\d+".into(),
             theme: "auto".into(),
             language: "auto".into(),
+            launch_at_login: None,
+            slash_search: true,
         }
     }
 }
@@ -472,9 +482,6 @@ impl Settings {
         }
         self.agent.max_parallel = self.agent.max_parallel.clamp(1, 8);
         self.audio.silence_ms = self.audio.silence_ms.clamp(500, 3000);
-        if self.audio.end_grace_s == 0 {
-            self.audio.end_grace_s = 60;
-        }
         // Apps de visio : identifiants en minuscules, uniques, avec au moins un bundle.
         // Identifier, name and bundles on one line and bounded (a bundle over its length is
         // dropped, never cut): at most `MAX_CALL_APPS` apps of at most `MAX_APP_BUNDLES` bundles.

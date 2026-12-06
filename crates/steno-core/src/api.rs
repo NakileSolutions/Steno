@@ -330,7 +330,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "cancel_request" => ok(core.cancel_request(&a.s("id")?).map_err(e)?),
         "recent_requests" => ok(core.recent_requests(a.opt::<i64>("limit")?.unwrap_or(5).clamp(1, 200)).map_err(e)?),
         "list_meetings" => ok(db.list_meetings(&a.opt::<MeetingFilter>("filter")?.unwrap_or_default()).map_err(e)?),
-        "get_meeting" => ok(db.meeting_detail(&a.s("id")?).map_err(e)?.ok_or("réunion introuvable")?),
+        "get_meeting" => ok(core.meeting_detail(&a.s("id")?).map_err(e)?.ok_or("réunion introuvable")?),
         "get_transcript" => ok(db.segments(&a.s("id")?, a.opt("includePrivate")?.unwrap_or(false), true).map_err(e)?),
         "get_report_version" => ok(db.get_report_version(&a.s("id")?, a.get("version")?).map_err(e)?.ok_or("version introuvable")?),
         "rename_meeting" => ok(core.rename_meeting(&a.s("id")?, &a.s("title")?).map_err(e)?),
@@ -568,15 +568,13 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
                 return Err(ApiError::InvalidArgument(format!("dossier introuvable : {path}")));
             }
             let abs = p.canonicalize().map_err(|x| x.to_string())?;
-            let explicit = a.opt::<String>("label")?.filter(|l| !l.trim().is_empty());
-            let label = explicit.clone().or_else(|| abs.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
-            let mut repo = db.add_repo(&abs.display().to_string(), &label).map_err(e)?;
-            // An existing folder keeps its label, unless the caller passed a new one explicitly.
-            if let Some(label) = explicit {
-                repo.label = label;
-                repo = db.update_repo(&repo).map_err(e)?;
-            }
-            ok(repo)
+            let path = abs.display().to_string();
+            // An explicit label renames a folder already listed; without one, its label stays (#479).
+            let repo = match a.opt::<String>("label")?.filter(|l| !l.trim().is_empty()) {
+                Some(label) => db.add_repo(&path, &label),
+                None => db.add_repo_keeping_label(&path, &abs.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+            };
+            ok(repo.map_err(e)?)
         }
         "update_repo" => ok(db.update_repo(&a.get::<Repo>("repo")?).map_err(e)?),
         "remove_repo" => ok(db.remove_repo(a.get("id")?).map_err(e)?),
@@ -631,24 +629,85 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
 mod tests {
     use super::*;
 
+    /// Commands the contract test checks by name without running them: they touch the system, the
+    /// user's agents or the network, which a test suite must not need (#198).
+    const NOT_RUN_BY_TESTS: &[&str] = &[
+        "delete_all_data",
+        "start_meeting",
+        "stop_meeting",
+        "wake_test_record",
+        "detect_agents",
+        "doctor",
+        "refresh_connectors",
+        "test_agent",
+        "list_models",
+        // Download (network) or delete a model file.
+        "download_local_model",
+        "delete_local_model",
+        // Écrivent dans la configuration des agents de l'utilisateur.
+        "install_steno_skill",
+        "steno_skill_status",
+        // Asks GitHub for the latest release (curl, up to 20 s offline).
+        "check_update",
+    ];
+
+    /// Every command the contract test skips is still a command: a renamed one is not silently
+    /// run, or left out, by mistake.
+    #[test]
+    fn commands_not_run_by_tests_exist() {
+        for c in NOT_RUN_BY_TESTS {
+            assert!(COMMANDS.contains(c), "{c} is not a command");
+        }
+    }
+
+    /// Command names of the "Commands" table of docs/contracts.md §5: the backticked name in
+    /// the first cell of each row, from `### Commands` to the next heading.
+    fn contract_commands(contract: &str) -> Vec<&str> {
+        contract
+            .lines()
+            .skip_while(|l| l.trim() != "### Commands")
+            .skip(1)
+            .take_while(|l| !l.starts_with('#'))
+            .filter_map(|l| l.strip_prefix("| `"))
+            .filter_map(|l| l.split_once('`').map(|(name, _)| name))
+            .collect()
+    }
+
+    /// The §5 table lists exactly the dispatcher's commands (#178): a row lost in a merge, or
+    /// left behind for a renamed or removed command, fails. A name quoted elsewhere in the
+    /// contract does not count.
+    #[test]
+    fn contract_table_lists_exactly_the_commands() {
+        let table = contract_commands(include_str!("../../../docs/contracts.md"));
+        let mut listed = table.clone();
+        listed.sort_unstable();
+        let before = listed.len();
+        listed.dedup();
+        assert_eq!(listed.len(), before, "a command has two rows in docs/contracts.md §5: {table:?}");
+        let mut known = COMMANDS.to_vec();
+        known.sort_unstable();
+        let missing: Vec<_> = known.iter().filter(|c| !listed.contains(c)).collect();
+        let stale: Vec<_> = listed.iter().filter(|c| !known.contains(c)).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "docs/contracts.md §5 — missing rows: {missing:?}; rows for unknown commands: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn contract_commands_reads_only_the_table() {
+        let doc = "## 5\n`quoted_elsewhere`\n### Commands\n\n| Command | Arguments | Returns |\n|---|---|---|\n| `first` | — | `null` |\n| `second` | `id` | `Meeting` |\n\n### Events\n| `event_row` | — | — |\n";
+        assert_eq!(contract_commands(doc), ["first", "second"]);
+    }
+
     #[tokio::test]
     async fn toutes_les_commandes_du_contrat_sont_connues() {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        // Le contrat (docs/contracts.md) doit lister chaque commande, et le répartiteur la connaître.
-        let contract = include_str!("../../../docs/contracts.md");
+        // The contract lists each command (`contract_table_lists_exactly_the_commands`); the
+        // dispatcher must know each of them.
         for c in COMMANDS {
-            if *c != "log_ui_error" {
-                assert!(contract.contains(&format!("`{c}`")), "{c} absente de docs/contracts.md");
-            }
             // Arguments vides : erreur d'argument possible, mais jamais « commande inconnue ».
-            if matches!(
-                *c,
-                "delete_all_data" | "start_meeting" | "stop_meeting" | "wake_test_record" | "detect_agents" | "doctor" | "refresh_connectors" | "test_agent" | "list_models"
-                // Download (network) or delete a model file.
-                | "download_local_model" | "delete_local_model"
-                // Écrivent dans la configuration des agents de l'utilisateur.
-                | "install_steno_skill" | "steno_skill_status"
-            ) {
+            if NOT_RUN_BY_TESTS.contains(c) {
                 continue;
             }
             if let Err(m) = dispatch(&core, c, json!({})).await {
@@ -683,6 +742,28 @@ mod tests {
                 break;
             }
         }
+    }
+
+    /// `add_repo` on a folder already listed returns the same entry with the label the user gave
+    /// it, not the folder name again (issue #479); a label passed explicitly still renames it.
+    #[tokio::test]
+    async fn adding_a_listed_folder_keeps_its_label() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let web = dir.path().join("web");
+        std::fs::create_dir(&web).unwrap();
+        let path = web.display().to_string();
+        let mut first = dispatch(&core, "add_repo", json!({ "path": path })).await.unwrap();
+        assert_eq!(first["label"], "web");
+        first["label"] = "Mon front".into();
+        dispatch(&core, "update_repo", json!({ "repo": first })).await.unwrap();
+        for args in [json!({ "path": path }), json!({ "path": path, "label": "  " })] {
+            let again = dispatch(&core, "add_repo", args).await.unwrap();
+            assert_eq!((&again["id"], &again["label"]), (&first["id"], &json!("Mon front")));
+        }
+        let renamed = dispatch(&core, "add_repo", json!({ "path": path, "label": "Portail" })).await.unwrap();
+        assert_eq!((&renamed["id"], &renamed["label"]), (&first["id"], &json!("Portail")));
+        assert_eq!(dispatch(&core, "list_repos", Value::Null).await.unwrap().as_array().map(Vec::len), Some(1));
     }
 
     /// With the local AI as the main engine, every agent feature is refused by the core itself,
@@ -806,20 +887,57 @@ mod tests {
         assert_eq!(err, ApiError::UnknownCommand { command: "nope".into(), message: "unknown command: nope".into() });
     }
 
+    /// An unknown id gets a translated "not found", not SQLite's text, and an empty title or note
+    /// is refused (#205).
     #[tokio::test]
-    async fn add_repo_applies_an_explicit_label_to_an_existing_folder() {
+    async fn unknown_ids_and_empty_texts_are_refused_in_the_interface_language() {
         let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
-        let dir = std::env::temp_dir().join("steno-add-repo-label-test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.display().to_string();
-        let first = dispatch(&core, "add_repo", serde_json::json!({ "path": path })).await.unwrap();
-        // Adding the same folder again without a label keeps the label it has.
-        let again = dispatch(&core, "add_repo", serde_json::json!({ "path": path, "label": "" })).await.unwrap();
-        assert_eq!(again["id"], first["id"]);
-        assert_eq!(again["label"], first["label"]);
-        // An explicit label on a folder already listed is applied.
-        let renamed = dispatch(&core, "add_repo", serde_json::json!({ "path": path, "label": "Mon front" })).await.unwrap();
-        assert_eq!(renamed["id"], first["id"]);
-        assert_eq!(renamed["label"], "Mon front");
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let failed = |m: &str| ApiError::Failed(m.into());
+        for (cmd, args, expected) in [
+            ("add_note", json!({ "meetingId": "absent", "text": "Relire le devis" }), "meeting not found"),
+            ("rename_speaker", json!({ "meetingId": "absent", "label": "Eux-1", "displayName": "Lena" }), "meeting not found"),
+            ("rename_meeting", json!({ "id": "absent", "title": "Point Nova" }), "meeting not found"),
+            ("update_connector", json!({ "id": 999, "useLive": true, "useCorrelation": true }), "connector not found"),
+            (
+                "update_repo",
+                json!({ "repo": { "id": 999, "label": "nova", "path": "/tmp/nova", "use_live": true, "use_correlation": true, "exclude_globs": "" } }),
+                "repository not found",
+            ),
+        ] {
+            assert_eq!(dispatch(&core, cmd, args).await.unwrap_err(), failed(expected), "{cmd}");
+        }
+
+        let mut m = crate::model::Meeting {
+            id: "m".into(),
+            title: Some("Point Nova".into()),
+            title_source: Some("call_window".into()),
+            started_at: "2026-11-30T10:00:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        core.db().insert_meeting(&m).unwrap();
+        let err = dispatch(&core, "rename_meeting", json!({ "id": "m", "title": "  " })).await.unwrap_err();
+        assert_eq!(err, failed("the title is empty"));
+        let err = dispatch(&core, "add_note", json!({ "meetingId": "m", "text": " " })).await.unwrap_err();
+        assert_eq!(err, failed("the note is empty"));
+        m = core.db().get_meeting("m").unwrap().unwrap();
+        assert_eq!((m.title.as_deref(), m.title_source.as_deref()), (Some("Point Nova"), Some("call_window")), "unchanged");
+
+        let nova = core.db().add_repo("/tmp/nova", "nova").unwrap();
+        let orion = core.db().add_repo("/tmp/orion", "orion").unwrap();
+        let taken = json!({ "repo": { "id": orion.id, "label": "orion", "path": nova.path, "use_live": true, "use_correlation": true, "exclude_globs": "" } });
+        let err = dispatch(&core, "update_repo", taken).await.unwrap_err();
+        assert_eq!(err, failed("this folder is already in the repository list"));
+        let renamed = json!({ "repo": { "id": orion.id, "label": "Orion", "path": orion.path, "use_live": false, "use_correlation": true, "exclude_globs": "" } });
+        assert_eq!(dispatch(&core, "update_repo", renamed).await.unwrap()["label"], "Orion");
     }
 }

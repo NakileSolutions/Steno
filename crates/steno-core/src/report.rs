@@ -20,8 +20,10 @@ pub struct Template {
 
 pub(crate) struct BuiltinTemplate {
     pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
+    /// Name and description shown in the interface: French, then English.
+    pub name: (&'static str, &'static str),
+    pub description: (&'static str, &'static str),
+    /// Added to the procedure, in French like the rest of it (a language instruction follows).
     pub instructions: &'static str,
 }
 
@@ -29,45 +31,57 @@ pub(crate) struct BuiltinTemplate {
 pub(crate) const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     BuiltinTemplate {
         id: "standard",
-        name: "Standard",
-        description: "Décisions, actions, questions ouvertes, points techniques.",
+        name: ("Standard", "Standard"),
+        description: (
+            "Décisions, actions, questions ouvertes, points techniques.",
+            "Decisions, actions, open questions, technical points.",
+        ),
         instructions: "",
     },
     BuiltinTemplate {
         id: "daily",
-        name: "Daily / point d'équipe",
-        description: "Court : par personne, ce qui est fait, en cours, bloqué.",
+        name: ("Daily / point d'équipe", "Daily / team check-in"),
+        description: ("Court : par personne, ce qui est fait, en cours, bloqué.", "Short: per person, what is done, in progress, blocked."),
         instructions: "Réunion courte et récurrente. « En bref » tient en une ligne. Ajoute après « En bref » une section \
             « ## Tour de table » : une puce par personne, `**Nom** — fait : … ; en cours : … ; blocages : …`. \
             Mets les blocages en évidence. Reste bref dans les autres sections et omets « Points techniques évoqués » s'il n'y a rien de notable.",
     },
     BuiltinTemplate {
         id: "client",
-        name: "Point client",
-        description: "Présentable au client : demandes, engagements, prochaines étapes.",
+        name: ("Point client", "Client meeting"),
+        description: (
+            "Présentable au client : demandes, engagements, prochaines étapes.",
+            "Ready to share with the client: requests, commitments, next steps.",
+        ),
         instructions: "Compte rendu destiné à être partagé avec le client : ton neutre et professionnel, aucune remarque interne \
             ni familiarité. Ajoute après « Décisions » une section « ## Demandes du client » et une section « ## Engagements pris » \
             (qui s'engage à quoi, pour quand), puis « ## Prochaines étapes ». Distingue ce que le client a validé de ce qui reste à valider.",
     },
     BuiltinTemplate {
         id: "atelier",
-        name: "Atelier / spécification",
-        description: "Détaillé : besoins, règles de gestion, cas limites, points à trancher.",
+        name: ("Atelier / spécification", "Workshop / specification"),
+        description: (
+            "Détaillé : besoins, règles de gestion, cas limites, points à trancher.",
+            "Detailed: needs, business rules, edge cases, points to settle.",
+        ),
         instructions: "Atelier de conception : sois détaillé et précis. Ajoute après « Décisions » les sections « ## Besoins exprimés », \
             « ## Règles de gestion » (une règle par puce, formulée de façon testable, avec les valeurs chiffrées citées) et \
             « ## Cas limites et exceptions ». Les « Questions ouvertes » indiquent qui doit trancher.",
     },
     BuiltinTemplate {
         id: "arbitrage",
-        name: "Comité / arbitrage",
-        description: "Options étudiées, arguments, décision et qui l'a prise.",
+        name: ("Comité / arbitrage", "Committee / decision"),
+        description: (
+            "Options étudiées, arguments, décision et qui l'a prise.",
+            "Options considered, arguments, the decision and who made it.",
+        ),
         instructions: "Réunion de décision. Ajoute avant « Décisions » une section « ## Options étudiées » : pour chaque option, \
             ses arguments pour et contre tels qu'exprimés. Chaque décision précise qui l'a prise ou validée et sa justification.",
     },
     BuiltinTemplate {
         id: "mail",
-        name: "Mail de synthèse",
-        description: "Prêt à envoyer : objet, synthèse, décisions, actions.",
+        name: ("Mail de synthèse", "Summary email"),
+        description: ("Prêt à envoyer : objet, synthèse, décisions, actions.", "Ready to send: subject, summary, decisions, actions."),
         instructions: "Rédige le compte rendu sous forme de mail prêt à envoyer aux participants, à la place du format habituel : \
             un titre `# Objet : …`, une formule d'appel courte, un paragraphe de synthèse, puis « ## Décisions », \
             « ## Actions — qui / quoi / échéance » et « ## Prochaines étapes », et une formule de politesse. Ton cordial et professionnel, \
@@ -75,22 +89,24 @@ pub(crate) const BUILTIN_TEMPLATES: &[BuiltinTemplate] = &[
     },
     BuiltinTemplate {
         id: "slack",
-        name: "Message Slack / Teams",
-        description: "Court, à coller dans un canal : 10 lignes au plus.",
+        name: ("Message Slack / Teams", "Slack / Teams message"),
+        description: ("Court, à coller dans un canal : 10 lignes au plus.", "Short, to paste in a channel: 10 lines at most."),
         instructions: "Rédige un message court à coller dans Slack ou Teams, à la place du format habituel : un titre `# …`, \
             puis 10 lignes au plus : 2 lignes de synthèse, les décisions et les actions (`**Qui** — quoi — échéance`) en puces. \
             Pas d'autre section.",
     },
 ];
 
-/// Tous les modèles : intégrés puis perso.
+/// Tous les modèles : intégrés puis perso. Built-in names and descriptions in the interface
+/// language.
 pub fn templates(s: &crate::settings::Settings) -> Vec<Template> {
+    let lang = s.lang();
     let mut out: Vec<Template> = BUILTIN_TEMPLATES
         .iter()
         .map(|t| Template {
             id: t.id.into(),
-            name: t.name.into(),
-            description: t.description.into(),
+            name: crate::i18n::tr(lang, t.name.0, t.name.1),
+            description: crate::i18n::tr(lang, t.description.0, t.description.1),
             instructions: t.instructions.into(),
             builtin: true,
         })
@@ -380,6 +396,21 @@ pub(crate) fn split_json(answer: &str) -> (String, Option<serde_json::Value>) {
     }
 }
 
+/// Whether a heading (its text, `#` removed) is the section `heading_prefix` (a French heading of
+/// the procedure): its text starts with it or with one of its English names, or it ends with the
+/// marker a summary in another language carries (`## Offene Fragen <!-- Open questions -->`).
+pub(crate) fn heading_is(heading: &str, heading_prefix: &str) -> bool {
+    let (text, marker) = match heading.split_once("<!--") {
+        Some((text, rest)) => (text, rest.split_once("-->").map_or(rest, |(m, _)| m)),
+        None => (heading, ""),
+    };
+    let (text, marker) = (crate::text::normalize(text), crate::text::normalize(marker));
+    std::iter::once(heading_prefix).chain(crate::i18n::heading_aliases(heading_prefix).iter().copied()).any(|p| {
+        let p = crate::text::normalize(p);
+        !p.is_empty() && (text.starts_with(&p) || marker.starts_with(&p))
+    })
+}
+
 /// Contenu d'une section `## <titre…>` (jusqu'à la section suivante de même niveau ou plus haut).
 pub(crate) fn section(md: &str, heading_prefix: &str) -> Option<String> {
     let mut out = String::new();
@@ -390,9 +421,7 @@ pub(crate) fn section(md: &str, heading_prefix: &str) -> Option<String> {
             if inside {
                 break;
             }
-            let h = crate::text::normalize(t.trim_start_matches('#').trim());
-            let matches = |p: &str| h.starts_with(&crate::text::normalize(p));
-            if matches(heading_prefix) || crate::i18n::heading_aliases(heading_prefix).iter().any(|a| matches(a)) {
+            if heading_is(t.trim_start_matches('#').trim(), heading_prefix) {
                 inside = true;
                 continue;
             }
@@ -411,10 +440,7 @@ pub(crate) fn remove_section(md: &str, heading_prefix: &str) -> String {
     for line in md.lines() {
         let t = line.trim_start();
         if t.starts_with("## ") || t.starts_with("# ") {
-            let h = crate::text::normalize(t.trim_start_matches('#').trim());
-            let matches = |p: &str| h.starts_with(&crate::text::normalize(p));
-            skipping = t.starts_with("## ")
-                && (matches(heading_prefix) || crate::i18n::heading_aliases(heading_prefix).iter().any(|a| matches(a)));
+            skipping = t.starts_with("## ") && heading_is(t.trim_start_matches('#').trim(), heading_prefix);
             if skipping {
                 continue;
             }
@@ -432,8 +458,38 @@ fn bullets(body: &str) -> Vec<String> {
         // `strip_prefix`, not `l[2..]`: "•" is 3 bytes in UTF-8.
         .filter_map(|l| l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("• ")))
         .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !matches!(l.as_str(), "Aucune" | "Aucune." | "(aucune)" | "—" | "-"))
+        .filter(|l| !is_placeholder(l))
         .collect()
+}
+
+/// Words that only say « nothing » when they start a bullet ("Aucune…", "None…").
+const NOTHING_WORDS: &str = "aucun aucune aucuns aucunes rien none nothing";
+/// Words that say what there is none of: after « Pas de » or « No », one is needed.
+const ITEM_WORDS: &str = "decision decisions action actions item items action-item action-items";
+/// Other words a placeholder bullet may hold after its first word ("Aucune décision n'a été prise
+/// pour l'instant", "No new actions at this stage"), normalized (`text::normalize`).
+const FILLER_WORDS: &str = "a ce cette d de decide encore est ete explicite explicites formelle formelles ici identifie \
+    identifiee identifiees identifies instant l le moment n note notee notees nouveau nouveaux nouvelle nouvelles particulier \
+    particuliere pour pris prise prises releve relevee relevees reunion signaler stade \
+    agreed at clear explicit far for formal identified in made meeting new noted now point recorded report so specific stage \
+    taken the this time to was were yet";
+
+/// A bullet that only says there is nothing ("Aucune décision.", "_None_", "N/A", "—"), in French
+/// or English, the languages whose headings the Markdown fallback reads. Conservative: the whole
+/// bullet must be such words, so a real item that starts with « No » or « Aucun » ("No deploy on
+/// Fridays") is kept.
+fn is_placeholder(bullet: &str) -> bool {
+    let normalized = crate::text::normalize(bullet);
+    let words: Vec<&str> = normalized.split(' ').filter(|w| !w.is_empty()).collect();
+    let among = |list: &str, w: &str| list.split_whitespace().any(|l| l == w);
+    let filler = |rest: &[&str]| rest.iter().all(|w| among(ITEM_WORDS, w) || among(FILLER_WORDS, w));
+    let names_items = |rest: &[&str]| rest.iter().any(|w| among(ITEM_WORDS, w));
+    match words.as_slice() {
+        [] | ["n", "a"] | ["na"] | ["neant"] | ["nil"] => true,
+        [first, rest @ ..] if among(NOTHING_WORDS, first) => filler(rest),
+        ["pas", "de" | "d", rest @ ..] | ["no", rest @ ..] => names_items(rest) && filler(rest),
+        _ => false,
+    }
 }
 
 fn strip_md(s: &str) -> String {
@@ -452,13 +508,21 @@ fn proposed_names<'a>(speakers: &'a [crate::model::Speaker], names: &HashMap<Str
 }
 
 /// An agent's summary: its Markdown without the block, and its decisions and actions, from the
-/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). The local
+/// block or else from the Markdown, bounded as they are saved ([`ReportJson::bounded`]). A block
+/// that has both lists (`decisions` and `actions`, even empty) is the answer; the Markdown's
+/// sections are read only when the block is missing, is no report, or leaves out one of the two
+/// lists and holds no decision or action. The local
 /// AI's owners are only kept once checked (`local_summary::verify` runs on the block that
 /// `local_summary::with_block` always writes), so owners read from its Markdown here are dropped.
 pub(crate) fn read_answer(answer: &str, agent: &str) -> (String, ReportJson) {
     let (md, json) = split_json(answer);
-    let mut parsed = ReportJson::read(json).unwrap_or_default();
-    if parsed.decisions.is_empty() && parsed.actions.is_empty() {
+    let lists_both =
+        json.as_ref().and_then(serde_json::Value::as_object).is_some_and(|o| o.contains_key("decisions") && o.contains_key("actions"));
+    let (lists_both, mut parsed) = match ReportJson::read(json) {
+        Some(parsed) => (lists_both, parsed),
+        None => (false, ReportJson::default()),
+    };
+    if !lists_both && parsed.decisions.is_empty() && parsed.actions.is_empty() {
         let fb = parse_markdown(&md);
         parsed.decisions = fb.decisions;
         parsed.actions = fb.actions;
@@ -511,15 +575,23 @@ pub(crate) fn extract_summary(answer: &str) -> String {
     crate::text::truncate(&strip_md(&first.join(" ")), 220)
 }
 
-fn ensure_title(md: &str, meeting: &Meeting, date: &str) -> String {
+fn ensure_title(md: &str, meeting: &Meeting, date: &str, lang: &str) -> String {
     if md.trim_start().starts_with("# ") {
         return md.to_string();
     }
-    format!("# {} — {}\n\n{}", meeting.title.clone().unwrap_or_else(|| "Réunion".into()), date, md)
+    format!("# {} — {}\n\n{}", meeting_title(meeting, lang), date, md)
 }
 
-pub(crate) fn meeting_date(m: &Meeting) -> String {
-    steno_protocol::parse_rfc3339(&m.started_at).map(|d| d.strftime("%d/%m/%Y %H:%M").to_string()).unwrap_or_else(|| m.started_at.clone())
+/// Title of a meeting, or « Réunion » / "Meeting" when it has none.
+pub(crate) fn meeting_title(m: &Meeting, lang: &str) -> String {
+    m.title.clone().unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting"))
+}
+
+/// Start date and time of a meeting: `30/11/2026 14:05` in French, `2026-11-30 14:05` (ISO, which
+/// no reader takes for another day) in any other language.
+pub(crate) fn meeting_date(m: &Meeting, lang: &str) -> String {
+    let format = if lang == "fr" || lang.is_empty() { "%d/%m/%Y %H:%M" } else { "%Y-%m-%d %H:%M" };
+    steno_protocol::parse_rfc3339(&m.started_at).map(|d| d.strftime(format).to_string()).unwrap_or_else(|| m.started_at.clone())
 }
 
 /// Génère (ou régénère) le compte rendu d'une réunion.
@@ -804,12 +876,16 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     let notes = inner.db.notes(meeting_id)?;
     // Requests made in an aside stay private: never in the summary.
     let requests: Vec<_> = inner.db.replayable_requests(meeting_id)?.into_iter().filter(|r| r.origin != "hotkey").collect();
-    let date = meeting_date(meeting);
     if transcript.trim().is_empty() && notes.is_empty() {
+        let lang = inner.lang();
         let md = format!(
-            "# {} — {}\n\n## En bref\nAucune parole transcrite pendant cette réunion.\n",
-            meeting.title.clone().unwrap_or_else(|| "Réunion".into()),
-            date
+            "# {} — {}\n\n{}\n",
+            meeting_title(meeting, lang),
+            meeting_date(meeting, lang),
+            inner.tr(
+                "## En bref\nAucune parole transcrite pendant cette réunion.",
+                "## Summary\nNo speech was transcribed during this meeting."
+            )
         );
         let v = inner.db.save_report(meeting_id, &md, None, None, false)?;
         inner.db.set_meeting_status(meeting_id, "done")?;
@@ -829,6 +905,8 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     if let Some(limit) = limit.filter(|l| !meeting.confidential && l.project != origin.project && !origin.same_agent(l)) {
         return Err(SourcesChanged { origin: Some(Box::new(limit.clone())) }.into());
     }
+    // The summary's title is dated in the language the summary is written in.
+    let date = meeting_date(meeting, &ctx.lang);
     let prompt = crate::prompts::report(meeting, &date, &transcript, &notes, &requests, &ctx);
     let call = AgentCall {
         project_rev,
@@ -858,7 +936,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     };
     let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
-    let md = ensure_title(&md, meeting, &date);
+    let md = ensure_title(&md, meeting, &date, &ctx.lang);
     let (carried_ids, standing_ids) = unchanged_items(inner, meeting, ctx.carried.as_ref())?;
     // An action that restates an open action of an earlier meeting of the project is not
     // created again: the earlier one stays open, with the new due date if one was given.
@@ -935,6 +1013,74 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
 #[cfg(test)]
 mod tests {
 
+    fn untitled_meeting(id: &str) -> Meeting {
+        Meeting {
+            id: id.into(),
+            title: None,
+            title_source: None,
+            started_at: "2026-11-30T14:05:00Z".into(),
+            ended_at: None,
+            status: "processing".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        }
+    }
+
+    /// A meeting where nothing was captured gets its summary, title and date in the interface
+    /// language (#221).
+    #[tokio::test]
+    async fn empty_meeting_summary_follows_the_interface_language() {
+        for (lang, expected) in [
+            ("en", "# Meeting — 2026-11-30 14:05\n\n## Summary\nNo speech was transcribed during this meeting.\n"),
+            ("fr", "# Réunion — 30/11/2026 14:05\n\n## En bref\nAucune parole transcrite pendant cette réunion.\n"),
+        ] {
+            let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+            let mut s = core.settings();
+            s.profile.language = lang.into();
+            core.save_settings(s).unwrap();
+            core.db().insert_meeting(&untitled_meeting("m1")).unwrap();
+            generate(&core.inner, "m1", None).await.unwrap();
+            assert_eq!(core.db().get_report("m1").unwrap().unwrap().markdown, expected, "{lang}");
+        }
+    }
+
+    /// The exports' title line: dated and named in the interface language (#221).
+    #[test]
+    fn export_title_line_follows_the_language() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.insert_meeting(&untitled_meeting("m1")).unwrap();
+        let en = crate::export::meeting_export(&db, "m1", "markdown", "en").unwrap();
+        assert!(en.starts_with("# Meeting — 2026-11-30 14:05\n\n_(no summary yet)_\n"), "{en}");
+        let txt = crate::export::meeting_export(&db, "m1", "txt", "en").unwrap();
+        assert!(txt.starts_with("Meeting — 2026-11-30 14:05\n"), "{txt}");
+        let fr = crate::export::meeting_export(&db, "m1", "txt", "fr").unwrap();
+        assert!(fr.starts_with("Réunion — 30/11/2026 14:05\n"), "{fr}");
+    }
+
+    /// Built-in formats are named and described in the interface language, ids unchanged (#220).
+    #[test]
+    fn builtin_formats_follow_the_interface_language() {
+        let mut s = crate::settings::Settings::default();
+        s.profile.language = "en".into();
+        let en = templates(&s);
+        s.profile.language = "fr".into();
+        let fr = templates(&s);
+        let ids = |l: &[Template]| l.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&en), ids(&fr));
+        let daily = |l: &[Template]| l.iter().find(|t| t.id == "daily").cloned().unwrap();
+        assert_eq!(daily(&en).name, "Daily / team check-in");
+        assert_eq!(daily(&fr).name, "Daily / point d'équipe");
+        assert_eq!(daily(&en).instructions, daily(&fr).instructions, "the instructions stay those of the procedure");
+        for t in en.iter().filter(|t| t.builtin && t.id != "standard") {
+            let f = fr.iter().find(|f| f.id == t.id).unwrap();
+            assert!(t.name != f.name && t.description != f.description, "{} has no English text", t.id);
+        }
+    }
+
     #[test]
     fn format_depuis_un_exemple() {
         let p = template_from_example_prompt("# Point Nova\n## Décisions\n- A", "en");
@@ -980,6 +1126,39 @@ mod tests {
         assert!(without.contains("## Points techniques"));
     }
 
+    /// A summary in another language than French or English (#230): translated headings, each
+    /// followed by the marker the summary prompt asks for.
+    const GERMAN: &str = "# Lenkungsausschuss — 26/11/2026\n## Kurzfassung <!-- Summary -->\nZeile.\n\
+        ## Entscheidungen <!-- Decisions -->\n- Wir behalten Postgres\n\
+        ## Maßnahmen — wer / was / bis wann <!-- Actions — who / what / due -->\n- **Lena** — Notiz schreiben — Freitag\n\
+        ## Offene Fragen <!-- Open questions -->\n- Wer entscheidet?\n\
+        ## Technische Punkte <!-- Technical points -->\n- ms-booking\n";
+
+    #[test]
+    fn sections_of_a_summary_in_another_language_are_found_by_their_marker() {
+        assert_eq!(section(GERMAN, "Questions ouvertes").as_deref(), Some("- Wer entscheidet?"));
+        assert_eq!(section(GERMAN, "Points techniques").as_deref(), Some("- ms-booking"));
+        let r = parse_markdown(GERMAN);
+        assert_eq!(r.decisions, vec!["Wir behalten Postgres"]);
+        assert_eq!(r.actions.len(), 1);
+        assert_eq!(r.actions[0].owner.as_deref(), Some("Lena"));
+        assert_eq!(r.actions[0].due.as_deref(), Some("Freitag"));
+        let without = remove_section(GERMAN, "Questions ouvertes");
+        assert!(!without.contains("Wer entscheidet") && without.contains("## Technische Punkte"), "{without}");
+        // A marker is only a marker in a comment: a heading that merely mentions a word is not it.
+        assert!(section("## Nächste Schritte (Actions)\n- x\n", "Actions").is_none());
+    }
+
+    /// Every heading the summary prompt asks to mark is read back under its French name.
+    #[test]
+    fn every_marked_heading_of_the_prompt_is_read_back() {
+        for (fr, en) in crate::i18n::REPORT_HEADINGS {
+            let md = format!("# T\n## Übersetzt <!-- {en} -->\n- Inhalt\n## Weiter\n- y\n");
+            assert_eq!(section(&md, fr).as_deref(), Some("- Inhalt"), "{fr} / {en}");
+            assert!(crate::i18n::report_language("de").contains(&format!("<!-- {en} -->")), "{en}");
+        }
+    }
+
     #[test]
     fn markdown_fallback_with_unicode_bullets() {
         // "•" is 3 bytes in UTF-8: slicing at byte 2 used to panic.
@@ -987,6 +1166,73 @@ mod tests {
         assert_eq!(r.decisions, vec!["Garder le planning Nova", "Livrer jeudi"]);
         assert_eq!(r.actions[0].owner.as_deref(), Some("Lina"));
         assert_eq!(r.actions[0].due.as_deref(), Some("lundi"));
+    }
+
+    /// A bullet that only says there is nothing, in French or English, is no decision or action.
+    #[test]
+    fn placeholder_bullets_are_no_items() {
+        for placeholder in [
+            "Aucune",
+            "Aucune.",
+            "(aucune)",
+            "—",
+            "-",
+            "…",
+            "Aucune décision.",
+            "Aucune décision prise",
+            "Aucune décision n'a été prise.",
+            "Aucune action identifiée",
+            "Aucune nouvelle action pour l'instant",
+            "_Aucune_",
+            "*Aucune.*",
+            "Pas de décision",
+            "Rien à signaler",
+            "Néant",
+            "None",
+            "None.",
+            "_None_",
+            "None identified",
+            "None so far.",
+            "No decisions",
+            "No decisions were made.",
+            "No action items",
+            "No new actions at this stage",
+            "Nothing to report",
+            "N/A",
+            "n/a.",
+        ] {
+            let r = parse_markdown(&format!("## Décisions\n- {placeholder}\n\n## Actions — who / what / due\n- {placeholder}\n"));
+            assert!(r.decisions.is_empty() && r.actions.is_empty(), "{placeholder:?} read as {r:?}");
+            let r = parse_markdown(&format!("## Decisions\n* {placeholder}\n\n## Actions\n• {placeholder}\n"));
+            assert!(r.decisions.is_empty() && r.actions.is_empty(), "{placeholder:?} read as {r:?}");
+        }
+        // A real item that starts with « No » or « Aucun » is kept.
+        let real = [
+            "No deploy on Fridays",
+            "Aucune régression tolérée sur le paiement",
+            "None of the beta users keep the old flow",
+            "Rien ne part en prod sans revue",
+            "Pas de mise en production avant lundi",
+        ];
+        let md: String = real.iter().map(|b| format!("- {b}\n")).collect();
+        let r = parse_markdown(&format!("## Décisions\n{md}\n## Actions\n- **Lina** — No more manual exports — lundi\n"));
+        assert_eq!(r.decisions, real);
+        assert_eq!(r.actions[0].text, "No more manual exports");
+    }
+
+    /// A block that lists no decision and no action is the answer: the Markdown is not read for
+    /// them. Without the block, or with a block that does not list them, it still is.
+    #[test]
+    fn a_block_with_no_decision_and_no_action_is_not_completed_from_the_markdown() {
+        let md = "# Point Nova\n## Décisions\n- Rien de tranché sur le planning\n\n## Actions — qui / quoi / échéance\n- À voir\n";
+        let (_, r) = read_answer(&format!("{md}\n```json\n{{\"decisions\":[],\"actions\":[],\"speakers\":{{}}}}\n```"), "claude-code");
+        assert!(r.decisions.is_empty() && r.actions.is_empty(), "{r:?}");
+        let (_, r) = read_answer(&format!("{md}\n```json\n{{\"speakers\":{{\"Eux-1\":\"Lina\"}}}}\n```"), "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "the block does not list them");
+        let (_, r) = read_answer(&format!("{md}\n```json\n[]\n```"), "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "no report block");
+        let (_, r) = read_answer(md, "claude-code");
+        assert_eq!((r.decisions.len(), r.actions.len()), (1, 1), "no block");
     }
 
     #[test]

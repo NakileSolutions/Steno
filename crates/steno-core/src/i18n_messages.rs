@@ -19,8 +19,8 @@ static TABLE: &[(&str, &str)] = &[
     ("lecture de l'état de l'assistant de démarrage", "reading the onboarding state"),
     ("création de l'icône de la barre des menus", "creating the menu bar icon"),
     (
-        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : installez la dernière version",
-        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): install the latest version",
+        "la base de données {} a été écrite par une version plus récente de Sténo (schéma {}, cette version connaît jusqu'au {}) : vos données sont intactes ; réinstallez la version plus récente pour les retrouver",
+        "the database {} was written by a newer version of Sténo (schema version {}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
     ),
     ("agent inconnu : {}", "unknown agent: {}"),
     ("réunion confidentielle : aucun appel IA", "confidential meeting: no AI calls"),
@@ -36,6 +36,11 @@ static TABLE: &[(&str, &str)] = &[
     ("la capture audio n'est pas démarrée", "audio capture is not started"),
     ("session en direct arrêtée", "live session stopped"),
     ("réunion introuvable", "meeting not found"),
+    ("le titre est vide", "the title is empty"),
+    ("la note est vide", "the note is empty"),
+    ("connecteur introuvable", "connector not found"),
+    ("dépôt introuvable", "repository not found"),
+    ("ce dossier est déjà dans la liste des dépôts", "this folder is already in the repository list"),
     ("cette réunion n'est pas une réunion prévue", "this meeting is not a planned meeting"),
     ("une autre réunion a été démarrée ({})", "another meeting was started ({})"),
     ("aucune écoute en cours", "not listening"),
@@ -43,6 +48,8 @@ static TABLE: &[(&str, &str)] = &[
     ("la demande est vide", "the request is empty"),
     ("phrase introuvable", "sentence not found"),
     ("la réunion est encore en cours", "the meeting is still in progress"),
+    ("arrêtez l'écoute avant de supprimer cette réunion", "stop listening before deleting this meeting"),
+    ("arrêtez l'écoute avant de tout supprimer", "stop listening before deleting everything"),
     ("modèle de compte rendu inconnu : {}", "unknown summary template: {}"),
     ("exemple trop court : collez un compte rendu complet", "example too short: paste a complete summary"),
     ("l'agent n'a pas proposé de format", "the agent did not suggest a format"),
@@ -143,6 +150,13 @@ static TABLE: &[(&str, &str)] = &[
     ("lien invalide dans {}", "invalid link in {}"),
     ("statut inconnu dans {}", "unknown status in {}"),
     ("trop d'éléments dans {} (plus de {})", "too many items in {} (over {})"),
+    ("entrée vide dans {}", "empty entry in {}"),
+    ("entrée de {} trop longue (plus de {} caractères) : {}", "entry of {} too long (over {} characters): {}"),
+    ("entrée de {} avec un saut de ligne ou un caractère de contrôle : {}", "entry of {} with a line break or a control character: {}"),
+    (
+        "commande de {} avec un caractère autre que lettres, chiffres, espaces et - _ . / : = + @ : {}",
+        "command of {} with a character other than letters, digits, spaces and - _ . / : = + @: {}",
+    ),
     ("identifiant invalide dans {} : « {} »", "invalid identifier in {}: “{}”"),
     ("{} trop long (plus de {} caractères)", "{} too long (over {} characters)"),
     ("{} trop long (plus de {} octets)", "{} too long (over {} bytes)"),
@@ -356,10 +370,19 @@ static TABLE: &[(&str, &str)] = &[
     ("« {} {} » ne répond pas", "“{} {}” is not responding"),
     ("« {} {} » a échoué : {}", "“{} {}” failed: {}"),
     ("la liste des connecteurs ne répond pas (90 s)", "the connector list is not responding (90 s)"),
+    ("« {} » ne répond pas", "“{}” is not responding"),
+    ("aucune commande saisie", "no command entered"),
+    ("alias : dernière version", "alias: latest version"),
+    ("modèle de votre config Codex", "model from your Codex config"),
+    ("profil Codex « {} »", "Codex profile “{}”"),
+    ("statut {}", "status {}"),
+    ("Connecteurs non relus (état précédent conservé) : {}", "Connectors not refreshed (previous state kept): {}"),
     ("impossible de lancer l'agent", "cannot start the agent"),
     ("{} : délai dépassé", "{}: timed out"),
     ("{} : sortie trop volumineuse (plus de {} Mio)", "{}: output too large (over {} MiB)"),
     ("{} a échoué (code {}) : {}", "{} failed (code {}): {}"),
+    ("{} a échoué (arrêt par un signal) : {}", "{} failed (stopped by a signal): {}"),
+    ("aucun message d'erreur", "no error message"),
     ("{} : quota épuisé", "{}: quota exhausted"),
     ("rien n'attend le quota de l'agent", "nothing is waiting for the agent's quota"),
     ("agent indisponible : {}", "agent unavailable: {}"),
@@ -418,6 +441,15 @@ static TABLE: &[(&str, &str)] = &[
     ("réunion manquante", "missing meeting"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
     ("abandonnée après 3 essais", "given up after 3 attempts"),
+    // Summaries and answers of the requests the core refuses or cancels (`Inner::localized_request`).
+    ("Réunion confidentielle : aucune recherche.", "Confidential meeting: no search."),
+    ("Indisponible avec l'IA locale : elle ne rédige que les comptes rendus.", "Unavailable with the local AI: it only writes summaries."),
+    ("Je ne publie rien à l'extérieur.", "I never publish anything outside."),
+    (
+        "Je ne publie rien à l'extérieur (Slack, Jira, Confluence, GitLab, Datadog…). Demandez plutôt « rédige un brouillon de … » : vous le publierez vous-même.",
+        "I never publish anything outside (Slack, Jira, Confluence, GitLab, Datadog…). Ask instead for “a draft of …”: you will publish it yourself.",
+    ),
+    ("Demande annulée.", "Request cancelled."),
     // ------------------------------------------------------------ context/
     (
         "format non pris en charge : « {} » (PDF, Excel, CSV, Word, Markdown ou texte)",
@@ -482,6 +514,11 @@ static TABLE: &[(&str, &str)] = &[
     ("macOS {} : les process taps Core Audio demandent macOS 14.2+", "macOS {}: Core Audio process taps require macOS 14.2+"),
     ("version inconnue", "unknown version"),
     ("{} — version inconnue", "{} — unknown version"),
+    ("{} — {} : version non vérifiée avec Sténo (vérifiée : {})", "{} — {}: version not checked with Sténo (checked: {})"),
+    (
+        "Lancer « steno doctor --live » pour vérifier que l'agent refuse toujours d'écrire ; si ses recherches échouent, installer une version {} et signaler le problème.",
+        "Run “steno doctor --live” to check that the agent still refuses to write; if its searches fail, install a {} version and report the problem.",
+    ),
     ("aucune app de visio surveillée n'est installée", "none of the monitored video call apps is installed"),
     ("surveillées et installées : {}", "monitored and installed: {}"),
     ("surveillées et installées : {} (absentes : {})", "monitored and installed: {} (missing: {})"),
@@ -548,6 +585,10 @@ static TABLE: &[(&str, &str)] = &[
         "Check the Internet connection, then start listening (the model downloads at that point), or set the models folder with STENO_MODELS_DIR.",
     ),
     (
+        "Lancer `{}` (téléchargement des modèles audio, ≈ 700 Mo, une seule fois), ou indiquer leur dossier avec STENO_MODELS_DIR.",
+        "Run `{}` (downloads the audio models, ≈ 700 MB, only once), or set their folder with STENO_MODELS_DIR.",
+    ),
+    (
         "Vérifier le micro choisi dans les réglages du son (gnome-control-center sound ou pavucontrol), et que Sténo n'est pas confiné (Flatpak, Snap).",
         "Check the selected microphone in the sound settings (gnome-control-center sound or pavucontrol), and that Sténo is not sandboxed (Flatpak, Snap).",
     ),
@@ -571,6 +612,10 @@ static TABLE: &[(&str, &str)] = &[
         "Installer le CLI de l'agent et s'y connecter, ou en choisir un autre dans Réglages → Agent IA.",
         "Install the agent's CLI and sign in, or choose another one in Settings → AI agent.",
     ),
+    (
+        "Le CLI de l'agent ne démarre pas : le réinstaller ou le mettre à jour (et Node.js s'il en dépend), ou en choisir un autre dans Réglages → Agent IA.",
+        "The agent's CLI does not start: reinstall or update it (and Node.js if it needs it), or choose another one in Settings → AI agent.",
+    ),
     ("Réglages → Connecteurs → Rafraîchir.", "Settings → Connectors → Refresh."),
     ("Vérifier {}.", "Check {}."),
     ("Désactiver tous les connecteurs et signaler le problème.", "Disable all connectors and report the problem."),
@@ -582,6 +627,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Accès au micro refusé : test impossible.", "Microphone access denied: cannot run the test."),
     ("Micro indisponible pour le test : {}", "Microphone unavailable for the test: {}"),
     ("Transcription du test impossible : {}", "Could not transcribe the test: {}"),
+    ("modèle de transcription indisponible", "transcription model unavailable"),
     ("Diarisation impossible : {}", "Diarization failed: {}"),
     ("Modèles de diarisation indisponibles : {}", "Diarization models unavailable: {}"),
     ("Retranscription impossible : {}", "Retranscription failed: {}"),
@@ -611,12 +657,26 @@ static TABLE: &[(&str, &str)] = &[
     ("Capture du son de {} impossible ({}). Nouvel essai en cours.", "Could not capture audio from {} ({}). Retrying."),
     ("Micro « {} » introuvable : micro par défaut utilisé.", "Microphone “{}” not found: using the default microphone."),
     ("Fichier audio introuvable : {}", "Audio file not found: {}"),
+    (
+        "L'audio de la réunion n'est pas enregistré ({}) : la transcription en direct continue.",
+        "The meeting audio is not being recorded ({}): the live transcript continues.",
+    ),
+    (
+        "L'audio de la réunion n'est plus enregistré ({}) : la transcription en direct continue.",
+        "The meeting audio is no longer being recorded ({}): the live transcript continues.",
+    ),
+    ("aucun dossier audio", "no audio folder"),
+    ("limite de 4 Gio du format WAV atteinte", "4 GiB WAV size limit reached"),
     ("aucun micro disponible", "no microphone available"),
     ("redémarrage du micro impossible : {}", "could not restart the microphone: {}"),
     ("accès à l'audio système refusé (OSStatus {} « {} »)", "system audio access denied (OSStatus {} “{}”)"),
     ("{} a échoué (OSStatus {} « {} »)", "{} failed (OSStatus {} “{}”)"),
     // ------------------------------------------------------------ sidecar audio (Linux)
     ("Modèle de transcription indisponible : {}", "Transcription model unavailable: {}"),
+    (
+        "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.",
+        "First use: downloading the transcription model (≈ 490 MB, only once). Live transcription will start when the download ends, in a few minutes.",
+    ),
     ("Démarrage du micro impossible ({}). Nouvel essai toutes les 5 s.", "Could not start the microphone ({}). Retrying every 5 s."),
     (
         "Aucun flux audio de {} : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que {} jouera du son.",
@@ -631,6 +691,14 @@ static TABLE: &[(&str, &str)] = &[
         "language not supported by Canary 180M Flash: {} (fr, en, es, de)",
     ),
     ("chargement de Parakeet impossible (fichiers dans {})", "could not load Parakeet (files in {})"),
+    (
+        "La transcription a {} s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider.",
+        "Transcription is {} s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help.",
+    ),
+    (
+        "Transcription incomplète : {} s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion.",
+        "Incomplete transcription: {} s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting.",
+    ),
     ("chargement de Canary impossible (fichiers dans {})", "could not load Canary (files in {})"),
     ("chargement des modèles de diarisation impossible", "could not load the diarization models"),
     ("chargement de Silero VAD impossible", "could not load Silero VAD"),
@@ -639,6 +707,25 @@ static TABLE: &[(&str, &str)] = &[
     ("Commande illisible : champ \"cmd\" absent.", "Unreadable command: missing \"cmd\" field."),
     ("Commande inconnue : \"{}\".", "Unknown command: \"{}\"."),
     ("Commande \"{}\" : champ \"{}\" absent ou invalide.", "Command \"{}\": missing or invalid \"{}\" field."),
+    // ------------------------------------------------------------ steno CLI (crates/steno-cli)
+    ("délai dépassé ; la demande continue dans l'app", "timed out; the request goes on in the app"),
+    ("délai dépassé : demande annulée", "timed out: request cancelled"),
+    ("délai dépassé", "timed out"),
+    ("--format steno exporte une seule réunion : précisez son identifiant", "--format steno exports a single meeting: give its id"),
+    ("précisez un identifiant de réunion ou --all", "give a meeting id or --all"),
+    ("précisez un identifiant de réunion", "give a meeting id"),
+    (
+        "--merge-into ne s'applique pas à une archive : décompressez-la, puis fusionnez un fichier à la fois",
+        "--merge-into does not apply to an archive: unpack it, then merge one file at a time",
+    ),
+    ("archive protégée : précisez --password-file", "protected archive: give --password-file"),
+    ("fichier protégé : précisez --password-file", "protected file: give --password-file"),
+    ("--transcript ne s'applique qu'au format steno", "--transcript only applies to the steno format"),
+    ("--password-file ne s'applique qu'au format steno", "--password-file only applies to the steno format"),
+    ("format non pris en charge : {} (md, txt, srt, vtt ou steno)", "unsupported format: {} (md, txt, srt, vtt or steno)"),
+    ("--all demande --out <dossier>", "--all needs --out <folder>"),
+    ("base Sténo introuvable ({}) : lancez Sténo une première fois", "Sténo database not found ({}): start Sténo once first"),
+    ("l'app Sténo tourne : c'est elle qui traite la file", "the Sténo app is running: it processes the queue"),
 ];
 
 struct Entry {
@@ -754,6 +841,11 @@ pub(crate) mod tests {
             localize("en", "Capture du son de Teams impossible (err -1). Nouvel essai en cours."),
             "Could not capture audio from Teams (err -1). Retrying."
         );
+        // The Linux sidecar's wording for the same failure: several apps, a cause in English.
+        assert_eq!(
+            localize("en", "Capture du son de Teams, Slack impossible (capture sink is unavailable). Nouvel essai en cours."),
+            "Could not capture audio from Teams, Slack (capture sink is unavailable). Retrying."
+        );
         assert_eq!(
             localize("en", "Voir les journaux dans /home/a/.local/share/Steno/logs."),
             "See the logs in /home/a/.local/share/Steno/logs."
@@ -789,6 +881,10 @@ pub(crate) mod tests {
             localize("en", "asr_failed : Diarisation impossible : Fichier audio introuvable : /a/b.wav"),
             "asr_failed: Diarization failed: Audio file not found: /a/b.wav"
         );
+        assert_eq!(
+            localize("en", "wake_test_failed : Transcription du test impossible : modèle de transcription indisponible"),
+            "wake_test_failed: Could not transcribe the test: transcription model unavailable"
+        );
     }
 
     #[test]
@@ -803,6 +899,24 @@ pub(crate) mod tests {
         for m in ["something went wrong", "erreur : quelque chose", "a: b: c", "", "foo : "] {
             assert_eq!(localize("en", m), m);
         }
+    }
+
+    #[test]
+    fn linux_transcription_backlog_reports_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : La transcription a 42 s de retard : cet ordinateur ne transcrit pas aussi vite que la réunion avance. Les phrases arrivent en retard ; fermer d'autres applications peut aider."
+            ),
+            "asr_failed: Transcription is 42 s behind: this computer cannot transcribe as fast as the meeting goes. Sentences arrive late; closing other applications may help."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : Transcription incomplète : 12 s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion."
+            ),
+            "asr_failed: Incomplete transcription: 12 s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting."
+        );
     }
 
     #[test]
@@ -848,6 +962,29 @@ pub(crate) mod tests {
             localize("en", &AgentError::TimedOut { agent: "La commande personnalisée" }.to_string()),
             "The custom command: timed out"
         );
+        assert_eq!(localize("en", &AgentError::exited("Codex", Some(1), "x".into()).to_string()), "Codex failed (code 1): x");
+        assert_eq!(
+            localize("en", &AgentError::exited("Codex", None, String::new()).to_string()),
+            "Codex failed (stopped by a signal): no error message"
+        );
+    }
+
+    /// What Settings → AI agent shows is data, not errors (issue #363): detection errors and
+    /// model notes, as the adapters write them, and a run's failed status.
+    #[tokio::test]
+    async fn agent_detection_and_model_notes_are_translated() {
+        use crate::agents::{AgentAdapter, Custom};
+        let en = |fr: &str| localize("en", fr);
+        let missing = crate::agents::detect_binary("steno-test-missing-agent").await.error.unwrap();
+        assert_eq!(en(&missing), "“steno-test-missing-agent” not found in PATH");
+        assert_eq!(en("« --version » ne répond pas"), "“--version” is not responding");
+        assert_eq!(en(&Custom::new("").detect().await.error.unwrap()), "no command entered");
+        let absent = Custom::new("steno-test-missing-agent --flag").detect().await.error.unwrap();
+        assert_eq!(en(&absent), "“steno-test-missing-agent” not found");
+        assert_eq!(en("alias : dernière version"), "alias: latest version");
+        assert_eq!(en("modèle de votre config Codex"), "model from your Codex config");
+        assert_eq!(en("profil Codex « rapide »"), "Codex profile “rapide”");
+        assert_eq!(en("statut FAILED"), "status FAILED");
     }
 
     /// Reasons that are not error literals: why a correlation or an action check is refused, and why
@@ -899,6 +1036,21 @@ pub(crate) mod tests {
         let off = crate::model::Project { confidential: false, correlation: Some(CorrelationMode::Off), ..p };
         assert_translated(&crate::action_check::blocked_reason(&core.inner, &off).unwrap());
         assert_translated(&crate::core::SourcesChanged::default().to_string());
+    }
+
+    /// Issue #327: what the Linux sidecar sends at `start` while the live model downloads, and the
+    /// `steno doctor` advice for a missing model.
+    #[test]
+    fn model_download_messages_are_translated() {
+        let notice = "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.";
+        assert_eq!(
+            localize("en", notice),
+            "First use: downloading the transcription model (≈ 490 MB, only once). Live transcription will start when the download ends, in a few minutes."
+        );
+        assert_eq!(
+            localize("en", &crate::doctor::models_fix(Some(std::path::Path::new("/usr/bin/steno-audio")))),
+            "Run `/usr/bin/steno-audio --prefetch-models` (downloads the audio models, ≈ 700 MB, only once), or set their folder with STENO_MODELS_DIR."
+        );
     }
 
     #[tokio::test]
@@ -1282,5 +1434,25 @@ fn prod() { anyhow::bail!("erreur après {x}"); }
         }
         assert!(count >= 175, "trop peu de littéraux trouvés ({count}) : analyse cassée ?");
         assert!(missing.is_empty(), "messages sans traduction anglaise :\n{}", missing.join("\n"));
+    }
+
+    /// Both sidecars send these `recording_failed` messages; the cause in parentheses comes from
+    /// the system, except the WAV size limit.
+    #[test]
+    fn recording_failures_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "recording_failed : L'audio de la réunion n'est pas enregistré (aucun dossier audio : audio_dir) : la transcription en direct continue."
+            ),
+            "recording_failed: The meeting audio is not being recorded (no audio folder: audio_dir): the live transcript continues."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "L'audio de la réunion n'est plus enregistré (me.wav : limite de 4 Gio du format WAV atteinte) : la transcription en direct continue."
+            ),
+            "The meeting audio is no longer being recorded (me.wav: 4 GiB WAV size limit reached): the live transcript continues."
+        );
     }
 }

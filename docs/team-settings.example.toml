@@ -1,0 +1,47 @@
+# Sténo starter settings for a team: a made-up example to copy and adapt.
+#
+# Import it from Settings → Import / export (choose the file or paste it), or with
+# `steno settings import team-settings.toml`. Export your own with Settings → Import / export →
+# "Générer le TOML" ("Generate TOML"), or `steno settings export team-settings.toml`.
+#
+# A team file holds no path and no personal data: an import never changes the user's name, role,
+# theme, devices, shortcuts, export folder, custom agent command or chosen agents. Lists of words
+# (vocabulary, correlation exclusions, excluded meetings) are added to the user's own, never
+# removed. Retention can only get shorter, tool-call budgets only smaller, a call app it adds
+# comes disabled, and an import never turns on automatic correlation, API keys or automatic
+# updates. The interface language (`profile.language`) and the consent message
+# (`privacy.consent_message`) are shared when the file has them (this one does not).
+# Every rule: docs/contracts.md §4 (Import/export TOML, Team settings import).
+# This file is checked by a test (`team_settings_example_imports`, steno-core): keep it importable.
+
+steno_format = 1
+
+[profile]
+team = "Orbis"
+# Ticket keys the summaries recognize ("ORB-123").
+jira_key_pattern = "[A-Z][A-Z0-9]+-\\d+"
+
+[audio]
+# Team jargon, so transcription and the after-the-fact correction get it right.
+vocabulary = ["Orbis", "Tamarin API", "GLX-7", "ms-halyard", "Brindille", "runbook", "feature flag"]
+
+[voice.verbs]
+# Both languages, as the defaults: the words that follow "Hey Sténo" / « OK Sténo ».
+note = ["note", "ajoute une action", "retiens", "mets au backlog", "take a note", "add an action", "remember", "add to the backlog"]
+search = ["cherche", "recherche", "regarde", "trouve", "search", "find", "look up", "look for"]
+
+[correlation]
+# Tool calls for one correlation (an import only lowers it).
+budget = 20
+# A meeting whose title holds one of these words is never correlated.
+exclude_words = ["1:1", "RH", "entretien", "perso", "HR", "one-on-one", "recrutement", "hiring"]
+
+[agent]
+# Tool calls for one live request (an import only lowers it).
+live_tool_budget = 10
+
+[privacy]
+# Transcripts deleted after this many days (an import only shortens it).
+transcript_retention_days = 365
+# Meetings never transcribed when their title holds one of these.
+excluded_titles = ["Entretien annuel", "Annual review"]

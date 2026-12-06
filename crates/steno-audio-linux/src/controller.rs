@@ -23,6 +23,17 @@ use steno_protocol::{AudioDevices, CaptureState, ErrorCode, PermissionValue};
 
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
+/// Timer step while a capture runs or a device refresh is pending.
+const TICK: Duration = Duration::from_millis(200);
+/// Timer step otherwise: only to notice a SIGTERM / SIGINT (its handler can only set
+/// [`SHUTDOWN`]), so an idle sidecar wakes up once a second instead of five times.
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
+/// Pure decision (tested): how long until the next timer step.
+fn tick_interval(session: bool, devices_due: bool) -> Duration {
+    if session || devices_due { TICK } else { IDLE_TICK }
+}
+
 /// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
 #[derive(Default)]
 struct StopSignal {
@@ -61,6 +72,8 @@ pub(crate) struct Controller {
     devices_due: Option<Instant>,
     snapshot: CallSnapshot,
     connected: bool,
+    /// An X server answered the last check (boot, `permissions`, `request_permission`).
+    x11_reachable: bool,
     shutting_down: bool,
 }
 
@@ -86,6 +99,7 @@ impl Controller {
             devices_due: None,
             snapshot: CallSnapshot::default(),
             connected: false,
+            x11_reachable: false,
             shutting_down: false,
         }
     }
@@ -94,11 +108,10 @@ impl Controller {
         // Pas d'autorisation à accorder sous Linux : micro et son des apps sont accessibles dès
         // que le serveur son répond. Le titre de l'appel passe par X11 (XWayland sous Wayland).
         let audio = if self.connected { PermissionValue::Granted } else { PermissionValue::Unknown };
-        let x11 = std::env::var_os("DISPLAY").is_some();
         PermissionsSnapshot {
             microphone: audio,
             system_audio: audio,
-            accessibility: if x11 { PermissionValue::Granted } else { PermissionValue::Unknown },
+            accessibility: if self.x11_reachable { PermissionValue::Granted } else { PermissionValue::Unknown },
             calendar: crate::calendar::status(),
         }
     }
@@ -134,6 +147,7 @@ impl Controller {
             }
         }
         log::send(&Outgoing::Ready { version: protocol::VERSION.into(), asr: models::ASR_NAME.into() });
+        self.x11_reachable = crate::x11::reachable();
         log::send(&Outgoing::Permissions(self.permissions()));
         if self.connected {
             self.refresh_devices();
@@ -156,13 +170,20 @@ impl Controller {
     /// process exit code to `main`, so the controller and its owners are dropped normally.
     pub(crate) fn run(mut self, lines: Receiver<Option<String>>) -> i32 {
         self.boot();
-        let ticker = crossbeam_channel::tick(Duration::from_millis(200));
+        let mut next_tick = Instant::now() + TICK;
         loop {
             if SHUTDOWN.load(Ordering::SeqCst) {
                 self.shutdown("signal");
             }
             if self.shutting_down {
                 return 0;
+            }
+            let now = Instant::now();
+            next_tick = next_tick.min(now + tick_interval(self.session.is_some(), self.devices_due.is_some()));
+            if now >= next_tick {
+                self.tick();
+                next_tick = Instant::now() + tick_interval(self.session.is_some(), self.devices_due.is_some());
+                continue;
             }
             select! {
                 recv(lines) -> l => match l {
@@ -171,7 +192,7 @@ impl Controller {
                 },
                 recv(self.pulse_events) -> e => if let Ok(e) = e { self.pulse_event(e) },
                 recv(self.monitor_events) -> e => if let Ok(e) = e { self.monitor_event(e) },
-                recv(ticker) -> _ => self.tick(),
+                default(next_tick.saturating_duration_since(now)) => {}
             }
         }
     }
@@ -329,10 +350,14 @@ impl Controller {
                 let pending = self.pending_stop.clone();
                 std::thread::spawn(move || retranscribe(pending, meeting_id, PathBuf::from(audio_dir), language, vocabulary, items));
             }
-            Command::Permissions => log::send(&Outgoing::Permissions(self.permissions())),
+            Command::Permissions => {
+                self.x11_reachable = crate::x11::reachable();
+                log::send(&Outgoing::Permissions(self.permissions()));
+            }
             Command::RequestPermission(kind) => {
                 // Aucune invite système sous Linux : on renvoie l'état courant.
                 log::info(&format!("request_permission {kind} : aucune autorisation à demander sous Linux"));
+                self.x11_reachable = crate::x11::reachable();
                 log::send(&Outgoing::Permissions(self.permissions()));
             }
             Command::CalendarEvents { from, to } => {
@@ -384,6 +409,10 @@ impl Controller {
         };
         // Acknowledge the new session before its audio callbacks can emit segments.
         log::send(&Outgoing::State(CaptureState::Listening));
+        if let Some(message) = live_model_notice(&models::models_dir()) {
+            log::info("live transcription model missing: downloading it before the first sentence");
+            log::send(&Outgoing::Error { code: ErrorCode::ModelMissing, message, recoverable: true });
+        }
         let session = Session::start(cfg, self.pulse.clone(), self.models.clone(), self.mic_muted, &self.devices, targets);
         self.session = Some(Arc::new(session));
         self.session_active.store(true, Ordering::SeqCst);
@@ -441,9 +470,7 @@ impl Controller {
         let (models, active) = (self.models.clone(), self.session_active.clone());
         std::thread::spawn(move || {
             done.wait(None);
-            if !active.load(Ordering::SeqCst) {
-                models.unload();
-            }
+            unload_if_idle(&models, &active);
         });
     }
 
@@ -456,11 +483,13 @@ impl Controller {
             std::thread::spawn(move || {
                 std::thread::sleep(dur);
                 let samples = weak.upgrade().map(|s| s.collector_take(id)).unwrap_or_default();
-                finish_wake_test(&models, samples);
+                // During a session, the session's own retry policy applies.
+                finish_wake_test(models.recognizer(), samples);
             });
             return;
         }
         let (pulse, device) = (self.pulse.clone(), self.input_selection.clone().filter(|d| self.devices.inputs.iter().any(|i| &i.id == d)));
+        let active = self.session_active.clone();
         std::thread::spawn(move || {
             let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
             let b = buf.clone();
@@ -481,7 +510,10 @@ impl Controller {
                 }
             }
             let samples = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
-            finish_wake_test(&models, samples);
+            finish_wake_test(models.recognizer_for_wake_test(), samples);
+            // A test from Settings outside any capture: like the end of a capture, the idle
+            // sidecar does not keep the model in memory (a capture started meanwhile keeps it).
+            unload_if_idle(&models, &active);
         });
     }
 
@@ -501,14 +533,22 @@ impl Controller {
     }
 }
 
-fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
-    let recognizer = match models.recognizer() {
+/// Frees the transcription model unless a capture runs: memory goes back to its idle level.
+fn unload_if_idle(models: &SpeechModels, active: &AtomicBool) {
+    if !active.load(Ordering::SeqCst) {
+        models.unload();
+    }
+}
+
+fn finish_wake_test(recognizer: Result<Arc<models::Recognizer>, (String, bool)>, samples: Vec<f32>) {
+    let recognizer = match recognizer {
         Ok(r) => r,
         Err((msg, _)) => {
             log::send(&Outgoing::Error {
-                code: ErrorCode::ModelMissing,
+                code: ErrorCode::WakeTestFailed,
                 message: format!("Modèle de transcription indisponible : {msg}"),
-                recoverable: false,
+                // The next test or `start` tries the model again.
+                recoverable: true,
             });
             return;
         }
@@ -517,7 +557,7 @@ fn finish_wake_test(models: &SpeechModels, samples: Vec<f32>) {
     match recognizer.transcribe(&samples) {
         Ok(text) => log::send(&Outgoing::WakeTest { text: text.trim().to_string() }),
         Err(e) => log::send(&Outgoing::Error {
-            code: ErrorCode::AsrFailed,
+            code: ErrorCode::WakeTestFailed,
             message: format!("Transcription du test impossible : {e:#}"),
             recoverable: true,
         }),
@@ -536,7 +576,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
     let path = dir.join(&file);
     if !path.is_file() {
         log::send(&Outgoing::Error {
-            code: ErrorCode::BadCommand,
+            code: ErrorCode::DiarizeFailed,
             message: format!("Diarisation impossible : Fichier audio introuvable : {}", path.display()),
             recoverable: true,
         });
@@ -546,7 +586,7 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         Ok(s) => s,
         Err(e) => {
             log::send(&Outgoing::Error {
-                code: ErrorCode::BadCommand,
+                code: ErrorCode::DiarizeFailed,
                 message: format!("Diarisation impossible : {e:#}"),
                 recoverable: true,
             });
@@ -575,10 +615,12 @@ fn diarize(pending: Option<Arc<StopSignal>>, meeting_id: String, dir: PathBuf, f
         Err(e) => {
             let msg = format!("{e:#}");
             log::error(&format!("diarisation : {msg}"));
-            let code =
-                if msg.contains("téléchargement") || msg.contains("chargement") { ErrorCode::ModelMissing } else { ErrorCode::AsrFailed };
-            let prefix = if code == ErrorCode::ModelMissing { "Modèles de diarisation indisponibles" } else { "Diarisation impossible" };
-            log::send(&Outgoing::Error { code, message: format!("{prefix} : {msg}"), recoverable: true });
+            let prefix = if msg.contains("téléchargement") || msg.contains("chargement") {
+                "Modèles de diarisation indisponibles"
+            } else {
+                "Diarisation impossible"
+            };
+            log::send(&Outgoing::Error { code: ErrorCode::DiarizeFailed, message: format!("{prefix} : {msg}"), recoverable: true });
         }
     }
 }
@@ -598,7 +640,7 @@ fn retranscribe(
         Err(e) => {
             log::error(&format!("modèle de retranscription : {e:#}"));
             log::send(&Outgoing::Error {
-                code: ErrorCode::ModelMissing,
+                code: ErrorCode::RetranscribeFailed,
                 message: format!("Retranscription impossible : {e:#}"),
                 recoverable: true,
             });
@@ -615,4 +657,45 @@ fn retranscribe(
         crate::wav::WavClipReader::open,
     );
     log::send(&Outgoing::Retranscription { meeting_id, items: out });
+}
+
+/// What `start` tells the core when the live transcription model is not on disk yet: its first
+/// download (≈ 490 MB) takes minutes, during which nothing is transcribed. `None` when it is there.
+/// Sent as a recoverable `model_missing` (docs/contracts.md §2); the core shows it until the first
+/// sentence. `--prefetch-models` (run by the install script) avoids it.
+fn live_model_notice(dir: &std::path::Path) -> Option<String> {
+    (!models::Asset::Parakeet.present(dir)).then(|| {
+        "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). \
+         La transcription en direct commencera à la fin du téléchargement, dans quelques minutes."
+            .to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_timer_slows_down_while_idle() {
+        assert_eq!(tick_interval(false, false), IDLE_TICK);
+        assert_eq!(tick_interval(true, false), TICK);
+        assert_eq!(tick_interval(false, true), TICK);
+        assert!(IDLE_TICK >= Duration::from_secs(1));
+    }
+
+    /// Issue #327: the first meeting after a package install downloaded the model without a word.
+    #[test]
+    fn start_says_when_the_live_model_must_be_downloaded_first() {
+        let d = tempfile::tempdir().unwrap();
+        let notice = live_model_notice(d.path()).expect("no notice while the model is missing");
+        assert!(notice.contains("490 Mo"), "the size is shown: {notice}");
+        assert!(!notice.to_lowercase().contains("retranscription"), "the core would take it for a retranscription error");
+
+        let parakeet = d.path().join(models::PARAKEET);
+        std::fs::create_dir_all(&parakeet).unwrap();
+        for f in ["encoder.int8.onnx", "tokens.txt"] {
+            std::fs::write(parakeet.join(f), b"").unwrap();
+        }
+        assert_eq!(live_model_notice(d.path()), None);
+    }
 }

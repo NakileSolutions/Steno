@@ -9,6 +9,15 @@ use anyhow::{Context, Result, bail};
 impl Core {
     // ------------------------------------------------------------------ réunions
 
+    /// A meeting as the interface shows it: its requests' errors and refusals in the language of
+    /// the settings (`Inner::localized_request`).
+    pub fn meeting_detail(&self, id: &str) -> Result<Option<MeetingDetail>> {
+        Ok(self.inner.db.meeting_detail(id)?.map(|mut d| {
+            d.requests = d.requests.into_iter().map(|r| self.inner.localized_request(r)).collect();
+            d
+        }))
+    }
+
     /// Makes a meeting confidential, or not. Becoming confidential also removes its automatic
     /// export (`Inner::settle`).
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
@@ -294,7 +303,7 @@ impl Core {
 
     /// Export au format demandé (`markdown`, `txt`, `srt`, `vtt`).
     pub fn export_meeting_as(&self, id: &str, format: &str) -> Result<String> {
-        crate::export::meeting_export(&self.inner.db, id, format)
+        crate::export::meeting_export(&self.inner.db, id, format, self.inner.lang())
     }
 
     /// Nom de fichier proposé pour un export.
@@ -308,6 +317,9 @@ impl Core {
     }
 
     pub fn add_note(&self, meeting_id: &str, text: &str) -> Result<Note> {
+        if text.trim().is_empty() {
+            bail!("la note est vide");
+        }
         self.inner.db.add_note(meeting_id, text.trim(), "user")
     }
 }
@@ -390,7 +402,7 @@ mod tests {
             };
             core.db().insert_meeting(&m).unwrap();
             core.db().save_report(id, "# Point budget\n\n## En bref\nGeler les dépenses\n", None, None, false).unwrap();
-            let p = crate::export::auto_export(core.db(), id, dir).unwrap().unwrap();
+            let p = crate::export::auto_export(core.db(), id, dir, "fr").unwrap().unwrap();
             assert_eq!(p, dir.join(format!("{id}.md")));
         }
     }
@@ -410,7 +422,7 @@ mod tests {
         core.set_confidential("m1", true).unwrap();
         assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
         // An export job that runs after the switch writes nothing.
-        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path()).unwrap(), None);
+        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path(), "fr").unwrap(), None);
         assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
 
         // Going back (misclick) writes it again.
@@ -430,7 +442,7 @@ mod tests {
         core.delete_meeting("m1").unwrap();
         assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
         // An export job that runs after the deletion writes nothing.
-        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path()).unwrap(), None);
+        assert_eq!(crate::export::auto_export(core.db(), "m1", dir.path(), "fr").unwrap(), None);
         assert_eq!(files(dir.path()), ["m1-copie.md", "m2.md", "notes.md"]);
     }
 

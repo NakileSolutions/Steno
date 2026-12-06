@@ -21,24 +21,26 @@ pub fn extension(format: &str) -> Result<&'static str> {
 }
 
 /// Contenu de l'export au format demandé.
-pub(crate) fn meeting_export(db: &Db, id: &str, format: &str) -> Result<String> {
+/// `lang`: the interface language, for the title line (date format, untitled meeting), the fixed
+/// headings and the speaker labels.
+pub(crate) fn meeting_export(db: &Db, id: &str, format: &str, lang: &str) -> Result<String> {
     match format {
-        "markdown" => meeting_markdown(db, id),
+        "markdown" => meeting_markdown(db, id, lang),
         "txt" | "srt" | "vtt" => {
             let d = db.meeting_detail(id)?.context("réunion introuvable")?;
-            let names = crate::prompts::speaker_names(&d.speakers);
             let segs: Vec<Segment> = db.segments(id, false, false)?;
+            let names = export_names(&d.speakers, &segs, lang);
             Ok(match format {
                 "txt" => {
-                    let title = d.meeting.title.clone().unwrap_or_else(|| "Réunion".into());
                     format!(
-                        "{title} — {}\n\n{}\n",
-                        crate::report::meeting_date(&d.meeting),
-                        crate::prompts::format_transcript(&segs, &names)
+                        "{} — {}\n\n{}\n",
+                        crate::report::meeting_title(&d.meeting, lang),
+                        crate::report::meeting_date(&d.meeting, lang),
+                        crate::prompts::transcript_with(&segs, &names, separator(lang))
                     )
                 }
-                "srt" => subtitles(&segs, &names, false),
-                _ => subtitles(&segs, &names, true),
+                "srt" => subtitles(&segs, &names, false, lang),
+                _ => subtitles(&segs, &names, true, lang),
             })
         }
         other => bail!("format d'export inconnu : {other}"),
@@ -62,7 +64,8 @@ fn stamp(t: f64, vtt: bool) -> String {
 }
 
 /// Sous-titres : une entrée par phrase (apartés et échos exclus), nom de l'intervenant en tête.
-fn subtitles(segments: &[Segment], names: &HashMap<String, String>, vtt: bool) -> String {
+/// `names` holds every speaker of `segments` ([`export_names`]).
+fn subtitles(segments: &[Segment], names: &HashMap<String, String>, vtt: bool, lang: &str) -> String {
     let mut out = String::new();
     if vtt {
         out.push_str("WEBVTT\n\n");
@@ -76,12 +79,26 @@ fn subtitles(segments: &[Segment], names: &HashMap<String, String>, vtt: bool) -
         let who = names.get(&s.speaker).cloned().unwrap_or_else(|| display_label(&s.speaker));
         n += 1;
         if vtt {
-            out.push_str(&format!("{} --> {}\n<v {who}>{}\n\n", stamp(t0, true), stamp(t1, true), s.text.trim()));
+            let (who, text) = (vtt_text(&who), vtt_text(&s.text));
+            out.push_str(&format!("{} --> {}\n<v {who}>{text}\n\n", stamp(t0, true), stamp(t1, true)));
         } else {
-            out.push_str(&format!("{n}\n{} --> {}\n{who} : {}\n\n", stamp(t0, false), stamp(t1, false), s.text.trim()));
+            let (who, text) = (one_line(&who), one_line(&s.text));
+            out.push_str(&format!("{n}\n{} --> {}\n{who}{}{text}\n\n", stamp(t0, false), stamp(t1, false), separator(lang)));
         }
     }
     out
+}
+
+/// A subtitle text on one line: an empty line ends the cue (SRT and WebVTT).
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A WebVTT cue text or voice name: on one line (an empty line ends the cue), `&`, `<` and `>`
+/// escaped (they start an escape, a tag, or end the voice annotation), and `-->`, which a cue
+/// must not contain, written `→`.
+fn vtt_text(text: &str) -> String {
+    one_line(text).replace("-->", "→").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// « Eux-3 » → « Intervenant 3 » (comme dans l'interface).
@@ -92,44 +109,84 @@ pub(crate) fn display_label(label: &str) -> String {
     }
 }
 
-pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
+/// A speaker label as the interface shows it, in `lang`: « Moi » → "Me", « Eux » → "Them",
+/// « Salle » → "Room", « Eux-3 » → "Speaker 3"; any other label (a name) as it is.
+fn export_label(label: &str, lang: &str) -> String {
+    match label {
+        "Moi" => crate::i18n::tr(lang, "Moi", "Me"),
+        "Eux" => crate::i18n::tr(lang, "Eux", "Them"),
+        "Salle" => crate::i18n::tr(lang, "Salle", "Room"),
+        _ => match label.strip_prefix("Eux-") {
+            Some(n) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
+                crate::i18n::tr(lang, "Intervenant {n}", "Speaker {n}").replace("{n}", n)
+            }
+            _ => label.to_string(),
+        },
+    }
+}
+
+/// The names an export shows for the speakers of `segments`: the name given to a speaker, else
+/// its label in `lang` ([`export_label`]). The agent prompts keep the French labels.
+fn export_names(speakers: &[crate::model::Speaker], segments: &[Segment], lang: &str) -> HashMap<String, String> {
+    let mut names = crate::prompts::speaker_names(speakers);
+    for s in segments {
+        if !names.contains_key(&s.speaker) {
+            names.insert(s.speaker.clone(), export_label(&s.speaker, lang));
+        }
+    }
+    names
+}
+
+/// Between a speaker and what they said: « Moi : » in French, "Me: " in English.
+fn separator(lang: &str) -> &'static str {
+    if lang == "en" { ": " } else { " : " }
+}
+
+pub(crate) fn meeting_markdown(db: &Db, id: &str, lang: &str) -> Result<String> {
     let d = db.meeting_detail(id)?.context("réunion introuvable")?;
     let m = &d.meeting;
-    let date = crate::report::meeting_date(m);
-    let title = m.title.clone().unwrap_or_else(|| "Réunion".into());
+    let date = crate::report::meeting_date(m, lang);
+    let title = crate::report::meeting_title(m, lang);
     let mut out = String::new();
     match &d.report {
         Some(r) => {
             out.push_str(r.markdown.trim());
             out.push('\n');
         }
-        None => out.push_str(&format!("# {title} — {date}\n\n_(pas encore de compte rendu)_\n")),
+        None => {
+            let none = crate::i18n::tr(lang, "pas encore de compte rendu", "no summary yet");
+            out.push_str(&format!("# {title} — {date}\n\n_({none})_\n"));
+        }
     }
-    if !d.actions.is_empty() && !out.contains("## Actions") {
+    // An Actions section in any language (its marker, #230) already lists them.
+    if !d.actions.is_empty() && crate::report::section(&out, "Actions").is_none() {
         out.push_str("\n## Actions\n");
+        // An owner is a name, or a speaker label: shown as the transcript shows that speaker.
+        let speakers = crate::prompts::speaker_names(&d.speakers);
         for a in &d.actions {
             let check = if a.status == "done" { "x" } else { " " };
+            let owner = a.owner.as_deref().map(|o| speakers.get(o).cloned().unwrap_or_else(|| export_label(o, lang)));
             out.push_str(&format!(
                 "- [{check}] **{}** — {} — {}\n",
-                a.owner.clone().unwrap_or_else(|| "?".into()),
+                owner.unwrap_or_else(|| "?".into()),
                 a.text,
                 a.due.clone().unwrap_or_else(|| "—".into())
             ));
         }
     }
     if !d.refs.is_empty() {
-        out.push_str("\n## Références\n");
+        out.push_str(&format!("\n## {}\n", crate::i18n::tr(lang, "Références", "References")));
         for r in &d.refs {
-            let v = if r.verified { "vérifié" } else { "supposé" };
+            let v = if r.verified { crate::i18n::tr(lang, "vérifié", "verified") } else { crate::i18n::tr(lang, "supposé", "assumed") };
             let link = r.url.clone().map(|u| format!(" <{u}>")).unwrap_or_default();
             out.push_str(&format!("- [{}] `{}` {}{} ({v})\n", r.kind, r.reference, r.title.clone().unwrap_or_default(), link));
         }
     }
     let segs = db.segments(id, false, false)?;
     if !segs.is_empty() {
-        let names = crate::prompts::speaker_names(&d.speakers);
-        out.push_str("\n---\n\n## Transcription\n\n");
-        for line in crate::prompts::format_transcript(&segs, &names).lines() {
+        let names = export_names(&d.speakers, &segs, lang);
+        out.push_str(&format!("\n---\n\n## {}\n\n", crate::i18n::tr(lang, "Transcription", "Transcript")));
+        for line in crate::prompts::transcript_with(&segs, &names, separator(lang)).lines() {
             out.push_str(line);
             out.push_str("  \n");
         }
@@ -143,7 +200,8 @@ pub(crate) fn meeting_markdown(db: &Db, id: &str) -> Result<String> {
 /// meeting has not switched to confidential in the meantime, and once more after the rename:
 /// a meeting made confidential or deleted while the file was being moved into place loses it,
 /// whichever of this check and the removal that follows the switch comes last.
-pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
+/// `lang`: the interface language, for the title line (see `meeting_export`).
+pub fn auto_export(db: &Db, id: &str, dir: &Path, lang: &str) -> Result<Option<PathBuf>> {
     let Some(p) = auto_export_path(dir, id) else {
         bail!("identifiant de réunion invalide");
     };
@@ -151,7 +209,7 @@ pub fn auto_export(db: &Db, id: &str, dir: &Path) -> Result<Option<PathBuf>> {
     if confidential()? {
         return Ok(None);
     }
-    let md = meeting_markdown(db, id)?;
+    let md = meeting_markdown(db, id, lang)?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{id}.md.tmp"));
     std::fs::write(&tmp, md)?;
@@ -185,14 +243,15 @@ pub(crate) fn remove_auto_export(dir: &Path, id: &str) {
 }
 
 /// Writes `<dir>/<id>.<extension>` in the given format (see [`FORMATS`]) and returns the path.
-pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str) -> Result<PathBuf> {
+/// `lang`: the interface language, for the title line (see `meeting_export`).
+pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str, lang: &str) -> Result<PathBuf> {
     if !crate::paths::valid_meeting_id(id) {
         anyhow::bail!("identifiant de réunion invalide");
     }
     let ext = extension(format)?;
     std::fs::create_dir_all(dir)?;
     let p = dir.join(format!("{id}.{ext}"));
-    std::fs::write(&p, meeting_export(db, id, format)?)?;
+    std::fs::write(&p, meeting_export(db, id, format, lang)?)?;
     Ok(p)
 }
 
@@ -224,12 +283,158 @@ mod tests {
         let mut aparte = seg(4.0, 5.0, "Moi", "secret");
         aparte.private = true;
         let segs = vec![seg(1.5, 3.25, "Eux-1", "Bonjour."), aparte, seg(3661.0, 3662.0, "Eux-2", "Oui.")];
-        let srt = subtitles(&segs, &names, false);
+        let srt = subtitles(&segs, &names, false, "fr");
         assert!(srt.starts_with("1\n00:00:01,500 --> 00:00:03,250\nMarie : Bonjour.\n"));
         assert!(srt.contains("2\n01:01:01,000 --> 01:01:02,000\nIntervenant 2 : Oui."));
         assert!(!srt.contains("secret"));
-        let vtt = subtitles(&segs, &names, true);
+        let vtt = subtitles(&segs, &names, true, "fr");
         assert!(vtt.starts_with("WEBVTT\n\n00:00:01.500 --> 00:00:03.250\n<v Marie>Bonjour."));
+    }
+
+    /// WebVTT: `<`, `&`, `>` and `-->` in a sentence or a speaker's name do not cut the cue (#214).
+    #[test]
+    fn webvtt_escapes_cue_text_and_voice() {
+        let mut names = HashMap::new();
+        names.insert("Eux-1".to_string(), "R&D <x>\nbis".to_string());
+        let segs = vec![seg(1.0, 2.0, "Eux-1", " a < b & c --> d\n\nsuite ")];
+        let vtt = subtitles(&segs, &names, true, "fr");
+        assert_eq!(vtt, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v R&amp;D &lt;x&gt; bis>a &lt; b &amp; c → d suite\n\n");
+        // SRT has no markup: the text is only put on one line.
+        assert_eq!(subtitles(&segs, &names, false, "fr"), "1\n00:00:01,000 --> 00:00:02,000\nR&D <x> bis : a < b & c --> d suite\n\n");
+    }
+
+    /// The export adds the meeting's actions when the summary has no Actions section, not when it
+    /// has one in another language (#230).
+    #[test]
+    fn actions_added_once_whatever_the_summary_language() {
+        let db = Db::open_in_memory().unwrap();
+        let meeting = |id: &str| crate::model::Meeting {
+            id: id.into(),
+            title: Some("Lenkungsausschuss".into()),
+            title_source: Some("user".into()),
+            started_at: "2026-11-23T09:30:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        };
+        let summaries = [
+            (
+                "de",
+                "# Lenkungsausschuss\n\n## Maßnahmen — wer / was / bis wann <!-- Actions — who / what / due -->\n- **Lena** — Notiz schreiben — Freitag\n",
+                0,
+            ),
+            ("fr", "# Comité\n\n## Actions — qui / quoi / échéance\n- **Lena** — Notiz schreiben — Freitag\n", 0),
+            ("none", "# Comité\n\n## Décisions\n- Garder Postgres\n", 1),
+        ];
+        for (id, md, added) in summaries {
+            db.insert_meeting(&meeting(id)).unwrap();
+            db.save_report(id, md, None, None, false).unwrap();
+            db.add_action(id, Some("Lena"), "Notiz schreiben", Some("Freitag")).unwrap();
+            let out = meeting_markdown(&db, id, "fr").unwrap();
+            assert_eq!(out.matches("\n## Actions\n").count(), added, "{id}: {out}");
+            assert_eq!(out.matches("Notiz schreiben").count(), 1, "{id}: {out}");
+        }
+    }
+
+    /// Exports follow the interface language: headings, reference status and speaker labels, as
+    /// the interface shows them; a speaker's name stays as it is (#213).
+    #[test]
+    fn exports_follow_the_interface_language() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&crate::model::Meeting {
+            id: "m".into(),
+            title: Some("Revue Nova".into()),
+            title_source: Some("user".into()),
+            started_at: "2026-11-23T09:30:00+01:00".into(),
+            ended_at: None,
+            status: "done".into(),
+            confidential: false,
+            agent_provider: None,
+            agent_session_id: None,
+            correlation: None,
+            call_app: None,
+            project_id: None,
+        })
+        .unwrap();
+        for (t0, speaker, text) in [
+            (1.0, "Moi", "On garde le verrou."),
+            (6.0, "Eux-2", "Je relance le support."),
+            (12.0, "Eux-1", "D'accord."),
+            (18.0, "Salle", "Merci."),
+        ] {
+            let channel = if speaker == "Moi" { "me" } else { "them" };
+            let s = crate::db::NewSegment {
+                meeting_id: "m".into(),
+                ts: "2026-11-23T09:30:01+01:00".into(),
+                t0: Some(t0),
+                t1: Some(t0 + 2.0),
+                channel: channel.into(),
+                speaker: speaker.into(),
+                text: text.into(),
+                private: false,
+                is_echo: false,
+            };
+            db.insert_segment(&s).unwrap();
+        }
+        db.upsert_speaker("m", "Eux-1", Some("Lina")).unwrap();
+        db.save_report("m", "# Revue Nova\n\n## Summary\nThe lock stays.\n", None, None, false).unwrap();
+        db.add_action("m", Some("Eux-2"), "Relancer le support", None).unwrap();
+        db.add_action("m", Some("Eux-1"), "Relire la note", None).unwrap();
+        db.with(|c| {
+            c.execute(
+                "INSERT INTO report_refs (meeting_id, kind, ref, verified) VALUES ('m', 'ticket', 'NOVA-1', 1), ('m', 'ticket', 'NOVA-2', 0)",
+                [],
+            )
+        })
+        .unwrap();
+
+        let md = meeting_export(&db, "m", "markdown", "en").unwrap();
+        for expected in [
+            "## References\n",
+            "`NOVA-1`  (verified)",
+            "`NOVA-2`  (assumed)",
+            "**Speaker 2** — Relancer le support",
+            "**Lina** — Relire la note",
+            "## Transcript\n",
+            "[00:01] Me: On garde le verrou.",
+            "[00:06] Speaker 2: Je relance le support.",
+            "[00:12] Lina: D'accord.",
+            "[00:18] Room: Merci.",
+        ] {
+            assert!(md.contains(expected), "{expected:?} missing from {md}");
+        }
+        for french in ["Références", "vérifié", "supposé", "Intervenant", "Moi", "Salle", "## Transcription"] {
+            assert!(!md.contains(french), "{french:?} in {md}");
+        }
+        let txt = meeting_export(&db, "m", "txt", "en").unwrap();
+        assert!(txt.contains("[00:01] Me: On garde le verrou.\n[00:06] Speaker 2: Je relance le support."), "{txt}");
+        let srt = meeting_export(&db, "m", "srt", "en").unwrap();
+        assert!(
+            srt.contains("\nMe: On garde le verrou.\n") && srt.contains("\nSpeaker 2: Je relance") && srt.contains("\nRoom: Merci."),
+            "{srt}"
+        );
+        let vtt = meeting_export(&db, "m", "vtt", "en").unwrap();
+        assert!(vtt.contains("<v Me>On garde") && vtt.contains("<v Speaker 2>Je relance") && vtt.contains("<v Lina>D'accord."), "{vtt}");
+
+        // French stays as it was.
+        let md = meeting_export(&db, "m", "markdown", "fr").unwrap();
+        for expected in [
+            "## Références\n",
+            "(vérifié)",
+            "(supposé)",
+            "**Intervenant 2**",
+            "## Transcription\n",
+            "[00:01] Moi : On garde",
+            "[00:18] Salle : Merci.",
+        ] {
+            assert!(md.contains(expected), "{expected:?} missing from {md}");
+        }
+        assert!(meeting_export(&db, "m", "srt", "fr").unwrap().contains("\nIntervenant 2 : Je relance"));
     }
 
     #[test]

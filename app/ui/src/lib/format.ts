@@ -1,6 +1,8 @@
 // Formatage des dates, durées et libellés (langue de l'interface).
 
 import { locale, t, tk } from './i18n.svelte';
+import { plainText } from './markdown';
+import type { Request } from './types';
 
 /** Formateurs `Intl` mis en cache par locale et par options. */
 const cache = new Map<string, Intl.DateTimeFormat>();
@@ -62,13 +64,32 @@ export function dayLabel(iso: string): string {
   return cap(dtf(O_DAY).format(d));
 }
 
+/** « Lun », « Mar »… */
+const shortWeekday = (d: Date) => cap(dtf({ weekday: 'short' }).format(d).replace('.', ''));
+
 export function relDay(iso: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
   const diff = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
   if (diff === 0) return time(iso);
   if (diff === 1) return t('Hier');
-  if (diff < 7) return cap(dtf({ weekday: 'short' }).format(d).replace('.', ''));
+  if (diff < 7) return shortWeekday(d);
+  return shortDate(iso);
+}
+
+/**
+ * Day of an upcoming meeting, without its time (the rows add it): « Aujourd'hui », « Demain »,
+ * the weekday within the coming week, a date beyond (#447). A planned meeting stays listed for a
+ * day after its start: « Hier ».
+ */
+export function upcomingDay(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  const ahead = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400000);
+  if (ahead === 0) return t("Aujourd'hui");
+  if (ahead === 1) return t('Demain');
+  if (ahead === -1) return t('Hier');
+  if (ahead > 1 && ahead < 7) return shortWeekday(d);
   return shortDate(iso);
 }
 
@@ -118,6 +139,23 @@ export const STATUS_LABEL: Record<string, string> = {
   cancelled: tk('Annulée'),
   refused: tk('Refusée'),
 };
+/**
+ * What a screen reader is told when a request finishes (#289), or `null`: only when it leaves the
+ * queue (or is first seen finished) as answered, failed or refused. Cancelled requests, and the
+ * voice commands that cancel a request or stop the listening, are not answers.
+ */
+export function requestAnnouncement(prev: Request | undefined, next: Request): string | null {
+  if (prev && prev.status !== 'queued' && prev.status !== 'running') return null;
+  if (next.intent === 'cancel' || next.intent === 'stop') return null;
+  const query = next.query;
+  if (next.status === 'done') {
+    const summary = plainText(next.summary);
+    return summary ? t('Réponse prête pour « {query} » : {summary}', { query, summary }) : t('Réponse prête : {query}', { query });
+  }
+  if (next.status === 'error') return t('La demande a échoué : {query}', { query });
+  if (next.status === 'refused') return t('Demande refusée : {query}', { query });
+  return null;
+}
 export const STATUS_CLASS: Record<string, string> = {
   queued: '',
   running: 'warn',
@@ -158,27 +196,90 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
   };
 }
 
-/** Échappe le texte puis surligne les termes de la requête. */
-export function highlight(text: string, query: string): string {
-  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-  let out = esc(text);
-  const terms = query.trim().split(/\s+/).filter((t) => t.length > 1).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!terms.length) return out;
-  return out.replace(new RegExp(`(${terms.map(esc).join('|')})`, 'gi'), '<mark>$1</mark>');
-}
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-const foldTerm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** Lowercase, without diacritics: how the full-text index (`unicode61 remove_diacritics`) sees a character. */
+const foldChar = (c: string) => c.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '');
 
 /**
- * Extrait de recherche lisible : retire les marqueurs « » que le moteur plein texte place autour
- * des termes trouvés (on surligne nous-mêmes), la syntaxe markdown des comptes rendus (titres,
- * puces, gras, code) et normalise les points de suspension. Les guillemets d'origine autour
- * d'autre chose qu'un terme cherché sont conservés.
+ * Folded copy of `text`, with, for each UTF-16 unit of the copy, the range of `text` it comes
+ * from (a character can fold to several units, or to none, like a combining accent).
  */
-export function cleanSnippet(snippet: string, query: string): string {
-  const terms = query.trim().split(/\s+/).filter((t) => t.length > 1).map(foldTerm);
+function foldWithMap(text: string): { folded: string; from: number[]; to: number[] } {
+  let folded = '';
+  const from: number[] = [];
+  const to: number[] = [];
+  let i = 0;
+  for (const c of text) {
+    const f = foldChar(c);
+    folded += f;
+    for (let k = 0; k < f.length; k++) {
+      from.push(i);
+      to.push(i + c.length);
+    }
+    i += c.length;
+  }
+  return { folded, from, to };
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** The character (code point) that ends at `i` in `s`, or '' at the start. */
+function charBefore(s: string, i: number): string {
+  const low = s.charCodeAt(i - 1);
+  return s.slice(low >= 0xdc00 && low <= 0xdfff ? Math.max(0, i - 2) : Math.max(0, i - 1), i);
+}
+
+/**
+ * Escapes the text, then highlights the query terms the way the full-text search matches them
+ * (`fts_query` in `search.rs`): case and accents ignored, punctuation in the query ignored, each
+ * term matched at the start of a word. The original text (with its accents) is highlighted.
+ */
+export function highlight(text: string, query: string): string {
+  const terms = query
+    .split(/[^\p{L}\p{N}_-]+/u)
+    // "-" and "_" separate words in the index: "APP-1260" also matches "APP 1260".
+    .map((t) => [...t.replace(/^[-_]+|[-_]+$/g, '')].map(foldChar).join(''))
+    .filter((t) => t.length > 1)
+    // Longest first, so that the alternation prefers it. Terms hold only letters, digits, "-"
+    // and "_": nothing to escape for the regex.
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.split(/[-_]+/).join('[^\\p{L}\\p{N}]+'));
+  if (!terms.length) return escapeHtml(text);
+  const { folded, from, to } = foldWithMap(text);
+  const re = new RegExp(terms.join('|'), 'gu');
+  let out = '';
+  let done = 0;
+  for (let m = re.exec(folded); m; m = re.exec(folded)) {
+    // Prefix search: a term matches at the start of a word only.
+    if (WORD_CHAR.test(charBefore(folded, m.index))) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    const start = from[m.index]!;
+    if (start < done) continue; // starts inside a character the previous match ended in
+    let end = to[m.index + m[0].length - 1]!;
+    // Keep the accents that follow the match (decomposed text) inside it.
+    while (end < text.length) {
+      const next = String.fromCodePoint(text.codePointAt(end)!);
+      if (foldChar(next) !== '') break;
+      end += next.length;
+    }
+    out += escapeHtml(text.slice(done, start)) + '<mark>' + escapeHtml(text.slice(start, end)) + '</mark>';
+    done = end;
+  }
+  return out + escapeHtml(text.slice(done));
+}
+
+/**
+ * Readable search excerpt: removes the markdown syntax of reports (headings, bullets, bold, code)
+ * and normalises ellipses. The core's `snippet()` calls add no marker around the matched terms
+ * (the UI highlights them itself), so quotation marks in the text are the speaker's own and are
+ * kept. `_query` is unused; it stays so the callers need no change.
+ */
+export function cleanSnippet(snippet: string, _query?: string): string {
   return snippet
-    .replace(/«\s?([^«»\s]+)\s?»/g, (all, w: string) => (terms.some((t) => foldTerm(w).startsWith(t)) ? w : all))
     .replace(/(^|\s)#{1,6}\s+/g, '$1')
     .replace(/^[-*]\s+/, '')
     .replace(/\s[-*]\s+(?=\S)/g, ' · ')

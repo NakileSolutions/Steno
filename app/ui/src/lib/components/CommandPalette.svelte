@@ -5,8 +5,8 @@
   import { api } from '../api';
   import { navigate } from '../router.svelte';
   import { live } from '../live.svelte';
-  import { isListening, formatShortcut } from '../listening';
-  import { prefs } from '../prefs.svelte';
+  import { isListening } from '../listening';
+  import { toggleShortcut } from '../prefs.svelte';
   import { recent } from '../meetings.svelte';
   import { opened } from '../opened.svelte';
   import { MAIN_SECTIONS, SETTINGS_SECTIONS } from '../sections';
@@ -16,8 +16,9 @@
   import type { MeetingSummary } from '../types';
   import { pickable, projects } from '../projects.svelte';
   import { pickStenoFile } from '../stenoFiles.svelte';
+  import { requestStop } from '../stop.svelte';
   import Icon from './Icon.svelte';
-  import { t } from '../i18n.svelte';
+  import { t, tn } from '../i18n.svelte';
 
   type Item = PaletteItem & { run: () => void | Promise<void> };
 
@@ -94,7 +95,7 @@
 
   async function startStop() {
     try {
-      if (isListening(live.s)) await api.stopMeeting();
+      if (isListening(live.s)) await requestStop();
       else {
         await api.startMeeting();
         go('/live');
@@ -122,7 +123,7 @@
   }
 
   const listening = $derived(isListening(live.s));
-  const toggleKey = $derived(formatShortcut(prefs.toggle));
+  const toggleKey = $derived(toggleShortcut());
 
   const actions = $derived.by((): Item[] => {
     const items: Item[] = [
@@ -247,6 +248,24 @@
   const activeItem = $derived(flat[Math.min(active, flat.length - 1)]);
   const optId = (it: Item) => `cmdk-${it.id.replace(/[^\w-]/g, '_')}`;
 
+  // Said by screen readers once typing paused: the list changes on every keystroke. The two
+  // fallbacks ("Demander à Sténo", "Rechercher partout") are offered for any query, so they are
+  // not counted as results.
+  const resultsSummary = $derived.by(() => {
+    const q = query.trim();
+    if (!q) return '';
+    const n = flat.length - fallback.length;
+    return n > 0 ? tn(n, '{n} résultat', '{n} résultats') : t('Aucun résultat pour « {q} ».', { q });
+  });
+  let resultsStatus = $state('');
+  $effect(() => {
+    const said = resultsSummary;
+    resultsStatus = '';
+    if (!said) return;
+    const timer = setTimeout(() => (resultsStatus = said), 500);
+    return () => clearTimeout(timer);
+  });
+
   $effect(() => {
     if (!activeItem || !listEl) return;
     listEl.querySelector(`#${optId(activeItem)}`)?.scrollIntoView({ block: 'nearest' });
@@ -312,6 +331,7 @@
         <kbd class="esc">{t('échap')}</kbd>
       </div>
 
+      <p class="sr-only" role="status">{resultsStatus}</p>
       <div class="list scroll" id="cmdk-list" role="listbox" aria-label={t('Résultats')} bind:this={listEl}>
         {#each groups as g (g.id)}
           <div class="group" role="group" aria-labelledby="cmdk-g-{g.id}">

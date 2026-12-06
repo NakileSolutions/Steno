@@ -23,6 +23,7 @@
         "minWidth": 860,
         "minHeight": 560,
         "visible": false,
+        "zoomHotkeysEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "transparent": true,
@@ -69,7 +70,8 @@
       "app"
     ],
     "category": "Productivity",
-    "shortDescription": "Assistant de réunion local",
+    "shortDescription": "Local meeting assistant",
+    "homepage": "https://getsteno.app",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -98,25 +100,35 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.2",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings",
+        "Resources/fr.lproj/InfoPlist.strings": "macos/fr.lproj/InfoPlist.strings"
+      },
       "signingIdentity": "-",
       "entitlements": null
     },
     "copyright": "© 2026 The Sténo contributors — MIT License",
-    "publisher": "The Sténo contributors",
+    "publisher": "The Sténo contributors <contact@getsteno.app>",
     "linux": {
       "deb": {
         "depends": [
           "libc6 (>= 2.35)",
           "libpulse0"
         ],
+        "recommends": [
+          "pipewire-pulse | pulseaudio",
+          "catdoc"
+        ],
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",
         "files": {
           "/usr/bin/steno": "../../target/release/steno",
-          "/usr/share/mime/packages/steno.xml": "../../packaging/linux/steno-mime.xml"
+          "/usr/share/mime/packages/steno.xml": "../../packaging/linux/steno-mime.xml",
+          "/usr/share/doc/steno/copyright": "../../LICENSE",
+          "/usr/share/doc/steno/NOTICE.md": "../../NOTICE.md"
         }
       }
     },
-    "longDescription": "Sténo transcrit vos appels (Teams, Slack, Zoom, Meet…) et vos réunions en présentiel, rédige le compte rendu et répond à vos questions à la voix, avec l'agent IA que vous avez déjà. La transcription tourne en local : aucun audio ne quitte l'ordinateur."
+    "longDescription": "Sténo transcribes your calls (Teams, Slack, Zoom, Meet…) and in-person\nmeetings, writes the minutes and answers your spoken questions with the AI\nagent you already use. Transcription runs on this computer: no audio ever\nleaves it. Audio capture needs PipeWire (with pipewire-pulse) or PulseAudio."
   }
 }

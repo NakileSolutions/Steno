@@ -10,12 +10,25 @@ use steno_core::db::Db;
 use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
+/// The protocol versions the server implements, answered to `initialize` when the client asks for
+/// one of them (else [`PROTOCOL`]). Not `2024-11-05` nor `2025-03-26`: the results carry
+/// `structuredContent` and the tools a `title`, which those versions do not have.
+const SUPPORTED: &[&str] = &[PROTOCOL];
 
 /// Longest message read, in bytes: a request is far shorter. A longer line is answered with an
 /// error, and the next one is read.
 const MAX_LINE_BYTES: usize = 1024 * 1024;
-/// Most messages in a batch.
-const MAX_BATCH: usize = 100;
+/// Segments of a `get_transcript` page when the call gives no `limit`: about 20 KB of JSON, so
+/// that an answer stays well under what MCP clients accept from a tool (Claude Code warns above
+/// 10,000 tokens).
+const TRANSCRIPT_PAGE: usize = 150;
+/// Most segments of a `get_transcript` page, whatever `limit` asks for.
+const MAX_TRANSCRIPT_PAGE: usize = 500;
+/// Actions or decisions of a `list_actions` / `list_decisions` page when the call gives no
+/// `limit`: a long history in one answer would go past what MCP clients accept from a tool.
+const LIST_PAGE: usize = 100;
+/// Most actions or decisions of a page, whatever `limit` asks for.
+const MAX_LIST_PAGE: usize = 500;
 /// Longest string argument of a tool call (a search query, an id, a name, a date), in characters.
 const MAX_ARG_CHARS: usize = 2_000;
 
@@ -23,21 +36,30 @@ fn tools() -> Value {
     let s = |props: Value, req: &[&str]| json!({"type": "object", "properties": props, "required": req});
     #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
     let PROJECT = json!({"type": ["integer", "string"], "description": "projet : identifiant ou nom (voir list_projects)"});
+    #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
+    let OFFSET = json!({"type": "integer", "minimum": 0, "description": "premier élément renvoyé (0 par défaut ; next_offset de la page précédente)"});
+    #[expect(non_snake_case, reason = "a shared schema fragment, written like a constant")]
+    let LIMIT = json!({"type": "integer", "minimum": 1, "maximum": MAX_LIST_PAGE, "description": format!("éléments par page ({LIST_PAGE} par défaut)")});
+    const TS: &str = "horodatage RFC 3339 avec décalage, par exemple 2026-11-26T10:40:00+01:00 (le décalage du started_at de la réunion)";
     json!([
         {"name": "search_meetings", "description": "Recherche plein texte dans les transcriptions et comptes rendus des réunions. Renvoie les réunions et des extraits.",
          "inputSchema": s(json!({"query": {"type": "string"}, "from": {"type": "string", "description": "date ISO (incluse)"}, "to": {"type": "string", "description": "date ISO (incluse)"}, "project": PROJECT}), &["query"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_meeting", "description": "Détails d'une réunion : titre, dates, intervenants, notes, demandes, décisions, actions.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
-        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages ISO.",
-         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string"}, "to_ts": {"type": "string"}}), &["id"]),
+        {"name": "get_transcript", "description": "Transcription d'une réunion (sans les apartés), éventuellement entre deux horodatages RFC 3339 (bornes incluses). Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"id": {"type": "string"}, "from_ts": {"type": "string", "description": TS}, "to_ts": {"type": "string", "description": TS},
+             "offset": {"type": "integer", "minimum": 0, "description": "premier segment renvoyé (0 par défaut ; next_offset de la page précédente)"},
+             "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TRANSCRIPT_PAGE, "description": format!("segments par page ({TRANSCRIPT_PAGE} par défaut)")}}), &["id"]),
          "annotations": {"readOnlyHint": true}},
         {"name": "get_report", "description": "Compte rendu (markdown) d'une réunion.",
          "inputSchema": s(json!({"id": {"type": "string"}}), &["id"]), "annotations": {"readOnlyHint": true}},
-        {"name": "list_decisions", "description": "Décisions prises en réunion, les plus récentes d'abord.",
-         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}, "project": PROJECT}), &[]), "annotations": {"readOnlyHint": true}},
-        {"name": "list_actions", "description": "Actions décidées en réunion (qui / quoi / échéance).",
-         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}, "project": PROJECT}), &[]),
+        {"name": "list_decisions", "description": "Décisions prises en réunion, les plus récentes d'abord. Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"since": {"type": "string", "description": "date ISO"}, "project": PROJECT, "offset": OFFSET, "limit": LIMIT}), &[]), "annotations": {"readOnlyHint": true}},
+        {"name": "list_actions", "description": "Actions décidées en réunion (qui / quoi / échéance) : en cours d'abord, puis réunion la plus récente d'abord. Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"status": {"type": "string", "enum": ["open", "done"]}, "owner": {"type": "string"}, "project": PROJECT,
+             "from": {"type": "string", "description": "date ISO de la réunion (incluse)"}, "to": {"type": "string", "description": "date ISO de la réunion (incluse)"},
+             "offset": OFFSET, "limit": LIMIT}), &[]),
          "annotations": {"readOnlyHint": true}},
         {"name": "list_report_templates", "description": "Formats de compte rendu de l'utilisateur (prédéfinis puis perso) : nom, description et consignes de rédaction, pour réécrire un compte rendu dans le format voulu.",
          "inputSchema": s(json!({}), &[]), "annotations": {"readOnlyHint": true}},
@@ -50,6 +72,40 @@ fn tools() -> Value {
 
 fn arg<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+}
+
+/// Non-negative integer argument `k`, if given (absent or `null`: none): a JSON integer, or a
+/// string of digits.
+///
+/// # Errors
+///
+/// Any other value.
+fn count_arg(a: &Value, k: &str) -> Result<Option<usize>> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+            .and_then(|n| usize::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("{k} : entier positif ou nul attendu (reçu : {v})")),
+    }
+}
+
+/// The page of `list` that `offset` and `limit` ask for ([`LIST_PAGE`] items by default, at most
+/// [`MAX_LIST_PAGE`]), under `key`, with `next_offset`: where the next page starts, `null` on the
+/// last one.
+fn list_page<T: serde::Serialize>(list: Vec<T>, a: &Value, key: &str) -> Result<Value> {
+    let offset = count_arg(a, "offset")?.unwrap_or(0);
+    let limit = match count_arg(a, "limit")? {
+        Some(0) => anyhow::bail!("limit : au moins 1"),
+        Some(n) => n.min(MAX_LIST_PAGE),
+        None => LIST_PAGE,
+    };
+    let total = list.len();
+    let page: Vec<T> = list.into_iter().skip(offset).take(limit).collect();
+    let end = offset.saturating_add(page.len());
+    Ok(json!({key: page, "next_offset": (end < total).then_some(end)}))
 }
 
 /// Meeting that can be looked up: existing and not confidential. Same answer for both refusal
@@ -96,21 +152,25 @@ fn public_decisions(mut list: Vec<Decision>, hidden: &HashSet<String>) -> Vec<De
     list
 }
 
+/// The result of tool `name`: always a JSON object, as MCP requires of `structuredContent` (a
+/// list comes under a key named after it: `{"actions": [...]}`).
 pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
     let project = project_arg(db, a)?;
     Ok(match name {
         "list_projects" => {
             let all = a.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false);
-            json!(
-                db.list_public_projects(all)?
-                    .into_iter()
-                    .map(|p| json!({
+            let projects: Vec<Value> = db
+                .list_public_projects(all)?
+                .into_iter()
+                .map(|p| {
+                    json!({
                         "id": p.project.id, "name": p.project.name, "context": p.project.context, "archived": p.project.archived,
                         "meeting_count": p.meeting_count, "open_actions": p.open_actions,
                         "last_meeting_at": p.last_meeting_at, "next_meeting_at": p.next_meeting_at
-                    }))
-                    .collect::<Vec<_>>()
-            )
+                    })
+                })
+                .collect();
+            json!({"projects": projects})
         }
         "get_project" => {
             let id = project.ok_or_else(|| anyhow::anyhow!("projet manquant"))?;
@@ -164,8 +224,17 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "get_transcript" => {
             let id = public_meeting(db, a)?;
-            let from = arg(a, "from_ts").and_then(steno_protocol::parse_rfc3339);
-            let to = arg(a, "to_ts").and_then(steno_protocol::parse_rfc3339);
+            // A bound that is given (not absent, null or empty) but is not an RFC 3339 timestamp
+            // with an offset is refused rather than ignored, which would return the whole
+            // transcript as if it were the window asked for.
+            let bound = |k: &str| match a.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(v)) if v.is_empty() => Ok(None),
+                Some(v) => v.as_str().and_then(steno_protocol::parse_rfc3339).map(Some).ok_or_else(|| {
+                    anyhow::anyhow!("{k} : horodatage RFC 3339 avec décalage attendu, par exemple 2026-11-26T10:40:00+01:00 (reçu : {v})")
+                }),
+            };
+            let (from, to) = (bound("from_ts")?, bound("to_ts")?);
             let segs: Vec<Value> = db
                 .segments(&id, false, false)?
                 .into_iter()
@@ -178,7 +247,17 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
                 })
                 .map(|s| json!({"ts": s.ts, "speaker": s.speaker, "text": s.text}))
                 .collect();
-            json!({"id": id, "segments": segs})
+            let offset = count_arg(a, "offset")?.unwrap_or(0);
+            let limit = match count_arg(a, "limit")? {
+                Some(0) => anyhow::bail!("limit : au moins 1"),
+                Some(n) => n.min(MAX_TRANSCRIPT_PAGE),
+                None => TRANSCRIPT_PAGE,
+            };
+            let total = segs.len();
+            let page: Vec<Value> = segs.into_iter().skip(offset).take(limit).collect();
+            let end = offset.saturating_add(page.len());
+            let next_offset = (end < total).then_some(end);
+            json!({"id": id, "segments": page, "total": total, "next_offset": next_offset})
         }
         "get_report" => {
             let id = public_meeting(db, a)?;
@@ -189,18 +268,20 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
         }
         "list_decisions" => {
             let hidden = db.confidential_meeting_ids()?;
-            serde_json::to_value(public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden))?
+            // Confidential meetings are left out before the page is cut: they never take a place in it.
+            list_page(public_decisions(db.list_decisions(arg(a, "since"), project)?, &hidden), a, "decisions")?
         }
         "list_actions" => {
             let hidden = db.confidential_meeting_ids()?;
             let mut v = db.list_actions(&ActionFilter {
                 status: arg(a, "status").map(String::from),
                 owner: arg(a, "owner").map(String::from),
+                from: arg(a, "from").map(String::from),
+                to: arg(a, "to").map(String::from),
                 project_id: project,
-                ..Default::default()
             })?;
             v.retain(|x| !hidden.contains(&x.meeting_id));
-            serde_json::to_value(v)?
+            list_page(v, a, "actions")?
         }
         "list_report_templates" => {
             let s = steno_core::settings::Settings::load(db)?;
@@ -211,13 +292,23 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
 }
 
 /// Traite un message JSON-RPC ; renvoie la réponse (ou rien pour une notification).
+///
+/// A response from the client (`result` or `error`, no `method`) is never answered either:
+/// JSON-RPC forbids it, and the client would get an error under the id of one of its own requests.
 pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
-    let id = msg.get("id").cloned();
-    let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
-    let id = id?; // notification : pas de réponse
+    if msg.get("method").is_none() && (msg.get("result").is_some() || msg.get("error").is_some()) {
+        return None;
+    }
+    let id = msg.get("id").cloned()?; // notification : pas de réponse
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        let message = "requête invalide : method manquant ou pas une chaîne";
+        return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": message}}));
+    };
     let result: Result<Value, (i64, String)> = match method {
         "initialize" => {
-            let pv = msg.pointer("/params/protocolVersion").and_then(|v| v.as_str()).unwrap_or(PROTOCOL);
+            // A version the server does not implement gets its own: the client decides whether to go on.
+            let asked = msg.pointer("/params/protocolVersion").and_then(Value::as_str);
+            let pv = asked.filter(|v| SUPPORTED.contains(v)).unwrap_or(PROTOCOL);
             Ok(json!({
                 "protocolVersion": pv,
                 "capabilities": {"tools": {"listChanged": false}},
@@ -230,7 +321,8 @@ pub(crate) fn handle(db: &Db, msg: &Value) -> Option<Value> {
         "tools/call" => match tool_call(msg) {
             Err(invalid) => Err((-32602, invalid)),
             Ok((name, args)) => match checked_args(args).and_then(|args| call_tool(db, name, &args)) {
-                Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
+                // Compact: the value is also in `structuredContent`, and a client caps a tool's answer.
+                Ok(v) => Ok(json!({"content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
                                    "structuredContent": v, "isError": false})),
                 Err(e) => Ok(json!({"content": [{"type": "text", "text": format!("Erreur : {e}")}], "isError": true})),
             },
@@ -296,13 +388,8 @@ fn answer(db: &Db, line: &[u8], len: usize) -> Option<Value> {
         return None;
     }
     match serde_json::from_slice::<Value>(line) {
-        Ok(Value::Array(batch)) if batch.len() > MAX_BATCH => {
-            Some(unidentified_error(-32600, &format!("lot trop grand (plus de {MAX_BATCH} messages)")))
-        }
-        Ok(Value::Array(batch)) => {
-            let r: Vec<Value> = batch.iter().filter_map(|m| handle(db, m)).collect();
-            (!r.is_empty()).then_some(Value::Array(r))
-        }
+        // MCP 2025-06-18 removed JSON-RPC batches.
+        Ok(Value::Array(_)) => Some(unidentified_error(-32600, "lots de messages non pris en charge")),
         Ok(msg) => handle(db, &msg),
         Err(_) => Some(unidentified_error(-32700, "JSON invalide")),
     }
@@ -332,8 +419,8 @@ mod tests {
     #[test]
     fn protocole_mcp() {
         let db = Db::open_in_memory().unwrap();
-        let r = handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}})).unwrap();
-        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert!(handle(&db, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
@@ -353,6 +440,32 @@ mod tests {
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("réunion introuvable"));
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":5,"method":"nope"})).unwrap();
         assert_eq!(r["error"]["code"], -32601);
+    }
+
+    /// MCP 2025-06-18: a tool result's `structuredContent` is an object, never an array, whatever
+    /// the tool and even when it found nothing.
+    #[test]
+    fn structured_content_is_always_an_object() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        let args = json!({"id": "pub", "query": "Brindille", "project": null});
+        for tool in tools().as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            if name == "get_project" {
+                continue; // needs a project, checked below
+            }
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": name, "arguments": args}});
+            let r = &handle(&db, &msg).unwrap()["result"];
+            assert_eq!(r["isError"], false, "{name}: {r}");
+            assert!(r["structuredContent"].is_object(), "{name}: {r}");
+        }
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let p = core.create_project("Orion").unwrap().project.id;
+        let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": "get_project", "arguments": {"project": p}}});
+        assert!(handle(&db, &msg).unwrap()["result"]["structuredContent"].is_object());
+        for (tool, key) in [("list_actions", "actions"), ("list_decisions", "decisions"), ("list_projects", "projects")] {
+            assert!(call_tool(&db, tool, &json!({})).unwrap()[key].is_array(), "{tool}");
+        }
     }
 
     #[test]
@@ -407,6 +520,141 @@ mod tests {
             call_app: None,
             project_id: None,
         }
+    }
+
+    /// A window bound that is given is applied, or refused when it cannot be read: never dropped,
+    /// which would return the whole transcript as if it were the window asked for.
+    #[test]
+    fn transcript_window_bounds_are_applied_or_refused() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("pub", "Daily ORION")).unwrap();
+        for (i, ts) in ["2026-11-26T10:30:00+01:00", "2026-11-26T10:41:00+01:00", "2026-11-26T10:50:00+01:00"].iter().enumerate() {
+            db.insert_segment(&steno_core::db::NewSegment {
+                meeting_id: "pub".into(),
+                ts: (*ts).into(),
+                t0: Some(i as f64),
+                t1: Some(i as f64 + 0.5),
+                channel: "them".into(),
+                speaker: "Eux".into(),
+                text: format!("phrase {i}"),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        }
+        let texts = |args: Value| -> Vec<String> {
+            let r = call_tool(&db, "get_transcript", &args).unwrap();
+            r["segments"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(texts(json!({"id": "pub"})).len(), 3);
+        assert_eq!(texts(json!({"id": "pub", "from_ts": "2026-11-26T10:40:00+01:00", "to_ts": "2026-11-26T10:45:00+01:00"})), ["phrase 1"]);
+        assert_eq!(texts(json!({"id": "pub", "from_ts": "2026-11-26T09:40:00Z", "to_ts": ""})), ["phrase 1", "phrase 2"]);
+        for (key, bad) in [
+            ("from_ts", json!("hier")),
+            ("from_ts", json!("2026-11-26T10:40:00")),
+            ("to_ts", json!("2026-11-26")),
+            ("to_ts", json!("10:45")),
+            ("from_ts", json!(1_700_000_000)),
+        ] {
+            let err = call_tool(&db, "get_transcript", &json!({"id": "pub", key: bad})).unwrap_err().to_string();
+            assert!(err.starts_with(&format!("{key} : ")) && err.contains("2026-11-26T10:40:00+01:00"), "{key} {bad}: {err}");
+        }
+    }
+
+    /// A long transcript comes in pages: walking them returns every segment once, in order, and
+    /// each answer stays far below what MCP clients accept from a tool.
+    #[test]
+    fn transcript_comes_in_pages() {
+        let db = Db::open_in_memory().unwrap();
+        db.insert_meeting(&meeting("long", "Revue ORION")).unwrap();
+        for i in 0..1000 {
+            db.insert_segment(&steno_core::db::NewSegment {
+                meeting_id: "long".into(),
+                ts: format!("2026-11-26T{:02}:{:02}:{:02}+01:00", 10 + i / 3600, i / 60 % 60, i % 60),
+                t0: Some(f64::from(i)),
+                t1: Some(f64::from(i) + 0.5),
+                channel: "them".into(),
+                speaker: "Marie".into(),
+                text: format!("phrase {i} : on garde le verrou de créneau et on relance la recette de l'export vendredi"),
+                private: false,
+                is_echo: false,
+            })
+            .unwrap();
+        }
+        let page = |args: Value| {
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_transcript","arguments":args}});
+            let line = serde_json::to_string(&handle(&db, &msg).unwrap()).unwrap();
+            let r: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(r["result"]["isError"], false, "{line}");
+            (r["result"]["structuredContent"].clone(), line.len())
+        };
+        let (mut seen, mut offset, mut pages) = (Vec::new(), json!(null), 0);
+        loop {
+            let (p, bytes) = page(json!({"id": "long", "offset": offset}));
+            assert!(bytes < 60_000, "page {pages}: {bytes} bytes");
+            assert_eq!(p["total"], 1000);
+            seen.extend(p["segments"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()));
+            pages += 1;
+            offset = p["next_offset"].clone();
+            if offset.is_null() {
+                break;
+            }
+            assert_eq!(offset, seen.len(), "the next page starts after this one");
+        }
+        assert!(pages > 1);
+        assert_eq!(seen.len(), 1000);
+        assert!(seen.iter().enumerate().all(|(i, t)| t.starts_with(&format!("phrase {i} :"))), "every segment once, in order");
+
+        let (p, _) = page(json!({"id": "long", "offset": 990, "limit": 5}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (5, &json!(995)));
+        let (p, _) = page(json!({"id": "long", "offset": 998, "limit": 5}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (2, &Value::Null));
+        let (p, _) = page(json!({"id": "long", "offset": "5000"}));
+        assert_eq!((p["segments"].as_array().unwrap().len(), &p["next_offset"]), (0, &Value::Null));
+        let (p, _) = page(json!({"id": "long", "limit": 100_000}));
+        assert_eq!(p["segments"].as_array().unwrap().len(), MAX_TRANSCRIPT_PAGE, "limit capped");
+        for bad in [json!({"limit": 0}), json!({"limit": -3}), json!({"offset": "dix"}), json!({"offset": 1.5})] {
+            let mut args = bad.clone();
+            args["id"] = json!("long");
+            assert!(call_tool(&db, "get_transcript", &args).is_err(), "{bad}");
+        }
+    }
+
+    /// Actions and decisions come in pages, most recent meeting first; a confidential meeting's
+    /// never takes a place in a page.
+    #[test]
+    fn actions_and_decisions_come_in_pages() {
+        let db = Db::open_in_memory().unwrap();
+        for (day, id) in [(10, "a"), (11, "b"), (12, "c"), (13, "conf")] {
+            let mut m = meeting(id, &format!("Daily {id}"));
+            m.started_at = format!("2026-11-{day}T10:30:00+01:00");
+            db.insert_meeting(&m).unwrap();
+            let decisions: Vec<String> = (0..50).map(|i| format!("décision {id}-{i}")).collect();
+            let actions: Vec<NewAction> = (0..50).map(|i| NewAction { text: format!("action {id}-{i}"), ..Default::default() }).collect();
+            db.replace_decisions_actions(id, &decisions, &actions).unwrap();
+        }
+        db.set_confidential("conf", true).unwrap();
+        let call = |name: &str, args: Value| call_tool(&db, name, &args).unwrap();
+        let texts = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x["text"].as_str().unwrap().to_string()).collect() };
+        for (tool, key) in [("list_actions", "actions"), ("list_decisions", "decisions")] {
+            let first = call(tool, json!({}));
+            let page = texts(&first[key]);
+            assert_eq!((page.len(), &first["next_offset"]), (100, &json!(100)), "{tool}");
+            assert!(page[0].ends_with("c-0") && page[50].ends_with("b-0"), "{tool}: most recent first: {page:?}");
+            let second = call(tool, json!({"offset": first["next_offset"]}));
+            let rest = texts(&second[key]);
+            assert_eq!((rest.len(), &second["next_offset"]), (50, &Value::Null), "{tool}");
+            assert!(rest.iter().all(|t| t.contains(" a-")), "{tool}: {rest:?}");
+            let small = call(tool, json!({"limit": 30, "offset": 140}));
+            assert_eq!((texts(&small[key]).len(), &small["next_offset"]), (10, &Value::Null), "{tool}");
+            assert_eq!(texts(&call(tool, json!({"limit": 10_000}))[key]).len(), 150, "{tool}");
+            assert!(call_tool(&db, tool, &json!({"limit": 0})).is_err(), "{tool}");
+            assert!(call_tool(&db, tool, &json!({"offset": "dix"})).is_err(), "{tool}");
+        }
+        let window = call("list_actions", json!({"from": "2026-11-11", "to": "2026-11-11"}));
+        let page = texts(&window["actions"]);
+        assert_eq!(page.len(), 50);
+        assert!(page.iter().all(|t| t.contains(" b-")), "{page:?}");
     }
 
     #[test]
@@ -521,11 +769,14 @@ mod tests {
         db.insert_meeting(&next).unwrap();
         let call = |name: &str, args: Value| call_tool(&db, name, &args).unwrap();
         let first = |v: &Value| v.as_array().unwrap().iter().find(|d| d["id"] == ids[0]).cloned();
-        assert_eq!(first(&call("list_decisions", json!({}))).unwrap()["replaced_in"], "b", "public so far");
+        assert_eq!(first(&call("list_decisions", json!({}))["decisions"]).unwrap()["replaced_in"], "b", "public so far");
 
         core.set_confidential("b", true).unwrap();
         core.set_confidential("next", true).unwrap();
-        for answer in [call("list_decisions", json!({"project": "Orion"})), call("get_meeting", json!({"id": "a"}))["decisions"].clone()] {
+        for answer in [
+            call("list_decisions", json!({"project": "Orion"}))["decisions"].clone(),
+            call("get_meeting", json!({"id": "a"}))["decisions"].clone(),
+        ] {
             let d = first(&answer).unwrap();
             assert_eq!((&d["replaced_in"], &d["replaced_by"]), (&Value::Null, &Value::Null), "{answer}");
             assert!(!answer.to_string().contains("19 mars"), "{answer}");
@@ -559,7 +810,7 @@ mod tests {
         assert!(requests.contains("réponse depuis"), "{requests}");
         let project = call("get_project", json!({"project": p}));
         assert!(first(&project["decisions"]).is_some() && !project.to_string().contains("19 mars"), "{project}");
-        let list = call("list_projects", json!({}));
+        let list = call("list_projects", json!({}))["projects"].clone();
         assert_eq!((&list[0]["meeting_count"], &list[0]["open_actions"]), (&json!(2), &json!(0)), "{list}");
         assert_eq!(
             (&list[0]["last_meeting_at"], &list[0]["next_meeting_at"]),
@@ -664,15 +915,50 @@ mod tests {
         assert_eq!(answers[4]["id"], 3);
     }
 
+    /// MCP 2025-06-18 has no JSON-RPC batches: an array gets a single error, whatever it holds,
+    /// and the next line is read.
     #[test]
-    fn batches_are_bounded() {
+    fn batches_are_refused() {
         let db = Db::open_in_memory().unwrap();
-        let batch = |n: usize| format!("[{}]\n", (0..n).map(ping).collect::<Vec<_>>().join(","));
-        let answers = served(&db, batch(MAX_BATCH).as_bytes());
-        assert_eq!(answers[0].as_array().unwrap().len(), MAX_BATCH);
-        let answers = served(&db, batch(MAX_BATCH + 1).as_bytes());
-        assert_eq!(answers[0]["error"]["code"], -32600);
-        assert_eq!(answers[0]["error"]["message"], format!("lot trop grand (plus de {MAX_BATCH} messages)"));
+        let input = format!("[{}]\n[]\n{}\n", ping(1), ping(2));
+        let answers = served(&db, input.as_bytes());
+        assert_eq!(answers.len(), 3, "{answers:?}");
+        for refused in &answers[..2] {
+            assert_eq!(refused["error"]["code"], -32600, "{refused}");
+            assert_eq!(refused["id"], Value::Null);
+            assert_eq!(refused["error"]["message"], "lots de messages non pris en charge");
+        }
+        assert_eq!((answers[2]["id"].clone(), answers[2]["result"].clone()), (json!(2), json!({})));
+    }
+
+    /// A response from the client (to a request of the server) is never answered; a message that
+    /// is neither a request, a notification nor a response is an invalid request.
+    #[test]
+    fn responses_are_not_answered() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(handle(&db, &json!({"jsonrpc":"2.0","id":14,"result":{}})).is_none());
+        assert!(handle(&db, &json!({"jsonrpc":"2.0","id":14,"error":{"code":-1,"message":"non"}})).is_none());
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":15})).unwrap();
+        assert_eq!((r["id"].clone(), r["error"]["code"].clone()), (json!(15), json!(-32600)), "{r}");
+        let r = handle(&db, &json!({"jsonrpc":"2.0","id":16,"method":42})).unwrap();
+        assert_eq!(r["error"]["code"], -32600, "{r}");
+    }
+
+    /// `initialize` answers the version asked for only when the server implements it, its own
+    /// otherwise: the client then decides whether to go on.
+    #[test]
+    fn initialize_answers_a_supported_version() {
+        let db = Db::open_in_memory().unwrap();
+        let init = |params: Value| {
+            handle(&db, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":params})).unwrap()["result"]["protocolVersion"]
+                .clone()
+        };
+        assert_eq!(init(json!({"protocolVersion": "2025-06-18"})), "2025-06-18");
+        for asked in
+            [json!({"protocolVersion": "2099-01-01"}), json!({"protocolVersion": "2024-11-05"}), json!({"protocolVersion": 3}), json!({})]
+        {
+            assert_eq!(init(asked.clone()), PROTOCOL, "{asked}");
+        }
     }
 
     #[test]

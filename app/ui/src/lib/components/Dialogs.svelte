@@ -23,19 +23,19 @@
   const canConfirm = $derived(!d?.typeToConfirm || typed.trim() === d.typeToConfirm);
 </script>
 
-<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); done(null); }} aria-labelledby="dlg-title">
+<dialog bind:this={el} oncancel={(e) => { e.preventDefault(); done(null); }} aria-labelledby="dlg-title" aria-describedby={d?.message ? 'dlg-msg' : undefined}>
   {#if d}
     <form method="dialog" onsubmit={(e) => { e.preventDefault(); if (canConfirm) done(d.input ? value : true); }}>
       <h2 id="dlg-title">{d.title}</h2>
-      {#if d.message}<p class="muted msg">{d.message}</p>{/if}
+      {#if d.message}<p id="dlg-msg" class="muted msg">{d.message}</p>{/if}
       {#if d.input}
-        <!-- svelte-ignore a11y_autofocus -->
+        <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
         <input class="input" bind:value placeholder={d.input.placeholder} aria-label={d.input.label ?? d.title} autofocus />
       {/if}
       {#if d.typeToConfirm}
         <label class="col small">
           <span>{t('Tapez')} <strong>{d.typeToConfirm}</strong> {t('pour confirmer :')}</span>
-          <!-- svelte-ignore a11y_autofocus -->
+          <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
           <input class="input" bind:value={typed} autocomplete="off" autofocus />
         </label>
       {/if}

@@ -92,6 +92,20 @@ fn segments_fts_et_apartes() {
 }
 
 #[test]
+fn search_hits_name_the_sentence_they_come_from() {
+    let db = Db::open_in_memory().unwrap();
+    db.insert_meeting(&meeting("m1", "Daily ORION")).unwrap();
+    db.insert_segment(&seg("m1", "them", "Bonjour à tous", false)).unwrap();
+    let s = db.insert_segment(&seg("m1", "them", "On garde la date du douze mars", false)).unwrap();
+    db.save_report("m1", "# Daily ORION\n\nLa date du douze mars est gardée", None, None, false).unwrap();
+    let hits = db.search("douze mars", 10).unwrap();
+    let seg_hit = hits.iter().find(|h| h.kind == "segment").unwrap();
+    assert_eq!(seg_hit.segment_id, Some(s.id), "the transcript can open at this sentence");
+    let rep_hit = hits.iter().find(|h| h.kind == "report").unwrap();
+    assert_eq!(rep_hit.segment_id, None);
+}
+
+#[test]
 fn fts_ignores_tokens_without_letters_or_digits() {
     assert_eq!(fts_query("Daily - Équipe").as_deref(), Some("\"Daily\"* \"Équipe\"*"));
     assert_eq!(fts_query("---"), None);
@@ -255,6 +269,25 @@ fn heartbeat_has_a_single_owner() {
     assert!(db.beat_heartbeat(100).unwrap());
 }
 
+/// A heartbeat dated an hour ahead (written while the clock was ahead, by a process now gone) is
+/// stale, not fresh until the clock catches up (#204); a small skew still counts as fresh.
+#[test]
+fn heartbeat_from_the_future_is_stale() {
+    let db = Db::open_in_memory().unwrap();
+    let ahead = |secs: i64| {
+        let at = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(secs)).unwrap().to_string();
+        db.with(|c| c.execute("UPDATE runtime SET value='999999999', updated_at=?1 WHERE key='app_heartbeat'", [at])).unwrap();
+    };
+    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    ahead(3600);
+    assert!(!db.app_is_running().unwrap());
+    assert!(!db.other_process_running().unwrap());
+    assert!(db.beat_heartbeat(100).unwrap(), "taken over");
+    ahead(2);
+    assert!(db.app_is_running().unwrap(), "small clock skew");
+    assert!(!db.beat_heartbeat(100).unwrap());
+}
+
 #[test]
 fn segments_dans_l_ordre_chronologique_et_retranscription() {
     let db = Db::open_in_memory().unwrap();
@@ -346,6 +379,44 @@ fn actions_conservent_leur_etat() {
     assert_eq!(db.list_actions(&ActionFilter { status: Some("open".into()), ..Default::default() }).unwrap().len(), 1);
 }
 
+/// Listed actions carry the name given to their owner's speaker in their own meeting, so the
+/// Actions page, the project page and the brief show it as the meeting does (issue #463).
+#[test]
+fn listed_actions_carry_owner_speaker_name() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    for id in ["a", "b"] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        m.project_id = Some(nova);
+        db.insert_meeting(&m).unwrap();
+    }
+    let owned = |owner: &str| NewAction { owner: Some(owner.into()), text: format!("tâche de {owner}"), ..Default::default() };
+    db.replace_decisions_actions("a", &[], &[owned("Eux-2"), owned("Moi"), owned("Léa")]).unwrap();
+    db.replace_decisions_actions("b", &[], &[owned("Eux-2")]).unwrap();
+    db.rename_speaker("a", "Eux-2", "Sacha").unwrap();
+    db.rename_speaker("b", "Moi", "Camille").unwrap();
+
+    let names = |actions: Vec<Action>| {
+        let mut v: Vec<_> = actions.into_iter().map(|a| (a.meeting_id, a.owner.unwrap_or_default(), a.owner_display_name)).collect();
+        v.sort();
+        v
+    };
+    let expected = vec![
+        ("a".to_string(), "Eux-2".to_string(), Some("Sacha".to_string())),
+        ("a".into(), "Léa".into(), None),
+        ("a".into(), "Moi".into(), None),
+        // Another meeting's « Eux-2 » is another person.
+        ("b".into(), "Eux-2".into(), None),
+    ];
+    assert_eq!(names(db.list_actions(&ActionFilter::default()).unwrap()), expected);
+    assert_eq!(names(db.readable_open_actions(nova).unwrap()), expected);
+    // The meeting's own page has its speakers: its actions carry no name.
+    assert!(db.actions("a").unwrap().iter().all(|a| a.owner_display_name.is_none()));
+    // Sent only when there is one.
+    let json = serde_json::to_value(db.list_actions(&ActionFilter::default()).unwrap()).unwrap();
+    assert_eq!(json.as_array().unwrap().iter().filter(|a| a.get("owner_display_name").is_some()).count(), 1);
+}
+
 #[test]
 fn connecteurs_non_bloquables() {
     let db = Db::open_in_memory().unwrap();
@@ -358,7 +429,7 @@ fn connecteurs_non_bloquables() {
 #[test]
 fn suppression_en_cascade() {
     let db = Db::open_in_memory().unwrap();
-    db.insert_meeting(&meeting("m1", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m1", "Daily") }).unwrap();
     db.insert_segment(&seg("m1", "me", "bonjour", false)).unwrap();
     db.add_note("m1", "note", "user").unwrap();
     let _withdrawn = db.delete_meeting("m1").unwrap();
@@ -369,6 +440,34 @@ fn suppression_en_cascade() {
 #[test]
 fn migrations_valides() {
     migrations().validate().unwrap();
+}
+
+/// The rows of a meeting are found through an index, not by scanning the whole table: its page,
+/// the list counters and the foreign key actions of a delete look them up by meeting (#194).
+#[test]
+fn per_meeting_lookups_use_an_index() {
+    let db = Db::open_in_memory().unwrap();
+    for sql in [
+        "SELECT * FROM decisions WHERE meeting_id='m'",
+        "UPDATE decisions SET replaced_in=NULL WHERE replaced_in='m'",
+        "SELECT * FROM notes WHERE meeting_id='m'",
+        "SELECT * FROM report_refs WHERE meeting_id='m'",
+        "SELECT * FROM drafts WHERE meeting_id='m'",
+        "SELECT COUNT(*) FROM actions WHERE meeting_id='m' AND status='open'",
+        "DELETE FROM jobs WHERE meeting_id='m'",
+    ] {
+        let plan: Vec<String> = db
+            .with(|c| {
+                let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = st.query_map([], |r| r.get(3))?;
+                rows.collect()
+            })
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.starts_with("SEARCH") && p.contains(" INDEX ")) && !plan.iter().any(|p| p.starts_with("SCAN")),
+            "{sql}: {plan:?}"
+        );
+    }
 }
 
 #[test]
@@ -400,11 +499,17 @@ fn newer_schema_is_refused() {
     let err = format!("{:#}", Db::open(&p).unwrap_err());
     assert!(err.contains("version plus récente de Sténo"), "{err}");
     assert!(err.contains(&format!("schéma {newer}")), "{err}");
+    // Says the data is still there, so nobody deletes the file to get Sténo to start.
+    assert!(err.contains("vos données sont intactes"), "{err}");
+    assert!(!err.contains("rusqlite_migration"), "{err}");
     // The startup dialog shows it in English too, with the context the app adds.
     let en = crate::i18n_messages::localize("en", &format!("ouverture de la base de données: {err}"));
     assert!(en.starts_with("opening the database: the database "), "{en}");
     assert!(
-        en.ends_with(&format!("(schema version {newer}, this version knows up to {}): install the latest version", MIGRATIONS.len())),
+        en.ends_with(&format!(
+            "(schema version {newer}, this version knows up to {}): your data is unchanged; install the newer version again to use it",
+            MIGRATIONS.len()
+        )),
         "{en}"
     );
     let version: i64 = Db::open_read_only(&p).unwrap().with(|c| c.pragma_query_value(None, "user_version", |r| r.get(0))).unwrap();
@@ -450,6 +555,80 @@ fn list_meetings_filters_planned() {
     assert_eq!(ids(MeetingFilter { planned: Some(true), ..Default::default() }), ["later", "soon", "overdue"]);
 }
 
+/// Listed decisions carry their meeting's title, so the Actions page can name the meeting of an
+/// old decision without loading every meeting (#464).
+#[test]
+fn listed_decisions_carry_their_meeting_title() {
+    let db = Db::open_in_memory().unwrap();
+    for (id, title, started_at) in
+        [("old", "Kickoff Nova", "2024-01-08T09:00:00+01:00"), ("new", "Point Orion", "2026-11-23T09:00:00+01:00")]
+    {
+        let mut m = meeting(id, title);
+        m.status = "done".into();
+        m.started_at = started_at.into();
+        db.insert_meeting(&m).unwrap();
+        db.replace_decisions_actions(id, &[format!("décision {id}")], &[]).unwrap();
+    }
+    let listed = db.list_decisions(None, None).unwrap();
+    let titles = listed.iter().map(|d| (d.meeting_id.as_str(), d.meeting_title.as_deref())).collect::<Vec<_>>();
+    assert_eq!(titles, [("new", Some("Point Orion")), ("old", Some("Kickoff Nova"))]);
+    let json = serde_json::to_value(&listed[1]).unwrap();
+    assert_eq!(json["meeting_title"], "Kickoff Nova");
+}
+
+/// Inserts a planned meeting `id` at `started_at`.
+fn plan(db: &Db, id: &str, started_at: &str) {
+    let mut m = meeting(id, &format!("Point {id}"));
+    m.status = "planned".into();
+    m.started_at = started_at.into();
+    db.insert_meeting(&m).unwrap();
+}
+
+/// The planned meeting due now is found by instant, whatever offset its time was written with:
+/// planned at 15:00 in a `+01:00` zone, listening started at the same instant in London or New
+/// York (issue #222). A meeting whose text falls inside the window but whose instant does not is
+/// left out.
+#[test]
+fn due_planned_meeting_compares_instants_across_offsets() {
+    let due = |db: &Db, now: &str| {
+        let now = steno_protocol::parse_rfc3339(now).unwrap();
+        db.due_planned_meeting(&now, crate::planning::DUE_BEFORE, crate::planning::DUE_AFTER).unwrap().map(|m| m.id)
+    };
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "review", "2026-12-03T15:00:00+01:00");
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T09:10:00-05:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T15:20:00+01:00").as_deref(), Some("review"));
+    assert_eq!(due(&db, "2026-12-03T14:45:00+00:00"), None, "45 minutes late");
+
+    // 13:10Z: "14:10+01:00" sorts inside "13:35+00:00".."14:35+00:00", but is 55 minutes early.
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "early", "2026-12-03T14:10:00+01:00");
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00"), None);
+    // The nearest one by instant wins, not the nearest by text.
+    plan(&db, "standup", "2026-12-03T08:50:00-05:00"); // 13:50Z
+    plan(&db, "sync", "2026-12-03T14:25:00+00:00"); // 14:25Z
+    assert_eq!(due(&db, "2026-12-03T14:05:00+00:00").as_deref(), Some("standup"));
+}
+
+/// Upcoming planned meetings are kept and sorted by instant, not by the text of their time.
+#[test]
+fn planned_meetings_sorted_by_instant_across_offsets() {
+    let at = |hours: i64, offset: i8| {
+        let t = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_hours(hours)).unwrap();
+        steno_protocol::iso8601(&t.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(offset))))
+    };
+    let db = Db::open_in_memory().unwrap();
+    plan(&db, "first", &at(3, 5)); // reads 8 hours ahead
+    plan(&db, "second", &at(4, -5)); // reads 1 hour behind
+    // 20 hours ago, but its text reads 32 hours behind UTC.
+    plan(&db, "yesterday", &at(-20, -12));
+    // 30 hours ago, but its text reads 16 hours behind UTC: more than a day ago.
+    plan(&db, "stale", &at(-30, 14));
+    let ids: Vec<String> = db.planned_meetings().unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["yesterday", "first", "second"]);
+}
+
 /// Projects: filters on meetings, actions and decisions; deleting a project detaches its
 /// meetings; deleting everything removes the projects too.
 #[test]
@@ -493,6 +672,26 @@ fn projects_filter_and_detach_meetings() {
 
     db.delete_all().unwrap();
     assert!(db.list_projects(true).unwrap().is_empty());
+}
+
+/// A meeting planned far ahead does not move its project above those used since (#206): the order
+/// follows the last meeting shown.
+#[test]
+fn planned_meeting_does_not_reorder_projects() {
+    let db = Db::open_in_memory().unwrap();
+    let nova = db.insert_project("Nova").unwrap();
+    let orion = db.insert_project("Orion").unwrap();
+    for (id, project, started_at, status) in [
+        ("n1", nova, "2026-11-02T10:00:00+01:00", "done"),
+        ("o1", orion, "2026-11-26T10:00:00+01:00", "done"),
+        ("n2", nova, "2027-03-01T10:00:00+01:00", "planned"),
+    ] {
+        let mut m = meeting(id, &format!("Point {id}"));
+        (m.project_id, m.started_at, m.status) = (Some(project), started_at.into(), status.into());
+        db.insert_meeting(&m).unwrap();
+    }
+    let order = db.list_projects(false).unwrap().into_iter().map(|p| p.project.name).collect::<Vec<_>>();
+    assert_eq!(order, ["Orion", "Nova"]);
 }
 
 /// A database created before projects keeps its meetings, now without a project.
@@ -654,17 +853,21 @@ fn repo_ids_migration() {
     assert!(db.add_repo("/dev/back", "back").is_ok_and(|r| r.id == 2), "paths stay unique");
 }
 
-/// Adding a folder that is already listed returns the existing repository, with its label kept.
+/// Adding a folder that is already listed returns its entry as it is: the label the user gave it
+/// stays (issue #479). An explicit label still renames it.
 #[test]
-fn re_adding_a_path_keeps_its_label() {
+fn adding_a_listed_folder_keeps_its_label() {
     let db = Db::open_in_memory().unwrap();
-    let first = db.add_repo("/dev/front", "front").unwrap();
-    let mut renamed = first.clone();
-    renamed.label = "Mon front".into();
-    db.update_repo(&renamed).unwrap();
-    let again = db.add_repo("/dev/front", "web").unwrap();
-    assert_eq!(again.id, first.id, "same repository");
-    assert_eq!(again.label, "Mon front", "re-adding a path keeps its label");
+    let first = db.add_repo_keeping_label("/dev/web", "web").unwrap();
+    assert_eq!(first.label, "web");
+    db.update_repo(&Repo { label: "Mon front".into(), use_live: false, ..first.clone() }).unwrap();
+    let again = db.add_repo_keeping_label("/dev/web", "web").unwrap();
+    assert_eq!((again.id, again.label.as_str(), again.use_live), (first.id, "Mon front", false));
+    assert_eq!(db.list_repos().unwrap().len(), 1);
+    let renamed = db.add_repo("/dev/web", "Portail").unwrap();
+    assert_eq!((renamed.id, renamed.label.as_str()), (first.id, "Portail"));
+}
+
 /// Meetings shared as `.steno` files (issue #539): the table is added to an existing database, a
 /// meeting gets its share id once, the row goes with its meeting, and « delete everything » empties it.
 #[test]
@@ -690,7 +893,7 @@ fn shared_meetings_migration() {
     assert!(db.meeting_import("m").unwrap().is_none(), "the user's own meeting");
     let _withdrawn = db.delete_meeting("m").unwrap();
     assert!(db.share_row(&share_id).unwrap().is_none(), "deleted with its meeting");
-    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m2", "Daily") }).unwrap();
     db.meeting_share_id("m2").unwrap();
     db.delete_all().unwrap();
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_shares", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
@@ -763,11 +966,51 @@ fn meeting_merges_migration() {
     assert_eq!((row.meeting_id.as_str(), row.merged), ("m", true));
     let _withdrawn = db.delete_meeting("m").unwrap();
     assert!(db.share_row("c0ffee00-0000-4000-8000-000000000001").unwrap().is_none(), "deleted with its meeting");
-    db.insert_meeting(&meeting("m2", "Daily")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m2", "Daily") }).unwrap();
     db.with(|c| c.execute("INSERT INTO meeting_merges (share_id, meeting_id, merged_at, exported_at) VALUES ('s', 'm2', 'x', 'y')", []))
         .unwrap();
     db.delete_all().unwrap();
     assert_eq!(db.with(|c| c.query_row("SELECT COUNT(*) FROM meeting_merges", [], |r| r.get::<_, i64>(0))).unwrap(), 0);
+}
+
+/// Where an action comes from (issue #188): an action saved before the column was a summary's,
+/// except one with the same text as a note of its meeting (noted by voice or typed while listening),
+/// which a summary written again keeps.
+#[test]
+fn action_sources_migration() {
+    use rusqlite_migration::{M, Migrations};
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // Migrations 001 to 019: before `020_action_sources.sql`.
+    Migrations::new(MIGRATIONS[..19].iter().map(|sql| M::up(sql)).collect()).to_latest(&mut conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO meetings (id, title, started_at, status, confidential) VALUES
+           ('m', 'Daily', '2026-11-02T09:30:00+01:00', 'done', 0), ('o', 'Daily', '2026-11-03T09:30:00+01:00', 'done', 0);
+         INSERT INTO notes (meeting_id, ts, text, source) VALUES
+           ('m', '2026-11-02T09:40:00+01:00', 'Appeler le fournisseur', 'voice'), ('o', '2026-11-03T09:40:00+01:00', 'Relire la note', 'user');
+         INSERT INTO actions (meeting_id, text, due, status) VALUES
+           ('m', 'Appeler le fournisseur', NULL, 'open'), ('m', 'Relire la note', 'lundi', 'open');",
+    )
+    .unwrap();
+    migrations().to_latest(&mut conn).unwrap();
+    let db = Db { conn: Arc::new(Mutex::new(conn)), path: None };
+    let sources = db
+        .with(|c| {
+            let mut st = c.prepare("SELECT text, source, due_restated FROM actions ORDER BY id")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    assert_eq!(
+        sources,
+        [("Appeler le fournisseur".to_string(), "user".to_string(), 0), ("Relire la note".to_string(), "summary".to_string(), 0)]
+    );
+    db.replace_decisions_actions("m", &[], &[]).unwrap();
+    assert_eq!(db.actions("m").unwrap().iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Appeler le fournisseur"]);
+    // Noted from now on: the user's too.
+    db.add_action("m", None, "Préparer la démo", None).unwrap();
+    db.replace_decisions_actions("m", &[], &[]).unwrap();
+    assert_eq!(db.actions("m").unwrap().len(), 2);
 }
 
 /// Removing a repository takes its id out of every project's allowlist, at once; one that cannot
@@ -1069,7 +1312,7 @@ fn texts_of_another_version_are_still_read() {
 fn typed_values_are_stored_as_their_texts() {
     let db = Db::open_in_memory().unwrap();
     let column = |sql: &str| db.with(|c| c.query_row(sql, [], |r| r.get::<_, String>(0))).unwrap();
-    db.insert_meeting(&meeting("m", "Point Nova")).unwrap();
+    db.insert_meeting(&Meeting { status: "done".into(), ..meeting("m", "Point Nova") }).unwrap();
     db.add_action("m", None, "Publier la note", None).unwrap();
     let action = db.actions("m").unwrap()[0].id;
     for status in CheckStatus::ALL {
@@ -1078,7 +1321,7 @@ fn typed_values_are_stored_as_their_texts() {
     }
     for mode in CorrelationMode::ALL {
         let _withdrawn = db.delete_meeting("m").unwrap();
-        db.insert_meeting(&Meeting { correlation: Some(mode), ..meeting("m", "Point Nova") }).unwrap();
+        db.insert_meeting(&Meeting { correlation: Some(mode), status: "done".into(), ..meeting("m", "Point Nova") }).unwrap();
         assert_eq!(column("SELECT correlation FROM meetings"), mode.as_str());
     }
     for kind in JobKind::ALL {
@@ -1103,4 +1346,23 @@ fn jobs_of_an_unknown_kind_are_left_alone() {
     assert!(db.claim_job(&JobKind::ALL).unwrap().is_none());
     let status = db.with(|c| c.query_row("SELECT status FROM jobs WHERE type='traduire'", [], |r| r.get::<_, String>(0))).unwrap();
     assert_eq!(status, "pending");
+}
+
+/// Paging with `limit`/`offset` never shows a meeting twice nor skips one, even when several
+/// meetings started at the same instant (newest first, then by id).
+#[test]
+fn list_meetings_pages_are_stable_on_equal_start_times() {
+    let db = Db::open_in_memory().unwrap();
+    for id in ["b", "e", "a", "d", "c"] {
+        db.insert_meeting(&meeting(id, &format!("Point {id}"))).unwrap();
+    }
+    let page = |offset: i64| {
+        db.list_meetings(&MeetingFilter { limit: Some(2), offset: Some(offset), ..Default::default() })
+            .unwrap()
+            .into_iter()
+            .map(|m| m.meeting.id)
+            .collect::<Vec<_>>()
+    };
+    let all: Vec<String> = [0, 2, 4].into_iter().flat_map(page).collect();
+    assert_eq!(all, ["e", "d", "c", "b", "a"]);
 }

@@ -22,18 +22,27 @@ name: Release
 # workflow artifacts, with no attestation and no release.
 on:
   push:
-    tags: ["v*.*.*"]
+    # X.Y.Z only: a tag with a suffix (v0.5.0-rc1) starts nothing. There is no pre-release
+    # channel (RELEASING.md): the scripts and installers refuse a suffix.
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
     paths: [".github/workflows/release.yml"]
 
 permissions:
   contents: read
 
+# A re-run and a second push of the same tag never upload to the same draft at the same time:
+# the second one waits for the first to end.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Create the release
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -66,16 +75,14 @@ jobs:
             echo "Draft release $GITHUB_REF_NAME already exists"
             exit 0
           fi
-          # A tag with a suffix (v0.3.0-rc1) is a pre-release: never offered to installed apps.
-          PRE=""
-          case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes $PRE --title "Sténo ${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Sténo ${GITHUB_REF_NAME#v}"
 
   macos:
     name: macOS package (Apple Silicon)
     needs: release
     if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'pull_request') }}
     runs-on: macos-15
+    timeout-minutes: 45
     permissions:
       contents: write
       id-token: write
@@ -84,7 +91,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -101,9 +108,17 @@ jobs:
           # The installer signs with the same script as `make install` (covered by the
           # attestation, like the rest of the archive).
           cp scripts/local-signing.sh dist/pkg/
+          # License and third-party notices: next to the programs, and inside the app so they
+          # stay with the copy the installer puts in /Applications (before signing: the
+          # signature seals Contents/Resources).
+          cp LICENSE NOTICE.md dist/pkg/
+          cp LICENSE NOTICE.md dist/pkg/Steno.app/Contents/Resources/
           # Ad hoc signature only: the installer signs again on the user's Mac.
           codesign --force --deep --sign - dist/pkg/Steno.app
-          tar -C dist/pkg -czf "dist/$FILE" Steno.app steno local-signing.sh
+          tar -C dist/pkg -czf "dist/$FILE" Steno.app steno local-signing.sh LICENSE NOTICE.md
+          for F in LICENSE NOTICE.md Steno.app/Contents/Resources/LICENSE Steno.app/Contents/Resources/NOTICE.md; do
+            tar -tzf "dist/$FILE" | grep -qx "$F" || { echo "::error::$F is missing from the archive"; exit 1; }
+          done
           echo "file=dist/$FILE" >> "$GITHUB_OUTPUT"
       - name: Attest build provenance
         if: github.event_name == 'push'
@@ -126,6 +141,7 @@ jobs:
         with:
           name: steno-macos
           path: ${{ steps.pkg.outputs.file }}
+          retention-days: 7
 
   linux:
     name: Debian / Ubuntu package (amd64)
@@ -134,6 +150,7 @@ jobs:
     # The oldest system the README supports: the binaries need the glibc they were linked
     # against, or a newer one (tauri.conf.json declares it in the package's libc6 dependency).
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     permissions:
       contents: write
       id-token: write
@@ -142,7 +159,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -154,7 +171,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the .deb (app, sidecar, local AI helper, CLI)
         run: make deps && make deb
-      - name: Package installs and sidecar responds
+      - name: Package installs and its programs start
         id: pkg
         run: |
           # Tauri names the package after the product (Steno_X.Y.Z_amd64.deb); the release
@@ -164,7 +181,15 @@ jobs:
           mkdir -p dist
           cp target/release/bundle/deb/*.deb "$FILE"
           sudo apt-get install -y "./$FILE"
-          steno-audio --version && steno-llm --version && steno --help >/dev/null
+          # Every shared library the app and the sidecar link must be found. `steno-app
+          # --version` loads them all and exits before any window starts (no display needed).
+          if ldd /usr/bin/steno-app /usr/bin/steno-audio | grep 'not found'; then
+            echo "::error::a shared library is missing: add its package to tauri.conf.json (deb depends)"; exit 1
+          fi
+          # License and third-party notices (tauri.conf.json, deb files).
+          test -s /usr/share/doc/steno/copyright && test -s /usr/share/doc/steno/NOTICE.md \
+            || { echo "::error::the package does not install its license and NOTICE.md"; exit 1; }
+          steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
       - name: Package declares the glibc it needs and installs on every supported system
         env:
@@ -182,13 +207,14 @@ jobs:
               || { echo "::error::$(basename "$B") needs glibc $NEED: build on an older system, or raise libc6 in tauri.conf.json and MIN_GLIBC in scripts/install.sh"; exit 1; }
           done
           # Bare images of the oldest and newest supported systems: the declared dependencies
-          # are enough for the package to install and run.
+          # are enough for the package to install and run. Unlike the runner, they have no -dev
+          # package to hide a missing library: the loader names it and `steno-app` fails.
           for IMAGE in ubuntu:22.04 debian:12 ubuntu:24.04 debian:13; do
             echo "::group::$IMAGE"
             docker run --rm -v "$PWD/dist:/dist:ro" -e DEB="/dist/$(basename "$FILE")" "$IMAGE" sh -ec '
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$DEB" >/dev/null
-              steno-audio --version && steno-llm --version && steno --help >/dev/null'
+              steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null'
             echo "::endgroup::"
           done
       - name: Attest build provenance
@@ -212,12 +238,14 @@ jobs:
         with:
           name: steno-deb
           path: ${{ steps.pkg.outputs.file }}
+          retention-days: 7
 
   draft-complete:
     name: Draft ready to sign
     needs: [release, macos, linux]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       # Draft releases are only listed for tokens with write access.
       contents: write

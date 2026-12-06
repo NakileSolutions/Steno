@@ -9,11 +9,13 @@ use crate::now_iso;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-/// An action followed by its meeting's title and start.
+/// An action followed by its meeting's title and start, then the name given to its owner's
+/// speaker in that meeting (`LEFT JOIN speakers s` on the owner's label).
 fn listed_action_row(r: &Row<'_>) -> rusqlite::Result<Action> {
     let mut a = action_row(r)?;
     a.meeting_title = r.get(10)?;
     a.meeting_started_at = r.get(11)?;
+    a.owner_display_name = r.get(12)?;
     Ok(a)
 }
 
@@ -101,28 +103,144 @@ pub(super) fn replace_refs(t: &Transaction<'_>, meeting_id: &str, refs: &[Report
     Ok(())
 }
 
-/// Replaces the meeting's decisions and actions, except those a merged `.steno` file added
-/// (`merged_from`): they stay, and the new ones that are the same (`crate::share::merge::Items`) are
-/// left out.
-fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> rusqlite::Result<()> {
-    let now = now_iso();
-    let done: Vec<String> = {
-        let mut st = t.prepare("SELECT text FROM actions WHERE meeting_id=?1 AND status='done'")?;
-        let rows = st.query_map([meeting_id], |r| r.get::<_, String>(0))?;
+/// An action of the meeting a summary written again may take (`merged_from IS NULL`).
+struct HeldAction {
+    id: i64,
+    owner: Option<String>,
+    text: String,
+    /// Added by the user (`source = 'user'`): kept even when the summary leaves it out.
+    by_user: bool,
+}
+
+/// The significant words of an action's text: normalized (`crate::text::normalize`), of at least 3
+/// characters or holding a digit.
+fn action_words(text: &str) -> std::collections::BTreeSet<String> {
+    crate::text::normalize(text)
+        .split(' ')
+        .filter(|w| w.chars().count() >= 3 || w.chars().any(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Two owners that may be the same person: one is missing, or the same once normalized, or one
+/// starts with the other's words (« Léa » and « Léa Martin »).
+fn same_owner(a: Option<&str>, b: Option<&str>) -> bool {
+    let (a, b) = (crate::text::normalize(a.unwrap_or("")), crate::text::normalize(b.unwrap_or("")));
+    a.is_empty() || b.is_empty() || a == b || a.starts_with(&format!("{b} ")) || b.starts_with(&format!("{a} "))
+}
+
+/// How close an action written by a summary is to one the meeting holds, or `None` if they are two
+/// actions. Their owners may be the same person, and either their texts are the same once normalized
+/// (2.0), or they share at least 70 % of their significant words ([`action_words`], Jaccard index)
+/// with the same words holding a digit (a ticket, a date): « Publier l'export CSV » and « Publier
+/// export CSV » are one action, « Corriger APP-1234 » and « Corriger APP-1235 » two.
+fn action_match(held: &HeldAction, new: &NewAction) -> Option<f64> {
+    if !same_owner(held.owner.as_deref(), new.owner.as_deref()) {
+        return None;
+    }
+    if crate::text::normalize(&held.text) == crate::text::normalize(&new.text) {
+        return Some(2.0);
+    }
+    let (a, b) = (action_words(&held.text), action_words(&new.text));
+    let numbered =
+        |w: &std::collections::BTreeSet<String>| w.iter().filter(|x| x.chars().any(|c| c.is_ascii_digit())).cloned().collect::<Vec<_>>();
+    if a.is_empty() || b.is_empty() || numbered(&a) != numbered(&b) {
+        return None;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "word counts of one action")]
+    let score = a.intersection(&b).count() as f64 / a.union(&b).count() as f64;
+    (score >= 0.7).then_some(score)
+}
+
+/// The meeting's actions written by a summary become `actions` (those a merged file added aside),
+/// keeping the user's progress (issue #188). Each new action takes the row it matches best
+/// ([`action_match`], each row taken once): the row keeps its id and status ("done"), takes the new
+/// wording, owner (when one is given) and due date, except a due date a later meeting moved
+/// (`due_restated`), and loses the agent's check, as a new row would. The other new actions are
+/// inserted; the rows left over are deleted, except those the user added (`source = 'user'`).
+fn replace_actions<'a>(t: &Transaction<'_>, meeting_id: &str, actions: impl Iterator<Item = &'a NewAction>) -> rusqlite::Result<()> {
+    let held: Vec<HeldAction> = {
+        let mut st =
+            t.prepare("SELECT id, owner, COALESCE(text, ''), source FROM actions WHERE meeting_id=?1 AND merged_from IS NULL ORDER BY id")?;
+        let rows = st.query_map([meeting_id], |r| {
+            Ok(HeldAction { id: r.get(0)?, owner: r.get(1)?, text: r.get(2)?, by_user: r.get::<_, String>(3)? == "user" })
+        })?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    let (merged_decisions, merged_actions) = (merged_items(t, "decisions", meeting_id)?, merged_items(t, "actions", meeting_id)?);
-    t.execute("DELETE FROM decisions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
-    t.execute("DELETE FROM actions WHERE meeting_id=?1 AND merged_from IS NULL", [meeting_id])?;
-    for d in decisions.iter().filter(|d| !merged_decisions.has(d)) {
-        t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?;
+    let actions: Vec<&NewAction> = actions.collect();
+    // Best pairs first; on a tie, the earlier action and row.
+    let mut pairs: Vec<(f64, usize, usize)> = actions
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| held.iter().enumerate().filter_map(move |(j, h)| action_match(h, a).map(|s| (s, i, j))))
+        .collect();
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    let (mut row_of, mut taken) = (vec![None; actions.len()], vec![false; held.len()]);
+    for (_, i, j) in pairs {
+        if row_of[i].is_none() && !taken[j] {
+            row_of[i] = Some(held[j].id);
+            taken[j] = true;
+        }
     }
-    for NewAction { owner, text, due } in actions.iter().filter(|a| !merged_actions.has(&a.text)) {
-        let status = if done.iter().any(|d| d == text) { "done" } else { "open" };
-        t.execute(
-            "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,?5)",
-            params![meeting_id, owner, text, due, status],
-        )?;
+    for (h, _) in held.iter().zip(&taken).filter(|(h, taken)| !**taken && !h.by_user) {
+        t.execute("DELETE FROM actions WHERE id=?1", [h.id])?;
+    }
+    for (NewAction { owner, text, due }, row) in actions.iter().zip(row_of) {
+        match row {
+            Some(id) => t.execute(
+                "UPDATE actions SET owner=COALESCE(?2, owner), text=?3, due=CASE WHEN due_restated=0 THEN ?4 ELSE due END, \
+                 check_status=NULL, check_evidence=NULL, check_url=NULL, checked_at=NULL WHERE id=?1",
+                params![id, owner, text, due],
+            )?,
+            None => t.execute(
+                "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,'open')",
+                params![meeting_id, owner, text, due],
+            )?,
+        };
+    }
+    Ok(())
+}
+
+/// Replaces the meeting's decisions and actions, except those a merged `.steno` file added
+/// (`merged_from`): they stay, and the new ones that are the same (`crate::share::merge::Items`) are
+/// left out. A decision written again keeps its row (see [`replace_decisions`]).
+fn replace_decisions_actions(t: &Transaction<'_>, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> rusqlite::Result<()> {
+    let now = now_iso();
+    let (merged_decisions, merged_actions) = (merged_items(t, "decisions", meeting_id)?, merged_items(t, "actions", meeting_id)?);
+    replace_decisions(t, meeting_id, decisions.iter().filter(|d| !merged_decisions.has(d)), &now)?;
+    replace_actions(t, meeting_id, actions.iter().filter(|a| !merged_actions.has(&a.text)))?;
+    Ok(())
+}
+
+/// The meeting's decisions become `decisions` (those a merged file added aside). Each one takes the
+/// first row left whose text is the same once normalized (`crate::text::normalize`): the row keeps
+/// its id, date and the mark of a later meeting that replaced it (`replaced_in`), and takes the new
+/// wording. The others are inserted, and the rows left over are deleted.
+fn replace_decisions<'a>(
+    t: &Transaction<'_>,
+    meeting_id: &str,
+    decisions: impl Iterator<Item = &'a String>,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let mut left: Vec<(i64, String)> = {
+        let mut st = t.prepare("SELECT id, COALESCE(text, '') FROM decisions WHERE meeting_id=?1 AND merged_from IS NULL ORDER BY id")?;
+        let rows = st.query_map([meeting_id], |r| Ok((r.get::<_, i64>(0)?, crate::text::normalize(&r.get::<_, String>(1)?))))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let kept: Vec<(&String, Option<i64>)> = decisions
+        .map(|d| {
+            let key = crate::text::normalize(d);
+            (d, left.iter().position(|(_, k)| *k == key).map(|i| left.remove(i).0))
+        })
+        .collect();
+    for (id, _) in left {
+        t.execute("DELETE FROM decisions WHERE id=?1", [id])?;
+    }
+    for (d, id) in kept {
+        match id {
+            Some(id) => t.execute("UPDATE decisions SET text=?2 WHERE id=?1", params![id, d])?,
+            None => t.execute("INSERT INTO decisions (meeting_id, text, created_at) VALUES (?1,?2,?3)", params![meeting_id, d, now])?,
+        };
     }
     Ok(())
 }
@@ -162,7 +280,10 @@ impl Db {
             super::privacy::require_readable(t, s.scope)?;
             let version = save_report(t, s.meeting_id, s.markdown, s.provider, s.model, false)?;
             for ContinuedAction { id, text, due } in s.continued {
-                t.execute("UPDATE actions SET due=?3 WHERE id=?1 AND COALESCE(text, '')=?2 AND status='open'", params![id, text, due])?;
+                t.execute(
+                    "UPDATE actions SET due=?3, due_restated=1 WHERE id=?1 AND COALESCE(text, '')=?2 AND status='open'",
+                    params![id, text, due],
+                )?;
             }
             replace_decisions_actions(t, s.meeting_id, s.decisions, s.actions)?;
             set_replaced_decisions(t, s.meeting_id, s.replaced)?;
@@ -246,16 +367,18 @@ impl Db {
 
     // ---------------------------------------------------------------- décisions et actions
 
-    /// Remplace décisions et actions d'une réunion en conservant l'état « fait »
-    /// des actions dont le texte n'a pas changé.
+    /// Replaces a meeting's decisions and the actions its summary wrote, keeping the user's progress
+    /// on those actions: done marks, due dates a later meeting moved, actions the user noted.
     pub fn replace_decisions_actions(&self, meeting_id: &str, decisions: &[String], actions: &[NewAction]) -> Result<()> {
         self.tx(|t| replace_decisions_actions(t, meeting_id, decisions, actions))
     }
 
+    /// Adds an action the user noted (by voice or typed while listening): a summary written again
+    /// keeps it (`source = 'user'`).
     pub(crate) fn add_action(&self, meeting_id: &str, owner: Option<&str>, text: &str, due: Option<&str>) -> Result<i64> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO actions (meeting_id, owner, text, due, status) VALUES (?1,?2,?3,?4,'open')",
+                "INSERT INTO actions (meeting_id, owner, text, due, status, source) VALUES (?1,?2,?3,?4,'open','user')",
                 params![meeting_id, owner, text, due],
             )?;
             Ok(c.last_insert_rowid())
@@ -275,6 +398,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: None,
                 })
             })?;
             rows.collect()
@@ -285,9 +409,9 @@ impl Db {
     pub fn list_decisions(&self, since: Option<&str>, project_id: Option<i64>) -> Result<Vec<Decision>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
+                "SELECT d.id, d.meeting_id, d.text, m.started_at, d.replaced_in, d.replaced_by, m.title FROM decisions d JOIN meetings m ON m.id=d.meeting_id \
                  WHERE (?1 IS NULL OR m.started_at >= ?1) AND (?2 IS NULL OR m.project_id = ?2) \
-                 ORDER BY m.started_at DESC, d.id",
+                 ORDER BY unixepoch(m.started_at) DESC, d.id",
             )?;
             let rows = st.query_map(params![since, project_id], |r| {
                 Ok(Decision {
@@ -297,6 +421,7 @@ impl Db {
                     created_at: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
                     replaced_in: r.get(4)?,
                     replaced_by: r.get::<_, Option<String>>(4)?.and(r.get(5)?),
+                    meeting_title: r.get(6)?,
                 })
             })?;
             rows.collect()
@@ -311,8 +436,8 @@ impl Db {
                 "SELECT d.id, d.text, m.started_at FROM decisions d JOIN meetings m ON m.id = d.meeting_id \
                  WHERE m.project_id = ?1 AND m.id <> ?2 AND m.confidential = 0 \
                    AND (d.replaced_in IS NULL OR d.replaced_in = ?2) AND COALESCE(d.text, '') <> '' \
-                   AND m.started_at < (SELECT started_at FROM meetings WHERE id = ?2) \
-                 ORDER BY m.started_at DESC, d.id LIMIT 30",
+                   AND unixepoch(m.started_at) < (SELECT unixepoch(started_at) FROM meetings WHERE id = ?2) \
+                 ORDER BY unixepoch(m.started_at) DESC, d.id LIMIT 30",
             )?;
             let rows = st.query_map(params![project_id, meeting_id], |r| {
                 Ok(CarriedDecision { id: r.get(0)?, text: r.get(1)?, meeting_start: r.get(2)? })
@@ -349,9 +474,10 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
-                 m.title, m.started_at \
+                 m.title, m.started_at, s.display_name \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
-                 WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY m.started_at DESC, a.id",
+                 LEFT JOIN speakers s ON s.meeting_id=a.meeting_id AND s.label=a.owner \
+                 WHERE a.status='open' AND m.project_id=?1 AND m.confidential=0 ORDER BY unixepoch(m.started_at) DESC, a.id",
             )?;
             let rows = st.query_map([project_id], listed_action_row)?;
             rows.collect()
@@ -362,14 +488,15 @@ impl Db {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT a.id, a.meeting_id, a.owner, a.text, a.due, a.status, a.check_status, a.check_evidence, a.check_url, a.checked_at, \
-                 m.title, m.started_at \
+                 m.title, m.started_at, s.display_name \
                  FROM actions a JOIN meetings m ON m.id=a.meeting_id \
+                 LEFT JOIN speakers s ON s.meeting_id=a.meeting_id AND s.label=a.owner \
                  WHERE (?1 IS NULL OR a.status=?1) \
                    AND (?2 IS NULL OR a.owner LIKE '%' || ?2 || '%') \
                    AND (?3 IS NULL OR m.started_at >= ?3) \
                    AND (?4 IS NULL OR substr(m.started_at,1,10) <= ?4) \
                    AND (?5 IS NULL OR m.project_id = ?5) \
-                 ORDER BY a.status='done', m.started_at DESC, a.id",
+                 ORDER BY a.status='done', unixepoch(m.started_at) DESC, a.id",
             )?;
             let rows = st.query_map(params![f.status, f.owner, f.from, f.to, f.project_id], listed_action_row)?;
             rows.collect()

@@ -1,7 +1,7 @@
 // Logique pure autour de l'écoute : jamais de démarrage ni d'arrêt automatique,
 // seulement des propositions (appel détecté dans une app de visio) et des rappels (comment arrêter).
 
-import type { CallApp, LiveCall, LiveState, Settings, VoiceVerbs } from './types';
+import type { CallApp, LiveCall, LiveState, Permissions, Settings, VoiceVerbs } from './types';
 import { normalizeAgentSettings } from './agents';
 import { i18n, t, tk, type Lang } from './i18n.svelte';
 import { platform as currentPlatform, type Platform } from './platform';
@@ -12,6 +12,10 @@ const STOP_VERBS: Record<Lang, string[]> = {
   en: ['stop listening', 'end the meeting'],
 };
 
+/** Built-in search and note verbs of each interface language, as in the core's defaults. */
+const SEARCH_VERBS: Record<Lang, string[]> = { fr: ['cherche', 'recherche', 'regarde', 'trouve'], en: ['search', 'find', 'look up', 'look for'] };
+const NOTE_VERBS: Record<Lang, string[]> = { fr: ['note', 'ajoute une action', 'retiens'], en: ['take a note', 'add an action', 'remember'] };
+
 /** Stop verb shown when none is set, in the interface language. */
 export function defaultStopVerb(): string {
   return STOP_VERBS[i18n.lang][0];
@@ -20,6 +24,30 @@ export function defaultStopVerb(): string {
 /** L'écoute est en cours (ou en pause) : il y a quelque chose à arrêter. */
 export function isListening(s: Pick<LiveState, 'state'>): boolean {
   return s.state === 'listening' || s.state === 'paused';
+}
+
+/** What a screen reader announces about the listening (`LiveAnnouncer`). */
+export type LiveSnapshot = Pick<LiveState, 'state' | 'sidecar'> & { micGone: boolean };
+
+/** The audio is down during a meeting (starting up with it is not a failure). */
+const audioDown = (s: LiveSnapshot) => isListening(s) && s.sidecar !== 'running' && s.sidecar !== 'starting';
+
+/**
+ * Sentence to announce when the listening changed between two live states, or `null`.
+ * The state can change without the user touching the window (voice command, shortcut,
+ * menu bar, audio failure): a screen reader user must be told (WCAG 4.1.3).
+ */
+export function liveAnnouncement(prev: LiveSnapshot, next: LiveSnapshot): string | null {
+  const said: string[] = [];
+  if (prev.state !== next.state) {
+    if (next.state === 'listening') said.push(prev.state === 'paused' ? t('Écoute reprise.') : t('Écoute démarrée.'));
+    else if (next.state === 'paused') said.push(t('Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.'));
+    else if (isListening(prev)) said.push(next.state === 'processing' ? t('Écoute arrêtée : compte rendu en préparation.') : t('Écoute arrêtée.'));
+  }
+  if (!audioDown(prev) && audioDown(next)) said.push(t('Audio indisponible : rien n’est transcrit.'));
+  else if (audioDown(prev) && isListening(next) && next.sidecar === 'running') said.push(t('Audio rétabli.'));
+  if (isListening(next) && next.micGone && !(prev.micGone && isListening(prev))) said.push(t('Micro choisi débranché : micro par défaut utilisé.'));
+  return said.length ? said.join(' ') : null;
 }
 
 // ---------- Apps de visio (contracts.md §4 `audio.call_apps`) ----------
@@ -72,6 +100,16 @@ export const defaultCallApps = (): CallApp[] => DEFAULT_CALL_APPS.map((a) => ({ 
 /** App de la liste par défaut (non supprimable, seulement désactivable). */
 export const isBuiltinCallApp = (id: string): boolean => DEFAULT_CALL_APPS.some((a) => a.id === id);
 
+/**
+ * Name of a call app to display. The core saves the built-in apps with their French names, so a
+ * built-in app whose name was never edited is shown in the interface language; a renamed one, or
+ * an added one, is shown as typed.
+ */
+export function callAppName(app: Pick<CallApp, 'id' | 'name'>): string {
+  const builtin = DEFAULT_CALL_APPS.find((a) => a.id === app.id);
+  return builtin && app.name === builtin.name ? t(builtin.name) : app.name;
+}
+
 type Apps = readonly CallApp[] | null | undefined;
 const findApp = (id: string | null | undefined, apps: Apps) => (id ? (apps ?? DEFAULT_CALL_APPS).find((a) => a.id === id) : undefined);
 
@@ -86,7 +124,8 @@ export function isBrowserApp(id: string | null | undefined, apps?: Apps): boolea
  * de l'app (réglages, puis nom transmis par le cœur, puis identifiant).
  */
 export function callAppShortName(id: string | null | undefined, appName?: string | null, apps?: Apps): string {
-  const name = findApp(id, apps)?.name?.trim() || appName?.trim() || findApp(id, DEFAULT_CALL_APPS)?.name || id?.trim() || '';
+  const shown = (n: string | null | undefined) => (n?.trim() ? callAppName({ id: id ?? '', name: n.trim() }) : '');
+  const name = shown(findApp(id, apps)?.name) || shown(appName) || shown(findApp(id, DEFAULT_CALL_APPS)?.name) || id?.trim() || '';
   if (id === 'teams' || /^microsoft teams$/i.test(name)) return 'Teams';
   return name || t('visio');
 }
@@ -303,6 +342,14 @@ const NAME_ORDER = ['Ctrl', 'Alt', 'Maj', 'Super'];
 const TRANSLATED_KEYS = [tk('Maj'), tk('Super'), tk('Espace'), tk('Entrée'), tk('Échap')];
 
 /**
+ * Whether the app's global shortcuts do something: not under Wayland, nor when the app could not
+ * register them (`global_shortcuts === false`). Unknown (`null`, older core, macOS): assumed usable.
+ */
+export function globalShortcutsUsable(p: Pick<Permissions, 'session' | 'global_shortcuts'> | null | undefined): boolean {
+  return p?.global_shortcuts !== false && p?.session !== 'wayland';
+}
+
+/**
  * « Ctrl+Alt+S » → « ⌃⌥S » sur Mac (notation macOS, modificateurs dans l'ordre d'Apple),
  * « Ctrl+Alt+S » sous Linux (noms traduits : « Maj », « Espace »…).
  */
@@ -342,9 +389,23 @@ export function formatShortcut(accel: string | null | undefined, p: Platform = c
  * languages, French first); otherwise the first configured verb, then the language's default.
  */
 export function stopPhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.stop, STOP_VERBS);
+}
+
+/** Voice search phrase: « Sténo, cherche » / "Sténo, search", chosen like `stopPhrase`. */
+export function searchPhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.search, SEARCH_VERBS);
+}
+
+/** Voice note phrase: « Sténo, note » / "Sténo, take a note", chosen like `stopPhrase`. */
+export function notePhrase(wakeWord: string | null | undefined, verbs?: Partial<VoiceVerbs> | null): string {
+  return voicePhrase(wakeWord, verbs?.note, NOTE_VERBS);
+}
+
+function voicePhrase(wakeWord: string | null | undefined, verbs: string[] | undefined, builtin: Record<Lang, string[]>): string {
   const w = wakeWord?.trim() || 'Sténo';
-  const configured = (verbs?.stop ?? []).map((x) => x.trim().replace(/'/g, '’')).filter(Boolean);
-  const own = STOP_VERBS[i18n.lang];
-  const v = configured.find((x) => own.includes(x.toLowerCase())) ?? configured[0] ?? defaultStopVerb();
+  const configured = (verbs ?? []).map((x) => x.trim().replace(/'/g, '’')).filter(Boolean);
+  const own = builtin[i18n.lang];
+  const v = configured.find((x) => own.includes(x.toLowerCase())) ?? configured[0] ?? own[0];
   return `${w}, ${v}`;
 }

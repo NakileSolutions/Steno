@@ -5,7 +5,7 @@ use crate::AppState;
 use steno_core::doctor::DoctorItem;
 use tauri::{AppHandle, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_update_status(st: State<'_, AppState>) -> steno_core::updates::UpdateStatus {
     st.core.update_status()
 }
@@ -24,14 +24,16 @@ pub(crate) async fn install_update(window: tauri::WebviewWindow, st: State<'_, A
 }
 
 /// Redémarre l'app (nouvelle version installée par `make install`).
+/// Asynchronous: the restart waits for the core to wind down on Tauri's runtime, as "Quit
+/// Sténo" does (`crate::restart`); the answer comes back before the app restarts.
 #[tauri::command]
-pub(crate) fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
+pub(crate) async fn restart_app(window: tauri::WebviewWindow, app: AppHandle, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     if st.core.db().live_meeting().map_err(er)?.is_some() {
         return Err(e("une réunion est en cours : redémarrez après la réunion"));
     }
-    crate::shutdown_core(&app);
-    app.restart();
+    crate::restart(&app);
+    Ok(())
 }
 
 /// Impression de la fenêtre principale (« Enregistrer au format PDF » dans la fenêtre système).
@@ -67,19 +69,19 @@ pub(crate) async fn get_permissions(st: State<'_, AppState>) -> R<steno_core::pe
     tauri::async_runtime::spawn_blocking(move || core.permissions()).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn request_permission(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
     main_window_only(&window)?;
     st.core.request_permission(&kind).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn open_permission_settings(window: tauri::WebviewWindow, st: State<'_, AppState>, kind: String) -> R<()> {
     main_window_only(&window)?;
     st.core.open_permission_settings(&kind).map_err(er)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn complete_onboarding(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<()> {
     main_window_only(&window)?;
     st.core.complete_onboarding().map_err(er)

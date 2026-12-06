@@ -1,6 +1,7 @@
 <script lang="ts">
   // Mises à jour : version installée, dernière version publiée et ses notes, installation
   // (depuis les sources, ou version précompilée vérifiée), redémarrage.
+  import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import { api } from '../../lib/api';
   import type { Settings } from '../../lib/types';
   import { updates, initUpdates } from '../../lib/updates.svelte';
@@ -83,18 +84,12 @@
   {/if}
 </div>
 
-<div class="field">
-  <div class="field-label">{t('Vérification')}<span class="hint">{t('Au démarrage, puis toutes les 6 heures.')}</span></div>
-  <div class="field-body">
+<SettingsRow label={t('Vérification des mises à jour')} hint={t('Au démarrage, puis toutes les 6 heures.')}>
     <label class="check toggle"><span>{t('Vérifier les nouvelles versions')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.updates!.check} /></label>
-  </div>
-</div>
-<div class="field">
-  <div class="field-label">{t('Installation automatique')}<span class="hint">{t('Jamais pendant une réunion. Le redémarrage reste à votre initiative.')}</span></div>
-  <div class="field-body">
+</SettingsRow>
+<SettingsRow label={t('Installation automatique')} hint={t('Jamais pendant une réunion. Le redémarrage reste à votre initiative.')}>
     <label class="check toggle"><span>{t('Installer les nouvelles versions automatiquement')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.updates!.auto_install} disabled={!settings.updates!.check} /></label>
-  </div>
-</div>
+</SettingsRow>
 
 <style>
   .intro { margin: 20px 0 14px; line-height: 1.5; }

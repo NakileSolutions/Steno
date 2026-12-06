@@ -1,11 +1,12 @@
 <script lang="ts">
   // Contexte d'une réunion pour le compte rendu : texte libre, format de sortie et documents
   // joints. Utilisé à l'arrêt de l'écoute, pendant la réunion et sur la page de la réunion.
-  // Le texte est enregistré à la sortie du champ (et par `flush()` avant un arrêt).
-  import { onMount } from 'svelte';
+  // The text is saved after a pause in typing, on leaving the field, when the editor goes away
+  // (a shortcut or a route change can remove it without a blur) and by `flush()` before a stop.
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '../api';
   import type { ContextFile, MeetingContext, ReportTemplate, Settings } from '../types';
-  import { toastError } from '../ui.svelte';
+  import { refocusList, toastError } from '../ui.svelte';
   import Icon from './Icon.svelte';
   import { t, tk } from '../i18n.svelte';
 
@@ -20,6 +21,8 @@
   let text = $state('');
   let uploading = $state(0);
   let input: HTMLInputElement | undefined = $state();
+  let root: HTMLElement | undefined = $state();
+  let addButton: HTMLButtonElement | undefined = $state();
   let creating = $state(false);
   let newName = $state('');
   let newInstr = $state('');
@@ -42,16 +45,33 @@
   const defaultName = $derived(templates.find((x) => x.id === defaultTemplate)?.name ?? t('Standard'));
   const current = $derived(templates.find((x) => x.id === (ctx?.template ?? inherited?.id ?? defaultTemplate)));
 
-  async function save(template = ctx?.template ?? null) {
-    if (!ctx) return;
-    if (text.trim() === ctx.text && template === ctx.template) return;
-    try {
-      ctx = await api.setMeetingContext(meetingId, text, template);
-      onchange?.(ctx);
-    } catch (e) {
-      toastError(e);
-    }
+  // Saves are sent one at a time, each with the text as it is when its turn comes: an older
+  // save can never land after a newer one.
+  let queue: Promise<void> = Promise.resolve();
+  function save(template?: string | null): Promise<void> {
+    clearTimeout(timer);
+    const run = queue.then(async () => {
+      if (!ctx) return;
+      const tpl = template === undefined ? ctx.template : template;
+      if (text.trim() === ctx.text && tpl === ctx.template) return;
+      try {
+        ctx = await api.setMeetingContext(meetingId, text, tpl);
+        onchange?.(ctx);
+      } catch (e) {
+        toastError(e);
+      }
+    });
+    queue = run;
+    return run;
   }
+
+  // While typing: saved once the user pauses.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function saveSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(() => void save(), 1000);
+  }
+  onDestroy(() => void save());
 
   /** Enregistre le texte en cours de saisie (avant un arrêt d'écoute, par exemple). */
   export async function flush(): Promise<void> {
@@ -104,8 +124,11 @@
     if (!ctx) return;
     try {
       await api.deleteContextFile(id);
+      const index = ctx.files.findIndex((f) => f.id === id);
       ctx.files = ctx.files.filter((f) => f.id !== id);
       onchange?.(ctx);
+      // The focused button went with its document: focus the next one's, else "Ajouter des documents".
+      await refocusList(root, '[data-remove]', index, addButton);
     } catch (e) {
       toastError(e);
     }
@@ -115,13 +138,14 @@
     n < 1024 ? t('{n} o', { n }) : n < 1048576 ? t('{n} Ko', { n: Math.round(n / 1024) }) : t('{n} Mo', { n: (n / 1048576).toFixed(1) });
 </script>
 
-<div class="ctx" class:compact>
+<div class="ctx" class:compact bind:this={root}>
   <label class="lbl" for="ctx-text-{meetingId}">{t('Contexte')} <span class="faint">{t('facultatif')}</span></label>
   <textarea
     id="ctx-text-{meetingId}"
     class="input"
     rows={compact ? 3 : 4}
     bind:value={text}
+    oninput={saveSoon}
     onblur={() => save()}
     placeholder={t('De quoi parle la réunion, quel projet, ce qu’il faut surveiller… Ex. « Point Nova : vérifier la TVA belge (19 % dans la règle actuelle) ».')}
     disabled={!ctx}
@@ -140,13 +164,13 @@
           <span class="badge outline">{KIND_LABEL[f.kind] ? t(KIND_LABEL[f.kind]) : f.kind}</span>
           <span class="faint small tnum">{size(f.size)}</span>
           {#if f.truncated}<span class="badge warn" title={t('Document long : seul le début est lu par l’IA')}>{t('extrait')}</span>{/if}
-          <button class="btn ghost sm icon" onclick={() => removeFile(f.id)} title={t('Retirer ce document')} aria-label={t('Retirer {name}', { name: f.name })}><Icon name="x" size={13} /></button>
+          <button class="btn ghost sm icon" data-remove onclick={() => removeFile(f.id)} title={t('Retirer ce document')} aria-label={t('Retirer {name}', { name: f.name })}><Icon name="x" size={13} /></button>
         </li>
       {/each}
     </ul>
   {/if}
   <div class="row">
-    <button class="btn sm" onclick={() => input?.click()} disabled={!ctx || uploading > 0}>
+    <button class="btn sm" bind:this={addButton} onclick={() => input?.click()} disabled={!ctx || uploading > 0}>
       {#if uploading}<span class="spin" aria-hidden="true"></span>{t('Lecture…')}{:else}<Icon name="paperclip" size={14} />{t('Ajouter des documents')}{/if}
     </button>
     <input bind:this={input} type="file" multiple accept={ACCEPT} hidden onchange={(e) => addFiles(e.currentTarget.files)} />

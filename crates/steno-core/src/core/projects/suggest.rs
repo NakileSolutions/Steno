@@ -46,8 +46,10 @@ impl Core {
                 ProjectSuggestion { key, name, project_id, meetings }
             })
             .collect();
-        // Largest series first, then the most recently held.
-        out.sort_by(|a, b| b.meetings.len().cmp(&a.meetings.len()).then_with(|| b.meetings[0].started_at.cmp(&a.meetings[0].started_at)));
+        // Largest series first, then the most recently held (instants: the offsets may differ).
+        let latest =
+            |s: &ProjectSuggestion| s.meetings.first().and_then(|m| steno_protocol::parse_rfc3339(&m.started_at)).map(|t| t.timestamp());
+        out.sort_by(|a, b| b.meetings.len().cmp(&a.meetings.len()).then_with(|| latest(b).cmp(&latest(a))));
         out.truncate(MAX_SUGGESTIONS);
         Ok(out)
     }

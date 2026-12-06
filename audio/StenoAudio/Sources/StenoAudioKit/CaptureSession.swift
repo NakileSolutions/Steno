@@ -61,6 +61,7 @@ final class CaptureSession {
     private let meter: LevelMeter
     private let levels: LevelEmitter
     private let errorLimiter = RateLimiter(interval: 30)
+    private let recordingReported = OnceFlag()
 
     private let meResampler = Resampler()
     private let themResampler = Resampler()
@@ -103,6 +104,8 @@ final class CaptureSession {
 
         var meWav: WavWriter?
         var themWav: WavWriter?
+        /// Message of the `recording_failed` error when the files cannot be created.
+        var notRecorded: String?
         if config.keepAudio {
             if let dir = config.audioDir {
                 do {
@@ -112,9 +115,14 @@ final class CaptureSession {
                     Log.info("audio conservé dans \(dir.path)")
                 } catch {
                     Log.error("impossible de créer les WAV dans \(dir.path) : \(error)")
+                    // No half recording: both files or none.
+                    meWav = nil
+                    themWav = nil
+                    notRecorded = WavWriter.notRecordedMessage("\(error)")
                 }
             } else {
                 Log.warn("keep_audio sans audio_dir : aucun fichier audio ne sera écrit")
+                notRecorded = WavWriter.notRecordedMessage("aucun dossier audio : audio_dir")
             }
         }
 
@@ -134,44 +142,40 @@ final class CaptureSession {
                 onSegment: { utterance, text, speaker in
                     self?.emitSegment(utterance, channel: channel, text: text, speaker: speaker)
                 },
-                onError: { code, message in self?.reportError(code, message, recoverable: true) }
+                onError: { code, message in
+                    if code == .recordingFailed {
+                        self?.reportRecordingFailed(message)
+                    } else {
+                        self?.reportError(code, message, recoverable: true)
+                    }
+                }
             )
         }
         mePipeline = makePipeline(.me, meWav)
         themPipeline = makePipeline(.them, themWav)
+        if let notRecorded { reportRecordingFailed(notRecorded) }
+    }
+
+    /// The two channels' files usually fail together (disk full): the user is told once per
+    /// session, and listening goes on.
+    private func reportRecordingFailed(_ message: String) {
+        guard recordingReported.claim() else { return }
+        output.send(.error(code: .recordingFailed, message: message, recoverable: true))
     }
 
     // MARK: Cycle de vie
 
-    func start(tapSource initial: TapSource) async {
+    /// `micPermission` is the microphone authorization as it stands: `.unknown` (the user has
+    /// not answered the macOS prompt yet) starts everything but the microphone, which the
+    /// controller starts with `startMic` once the answer comes.
+    func start(tapSource initial: TapSource, micPermission: PermissionValue) {
         mePipeline.start()
         themPipeline.start()
         levels.start()
 
         // Micro (canal « me »).
-        let micPermission = await PermissionsTracker.requestMicrophoneIfNeeded()
-        if micPermission == .denied {
-            reportError(.micDenied, "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", recoverable: false)
-        } else {
-            let mic = MicCapture(voiceProcessing: !config.room, inputDevice: config.inputDevice) { [weak self] samples, rate in
-                self?.handleMicSamples(samples, sampleRate: rate)
-            }
-            mic.onDeviceMissing = { [weak self] uid in
-                // Pas de limiteur : MicCapture ne signale qu'une fois par absence.
-                self?.output.send(.error(code: .deviceMissing, message: DeviceMessages.inputMissing(uid), recoverable: true))
-            }
-            mic.onPersistentFailure = { [weak self] error in
-                self?.reportError(.deviceChanged, "Micro indisponible après un changement de périphérique (\(error)). Nouvel essai toutes les 5 s.", recoverable: true)
-            }
-            do {
-                try mic.start()
-                self.mic = mic
-            } catch {
-                reportError(.deviceChanged, "Démarrage du micro impossible : \(error)", recoverable: true)
-                // On garde l'objet : il réessaiera au prochain changement de périphérique.
-                self.mic = mic
-                mic.restartNow(reason: "échec au démarrage")
-            }
+        if micPermission != .unknown {
+            startMic(permission: micPermission, inputDevice: config.inputDevice)
         }
 
         // Tap (canal « them ») : aucun en présentiel.
@@ -218,6 +222,34 @@ final class CaptureSession {
             Log.info("réveil du Mac : recréation du micro et du tap")
             self.mic?.restartNow(reason: "réveil")
             self.tapQueue.async { self.reconcileTap(force: true, reason: "réveil") }
+        }
+    }
+
+    /// Opens the microphone (`me` channel), or reports `mic_denied`. Called once per session.
+    /// `inputDevice`: microphone UID (nil = system default).
+    func startMic(permission micPermission: PermissionValue, inputDevice: String?) {
+        if micPermission == .denied {
+            reportError(.micDenied, "Accès au micro refusé : autorisez Sténo dans Réglages Système › Confidentialité et sécurité › Micro.", recoverable: false)
+        } else {
+            let mic = MicCapture(voiceProcessing: !config.room, inputDevice: inputDevice) { [weak self] samples, rate in
+                self?.handleMicSamples(samples, sampleRate: rate)
+            }
+            mic.onDeviceMissing = { [weak self] uid in
+                // Pas de limiteur : MicCapture ne signale qu'une fois par absence.
+                self?.output.send(.error(code: .deviceMissing, message: DeviceMessages.inputMissing(uid), recoverable: true))
+            }
+            mic.onPersistentFailure = { [weak self] error in
+                self?.reportError(.deviceChanged, "Micro indisponible après un changement de périphérique (\(error)). Nouvel essai toutes les 5 s.", recoverable: true)
+            }
+            do {
+                try mic.start()
+                self.mic = mic
+            } catch {
+                reportError(.deviceChanged, "Démarrage du micro impossible : \(error)", recoverable: true)
+                // On garde l'objet : il réessaiera au prochain changement de périphérique.
+                self.mic = mic
+                mic.restartNow(reason: "échec au démarrage")
+            }
         }
     }
 

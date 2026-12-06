@@ -4,7 +4,8 @@
   import { api, onEvent, onResync } from '../lib/api';
   import { router, href, setQuery } from '../lib/router.svelte';
   import type { Request, SearchHit } from '../lib/types';
-  import { cleanSnippet, debounce, highlight, shortDate, time, dayLabel } from '../lib/format';
+  import { cleanSnippet, debounce, highlight, requestAnnouncement, shortDate, time, dayLabel } from '../lib/format';
+  import { prefs } from '../lib/prefs.svelte';
   import { toastError } from '../lib/ui.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
@@ -19,6 +20,8 @@
   let hits = $state<SearchHit[]>([]);
   let searched = $state('');
   let aiReq = $state<Request | null>(null);
+  /** Read out by screen readers when the AI answers or fails (#289). */
+  let aiAnnouncement = $state('');
   let input: HTMLInputElement | undefined = $state();
 
   // Each call to `run` takes a number: an answer (hits or error) is only shown if no newer
@@ -67,7 +70,10 @@
     input?.focus();
     const uns = [
       onEvent('steno://request', (r) => {
-        if (aiReq && r.id === aiReq.id) aiReq = r;
+        if (aiReq && r.id === aiReq.id) {
+          aiAnnouncement = requestAnnouncement(aiReq, r) ?? aiAnnouncement;
+          aiReq = r;
+        }
       }),
       // The answer may have arrived while the event stream was down.
       onResync(() => void refreshAiReq()),
@@ -80,7 +86,10 @@
     if (!id) return;
     try {
       const r = (await api.recentRequests(200)).find((x) => x.id === id);
-      if (r && aiReq?.id === id) aiReq = r;
+      if (r && aiReq?.id === id) {
+        aiAnnouncement = requestAnnouncement(aiReq, r) ?? aiAnnouncement;
+        aiReq = r;
+      }
     } catch {
       // The next event or reconnection updates it.
     }
@@ -91,19 +100,40 @@
     if (router.route.query.request) setQuery({ request: null });
   }
 
+  // A question being sent: a second click before the core answers would queue it twice.
+  let sending = $state(false);
   async function askAi() {
     const q = query.trim();
-    if (!q) return;
+    if (!q || sending) return;
+    sending = true;
     try {
       aiReq = await api.askHistory(q, scope);
+      // Refused at once (read-only policy, confidential project): said now, not again on its event.
+      aiAnnouncement = requestAnnouncement(undefined, aiReq) ?? '';
     } catch (e) {
       toastError(e);
+    } finally {
+      sending = false;
     }
   }
 
   const groups = $derived(groupHits(hits));
   const range = $derived(dateRange(groups));
   const capped = $derived(searchCapped(hits));
+  // Said by screen readers once a search answered (`searched` and `hits` change together).
+  const resultsStatus = $derived(
+    !searched
+      ? ''
+      : hits.length
+        ? `${tn(hits.length, '{n} résultat', '{n} résultats')} ${tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}`
+        : t('Aucun résultat pour « {q} ».', { q: searched }),
+  );
+
+  /** A report excerpt opens the report; a sentence opens the transcript at that sentence. */
+  function hitLink(meetingId: string, h: SearchHit): string {
+    if (h.kind === 'report') return href(`/meetings/${meetingId}?tab=report`);
+    return href(`/meetings/${meetingId}?tab=transcript${h.segment_id != null ? `&segment=${h.segment_id}` : ''}`);
+  }
 </script>
 
 <div class="page scroll">
@@ -124,7 +154,7 @@
           placeholder={t('Mot, ticket (APP-1234), service, personne…')}
           aria-label={t('Rechercher dans toutes les réunions')}
         />
-        <kbd>/</kbd>
+        {#if prefs.slashSearch}<kbd>/</kbd>{/if}
       </label>
       {#if projects.list.length}
         <select class="input projsel" bind:value={projectId} onchange={run} aria-label={t('Projet')}>
@@ -134,13 +164,14 @@
       {/if}
       <AgentGate align="end">
         {#snippet children(off)}
-          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim()} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
+          <button type="button" class="btn aibtn" onclick={askAi} disabled={off || !query.trim() || sending} title={off ? undefined : t('Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo')}>
             <Icon name="ask" size={15} />{t('Demander à l’IA')}
           </button>
         {/snippet}
       </AgentGate>
     </form>
 
+    <p class="sr-only" role="status" data-request-status>{aiAnnouncement}</p>
     {#if aiReq}
       <section class="ai">
         <div class="row"><h2 class="label grow">{t('Réponse de l’IA')}</h2><button class="btn ghost sm icon" onclick={closeAi} aria-label={t('Fermer la réponse')}><Icon name="x" size={13} /></button></div>
@@ -148,6 +179,7 @@
       </section>
     {/if}
 
+    <p class="sr-only" role="status">{resultsStatus}</p>
     {#if searched}
       <p class="faint small count tnum">{tn(hits.length, '{n} résultat', '{n} résultats')} {tn(groups.length, 'dans {n} réunion', 'dans {n} réunions')}</p>
       {#if capped}<p class="faint small count">{t('Seuls les {n} résultats les plus pertinents de chaque type sont affichés : affinez la recherche pour voir les autres.', { n: SEARCH_LIMIT })}</p>{/if}
@@ -164,7 +196,7 @@
         <ul>
           {#each g.hits as h, i (i)}
             <li>
-              <a class="hit" href={href(`/meetings/${g.id}?tab=${h.kind === 'report' ? 'report' : 'transcript'}`)}>
+              <a class="hit" href={hitLink(g.id, h)}>
                 <span class="kind" class:rep={h.kind === 'report'}>{h.kind === 'report' ? t('Compte rendu') : h.ts ? time(h.ts) : t('Transcription')}</span>
                 <span class="snip">{@html highlight(cleanSnippet(h.snippet, searched), searched)}</span>
               </a>
@@ -205,12 +237,12 @@
     padding: 0 10px 0 14px;
     border-radius: 12px;
     background: var(--surface);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--field-border);
     box-shadow: var(--shadow-md);
     color: var(--text-3);
     transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
   }
-  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--ring), var(--shadow-md); color: var(--accent-text); }
+  .searchbox:focus-within { border-color: var(--focus); box-shadow: var(--field-ring), var(--shadow-md); color: var(--accent-text); }
   .searchbox input { flex: 1; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); }
   .searchbox input::placeholder { color: var(--text-3); }
   .aibtn { height: 44px; padding: 0 16px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); border-color: transparent; box-shadow: none; }

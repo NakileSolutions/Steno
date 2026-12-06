@@ -9,13 +9,14 @@
   import Menu, { type MenuItem } from '../../lib/components/Menu.svelte';
   import { initial, speakerColor, speakerName } from '../../lib/components/speakers';
   import { isEmptyBody, splitReport } from '../../lib/report';
+  import { reportLang } from '../../lib/contentLang.svelte';
   import Markdown from '../../lib/components/Markdown.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import AgentLogo from '../../lib/components/AgentLogo.svelte';
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
-  import type { AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
+  import type { Action, AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
   import { capabilities } from '../../lib/capabilities.svelte';
 
@@ -122,13 +123,29 @@
     stenoShareItem(m),
   ]);
 
-  async function toggleAction(id: number, done: boolean) {
-    try {
-      await api.setActionStatus(id, done ? 'done' : 'open');
-      await reload();
-    } catch (e) {
-      toastError(e);
-    }
+  // The status the user last gave each action, until the core has it and the page has reloaded:
+  // a reload answered between two quick clicks carries the first one and must not tick the box
+  // back. Writes for one action run one at a time, in click order, so the last click wins.
+  let wanted = $state<Record<number, Action['status']>>({});
+  const writes = new Map<number, Promise<void>>();
+  const statusOf = (a: Action) => wanted[a.id] ?? a.status;
+  function toggleAction(id: number, done: boolean) {
+    const status = done ? 'done' : 'open';
+    wanted[id] = status;
+    const write = (writes.get(id) ?? Promise.resolve()).then(async () => {
+      try {
+        await api.setActionStatus(id, status);
+        await reload();
+      } catch (e) {
+        toastError(e);
+      }
+    });
+    writes.set(id, write);
+    void write.then(() => {
+      if (writes.get(id) !== write) return;
+      writes.delete(id);
+      delete wanted[id];
+    });
   }
 
   // Mise en page : « En bref » en tête, Décisions et Actions en cartes, le reste en document.
@@ -194,7 +211,7 @@
     try {
       await api.retryWithAgent(m.id, a.id);
       quota = null;
-      toast(t('{agent} rédige le compte rendu.', { agent: a.name }));
+      toast(t('{agent} rédige le compte rendu.', { agent: agentName(a.id, agents) }));
     } catch (e) {
       toastError(e);
     }
@@ -226,6 +243,8 @@
       refreshSchedule();
     }
   }
+  // Reads `m.id` on purpose: it runs again each time the page reloads `detail` (a new object), which
+  // is how the tab learns that a summary or correlation job ended or failed.
   $effect(() => {
     api.getMeetingContext(m.id).then((c) => {
       onContext(c, false);
@@ -239,7 +258,7 @@
   const mdActions = $derived(parts?.actions && !isEmptyBody(parts.actions.body) ? parts.actions : null);
   /** Actions extraites (cases à cocher) : seulement pour la version courante du compte rendu. */
   const liveActions = $derived(!version && detail.actions.length ? detail.actions : null);
-  const openCount = $derived(detail.actions.filter((a) => a.status !== 'done').length);
+  const openCount = $derived(detail.actions.filter((a) => statusOf(a) !== 'done').length);
   const countItems = (md: string) => md.split('\n').filter((l) => /^\s*([-*+]|\d+\.)\s+\S/.test(l)).length;
 
   const KIND: Record<string, string> = { code: tk('Code'), jira: 'Jira', confluence: 'Confluence', datadog: 'Datadog', gitlab: 'GitLab' };
@@ -297,7 +316,7 @@
         <p class="grow small">{quota.kind === 'correlate' ? t('Corrélation en attente.') : t('Nouvelle version en attente.')} {quotaText}</p>
         <button class="btn sm" onclick={retryNow}>{t('Réessayer maintenant')}</button>
         {#each alternatives as a (a.id)}
-          <button class="btn sm" onclick={() => useAgent(a)}>{quota.kind === 'correlate' ? t('Utiliser {agent} pour cette corrélation', { agent: a.name }) : t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+          <button class="btn sm" onclick={() => useAgent(a)}>{quota.kind === 'correlate' ? t('Utiliser {agent} pour cette corrélation', { agent: agentName(a.id, agents) }) : t('Utiliser {agent} pour ce compte rendu', { agent: agentName(a.id, agents) })}</button>
         {/each}
       </div>
     {/if}
@@ -312,7 +331,16 @@
       </div>
     {/if}
 
-    <article class="report" class:stale={!!busy}>
+    <!-- A new version is on its way: said here and announced, while the current one stays fully
+         readable (no fading, issue #285). Always in the page so that its text is announced. -->
+    <div role="status">
+      {#if busy}
+        <p class="preparing row small"><span class="spin" aria-hidden="true"></span><span>{busy === 'correlate'
+          ? t('Corrélation en cours : une nouvelle version du compte rendu arrive. Celle-ci reste lisible en attendant.')
+          : t('Nouvelle version du compte rendu en préparation. Celle-ci reste lisible en attendant.')}</span></p>
+      {/if}
+    </div>
+    <article class="report" aria-busy={busy ? 'true' : undefined} lang={reportLang(m.project_id)}>
       {#if changes}
         <section class="rcard chg" aria-labelledby="rp-chg">
           <h2 class="rc-h" id="rp-chg"><span class="rc-ic"><Icon name="warn" size={14} stroke={1.8} /></span>{t('Changements importants')}</h2>
@@ -346,9 +374,9 @@
           </h2>
           <ul class="actions">
             {#each liveActions as a (a.id)}
-              <li class:done={a.status === 'done'}>
+              <li class:done={statusOf(a) === 'done'}>
                 <label class="check">
-                  <input class="tick" type="checkbox" checked={a.status === 'done'} onchange={(e) => toggleAction(a.id, e.currentTarget.checked)} />
+                  <input class="tick" type="checkbox" checked={statusOf(a) === 'done'} onchange={(e) => toggleAction(a.id, e.currentTarget.checked)} />
                   <span class="grow">{a.text}</span>
                 </label>
                 <span class="who small">{#if a.owner}<span class="avatar xs" style="--c: {speakerColor(a.owner)}" aria-hidden="true">{initial(speakerName(a.owner, detail.speakers))}</span>{/if}{a.owner ? speakerName(a.owner, detail.speakers) : '—'}{#if a.due}<span class="due tnum">{shortDate(a.due)}</span>{/if}</span>
@@ -433,7 +461,7 @@
           <p class="small muted alt">{t('Ou, cette fois seulement, envoyer la transcription à un autre agent installé :')}</p>
           <div class="row alts">
             {#each alternatives as a (a.id)}
-              <button class="btn" onclick={() => useAgent(a)}>{t('Utiliser {agent} pour ce compte rendu', { agent: a.name })}</button>
+              <button class="btn" onclick={() => useAgent(a)}>{t('Utiliser {agent} pour ce compte rendu', { agent: agentName(a.id, agents) })}</button>
             {/each}
           </div>
         {/if}
@@ -478,18 +506,17 @@
   }
   .ver { width: auto; height: 28px; font-size: var(--fs-meta); max-width: 260px; font-weight: 500; }
   .gen { display: flex; align-items: center; gap: 6px; margin: -8px 0 18px; }
-  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font-weight: 500; font-size: var(--fs-micro); }
-  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+  .old { display: inline-flex; height: 20px; align-items: center; padding: 0 8px; margin-left: 4px; border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn-text); font-weight: 500; font-size: var(--fs-micro); }
+  .quota { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn-text); }
   .quota { flex-wrap: wrap; }
   .quota p { margin: 0; color: var(--text); }
-  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err); }
+  .failed { gap: 8px; align-items: flex-start; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--err-soft); color: var(--err-text); }
   .failed p { margin: 0; color: var(--text); }
   .why { white-space: pre-wrap; overflow-wrap: anywhere; }
   .alt { margin: 14px 0 6px; }
   .alts { gap: 6px; flex-wrap: wrap; justify-content: center; }
   .vsep { width: 1px; height: 18px; background: var(--line-strong); margin: 0 2px; }
-  .report { transition: opacity var(--t) var(--ease); }
-  .report.stale { opacity: 0.55; }
+  .preparing { gap: 8px; align-items: center; padding: 10px 12px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--accent-soft); color: var(--text); }
   .report :global(.md > h1:first-child) { display: none; }
 
   /* « En bref » : mis en avant, un cran au-dessus. */
@@ -572,7 +599,7 @@
     width: 14px;
     height: 14px;
     border-radius: 5px;
-    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 28%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--text-3);
   }
   .rc-body :global(.md > p) { padding: 12px 16px; margin: 0; }
   .rc-body :global(.md > table) { margin: 0; border: 0; border-radius: 0; }
@@ -590,7 +617,7 @@
   .ctxempty .hint { margin: -4px 0 10px; }
   .block { margin-top: 34px; }
   .bh { display: flex; align-items: center; gap: 8px; font-size: var(--fs-h3); margin-bottom: 10px; }
-  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-3); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
+  .bc { font-size: var(--fs-micro); font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: var(--r-pill); padding: 1px 7px; font-variant-numeric: tabular-nums; }
   .actions, .refs { list-style: none; margin: 0; padding: 4px 0; overflow: hidden; }
   .actions { padding: 0; }
   .actions li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--line); transition: background var(--t-fast) var(--ease); }
@@ -632,4 +659,12 @@
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Narrow window (text zoomed in): the toolbar wraps and long code paths break, instead of
+     going out of the window. */
+  @media (max-width: 680px) {
+    .toolbar { flex-wrap: wrap; }
+    .reflink { max-width: 100%; }
+    .reflink code { overflow-wrap: anywhere; }
+  }
 </style>

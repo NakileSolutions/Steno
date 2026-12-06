@@ -1,5 +1,6 @@
 // Notifications éphémères et boîtes de dialogue (confirmation, saisie).
 
+import { tick } from 'svelte';
 import { t } from './i18n.svelte';
 
 /** A button in a toast (for example "Undo"); clicking it also closes the toast. */
@@ -125,6 +126,36 @@ export function promptDialog(o: { title: string; message?: string; value?: strin
   });
 }
 
+/**
+ * Once a row of `list` has gone away from under the keyboard focus, puts the focus back in the
+ * list (WCAG 2.4.3, issues #291 and #305: an item ticked out of a filtered list, or removed): on the control matching `selector` in the row now at `index`
+ * (the one that followed), else in the last row, else on `fallback`. Leaves the focus alone if it
+ * is still in the page (the user moved on meanwhile, or the row stayed).
+ */
+export async function refocusList(
+  list: HTMLElement | null | undefined,
+  selector: string,
+  index: number,
+  fallback?: HTMLElement | null,
+): Promise<void> {
+  await tick();
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  const items = list?.isConnected ? list.querySelectorAll<HTMLElement>(selector) : [];
+  (items[Math.min(index, items.length - 1)] ?? fallback)?.focus();
+}
+
+/**
+ * How a scroll requested from script moves: `'auto'` (a jump) when the system asks to reduce
+ * motion, `'smooth'` otherwise. CSS `scroll-behavior` does not override an explicit
+ * `behavior: 'smooth'`, so every `scrollTo` / `scrollIntoView` that wants to glide asks here
+ * (issue #307). Read at each call: the setting can change during a meeting.
+ */
+export function scrollBehavior(): ScrollBehavior {
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return reduce ? 'auto' : 'smooth';
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -162,6 +193,25 @@ function downloadBlob(filename: string, blob: Blob): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function slug(s: string): string {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'reunion';
+/**
+ * Part of an export file name built from `s` (issue #444): lowercase letters and digits of any
+ * script joined by `-`. Accents are dropped from Latin and Greek letters only (in other scripts
+ * the mark is part of the letter: `й`, `が`); everything else, including the characters that are
+ * unsafe in a file name on macOS, Linux or Windows and control characters, becomes `-`. At most
+ * 60 characters, so that the full name stays under the 255-byte limit of file systems.
+ * `fallback` (in the interface language) is used when nothing is left.
+ */
+export function slug(s: string, fallback: string = t('réunion')): string {
+  return fileWords(s) || fileWords(fallback);
+}
+
+function fileWords(s: string): string {
+  return Array.from(
+    s.normalize('NFD')
+      .replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1')
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+      .replace(/^-+/, ''),
+  ).slice(0, 60).join('').replace(/-+$/, '');
 }
