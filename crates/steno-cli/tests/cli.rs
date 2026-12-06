@@ -1634,6 +1634,127 @@ fn init_and_errors_follow_the_interface_language() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// With `profile.language = "en"`, `steno jobs` (its list and the `--run` summary) and `steno skill
+/// status` speak English; with `"fr"`, French (#352).
+#[test]
+fn jobs_and_skill_follow_the_interface_language() {
+    let base = fresh_home("lang-jobs-skill");
+    let (h, home) = (base.join("data"), base.join("home"));
+    std::fs::create_dir_all(&h).unwrap();
+    // A skills folder for Claude Code, the skill not installed yet; no agent CLI in the PATH.
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let db = steno_core::db::Db::open(&h.join("steno.db")).unwrap();
+    db.enqueue_job_at(steno_core::model::JobKind::ProjectStatus, None, &serde_json::json!({"project_id": 7}), Some("2099-01-02T08:05:00Z"))
+        .unwrap();
+    drop(db);
+    let set_language = |lang: &str| {
+        let db = rusqlite::Connection::open(h.join("steno.db")).unwrap();
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('profile', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [format!(r#"{{"language":"{lang}"}}"#)],
+        )
+        .unwrap();
+    };
+    let run = |args: &[&str]| {
+        let out = steno(&h).env("TZ", "UTC").env("HOME", &home).env("PATH", "/usr/bin:/bin").args(args).output().unwrap();
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
+        assert!(out.status.success(), "{args:?}: {stderr}");
+        (stdout, stderr)
+    };
+
+    set_language("en");
+    let (stdout, _) = run(&["jobs"]);
+    assert!(stdout.contains("#1 project_status project 7 (pending, attempts 0) — scheduled on 2099-01-02 at 08:05"), "{stdout}");
+    let (_, stderr) = run(&["jobs", "--run"]);
+    assert!(stderr.contains("0 job(s) run."), "{stderr}");
+    assert!(stderr.contains("1 job(s) scheduled for later, the next one on 2099-01-02 at 08:05."), "{stderr}");
+    let (stdout, _) = run(&["skill", "status"]);
+    assert!(stdout.contains("skill   missing") && stdout.contains(".claude/skills/steno (Claude Code)"), "{stdout}");
+
+    set_language("fr");
+    let (stdout, _) = run(&["jobs"]);
+    assert!(stdout.contains("#1 project_status projet 7 (pending, essais 0) — prévue le 02/01/2099 à 08:05"), "{stdout}");
+    let (_, stderr) = run(&["jobs", "--run"]);
+    assert!(stderr.contains("1 tâche(s) prévue(s) plus tard, la prochaine le 02/01/2099 à 08:05."), "{stderr}");
+    let (stdout, _) = run(&["skill", "status"]);
+    assert!(stdout.contains("skill   absent") && stdout.contains(".claude/skills/steno (Claude Code)"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Every command and every option of `steno --help` has a help line, in English (#352): the
+/// options that had none say what they take, `ask --timeout` that it counts seconds.
+#[test]
+fn help_is_in_english_with_a_line_for_every_option() {
+    let h = fresh_home("help");
+    let help = |args: &[&str]| {
+        let out = steno(&h).args(args).arg("--help").output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let main = help(&[]);
+    assert!(main.contains("Sténo — local meeting assistant") && main.contains("Asks a question about past meetings"), "{main}");
+    let ask = help(&["ask"]);
+    assert!(ask.contains("How long to wait for the answer, in seconds") && ask.contains("Exit status: 0 answer printed"), "{ask}");
+    assert!(!ask.contains("Code de sortie"), "{ask}");
+    for (args, line) in [
+        (&["meetings"][..], "How many meetings to list"),
+        (&["meetings"][..], "Only the meetings whose title"),
+        (&["jobs"][..], "Also runs them now"),
+        (&["serve"][..], "Local port to listen on"),
+        (&["replay"][..], "Replay speed"),
+        (&["simulate"][..], "Longest wait for the meeting and its summary, in seconds"),
+        (&["settings"][..], "Imports settings from a TOML file"),
+        (&["settings", "export"][..], "File to write"),
+    ] {
+        assert!(help(args).contains(line), "steno {args:?} --help: {line}");
+    }
+    // Every argument and subcommand listed in every help screen has a description: clap puts it
+    // on the same line, after two spaces at least, or below it (indented further).
+    let mut screens: Vec<Vec<&str>> = vec![vec![]];
+    let commands = [
+        "ask",
+        "doctor",
+        "init",
+        "update",
+        "export",
+        "export-project",
+        "export-selection",
+        "import",
+        "mcp",
+        "skill",
+        "meetings",
+        "settings",
+        "jobs",
+        "replay",
+        "simulate",
+        "daemon",
+        "serve",
+    ];
+    screens.extend(commands.iter().map(|c| vec![*c]));
+    screens.extend(["install", "status", "uninstall"].iter().map(|c| vec!["skill", *c]));
+    screens.extend(["export", "import", "show"].iter().map(|c| vec!["settings", *c]));
+    screens.push(vec!["meetings", "delete"]);
+    for args in screens {
+        let text = help(&args);
+        let lines: Vec<&str> = text.lines().collect();
+        let mut in_list = false;
+        for (i, line) in lines.iter().enumerate() {
+            if ["Arguments:", "Options:", "Commands:"].contains(line) {
+                in_list = true;
+                continue;
+            }
+            in_list &= !line.is_empty();
+            let entry = line.trim_start();
+            let listed = in_list && line.starts_with("  ") && !line.starts_with("          ");
+            // Not only clap's `[default: …]`.
+            let same_line = entry.split_once("  ").is_some_and(|(_, d)| !d.trim().is_empty() && !d.trim().starts_with('['));
+            let described = same_line || lines.get(i + 1).is_some_and(|next| next.starts_with("          "));
+            assert!(!listed || described, "steno {args:?} --help: no description for {entry:?}\n{text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&h);
+}
+
 /// A data folder and a `claude` that is installed (it answers `--version`) but whose runs never
 /// end: each run writes its pid to `<home>/agent.pid`, then sleeps. Returns the data folder and
 /// the `PATH` that puts this `claude` first.

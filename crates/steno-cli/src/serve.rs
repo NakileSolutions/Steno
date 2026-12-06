@@ -245,8 +245,17 @@ pub(crate) async fn run(core: Core, port: u16, ui: Option<PathBuf>, stop: impl F
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     eprintln!(
-        "Sténo sert l'API sur http://{addr}/api (en-tête X-Steno-Token : {token}) ; \
-         interface : http://{addr}/?backend=http&token={token}"
+        "{}",
+        steno_core::i18n::tr(
+            core.settings().lang(),
+            &format!(
+                "Sténo sert l'API sur http://{addr}/api (en-tête X-Steno-Token : {token}) ; \
+                 interface : http://{addr}/?backend=http&token={token}"
+            ),
+            &format!(
+                "Sténo serves the API on http://{addr}/api (X-Steno-Token header: {token}); interface: http://{addr}/?backend=http&token={token}"
+            )
+        )
     );
     let owner = core.clone();
     serve(listener, core, ui, &token, stop, DRAIN_GRACE).await?;

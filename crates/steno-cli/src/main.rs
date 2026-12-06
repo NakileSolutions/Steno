@@ -93,7 +93,7 @@ async fn stop_core(core: &Core) {
 }
 
 #[derive(Parser)]
-#[command(name = "steno", version, about = "Sténo — assistant de réunion local", long_about = None)]
+#[command(name = "steno", version, about = "Sténo — local meeting assistant", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -101,47 +101,56 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Pose une question sur l'historique des réunions (ou une recherche croisée avec --croisee).
+    /// Asks a question about past meetings (or a cross search with --croisee).
     #[command(after_help = ASK_EXIT_STATUS_HELP)]
     Ask {
+        /// The question.
         question: String,
-        /// Recherche croisée (code, Jira, Confluence, Datadog) au lieu de l'historique.
+        /// Cross search (code, Jira, Confluence, Datadog… through the agent's tools) instead of
+        /// the meeting history.
         #[arg(long)]
         croisee: bool,
-        /// Réunion de rattachement (recherche croisée seulement).
+        /// Meeting the cross search is attached to (its id; with --croisee only).
         // Without `--croisee` the question is answered from the whole history: refused rather
         // than ignored. clap skips `requires` when a conflicting argument (`--no-ai`) is
         // present, hence the explicit conflict.
         #[arg(long, requires = "croisee", conflicts_with = "no_ai")]
         meeting: Option<String>,
-        /// N'affiche que les résultats plein texte, sans appel IA (historique seulement).
+        /// Only the full-text matches from the history, no AI call.
         // The cross-meeting search is an agent call: refused rather than run anyway.
         #[arg(long, conflicts_with = "croisee")]
         no_ai: bool,
-        #[arg(long, default_value_t = 300)]
+        /// How long to wait for the answer, in seconds. When the app is running, the request goes
+        /// on there after the timeout; otherwise it is cancelled.
+        #[arg(long, default_value_t = 300, value_name = "SECONDS")]
         timeout: u64,
     },
-    /// Vérifie l'installation : permissions, Teams, sidecar, agent, connecteurs, politique.
+    /// Checks the installation: permissions, call apps, audio sidecar, agent, connectors,
+    /// read-only policy.
     Doctor {
-        /// Interroge réellement l'agent pour tester la politique lecture seule (consomme un appel).
+        /// Really asks the agent to post outside, to check that the read-only policy refuses it
+        /// (uses one agent call).
         #[arg(long)]
         live: bool,
     },
-    /// Premier lancement en ligne de commande (équivalent de l'assistant de l'app).
+    /// First-launch setup in the terminal, like the app's assistant.
     Init,
-    /// Nouvelle version publiée ? `--install` : met à jour les sources et lance `make install`,
-    /// ou installe la version précompilée vérifiée si Sténo n'a pas été compilé ici.
+    /// Says whether a newer version is published.
     Update {
+        /// Installs it: moves the sources to it and runs `make install` for a build from source,
+        /// otherwise downloads and installs the verified prebuilt release.
         #[arg(long)]
         install: bool,
         /// With --install: replace this build from source with the verified prebuilt release.
         #[arg(long, requires = "install")]
         prebuilt: bool,
     },
-    /// Exporte une réunion (ou toutes) : compte rendu complet en markdown, ou transcription
-    /// seule (txt, sous-titres srt / vtt).
+    /// Exports a meeting (or all of them): the full summary in markdown, or the transcript only
+    /// (txt, srt / vtt subtitles).
     Export {
+        /// Id of the meeting (`steno meetings` lists them).
         id: Option<String>,
+        /// Every meeting (needs --out).
         #[arg(long)]
         all: bool,
         /// md (or markdown), txt, srt, vtt, or steno: a `<id>.steno` file that another Sténo user
@@ -156,7 +165,7 @@ enum Cmd {
         /// programs of the computer could read it.
         #[arg(long, value_name = "FILE")]
         password_file: Option<PathBuf>,
-        /// Dossier de sortie (sinon : sortie standard pour une réunion ; dossier courant pour
+        /// Output folder (otherwise the standard output for one meeting, the current folder for
         /// --format steno).
         #[arg(long)]
         out: Option<PathBuf>,
@@ -210,6 +219,7 @@ enum Cmd {
     /// (`steno export-selection`) imports each of its files the same way (its meetings into
     /// --project, each project into a new one or the one already imported from it), never merged.
     Import {
+        /// The `.steno` file, or a `.zip` of `.steno` files.
         file: PathBuf,
         /// Project the meeting, or the meetings of a project file, join (its id).
         #[arg(long, conflicts_with = "merge_into")]
@@ -231,77 +241,88 @@ enum Cmd {
         #[arg(long, value_name = "FILE")]
         password_file: Option<PathBuf>,
     },
-    /// Serveur MCP local en lecture seule (stdio).
+    /// Local read-only MCP server (stdio).
     Mcp,
-    /// Skill « Sténo » pour votre agent (Claude Code, Codex…) : réunions, comptes rendus,
-    /// décisions et actions via `steno mcp`.
+    /// The "Sténo" skill for your agent (Claude Code, Codex…): meetings, summaries, decisions and
+    /// actions through `steno mcp`.
     Skill {
         #[command(subcommand)]
         action: SkillCmd,
     },
-    /// Liste les réunions.
+    /// Lists the meetings, most recent first.
     #[command(args_conflicts_with_subcommands = true)]
     Meetings {
         #[command(subcommand)]
         action: Option<MeetingsCmd>,
+        /// Only the meetings whose title, transcript or summary match these words.
         #[arg(long)]
         query: Option<String>,
+        /// How many meetings to list, at most (1 to 5,000).
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(i64).range(1..=5000))]
         limit: i64,
     },
-    /// Réglages : export / import TOML (config d'équipe).
+    /// Settings: TOML export and import (team configuration).
     Settings {
         #[command(subcommand)]
         action: SettingsCmd,
     },
-    /// Tâches en attente (et exécution si l'app ne tourne pas).
+    /// Lists the pending jobs (summaries, diarizations, agent requests…).
     Jobs {
+        /// Also runs them now, when the app is not running (the app runs them otherwise).
         #[arg(long)]
         run: bool,
     },
-    /// Simulateur du sidecar audio : rejoue un fichier d'exemple (protocole JSON lines).
+    /// Audio sidecar simulator: replays a sample file (JSON lines protocol).
     Replay {
+        /// The sample file (`.jsonl`).
         file: PathBuf,
+        /// Replay speed: 1 is real time, 2 twice as fast, 0 as fast as possible.
         #[arg(long, default_value_t = 1.0)]
         speed: f64,
-        /// Quitte à la fin du fichier.
+        /// Quits at the end of the file.
         #[arg(long)]
         exit: bool,
     },
-    /// Rejoue un fichier d'exemple dans tout le pipeline (sans app) et attend le compte rendu.
+    /// Replays a sample file through the whole pipeline (no app) and waits for the summary.
     /// Development only: refuses to run without `STENO_HOME` (see `make simulate`).
     #[command(hide = true)]
     Simulate {
+        /// The sample file (`.jsonl`).
         file: PathBuf,
+        /// Replay speed: 1 is real time, 2 twice as fast, 0 as fast as possible.
         #[arg(long, default_value_t = 0.0)]
         speed: f64,
-        #[arg(long, default_value_t = 600)]
+        /// Longest wait for the meeting and its summary, in seconds.
+        #[arg(long, default_value_t = 600, value_name = "SECONDS")]
         timeout: u64,
     },
-    /// Cœur sans interface : session en direct + file de tâches (journal sur la sortie standard).
+    /// Core without a window: live session and job queue (event log on the standard output).
     Daemon {
-        /// Commande du sidecar (ex. : --sidecar steno --sidecar replay --sidecar fichier.jsonl).
+        /// Sidecar command, one word per flag (e.g. --sidecar steno --sidecar replay --sidecar
+        /// file.jsonl).
         #[arg(long)]
         sidecar: Vec<String>,
     },
-    /// Sert l'API de l'app en HTTP (+ l'interface web) : tests e2e et développement sans Tauri.
+    /// Serves the app's API over HTTP (and the web interface): end-to-end tests and development
+    /// without Tauri.
     Serve {
+        /// Local port to listen on (127.0.0.1 only).
         #[arg(long, default_value_t = 4180)]
         port: u16,
-        /// Dossier de l'interface compilée (app/ui/dist).
+        /// Folder of the built interface (app/ui/dist).
         #[arg(long)]
         ui: Option<PathBuf>,
     },
-    /// Crochet « avant outil » des agents (lit l'appel sur stdin ; code 2 = refusé).
+    /// The agents' "before tool" hook (reads the call on stdin; exit status 2 = refused).
     #[command(hide = true)]
     PolicyHook { policy: PathBuf },
 }
 
 #[derive(Subcommand)]
 enum SkillCmd {
-    /// Copie le skill dans les dossiers de skills et déclare le serveur MCP `steno`.
+    /// Copies the skill into the skills folders and declares the `steno` MCP server.
     Install,
-    /// Affiche où le skill et le serveur MCP sont installés.
+    /// Shows where the skill and the MCP server are installed.
     Status,
     /// Removes the skill from the skills folders and the `steno` MCP server from the agents
     /// (before uninstalling Sténo).
@@ -325,8 +346,17 @@ enum MeetingsCmd {
 
 #[derive(Subcommand)]
 enum SettingsCmd {
-    Export { file: Option<PathBuf> },
-    Import { file: PathBuf },
+    /// Writes the settings as TOML for a team (no paths or personal data).
+    Export {
+        /// File to write (the standard output otherwise).
+        file: Option<PathBuf>,
+    },
+    /// Imports settings from a TOML file (a team configuration or an export).
+    Import {
+        /// The TOML file.
+        file: PathBuf,
+    },
+    /// Prints the current settings as JSON.
     Show,
 }
 
@@ -349,9 +379,6 @@ const ASK_REFUSED: u8 = 3;
 
 /// `steno ask --help`: the exit statuses, for scripts.
 const ASK_EXIT_STATUS_HELP: &str = "\
-Code de sortie : 0 réponse affichée ; 1 aucune réponse (échec de l'agent, demande annulée, délai \
-dépassé) ; 3 demande refusée (réunion ou projet confidentiel, IA locale seule, publication) ; \
-130 interrompu (Ctrl+C : la demande est annulée).
 Exit status: 0 answer printed; 1 no answer (agent failure, request cancelled, timed out); \
 3 request refused (confidential meeting or project, local AI only, publishing); \
 130 interrupted (Ctrl+C: the request is cancelled).";
@@ -370,7 +397,7 @@ fn print_request(r: &steno_core::model::Request, lang: &str) -> std::io::Result<
             ExitCode::from(ASK_REFUSED)
         }
         "error" => {
-            eprintln!("❌ {}", r.error.clone().unwrap_or_default());
+            eprintln!("❌ {}", steno_core::i18n_messages::localize(lang, r.error.as_deref().unwrap_or_default()));
             ExitCode::FAILURE
         }
         "cancelled" => {
@@ -396,11 +423,18 @@ fn scheduled_later(j: &steno_core::model::Job, now: jiff::Timestamp) -> Option<j
     (j.status == "pending" && at > now).then_some(at)
 }
 
-/// `at` in local time: "à 10:47" today, "le 06/12/2026 à 10:47" another day.
-fn local_time(at: jiff::Timestamp, now: jiff::Timestamp) -> String {
+/// `at` in local time, in `lang`: "à 10:47" / "at 10:47" today, "le 06/12/2026 à 10:47" /
+/// "on 2026-12-06 at 10:47" another day.
+fn local_time(at: jiff::Timestamp, now: jiff::Timestamp, lang: &str) -> String {
     let tz = jiff::tz::TimeZone::system();
     let (at, now) = (at.to_zoned_datetime(tz.clone()), now.to_zoned_datetime(tz));
-    if at.date() == now.date() { at.strftime("à %H:%M").to_string() } else { at.strftime("le %d/%m/%Y à %H:%M").to_string() }
+    let format = match (at.date() == now.date(), lang == "en") {
+        (true, false) => "à %H:%M",
+        (true, true) => "at %H:%M",
+        (false, false) => "le %d/%m/%Y à %H:%M",
+        (false, true) => "on %Y-%m-%d at %H:%M",
+    };
+    at.strftime(format).to_string()
 }
 
 /// The request once it is no longer queued or running; `None` when `timeout` seconds pass first.
@@ -798,42 +832,7 @@ async fn run() -> Result<ExitCode> {
                 SkillCmd::Status => steno_core::agents::skill::status().await,
                 SkillCmd::Uninstall => steno_core::agents::skill::uninstall().await?,
             };
-            for t in &st.targets {
-                let state = match t.state.as_str() {
-                    "current" => "à jour",
-                    "outdated" => "ancienne version",
-                    _ => "absent",
-                };
-                outln!("skill   {:<12} {} ({})", state, t.path, t.agents)?;
-            }
-            for m in &st.mcp {
-                let state = match (&m.stale, m.registered) {
-                    (_, true) => "déclaré",
-                    (Some(_), false) => "à réparer",
-                    (None, false) => "absent",
-                };
-                outln!("mcp     {:<12} {}", state, m.agent)?;
-                if let Some(old) = &m.stale {
-                    outln!("        lance « {old} » au lieu de « {} mcp »", st.cli.as_deref().unwrap_or("steno"))?;
-                }
-                if let Some(e) = &m.error {
-                    outln!("        {} a répondu : {e}", m.agent)?;
-                }
-            }
-            for agent in &st.manual {
-                if uninstall {
-                    outln!("mcp     {:<12} {agent} : retirez le serveur « steno » de sa configuration", "à la main")?;
-                } else {
-                    outln!(
-                        "mcp     {:<12} {agent} : ajoutez « {} mcp » à sa configuration",
-                        "à la main",
-                        st.cli.as_deref().unwrap_or("steno")
-                    )?;
-                }
-            }
-            if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() && !uninstall {
-                outln!("aucun agent compatible trouvé (Claude Code, Codex…)")?;
-            }
+            print_skill_status(&st, uninstall, saved_lang())?;
         }
         Cmd::Meetings { action: Some(MeetingsCmd::Delete { ids, yes }), .. } => {
             let core = open_core(None)?;
@@ -878,21 +877,27 @@ async fn run() -> Result<ExitCode> {
         }
         Cmd::Jobs { run } => {
             let core = open_core(None)?;
+            let lang = core.settings().lang();
+            let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
             // Only the app's core reaches the audio sidecar: the CLI leaves these jobs to it.
             let for_the_app = |j: &steno_core::model::Job| j.status == "pending" && j.kind.needs_the_sidecar();
             let now = jiff::Timestamp::now();
             for j in core.db().pending_jobs()? {
                 let note = match scheduled_later(&j, now) {
-                    Some(at) => format!(" — prévue {}", local_time(at, now)),
-                    None if for_the_app(&j) => " — attend l'app Sténo".into(),
+                    Some(at) => {
+                        let at = local_time(at, now, lang);
+                        tr(&format!(" — prévue {at}"), &format!(" — scheduled {at}"))
+                    }
+                    None if for_the_app(&j) => tr(" — attend l'app Sténo", " — waiting for the Sténo app"),
                     None => String::new(),
                 };
                 let about = match (&j.meeting_id, j.payload.get("project_id").and_then(|p| p.as_i64())) {
                     (Some(m), _) => m.clone(),
-                    (None, Some(p)) => format!("projet {p}"),
+                    (None, Some(p)) => tr(&format!("projet {p}"), &format!("project {p}")),
                     (None, None) => String::new(),
                 };
-                outln!("#{} {} {about} ({}, essais {}){note}", j.id, j.kind, j.status, j.attempts)?;
+                let attempts = tr(&format!("essais {}", j.attempts), &format!("attempts {}", j.attempts));
+                outln!("#{} {} {about} ({}, {attempts}){note}", j.id, j.kind, j.status)?;
             }
             if run {
                 if core.db().app_is_running()? {
@@ -907,15 +912,28 @@ async fn run() -> Result<ExitCode> {
                     return Ok(ExitCode::from(INTERRUPTED));
                 };
                 let n = n?;
-                eprintln!("{n} tâche(s) exécutée(s).");
+                eprintln!("{}", tr(&format!("{n} tâche(s) exécutée(s)."), &format!("{n} job(s) run.")));
                 let left = core.db().pending_jobs()?.iter().filter(|j| for_the_app(j)).count();
                 if left > 0 {
-                    eprintln!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement.");
+                    eprintln!(
+                        "{}",
+                        tr(
+                            &format!("{left} tâche(s) laissée(s) à l'app Sténo (diarisation) : elle les exécutera à son lancement."),
+                            &format!("{left} job(s) left to the Sténo app (diarization): it runs them when it starts.")
+                        )
+                    );
                 }
                 let now = jiff::Timestamp::now();
                 let later: Vec<jiff::Timestamp> = core.db().pending_jobs()?.iter().filter_map(|j| scheduled_later(j, now)).collect();
                 if let Some(next) = later.iter().min() {
-                    eprintln!("{} tâche(s) prévue(s) plus tard, la prochaine {}.", later.len(), local_time(*next, now));
+                    let (count, next) = (later.len(), local_time(*next, now, lang));
+                    eprintln!(
+                        "{}",
+                        tr(
+                            &format!("{count} tâche(s) prévue(s) plus tard, la prochaine {next}."),
+                            &format!("{count} job(s) scheduled for later, the next one {next}.")
+                        )
+                    );
                 }
             }
         }
@@ -975,6 +993,55 @@ async fn run() -> Result<ExitCode> {
     }
     std::io::stdout().flush()?;
     Ok(code)
+}
+
+/// `steno skill install | status | uninstall`: the state of each skills folder and of the `steno`
+/// MCP server in each agent, in `lang`.
+fn print_skill_status(st: &steno_core::agents::skill::SkillStatus, uninstall: bool, lang: &str) -> std::io::Result<()> {
+    let tr = |fr: &str, en: &str| steno_core::i18n::tr(lang, fr, en);
+    let cli = st.cli.as_deref().unwrap_or("steno");
+    for t in &st.targets {
+        let state = match t.state.as_str() {
+            "current" => tr("à jour", "current"),
+            "outdated" => tr("ancienne version", "outdated"),
+            _ => tr("absent", "missing"),
+        };
+        outln!("skill   {:<12} {} ({})", state, t.path, t.agents)?;
+    }
+    for m in &st.mcp {
+        let state = match (&m.stale, m.registered) {
+            (_, true) => tr("déclaré", "registered"),
+            (Some(_), false) => tr("à réparer", "to repair"),
+            (None, false) => tr("absent", "missing"),
+        };
+        outln!("mcp     {:<12} {}", state, m.agent)?;
+        if let Some(old) = &m.stale {
+            outln!(
+                "        {}",
+                tr(&format!("lance « {old} » au lieu de « {cli} mcp »"), &format!("runs “{old}” instead of “{cli} mcp”"))
+            )?;
+        }
+        if let Some(e) = &m.error {
+            let e = steno_core::i18n_messages::localize(lang, e);
+            outln!("        {}", tr(&format!("{} a répondu : {e}", m.agent), &format!("{} answered: {e}", m.agent)))?;
+        }
+    }
+    let by_hand = tr("à la main", "by hand");
+    for agent in &st.manual {
+        let what = if uninstall {
+            tr(
+                &format!("{agent} : retirez le serveur « steno » de sa configuration"),
+                &format!("{agent}: remove the “steno” server from its configuration"),
+            )
+        } else {
+            tr(&format!("{agent} : ajoutez « {cli} mcp » à sa configuration"), &format!("{agent}: add “{cli} mcp” to its configuration"))
+        };
+        outln!("mcp     {by_hand:<12} {what}")?;
+    }
+    if st.targets.is_empty() && st.mcp.is_empty() && st.manual.is_empty() && !uninstall {
+        outln!("{}", tr("aucun agent compatible trouvé (Claude Code, Codex…)", "no compatible agent found (Claude Code, Codex…)"))?;
+    }
+    Ok(())
 }
 
 /// A meeting's title on one line: a control character in it cannot drive the terminal.
@@ -1119,7 +1186,8 @@ fn print_archive_import(core: &Core, done: &steno_core::share::archive::ArchiveI
             outln!("{what} {}  ({name}) — {detail}", p.project_id)?;
         } else {
             failed += 1;
-            outln!("{} {name} — {}", tr("Non importé :", "Not imported:"), one_line(f.error.as_deref().unwrap_or("—")))?;
+            let error = steno_core::i18n_messages::localize(lang, f.error.as_deref().unwrap_or("—"));
+            outln!("{} {name} — {}", tr("Non importé :", "Not imported:"), one_line(&error))?;
         }
     }
     let n = done.files.len();

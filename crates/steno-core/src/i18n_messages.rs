@@ -726,6 +726,10 @@ static TABLE: &[(&str, &str)] = &[
     ("--all demande --out <dossier>", "--all needs --out <folder>"),
     ("base Sténo introuvable ({}) : lancez Sténo une première fois", "Sténo database not found ({}): start Sténo once first"),
     ("l'app Sténo tourne : c'est elle qui traite la file", "the Sténo app is running: it processes the queue"),
+    ("demande introuvable", "request not found"),
+    ("{} n'est pas un fichier texte (UTF-8)", "{} is not a text file (UTF-8)"),
+    ("lecture de {}", "reading {}"),
+    ("{} : {} caractères au moins, lettres, chiffres, - et _ seulement", "{}: at least {} characters, letters, digits, - and _ only"),
 ];
 
 struct Entry {
