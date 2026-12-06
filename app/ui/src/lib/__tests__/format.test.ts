@@ -47,6 +47,22 @@ describe('dates', () => {
     expect(relDay('2026-11-01T09:05:00+01:00')).toBe('1 nov.');
   });
 
+  it('shows the year of a date from another year (#429)', () => {
+    expect(dayLabel('2025-11-24T10:00:00+01:00')).toBe('Lundi 24 novembre 2025');
+    expect(shortDate('2025-11-24T10:00:00+01:00')).toBe('24 nov. 2025');
+    expect(relDay('2025-11-24T09:05:00+01:00')).toBe('24 nov. 2025');
+    // A due date (calendar day) next year, and a date-only one on 1 January read at local midnight.
+    expect(shortDate('2027-01-15')).toBe('15 janv. 2027');
+    expect(shortDate('2026-01-01')).toBe('1 janv.');
+    // The current year keeps its short form.
+    expect(dayLabel('2026-11-23T09:00:00+01:00')).toBe('Lundi 23 novembre');
+    expect(shortDate('2026-11-26T10:30:06+01:00')).toBe('26 nov.');
+    setLang('en');
+    expect(dayLabel('2025-11-24T10:00:00+01:00')).toBe('Monday, November 24, 2025');
+    expect(shortDate('2025-11-24T10:00:00+01:00')).toBe('Nov 24, 2025');
+    setLang('fr');
+  });
+
   it('names the day of an upcoming meeting without repeating its time (#447)', () => {
     // Today: the day, not the time (the rows add « · 14:00 » themselves).
     expect(upcomingDay('2026-11-26T18:00:00+01:00')).toBe("Aujourd'hui");

@@ -15,7 +15,9 @@ const dtf = (o: Intl.DateTimeFormatOptions) => {
 const O_TIME: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
 const O_TIME_S: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
 const O_DAY: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
+const O_DAY_Y: Intl.DateTimeFormatOptions = { ...O_DAY, year: 'numeric' };
 const O_SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
+const O_SHORT_Y: Intl.DateTimeFormatOptions = { ...O_SHORT, year: 'numeric' };
 const O_FULL: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
 const O_LONG: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'long', year: 'numeric' };
 
@@ -41,7 +43,10 @@ function safe(o: Intl.DateTimeFormatOptions, iso: string | null | undefined): st
 
 export const time = (iso: string | null | undefined) => safe(O_TIME, iso);
 export const timeS = (iso: string | null | undefined) => safe(O_TIME_S, iso);
-export const shortDate = (iso: string) => safe(O_SHORT, iso);
+/** A date of another year than the current one shows its year (#429). */
+const otherYear = (d: Date) => d.getFullYear() !== new Date().getFullYear();
+/** « 24 nov. », « 24 nov. 2025 » for another year. */
+export const shortDate = (iso: string) => safe(otherYear(calendarDate(iso)) ? O_SHORT_Y : O_SHORT, iso);
 export const fullDate = (iso: string) => cap(safe(O_FULL, iso));
 /** « 24 novembre 2026 », within a sentence. */
 export const longDate = (iso: string) => safe(O_LONG, iso);
@@ -54,14 +59,14 @@ function startOfDay(d: Date): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
-/** « Aujourd'hui », « Hier », « Lundi 24 novembre »… */
+/** « Aujourd'hui », « Hier », « Lundi 24 novembre », « Lundi 24 novembre 2025 » for another year… */
 export function dayLabel(iso: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
   const diff = Math.round((startOfDay(new Date()) - startOfDay(d)) / 86400000);
   if (diff === 0) return t("Aujourd'hui");
   if (diff === 1) return t('Hier');
-  return cap(dtf(O_DAY).format(d));
+  return cap(dtf(otherYear(d) ? O_DAY_Y : O_DAY).format(d));
 }
 
 /** « Lun », « Mar »… */
