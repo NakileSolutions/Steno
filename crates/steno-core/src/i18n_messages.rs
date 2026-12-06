@@ -293,8 +293,8 @@ static TABLE: &[(&str, &str)] = &[
         "Installation failed: Rust is too old. Run “rustup update stable”, then try again (log: {})",
     ),
     (
-        "Installation en échec : Node.js est trop ancien, la version 22 est nécessaire (macOS : brew install node@22 ; Linux : nvm install 22) (journal : {})",
-        "Installation failed: Node.js is too old, version 22 is needed (macOS: brew install node@22; Linux: nvm install 22) (log: {})",
+        "Installation en échec : Node.js est trop ancien, la version 24 est nécessaire (macOS : brew install node@24 ; Linux : nvm install 24) (journal : {})",
+        "Installation failed: Node.js is too old, version 24 is needed (macOS: brew install node@24; Linux: nvm install 24) (log: {})",
     ),
     (
         "Installation en échec : téléchargement impossible. Vérifiez la connexion à Internet, puis réessayez (journal : {})",
