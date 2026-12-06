@@ -17,6 +17,12 @@ pub(super) fn fts_query(input: &str) -> Option<String> {
     if toks.is_empty() { None } else { Some(toks.join(" ")) }
 }
 
+/// Whether `input` holds a word a full-text search can look for (at least one letter or digit).
+/// An empty or punctuation-only query has none, and must not be read as "no text filter".
+pub fn has_search_terms(input: &str) -> bool {
+    fts_query(input).is_some()
+}
+
 /// Requête FTS5 « au moins un des mots significatifs » (questions en langage naturel).
 pub(super) fn fts_query_any(input: &str) -> Option<String> {
     const STOP: &[&str] = &[
