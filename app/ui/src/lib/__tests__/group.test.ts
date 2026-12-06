@@ -27,6 +27,13 @@ describe('groupByDay', () => {
       ['Vendredi 20 novembre', ['d']],
     ]);
   });
+  it('keeps the same day of two different years under separate headings (#429)', () => {
+    const g = groupByDay([m('this-year', '2026-11-20T11:00:00+01:00'), m('last-year', '2025-11-20T11:00:00+01:00')]);
+    expect(g.map((x) => [x.day, x.items.map((i) => i.id)])).toEqual([
+      ['Vendredi 20 novembre', ['this-year']],
+      ['Jeudi 20 novembre 2025', ['last-year']],
+    ]);
+  });
   it('liste vide', () => {
     expect(groupByDay([])).toEqual([]);
   });
