@@ -9,8 +9,8 @@ Definitions: `crates/steno-cli/src/main.rs` (`enum Cmd`). Keep this page in step
 
 Results, the `steno init` wizard and error messages follow the interface language (Settings →
 General, `profile.language`; the system language when it is "automatic" or before the first
-launch). The `--help` texts are still in French only, as are the `steno skill` and `steno jobs`
-result lines.
+launch). The `--help` texts are in English only, like this page. `steno mcp` answers the agent in
+French whatever the language (tool descriptions and its errors).
 
 ## Questions and diagnostics
 
