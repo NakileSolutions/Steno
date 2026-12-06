@@ -629,7 +629,8 @@ Structure (default values):
     "live_tool_budget": 15,
     "live_context_seconds": 120,
     "quota_backup": "",
-    "local_model": ""            // local model (catalogue id) used by the agent "local"; "" = the catalogue's default
+    "local_model": "",           // local model (catalogue id) used by the agent "local"; "" = the catalogue's default
+    "use_skills": true           // let the agent use the user's skills during searches (Claude Code: `Skill` tool, still read-only)
   },
   "voice": {
     "wake_word": "Sténo",
@@ -671,9 +672,12 @@ Structure (default values):
   "correlation": { "mode": "on_demand", "budget": 30, "exclude_words": ["1:1", "RH", "entretien", "perso"] },
   "privacy": { "audio_retention_days": 0, "transcript_retention_days": null,
                "auto_export_dir": null, "excluded_titles": [],
-               "confidential_local_summary": true },
+               "confidential_local_summary": true,
+               "consent_reminder": true,   // when listening starts, remind to tell the participants
+               "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },  // to paste in the call's chat; empty = this default
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
                "theme": "auto",    // auto | light | dark (native theme of every window)
+               "language": "auto",         // auto | fr | en: interface and summaries (auto = the system's language)
                "launch_at_login": true,    // desktop app: start at login (null until chosen)
                "slash_search": true },     // the "/" key alone jumps to the search field
   "report": { "default_template": "standard",   // format used when the meeting picks none
@@ -707,6 +711,8 @@ Structure (default values):
   `effort` (reasoning level, empty = the CLI's default; values offered by the agent, see
   `AgentInfo.efforts`). `agent.models` is the former format (model per tier for the default
   agent), still read if `tiers.*.model` is empty.
+- Ranges applied on save (a value outside is brought back into it): `agent.max_parallel` 1 to 8,
+  `audio.silence_ms` 500 to 3000, `report.context_delay_s` at most 600.
 - `voice.feedback`: `none | system | headset`. `voice.feedback_device`: UID of the output where
   the cue plays (`null` = default output; `headset` with no device chosen = the default output if
   it is a headset, otherwise nothing).

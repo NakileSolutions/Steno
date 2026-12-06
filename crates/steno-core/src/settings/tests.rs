@@ -1222,3 +1222,32 @@ fn saved_values_over_a_limit_load_and_are_cut_at_the_next_save() {
     assert_eq!(s.audio.vocabulary, words[..MAX_LIST_ENTRIES]);
     assert_eq!(s.privacy.consent_message, "m".repeat(MAX_CONSENT_MESSAGE_CHARS));
 }
+
+/// docs/contracts.md §4 lists every setting: its JSON block must hold every key of the defaults,
+/// the way `api::tests` keeps §5 in step with the commands (#159).
+#[test]
+fn contract_settings_list_every_default_key() {
+    use std::collections::BTreeSet;
+    fn keys(value: &serde_json::Value, path: &str, out: &mut BTreeSet<String>) {
+        if let serde_json::Value::Object(map) = value {
+            for (key, child) in map {
+                let full = format!("{path}{key}");
+                out.insert(full.clone());
+                keys(child, &format!("{full}."), out);
+            }
+        }
+    }
+    // Checkouts with autocrlf turn the file into CRLF: compare with LF only.
+    let contract = include_str!("../../../../docs/contracts.md").replace("\r\n", "\n");
+    let section = &contract[contract.find("\n## 4. Settings").expect("section 4 of the contract")..];
+    let open = section.find("```json\n").expect("JSON block of section 4") + "```json\n".len();
+    let close = open + section[open..].find("\n```").expect("end of the JSON block of section 4");
+    // `// …` comments follow the values: strip them before parsing the block.
+    let json = section[open..close].lines().map(|line| line.split(" //").next().unwrap_or(line)).collect::<Vec<_>>().join("\n");
+    let documented: serde_json::Value = serde_json::from_str(&json).expect("valid JSON block in section 4");
+    let (mut documented_keys, mut default_keys) = (BTreeSet::new(), BTreeSet::new());
+    keys(&documented, "", &mut documented_keys);
+    keys(&serde_json::to_value(Settings::default()).unwrap(), "", &mut default_keys);
+    let missing: Vec<_> = default_keys.difference(&documented_keys).collect();
+    assert!(missing.is_empty(), "settings missing from docs/contracts.md section 4: {missing:?}");
+}
