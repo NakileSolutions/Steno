@@ -30,7 +30,7 @@ pdf-extract = "0.12"
 # Already in the tree through pdf-extract (lopdf) and zip: decode PDF streams with a bound
 # before lopdf decodes them without one.
 flate2 = "1"
-weezl = "0.1"
+weezl = "0.2"
 calamine = "0.39.0"
 # Extraction du texte des documents Word (docx) et OpenDocument (odt) sans outil externe.
 zip = { version = "9", default-features = false, features = ["deflate"] }
