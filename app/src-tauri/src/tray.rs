@@ -372,8 +372,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     refresh_answers(app);
 
     TrayIconBuilder::with_id("steno")
-        .icon(tauri::image::Image::from_bytes(tray_icon(false))?)
-        .icon_as_template(true)
+        .icon_templated(tauri::image::Image::from_bytes(tray_icon(false))?)
         .tooltip("Sténo")
         .menu(&menu)
         // Convention macOS : un clic sur l'icône ouvre le menu (sous Linux, c'est toujours le cas).
