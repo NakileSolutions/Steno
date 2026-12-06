@@ -107,7 +107,7 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - Data from outside (files, protocol lines, agent outputs, API requests) goes through
   `steno-core/src/inbound/` and has a written contract in `docs/contracts.md` (Inputs).
 - No new dependency (crate, npm or Swift package) without justifying it in the PR.
-- **Rust**: edition 2024, MSRV 1.91 (`rust-version`). Lints are set once in the root
+- **Rust**: edition 2024, MSRV 1.94 (`rust-version`). Lints are set once in the root
   `Cargo.toml` (`[workspace.lints]`): `unwrap`, `expect` and `panic!` are denied outside tests,
   `unsafe` is denied except in the few reviewed functions that carry
   `#[expect(unsafe_code, reason = "...")]` and a `// SAFETY:` proof. A real invariant takes a

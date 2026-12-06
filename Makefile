@@ -69,13 +69,13 @@ check-prereqs:
 	  echo "   Install it: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; \
 	  echo "   then open a new terminal and run the command again."; exit 1; }
 	@command -v npm >/dev/null || { \
-	  echo "❌ Node.js 22 is missing (it builds the interface)."; \
-	  if [ "$(UNAME)" = Darwin ]; then echo "   Install it: brew install node@22   (or https://nodejs.org)"; \
-	  else echo "   Install it from https://nodejs.org, or with nvm: nvm install 22"; fi; exit 1; }
-	@node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null || { \
-	  echo "❌ Node.js $$(node --version 2>/dev/null) is too old: version 22 or later is needed."; \
-	  if [ "$(UNAME)" = Darwin ]; then echo "   Update it: brew install node@22   (or nvm install 22)"; \
-	  else echo "   Update it: nvm install 22   (or https://nodejs.org)"; fi; exit 1; }
+	  echo "❌ Node.js 24 is missing (it builds the interface)."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Install it: brew install node@24   (or https://nodejs.org)"; \
+	  else echo "   Install it from https://nodejs.org, or with nvm: nvm install 24"; fi; exit 1; }
+	@node -e 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)' 2>/dev/null || { \
+	  echo "❌ Node.js $$(node --version 2>/dev/null) is too old: version 24 or later is needed."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Update it: brew install node@24   (or nvm install 24)"; \
+	  else echo "   Update it: nvm install 24   (or https://nodejs.org)"; fi; exit 1; }
 ifeq ($(UNAME),Darwin)
 	@# /usr/bin/swift exists even without the developer tools: ask xcrun instead.
 	@xcrun --find swift >/dev/null 2>&1 || { \
@@ -112,12 +112,12 @@ endif
 # Linux (Debian / Ubuntu): packages needed to build.
 deps:
 ifeq ($(UNAME),Darwin)
-	@echo "macOS: install Xcode (or the Command Line Tools), Rust (rustup) and Node 22."
+	@echo "macOS: install Xcode (or the Command Line Tools), Rust (rustup) and Node 24."
 else
 	sudo apt-get update
 	sudo apt-get install -y $(APT_PACKAGES)
 	@command -v cargo >/dev/null || echo "Also install Rust: https://rustup.rs"
-	@command -v npm >/dev/null || echo "Also install Node 22: https://nodejs.org (or nvm)"
+	@command -v npm >/dev/null || echo "Also install Node 24: https://nodejs.org (or nvm)"
 endif
 
 app/ui/node_modules: app/ui/package.json app/ui/package-lock.json

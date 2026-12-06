@@ -34,10 +34,10 @@ updates:
       # `npm ci`. Remove once svelte-check supports it.
       - dependency-name: typescript
         versions: [">=7"]
-      # Node.js types follow the Node.js version CI and releases run on (node-version: 22);
+      # Node.js types follow the Node.js version CI and releases run on (node-version: 24);
       # newer types would describe APIs that are missing at runtime. Raise both together.
       - dependency-name: "@types/node"
-        versions: [">=23"]
+        versions: [">=25"]
     groups:
       npm-minor:
         update-types: [minor, patch]

@@ -94,7 +94,7 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
       - name: Build the app (with the Swift sidecar and the local AI helper) and the CLI
         run: make app cli
       - name: Package
@@ -162,7 +162,7 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       - name: Meson 0.63 or later (the bundled WebRTC needs it; Ubuntu 22.04 ships 0.61)
