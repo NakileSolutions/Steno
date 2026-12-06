@@ -221,7 +221,7 @@ No GitHub account needed.
 - Linux: the build packages, installed by `make deps` (`build-essential`, `meson`, `clang`,
   `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Ubuntu 22.04's `meson` is too old (0.63 or later
   is needed): also run `pipx install meson`;
-- both: stable Rust 1.91 or newer (`rustup`), Node 22 (to build the interface) and CMake (it
+- both: stable Rust 1.94 or newer (`rustup`), Node 24 (to build the interface) and CMake (it
   builds llama.cpp for the local AI; `brew install cmake` on macOS, in `make deps` on Linux).
 
 ## Installation
@@ -295,7 +295,7 @@ and says how to install any that are missing.
 | `verification failed` | nothing was installed; try again later, report it if it persists |
 | `prebuilt packages are for Apple Silicon Macs only` / `for amd64 only` | build from source |
 | `The Xcode developer tools are missing` | `xcode-select --install`, then run again |
-| `Node.js … is too old` / `Node.js 22 is missing` | `brew install node@22` / `nvm install 22` |
+| `Node.js … is too old` / `Node.js 24 is missing` | `brew install node@24` / `nvm install 24` |
 | `Rust is missing` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, new terminal |
 | `Missing: … Install the build packages: make deps` | `make deps` |
 

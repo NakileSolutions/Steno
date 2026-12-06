@@ -17,8 +17,6 @@ unmaintained = "all"
 unsound = "all"
 ignore = [
     # Transitive, no safe upgrade: each one goes away when the named upstream crate moves on.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error (unmaintained) comes from gtk3-macros 0.18, pinned by tauri 2.12 on Linux" },
-    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 VariantStrIter (unsound) comes from webkit2gtk and gtk 0.18, pinned by tauri 2.12 on Linux; Sténo does not use VariantStrIter" },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile (unmaintained) comes from rustls-native-certs 0.7 via ureq 2.12, used by steno-audio-linux and by the sherpa-onnx-sys build script" },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser (unmaintained) comes from lopdf 0.42 via pdf-extract 0.12, the release that fixes RUSTSEC-2026-0187" },
     { id = "RUSTSEC-2026-0370", reason = "zvariant (unmaintained) comes from zbus 5.19 via tauri-plugin-notification, -opener and -single-instance" },

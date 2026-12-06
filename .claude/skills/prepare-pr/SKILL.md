@@ -29,7 +29,7 @@ description: Checks to run before opening or updating a pull request on Sténo �
    ```
    - `crates/steno-audio-linux/` → also
      `CARGO_BUILD_WARNINGS=deny cargo clippy -p steno-audio-linux --no-default-features --all-targets --locked -- -D warnings`;
-   - a standard-library or language feature that may be recent → `cargo +1.91 check --workspace --all-targets --locked`
+   - a standard-library or language feature that may be recent → `cargo +1.94 check --workspace --all-targets --locked`
      (the MSRV, `rust-version` in `Cargo.toml`);
    - CI lints with one exact Rust (the `toolchain:` inputs in `ci.yml`): if your stable is
      another version, run Clippy with `cargo +<that version>` (`CONTRIBUTING.md`, "Rust version").

@@ -265,11 +265,11 @@ fn run_prebuilt(version: &str, log: &Path) -> Result<()> {
 /// Each label names the tool and how to install it (commands are language-neutral).
 pub(crate) fn missing_tools(path: &std::ffi::OsStr) -> Vec<&'static str> {
     let tools: Vec<(&str, &str)> = if cfg!(target_os = "macos") {
-        vec![("cargo", "Rust: https://rustup.rs"), ("npm", "Node.js 22: brew install node@22"), ("make", "make: xcode-select --install")]
+        vec![("cargo", "Rust: https://rustup.rs"), ("npm", "Node.js 24: brew install node@24"), ("make", "make: xcode-select --install")]
     } else {
         vec![
             ("cargo", "Rust: https://rustup.rs"),
-            ("npm", "Node.js 22: nvm install 22 (https://nodejs.org)"),
+            ("npm", "Node.js 24: nvm install 24 (https://nodejs.org)"),
             ("make", "make: sudo apt install build-essential"),
             // Bibliothèques système de l'app (WebKitGTK, GTK…) trouvées par pkg-config ; le C
             // (cc) vient de build-essential.

@@ -50,7 +50,7 @@ jobs:
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       - name: System dependencies (Tauri app, Linux audio sidecar, test sound server, update signature tests)
@@ -111,7 +111,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       - name: System dependencies (Tauri app, Linux audio sidecar)
@@ -154,10 +154,10 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   msrv:
-    name: MSRV (Rust 1.91)
+    name: MSRV (Rust 1.94)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Keep in sync with `rust-version` in Cargo.toml. Cargo 1.91 ignores CARGO_BUILD_WARNINGS
+    # Keep in sync with `rust-version` in Cargo.toml. Cargo 1.94 ignores CARGO_BUILD_WARNINGS
     # (Cargo 1.97+), so RUSTFLAGS turns rustc warnings into errors here.
     env:
       RUSTFLAGS: -D warnings
@@ -165,11 +165,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: "1.91"
+          toolchain: "1.94"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       - name: System dependencies (Tauri app, Linux audio sidecar)
@@ -203,7 +203,7 @@ jobs:
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       - name: Build packages
@@ -322,7 +322,7 @@ jobs:
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
       # SwiftPM's build folder, with FluidAudio checked out and compiled. A new Swift compiler
