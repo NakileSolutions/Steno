@@ -323,12 +323,13 @@ mod tests {
     #[test]
     fn low_priority_command_lowers_the_child_priority() {
         let sh = crate::paths::resolve_program("sh").unwrap();
-        let script = if cfg!(target_os = "linux") { "nice; ionice" } else { "nice" };
+        // `nice` without arguments prints the niceness on Linux only: macOS's has no such form.
+        let script = if cfg!(target_os = "linux") { "nice; ionice" } else { "ps -o nice= -p $$" };
         let out = low_priority_command(&sh, &["-c", script]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let mut lines = stdout.lines();
-        assert_eq!(lines.next(), Some("19"), "{stdout}");
+        assert_eq!(lines.next().map(str::trim), Some("19"), "{stdout}");
         if cfg!(target_os = "linux") {
             assert_eq!(lines.next(), Some("idle"), "{stdout}");
         }
