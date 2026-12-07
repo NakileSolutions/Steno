@@ -49,6 +49,16 @@ pub(crate) fn open_main(app: AppHandle, route: Option<String>) {
     crate::tray::show_main(&app, route.as_deref());
 }
 
+/// The main window's page has changes the user has not saved (Settings), or no longer does: the
+/// window is then kept while hidden (`windows.rs`). Synchronous, so that "on" then "off" apply in
+/// the order they were sent.
+#[tauri::command]
+pub(crate) fn set_unsaved_changes(window: tauri::WebviewWindow, on: bool) -> R<()> {
+    main_window_only(&window)?;
+    crate::windows::set_unsaved_changes(on);
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn doctor(st: State<'_, AppState>) -> R<Vec<DoctorItem>> {
     Ok(steno_core::doctor::run(&st.core, false).await)

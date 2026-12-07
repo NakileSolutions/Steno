@@ -1440,6 +1440,7 @@ export function createMockBackend(): Backend {
     },
     print_window: () => null,
     open_main: () => null,
+    set_unsaved_changes: () => null,
     pause_meeting: () => {
       if (live.state !== 'listening') throw 'Aucune écoute en cours.';
       live.state = 'paused';

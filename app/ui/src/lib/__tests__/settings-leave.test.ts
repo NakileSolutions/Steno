@@ -12,6 +12,7 @@ import Dialogs from '../components/Dialogs.svelte';
 const mocks = vi.hoisted(() => ({
   getSettings: vi.fn(),
   saveSettings: vi.fn(),
+  setUnsavedChanges: vi.fn(),
 }));
 vi.mock('../api', () => ({
   isTauri: false,
@@ -67,6 +68,7 @@ beforeEach(async () => {
     stored = structuredClone(s);
     return structuredClone(stored);
   });
+  mocks.setUnsavedChanges.mockReset().mockResolvedValue(null);
   toasts.list = [];
   dialogs.current = null;
   components.push(mount(Dialogs, { target }));
@@ -204,5 +206,33 @@ describe('leaving the Settings screen with unsaved changes', () => {
     await settle();
     expect(router.route.path).toBe('/meetings');
     expect(dialog()).toBeNull();
+  });
+});
+
+// Closing the window only hides it: the app keeps a hidden window with unsaved changes (#889).
+describe('telling the app about unsaved changes', () => {
+  const told = () => mocks.setUnsavedChanges.mock.calls.map(([on]) => on);
+
+  it('says nothing while nothing was changed', () => {
+    expect(told()).toEqual([]);
+  });
+
+  it('on the first edit, then off once saved', async () => {
+    await type('p-role', 'Développeuse');
+    await type('p-role', 'Développeuse front-end');
+    expect(told()).toEqual([true]);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true }));
+    await settle();
+    expect(told()).toEqual([true, false]);
+  });
+
+  it('off when the screen is left without saving', async () => {
+    await type('p-role', 'Développeuse');
+    navigate('/meetings');
+    await settle();
+    await answer('Ne pas enregistrer');
+    await unmount(screen!);
+    screen = null;
+    expect(told()).toEqual([true, false]);
   });
 });

@@ -84,6 +84,7 @@ pub const COMMANDS: &[&str] = &[
     "save_export",
     "print_window",
     "open_main",
+    "set_unsaved_changes",
     "pause_meeting",
     "resume_meeting",
     "get_meeting_context",
@@ -460,7 +461,9 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).
-        "save_export" | "save_meeting_file" | "save_selection_archive" | "print_window" | "open_main" => ok(Value::Null),
+        "save_export" | "save_meeting_file" | "save_selection_archive" | "print_window" | "open_main" | "set_unsaved_changes" => {
+            ok(Value::Null)
+        }
         "search" => ok(db.search_in(&a.s("query")?, 100, a.opt("projectId")?).map_err(e)?),
         "list_actions" => ok(db.list_actions(&a.opt::<ActionFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "set_action_status" => {

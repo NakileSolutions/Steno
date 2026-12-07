@@ -6,11 +6,13 @@
 //!   `"create": false` and created from that declaration the first time they are shown
 //!   ([`get_or_create`]). The island creates its own window when it first shows (`island.rs`).
 //! - A window that stays hidden for [`IDLE`] is destroyed ([`start_sweeping`]), and created again
-//!   the next time it is needed. A minimised main window is not hidden: it stays.
+//!   the next time it is needed. A minimised main window is not hidden: it stays. So does one
+//!   whose page has unsaved changes ([`set_unsaved_changes`]): destroying it would lose them.
 //! - The app keeps running with no window at all: `RunEvent::ExitRequested` without an exit code
 //!   is prevented in `lib.rs`.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -25,6 +27,13 @@ const ON_DEMAND: [&str; 3] = ["main", "tray", crate::island::LABEL];
 
 /// Since when each window of [`ON_DEMAND`] has been hidden, as last seen by the sweep.
 static HIDDEN_SINCE: Mutex<[Option<Instant>; ON_DEMAND.len()]> = Mutex::new([None; ON_DEMAND.len()]);
+
+/// Whether the main window's page last said it has unsaved changes.
+static MAIN_UNSAVED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_unsaved_changes(on: bool) {
+    MAIN_UNSAVED.store(on, Ordering::Relaxed);
+}
 
 /// The window `label` declared in `tauri.conf.json`, created hidden when it does not exist.
 /// `route` (`/settings`, `/meetings/<id>?tab=report`…) replaces the declared URL's route when the
@@ -45,6 +54,10 @@ pub(crate) fn get_or_create(app: &AppHandle, label: &str, route: Option<&str>) -
     match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(w) => {
             tracing::info!("window `{label}` created");
+            // A new page has nothing to save, whatever a previous one said last.
+            if label == "main" {
+                set_unsaved_changes(false);
+            }
             Some((w, true))
         }
         Err(e) => {
@@ -80,15 +93,22 @@ fn sweep(app: &AppHandle, now: Instant) {
             *since = None;
             continue;
         };
-        // A minimised window is not visible for AppKit, but the user expects it in the Dock.
-        let hidden = !w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false);
-        if expired(since, hidden, now) {
+        let visible = w.is_visible().unwrap_or(true);
+        let minimized = w.is_minimized().unwrap_or(false);
+        let unsaved = *label == "main" && MAIN_UNSAVED.load(Ordering::Relaxed);
+        if expired(since, unused(visible, minimized, unsaved), now) {
             tracing::info!("window `{label}` hidden for {} s: destroyed", IDLE.as_secs());
             if let Err(e) = w.destroy() {
                 tracing::warn!("window `{label}`: {e}");
             }
         }
     }
+}
+
+/// Whether the delay before destroying a window runs. A minimised window is not visible for
+/// AppKit, but the user expects it in the Dock.
+fn unused(visible: bool, minimized: bool, unsaved: bool) -> bool {
+    !visible && !minimized && !unsaved
 }
 
 /// Updates `since` (when the window was first seen hidden) and tells whether it has now been
@@ -131,6 +151,14 @@ mod tests {
         for n in 0..100 {
             assert!(!expired(&mut since, false, t0 + n * IDLE));
         }
+    }
+
+    #[test]
+    fn a_hidden_window_with_unsaved_changes_is_kept() {
+        assert!(unused(false, false, false));
+        assert!(!unused(false, false, true), "unsaved changes");
+        assert!(!unused(true, false, false), "visible");
+        assert!(!unused(false, true, false), "minimised");
     }
 
     #[test]

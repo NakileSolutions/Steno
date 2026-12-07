@@ -467,6 +467,8 @@ export const api = {
       ...(options.update ? { update: true } : {}),
     }),
   printWindow: () => call<null>('print_window'),
+  /** App: the window is not destroyed while hidden with changes the user has not saved. */
+  setUnsavedChanges: (on: boolean) => call<null>('set_unsaved_changes', { on }),
   pauseMeeting: () => call<null>('pause_meeting'),
   resumeMeeting: () => call<null>('resume_meeting'),
 

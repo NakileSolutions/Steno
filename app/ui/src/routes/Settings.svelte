@@ -54,6 +54,13 @@
     }
   });
   onMount(() => onEvent('steno://settings', external));
+  // Closing the window only hides it, and the app destroys a window left hidden: it keeps this one
+  // while there are changes to lose (neither the leave guard nor `beforeunload` runs then).
+  $effect(() => {
+    if (!dirty) return;
+    api.setUnsavedChanges(true).catch(() => {});
+    return () => void api.setUnsavedChanges(false).catch(() => {});
+  });
   // Leaving the screen would throw the changes away: ask first (moving between sections keeps them).
   onMount(() => setLeaveGuard((next) => next.parts[0] === 'settings' || !dirty || leave()));
 

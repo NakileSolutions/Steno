@@ -620,6 +620,7 @@ pub fn run() {
             commands::set_mic_muted,
             commands::save_export,
             commands::print_window,
+            commands::set_unsaved_changes,
             commands::open_main,
             commands::pause_meeting,
             commands::resume_meeting,
