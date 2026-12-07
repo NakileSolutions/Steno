@@ -43,13 +43,18 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
-          # keeps that folder without its files, and Cargo's record that the build script ran:
-          # from a restored cache the crate cannot be compiled again ("could not find native
-          # static library"), it only links because its compiled form is cached too. A profile
-          # change forces that compilation, so a cache made under another workspace manifest
+          # From a restored cache, sherpa-onnx-sys links only because its compiled form is
+          # cached too (see the next step). A profile change forces that compilation without
+          # running its build script again, so a cache made under another workspace manifest
           # or Cargo configuration is never restored.
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+      # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt, and rust-cache
+      # saves that folder without its files. The build script takes an existing lib/ folder for
+      # an unpacked library: when a lockfile update makes it run again (a new version of one of
+      # its build dependencies, such as zip), it finds the empty one and the build fails ("could
+      # not find native static library"). Without the folder, it unpacks the library again.
+      - name: Drop the sherpa-onnx folder the cache emptied
+        run: rm -rf target/sherpa-onnx-prebuilt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.
@@ -202,13 +207,18 @@ jobs:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt. This cache
-          # keeps that folder without its files, and Cargo's record that the build script ran:
-          # from a restored cache the crate cannot be compiled again ("could not find native
-          # static library"), it only links because its compiled form is cached too. A profile
-          # change forces that compilation, so a cache made under another workspace manifest
+          # From a restored cache, sherpa-onnx-sys links only because its compiled form is
+          # cached too (see the next step). A profile change forces that compilation without
+          # running its build script again, so a cache made under another workspace manifest
           # or Cargo configuration is never restored.
           key: ${{ hashFiles('Cargo.toml', '.cargo/config.toml') }}
+      # sherpa-onnx-sys unpacks its library under target/sherpa-onnx-prebuilt, and rust-cache
+      # saves that folder without its files. The build script takes an existing lib/ folder for
+      # an unpacked library: when a lockfile update makes it run again (a new version of one of
+      # its build dependencies, such as zip), it finds the empty one and the build fails ("could
+      # not find native static library"). Without the folder, it unpacks the library again.
+      - name: Drop the sherpa-onnx folder the cache emptied
+        run: rm -rf target/sherpa-onnx-prebuilt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # The newest 26.x, not the one cached on the runner: security releases apply at once.

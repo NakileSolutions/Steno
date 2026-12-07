@@ -480,6 +480,21 @@ fn macos_ci_job_is_cached_and_builds_debug() {
     }
 }
 
+#[test]
+fn ci_drops_the_sherpa_folder_a_restored_cache_emptied() {
+    // rust-cache keeps target/sherpa-onnx-prebuilt's folders without their files, which the
+    // build script of sherpa-onnx-sys takes for an unpacked library: a lockfile update that
+    // ran it again failed to link (#885). The jobs that link the Linux sidecar remove it first.
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    for job in ["linux", "deb"] {
+        let body = workflow_job(ci, job);
+        let restored = body.find("uses: Swatinem/rust-cache@").expect(job);
+        let dropped = body.find("run: rm -rf target/sherpa-onnx-prebuilt\n").expect(job);
+        let built = ["run: make deps", "cargo test"].iter().filter_map(|c| body.find(c)).min().expect(job);
+        assert!(restored < dropped && dropped < built, "{job}: restore, then remove, then build:\n{body}");
+    }
+}
+
 /// Local signing script (`make install` and `install.sh` run it on macOS).
 const SIGNING_SCRIPT: &str = include_str!("../../../../scripts/local-signing.sh");
 
