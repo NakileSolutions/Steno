@@ -25,6 +25,8 @@ SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)
 LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)
 LLM_FLAGS := $(if $(filter x86_64 amd64,$(ARCH)),GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON,)
 TAURI := app/ui/node_modules/.bin/tauri
+# Everything that is installed or packaged builds with --locked: exactly the dependencies of
+# Cargo.lock, or the build fails.
 # `make app PROFILE=debug` builds the sidecar, the local AI helper and the app unoptimized: CI
 # uses it to check that the macOS app builds, in a fraction of the release profile's time
 # (Cargo.toml: thin LTO, one codegen unit). Releases, `make install` and `make deb` stay release.
@@ -151,7 +153,7 @@ $(SHERPA_ARCHIVE):
 	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
-	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build $(CARGO_PROFILE) -p steno-audio-linux
+	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build $(CARGO_PROFILE) -p steno-audio-linux --locked
 	mkdir -p app/src-tauri/binaries
 	cp target/$(PROFILE)/steno-audio-linux $(SIDECAR)
 else
@@ -170,15 +172,15 @@ sidecar-placeholder:
 # Local AI helper, bundled with the app like the audio sidecar (no model: they are downloaded
 # on demand from Settings).
 llm:
-	$(LLM_FLAGS) cargo build $(CARGO_PROFILE) -p steno-llm
+	$(LLM_FLAGS) cargo build $(CARGO_PROFILE) -p steno-llm --locked
 	mkdir -p app/src-tauri/binaries
 	cp target/$(PROFILE)/steno-llm-runner $(LLM)
 
 cli:
-	cargo build --release -p steno-cli
+	cargo build --release -p steno-cli --locked
 
 app: check-prereqs ui sidecar llm
-	cd app && ui/node_modules/.bin/tauri build $(if $(filter debug,$(PROFILE)),--debug,) $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle)
+	cd app && ui/node_modules/.bin/tauri build $(if $(filter debug,$(PROFILE)),--debug,) $(if $(filter Darwin,$(UNAME)),--bundles app,--no-bundle) -- --locked
 
 models:
 	$(SIDECAR) --prefetch-models
@@ -264,7 +266,7 @@ endif
 # otherwise at the first meeting, which says so (docs/contracts.md §2, `model_missing`); local AI
 # models only when the user asks for one in Settings.
 deb: check-prereqs ui sidecar llm cli
-	cd app && ui/node_modules/.bin/tauri build --bundles deb
+	cd app && ui/node_modules/.bin/tauri build --bundles deb -- --locked
 	@ls -1 target/release/bundle/deb/*.deb
 
 test: test-rust test-swift test-ui test-e2e

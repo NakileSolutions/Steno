@@ -9,6 +9,9 @@ name: Release
 #     (Ubuntu 22.04): it runs on systems with the same glibc or a newer one, not an older one.
 # Each file gets a GitHub artifact attestation (build provenance), attached as
 # <file>.sigstore.json.
+# The jobs that build run third-party code (dependencies and their build scripts) with a
+# read-only token. They hand each package over as a workflow artifact, with its SHA-256 as a job
+# output; a separate job, which checks out and builds nothing, attests it and attaches it.
 # This workflow holds no signing key and never publishes. Once the draft is complete, the
 # maintainer runs scripts/sign-release.sh X.Y.Z on their own computer: it checks the tag and
 # each attestation, signs SHA256SUMS with the release key (crates/steno-core/release-signers,
@@ -18,15 +21,15 @@ name: Release
 # unpublished draft: re-run the failed jobs, nothing is visible to users meanwhile.
 # Installed Sténo apps detect the published release and offer the update.
 #
-# A pull request that changes this workflow runs a dry run: both packages are built and kept as
-# workflow artifacts, with no attestation and no release.
+# A pull request that changes this workflow or its Python requirements runs a dry run: both
+# packages are built, handed over and checked, with no attestation and no release.
 on:
   push:
     # X.Y.Z only: a tag with a suffix (v0.5.0-rc1) starts nothing. There is no pre-release
     # channel (RELEASING.md): the scripts and installers refuse a suffix.
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", ".github/release-requirements.txt"]
 
 permissions:
   contents: read
@@ -84,11 +87,13 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      sha256: ${{ steps.pkg.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
@@ -122,27 +127,15 @@ jobs:
             tar -tzf "dist/$FILE" | grep -qx "$F" || { echo "::error::$F is missing from the archive"; exit 1; }
           done
           echo "file=dist/$FILE" >> "$GITHUB_OUTPUT"
-      - name: Attest build provenance
-        if: github.event_name == 'push'
-        id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ steps.pkg.outputs.file }}
-      - name: Attach to the release
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FILE: ${{ steps.pkg.outputs.file }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-        run: |
-          cp "$BUNDLE" "$FILE.sigstore.json"
-          gh release upload --clobber "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
-      - name: Keep the package (dry run)
-        if: github.event_name == 'pull_request'
+          echo "sha256=$(shasum -a 256 "dist/$FILE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Hand the package over to the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: steno-macos
           path: ${{ steps.pkg.outputs.file }}
+          if-no-files-found: error
+          # "Re-run all jobs" uploads the same name again.
+          overwrite: true
           retention-days: 7
 
   linux:
@@ -154,11 +147,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      sha256: ${{ steps.pkg.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
@@ -171,7 +166,7 @@ jobs:
           cache-dependency-path: app/ui/package-lock.json
       - name: Meson 0.63 or later (the bundled WebRTC needs it; Ubuntu 22.04 ships 0.61)
         run: |
-          python3 -m pip install --user meson==1.6.1
+          python3 -m pip install --user --require-hashes --only-binary=:all: -r .github/release-requirements.txt
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the .deb (app, sidecar, local AI helper, CLI)
         run: make deps && make deb
@@ -195,6 +190,7 @@ jobs:
             || { echo "::error::the package does not install its license and NOTICE.md"; exit 1; }
           steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$FILE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Package declares the glibc it needs and installs on every supported system
         env:
           FILE: ${{ steps.pkg.outputs.file }}
@@ -221,32 +217,101 @@ jobs:
               steno-app --version && steno-audio --version && steno-llm --version && steno --help >/dev/null'
             echo "::endgroup::"
           done
-      - name: Attest build provenance
-        if: github.event_name == 'push'
-        id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ steps.pkg.outputs.file }}
-      - name: Attach to the release
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FILE: ${{ steps.pkg.outputs.file }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-        run: |
-          cp "$BUNDLE" "$FILE.sigstore.json"
-          gh release upload --clobber "$GITHUB_REF_NAME" "$FILE" "$FILE.sigstore.json"
-      - name: Keep the package (dry run)
-        if: github.event_name == 'pull_request'
+      - name: Hand the package over to the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: steno-deb
           path: ${{ steps.pkg.outputs.file }}
+          if-no-files-found: error
+          # "Re-run all jobs" uploads the same name again.
+          overwrite: true
           retention-days: 7
+
+  # The same hand-over as `attach`, for the dry run: it has nothing to attest or attach.
+  handoff:
+    name: Packages handed over (dry run)
+    needs: [macos, linux]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-macos
+          path: dist/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-deb
+          path: dist/linux
+      # An artifact can be replaced by any job of the run; a job output cannot.
+      - name: Each package is the one its build job produced
+        env:
+          MACOS_SHA256: ${{ needs.macos.outputs.sha256 }}
+          LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
+            "$LINUX_SHA256" dist/linux/steno_*_amd64.deb | sha256sum --check --strict
+
+  # The only job that can attest, and with `release` and `draft-complete` one of the three that
+  # can write to the release. It checks nothing out and runs no code from the repository or its
+  # dependencies.
+  attach:
+    name: Attest and attach to the draft
+    needs: [release, macos, linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-macos
+          path: dist/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-deb
+          path: dist/linux
+      # An artifact can be replaced by any job of the run; a job output cannot.
+      - name: Each package is the one its build job produced
+        env:
+          MACOS_SHA256: ${{ needs.macos.outputs.sha256 }}
+          LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
+            "$LINUX_SHA256" dist/linux/steno_*_amd64.deb | sha256sum --check --strict
+      - name: Attest build provenance (macOS)
+        id: attest-macos
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/macos/Steno-*-macos-arm64.tar.gz
+      - name: Attest build provenance (Debian / Ubuntu)
+        id: attest-linux
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/linux/steno_*_amd64.deb
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_BUNDLE: ${{ steps.attest-macos.outputs.bundle-path }}
+          LINUX_BUNDLE: ${{ steps.attest-linux.outputs.bundle-path }}
+        run: |
+          # The exact names of this tag: scripts/sign-release.sh and install.sh expect them.
+          V="${GITHUB_REF_NAME#v}"
+          MACOS="dist/macos/Steno-$V-macos-arm64.tar.gz"
+          LINUX="dist/linux/steno_${V}_amd64.deb"
+          cp "$MACOS_BUNDLE" "$MACOS.sigstore.json"
+          cp "$LINUX_BUNDLE" "$LINUX.sigstore.json"
+          gh release upload --clobber "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
+            "$MACOS" "$MACOS.sigstore.json" "$LINUX" "$LINUX.sigstore.json"
 
   draft-complete:
     name: Draft ready to sign
-    needs: [release, macos, linux]
+    needs: [release, attach]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

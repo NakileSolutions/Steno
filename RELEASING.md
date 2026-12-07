@@ -36,8 +36,10 @@ public API, every 6 hours) and offer to install it:
      signed by a key from `crates/steno-core/release-signers` (read from `main`), and matches
      the version in `Cargo.toml`;
    - creates a **draft** release with notes generated from the pull requests;
-   - builds both packages, each with a GitHub artifact attestation
-     (`<file>.sigstore.json`), and attaches them to the draft:
+   - builds both packages, in jobs that can only read the repository;
+   - once both are built, a separate job (no checkout, no build) checks that each package is the
+     one its build job produced, attests it (GitHub artifact attestation,
+     `<file>.sigstore.json`) and attaches both to the draft:
      - `Steno-X.Y.Z-macos-arm64.tar.gz`: `Steno.app` (with the Swift sidecar), the `steno`
        CLI and `local-signing.sh`. It is signed ad hoc only: the installer signs it again on
        the user's Mac with the local "Steno Local Signing 2" identity, so macOS keeps its
@@ -72,9 +74,10 @@ public API, every 6 hours) and offer to install it:
 
 ## If something fails
 
-- **A package job fails**: the release stays an unpublished draft that users never see. Fix
-  the cause if it is in the workflow environment and re-run the failed jobs; the draft is
-  reused. Both jobs build with the exact Rust version pinned in `release.yml`, so a re-run
+- **A package job fails**: the release stays an unpublished draft that users never see, with no
+  package on it (both are attached together). Fix the cause if it is in the workflow environment
+  and re-run the failed jobs; the draft is reused. The packages already built are kept 7 days:
+  after that, re-run all jobs. Both jobs build with the exact Rust version pinned in `release.yml`, so a re-run
   uses the same compiler as the first attempt (CONTRIBUTING.md, "Rust version").
 - **The code itself is wrong**: never move or delete the tag. Delete the draft, fix it on
   `main`, and release the next patch version.

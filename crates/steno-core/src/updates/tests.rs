@@ -243,6 +243,41 @@ fn committed_main_ruleset_requires_the_aggregate_ci_check() {
 }
 
 #[test]
+fn release_builds_cannot_write_to_the_release() {
+    // Dependencies and their build scripts run in the build jobs: with a write or attestation
+    // token there, one could replace a draft's files or create the provenance that
+    // sign-release.sh trusts (#899). Only the job that checks out and builds nothing can.
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    for job in ["macos", "linux", "handoff"] {
+        let body = workflow_job(release, job);
+        assert!(body.contains("    permissions:\n      contents: read\n"), "{job} is not read only:\n{body}");
+        assert!(!body.contains(": write") && !body.contains("github.token"), "{job} gets a write token:\n{body}");
+    }
+    for job in ["macos", "linux"] {
+        assert!(workflow_job(release, job).contains("persist-credentials: false"), "{job} keeps the checkout token");
+    }
+    let attach = workflow_job(release, "attach");
+    for forbidden in ["actions/checkout@", "cargo ", "make ", "npm ", "pip "] {
+        assert!(!attach.contains(forbidden), "the attach job builds or checks out ({forbidden}):\n{attach}");
+    }
+    // The dry run checks the hand-over exactly as the release does.
+    let collect = |job: &str| {
+        let body = workflow_job(release, job);
+        let start = body.find("      - uses: actions/download-artifact@").unwrap();
+        let end = body.find("| sha256sum --check --strict\n").unwrap();
+        body[start..end].to_string()
+    };
+    assert_eq!(collect("handoff"), collect("attach"));
+    assert!(release.contains("--require-hashes --only-binary=:all: -r .github/release-requirements.txt"), "unhashed pip install");
+    // What the packages are made of: Cargo.lock, nothing newer.
+    let makefile = include_str!("../../../../Makefile");
+    let builds: Vec<&str> = makefile.lines().filter(|l| l.contains("tauri build ") || l.contains("cargo build $(CARGO_PROFILE)")).collect();
+    assert_eq!(builds.len(), 4, "{builds:?}");
+    assert!(builds.iter().all(|l| l.contains("--locked")), "{builds:?}");
+    assert!(makefile.contains("cargo build --release -p steno-cli --locked"), "make cli");
+}
+
+#[test]
 fn releases_are_x_y_z_only() {
     // No pre-release channel (#245): a suffixed tag (v0.5.0-rc1) must not start a release that
     // the scripts and installers would then refuse, and every script accepts the same versions
