@@ -65,7 +65,9 @@ pub(crate) enum Asset {
 }
 
 impl Asset {
-    pub(crate) const ALL: [Asset; 5] = [Asset::Parakeet, Asset::Silero, Asset::Canary, Asset::Segmentation, Asset::Embedding];
+    /// In the order `--prefetch-models` downloads them: the tiny voice detection model first, so a
+    /// failure on a large one does not leave it missing.
+    pub(crate) const ALL: [Asset; 5] = [Asset::Silero, Asset::Parakeet, Asset::Canary, Asset::Segmentation, Asset::Embedding];
 
     fn url(self) -> String {
         match self {
@@ -409,11 +411,11 @@ pub(crate) struct SileroVad {
 pub(crate) const VAD_FRAME: usize = 512;
 
 impl SileroVad {
-    pub(crate) fn new() -> Result<Self> {
-        ensure(Asset::Silero)?;
+    /// Loads the model in `dir`. Never downloads it ([`fetch_vad_model`] does).
+    fn load(dir: &Path) -> Result<Self> {
         let config = VadModelConfig {
             silero_vad: SileroVadModelConfig {
-                model: s(models_dir().join(SILERO)),
+                model: s(dir.join(SILERO)),
                 threshold: 0.5,
                 min_silence_duration: 0.1,
                 min_speech_duration: 0.05,
@@ -469,11 +471,21 @@ pub(crate) struct SpeechModels {
     inner: Arc<Mutex<ModelsState>>,
     /// Loads the recognizer ([`Recognizer::load`]; another function in tests).
     loader: fn() -> Result<Recognizer>,
+    /// Downloads the voice detection model if missing ([`fetch_vad_model`]; nothing in tests).
+    fetch_vad: fn(),
 }
 
 impl Default for SpeechModels {
     fn default() -> Self {
-        Self::with_loader(Recognizer::load)
+        Self { fetch_vad: fetch_vad_model, ..Self::with_loader(Recognizer::load) }
+    }
+}
+
+/// Downloads the voice detection model if it is missing. On the model loading thread, never on a
+/// capture thread: it waits for any download in progress.
+pub(crate) fn fetch_vad_model() {
+    if let Err(e) = ensure(Asset::Silero) {
+        crate::log::warn(&format!("voice detection model not downloaded ({e:#}): energy-based detection meanwhile"));
     }
 }
 
@@ -494,7 +506,7 @@ const STILL_DOWNLOADING: &str = "the transcription model is still downloading";
 
 impl SpeechModels {
     fn with_loader(loader: fn() -> Result<Recognizer>) -> Self {
-        Self { inner: Arc::default(), loader }
+        Self { inner: Arc::default(), loader, fetch_vad: || {} }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, ModelsState> {
@@ -538,6 +550,19 @@ impl SpeechModels {
     }
 
     fn load(&self) {
+        // The voice detection model is tiny: it comes before a download of minutes. When the
+        // transcription model is already there, it comes after, so as not to delay transcription.
+        let downloading = self.state().downloading;
+        if downloading {
+            (self.fetch_vad)();
+        }
+        self.load_recognizer();
+        if !downloading {
+            (self.fetch_vad)();
+        }
+    }
+
+    fn load_recognizer(&self) {
         let started = std::time::Instant::now();
         let result = (self.loader)();
         let mut st = self.state();
@@ -611,37 +636,62 @@ impl SpeechModels {
     }
 }
 
-/// VAD d'un canal : Silero si possible, sinon énergie (`STENO_VAD=energy` pour forcer).
+/// A channel's voice detection: Silero when its model is there, energy otherwise
+/// (`STENO_VAD=energy` to force it). It lives on the thread that also writes the meeting's WAV, so
+/// nothing here downloads or waits for a download.
 pub(crate) enum ChannelVad {
     Silero(SileroVad),
-    Energy(crate::segmenter::EnergyVad),
+    Energy {
+        vad: crate::segmenter::EnergyVad,
+        /// The folder Silero is expected in, while its model is missing.
+        waiting_in: Option<PathBuf>,
+    },
 }
 
 impl ChannelVad {
     pub(crate) fn make() -> ChannelVad {
         if std::env::var("STENO_VAD").as_deref() == Ok("energy") {
-            return ChannelVad::Energy(Default::default());
+            return ChannelVad::Energy { vad: Default::default(), waiting_in: None };
         }
-        match SileroVad::new() {
+        Self::make_in(models_dir())
+    }
+
+    fn make_in(dir: PathBuf) -> ChannelVad {
+        if !Asset::Silero.present(&dir) {
+            crate::log::warn("VAD Silero model missing: energy-based detection until it is downloaded");
+            return ChannelVad::Energy { vad: Default::default(), waiting_in: Some(dir) };
+        }
+        match SileroVad::load(&dir) {
             Ok(v) => ChannelVad::Silero(v),
             Err(e) => {
                 crate::log::warn(&format!("VAD Silero indisponible ({e:#}) : repli sur la VAD énergie"));
-                ChannelVad::Energy(Default::default())
+                ChannelVad::Energy { vad: Default::default(), waiting_in: None }
             }
         }
+    }
+
+    /// Switches to Silero once its model has been downloaded. `true` when it just did.
+    pub(crate) fn take_up_silero(&mut self) -> bool {
+        let ChannelVad::Energy { waiting_in: Some(dir), .. } = self else { return false };
+        if !Asset::Silero.present(dir) {
+            return false;
+        }
+        // Tried once: a model that does not load leaves the energy detection in place.
+        *self = Self::make_in(std::mem::take(dir));
+        matches!(self, ChannelVad::Silero(_))
     }
 
     pub(crate) fn name(&self) -> &'static str {
         match self {
             ChannelVad::Silero(_) => "silero",
-            ChannelVad::Energy(_) => "energy",
+            ChannelVad::Energy { .. } => "energy",
         }
     }
 
     pub(crate) fn probability(&mut self, frame: &[f32]) -> f32 {
         match self {
             ChannelVad::Silero(v) => v.probability(frame),
-            ChannelVad::Energy(v) => v.probability(frame),
+            ChannelVad::Energy { vad, .. } => vad.probability(frame),
         }
     }
 }
@@ -881,5 +931,36 @@ mod tests {
             st.failed = Some("bad model file".into());
         }
         assert_eq!(waiting.recv_timeout(Duration::from_secs(2)).unwrap(), Err(("bad model file".to_string(), true)));
+    }
+
+    /// Issue #882: the thread that records the meeting waited for the transcription model's
+    /// download to end before it read any audio.
+    #[test]
+    fn a_missing_vad_model_never_waits_for_a_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let _downloading = DOWNLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let models = dir.path().to_path_buf();
+        std::thread::spawn(move || {
+            let mut vad = ChannelVad::make_in(models);
+            let switched = vad.take_up_silero();
+            let _ = tx.send((vad.name(), switched));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(("energy", false)));
+    }
+
+    #[test]
+    fn the_vad_model_is_fetched_before_a_long_download_and_after_a_load_from_disk() {
+        static CALLS: Mutex<Vec<&str>> = Mutex::new(Vec::new());
+        fn loader() -> Result<Recognizer> {
+            CALLS.lock().unwrap().push("asr");
+            Err(anyhow!("no model in this test"))
+        }
+        let models = SpeechModels { fetch_vad: || CALLS.lock().unwrap().push("vad"), ..SpeechModels::with_loader(loader) };
+        for (downloading, order) in [(true, ["vad", "asr"]), (false, ["asr", "vad"])] {
+            models.state().downloading = downloading;
+            models.load();
+            assert_eq!(std::mem::take(&mut *CALLS.lock().unwrap()), order, "downloading: {downloading}");
+        }
     }
 }

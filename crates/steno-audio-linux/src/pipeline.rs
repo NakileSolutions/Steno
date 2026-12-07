@@ -179,6 +179,9 @@ impl PipelineFeed {
     }
 }
 
+/// How often (in VAD frames, about 5 s) a channel still without its Silero model looks for it.
+const VAD_RECHECK_FRAMES: usize = 156;
+
 fn vad_loop(
     clock: (Channel, Instant, jiff::Timestamp),
     config: SegmenterConfig,
@@ -188,8 +191,16 @@ fn vad_loop(
     out: Sender<Utterance>,
 ) {
     let mut vad = ChannelVad::make();
-    crate::log::info(&format!("canal {} : VAD {}", clock.0.as_str(), vad.name()));
-    consume_chunks(clock, config, (wav, &on_error), meter, rx, out, |frame| vad.probability(frame));
+    let channel = clock.0.as_str();
+    crate::log::info(&format!("canal {channel} : VAD {}", vad.name()));
+    let mut frames = 0usize;
+    consume_chunks(clock, config, (wav, &on_error), meter, rx, out, |frame| {
+        frames += 1;
+        if frames.is_multiple_of(VAD_RECHECK_FRAMES) && vad.take_up_silero() {
+            crate::log::info(&format!("channel {channel}: now using the Silero VAD"));
+        }
+        vad.probability(frame)
+    });
 }
 
 /// Message of the `recording_failed` error sent when a channel's WAV can no longer be written.

@@ -673,6 +673,10 @@ static TABLE: &[(&str, &str)] = &[
     ("accès à l'audio système refusé (OSStatus {} « {} »)", "system audio access denied (OSStatus {} “{}”)"),
     ("{} a échoué (OSStatus {} « {} »)", "{} failed (OSStatus {} “{}”)"),
     // ------------------------------------------------------------ sidecar audio (Linux)
+    (
+        "La fin de la réunion était encore en cours de traitement à l'arrêt : ses dernières phrases peuvent manquer à la transcription.",
+        "The end of the meeting was still being processed at stop: its last sentences may be missing from the transcript.",
+    ),
     ("Modèle de transcription indisponible : {}", "Transcription model unavailable: {}"),
     (
         "Première utilisation : téléchargement du modèle de transcription (≈ 490 Mo, une seule fois). La transcription en direct commencera à la fin du téléchargement, dans quelques minutes.",
@@ -921,6 +925,13 @@ pub(crate) mod tests {
                 "asr_failed : Transcription incomplète : 12 s de parole n'ont pas été transcrits, car cet ordinateur ne transcrit pas assez vite pour suivre la réunion."
             ),
             "asr_failed: Incomplete transcription: 12 s of speech were not transcribed because this computer cannot transcribe fast enough to keep up with the meeting."
+        );
+        assert_eq!(
+            localize(
+                "en",
+                "asr_failed : La fin de la réunion était encore en cours de traitement à l'arrêt : ses dernières phrases peuvent manquer à la transcription."
+            ),
+            "asr_failed: The end of the meeting was still being processed at stop: its last sentences may be missing from the transcript."
         );
     }
 

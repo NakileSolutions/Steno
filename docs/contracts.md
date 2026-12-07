@@ -474,6 +474,11 @@ Same protocol; what differs:
   gives the seconds skipped (at most one of these two reports every 5 minutes per channel). After
   `stop`, transcription goes on for at most 4 s, then the speech still waiting is reported the same
   way, before `stopped`.
+- `stopped` is sent at most 4.5 s after `stop` (the core waits 5 s). A session still draining then
+  sends a recoverable `asr_failed` saying its last sentences may be missing, no `segment` after
+  `stopped`, and goes on writing its audio; `diarize`, `retranscribe` and `shutdown` wait for it.
+- A missing voice detection model (Silero) never delays recording: an energy-based detection is
+  used until it is downloaded, with the transcription model.
 
 Simulator: `steno replay <fixture.jsonl> [--speed N] [--exit]` speaks exactly this protocol
 (it replays a sample file). Like the real sidecar, it announces the call (Teams or another) at

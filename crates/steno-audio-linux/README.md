@@ -72,6 +72,11 @@ nothing for 30 s fails (`model_missing`, retried at the next `start`); there is 
 duration. A `stop` during the first download of the transcription model does not wait for it: the
 utterances waiting for the model are dropped and the download goes on in the background.
 
+Recording never waits for a model. The voice detection model (Silero) is downloaded on the model
+loading thread, before the transcription model when both are missing; until it is there, an
+energy-based detection finds the sentences, then the channels switch to Silero. `stop` answers
+`stopped` within 4.5 s even if the session is still draining: its audio keeps being written.
+
 Each download is checked against a SHA-256 pinned in `models.rs` (`Asset::sha256`) before it is
 moved into place: the sherpa-onnx release tags these models come from are not versioned, so an
 asset replaced upstream is refused (`model_missing`) instead of silently installed. Pinned files:

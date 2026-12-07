@@ -98,6 +98,7 @@ pub(crate) fn transcribe_file(path: &Path) -> i32 {
     };
     println!("Parakeet v3 chargé en {:.1} s", t.elapsed().as_secs_f64());
     // Découpage comme en direct : VAD Silero + segmenteur.
+    crate::models::fetch_vad_model();
     let mut vad = crate::models::ChannelVad::make();
     let mut seg = crate::segmenter::UtteranceSegmenter::new(Default::default());
     let mut utterances = vec![];

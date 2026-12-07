@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, select, unbounded};
 
 use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent, resolve_capture};
-use crate::capture::{Session, SessionConfig, TapTargets};
+use crate::capture::{Session, SessionConfig, SessionOutput, TapTargets};
 use crate::log;
 use crate::models::{self, SpeechModels};
 use crate::protocol::{self, Command, Outgoing, PermissionsSnapshot, StartOptions, selection_label};
@@ -28,6 +28,12 @@ const TICK: Duration = Duration::from_millis(200);
 /// Timer step otherwise: only to notice a SIGTERM / SIGINT (its handler can only set
 /// [`SHUTDOWN`]), so an idle sidecar wakes up once a second instead of five times.
 const IDLE_TICK: Duration = Duration::from_secs(1);
+/// Longest `stop` waits for the session to drain before answering `stopped`: the core waits 5 s,
+/// then replaces this process, and the audio not yet written would be lost with it.
+const STOP_ANSWER_WITHIN: Duration = Duration::from_millis(4_500);
+/// Sent before `stopped` when the session is still draining at [`STOP_ANSWER_WITHIN`].
+const STILL_DRAINING: &str =
+    "La fin de la réunion était encore en cours de traitement à l'arrêt : ses dernières phrases peuvent manquer à la transcription.";
 
 /// Pure decision (tested): how long until the next timer step.
 fn tick_interval(session: bool, devices_due: bool) -> Duration {
@@ -54,6 +60,8 @@ fn calendar_worker() -> Sender<CalendarRange> {
 struct StopSignal {
     done: Mutex<bool>,
     cv: Condvar,
+    /// The stopping session's output, closed when `stopped` cannot wait for it.
+    output: SessionOutput,
 }
 
 impl StopSignal {
@@ -456,7 +464,7 @@ impl Controller {
         self.session_active.store(false, Ordering::SeqCst);
         // The end of the session must not wait for a model download (minutes on a slow link).
         self.models.interrupt_waits();
-        let done = Arc::new(StopSignal::default());
+        let done = Arc::new(StopSignal { output: s.output(), ..Default::default() });
         self.pending_stop = Some(done.clone());
         let d = done.clone();
         std::thread::spawn(move || {
@@ -482,9 +490,14 @@ impl Controller {
             log::send(&Outgoing::State(CaptureState::Stopped));
             return;
         };
-        // Stopped is a drain boundary: no segment from this session may follow it.
-        // The core owns the bounded timeout and replaces an unresponsive process.
-        done.wait(None);
+        // Stopped is a drain boundary: no segment from this session may follow it. A session that
+        // takes too long goes on writing its audio in the background (`diarize`, `retranscribe`
+        // and `shutdown` wait for it), but sends nothing more.
+        if !done.wait(Some(STOP_ANSWER_WITHIN)) {
+            done.output.close();
+            log::warn("the session is still draining: answering `stopped`, its audio is still being written");
+            log::send(&Outgoing::Error { code: ErrorCode::AsrFailed, message: STILL_DRAINING.into(), recoverable: true });
+        }
         log::info("capture stopped");
         log::send(&Outgoing::State(CaptureState::Stopped));
         // Retour au niveau de repos, jamais pendant que les derniers énoncés sont transcrits.
@@ -549,6 +562,9 @@ impl Controller {
             if let Some(done) = self.stop_session() {
                 done.wait(Some(Duration::from_secs(5)));
                 log::send(&Outgoing::State(CaptureState::Stopped));
+            } else if let Some(done) = &self.pending_stop {
+                // A session already answered `stopped` may still be writing its audio.
+                done.wait(Some(Duration::from_secs(5)));
             }
         }
     }

@@ -320,6 +320,26 @@ pub(crate) struct Session {
     levels_stop: Arc<AtomicBool>,
     levels: Option<std::thread::JoinHandle<()>>,
     errors: Arc<RateLimiter>,
+    output: SessionOutput,
+}
+
+/// What the transcription of one session sends: nothing once closed, which is how `stopped`
+/// stays the last word about a session that is still draining.
+#[derive(Clone, Default)]
+pub(crate) struct SessionOutput(Arc<Mutex<bool>>);
+
+impl SessionOutput {
+    /// Runs `send` unless the output is closed. `close` waits for a send under way.
+    fn unless_closed(&self, send: impl FnOnce()) {
+        let closed = lock(&self.0);
+        if !*closed {
+            send();
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        *lock(&self.0) = true;
+    }
 }
 
 /// Opens `me.wav` and `them.wav` in `audio_dir` when the meeting audio is kept (both aligned at
@@ -374,11 +394,13 @@ impl Session {
         let recording_reported = Arc::new(AtomicBool::new(false));
 
         let flags: Arc<Mutex<Flags>> = Arc::new(Mutex::new(Flags::default()));
+        let output = SessionOutput::default();
         let make = |channel: Channel, wav: Option<WavWriter>| {
             let flags = flags.clone();
             let errors = errors.clone();
             let recording_reported = recording_reported.clone();
             let start_wall = start_wall.clone();
+            let (segments, reports) = (output.clone(), output.clone());
             ChannelPipeline::start(PipelineConfig {
                 channel,
                 session_start: start_instant,
@@ -399,16 +421,18 @@ impl Session {
                     // stamps the start of the meeting rather than a time out of range.
                     let end = jiff::SignedDuration::try_from_secs_f64(u.t1() + u.clock_shift).unwrap_or_default();
                     let ts = iso8601(&start_wall.saturating_add(end));
-                    log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
+                    segments.unless_closed(|| {
+                        log::send(&Outgoing::Segment(SegmentPayload { ts, t0: u.t0(), t1: u.t1(), channel, text, private }));
+                    });
                 }),
                 on_error: Arc::new(move |code, msg, recoverable| match code {
-                    ErrorCode::ModelMissing => log::send(&Outgoing::Error { code, message: msg, recoverable }),
+                    ErrorCode::ModelMissing => reports.unless_closed(|| log::send(&Outgoing::Error { code, message: msg, recoverable })),
                     ErrorCode::RecordingFailed => {
                         if !recording_reported.swap(true, Ordering::SeqCst) {
                             log::send(&Outgoing::Error { code, message: msg, recoverable });
                         }
                     }
-                    _ => report(&errors, code, msg, recoverable),
+                    _ => reports.unless_closed(|| report(&errors, code, msg, recoverable)),
                 }),
             })
         };
@@ -463,6 +487,7 @@ impl Session {
             levels_stop,
             levels,
             errors,
+            output,
         };
         s.open_mic(devices);
 
@@ -751,6 +776,10 @@ impl Session {
 
     // MARK: Arrêt
 
+    pub(crate) fn output(&self) -> SessionOutput {
+        self.output.clone()
+    }
+
     /// Arrête la capture puis vide les segments en cours (attend leur transcription).
     pub(crate) fn stop(mut self) {
         if let Some(id) = lock(&self.mic).stream.take() {
@@ -784,6 +813,17 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_session_output_sends_nothing_more() {
+        let output = SessionOutput::default();
+        let session_side = output.clone();
+        let mut sent = 0;
+        session_side.unless_closed(|| sent += 1);
+        output.close();
+        session_side.unless_closed(|| sent += 1);
+        assert_eq!(sent, 1);
+    }
 
     #[test]
     fn recordings_that_cannot_be_created_are_reported() {
