@@ -10,6 +10,7 @@ mod autostart;
 mod commands;
 mod island;
 mod notify;
+mod off_main;
 mod opened;
 mod quit;
 mod shortcuts;
@@ -378,6 +379,7 @@ fn setup(app: &mut tauri::App) -> anyhow::Result<()> {
     // L'assistant s'ouvre tant qu'il n'a pas été terminé ou passé (`complete_onboarding`),
     // même si l'app a été relancée entre-temps.
     let first_run = !core.onboarded().context("lecture de l'état de l'assistant de démarrage")?;
+    tray::remember_onboarded(!first_run);
     commands::init(&core);
     app.manage(AppState { core: core.clone() });
     let c = core.clone();
@@ -780,6 +782,61 @@ mod tests {
         assert_eq!(found, registered);
         on_main_thread.sort();
         assert_eq!(on_main_thread, MAIN_THREAD, "commands calling the core on the main thread");
+    }
+
+    /// The same for what runs on the main thread outside the commands: the menu bar menu and the
+    /// window events. A core call that reads or writes the database is inside a closure handed to
+    /// another thread.
+    #[test]
+    fn menu_and_window_handlers_leave_the_database_to_other_threads() {
+        /// Core calls that use the database connection, and our functions that make them.
+        const DATABASE: &[&str] = &[
+            ".db()",
+            ".live_state(",
+            ".onboarded(",
+            ".recent_requests(",
+            ".pause_meeting(",
+            ".set_live_confidential(",
+            "meeting_live(",
+            "crate::quit(",
+            "resync(",
+        ];
+        const OTHER_THREAD: &[&str] = &["off_main::queue(", "spawn_blocking(", "async_runtime::spawn("];
+        /// Index just after the bracket closing the one `text` starts with.
+        fn after_closing(text: &str, open: char, close: char) -> usize {
+            let mut depth = 0;
+            for (i, c) in text.char_indices() {
+                depth += if c == open { 1 } else { 0 } - if c == close { 1 } else { 0 };
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            panic!("unbalanced {open}{close}");
+        }
+        let tray = include_str!("tray.rs");
+        let quit = include_str!("quit.rs");
+        let island = include_str!("island.rs");
+        for (src, function) in [
+            (tray, "fn menu_event("),
+            (tray, "fn show_main("),
+            (tray, "fn hide_main("),
+            (tray, "fn show_panel("),
+            (tray, "fn refresh_shortcut("),
+            (island, "fn main_focused("),
+            (quit, "fn request_quit("),
+        ] {
+            let at = src.find(function).unwrap_or_else(|| panic!("{function} not found"));
+            let open = at + src[at..].find('{').unwrap();
+            let mut body = src[open..open + after_closing(&src[open..], '{', '}')].to_owned();
+            for call in OTHER_THREAD {
+                while let Some(start) = body.find(call) {
+                    let paren = start + call.len() - 1;
+                    body.replace_range(start..paren + after_closing(&body[paren..], '(', ')'), "");
+                }
+            }
+            let found: Vec<_> = DATABASE.iter().filter(|c| body.contains(**c)).collect();
+            assert!(found.is_empty(), "{function} runs on the main thread and calls {found:?}");
+        }
     }
 
     /// The startup error dialog says what failed, in the settings' language, and where the log is.

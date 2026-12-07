@@ -299,12 +299,11 @@ fn menu_hint(shortcut: &str, wayland: bool, registered: bool) -> String {
     if wayland || !registered { String::new() } else { shortcut.to_string() }
 }
 
-/// The toggle shortcut was registered or refused: rewrites the "Start listening" label.
+/// The toggle shortcut was registered or refused: rewrites the "Start listening" label. Called
+/// on the main thread.
 pub(crate) fn refresh_shortcut(app: &AppHandle) {
-    let Some(items) = app.try_state::<TrayItems>() else { return };
-    items.shown.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    let core = app.state::<crate::AppState>().core.clone();
-    refresh(app, &core.live_state());
+    let handle = app.clone();
+    crate::off_main::queue(move || resync(&handle));
 }
 
 /// « Appel Teams détecté », « Appel Slack détecté », « Appel détecté dans le navigateur ».
@@ -391,62 +390,81 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // Convention macOS : un clic sur l'icône ouvre le menu (sous Linux, c'est toujours le cas).
         .show_menu_on_left_click(true)
-        .on_menu_event(move |app, ev| {
-            let core = app.state::<crate::AppState>().core.clone();
-            match ev.id().as_ref() {
-                "toggle" if capture_broken(&core.live_state()) => show_main(app, Some(AUDIO_SETTINGS_ROUTE)),
-                "toggle" => crate::shortcuts::toggle_listening(app, &core),
-                "room" => {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let r = core.start_meeting_with(None, true).await.map(|_| ());
-                        crate::actions::finish(&app, Action::StartInPerson, r);
-                    });
-                }
-                "pause" => {
-                    let paused = core.live_state().state == "paused";
-                    let action = if paused { Action::Resume } else { Action::Pause };
-                    crate::actions::finish(app, action, core.pause_meeting(!paused));
-                }
-                // The toolkit has already toggled a check item when it is clicked: the menu is
-                // rewritten from the core's state afterwards (`resync`, also in `finish`).
-                "aside" => {
-                    let checked = app.state::<TrayItems>().aside.is_checked().unwrap_or(false);
-                    core.set_aside(checked);
-                    resync(app);
-                }
-                "confidential" => {
-                    let items = app.state::<TrayItems>();
-                    let checked = items.confidential.is_checked().unwrap_or(false);
-                    let r = core.set_live_confidential(checked);
-                    if r.is_err() {
-                        // Outside a meeting the checkbox holds the next meeting's choice, which
-                        // `resync` does not rewrite.
-                        let _ = items.confidential.set_checked(!checked);
-                    }
-                    crate::actions::finish(app, Action::Confidential(checked), r);
-                }
-                "mute" => {
-                    let checked = app.state::<TrayItems>().mute.is_checked().unwrap_or(false);
-                    core.set_mic_muted(checked);
-                    resync(app);
-                }
-                "quick" => show_panel(app),
-                id if id.starts_with("req:") => {
-                    let rid = &id[4..];
-                    if let Ok(Some(r)) = core.db().get_request(rid) {
-                        show_main(app, Some(&request_route(&r)));
-                    }
-                }
-                "live" => show_main(app, Some("/live")),
-                "open" => show_main(app, None),
-                "settings" => show_main(app, Some("/settings")),
-                "quit" => crate::quit::request_quit(app),
-                _ => {}
-            }
-        })
+        .on_menu_event(|app, ev| menu_event(app, ev.id().as_ref()))
         .build(app)?;
     Ok(())
+}
+
+/// A click in the menu, on the main thread. What reads or writes the database goes through
+/// `off_main::queue`.
+fn menu_event(app: &AppHandle, id: &str) {
+    let core = app.state::<crate::AppState>().core.clone();
+    let handle = app.clone();
+    match id {
+        "toggle" => crate::off_main::queue(move || {
+            if capture_broken(&core.live_state()) {
+                show_main_from_background(&handle, AUDIO_SETTINGS_ROUTE.into());
+            } else {
+                crate::shortcuts::toggle_listening(&handle, &core);
+            }
+        }),
+        "room" => {
+            tauri::async_runtime::spawn(async move {
+                let r = core.start_meeting_with(None, true).await.map(|_| ());
+                crate::actions::finish(&handle, Action::StartInPerson, r);
+            });
+        }
+        "pause" => crate::off_main::queue(move || {
+            let paused = core.live_state().state == "paused";
+            let action = if paused { Action::Resume } else { Action::Pause };
+            crate::actions::finish(&handle, action, core.pause_meeting(!paused));
+        }),
+        // The toolkit has already toggled a check item when it is clicked: the menu is
+        // rewritten from the core's state afterwards (`resync`, also in `finish`). Aside and
+        // mute only send to the live session: done at once, even while the database is busy.
+        "aside" => {
+            let checked = app.state::<TrayItems>().aside.is_checked().unwrap_or(false);
+            core.set_aside(checked);
+            crate::off_main::queue(move || resync(&handle));
+        }
+        "confidential" => {
+            let checked = app.state::<TrayItems>().confidential.is_checked().unwrap_or(false);
+            crate::off_main::queue(move || {
+                let r = core.set_live_confidential(checked);
+                if r.is_err() {
+                    // Outside a meeting the checkbox holds the next meeting's choice, which
+                    // `resync` does not rewrite.
+                    let _ = handle.state::<TrayItems>().confidential.set_checked(!checked);
+                }
+                crate::actions::finish(&handle, Action::Confidential(checked), r);
+            });
+        }
+        "mute" => {
+            let checked = app.state::<TrayItems>().mute.is_checked().unwrap_or(false);
+            core.set_mic_muted(checked);
+            crate::off_main::queue(move || resync(&handle));
+        }
+        "quick" => show_panel(app),
+        id if id.starts_with("req:") => {
+            let rid = id[4..].to_owned();
+            crate::off_main::queue(move || {
+                if let Ok(Some(r)) = core.db().get_request(&rid) {
+                    show_main_from_background(&handle, request_route(&r));
+                }
+            });
+        }
+        "live" => show_main(app, Some("/live")),
+        "open" => show_main(app, None),
+        "settings" => show_main(app, Some("/settings")),
+        "quit" => crate::quit::request_quit(app),
+        _ => {}
+    }
+}
+
+/// [`show_main`] from another thread: window work happens on the main thread.
+fn show_main_from_background(app: &AppHandle, route: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || show_main(&handle, Some(&route)));
 }
 
 /// The tray icon (PNG) for the listening state.
@@ -555,8 +573,7 @@ pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     // A window created now opens at `route`, or on the first-run wizard while it is not finished
     // (the window may have been destroyed during it); one already loaded is told to go there.
-    let onboarded = app.try_state::<crate::AppState>().is_none_or(|s| s.core.onboarded().unwrap_or(true));
-    let initial = route.or(if onboarded { None } else { Some("/onboarding") });
+    let initial = route.or(if onboarded(app) { None } else { Some("/onboarding") });
     if let Some((w, created)) = crate::windows::get_or_create(app, "main", initial) {
         let _ = w.show();
         let _ = w.unminimize();
@@ -565,6 +582,25 @@ pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
             let _ = app.emit_to("main", "steno://navigate", serde_json::json!({ "route": r }));
         }
     }
+}
+
+/// The first-run wizard was finished or skipped. Never goes back to `false`.
+static ONBOARDED: AtomicBool = AtomicBool::new(false);
+
+/// What `setup` read at start.
+pub(crate) fn remember_onboarded(done: bool) {
+    ONBOARDED.fetch_or(done, Ordering::SeqCst);
+}
+
+/// Whether the wizard is over, for [`show_main`] on the main thread. The database is only read
+/// while it was not: during the first run.
+fn onboarded(app: &AppHandle) -> bool {
+    if ONBOARDED.load(Ordering::SeqCst) {
+        return true;
+    }
+    let done = app.try_state::<crate::AppState>().is_none_or(|s| s.core.onboarded().unwrap_or(true));
+    remember_onboarded(done);
+    done
 }
 
 pub(crate) fn hide_main(app: &AppHandle) {

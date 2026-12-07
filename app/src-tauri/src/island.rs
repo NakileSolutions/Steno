@@ -226,12 +226,16 @@ pub(crate) fn refresh(app: &AppHandle, st: &LiveState) {
     }
 }
 
-/// The main window gained or lost the focus.
+/// The main window gained or lost the focus. Called on the main thread: the live state, which
+/// reads the database, is read in the background.
 pub(crate) fn main_focused(app: &AppHandle, focused: bool) {
     MAIN_FOCUSED.store(focused, Ordering::SeqCst);
-    if let Some(st) = app.try_state::<crate::AppState>() {
-        refresh(app, &st.core.live_state());
-    }
+    let handle = app.clone();
+    crate::off_main::queue(move || {
+        if let Some(st) = handle.try_state::<crate::AppState>() {
+            refresh(&handle, &st.core.live_state());
+        }
+    });
 }
 
 /// Puts the window at the top centre of the monitor with the menu bar, merged with its notch

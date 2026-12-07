@@ -146,6 +146,9 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   terminal), then the usual install directories. Never `which::which` or a bare `Command::new("tool")`.
 - Tauri: a synchronous command on the main thread without a tokio runtime panics and kills
   the app; run it on the async runtime.
+- The core has one database connection: a read on the main thread freezes the app while a backup
+  or a bulk deletion holds it. Menu handlers and window events queue such calls with
+  `off_main::queue` (`app/src-tauri/src/off_main.rs`) and come back with `run_on_main_thread`.
 - macOS permissions (TCC): an ad hoc signature makes every build a "new app";
   `make install` signs with the local "Steno Local Signing 2" certificate (macOS asks for the
   key at each signing). Changing the bundle id forces users to re-grant everything.

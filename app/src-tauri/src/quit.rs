@@ -59,8 +59,14 @@ fn live_in(db: &steno_core::db::Db) -> bool {
     }
 }
 
-/// "Quit Sténo" (menu bar menu, ⌘Q): asks first while a meeting is live, then quits.
+/// "Quit Sténo" (menu bar menu, ⌘Q): asks first while a meeting is live, then quits. Called on
+/// the main thread: the database is read in the background (not queued behind a menu action).
 pub(crate) fn request_quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || ask_then_quit(&app));
+}
+
+fn ask_then_quit(app: &AppHandle) {
     if !meeting_live(app) {
         crate::quit(app);
         return;
@@ -79,7 +85,8 @@ pub(crate) fn request_quit(app: &AppHandle) {
         .show(move |ok| {
             ASKING.store(false, Ordering::SeqCst);
             if ok {
-                crate::quit(&handle);
+                // `quit` reads the database: not on the thread of the dialog's answer.
+                tauri::async_runtime::spawn_blocking(move || crate::quit(&handle));
             }
         });
 }
