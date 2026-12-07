@@ -16,10 +16,12 @@ permissions:
   contents: read
 
 # A newer push to a pull request cancels the run it replaces, so the macOS runner and the .deb
-# build are not spent on a superseded commit. Runs on main are never cancelled: each merged
-# commit keeps its own result.
+# build are not spent on a superseded commit. Every other run has a group of its own (the commit):
+# GitHub keeps a single pending run per group, so merges close together would cancel each other
+# even without cancel-in-progress. Each commit pushed to main keeps its own result, and the
+# `changes` job, which compares it with the previous push, misses no macOS change.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Rust, Clippy and rustdoc warnings fail the build, and so do Cargo's own lints

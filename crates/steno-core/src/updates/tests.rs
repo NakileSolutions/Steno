@@ -308,6 +308,16 @@ fn ci_runs_the_installer_and_requires_every_job() {
     assert!(ci.contains(r"grep -qE '^(scripts/install\.sh|"), "the installer job no longer runs when install.sh changes");
 }
 
+#[test]
+fn ci_keeps_a_result_for_every_commit_on_main() {
+    // GitHub keeps one pending run per concurrency group and cancels the others: with a group
+    // per branch, merges close together left commits on main untested (#884).
+    let ci = include_str!("../../../../.github/workflows/ci.yml");
+    let concurrency = ci.split("\nconcurrency:\n").nth(1).unwrap().split("\n\n").next().unwrap();
+    assert!(concurrency.contains("group: ci-${{ github.event.pull_request.number || github.sha }}"), "{concurrency}");
+    assert!(concurrency.contains("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"), "{concurrency}");
+}
+
 /// The `toolchain:` inputs of a workflow, with the job each one is in.
 fn workflow_toolchains(workflow: &str) -> Vec<(String, String)> {
     let mut job = String::new();
