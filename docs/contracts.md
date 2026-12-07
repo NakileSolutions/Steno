@@ -347,6 +347,10 @@ it. How the core reads the sidecar's lines and log
   The core shows `message` in `LiveState.last_error` without the code, sends a notification, and
   clears it at the next `segment`. A failed download still ends with a non-recoverable
   `model_missing`. The macOS sidecar does not send it.
+- The sidecar process ending during a meeting, or a `segment` that cannot be saved: the core sets
+  `LiveState.last_error`, sends one notification opening the Live screen, and clears both marks at
+  the next sentence saved (or when the meeting ends). It restarts the sidecar and never stops the
+  meeting; while the sidecar is down, the menu says the capture is interrupted.
 
 ### Core → sidecar
 

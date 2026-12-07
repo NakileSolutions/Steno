@@ -72,9 +72,10 @@ impl Session {
             Ok((p, rx)) => {
                 self.sidecar = Some(p);
                 self.events = Some(rx);
+                let failure = self.capture_failure.clone();
                 self.inner.set_live_state(|s| {
                     s.sidecar = "running".into();
-                    s.last_error = None;
+                    s.last_error = failure;
                 });
                 self.send_watch();
                 self.input_device = self.inner.settings().audio.input_device;
@@ -266,6 +267,7 @@ impl Session {
                 }
             });
         }
+        self.clear_capture_failure();
         self.meeting = Some(m.clone());
         self.capturing = true;
         self.assembler = CommandAssembler::new();
@@ -344,6 +346,7 @@ impl Session {
             self.handle_assembled(a);
         }
         self.flush_aside();
+        self.clear_capture_failure();
         let Some(m) = self.meeting.take() else { return Ok(()) };
         let ended = self.inner.db.end_meeting(&m.id, &now_iso());
         // Published even if the write failed: the session no longer holds the meeting, and a

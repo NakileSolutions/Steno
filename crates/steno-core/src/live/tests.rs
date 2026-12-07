@@ -215,6 +215,113 @@ done
     std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
 }
 
+fn notified(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Vec<Option<String>> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|e| if let CoreEvent::Notify { route, .. } = e { Some(route) } else { None })
+        .collect()
+}
+
+/// The audio sidecar crashes during a meeting: the user is told once, the Live screen keeps
+/// saying so after the restart, until a sentence is saved again. The meeting goes on (#881).
+#[cfg(unix)]
+#[tokio::test]
+async fn sidecar_crash_during_a_meeting_is_reported_until_a_sentence_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    // The first two processes crash right after `start`; the third one transcribes on `mute`.
+    let script = r#"
+n=$(($(cat "$1/runs" 2>/dev/null || echo 0) + 1))
+echo "$n" > "$1/runs"
+while IFS= read -r line; do
+    case "$line" in
+        *'"cmd":"start"'*)
+            [ "$n" -le 2 ] && exit 1
+            printf '%s\n' '{"type":"state","state":"listening"}'
+            printf '%s\n' '{"type":"level","me":-20,"them":-20}'
+            ;;
+        *'"cmd":"mute"'*)
+            printf '%s\n' '{"type":"segment","ts":"2026-01-01T00:00:00Z","t0":0,"t1":1,"channel":"them","text":"back again","private":false}'
+            ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+    let spec = SidecarSpec {
+        program: "sh".into(),
+        args: vec!["-c".into(), script.into(), "fake-sidecar".into(), dir.path().display().to_string()],
+    };
+    let core = crate::core::Core::new(
+        crate::db::Db::open_in_memory().unwrap(),
+        crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
+    )
+    .unwrap();
+    let mut events = core.subscribe();
+    let mut session = Session::new(core.inner.clone(), false);
+    session.backoff = Duration::from_millis(50);
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move { session.run(rx).await });
+    let handle = LiveHandle { tx };
+    let (reply, started) = oneshot::channel();
+    handle.send(LiveCmd::Start { title: Some("Synthetic crash meeting".into()), in_person: false, project_id: None, reply });
+    let m = started.await.unwrap().unwrap();
+    // The level of the third process: it runs and captures.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while core.live_state().levels.me < -30.0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("sidecar restarted");
+    let state = core.live_state();
+    assert_eq!((state.sidecar.as_str(), state.meeting.is_some()), ("running", true), "{state:?}");
+    assert!(state.last_error.is_some(), "still reported after the restart");
+
+    handle.send(LiveCmd::Mute(false));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while core.live_state().last_error.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("cleared by the first sentence");
+    assert_eq!(notified(&mut events), [Some("/live".to_string())], "two crashes, one notification");
+    assert_eq!(core.db().live_meeting().unwrap().map(|l| l.id).as_ref(), Some(&m.id), "never stopped");
+
+    handle.send(LiveCmd::Shutdown);
+    tokio::time::timeout(Duration::from_secs(10), task).await.unwrap().unwrap();
+    std::fs::remove_dir_all(crate::paths::cache_dir().join(m.id)).unwrap();
+}
+
+/// A sentence that cannot be saved is reported once, until one is saved (#881).
+#[tokio::test]
+async fn unsaved_sentence_is_reported_once_until_one_is_saved() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let m = test_meeting("unsaved");
+    let mut session = Session::new(core.inner.clone(), false);
+    // Not in the database yet: every insert fails, as on a full disk.
+    session.meeting = Some(m.clone());
+    session.accepting_segments = true;
+    let mut events = core.subscribe();
+    let segment = |text: &str| SidecarEvent::Segment {
+        ts: now_iso(),
+        t0: Some(1.0),
+        t1: Some(2.0),
+        channel: "them".into(),
+        text: text.into(),
+        private: false,
+        speaker: None,
+    };
+    session.on_event(segment("first lost sentence")).await;
+    session.on_event(segment("second lost sentence")).await;
+    assert!(core.live_state().last_error.is_some());
+    assert_eq!(notified(&mut events), [Some("/live".to_string())]);
+
+    core.db().insert_meeting(&m).unwrap();
+    session.on_event(segment("a saved sentence")).await;
+    assert_eq!(core.live_state().last_error, None);
+    assert!(notified(&mut events).is_empty());
+}
+
 /// With a 0-day retention, a confidential meeting has nothing left to process once it ends: its
 /// recording goes at once. Another meeting keeps it for its summary.
 #[tokio::test]

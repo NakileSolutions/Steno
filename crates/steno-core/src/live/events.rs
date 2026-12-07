@@ -172,6 +172,15 @@ impl Session {
         self.accepting_segments = false;
         self.sidecar = None;
         self.events = None;
+        // Not while a stopped meeting drains: nothing is left to capture.
+        if self.capturing && !self.ending {
+            let title = self.inner.tr("⚠️ Capture audio interrompue", "⚠️ Audio capture interrupted");
+            let body = self.inner.tr(
+                "La capture audio s'est arrêtée : rien n'est transcrit pour le moment. La réunion continue et Sténo relance la capture.",
+                "Audio capture stopped: nothing is being transcribed for now. The meeting goes on and Sténo is restarting the capture.",
+            );
+            self.report_capture_failure(title, body);
+        }
         for w in self.wake_waiters.drain(..) {
             let _ = w.send(Err(anyhow!("le sidecar audio s'est arrêté")));
         }
@@ -185,6 +194,27 @@ impl Session {
         self.inner.set_live_state(|s| s.sidecar = "error".into());
         self.restart_at = Some(Instant::now() + self.backoff);
         self.backoff = (self.backoff * 2).min(Duration::from_secs(60));
+    }
+
+    /// Tells the user, once, that the meeting is not being transcribed in full. Listening goes on.
+    fn report_capture_failure(&mut self, title: String, body: String) {
+        if self.capture_failure.is_some() {
+            return;
+        }
+        self.capture_failure = Some(body.clone());
+        self.inner.set_live_state(|s| s.last_error = Some(body.clone()));
+        self.inner.emit(CoreEvent::Notify { title, body, route: Some("/live".into()) });
+    }
+
+    /// The reported failure is over: a sentence was saved, or the meeting ended.
+    pub(super) fn clear_capture_failure(&mut self) {
+        if let Some(failure) = self.capture_failure.take() {
+            self.inner.set_live_state(|s| {
+                if s.last_error.as_ref() == Some(&failure) {
+                    s.last_error = None;
+                }
+            });
+        }
     }
 
     /// Appel détecté ou terminé dans une app de visio. **Jamais** de démarrage ni d'arrêt
@@ -250,6 +280,26 @@ impl Session {
         }
     }
 
+    /// Writes a sentence of the meeting, with its speaker.
+    fn save_segment(&self, m: &Meeting, mut segment: NewSegment, live_speaker: Option<&str>) -> Result<Segment> {
+        // Canal « them » : intervenant reconnu en direct (« S3 » → « Eux-3 »), sinon « Eux ».
+        segment.speaker = if segment.channel == "me" && m.in_person() {
+            // Présentiel : toutes les voix passent par le micro ; intervenants identifiés en fin de réunion.
+            "Salle".to_string()
+        } else if segment.channel == "me" {
+            "Moi".to_string()
+        } else {
+            match live_speaker.and_then(crate::sidecar::live_speaker_label) {
+                Some(label) => {
+                    self.inner.db.upsert_speaker(&m.id, &label, None)?;
+                    label
+                }
+                None => "Eux".to_string(),
+            }
+        };
+        self.inner.db.insert_segment(&segment)
+    }
+
     fn on_segment(&mut self, segment: IncomingSegment<'_>) -> Result<()> {
         if !self.accepting_segments {
             return Ok(());
@@ -266,32 +316,34 @@ impl Session {
         self.t_max = self.t_max.max(b);
         let me = channel == "me";
         let private = me && (private || self.aside);
-        // Canal « them » : intervenant reconnu en direct (« S3 » → « Eux-3 »), sinon « Eux ».
-        let speaker = if me && m.in_person() {
-            // Présentiel : toutes les voix passent par le micro ; intervenants identifiés en fin de réunion.
-            "Salle".to_string()
-        } else if me {
-            "Moi".to_string()
-        } else {
-            match live_speaker.and_then(crate::sidecar::live_speaker_label) {
-                Some(label) => {
-                    self.inner.db.upsert_speaker(&m.id, &label, None)?;
-                    label
-                }
-                None => "Eux".to_string(),
+        let saved = self.save_segment(
+            &m,
+            NewSegment {
+                meeting_id: m.id.clone(),
+                ts,
+                t0,
+                t1,
+                channel: if me { "me".into() } else { "them".into() },
+                speaker: String::new(),
+                text: text.to_string(),
+                private,
+                is_echo: false,
+            },
+            live_speaker,
+        );
+        let seg = match saved {
+            Ok(seg) => seg,
+            Err(e) => {
+                let title = self.inner.tr("⚠️ Phrase non enregistrée", "⚠️ Sentence not saved");
+                let body = self.inner.tr(
+                    "Une phrase de la réunion n'a pas pu être enregistrée (disque plein ?). La réunion continue.",
+                    "A sentence of the meeting could not be saved (disk full?). The meeting goes on.",
+                );
+                self.report_capture_failure(title, body);
+                return Err(e);
             }
         };
-        let seg = self.inner.db.insert_segment(&NewSegment {
-            meeting_id: m.id.clone(),
-            ts,
-            t0,
-            t1,
-            channel: if me { "me".into() } else { "them".into() },
-            speaker,
-            text: text.to_string(),
-            private,
-            is_echo: false,
-        })?;
+        self.clear_capture_failure();
         let mut seg = seg;
         if me {
             // Private sentences too: the loudspeaker echo of the call heard while the aside key is

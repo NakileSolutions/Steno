@@ -201,7 +201,11 @@ pub(crate) fn labels_in(st: &LiveState, shortcut: &str, lang: &str) -> (String, 
         (Some(m), _) => (
             format!(
                 "{} — {}",
-                meeting_status(st, lang),
+                if capture_interrupted(st) {
+                    l(lang, "⚠️ Capture audio interrompue", "⚠️ Audio capture interrupted")
+                } else {
+                    meeting_status(st, lang)
+                },
                 m.title.as_deref().map(|t| one_line(t, TITLE_MAX_CHARS)).unwrap_or_else(|| l(lang, "réunion", "meeting"))
             ),
             format!("{}{toggle_hint}", l(lang, "Arrêter l'écoute", "Stop listening")),
@@ -226,13 +230,23 @@ pub(crate) fn capture_broken(st: &LiveState) -> bool {
     st.meeting.is_none() && matches!(st.sidecar.as_str(), "error" | "missing")
 }
 
+/// The audio helper stopped during a meeting: nothing is transcribed until it restarts. Not
+/// while the meeting is being stopped.
+fn capture_interrupted(st: &LiveState) -> bool {
+    st.meeting.is_some() && st.state != "processing" && matches!(st.sidecar.as_str(), "error" | "missing")
+}
+
 /// Settings screen the toggle item opens while audio capture is broken.
 const AUDIO_SETTINGS_ROUTE: &str = "/settings?section=audio";
 
 /// Tooltip of the icon: the status line, and the capture error's first line (cut) when audio
-/// capture is broken.
+/// capture is broken or interrupted.
 fn tooltip(st: &LiveState, status: &str) -> String {
-    let error = st.last_error.as_deref().filter(|_| capture_broken(st)).and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
+    let error = st
+        .last_error
+        .as_deref()
+        .filter(|_| capture_broken(st) || capture_interrupted(st))
+        .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()));
     match error {
         Some(e) => {
             let short: String = e.chars().take(80).collect();
@@ -645,10 +659,17 @@ mod tests {
             st.call = CallState { active: true, app: Some("teams".into()), app_name: None, title: Some("Daily".into()) };
             assert_eq!(labels_in(&st, "", "en").0, "⚠️ Audio capture unavailable");
         }
-        // A meeting in progress keeps its own status line (the Live screen shows the error).
-        let st =
+        // A meeting in progress is not "listening", and its toggle item still stops it (#881).
+        let mut st =
             LiveState { sidecar: "error".into(), meeting: Some(meeting("Weekly sync")), state: "listening".into(), ..LiveState::default() };
         assert!(!capture_broken(&st));
+        assert_eq!(labels_in(&st, "", "en"), ("⚠️ Audio capture interrupted — Weekly sync".into(), "Stop listening".into()));
+        assert_eq!(labels_in(&st, "", "fr").0, "⚠️ Capture audio interrompue — Weekly sync");
+        // Stopping: the helper may be retired, which is no interruption.
+        st.state = "processing".into();
+        assert!(!capture_interrupted(&st));
+        st.state = "listening".into();
+        st.sidecar = "running".into();
         assert_eq!(labels_in(&st, "", "en").0, "● Listening — Weekly sync");
         // Starting, running or stopped audio is not broken.
         for sidecar in ["starting", "running", "stopped"] {

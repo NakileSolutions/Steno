@@ -156,6 +156,9 @@ struct Session {
     /// Notice of the live model's first download (a recoverable `model_missing`), shown in
     /// `last_error` until the first sentence proves the model is ready.
     model_notice: Option<String>,
+    /// Failure of the capture the user was told about (the sidecar stopped, a sentence was not
+    /// saved), shown in `last_error` until a sentence is saved again.
+    capture_failure: Option<String>,
 }
 
 /// `close_stale`: close a meeting left live by a crash. False when another process (the app)
@@ -204,6 +207,7 @@ impl Session {
             last_level_emit: Instant::now(),
             close_stale,
             model_notice: None,
+            capture_failure: None,
         }
     }
 }
