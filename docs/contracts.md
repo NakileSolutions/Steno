@@ -230,6 +230,9 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   `backup_failure` (JSON `{since, error, notified}`): set when writing a backup fails (`since`:
   first failure in a row, `notified`: day of the last notification, at most one a day);
   deleted once a backup is written. `steno doctor` shows it as a "Sauvegardes" warning.
+  Maintenance runs on a blocking thread, and a backup reads on its own read-only connection, so
+  the transcript, the heartbeat and the API do not wait for it. `delete_all_data` waits for the
+  backup being written.
 - Write transactions use `BEGIN IMMEDIATE` (the app and the CLI share the database).
 
 Migrations after `001_init.sql` (the schema above):

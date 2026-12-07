@@ -61,9 +61,12 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
             _ = inner.shutdown.cancelled() => return,
         }
         loop {
-            for (step, e) in run_once(&inner) {
-                tracing::warn!("maintenance: {step}: {e:#}");
-            }
+            off_the_runtime(&inner, |i| {
+                for (step, e) in run_once(i) {
+                    tracing::warn!("maintenance: {step}: {e:#}");
+                }
+            })
+            .await;
             // Until the next pass, backups outdated by a deletion are replaced within a minute.
             let next = tokio::time::Instant::now() + Duration::from_secs(6 * 3600);
             while tokio::time::Instant::now() < next {
@@ -71,12 +74,24 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                     _ = inner.shutdown.cancelled() => return,
                 }
-                if let Err(e) = refresh_backups_if_outdated(&inner) {
-                    tracing::warn!("backups: {e:#}");
-                }
+                off_the_runtime(&inner, |i| {
+                    if let Err(e) = refresh_backups_if_outdated(i) {
+                        tracing::warn!("backups: {e:#}");
+                    }
+                })
+                .await;
             }
         }
     });
+}
+
+/// Runs blocking work (backups, purges, file removals) on a thread of its own, so that no async
+/// worker is held for as long as it takes.
+async fn off_the_runtime(inner: &Arc<Inner>, work: fn(&Inner)) {
+    let i = inner.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || work(&i)).await {
+        tracing::error!("maintenance interrupted: {e}");
+    }
 }
 
 /// Daily backups kept: at most this many, none older than this many days (fewer with a shorter
@@ -151,6 +166,7 @@ fn take_backup(inner: &Inner, dir: &Path, dest: &Path) -> Result<()> {
 
 /// Today's backup (`VACUUM INTO`), if not taken yet.
 pub(crate) fn daily_backup(inner: &Inner) -> Result<()> {
+    let _writing = inner.backups.lock().unwrap_or_else(|e| e.into_inner());
     if inner.db.path().is_none() {
         return Ok(());
     }
@@ -256,6 +272,7 @@ pub(crate) fn backups_outdated(db: &Db) {
 /// pre-migration copies included, so that no backup keeps what the user or the retention
 /// deleted.
 pub(crate) fn refresh_backups_if_outdated(inner: &Inner) -> Result<()> {
+    let _writing = inner.backups.lock().unwrap_or_else(|e| e.into_inner());
     let Some((mark, _)) = inner.db.get_runtime(BACKUPS_OUTDATED)? else { return Ok(()) };
     if inner.db.path().is_some() {
         let dir = crate::paths::backups_dir();
@@ -526,6 +543,46 @@ mod tests {
         expected.push(recent);
         expected.sort();
         assert_eq!(backups(), expected);
+    }
+
+    /// A backup does not wait for, nor hold, the connection that saves the transcript and the
+    /// heartbeat (#883).
+    #[test]
+    fn backup_does_not_take_the_shared_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_file(&dir);
+        add_meeting(&core, "m1", "2026-11-20T10:00:00+01:00", "Les lutins rangent la forge");
+        let (db, dest) = (core.db().clone(), dir.path().join("copy.db"));
+        let (done, backed_up) = std::sync::mpsc::channel();
+        core.db()
+            .with(|_| {
+                // The connection is taken for as long as this closure runs.
+                std::thread::spawn(move || done.send(db.backup_to(&dest).map_err(|e| e.to_string())));
+                Ok(backed_up.recv_timeout(Duration::from_secs(10)))
+            })
+            .unwrap()
+            .expect("the backup waited for the connection")
+            .unwrap();
+        let copy = Db::open_read_only(&dir.path().join("copy.db")).unwrap();
+        assert_eq!(copy.segments("m1", true, true).unwrap().len(), 1);
+    }
+
+    /// "Delete everything" waits for the backup being written, which still reads what it deletes.
+    #[test]
+    fn delete_everything_waits_for_the_backup_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core_with_file(&dir);
+        add_meeting(&core, "m1", "2026-11-20T10:00:00+01:00", "Les lutins rangent la forge");
+        let writing = core.inner.backups.lock().unwrap();
+        let (done, deleted) = std::sync::mpsc::channel();
+        let other = core.clone();
+        let thread = std::thread::spawn(move || done.send(other.delete_all_data().map_err(|e| e.to_string())));
+        assert!(deleted.recv_timeout(Duration::from_millis(300)).is_err(), "did not wait");
+        assert!(core.db().get_meeting("m1").unwrap().is_some());
+        drop(writing);
+        deleted.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        thread.join().unwrap().unwrap();
+        assert!(core.db().get_meeting("m1").unwrap().is_none());
     }
 
     /// A deleted meeting stays in no backup once the maintenance task refreshed them: today's

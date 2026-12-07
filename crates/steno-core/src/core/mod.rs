@@ -90,6 +90,10 @@ pub(crate) struct Inner {
     pub calendar_cache: Mutex<Vec<crate::planning::CalendarEvent>>,
     /// Download of the local model in progress or last ended, and how to stop it.
     pub(crate) local_download: Mutex<Option<(crate::local_model::Download, CancellationToken)>>,
+    /// Held while a backup is written. It reads on its own connection, so "Delete everything"
+    /// takes it too: a copy still being made would keep the deleted data, and keep its vacuum
+    /// from emptying the write-ahead log.
+    pub(crate) backups: Mutex<()>,
     pub(super) meeting_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub live_state: Mutex<LiveState>,
     pub live: Mutex<Option<LiveHandle>>,
@@ -402,6 +406,7 @@ impl Core {
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
                 local_download: Mutex::new(None),
+                backups: Mutex::new(()),
                 meeting_locks: Mutex::new(HashMap::new()),
                 live_state: Mutex::new(LiveState::default()),
                 live: Mutex::new(None),
@@ -517,6 +522,7 @@ impl Core {
     // ------------------------------------------------------------------ divers
 
     pub fn delete_all_data(&self) -> Result<()> {
+        let _no_backup = self.inner.backups.lock().unwrap_or_else(|e| e.into_inner());
         let sessions = self.inner.db.agent_sessions()?;
         let deleted = self.inner.db.delete_all()?;
         self.inner.stop_all_runs();

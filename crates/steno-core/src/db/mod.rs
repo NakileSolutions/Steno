@@ -185,12 +185,25 @@ impl Db {
         Ok(r)
     }
 
-    /// Copie cohérente de la base (`VACUUM INTO`).
+    /// A consistent copy of the database (`VACUUM INTO`), made on a connection of its own: it
+    /// takes as long as the database is big, and the shared one must keep saving the transcript
+    /// and the heartbeat meanwhile (WAL: this reader does not block them).
     pub(crate) fn backup_to(&self, dest: &Path) -> Result<()> {
         if dest.exists() {
             std::fs::remove_file(dest)?;
         }
-        self.with(|c| c.execute("VACUUM INTO ?1", [dest.to_string_lossy().to_string()]))?;
+        let copy = |c: &Connection| c.execute("VACUUM INTO ?1", [dest.to_string_lossy().to_string()]);
+        match &self.path {
+            Some(path) => {
+                let own = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                own.pragma_update(None, "busy_timeout", 5000)?;
+                copy(&own)?;
+            }
+            // In memory (tests): only the shared connection holds the data.
+            None => {
+                self.with(copy)?;
+            }
+        }
         Ok(())
     }
 }
