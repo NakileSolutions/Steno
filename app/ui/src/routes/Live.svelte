@@ -56,7 +56,8 @@
     return clockDuration(Math.max(0, Math.round((end - new Date(meeting.started_at).getTime()) / 1000)));
   });
 
-  let segments = $state<Segment[]>([]);
+  // Raw (no deep proxy): thousands of sentences in a long meeting. Changed by reassigning it.
+  let segments = $state.raw<Segment[]>([]);
   let speakers = $state<Speaker[]>([]);
   let requests = $state<Request[]>([]);
   /** Read out by screen readers when a request is answered or fails (#289). */
@@ -201,11 +202,14 @@
         if (loading?.id === seg.meeting_id) loading.segs.push(seg);
         // Une phrase déjà affichée peut revenir mise à jour (rattachée à une demande, écho…).
         const i = segments.findIndex((x) => x.id === seg.id);
+        const next = segments.slice();
         if (i >= 0) {
-          segments[i] = seg;
+          next[i] = seg;
+          segments = next;
           return;
         }
-        const at = insertChrono(segments, seg);
+        const at = insertChrono(next, seg);
+        segments = next;
         // Phrase rangée plus haut (arrivée en retard) : pas de « nouvelles lignes » à signaler.
         if (at < segments.length - 1) return;
         if (stick) {

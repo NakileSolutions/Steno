@@ -76,6 +76,17 @@ describe('segment updates', () => {
   }
 
   for (const view of ['live', 'transcript'] as const) {
+    it(`${view} puts a sentence that arrives late before the ones said after it`, async () => {
+      bus.transcript = [segment];
+      await mountView(view);
+      await new Promise((r) => setTimeout(r, 0));
+      bus.handlers.get('steno://segment')!({ ...segment, id: 8, t0: 10, text: 'Earlier synthetic sentence' });
+      await tick();
+      const text = target.textContent!;
+      expect(text).toContain('Earlier synthetic sentence');
+      expect(text.indexOf('Earlier synthetic sentence')).toBeLessThan(text.indexOf(segment.text));
+    });
+
     it(`${view} reloads the transcript once the event stream reconnects`, async () => {
       await mountView(view);
       expect(bus.resync.size).toBe(1);

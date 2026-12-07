@@ -22,7 +22,8 @@
   // `m.id` would refetch the whole transcript each time.
   const meetingId = $derived(detail.meeting.id);
 
-  let segments = $state<Segment[]>([]);
+  // Raw (no deep proxy): thousands of sentences in a long meeting. Changed by reassigning it.
+  let segments = $state.raw<Segment[]>([]);
   let showPrivate = $state(false);
   let loaded = $state(false);
   let editing = $state<{ label: string; key: string } | null>(null);
@@ -47,8 +48,10 @@
       onEvent('steno://segment', (s) => {
         if (s.meeting_id !== m.id || (s.private && !showPrivate)) return;
         const i = segments.findIndex((x) => x.id === s.id);
-        if (i >= 0) segments[i] = s;
-        else insertChrono(segments, s);
+        const next = segments.slice();
+        if (i >= 0) next[i] = s;
+        else insertChrono(next, s);
+        segments = next;
       }),
       onEvent('steno://segment_deleted', ({ meeting_id, id }) => {
         if (meeting_id === m.id) segments = segments.filter((x) => x.id !== id);
