@@ -194,9 +194,16 @@ if grep -q -- '-T /usr/bin/codesign' "$TMP/pkg/local-signing.sh"; then
 else
   ID=$(sh "$TMP/pkg/local-signing.sh") || ID=-
 fi
-if ! codesign --force --deep --sign "$ID" "$NEW" 2>/dev/null; then
+# Hardened runtime (another program cannot load its code into Sténo and use its permissions),
+# with the entitlements the package ships. Older packages have none: signed as before.
+if [ -f "$TMP/pkg/Steno.entitlements" ]; then
+  set -- --options runtime --entitlements "$TMP/pkg/Steno.entitlements"
+else
+  set --
+fi
+if ! codesign --force --deep "$@" --sign "$ID" "$NEW" 2>/dev/null; then
   ID=-
-  codesign --force --deep --sign - "$NEW"
+  codesign --force --deep "$@" --sign - "$NEW"
 fi
 rm -rf "$APP_DIR/Steno.app"
 mv "$NEW" "$APP_DIR/Steno.app"

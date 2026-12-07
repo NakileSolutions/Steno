@@ -930,6 +930,26 @@ fn real_version_tag_verified() {
 }
 
 #[test]
+fn macos_app_is_signed_with_the_hardened_runtime() {
+    // Without it, any program of the user could inject code into Steno.app and use its
+    // permissions (#900). Every place that signs the app asks for it, with the entitlements.
+    let entitlements = include_str!("../../../../app/src-tauri/macos/Steno.entitlements");
+    let keys: Vec<&str> = entitlements.lines().filter_map(|l| l.trim().strip_prefix("<key>")?.strip_suffix("</key>")).collect();
+    assert_eq!(keys, ["com.apple.security.device.audio-input", "com.apple.security.personal-information.calendars"]);
+    let makefile = include_str!("../../../../Makefile");
+    assert!(makefile.contains("CODESIGN_HARDENED := --options runtime --entitlements app/src-tauri/macos/Steno.entitlements"));
+    let signs: Vec<&str> = makefile.lines().filter(|l| l.contains("codesign --force")).collect();
+    assert!(!signs.is_empty() && signs.iter().all(|l| l.contains("$(CODESIGN_HARDENED)")), "{signs:?}");
+    assert!(INSTALL_SCRIPT.contains(r#"set -- --options runtime --entitlements "$TMP/pkg/Steno.entitlements""#));
+    let signs: Vec<&str> = INSTALL_SCRIPT.lines().filter(|l| l.contains("codesign --force")).collect();
+    assert!(!signs.is_empty() && signs.iter().all(|l| l.contains(r#""$@""#)), "{signs:?}");
+    // The package carries the entitlements the installer signs with.
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    assert!(release.contains("cp app/src-tauri/macos/Steno.entitlements dist/pkg/"));
+    assert!(release.contains("steno local-signing.sh Steno.entitlements LICENSE NOTICE.md"));
+}
+
+#[test]
 fn release_key_fingerprint() {
     assert_eq!(signer_fingerprints(RELEASE_SIGNERS), ["SHA256:cVy45Aj++geRYY+SECDc0QWkd3WQQ6H+nBMPjKV9+PY"]);
     assert!(signer_fingerprints("# comment only\n").is_empty());

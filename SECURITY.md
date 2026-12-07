@@ -380,6 +380,13 @@ notarized, however it is installed.
 - **Built from source**: the app is built on your machine. Build from a trusted source and
   review the repository before `make install`.
 
+In both cases the app and its helpers are signed with the **hardened runtime**: another program
+running as you cannot load its code into Sténo, or attach to it, to use its microphone, system
+audio or calendar permissions. Their only entitlements are the microphone and the calendar
+(`app/src-tauri/macos/Steno.entitlements`). An update installed by a version from before this
+change is still signed without it, until the following update (or running the current install
+script again).
+
 In both cases, on macOS, the installer (or `make install`) creates once, in your login
 keychain, a self-signed "Steno Local Signing 2" certificate (`scripts/local-signing.sh`) and
 signs the app with it, so macOS keeps its permissions from one version to the next. This

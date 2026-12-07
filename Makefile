@@ -14,6 +14,8 @@ UNAME := $(shell uname -s)
 ARCH := $(shell uname -m)
 TRIPLE := $(shell rustc -vV | sed -n 's/host: //p')
 APP_DIR ?= /Applications
+# macOS: how the installed app is signed (hardened runtime, and what it may still use).
+CODESIGN_HARDENED := --options runtime --entitlements app/src-tauri/macos/Steno.entitlements
 BIN_DIR ?= $(HOME)/.local/bin
 # Linux: the app and its sidecar go in $(LIB_DIR), the desktop entry and icons in $(DATA_DIR).
 LIB_DIR ?= $(HOME)/.local/lib/steno
@@ -208,9 +210,10 @@ ifeq ($(UNAME),Darwin)
 	# see scripts/local-signing.sh): the app keeps the same identity across versions and
 	# macOS keeps its permissions. Otherwise, ad hoc signing. The sidecar is signed with the app.
 	# The script's messages (key access prompt, replaced identity) are shown.
+	# Hardened runtime: another program cannot load its code into Sténo and use its permissions.
 	@ID=$$(scripts/local-signing.sh) || ID=-; \
-	  codesign --force --deep --sign "$$ID" "$(APP_DIR)/Steno.app" 2>/dev/null \
-	    || { ID=-; codesign --force --deep --sign - "$(APP_DIR)/Steno.app"; }; \
+	  codesign --force --deep $(CODESIGN_HARDENED) --sign "$$ID" "$(APP_DIR)/Steno.app" 2>/dev/null \
+	    || { ID=-; codesign --force --deep $(CODESIGN_HARDENED) --sign - "$(APP_DIR)/Steno.app"; }; \
 	  if [ "$$ID" = "-" ]; then echo "Ad hoc signature (macOS will ask for permissions again after each update)."; \
 	  else echo "Signed with $$ID: permissions are kept across versions."; fi
 else

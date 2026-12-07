@@ -152,6 +152,10 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 - macOS permissions (TCC): an ad hoc signature makes every build a "new app";
   `make install` signs with the local "Steno Local Signing 2" certificate (macOS asks for the
   key at each signing). Changing the bundle id forces users to re-grant everything.
+- macOS hardened runtime: the installed app and its helpers may only use what
+  `app/src-tauri/macos/Steno.entitlements` declares. A new protected resource (camera, Apple
+  events…) needs its entitlement there, or macOS refuses it without showing a prompt; a library
+  loaded at run time must be a system one. `tauri dev` is not signed this way.
 - Bluetooth headsets in a call: output drops to 16 kHz while the tap reports 48 kHz.
 - Echo cancellation (voice processing): error -10875 on some Macs; never retry after a
   failure (it breaks the call app's audio).
