@@ -77,11 +77,11 @@ describe('commands', () => {
 });
 
 /**
- * Type errors of `fixtures/api/samples.json` (written by `crates/steno-core/tests/api_samples.rs`)
- * against `types.ts`: each sample is compiled as an object literal of the type it is named after,
- * so a missing field, an extra one, an unexpected `null` and an unknown value are all errors.
+ * `fixtures/api/samples.json` (written by `crates/steno-core/tests/api_samples.rs`) as a module:
+ * each sample is an object literal of the type of `types.ts` it is keyed by, so a missing field,
+ * an extra one, an unexpected `null` and an unknown value are all type errors.
  */
-function typeErrors(samples: Record<string, unknown[]>): string[] {
+function compile(samples: Record<string, unknown[]>) {
   const lib = path.join(root, 'app/ui/src/lib');
   const file = path.join(lib, '__api_samples__.ts'); // in memory only
   const names: string[] = [];
@@ -106,7 +106,11 @@ function typeErrors(samples: Record<string, unknown[]>): string[] {
   host.fileExists = (f) => f === file || fileExists.call(host, f);
   host.getSourceFile = (f, version, ...rest) =>
     f === file ? ts.createSourceFile(f, lines.join('\n'), version, true) : getSourceFile.call(host, f, version, ...rest);
-  const program = ts.createProgram([file], options, host);
+  return { program: ts.createProgram([file], options, host), file, names };
+}
+
+function typeErrors(samples: Record<string, unknown[]>): string[] {
+  const { program, file, names } = compile(samples);
   return ts.getPreEmitDiagnostics(program).map((d) => {
     const message = ts.flattenDiagnosticMessageText(d.messageText, ' ');
     if (d.file?.fileName !== file) return message;
@@ -115,8 +119,96 @@ function typeErrors(samples: Record<string, unknown[]>): string[] {
   });
 }
 
+/** Exported types of `types.ts` without a sample, and why. */
+const NOT_SAMPLED: Record<string, string> = {
+  RequestStatus: 'a plain string in the core, with no type to list its values from',
+  EventName: '`keyof EventMap`: every event is sampled',
+  EventMap: 'sampled event by event',
+};
+
+/**
+ * What the samples never show of the properties declared in `types.ts`: one no sample sends (stale,
+ * or a sample is missing), and a `| null` one that is never `null` nor left out (the empty shape
+ * was not checked, or the core cannot send it).
+ */
+function unseen(samples: Record<string, unknown[]>) {
+  const { program, file } = compile(samples);
+  const checker = program.getTypeChecker();
+  const sent = new Set<ts.Declaration>();
+  const empty = new Set<ts.Declaration>();
+
+  const walk = (value: unknown, type: ts.Type): void => {
+    if (Array.isArray(value)) {
+      const item = checker.getNonNullableType(type).getNumberIndexType();
+      if (item) value.forEach((v) => walk(v, item));
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    // In a union, the members that have every key of the value.
+    const members = type.isUnion() ? type.types : [type];
+    for (const member of members) {
+      const properties = checker.getPropertiesOfType(member);
+      if (members.length > 1 && !Object.keys(value).every((k) => properties.some((p) => p.name === k))) continue;
+      for (const property of properties) {
+        const declaration = property.declarations?.[0];
+        const v = (value as Record<string, unknown>)[property.name];
+        if (declaration) (v === undefined || v === null ? empty : sent).add(declaration);
+        if (v !== undefined && v !== null) walk(v, checker.getTypeOfSymbol(property));
+      }
+    }
+  };
+  const module = program.getSourceFile(file)!;
+  const values = Object.values(samples).flat();
+  module.statements.filter(ts.isVariableStatement).forEach((statement, i) => {
+    walk(values[i], checker.getTypeAtLocation(statement.declarationList.declarations[0].name));
+  });
+
+  const neverSent: string[] = [];
+  const neverEmpty: string[] = [];
+  const types = program.getSourceFile(path.join(path.dirname(file), 'types.ts'))!;
+  const visit = (node: ts.Node, owner: string) => {
+    if (ts.isTypeAliasDeclaration(node)) owner = node.name.text;
+    if (ts.isPropertySignature(node)) {
+      const name = `${owner}.${node.name.getText()}`;
+      if (!(owner in NOT_SAMPLED)) {
+        if (!sent.has(node)) neverSent.push(name);
+        const nullable = node.type && ts.isUnionTypeNode(node.type) && node.type.types.some((t) => t.getText() === 'null');
+        if (nullable && !empty.has(node)) neverEmpty.push(name);
+      }
+      owner = name;
+    }
+    node.forEachChild((child) => visit(child, owner));
+  };
+  visit(types, '');
+  return { neverSent, neverEmpty };
+}
+
+/** The names `types.ts` exports. */
+function exportedTypes(): string[] {
+  return nodes('app/ui/src/lib/types.ts').flatMap((n) => (ts.isTypeAliasDeclaration(n) ? [n.name.text] : []));
+}
+
+/** The events of `EventMap`. */
+function events(): string[] {
+  const map = nodes('app/ui/src/lib/types.ts').find(
+    (n): n is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(n) && n.name.text === 'EventMap',
+  );
+  if (!map || !ts.isTypeLiteralNode(map.type)) throw new Error('`EventMap` not found in types.ts');
+  return map.type.members.map((m) => (m.name as ts.StringLiteral).text);
+}
+
 describe('types', () => {
   const samples = JSON.parse(read('fixtures/api/samples.json')) as Record<string, unknown[]>;
+
+  it('every type and every event of types.ts has a sample', () => {
+    const sampled = new Set(Object.keys(samples).map((key) => key.match(/^\w+/)![0]));
+    expect(exportedTypes().filter((t) => !sampled.has(t) && !(t in NOT_SAMPLED))).toEqual([]);
+    expect(events().filter((e) => !(`EventMap['${e}']` in samples))).toEqual([]);
+  });
+
+  it('the samples show every property of types.ts, and every `null` it allows', () => {
+    expect(unseen(samples)).toEqual({ neverSent: [], neverEmpty: [] });
+  }, 30_000);
 
   it('what the core serializes fits the types of types.ts', () => {
     expect(typeErrors(samples)).toEqual([]);

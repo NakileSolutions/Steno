@@ -409,6 +409,9 @@ export type VariantCheck = { accepted: string[]; rejected: { variant: string; re
 
 export type WakeDetect = { detected: boolean; intent: string | null; query: string | null };
 
+/** What `wake_test_record` heard. */
+export type WakeText = { text: string };
+
 /** Droits demandés par Sténo (macOS ; sous Linux, seul l'état de la capture micro / audio des apps compte). */
 export type PermissionKind = 'microphone' | 'system_audio' | 'accessibility' | 'calendar';
 export type PermissionValue = 'granted' | 'denied' | 'unknown';
@@ -645,6 +648,8 @@ export type UpcomingEvent = {
   notes: string | null;
   calendar: string | null;
   attendees: CalendarAttendee[];
+  /** Recurring series the occurrence belongs to; absent for a one-off event. */
+  series?: string;
   meeting_id: string | null;
 };
 

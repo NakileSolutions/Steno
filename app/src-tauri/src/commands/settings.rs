@@ -2,8 +2,7 @@
 
 use super::{R, e, er, main_window_only};
 use crate::AppState;
-use serde::Serialize;
-use steno_core::model::{Connector, Repo};
+use steno_core::model::{Connector, Repo, TestAgentResult, WakeDetect, WakeText};
 use steno_core::settings::Settings;
 use steno_core::wake::check::WakeCheck;
 use steno_core::wake::variants::VariantCheck;
@@ -47,13 +46,6 @@ pub(crate) fn list_audio_devices(st: State<'_, AppState>) -> steno_core::sidecar
 #[tauri::command]
 pub(crate) async fn list_models(st: State<'_, AppState>, provider: String) -> R<Vec<steno_core::agents::ModelInfo>> {
     st.core.list_models(&provider).await.map_err(er)
-}
-
-#[derive(Serialize)]
-pub(crate) struct TestAgentResult {
-    ok: bool,
-    message: String,
-    duration_ms: u128,
 }
 
 #[tauri::command]
@@ -173,24 +165,9 @@ pub(crate) fn check_variants(st: State<'_, AppState>, word: String, variants: Ve
     st.core.check_variants(&word, &variants)
 }
 
-#[derive(Serialize)]
-pub(crate) struct WakeDetect {
-    detected: bool,
-    intent: Option<String>,
-    query: Option<String>,
-}
-
 #[tauri::command(async)]
 pub(crate) fn wake_detect(st: State<'_, AppState>, text: String) -> WakeDetect {
-    match st.core.wake_detect(&text) {
-        Some(d) => WakeDetect { detected: true, intent: Some(d.intent.as_str().into()), query: Some(d.query) },
-        None => WakeDetect { detected: false, intent: None, query: None },
-    }
-}
-
-#[derive(Serialize)]
-pub(crate) struct WakeText {
-    text: String,
+    WakeDetect::new(st.core.wake_detect(&text).map(|d| (d.intent, d.query)))
 }
 
 #[tauri::command]

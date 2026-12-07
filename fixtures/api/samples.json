@@ -26,6 +26,512 @@
       "text": "Publier la note"
     }
   ],
+  "ActionCheck": [
+    {
+      "checked_at": "2026-03-02T09:00:00+01:00",
+      "evidence": "Brouillon présent",
+      "status": "done",
+      "url": null
+    },
+    {
+      "checked_at": "2026-03-02T09:00:00+01:00",
+      "evidence": "Brouillon présent",
+      "status": "in_progress",
+      "url": null
+    },
+    {
+      "checked_at": "2026-03-02T09:00:00+01:00",
+      "evidence": "Brouillon présent",
+      "status": "not_started",
+      "url": null
+    },
+    {
+      "checked_at": "2026-03-02T09:00:00+01:00",
+      "evidence": "Brouillon présent",
+      "status": "unknown",
+      "url": null
+    },
+    {
+      "checked_at": "2026-03-02T09:00:00+01:00",
+      "evidence": "Brouillon présent",
+      "status": "in_progress",
+      "url": "https://example.com/note"
+    }
+  ],
+  "ActionFilter": [
+    {
+      "from": "2026-03-02T09:00:00+01:00",
+      "owner": "Eux-2",
+      "projectId": 1,
+      "status": "open",
+      "to": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "AgentCapabilities": [
+    {
+      "agent_features": true,
+      "confidential_summary": true,
+      "local_only": false,
+      "local_summary": false
+    }
+  ],
+  "AgentInfo": [
+    {
+      "capabilities": {
+        "extra_dirs": false,
+        "read_only_files": false,
+        "resume_session": false,
+        "stream_json": false,
+        "tool_deny_list": false
+      },
+      "efforts": [
+        "low"
+      ],
+      "error": "introuvable",
+      "id": "claude",
+      "installed": true,
+      "lists_models": true,
+      "name": "Claude Code",
+      "support": "supported",
+      "version": "1.0.0"
+    },
+    {
+      "capabilities": {
+        "extra_dirs": false,
+        "read_only_files": false,
+        "resume_session": false,
+        "stream_json": false,
+        "tool_deny_list": false
+      },
+      "efforts": [
+        "low"
+      ],
+      "error": "introuvable",
+      "id": "claude",
+      "installed": true,
+      "lists_models": true,
+      "name": "Claude Code",
+      "support": "experimental",
+      "version": "1.0.0"
+    },
+    {
+      "capabilities": {
+        "extra_dirs": false,
+        "read_only_files": false,
+        "resume_session": false,
+        "stream_json": false,
+        "tool_deny_list": false
+      },
+      "efforts": [
+        "low"
+      ],
+      "error": "introuvable",
+      "id": "claude",
+      "installed": true,
+      "lists_models": true,
+      "name": "Claude Code",
+      "support": "generic",
+      "version": "1.0.0"
+    },
+    {
+      "capabilities": {
+        "extra_dirs": false,
+        "read_only_files": false,
+        "resume_session": false,
+        "stream_json": false,
+        "tool_deny_list": false
+      },
+      "efforts": [],
+      "error": null,
+      "id": "claude",
+      "installed": false,
+      "lists_models": false,
+      "name": "Claude Code",
+      "support": "generic",
+      "version": null
+    }
+  ],
+  "AgentTier": [
+    {
+      "agent": "claude",
+      "effort": "low",
+      "model": "model-1"
+    },
+    {
+      "agent": "",
+      "effort": "",
+      "model": ""
+    }
+  ],
+  "AgentTiers": [
+    {
+      "quick": {
+        "agent": "",
+        "effort": "",
+        "model": ""
+      },
+      "search": {
+        "agent": "claude",
+        "effort": "low",
+        "model": "model-1"
+      },
+      "summary": {
+        "agent": "",
+        "effort": "",
+        "model": ""
+      }
+    }
+  ],
+  "ArchiveFileOutcome": [
+    {
+      "error": "fichier illisible",
+      "meeting": {
+        "meeting_id": "m1",
+        "status": "created"
+      },
+      "name": "point-nova.steno",
+      "project": {
+        "meetings": [
+          {
+            "meeting_id": "m1",
+            "status": "created"
+          },
+          {
+            "meeting_id": "m1",
+            "status": "existing"
+          },
+          {
+            "meeting_id": "m1",
+            "status": "updated"
+          }
+        ],
+        "project_created": true,
+        "project_id": 1
+      }
+    },
+    {
+      "error": null,
+      "meeting": null,
+      "name": "point-nova.steno",
+      "project": null
+    }
+  ],
+  "ArchiveFilePreview": [
+    {
+      "error": "fichier illisible",
+      "name": "point-nova.steno",
+      "preview": {
+        "existing": {
+          "from": "Sacha",
+          "meeting_id": "m1",
+          "merged": true,
+          "newer": true
+        },
+        "exported_at": "2026-03-02T09:00:00+01:00",
+        "kind": "project",
+        "meetings": [
+          {
+            "actions": 2,
+            "decisions": 1,
+            "ended_at": "2026-03-02T09:00:00+01:00",
+            "existing": {
+              "from": "Sacha",
+              "meeting_id": "m1",
+              "merged": true,
+              "newer": true
+            },
+            "refs": 0,
+            "segments": 12,
+            "share_id": "share-m1",
+            "started_at": "2026-03-02T09:00:00+01:00",
+            "title": "Point Nova"
+          }
+        ],
+        "merge_candidates": [
+          {
+            "confidential": false,
+            "ended_at": "2026-03-02T09:00:00+01:00",
+            "meeting_id": "m1",
+            "overlap_seconds": 600,
+            "started_at": "2026-03-02T09:00:00+01:00",
+            "title": "Point Nova"
+          }
+        ],
+        "project": {
+          "existing": {
+            "archived": false,
+            "name": "Nova",
+            "project_id": 1
+          },
+          "name": "Nova",
+          "share_id": "share-p1"
+        },
+        "sender": "Sacha",
+        "transcript": true
+      }
+    },
+    {
+      "error": null,
+      "name": "point-nova.steno",
+      "preview": null
+    }
+  ],
+  "ArchiveImportOutcome": [
+    {
+      "files": [
+        {
+          "error": "fichier illisible",
+          "meeting": {
+            "meeting_id": "m1",
+            "status": "created"
+          },
+          "name": "point-nova.steno",
+          "project": {
+            "meetings": [
+              {
+                "meeting_id": "m1",
+                "status": "created"
+              },
+              {
+                "meeting_id": "m1",
+                "status": "existing"
+              },
+              {
+                "meeting_id": "m1",
+                "status": "updated"
+              }
+            ],
+            "project_created": true,
+            "project_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "files": []
+    }
+  ],
+  "ArchivePreview": [
+    {
+      "files": [
+        {
+          "error": "fichier illisible",
+          "name": "point-nova.steno",
+          "preview": {
+            "existing": {
+              "from": "Sacha",
+              "meeting_id": "m1",
+              "merged": true,
+              "newer": true
+            },
+            "exported_at": "2026-03-02T09:00:00+01:00",
+            "kind": "project",
+            "meetings": [
+              {
+                "actions": 2,
+                "decisions": 1,
+                "ended_at": "2026-03-02T09:00:00+01:00",
+                "existing": {
+                  "from": "Sacha",
+                  "meeting_id": "m1",
+                  "merged": true,
+                  "newer": true
+                },
+                "refs": 0,
+                "segments": 12,
+                "share_id": "share-m1",
+                "started_at": "2026-03-02T09:00:00+01:00",
+                "title": "Point Nova"
+              }
+            ],
+            "merge_candidates": [
+              {
+                "confidential": false,
+                "ended_at": "2026-03-02T09:00:00+01:00",
+                "meeting_id": "m1",
+                "overlap_seconds": 600,
+                "started_at": "2026-03-02T09:00:00+01:00",
+                "title": "Point Nova"
+              }
+            ],
+            "project": {
+              "existing": {
+                "archived": false,
+                "name": "Nova",
+                "project_id": 1
+              },
+              "name": "Nova",
+              "share_id": "share-p1"
+            },
+            "sender": "Sacha",
+            "transcript": true
+          }
+        }
+      ]
+    },
+    {
+      "files": []
+    }
+  ],
+  "AudioDevice": [
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "builtin"
+    },
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "usb"
+    },
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "bluetooth"
+    },
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "virtual"
+    },
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "aggregate"
+    },
+    {
+      "default": true,
+      "id": "device-1",
+      "name": "Micro USB",
+      "transport": "other"
+    }
+  ],
+  "AudioDevices": [
+    {
+      "inputs": [
+        {
+          "default": true,
+          "id": "device-1",
+          "name": "Micro USB",
+          "transport": "usb"
+        }
+      ],
+      "outputs": [
+        {
+          "default": true,
+          "id": "device-1",
+          "name": "Micro USB",
+          "transport": "builtin"
+        }
+      ]
+    },
+    {
+      "inputs": [],
+      "outputs": []
+    }
+  ],
+  "BulkOutcome<number>": [
+    {
+      "deleted": [
+        1
+      ],
+      "meetings": 2,
+      "skipped": [
+        {
+          "id": 1,
+          "reason": "live",
+          "title": "Point Nova"
+        }
+      ]
+    },
+    {
+      "deleted": [],
+      "skipped": []
+    }
+  ],
+  "BulkOutcome<string>": [
+    {
+      "deleted": [
+        "m1"
+      ],
+      "meetings": 2,
+      "skipped": [
+        {
+          "id": "m1",
+          "reason": "live",
+          "title": "Point Nova"
+        }
+      ]
+    },
+    {
+      "deleted": [],
+      "skipped": []
+    }
+  ],
+  "BulkSkipReason": [
+    "live",
+    "planned",
+    "not_found",
+    "failed"
+  ],
+  "BulkSkipped<string>": [
+    {
+      "id": "m1",
+      "reason": "live",
+      "title": null
+    },
+    {
+      "id": "m1",
+      "reason": "planned",
+      "title": null
+    },
+    {
+      "id": "m1",
+      "reason": "not_found",
+      "title": null
+    },
+    {
+      "id": "m1",
+      "reason": "failed",
+      "title": null
+    }
+  ],
+  "CalendarAttendee": [
+    {
+      "email": "sacha@example.com",
+      "me": false,
+      "name": "Sacha",
+      "organizer": false,
+      "status": "accepted"
+    },
+    {
+      "email": null,
+      "me": false,
+      "name": null,
+      "organizer": false,
+      "status": "accepted"
+    }
+  ],
+  "CallApp": [
+    {
+      "browser": false,
+      "bundles": [
+        "com.example.teams"
+      ],
+      "enabled": true,
+      "id": "teams",
+      "name": "Teams"
+    }
+  ],
+  "Channel": [
+    "me",
+    "them"
+  ],
   "Connector": [
     {
       "detected_at": "2026-03-02T09:00:00+01:00",
@@ -36,6 +542,25 @@
       "use_correlation": true,
       "use_live": false,
       "write_blockable": true
+    }
+  ],
+  "ContextFile": [
+    {
+      "added_at": "2026-03-02T09:00:00+01:00",
+      "chars": 5,
+      "id": 1,
+      "kind": "texte",
+      "meeting_id": "m1",
+      "name": "ordre-du-jour.md",
+      "size": 10,
+      "truncated": false
+    }
+  ],
+  "CustomTemplate": [
+    {
+      "id": "demo",
+      "instructions": "Trois points",
+      "name": "Démo"
     }
   ],
   "Decision": [
@@ -53,6 +578,406 @@
       "id": 1,
       "meeting_id": "m1",
       "text": "Livrer vendredi"
+    }
+  ],
+  "DoctorItem": [
+    {
+      "fix": "brancher un micro",
+      "message": "prêt",
+      "name": "Micro",
+      "status": "error"
+    },
+    {
+      "fix": "brancher un micro",
+      "message": "prêt",
+      "name": "Micro",
+      "status": "warn"
+    },
+    {
+      "fix": null,
+      "message": "prêt",
+      "name": "Micro",
+      "status": "ok"
+    }
+  ],
+  "Draft": [
+    {
+      "body": "Bonjour",
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 1,
+      "kind": "message",
+      "target": "équipe"
+    },
+    {
+      "body": "Bonjour",
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 1,
+      "kind": "message",
+      "target": null
+    }
+  ],
+  "EventMap['steno://island']": [
+    {
+      "expanded": true,
+      "notch": {
+        "height": 32.0,
+        "width": 180.0
+      }
+    },
+    {
+      "expanded": true,
+      "notch": null
+    }
+  ],
+  "EventMap['steno://live']": [
+    {
+      "aside": false,
+      "call": {
+        "active": false,
+        "app": null,
+        "app_name": null,
+        "title": null
+      },
+      "last_error": null,
+      "levels": {
+        "me": -90.0,
+        "them": -90.0
+      },
+      "meeting": null,
+      "mic_muted": false,
+      "pending_requests": 0,
+      "sidecar": "stopped",
+      "state": "idle"
+    }
+  ],
+  "EventMap['steno://local-model']": [
+    {
+      "error": "réseau",
+      "model": "small",
+      "received": 10,
+      "state": "failed",
+      "total": 100
+    }
+  ],
+  "EventMap['steno://meetings']": [
+    null
+  ],
+  "EventMap['steno://navigate']": [
+    {
+      "route": "/meetings"
+    }
+  ],
+  "EventMap['steno://opened-files']": [
+    null
+  ],
+  "EventMap['steno://report']": [
+    {
+      "meeting_id": "m1",
+      "version": 2
+    }
+  ],
+  "EventMap['steno://request']": [
+    {
+      "answer_md": "Vendredi.",
+      "context_seconds": 120,
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "error": "délai dépassé",
+      "finished_at": "2026-03-02T09:00:00+01:00",
+      "id": "r1",
+      "intent": "search",
+      "meeting_id": "m1",
+      "origin": "text",
+      "project_id": 1,
+      "query": "Où en est la livraison ?",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "status": "done",
+      "summary": "Livraison vendredi",
+      "tier": "search",
+      "tools_used": [
+        "Read"
+      ]
+    }
+  ],
+  "EventMap['steno://segment']": [
+    {
+      "channel": "me",
+      "id": 1,
+      "is_echo": false,
+      "meeting_id": "m1",
+      "private": false,
+      "request_id": "r1",
+      "seq": 1,
+      "speaker": "Moi",
+      "t0": 0.5,
+      "t1": 2.5,
+      "text": "On livre vendredi.",
+      "ts": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "EventMap['steno://segment_deleted']": [
+    {
+      "id": 1,
+      "meeting_id": "m1"
+    }
+  ],
+  "EventMap['steno://settings']": [
+    {
+      "agent": {
+        "allow_api_key": false,
+        "custom_command": "",
+        "live_context_seconds": 120,
+        "live_tool_budget": 15,
+        "local_model": "",
+        "max_parallel": 2,
+        "models": {
+          "quick": "",
+          "search": "",
+          "summary": ""
+        },
+        "provider": "claude-code",
+        "quota_backup": "",
+        "tiers": {
+          "quick": {
+            "agent": "",
+            "effort": "",
+            "model": ""
+          },
+          "search": {
+            "agent": "",
+            "effort": "",
+            "model": ""
+          },
+          "summary": {
+            "agent": "",
+            "effort": "",
+            "model": ""
+          }
+        },
+        "timeouts_s": {
+          "quick": 90,
+          "search": 240,
+          "summary": 300
+        },
+        "use_skills": true
+      },
+      "audio": {
+        "auto_detect_calls": true,
+        "call_apps": [
+          {
+            "browser": false,
+            "bundles": [
+              "com.example.teams"
+            ],
+            "enabled": true,
+            "id": "teams",
+            "name": "Teams"
+          }
+        ],
+        "final_transcription": "auto",
+        "input_device": "device-2",
+        "input_device_name": "Micro USB",
+        "island": true,
+        "shortcuts": {
+          "aside": "Ctrl+Alt+Space",
+          "quick_note": "Ctrl+Alt+N",
+          "toggle": "Ctrl+Alt+S"
+        },
+        "silence_ms": 1000,
+        "vocabulary": []
+      },
+      "correlation": {
+        "budget": 30,
+        "exclude_words": [
+          "1:1",
+          "RH",
+          "entretien",
+          "perso"
+        ],
+        "mode": "on_demand"
+      },
+      "privacy": {
+        "audio_retention_days": 0,
+        "auto_export_dir": "/srv/nova/exports",
+        "confidential_local_summary": true,
+        "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
+        "consent_reminder": true,
+        "excluded_titles": [],
+        "transcript_retention_days": 90
+      },
+      "profile": {
+        "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
+        "language": "auto",
+        "launch_at_login": true,
+        "name": "",
+        "role": "",
+        "slash_search": true,
+        "team": "",
+        "theme": "auto"
+      },
+      "report": {
+        "ask_context_on_stop": false,
+        "context_delay_s": 60,
+        "default_template": "standard",
+        "templates": []
+      },
+      "updates": {
+        "auto_install": false,
+        "check": true
+      },
+      "voice": {
+        "feedback": "system",
+        "feedback_device": "device-1",
+        "prefixes": [
+          "ok",
+          "dis",
+          "hey"
+        ],
+        "strict": false,
+        "variants": [],
+        "verbs": {
+          "cancel": [
+            "annule",
+            "cancel"
+          ],
+          "check": [
+            "vérifie",
+            "confirme",
+            "check",
+            "verify",
+            "confirm"
+          ],
+          "note": [
+            "note",
+            "ajoute une action",
+            "retiens",
+            "take a note",
+            "add an action",
+            "remember"
+          ],
+          "recap": [
+            "résume",
+            "récap",
+            "récapitule",
+            "summarize",
+            "summarise",
+            "recap"
+          ],
+          "search": [
+            "cherche",
+            "recherche",
+            "regarde",
+            "trouve",
+            "search",
+            "find",
+            "look up",
+            "look for"
+          ],
+          "stop": [
+            "arrête l'écoute",
+            "arrête d'écouter",
+            "arrête la transcription",
+            "termine la réunion",
+            "fin de la réunion",
+            "stop listening",
+            "end the meeting"
+          ]
+        },
+        "wake_word": "Sténo"
+      }
+    }
+  ],
+  "EventMap['steno://update']": [
+    {
+      "available": false,
+      "can_install": false,
+      "checked_at": null,
+      "current": "1.0.0",
+      "latest": null,
+      "log_path": null,
+      "message": null,
+      "notes": null,
+      "prebuilt_fallback": false,
+      "published_at": null,
+      "source_dir": null,
+      "state": "checking",
+      "url": null
+    }
+  ],
+  "ExistingMeeting": [
+    {
+      "from": "Sacha",
+      "meeting_id": "m1",
+      "merged": true,
+      "newer": true
+    },
+    {
+      "from": null,
+      "meeting_id": "m1",
+      "merged": false,
+      "newer": false
+    }
+  ],
+  "ImportOutcome": [
+    {
+      "meeting_id": "m1",
+      "status": "created"
+    },
+    {
+      "meeting_id": "m1",
+      "status": "existing"
+    },
+    {
+      "meeting_id": "m1",
+      "status": "updated"
+    }
+  ],
+  "Intent": [
+    "search",
+    "check",
+    "note",
+    "recap",
+    "cancel",
+    "stop",
+    "history"
+  ],
+  "JobFailure": [
+    {
+      "error": "délai dépassé",
+      "kind": "report"
+    }
+  ],
+  "LeftOutMeeting": [
+    {
+      "meeting_id": "m1",
+      "reason": "confidential",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova"
+    },
+    {
+      "meeting_id": "m1",
+      "reason": "live",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova"
+    },
+    {
+      "meeting_id": "m1",
+      "reason": "live",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": null
+    }
+  ],
+  "LiveCall": [
+    {
+      "active": true,
+      "app": "teams",
+      "app_name": "Teams",
+      "title": "Point Nova"
+    },
+    {
+      "active": false,
+      "app": null,
+      "app_name": null,
+      "title": null
     }
   ],
   "LiveState": [
@@ -106,6 +1031,149 @@
       "pending_requests": 0,
       "sidecar": "stopped",
       "state": "idle"
+    }
+  ],
+  "LocalDownload": [
+    {
+      "error": "réseau",
+      "model": "small",
+      "received": 10,
+      "state": "failed",
+      "total": 100
+    },
+    {
+      "error": null,
+      "model": "small",
+      "received": 10,
+      "state": "failed",
+      "total": 100
+    }
+  ],
+  "LocalModelEntry": [
+    {
+      "author": "Example",
+      "family": "Example",
+      "file": "small.gguf",
+      "id": "small",
+      "installed": true,
+      "languages": [
+        "fr"
+      ],
+      "license": "Apache-2.0",
+      "min_ram_gb": 8,
+      "minutes_per_meeting": 4,
+      "n_ctx": 8192,
+      "name": "Small",
+      "params_b": 1.5,
+      "quality": {
+        "measured_on": "2026-03-02",
+        "minutes": 3.5,
+        "passed": true,
+        "score": 0.5
+      },
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 1024,
+      "size_class": "fast",
+      "url": "https://example.com/small.gguf",
+      "verdict": "ok"
+    },
+    {
+      "author": "Example",
+      "family": "Example",
+      "file": "small.gguf",
+      "id": "small",
+      "installed": false,
+      "languages": [
+        "fr"
+      ],
+      "license": "Apache-2.0",
+      "min_ram_gb": 8,
+      "minutes_per_meeting": null,
+      "n_ctx": 8192,
+      "name": "Small",
+      "params_b": 1.5,
+      "quality": null,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 1024,
+      "size_class": "fast",
+      "url": "https://example.com/small.gguf",
+      "verdict": "ok"
+    }
+  ],
+  "LocalModelQuality": [
+    {
+      "measured_on": "2026-03-02",
+      "minutes": 3.5,
+      "passed": true,
+      "score": 0.5
+    },
+    {
+      "measured_on": "2026-03-02",
+      "minutes": null,
+      "passed": true,
+      "score": 0.5
+    }
+  ],
+  "LocalModelStatus": [
+    {
+      "active": "small",
+      "catalog_overridden": false,
+      "download": {
+        "error": "réseau",
+        "model": "small",
+        "received": 10,
+        "state": "failed",
+        "total": 100
+      },
+      "helper": true,
+      "machine": {
+        "apple_silicon": false,
+        "cores": 8,
+        "cpu_supported": true,
+        "ram_gb": 16
+      },
+      "models": [
+        {
+          "author": "Example",
+          "family": "Example",
+          "file": "small.gguf",
+          "id": "small",
+          "installed": true,
+          "languages": [
+            "fr"
+          ],
+          "license": "Apache-2.0",
+          "min_ram_gb": 8,
+          "minutes_per_meeting": 4,
+          "n_ctx": 8192,
+          "name": "Small",
+          "params_b": 1.5,
+          "quality": {
+            "measured_on": "2026-03-02",
+            "minutes": 3.5,
+            "passed": true,
+            "score": 0.5
+          },
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1024,
+          "size_class": "fast",
+          "url": "https://example.com/small.gguf",
+          "verdict": "ok"
+        }
+      ]
+    },
+    {
+      "active": "small",
+      "catalog_overridden": false,
+      "download": null,
+      "helper": false,
+      "machine": {
+        "apple_silicon": false,
+        "cores": 8,
+        "cpu_supported": true,
+        "ram_gb": null
+      },
+      "models": []
     }
   ],
   "Meeting": [
@@ -341,6 +1409,32 @@
       "speakers": []
     }
   ],
+  "MeetingFilter": [
+    {
+      "correlated": true,
+      "from": "2026-03-02T09:00:00+01:00",
+      "limit": 20,
+      "noProject": false,
+      "offset": 0,
+      "openActions": true,
+      "planned": false,
+      "projectId": 1,
+      "query": "vendredi",
+      "to": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "MeetingImport": [
+    {
+      "exported_at": "2026-03-02T09:00:00+01:00",
+      "from": "Sacha",
+      "imported_at": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "exported_at": "2026-03-02T09:00:00+01:00",
+      "from": null,
+      "imported_at": "2026-03-02T09:00:00+01:00"
+    }
+  ],
   "MeetingSummary": [
     {
       "agent_provider": "claude",
@@ -377,6 +1471,232 @@
       "status": "done",
       "title": null,
       "title_source": null
+    }
+  ],
+  "MergeCandidate": [
+    {
+      "confidential": false,
+      "ended_at": "2026-03-02T09:00:00+01:00",
+      "meeting_id": "m1",
+      "overlap_seconds": 600,
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova"
+    },
+    {
+      "confidential": false,
+      "ended_at": null,
+      "meeting_id": "m1",
+      "overlap_seconds": 600,
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": null
+    }
+  ],
+  "MergeOutcome": [
+    {
+      "actions_added": 1,
+      "decisions_added": 0,
+      "meeting_id": "m1",
+      "refs_added": 0,
+      "sentences_added": 3,
+      "sentences_skipped_as_duplicates": 1,
+      "summary_queued": true
+    }
+  ],
+  "ModelInfo": [
+    {
+      "id": "model-1",
+      "name": "Model 1",
+      "note": "rapide"
+    },
+    {
+      "id": "model-1",
+      "name": "Model 1",
+      "note": null
+    }
+  ],
+  "Note": [
+    {
+      "id": 1,
+      "meeting_id": "m1",
+      "source": "user",
+      "text": "À revoir",
+      "ts": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "OpenedMeetingFile": [
+    {
+      "data": "UEsDBA==",
+      "preview": {
+        "existing": {
+          "from": "Sacha",
+          "meeting_id": "m1",
+          "merged": true,
+          "newer": true
+        },
+        "exported_at": "2026-03-02T09:00:00+01:00",
+        "kind": "project",
+        "meetings": [
+          {
+            "actions": 2,
+            "decisions": 1,
+            "ended_at": "2026-03-02T09:00:00+01:00",
+            "existing": {
+              "from": "Sacha",
+              "meeting_id": "m1",
+              "merged": true,
+              "newer": true
+            },
+            "refs": 0,
+            "segments": 12,
+            "share_id": "share-m1",
+            "started_at": "2026-03-02T09:00:00+01:00",
+            "title": "Point Nova"
+          }
+        ],
+        "merge_candidates": [
+          {
+            "confidential": false,
+            "ended_at": "2026-03-02T09:00:00+01:00",
+            "meeting_id": "m1",
+            "overlap_seconds": 600,
+            "started_at": "2026-03-02T09:00:00+01:00",
+            "title": "Point Nova"
+          }
+        ],
+        "project": {
+          "existing": {
+            "archived": false,
+            "name": "Nova",
+            "project_id": 1
+          },
+          "name": "Nova",
+          "share_id": "share-p1"
+        },
+        "sender": "Sacha",
+        "transcript": true
+      }
+    },
+    {
+      "data": "UEsDBA==",
+      "preview": {
+        "existing": null,
+        "exported_at": "2026-03-02T09:00:00+01:00",
+        "kind": "meeting",
+        "meetings": [],
+        "merge_candidates": [],
+        "project": null,
+        "sender": null,
+        "transcript": false
+      }
+    }
+  ],
+  "Participant": [
+    {
+      "email": "sacha@example.com",
+      "name": "Sacha",
+      "source": "manual"
+    },
+    {
+      "email": null,
+      "name": "Sacha",
+      "source": "manual"
+    }
+  ],
+  "PermissionKind": [
+    "microphone",
+    "system_audio",
+    "accessibility",
+    "calendar"
+  ],
+  "PermissionValue": [
+    "granted",
+    "denied",
+    "unknown"
+  ],
+  "Permissions": [
+    {
+      "accessibility": "unknown",
+      "app_command": "steno-app",
+      "available": true,
+      "calendar": "unknown",
+      "global_shortcuts": false,
+      "microphone": "granted",
+      "platform": "linux",
+      "session": "wayland",
+      "sound_server": "PulseAudio",
+      "system_audio": "denied"
+    },
+    {
+      "accessibility": "unknown",
+      "app_command": null,
+      "available": false,
+      "calendar": "unknown",
+      "global_shortcuts": null,
+      "microphone": "granted",
+      "platform": "linux",
+      "session": null,
+      "sound_server": null,
+      "system_audio": "denied"
+    }
+  ],
+  "PrepAnswer": [
+    {
+      "answer": "Sacha",
+      "question": "Qui présente ?"
+    }
+  ],
+  "Project": [
+    {
+      "agent": {
+        "quick": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        },
+        "search": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        },
+        "summary": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        }
+      },
+      "archived": false,
+      "confidential": false,
+      "connectors": [
+        "tracker"
+      ],
+      "context": "Refonte du site",
+      "correlation": "auto",
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 1,
+      "language": "fr",
+      "name": "Nova",
+      "repo_ids": [
+        1
+      ],
+      "retention_days": 30,
+      "template": "standard",
+      "updated_at": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "agent": null,
+      "archived": false,
+      "confidential": false,
+      "connectors": null,
+      "context": "Refonte du site",
+      "correlation": null,
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 1,
+      "language": null,
+      "name": "Nova",
+      "repo_ids": null,
+      "retention_days": null,
+      "template": null,
+      "updated_at": null
     }
   ],
   "ProjectBrief": [
@@ -423,6 +1743,13 @@
       "decisions": [],
       "last_meeting": null,
       "questions": ""
+    }
+  ],
+  "ProjectBrief['last_meeting']": [
+    {
+      "id": "m1",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": null
     }
   ],
   "ProjectDetail": [
@@ -522,6 +1849,89 @@
       "updated_at": null
     }
   ],
+  "ProjectFile": [
+    {
+      "added_at": "2026-03-02T09:00:00+01:00",
+      "chars": 5,
+      "id": 1,
+      "kind": "pdf",
+      "name": "plan.pdf",
+      "project_id": 1,
+      "size": 10,
+      "truncated": false
+    }
+  ],
+  "ProjectFileExport": [
+    {
+      "data": "UEsDBA==",
+      "left_out": [
+        {
+          "meeting_id": "m1",
+          "reason": "confidential",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ]
+    },
+    {
+      "data": "UEsDBA==",
+      "left_out": []
+    }
+  ],
+  "ProjectFilePreview": [
+    {
+      "left_out": [
+        {
+          "meeting_id": "m1",
+          "reason": "confidential",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ],
+      "meetings": 2
+    },
+    {
+      "left_out": [],
+      "meetings": 2
+    }
+  ],
+  "ProjectImportOutcome": [
+    {
+      "meetings": [
+        {
+          "meeting_id": "m1",
+          "status": "created"
+        },
+        {
+          "meeting_id": "m1",
+          "status": "existing"
+        },
+        {
+          "meeting_id": "m1",
+          "status": "updated"
+        }
+      ],
+      "project_created": true,
+      "project_id": 1
+    },
+    {
+      "meetings": [],
+      "project_created": false,
+      "project_id": 1
+    }
+  ],
+  "ProjectJob": [
+    {
+      "error": "quota",
+      "finished_at": "2026-03-02T09:00:00+01:00",
+      "state": "error"
+    },
+    {
+      "error": null,
+      "finished_at": null,
+      "state": "pending"
+    }
+  ],
   "ProjectReport": [
     {
       "generated_at": "2026-03-02T09:00:00+01:00",
@@ -538,6 +1948,58 @@
       "started_at": "2026-03-02T09:00:00+01:00",
       "title": null,
       "version": 1
+    }
+  ],
+  "ProjectSettings": [
+    {
+      "agent": {
+        "quick": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        },
+        "search": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        },
+        "summary": {
+          "agent": "",
+          "effort": "",
+          "model": ""
+        }
+      },
+      "confidential": true,
+      "connectors": [
+        "tracker"
+      ],
+      "correlation": "off",
+      "repoIds": [
+        1
+      ],
+      "retentionDays": 30
+    },
+    {
+      "agent": null,
+      "confidential": false,
+      "connectors": null,
+      "correlation": null,
+      "repoIds": null,
+      "retentionDays": null
+    }
+  ],
+  "ProjectStatus": [
+    {
+      "context_proposal": "Refonte et migration",
+      "markdown": "En cours",
+      "stale": false,
+      "updated_at": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "context_proposal": null,
+      "markdown": "En cours",
+      "stale": false,
+      "updated_at": "2026-03-02T09:00:00+01:00"
     }
   ],
   "ProjectSuggestion": [
@@ -628,6 +2090,13 @@
       "updated_at": null
     }
   ],
+  "QuotaWait": [
+    {
+      "agent": "Claude Code",
+      "kind": "report",
+      "until": "2026-03-02T09:00:00+01:00"
+    }
+  ],
   "Repo": [
     {
       "exclude_globs": "",
@@ -636,6 +2105,70 @@
       "path": "/srv/nova/web",
       "use_correlation": true,
       "use_live": true
+    }
+  ],
+  "Report": [
+    {
+      "correlated": true,
+      "generated_at": "2026-03-02T09:00:00+01:00",
+      "markdown": "# Point Nova",
+      "meeting_id": "m1",
+      "model": "model-1",
+      "provider": "claude",
+      "version": 2
+    },
+    {
+      "correlated": true,
+      "generated_at": "2026-03-02T09:00:00+01:00",
+      "markdown": "# Point Nova",
+      "meeting_id": "m1",
+      "model": null,
+      "provider": null,
+      "version": 2
+    }
+  ],
+  "ReportRef": [
+    {
+      "id": 1,
+      "kind": "ticket",
+      "note": "fermé",
+      "ref": "NOVA-12",
+      "title": "Note de version",
+      "url": "https://example.com/NOVA-12",
+      "verified": true
+    },
+    {
+      "id": 1,
+      "kind": "ticket",
+      "note": null,
+      "ref": "NOVA-12",
+      "title": null,
+      "url": null,
+      "verified": true
+    }
+  ],
+  "ReportSettings": [
+    {
+      "ask_context_on_stop": false,
+      "context_delay_s": 60,
+      "default_template": "standard",
+      "templates": []
+    }
+  ],
+  "ReportTemplate": [
+    {
+      "builtin": false,
+      "description": "Compte rendu court",
+      "id": "demo",
+      "instructions": "Trois points",
+      "name": "Démo"
+    }
+  ],
+  "ReportVersion": [
+    {
+      "correlated": false,
+      "generated_at": "2026-03-02T09:00:00+01:00",
+      "version": 1
     }
   ],
   "Request": [
@@ -675,6 +2208,33 @@
       "summary": null,
       "tier": "search",
       "tools_used": []
+    }
+  ],
+  "SavedSelectionArchive": [
+    {
+      "files": 1,
+      "left_out": [
+        {
+          "id": "m2",
+          "reason": "confidential",
+          "title": "Point Nova"
+        }
+      ],
+      "meetings_left_out": [
+        {
+          "meeting_id": "m1",
+          "reason": "live",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ],
+      "path": "/srv/nova/steno-reunions.zip"
+    },
+    {
+      "files": 1,
+      "left_out": [],
+      "meetings_left_out": [],
+      "path": "/srv/nova/steno-reunions.zip"
     }
   ],
   "SearchHit": [
@@ -725,6 +2285,87 @@
       "t1": null,
       "text": "On livre vendredi.",
       "ts": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "SelectionArchive": [
+    {
+      "data": "UEsDBA==",
+      "files": 1,
+      "left_out": [
+        {
+          "id": "m2",
+          "reason": "confidential",
+          "title": "Point Nova"
+        }
+      ],
+      "meetings_left_out": [
+        {
+          "meeting_id": "m1",
+          "reason": "live",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ],
+      "name": "steno-reunions.zip"
+    },
+    {
+      "data": "UEsDBA==",
+      "files": 1,
+      "left_out": [],
+      "meetings_left_out": [],
+      "name": "steno-reunions.zip"
+    }
+  ],
+  "SelectionLeftOut": [
+    {
+      "id": "m1",
+      "reason": "confidential",
+      "title": "Point Nova"
+    },
+    {
+      "id": "m1",
+      "reason": "planned",
+      "title": "Point Nova"
+    },
+    {
+      "id": "m1",
+      "reason": "live",
+      "title": "Point Nova"
+    },
+    {
+      "id": "m1",
+      "reason": "not_found",
+      "title": "Point Nova"
+    },
+    {
+      "id": 1,
+      "reason": "not_found",
+      "title": null
+    }
+  ],
+  "SelectionShare": [
+    {
+      "files": 1,
+      "left_out": [
+        {
+          "id": "m2",
+          "reason": "confidential",
+          "title": "Point Nova"
+        }
+      ],
+      "meetings_left_out": [
+        {
+          "meeting_id": "m1",
+          "reason": "live",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ]
+    },
+    {
+      "files": 1,
+      "left_out": [],
+      "meetings_left_out": []
     }
   ],
   "Settings": [
@@ -1057,6 +2698,284 @@
       }
     }
   ],
+  "SharePreview": [
+    {
+      "existing": {
+        "from": "Sacha",
+        "meeting_id": "m1",
+        "merged": true,
+        "newer": true
+      },
+      "exported_at": "2026-03-02T09:00:00+01:00",
+      "kind": "project",
+      "meetings": [
+        {
+          "actions": 2,
+          "decisions": 1,
+          "ended_at": "2026-03-02T09:00:00+01:00",
+          "existing": {
+            "from": "Sacha",
+            "meeting_id": "m1",
+            "merged": true,
+            "newer": true
+          },
+          "refs": 0,
+          "segments": 12,
+          "share_id": "share-m1",
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ],
+      "merge_candidates": [
+        {
+          "confidential": false,
+          "ended_at": "2026-03-02T09:00:00+01:00",
+          "meeting_id": "m1",
+          "overlap_seconds": 600,
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova"
+        }
+      ],
+      "project": {
+        "existing": {
+          "archived": false,
+          "name": "Nova",
+          "project_id": 1
+        },
+        "name": "Nova",
+        "share_id": "share-p1"
+      },
+      "sender": "Sacha",
+      "transcript": true
+    },
+    {
+      "existing": null,
+      "exported_at": "2026-03-02T09:00:00+01:00",
+      "kind": "meeting",
+      "meetings": [],
+      "merge_candidates": [],
+      "project": null,
+      "sender": null,
+      "transcript": false
+    }
+  ],
+  "ShareSelection": [
+    {
+      "meetingIds": [
+        "m1"
+      ]
+    },
+    {
+      "projectIds": [
+        1
+      ]
+    }
+  ],
+  "SharedMeetingPreview": [
+    {
+      "actions": 2,
+      "decisions": 1,
+      "ended_at": "2026-03-02T09:00:00+01:00",
+      "existing": {
+        "from": "Sacha",
+        "meeting_id": "m1",
+        "merged": true,
+        "newer": true
+      },
+      "refs": 0,
+      "segments": 12,
+      "share_id": "share-m1",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova"
+    },
+    {
+      "actions": 2,
+      "decisions": 1,
+      "ended_at": null,
+      "existing": null,
+      "refs": 0,
+      "segments": 12,
+      "share_id": "share-m1",
+      "started_at": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova"
+    }
+  ],
+  "SharedProjectPreview": [
+    {
+      "existing": {
+        "archived": false,
+        "name": "Nova",
+        "project_id": 1
+      },
+      "name": "Nova",
+      "share_id": "share-p1"
+    },
+    {
+      "existing": null,
+      "name": "Nova",
+      "share_id": "share-p1"
+    }
+  ],
+  "SharedProjectPreview['existing']": [
+    {
+      "archived": true,
+      "name": "Nova",
+      "project_id": 1
+    }
+  ],
+  "SkillStatus": [
+    {
+      "cli": "/srv/nova/bin/steno",
+      "manual": [
+        "opencode"
+      ],
+      "mcp": [
+        {
+          "agent": "claude",
+          "error": "refusé",
+          "registered": false,
+          "stale": "/srv/old/steno mcp"
+        },
+        {
+          "agent": "codex",
+          "registered": true
+        }
+      ],
+      "targets": [
+        {
+          "agents": "Claude Code",
+          "path": "/srv/nova/skill",
+          "state": "outdated"
+        }
+      ]
+    },
+    {
+      "cli": null,
+      "manual": [],
+      "mcp": [
+        {
+          "agent": "codex",
+          "registered": true
+        }
+      ],
+      "targets": []
+    }
+  ],
+  "Speaker": [
+    {
+      "display_name": "Sacha",
+      "label": "Eux-2"
+    },
+    {
+      "display_name": null,
+      "label": "Eux-2"
+    }
+  ],
+  "TemplateDraft": [
+    {
+      "instructions": "Trois points",
+      "name": "Démo"
+    }
+  ],
+  "TestAgentResult": [
+    {
+      "duration_ms": 1200,
+      "message": "OK",
+      "ok": true
+    }
+  ],
+  "Tier": [
+    "quick",
+    "search",
+    "summary"
+  ],
+  "Upcoming": [
+    {
+      "calendar": "granted",
+      "events": [
+        {
+          "all_day": false,
+          "attendees": [
+            {
+              "email": "sacha@example.com",
+              "me": false,
+              "name": "Sacha",
+              "organizer": false,
+              "status": "accepted"
+            }
+          ],
+          "calendar": "Travail",
+          "end": "2026-03-02T09:00:00+01:00",
+          "id": "e1",
+          "location": "Salle 2",
+          "meeting_id": "m1",
+          "notes": "Ordre du jour",
+          "series": "s1",
+          "start": "2026-03-02T09:00:00+01:00",
+          "title": "Point Nova",
+          "url": "https://example.com/call"
+        }
+      ],
+      "planned": [
+        {
+          "agent_provider": "claude",
+          "agent_session_id": "session-1",
+          "call_app": "teams",
+          "confidential": false,
+          "correlation": "on_demand",
+          "ended_at": "2026-03-02T09:00:00+01:00",
+          "id": "m1",
+          "project_id": 1,
+          "started_at": "2026-03-02T09:00:00+01:00",
+          "status": "done",
+          "title": "Point Nova",
+          "title_source": "calendar"
+        }
+      ]
+    },
+    {
+      "calendar": "granted",
+      "events": [],
+      "planned": []
+    }
+  ],
+  "UpcomingEvent": [
+    {
+      "all_day": false,
+      "attendees": [
+        {
+          "email": "sacha@example.com",
+          "me": false,
+          "name": "Sacha",
+          "organizer": false,
+          "status": "accepted"
+        }
+      ],
+      "calendar": "Travail",
+      "end": "2026-03-02T09:00:00+01:00",
+      "id": "e1",
+      "location": "Salle 2",
+      "meeting_id": "m1",
+      "notes": "Ordre du jour",
+      "series": "s1",
+      "start": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova",
+      "url": "https://example.com/call"
+    },
+    {
+      "all_day": false,
+      "attendees": [],
+      "calendar": null,
+      "end": "2026-03-02T09:00:00+01:00",
+      "id": "e1",
+      "location": null,
+      "meeting_id": null,
+      "notes": null,
+      "start": "2026-03-02T09:00:00+01:00",
+      "title": "Point Nova",
+      "url": null
+    }
+  ],
   "UpdateStatus": [
     {
       "available": true,
@@ -1087,6 +3006,101 @@
       "source_dir": null,
       "state": "idle",
       "url": null
+    }
+  ],
+  "VariantCheck": [
+    {
+      "accepted": [
+        "stenno"
+      ],
+      "rejected": [
+        {
+          "reason": "mot courant",
+          "variant": "été"
+        }
+      ]
+    },
+    {
+      "accepted": [],
+      "rejected": []
+    }
+  ],
+  "VoiceVerbs": [
+    {
+      "cancel": [
+        "annule",
+        "cancel"
+      ],
+      "check": [
+        "vérifie",
+        "confirme",
+        "check",
+        "verify",
+        "confirm"
+      ],
+      "note": [
+        "note",
+        "ajoute une action",
+        "retiens",
+        "take a note",
+        "add an action",
+        "remember"
+      ],
+      "recap": [
+        "résume",
+        "récap",
+        "récapitule",
+        "summarize",
+        "summarise",
+        "recap"
+      ],
+      "search": [
+        "cherche",
+        "recherche",
+        "regarde",
+        "trouve",
+        "search",
+        "find",
+        "look up",
+        "look for"
+      ],
+      "stop": [
+        "arrête l'écoute",
+        "arrête d'écouter",
+        "arrête la transcription",
+        "termine la réunion",
+        "fin de la réunion",
+        "stop listening",
+        "end the meeting"
+      ]
+    }
+  ],
+  "WakeCheck": [
+    {
+      "errors": [],
+      "history_count": 0,
+      "meetings_scanned": 3,
+      "syllables": 2,
+      "warnings": [
+        "mot court"
+      ]
+    }
+  ],
+  "WakeDetect": [
+    {
+      "detected": true,
+      "intent": "search",
+      "query": "la livraison"
+    },
+    {
+      "detected": false,
+      "intent": null,
+      "query": null
+    }
+  ],
+  "WakeText": [
+    {
+      "text": "Sténo"
     }
   ]
 }

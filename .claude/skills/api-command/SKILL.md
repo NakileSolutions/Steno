@@ -12,7 +12,9 @@ Every command is exposed twice with the same list: by the Tauri app (`invoke`) a
 steno-core, and `tests::commandes_tauri_conformes_au_contrat` (Tauri app).
 On the interface side, `core-contract.test.ts` (Vitest) checks that `api.ts` and `mock.ts` have the
 same commands, and that `types.ts` fits the samples of `fixtures/api/samples.json`, kept up to date
-by `crates/steno-core/tests/api_samples.rs` (add a returned type there).
+by `crates/steno-core/tests/api_samples.rs`. Every type exported by `types.ts` and every event of
+`EventMap` needs a sample there (returned type, argument or event payload), built from the Rust type
+the core or the app serializes: no `json!` payload on either side.
 
 Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app docs`).
 

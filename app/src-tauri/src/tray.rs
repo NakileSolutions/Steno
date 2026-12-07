@@ -579,7 +579,7 @@ pub(crate) fn show_main(app: &AppHandle, route: Option<&str>) {
         let _ = w.unminimize();
         let _ = w.set_focus();
         if let (false, Some(r)) = (created, route) {
-            let _ = app.emit_to("main", "steno://navigate", serde_json::json!({ "route": r }));
+            let _ = app.emit_to("main", "steno://navigate", steno_core::events::Navigate { route: r.into() });
         }
     }
 }

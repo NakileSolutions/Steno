@@ -20,7 +20,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use steno_core::events::LiveState;
+use steno_core::events::{IslandState, LiveState, Notch};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 pub(crate) const LABEL: &str = "island";
@@ -46,13 +46,6 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 static EXPANDED: AtomicBool = AtomicBool::new(false);
 /// Notch of the screen the island is on, when it was last placed.
 static NOTCH: Mutex<Option<Notch>> = Mutex::new(None);
-
-/// Size of a camera notch, in logical points.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Notch {
-    width: f64,
-    height: f64,
-}
 
 /// Whether the island shows: a meeting is being listened to (or paused), the setting is on and
 /// the main window is not in the foreground.
@@ -193,8 +186,7 @@ fn set_expanded(app: &AppHandle, window: &tauri::WebviewWindow, expanded: bool) 
 
 /// Tells the island window whether it is expanded and which notch it merges with.
 fn emit_state(app: &AppHandle, expanded: bool) {
-    let notch = current_notch().map(|n| serde_json::json!({ "width": n.width, "height": n.height }));
-    let _ = app.emit_to(LABEL, EVENT, serde_json::json!({ "expanded": expanded, "notch": notch }));
+    let _ = app.emit_to(LABEL, EVENT, IslandState { expanded, notch: current_notch() });
 }
 
 /// Shows or hides the island for this live state (called on every `Live` event, on settings

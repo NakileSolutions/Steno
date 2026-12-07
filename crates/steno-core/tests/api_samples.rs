@@ -1,10 +1,13 @@
-//! JSON samples of what the API returns, checked on both sides: this test keeps
-//! `fixtures/api/samples.json` equal to what the core serializes, and the interface's
-//! `core-contract.test.ts` type-checks every sample against the type of the same name in
-//! `app/ui/src/lib/types.ts`. A field renamed, added or made nullable in Rust fails one of them.
+//! JSON samples of what the API returns, sends as events and reads as arguments, checked on both
+//! sides: this test keeps `fixtures/api/samples.json` equal to what the core serializes, and the
+//! interface's `core-contract.test.ts` type-checks every sample against the type of
+//! `app/ui/src/lib/types.ts` it is keyed by. A field renamed, added or made nullable in Rust fails
+//! one of them, and so does an exported type of `types.ts` that has no sample.
 //!
-//! Each type has two samples: `full` fills every `Option` and list, `bare` leaves every `Option`
-//! at `None` and every list empty, so the interface is checked against both shapes.
+//! A type with an `Option` has two samples: `full` fills every `Option` and list, `bare` leaves
+//! every `Option` at `None` and every list empty, so the interface is checked against both shapes.
+//! An enum has a sample per variant. A type nested in another one is also sampled on its own: its
+//! `bare` shape would otherwise never be written, the list holding it being empty.
 //!
 //! After a deliberate change: `STENO_UPDATE_FIXTURES=1 cargo test -p steno-core --test
 //! api_samples`, then update `types.ts`.
@@ -14,12 +17,31 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use steno_core::agents::skill::{McpTarget, SkillStatus, SkillTarget};
+use steno_core::agents::{AgentInfo, Capabilities, ModelInfo, Support};
 use steno_core::context::{ContextFile, JobFailure, MeetingContext};
-use steno_core::events::{CallState, Levels, LiveState};
+use steno_core::core::{AgentCapabilities, BulkOutcome, SkipReason, Skipped};
+use steno_core::doctor::DoctorItem;
+use steno_core::events::{CallState, CoreEvent, IslandState, Levels, LiveState, Navigate, Notch};
+use steno_core::local_model::{CatalogModel, Download, LocalModelEntry, LocalModelStatus, Machine, Quality};
 use steno_core::model::*;
+use steno_core::permissions::Permissions;
+use steno_core::planning::{CalendarAttendee, CalendarEvent, Participant, PrepAnswer, Upcoming, UpcomingEvent};
 use steno_core::quota::QuotaWait;
-use steno_core::settings::{CallApp, Settings, TierChoices};
+use steno_core::report::{Template, TemplateDraft};
+use steno_core::settings::{CallApp, CustomTemplate, Settings, TierChoice, TierChoices};
+use steno_core::share::archive::{
+    ArchiveFileOutcome, ArchiveFilePreview, ArchiveImportOutcome, ArchivePreview, EncodedSelectionArchive, SavedSelectionArchive,
+    SelectedId, SelectionLeftOut, SelectionLeftOutReason, SelectionShare,
+};
+use steno_core::share::{
+    EncodedProjectFile, ExistingMeeting, ExistingProject, ImportOutcome, ImportStatus, LeftOutMeeting, LeftOutReason, MergeCandidate,
+    MergeOutcome, OpenedFile, ProjectFilePreview, ProjectImportOutcome, SharePreview, SharedMeetingPreview, SharedProjectPreview,
+};
 use steno_core::updates::UpdateStatus;
+use steno_core::wake::check::WakeCheck;
+use steno_core::wake::variants::{Rejected, VariantCheck};
+use steno_protocol::{AudioDevice, AudioDevices, Channel, PERMISSION_KINDS, PermissionValue};
 
 const AT: &str = "2026-03-02T09:00:00+01:00";
 
@@ -266,7 +288,500 @@ fn settings(full: bool) -> Settings {
     s
 }
 
-/// Every sample, keyed by the name of its type in `types.ts`.
+/// Every variant of an enum. The `match` stops compiling when one is added and not listed.
+macro_rules! variants {
+    ($type:ident: $($variant:ident),+) => {{
+        let _listed = |v: $type| match v {
+            $($type::$variant)|+ => (),
+        };
+        [$($type::$variant),+]
+    }};
+}
+
+fn list<T: Clone>(full: bool, item: T) -> Vec<T> {
+    if full { vec![item] } else { Vec::new() }
+}
+
+fn left_out_meeting(full: bool, reason: LeftOutReason) -> LeftOutMeeting {
+    LeftOutMeeting { meeting_id: "m1".into(), title: full.then(|| "Point Nova".into()), started_at: AT.into(), reason }
+}
+
+fn existing_meeting(full: bool) -> ExistingMeeting {
+    ExistingMeeting { meeting_id: "m1".into(), newer: full, from: full.then(|| "Sacha".into()), merged: full }
+}
+
+fn merge_candidate(full: bool) -> MergeCandidate {
+    MergeCandidate {
+        meeting_id: "m1".into(),
+        title: full.then(|| "Point Nova".into()),
+        started_at: AT.into(),
+        ended_at: full.then(|| AT.into()),
+        overlap_seconds: 600,
+        confidential: false,
+    }
+}
+
+fn shared_meeting(full: bool) -> SharedMeetingPreview {
+    SharedMeetingPreview {
+        share_id: "share-m1".into(),
+        title: "Point Nova".into(),
+        started_at: AT.into(),
+        ended_at: full.then(|| AT.into()),
+        segments: 12,
+        decisions: 1,
+        actions: 2,
+        refs: 0,
+        existing: full.then(|| existing_meeting(true)),
+    }
+}
+
+fn shared_project(full: bool) -> SharedProjectPreview {
+    SharedProjectPreview {
+        share_id: "share-p1".into(),
+        name: "Nova".into(),
+        existing: full.then(|| ExistingProject { project_id: 1, name: "Nova".into(), archived: false }),
+    }
+}
+
+fn share_preview(full: bool) -> SharePreview {
+    SharePreview {
+        kind: if full { "project".into() } else { "meeting".into() },
+        sender: full.then(|| "Sacha".into()),
+        exported_at: AT.into(),
+        transcript: full,
+        meetings: list(full, shared_meeting(true)),
+        existing: full.then(|| existing_meeting(true)),
+        project: full.then(|| shared_project(true)),
+        merge_candidates: list(full, merge_candidate(true)),
+    }
+}
+
+fn import_outcomes() -> Vec<ImportOutcome> {
+    variants!(ImportStatus: Created, Existing, Updated)
+        .into_iter()
+        .map(|status| ImportOutcome { meeting_id: "m1".into(), status })
+        .collect()
+}
+
+fn project_import(full: bool) -> ProjectImportOutcome {
+    ProjectImportOutcome { project_id: 1, project_created: full, meetings: if full { import_outcomes() } else { Vec::new() } }
+}
+
+fn selection_share(full: bool) -> SelectionShare {
+    SelectionShare {
+        files: 1,
+        left_out: list(full, selection_left_out(true, SelectedId::Meeting("m2".into()), SelectionLeftOutReason::Confidential)),
+        meetings_left_out: list(full, left_out_meeting(true, LeftOutReason::Live)),
+    }
+}
+
+fn selection_left_out(full: bool, id: SelectedId, reason: SelectionLeftOutReason) -> SelectionLeftOut {
+    SelectionLeftOut { id, title: full.then(|| "Point Nova".into()), reason }
+}
+
+fn archive_preview_file(full: bool) -> ArchiveFilePreview {
+    ArchiveFilePreview {
+        name: "point-nova.steno".into(),
+        preview: full.then(|| share_preview(true)),
+        error: full.then(|| "fichier illisible".into()),
+    }
+}
+
+fn archive_outcome_file(full: bool) -> ArchiveFileOutcome {
+    ArchiveFileOutcome {
+        name: "point-nova.steno".into(),
+        meeting: full.then(|| import_outcomes().remove(0)),
+        project: full.then(|| project_import(true)),
+        error: full.then(|| "fichier illisible".into()),
+    }
+}
+
+fn bulk<Id: Clone>(full: bool, id: Id) -> BulkOutcome<Id> {
+    BulkOutcome {
+        deleted: list(full, id.clone()),
+        skipped: list(full, Skipped { id, title: full.then(|| "Point Nova".into()), reason: SkipReason::Live }),
+        meetings: full.then_some(2),
+    }
+}
+
+fn agent_tier(full: bool) -> TierChoice {
+    let text = |t: &str| if full { t.into() } else { String::new() };
+    TierChoice { agent: text("claude"), model: text("model-1"), effort: text("low") }
+}
+
+fn agent_info(full: bool, support: Support) -> AgentInfo {
+    AgentInfo {
+        id: "claude".into(),
+        name: "Claude Code".into(),
+        support,
+        installed: full,
+        version: full.then(|| "1.0.0".into()),
+        error: full.then(|| "introuvable".into()),
+        capabilities: Capabilities::default(),
+        efforts: list(full, "low".into()),
+        lists_models: full,
+    }
+}
+
+fn audio_device(transport: &str) -> AudioDevice {
+    AudioDevice { id: "device-1".into(), name: "Micro USB".into(), default: true, transport: transport.into() }
+}
+
+fn permissions(full: bool) -> Permissions {
+    Permissions {
+        microphone: "granted".into(),
+        system_audio: "denied".into(),
+        accessibility: "unknown".into(),
+        calendar: "unknown".into(),
+        available: full,
+        // The default depends on the system the test runs on.
+        platform: "linux".into(),
+        sound_server: full.then(|| "PulseAudio".into()),
+        session: full.then(|| "wayland".into()),
+        global_shortcuts: full.then_some(false),
+        app_command: full.then(|| "steno-app".into()),
+    }
+}
+
+fn skill_status(full: bool) -> SkillStatus {
+    SkillStatus {
+        targets: list(full, SkillTarget { agents: "Claude Code".into(), path: "/srv/nova/skill".into(), state: "outdated".into() }),
+        mcp: list(full, McpTarget { agent: "claude".into(), registered: false, error: some("refusé"), stale: some("/srv/old/steno mcp") })
+            .into_iter()
+            .chain([McpTarget { agent: "codex".into(), registered: true, error: None, stale: None }])
+            .collect(),
+        manual: list(full, "opencode".into()),
+        cli: full.then(|| "/srv/nova/bin/steno".into()),
+    }
+}
+
+fn attendee(full: bool) -> CalendarAttendee {
+    CalendarAttendee {
+        name: full.then(|| "Sacha".into()),
+        email: full.then(|| "sacha@example.com".into()),
+        status: "accepted".into(),
+        organizer: false,
+        me: false,
+    }
+}
+
+fn upcoming_event(full: bool) -> UpcomingEvent {
+    UpcomingEvent {
+        event: CalendarEvent {
+            id: "e1".into(),
+            title: "Point Nova".into(),
+            start: AT.into(),
+            end: AT.into(),
+            all_day: false,
+            location: full.then(|| "Salle 2".into()),
+            url: full.then(|| "https://example.com/call".into()),
+            notes: full.then(|| "Ordre du jour".into()),
+            calendar: full.then(|| "Travail".into()),
+            attendees: list(full, attendee(true)),
+            series: full.then(|| "s1".into()),
+        },
+        meeting_id: full.then(|| "m1".into()),
+    }
+}
+
+fn quality(full: bool) -> Quality {
+    Quality { score: 0.5, passed: true, minutes: full.then_some(3.5), measured_on: "2026-03-02".into() }
+}
+
+fn local_entry(full: bool) -> LocalModelEntry {
+    LocalModelEntry {
+        model: CatalogModel {
+            id: "small".into(),
+            name: "Small".into(),
+            family: "Example".into(),
+            size_class: "fast".into(),
+            file: "small.gguf".into(),
+            url: "https://example.com/small.gguf".into(),
+            sha256: "0".repeat(64),
+            size: 1024,
+            license: "Apache-2.0".into(),
+            author: "Example".into(),
+            languages: vec!["fr".into()],
+            params_b: 1.5,
+            min_ram_gb: 8,
+            n_ctx: 8192,
+            quality: full.then(|| quality(true)),
+        },
+        installed: full,
+        verdict: "ok".into(),
+        minutes_per_meeting: full.then_some(4),
+    }
+}
+
+fn download(full: bool) -> Download {
+    Download { model: "small".into(), received: 10, total: 100, state: "failed".into(), error: full.then(|| "réseau".into()) }
+}
+
+fn local_status(full: bool) -> LocalModelStatus {
+    LocalModelStatus {
+        active: "small".into(),
+        models: list(full, local_entry(true)),
+        helper: full,
+        machine: Machine { ram_gb: full.then_some(16), cores: 8, apple_silicon: false, cpu_supported: true },
+        download: full.then(|| download(true)),
+        catalog_overridden: false,
+    }
+}
+
+/// `.steno` sharing and bulk deletion.
+fn sharing_samples() -> Value {
+    let existing_project = ExistingProject { project_id: 1, name: "Nova".into(), archived: true };
+    let merge = MergeOutcome {
+        meeting_id: "m1".into(),
+        sentences_added: 3,
+        sentences_skipped_as_duplicates: 1,
+        actions_added: 1,
+        decisions_added: 0,
+        refs_added: 0,
+        summary_queued: true,
+    };
+    let left_out = |full: bool| list(full, left_out_meeting(true, LeftOutReason::Confidential));
+    let preview = |full: bool| ProjectFilePreview { meetings: 2, left_out: left_out(full) };
+    let exported = |full: bool| EncodedProjectFile { data: "UEsDBA==".into(), left_out: left_out(full) };
+    let opened = |full: bool| OpenedFile { data: "UEsDBA==".into(), preview: share_preview(full) };
+    let archive =
+        |full: bool| EncodedSelectionArchive { data: "UEsDBA==".into(), name: "steno-reunions.zip".into(), share: selection_share(full) };
+    let saved = |full: bool| SavedSelectionArchive { path: "/srv/nova/steno-reunions.zip".into(), share: selection_share(full) };
+    let reasons = variants!(SelectionLeftOutReason: Confidential, Planned, Live, NotFound);
+    let selection_left_outs: Vec<_> = reasons
+        .into_iter()
+        .map(|reason| selection_left_out(true, SelectedId::Meeting("m1".into()), reason))
+        .chain([selection_left_out(false, SelectedId::Project(1), SelectionLeftOutReason::NotFound)])
+        .collect();
+    let left_out_meetings: Vec<_> = variants!(LeftOutReason: Confidential, Live)
+        .into_iter()
+        .map(|reason| left_out_meeting(true, reason))
+        .chain([left_out_meeting(false, LeftOutReason::Live)])
+        .collect();
+    let skip_reasons = variants!(SkipReason: Live, Planned, NotFound, Failed);
+    json!({
+        "SharePreview": pair(share_preview(true), share_preview(false)),
+        "SharedMeetingPreview": pair(shared_meeting(true), shared_meeting(false)),
+        "SharedProjectPreview": pair(shared_project(true), shared_project(false)),
+        "ExistingMeeting": pair(existing_meeting(true), existing_meeting(false)),
+        "SharedProjectPreview['existing']": json!([existing_project]),
+        "MergeCandidate": pair(merge_candidate(true), merge_candidate(false)),
+        "MergeOutcome": json!([merge]),
+        "ImportOutcome": import_outcomes(),
+        "LeftOutMeeting": left_out_meetings,
+        "ProjectFilePreview": pair(preview(true), preview(false)),
+        "ProjectFileExport": pair(exported(true), exported(false)),
+        "ProjectImportOutcome": pair(project_import(true), project_import(false)),
+        "OpenedMeetingFile": pair(opened(true), opened(false)),
+        // Arguments, read by hand in the API (`api::tests` has the core accept them).
+        "ShareSelection": json!([{ "meetingIds": ["m1"] }, { "projectIds": [1] }]),
+        "SelectionLeftOut": selection_left_outs,
+        "SelectionShare": pair(selection_share(true), selection_share(false)),
+        "SelectionArchive": pair(archive(true), archive(false)),
+        "SavedSelectionArchive": pair(saved(true), saved(false)),
+        "ArchiveFilePreview": pair(archive_preview_file(true), archive_preview_file(false)),
+        "ArchivePreview": pair(
+            ArchivePreview { files: vec![archive_preview_file(true)] },
+            ArchivePreview { files: Vec::new() },
+        ),
+        "ArchiveFileOutcome": pair(archive_outcome_file(true), archive_outcome_file(false)),
+        "ArchiveImportOutcome": pair(
+            ArchiveImportOutcome { files: vec![archive_outcome_file(true)] },
+            ArchiveImportOutcome { files: Vec::new() },
+        ),
+        "BulkSkipReason": skip_reasons,
+        "BulkSkipped<string>": skip_reasons.map(|reason| Skipped { id: "m1".to_string(), title: None, reason }),
+        "BulkOutcome<string>": pair(bulk(true, "m1".to_string()), bulk(false, "m1".to_string())),
+        "BulkOutcome<number>": pair(bulk(true, 1_i64), bulk(false, 1_i64)),
+    })
+}
+
+/// Agents, audio, wake word, permissions, doctor, local model, calendar, templates and skill.
+fn system_samples() -> Value {
+    let agents: Vec<_> = variants!(Support: Supported, Experimental, Generic)
+        .into_iter()
+        .map(|support| agent_info(true, support))
+        .chain([agent_info(false, Support::Generic)])
+        .collect();
+    let model = |full: bool| ModelInfo { id: "model-1".into(), name: "Model 1".into(), note: full.then(|| "rapide".into()) };
+    let devices: Vec<_> = ["builtin", "usb", "bluetooth", "virtual", "aggregate", "other"].map(audio_device).into();
+    let wake_check =
+        WakeCheck { warnings: vec!["mot court".into()], errors: Vec::new(), syllables: 2, history_count: 0, meetings_scanned: 3 };
+    let variant_check = VariantCheck {
+        accepted: vec!["stenno".into()],
+        rejected: vec![Rejected { variant: "été".into(), reason: "mot courant".into() }],
+    };
+    let wake = |full: bool| WakeDetect::new(full.then(|| (Intent::Search, "la livraison".into())));
+    let doctor = |full: bool, status: &str| DoctorItem {
+        name: "Micro".into(),
+        status: status.into(),
+        message: "prêt".into(),
+        fix: full.then(|| "brancher un micro".into()),
+    };
+    let custom = CustomTemplate { id: "demo".into(), name: "Démo".into(), instructions: "Trois points".into() };
+    let template = Template {
+        id: "demo".into(),
+        name: "Démo".into(),
+        description: "Compte rendu court".into(),
+        instructions: "Trois points".into(),
+        builtin: false,
+    };
+    let draft = TemplateDraft { name: "Démo".into(), instructions: "Trois points".into() };
+    let participant =
+        |full: bool| Participant { name: "Sacha".into(), email: full.then(|| "sacha@example.com".into()), source: "manual".into() };
+    let upcoming =
+        |full: bool| Upcoming { planned: list(full, meeting(true)), events: list(full, upcoming_event(true)), calendar: "granted".into() };
+    let capabilities = AgentCapabilities { local_only: false, agent_features: true, local_summary: false, confidential_summary: true };
+    json!({
+        "AgentInfo": agents,
+        "ModelInfo": pair(model(true), model(false)),
+        "TestAgentResult": json!([TestAgentResult { ok: true, message: "OK".into(), duration_ms: 1200 }]),
+        "AgentCapabilities": json!([capabilities]),
+        "AgentTier": pair(agent_tier(true), agent_tier(false)),
+        "AgentTiers": json!([TierChoices { search: agent_tier(true), summary: agent_tier(false), quick: agent_tier(false) }]),
+        "AudioDevice": devices,
+        "AudioDevices": pair(
+            AudioDevices { inputs: vec![audio_device("usb")], outputs: vec![audio_device("builtin")] },
+            AudioDevices::default(),
+        ),
+        "WakeCheck": json!([wake_check]),
+        "VariantCheck": pair(variant_check, VariantCheck::default()),
+        "WakeDetect": pair(wake(true), wake(false)),
+        "WakeText": json!([WakeText { text: "Sténo".into() }]),
+        "PermissionKind": PERMISSION_KINDS,
+        "PermissionValue": variants!(PermissionValue: Granted, Denied, Unknown),
+        "Permissions": pair(permissions(true), permissions(false)),
+        "DoctorItem": json!([doctor(true, "error"), doctor(true, "warn"), doctor(false, "ok")]),
+        "VoiceVerbs": json!([Settings::default().voice.verbs]),
+        "CallApp": json!(settings(false).audio.call_apps),
+        "CustomTemplate": json!([custom]),
+        "ReportSettings": json!([Settings::default().report]),
+        "ReportTemplate": json!([template]),
+        "TemplateDraft": json!([draft]),
+        "SkillStatus": pair(skill_status(true), skill_status(false)),
+        "Participant": pair(participant(true), participant(false)),
+        "PrepAnswer": json!([PrepAnswer { question: "Qui présente ?".into(), answer: "Sacha".into() }]),
+        "CalendarAttendee": pair(attendee(true), attendee(false)),
+        "UpcomingEvent": pair(upcoming_event(true), upcoming_event(false)),
+        "Upcoming": pair(upcoming(true), upcoming(false)),
+        "LocalModelQuality": pair(quality(true), quality(false)),
+        "LocalModelEntry": pair(local_entry(true), local_entry(false)),
+        "LocalDownload": pair(download(true), download(false)),
+        "LocalModelStatus": pair(local_status(true), local_status(false)),
+    })
+}
+
+/// Types nested in the meeting and project samples, enums, and the arguments the core reads.
+fn nested_samples() -> Value {
+    let detail = detail(true);
+    let bare_speaker = Speaker { label: "Eux-2".into(), display_name: None };
+    let bare_report = Report { provider: None, model: None, ..detail.report.clone().unwrap() };
+    let bare_ref = ReportRef { title: None, url: None, note: None, ..detail.refs[0].clone() };
+    let bare_draft = Draft { target: None, ..detail.drafts[0].clone() };
+    let bare_import = MeetingImport { from: None, ..detail.import.clone().unwrap() };
+    let check = |status| ActionCheck { status, evidence: "Brouillon présent".into(), url: None, checked_at: AT.into() };
+    let mut checks: Vec<_> = variants!(CheckStatus: Done, InProgress, NotStarted, Unknown).into_iter().map(check).collect();
+    checks.extend(action(true).check);
+    let context = context(true);
+    let project_detail = project_detail(true);
+    let bare_status = ProjectStatus { context_proposal: None, ..project_detail.status.clone().unwrap() };
+    let bare_job = ProjectJob { state: "pending".into(), error: None, finished_at: None };
+    let settings = |full: bool| ProjectSettings {
+        repo_ids: full.then(|| vec![1]),
+        connectors: full.then(|| vec!["tracker".into()]),
+        correlation: full.then_some(CorrelationMode::Off),
+        confidential: full,
+        retention_days: full.then_some(30),
+        agent: full.then(TierChoices::default),
+    };
+    // Filters are arguments, left out of the request rather than `null`: only the full shape.
+    let meeting_filter = MeetingFilter {
+        query: some("vendredi"),
+        from: some(AT),
+        to: some(AT),
+        correlated: Some(true),
+        open_actions: Some(true),
+        planned: Some(false),
+        project_id: Some(1),
+        no_project: Some(false),
+        limit: Some(20),
+        offset: Some(0),
+    };
+    let action_filter = ActionFilter { status: some("open"), owner: some("Eux-2"), from: some(AT), to: some(AT), project_id: Some(1) };
+    json!({
+        "Channel": variants!(Channel: Me, Them).map(Channel::as_str),
+        "Intent": variants!(Intent: Search, Check, Note, Recap, Cancel, Stop, History),
+        "Tier": variants!(Tier: Quick, Search, Summary),
+        "Speaker": pair(detail.speakers[0].clone(), bare_speaker),
+        "Note": detail.notes,
+        "Report": pair(detail.report.clone().unwrap(), bare_report),
+        "ReportVersion": detail.report_versions,
+        "ReportRef": pair(detail.refs[0].clone(), bare_ref),
+        "Draft": pair(detail.drafts[0].clone(), bare_draft),
+        "MeetingImport": pair(detail.import.clone().unwrap(), bare_import),
+        "ActionCheck": checks,
+        "LiveCall": pair(
+            CallState { active: true, app: some("teams"), app_name: some("Teams"), title: some("Point Nova") },
+            CallState::default(),
+        ),
+        "ProjectBrief['last_meeting']": json!([BriefMeeting { id: "m1".into(), title: None, started_at: AT.into() }]),
+        "ContextFile": context.files,
+        "QuotaWait": json!([context.quota]),
+        "JobFailure": json!([context.failure]),
+        "Project": pair(project(true), project(false)),
+        "ProjectFile": project_detail.files,
+        "ProjectStatus": pair(project_detail.status.clone().unwrap(), bare_status),
+        "ProjectJob": pair(project_detail.status_job.clone().unwrap(), bare_job),
+        "ProjectSettings": pair(settings(true), settings(false)),
+        "MeetingFilter": json!([meeting_filter]),
+        "ActionFilter": json!([action_filter]),
+    })
+}
+
+/// Each event as it is sent: those of the core through `to_wire`, those of the desktop app from
+/// the payload types it emits.
+fn event_samples() -> serde_json::Map<String, Value> {
+    let core = [
+        CoreEvent::Live(LiveState::default()),
+        CoreEvent::Segment(segment(true)),
+        CoreEvent::SegmentDeleted { meeting_id: "m1".into(), id: 1 },
+        CoreEvent::Request(request(true)),
+        CoreEvent::Report { meeting_id: "m1".into(), version: 2 },
+        CoreEvent::MeetingsChanged,
+        CoreEvent::Update(UpdateStatus { state: "checking".into(), ..update(false) }),
+        CoreEvent::SettingsChanged(Box::new(settings(true))),
+        CoreEvent::LocalModel(download(true)),
+    ];
+    let mut events: Vec<(&str, Value)> = core.iter().map(|e| e.to_wire().unwrap()).map(|(name, p)| (name, json!([p]))).collect();
+    let island = |notch| IslandState { expanded: true, notch };
+    events.extend([
+        ("steno://navigate", json!([Navigate { route: "/meetings".into() }])),
+        ("steno://island", pair(island(Some(Notch { width: 180.0, height: 32.0 })), island(None))),
+        // The app emits `()`.
+        ("steno://opened-files", json!([null])),
+    ]);
+    events.into_iter().map(|(name, payloads)| (format!("EventMap['{name}']"), payloads)).collect()
+}
+
+fn update(full: bool) -> UpdateStatus {
+    UpdateStatus {
+        current: "1.0.0".into(),
+        latest: full.then(|| "1.1.0".into()),
+        available: full,
+        url: full.then(|| "https://example.com/release".into()),
+        notes: full.then(|| "Correctifs".into()),
+        published_at: full.then(|| AT.into()),
+        checked_at: full.then(|| AT.into()),
+        state: "idle".into(),
+        message: full.then(|| "installation impossible".into()),
+        source_dir: full.then(|| "/srv/steno".into()),
+        can_install: full,
+        prebuilt_fallback: false,
+        log_path: full.then(|| "/srv/steno/update.log".into()),
+    }
+}
+
+/// Every sample, keyed by its type in `types.ts`.
 fn samples() -> Value {
     let summary = |full: bool| MeetingSummary {
         meeting: meeting(full),
@@ -341,22 +856,7 @@ fn samples() -> Value {
         },
         ..LiveState::default()
     };
-    let update = |full: bool| UpdateStatus {
-        current: "1.0.0".into(),
-        latest: full.then(|| "1.1.0".into()),
-        available: full,
-        url: full.then(|| "https://example.com/release".into()),
-        notes: full.then(|| "Correctifs".into()),
-        published_at: full.then(|| AT.into()),
-        checked_at: full.then(|| AT.into()),
-        state: "idle".into(),
-        message: full.then(|| "installation impossible".into()),
-        source_dir: full.then(|| "/srv/steno".into()),
-        can_install: full,
-        prebuilt_fallback: false,
-        log_path: full.then(|| "/srv/steno/update.log".into()),
-    };
-    json!({
+    let meetings = json!({
         "Meeting": pair(meeting(true), meeting(false)),
         "MeetingSummary": pair(summary(true), summary(false)),
         "Segment": pair(segment(true), segment(false)),
@@ -376,7 +876,14 @@ fn samples() -> Value {
         "LiveState": pair(live(true), live(false)),
         "UpdateStatus": pair(update(true), update(false)),
         "Settings": pair(settings(true), settings(false)),
-    })
+    });
+    let mut all = event_samples();
+    for group in [meetings, nested_samples(), sharing_samples(), system_samples()] {
+        for (name, values) in group.as_object().unwrap() {
+            assert!(all.insert(name.clone(), values.clone()).is_none(), "{name} is sampled twice");
+        }
+    }
+    Value::Object(all)
 }
 
 #[test]

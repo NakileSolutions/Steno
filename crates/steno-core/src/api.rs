@@ -3,7 +3,7 @@
 //! tests e2e et du développement sans Tauri). L'app Tauri expose les mêmes commandes, typées.
 
 use crate::core::Core;
-use crate::model::{ActionFilter, MeetingFilter, Repo, RequestScope};
+use crate::model::{ActionFilter, MeetingFilter, Repo, RequestScope, TestAgentResult, WakeDetect, WakeText};
 use crate::settings::Settings;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -557,8 +557,9 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "list_audio_devices" => ok(core.audio_devices()),
         "list_models" => ok(core.list_models(&a.s("provider")?).await.map_err(e)?),
         "test_agent" => {
-            let (okk, message, ms) = core.test_agent_with(&a.s("provider")?, a.opt("model")?, a.opt("effort")?).await.map_err(e)?;
-            ok(json!({ "ok": okk, "message": message, "duration_ms": ms }))
+            let (passed, message, duration_ms) =
+                core.test_agent_with(&a.s("provider")?, a.opt("model")?, a.opt("effort")?).await.map_err(e)?;
+            ok(TestAgentResult { ok: passed, message, duration_ms })
         }
         "list_connectors" => ok(core.list_connectors().map_err(e)?),
         "refresh_connectors" => ok(core.refresh_connectors().await.map_err(e)?),
@@ -586,13 +587,10 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "check_wake_word" => ok(core.check_wake_word(&a.s("word")?, a.opt("strict")?.unwrap_or(false)).map_err(e)?),
         "generate_variants" => ok(core.generate_variants(&a.s("word")?)),
         "check_variants" => ok(core.check_variants(&a.s("word")?, &a.get::<Vec<String>>("variants")?)),
-        "wake_detect" => ok(match core.wake_detect(&a.s("text")?) {
-            Some(d) => json!({ "detected": true, "intent": d.intent.as_str(), "query": d.query }),
-            None => json!({ "detected": false, "intent": null, "query": null }),
-        }),
+        "wake_detect" => ok(WakeDetect::new(core.wake_detect(&a.s("text")?).map(|d| (d.intent, d.query)))),
         "wake_test_record" => {
             let text = core.wake_test_record(a.opt("seconds")?.unwrap_or(5)).await.map_err(e)?;
-            ok(json!({ "text": text }))
+            ok(WakeText { text })
         }
         "doctor" => ok(crate::doctor::run(core, false).await),
         "delete_all_data" => {
@@ -872,6 +870,20 @@ mod tests {
         let out = dispatch(&core, "delete_projects", json!({ "ids": [p] })).await.unwrap();
         assert_eq!(out, json!({ "deleted": [p], "skipped": [], "meetings": 1 }), "detached by default");
         assert_eq!(core.db().get_meeting("live").unwrap().unwrap().project_id, None);
+    }
+
+    /// The arguments `types.ts` types as `ShareSelection` are not serialized by a core type, so
+    /// the samples of `tests/api_samples.rs` are checked here by having the core read them.
+    #[tokio::test]
+    async fn the_share_selection_samples_are_accepted() {
+        let core = Core::new(crate::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let samples: Value = serde_json::from_str(include_str!("../../../fixtures/api/samples.json")).unwrap();
+        let selections = samples["ShareSelection"].as_array().unwrap();
+        assert_eq!(selections.len(), 2, "meetings and projects");
+        for args in selections {
+            let share = dispatch(&core, "preview_share_selection", args.clone()).await.unwrap();
+            assert_eq!(share["left_out"].as_array().map(Vec::len), Some(1), "{args}: the ids were read");
+        }
     }
 
     #[tokio::test]

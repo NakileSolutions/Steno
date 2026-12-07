@@ -8,7 +8,7 @@
 import type {
   Action, ActionFilter, AgentInfo, AudioDevices, Connector, Decision, DoctorItem, EventMap, EventName,
   LiveState, Meeting, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
-  Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect,
+  Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect, WakeText,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
@@ -598,7 +598,7 @@ export const api = {
   generateVariants: (word: string) => call<VariantCheck>('generate_variants', { word }),
   checkVariants: (word: string, variants: string[]) => call<VariantCheck>('check_variants', { word, variants }),
   wakeDetect: (text: string) => call<WakeDetect>('wake_detect', { text }),
-  wakeTestRecord: (seconds: number) => call<{ text: string }>('wake_test_record', { seconds }),
+  wakeTestRecord: (seconds: number) => call<WakeText>('wake_test_record', { seconds }),
 
   // Divers
   doctor: () => call<DoctorItem[]>('doctor'),

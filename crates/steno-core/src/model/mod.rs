@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Tier {
+pub enum Tier {
     Quick,
     Search,
     Summary,
@@ -76,6 +76,36 @@ impl Intent {
             Intent::Note | Intent::Recap | Intent::Cancel | Intent::Stop => Tier::Quick,
         }
     }
+}
+
+/// Answer of `test_agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TestAgentResult {
+    pub ok: bool,
+    pub message: String,
+    pub duration_ms: u128,
+}
+
+/// Answer of `wake_detect`: the voice command a sentence holds, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WakeDetect {
+    pub detected: bool,
+    pub intent: Option<Intent>,
+    pub query: Option<String>,
+}
+
+impl WakeDetect {
+    #[must_use]
+    pub fn new(command: Option<(Intent, String)>) -> Self {
+        let (intent, query) = command.unzip();
+        WakeDetect { detected: intent.is_some(), intent, query }
+    }
+}
+
+/// Answer of `wake_test_record`: what was heard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WakeText {
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

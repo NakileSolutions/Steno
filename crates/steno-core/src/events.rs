@@ -49,6 +49,27 @@ impl Default for LiveState {
     }
 }
 
+/// Payload of `steno://navigate`, sent by the desktop app to a window already open.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Navigate {
+    pub route: String,
+}
+
+/// Size of a camera notch, in logical points.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct Notch {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Payload of `steno://island`, sent by the macOS app to its island window.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct IslandState {
+    pub expanded: bool,
+    /// The camera notch the island merges with.
+    pub notch: Option<Notch>,
+}
+
 #[derive(Debug, Clone)]
 pub enum CoreEvent {
     Live(LiveState),
