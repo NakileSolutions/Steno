@@ -80,6 +80,7 @@
       "capabilities": {
         "extra_dirs": false,
         "read_only_files": false,
+        "reads_any_file": false,
         "resume_session": false,
         "stream_json": false,
         "tool_deny_list": false
@@ -99,6 +100,7 @@
       "capabilities": {
         "extra_dirs": false,
         "read_only_files": false,
+        "reads_any_file": false,
         "resume_session": false,
         "stream_json": false,
         "tool_deny_list": false
@@ -118,6 +120,7 @@
       "capabilities": {
         "extra_dirs": false,
         "read_only_files": false,
+        "reads_any_file": false,
         "resume_session": false,
         "stream_json": false,
         "tool_deny_list": false
@@ -137,6 +140,7 @@
       "capabilities": {
         "extra_dirs": false,
         "read_only_files": false,
+        "reads_any_file": false,
         "resume_session": false,
         "stream_json": false,
         "tool_deny_list": false

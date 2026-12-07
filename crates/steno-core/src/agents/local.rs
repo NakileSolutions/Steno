@@ -142,7 +142,14 @@ impl AgentAdapter for Local {
     }
     fn capabilities(&self) -> Capabilities {
         // No tool at all: it cannot read or write anything.
-        Capabilities { resume_session: false, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
+        Capabilities {
+            resume_session: false,
+            stream_json: false,
+            read_only_files: true,
+            tool_deny_list: false,
+            extra_dirs: false,
+            reads_any_file: false,
+        }
     }
     async fn list_models(&self) -> Result<Vec<ModelInfo>> {
         Ok(local_model::catalog().1.iter().map(|m| ModelInfo::new(&m.id, &m.name, Some(&m.license))).collect())
@@ -223,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn the_local_model_has_no_tool() {
         let caps = Local.capabilities();
-        assert!(!caps.tool_deny_list && !caps.extra_dirs && !caps.resume_session && caps.read_only_files);
+        assert!(!caps.tool_deny_list && !caps.extra_dirs && !caps.resume_session && caps.read_only_files && !caps.reads_any_file);
         assert!(Local.list_mcp().await.unwrap().is_empty());
     }
 }

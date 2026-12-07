@@ -94,7 +94,14 @@ impl AgentAdapter for Antigravity {
         ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: true, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: false }
+        Capabilities {
+            resume_session: true,
+            stream_json: false,
+            read_only_files: true,
+            tool_deny_list: false,
+            extra_dirs: false,
+            reads_any_file: true,
+        }
     }
     fn efforts(&self) -> Vec<&'static str> {
         vec!["low", "medium", "high", "xhigh", "max"]

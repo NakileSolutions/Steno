@@ -512,7 +512,8 @@ The interface language and the consent message are shared when the file has them
   can read by itself: during a run for **another** meeting, Codex, OpenCode, Grok Build,
   Antigravity or a custom command can read Sténo's database on your disk, and text planted in
   that meeting could lead it to. If that matters, use Claude Code (and the local AI for
-  summaries): see [`SECURITY.md`](SECURITY.md).
+  summaries): see [`SECURITY.md`](SECURITY.md). Sténo shows a warning when you choose one of these
+  agents, or Gemini CLI, whose reads it does not limit either; it never blocks the choice.
 - **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
   is still transcribed, but made confidential, never sent to an AI that leaves the computer. The title is checked when
   the meeting starts and whenever it changes (call window, calendar event, rename); such a call

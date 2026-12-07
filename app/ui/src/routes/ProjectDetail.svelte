@@ -1,5 +1,6 @@
 <script lang="ts">
   import AgentGate from '../lib/components/AgentGate.svelte';
+  import DiskReadWarning from '../lib/components/DiskReadWarning.svelte';
   // Page d'un projet : réunions, comptes rendus, actions, décisions et contexte de base
   // (texte, documents, format du compte rendu).
   import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -59,7 +60,9 @@
     const cur = project?.retention_days;
     return cur && !days.includes(cur) ? [...days, cur].sort((a, b) => a - b) : days;
   });
-  let agentsList = $state<AgentInfo[]>([]);
+  // Every detected agent: a project may still name one that is no longer installed.
+  let detectedAgents = $state<AgentInfo[]>([]);
+  const agentsList = $derived(detectedAgents.filter((a) => a.installed));
   let defaultAgent = $state('');
   const USES = [
     { id: 'search', label: tk('Recherches et corrélation') },
@@ -369,7 +372,7 @@
     agentsAsked = true;
     api
       .detectAgents()
-      .then((l) => (agentsList = l.filter((a) => a.installed)))
+      .then((l) => (detectedAgents = l))
       .catch(() => (agentsAsked = false));
   });
   const emptyTier = (): AgentTier => ({ agent: '', model: '', effort: '' });
@@ -1022,6 +1025,7 @@
                 {#each effortsOf(tier) as ef (ef)}<option value={ef}>{ef}</option>{/each}
                 {#if tier.effort && !effortsOf(tier).includes(tier.effort)}<option value={tier.effort}>{tier.effort}</option>{/if}
               </select>
+              <div class="twarn"><DiskReadWarning agent={tier.agent} agents={detectedAgents} /></div>
             {/each}
           </div>
 
@@ -1237,6 +1241,8 @@
   .picks { display: flex; flex-direction: column; gap: 4px; padding-left: 22px; }
   .tiers { display: grid; grid-template-columns: max-content 1fr 1fr 1fr; gap: 6px 8px; align-items: center; }
   .tiers .input { height: 30px; font-size: 12.5px; min-width: 0; }
+  .twarn { grid-column: 1 / -1; }
+  .twarn:not(:has(p)) { position: absolute; }
   .spin { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .empty.full { height: 100%; }

@@ -237,7 +237,14 @@ impl AgentAdapter for Codex {
         ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: false, extra_dirs: true }
+        Capabilities {
+            resume_session: true,
+            stream_json: true,
+            read_only_files: true,
+            tool_deny_list: false,
+            extra_dirs: true,
+            reads_any_file: true,
+        }
     }
     fn efforts(&self) -> Vec<&'static str> {
         // Clé `model_reasoning_effort` ; les niveaux réellement acceptés dépendent du modèle.

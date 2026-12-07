@@ -159,7 +159,14 @@ impl AgentAdapter for FakeAdapter {
         ApiKeys::Removed(&[])
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: self.resume, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
+        Capabilities {
+            resume_session: self.resume,
+            stream_json: true,
+            read_only_files: true,
+            tool_deny_list: true,
+            extra_dirs: true,
+            reads_any_file: false,
+        }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {
         Ok(vec![])

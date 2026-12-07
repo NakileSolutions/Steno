@@ -61,6 +61,10 @@ pub struct Capabilities {
     pub read_only_files: bool,
     pub tool_deny_list: bool,
     pub extra_dirs: bool,
+    /// Sténo does not limit which files this agent reads: it can reach Sténo's own data,
+    /// confidential meetings included. The interface warns when such an agent is chosen
+    /// (D-002); the "agent only reads" table of `SECURITY.md` says why for each one.
+    pub reads_any_file: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -637,6 +641,14 @@ pub(crate) async fn run_mcp_list(bin: &str, args: &[&str]) -> Result<Vec<McpServ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-002: the agents the interface warns about are those whose reads Sténo does not limit
+    /// (`SECURITY.md`, "an agent that can read your disk"). A new adapter has to be placed here.
+    #[test]
+    fn only_claude_code_and_the_local_ai_do_not_read_any_file() {
+        let limited: Vec<&str> = ALL_IDS.into_iter().filter(|id| !adapter_for(id, "").unwrap().capabilities().reads_any_file).collect();
+        assert_eq!(limited, ["claude-code", "local"]);
+    }
 
     /// The agents are detected all at once, not one `--version` after the other (#370), and the
     /// list keeps their order.

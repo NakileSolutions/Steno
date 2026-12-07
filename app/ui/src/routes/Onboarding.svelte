@@ -11,6 +11,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import Translated from '../lib/components/Translated.svelte';
   import AgentLogo from '../lib/components/AgentLogo.svelte';
+  import DiskReadWarning from '../lib/components/DiskReadWarning.svelte';
   import { sortAgents } from '../lib/agents';
   import { connectorStatus } from '../lib/connectors';
   import { upsertById } from '../lib/group';
@@ -260,6 +261,7 @@
               </label>
             {/each}
           </div>
+          <DiskReadWarning agent={settings.agent.provider} {agents} />
           <div class="row">
             <button class="btn" onclick={testAgent} disabled={testing}>{testing ? t('Test en cours…') : t('Tester l’agent')}</button>
             <!-- Always in the page, so that the result arriving in it is announced (issue #299). -->

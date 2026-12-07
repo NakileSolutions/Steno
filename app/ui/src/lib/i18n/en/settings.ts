@@ -26,6 +26,8 @@ const en: Record<string, string> = {
   'Aucun : attendre le retour du quota': 'None: wait for the quota to come back',
   'Version {v}': 'Version {v}',
   'ne sait pas bloquer l’écriture des connecteurs': 'cannot block connector writes',
+  '{agent} : cet agent peut lire les fichiers de votre ordinateur, y compris les données de Sténo avec vos réunions confidentielles.':
+    '{agent}: this agent can read files on your computer, including Sténo’s data with your confidential meetings.',
   'Agent par défaut': 'Default agent',
   'CLI officiel utilisé avec votre abonnement, pour tout usage sans réglage particulier. Aucun appel d’API payante.': 'Official CLI used with your subscription, for any use without a specific setting. No paid API calls.',
   'Autres agents ({n})': 'Other agents ({n})',

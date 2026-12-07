@@ -309,7 +309,14 @@ impl AgentAdapter for ClaudeCode {
         ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: true, extra_dirs: true }
+        Capabilities {
+            resume_session: true,
+            stream_json: true,
+            read_only_files: true,
+            tool_deny_list: true,
+            extra_dirs: true,
+            reads_any_file: false,
+        }
     }
     fn efforts(&self) -> Vec<&'static str> {
         // `claude --help` (v2.1.x) : --effort <level> (low, medium, high, xhigh, max).

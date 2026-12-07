@@ -61,3 +61,43 @@ network call at run time. With it, a summary no longer implies that text leaves 
 ### Related
 
 Issues #507 (local model), #506 (quota and backup agent). Decided by the maintainer.
+
+---
+
+## D-002 — Agents that can read the whole disk are allowed, with a warning
+
+- **Date**: 2026-12-07
+- **Status**: implemented (#926)
+
+### Context
+
+D-001 says a confidential meeting makes no AI call that leaves the computer. That covers the runs
+Sténo makes for that meeting, not what an agent reads by itself: during a run for another
+meeting, an agent whose reads Sténo does not limit can open Sténo's database, backups and hand
+exports, and send what it reads to its vendor (#895). #918 documented this in `SECURITY.md` and
+both READMEs, and left the product choice open.
+
+### Decision
+
+1. Sténo does not block or restrict agents that can read the whole disk.
+2. When the user chooses one of them, Sténo shows a warning saying that this agent can read files
+   on the computer, including Sténo's data with confidential meetings.
+3. The warning does not block and asks for no confirmation.
+4. The agents concerned are those whose reads Sténo does not limit (`SECURITY.md`): Codex, Gemini
+   CLI, OpenCode, Grok Build, Antigravity and a custom command. Not Claude Code, whose reads are
+   checked, nor the local AI, which has no tool.
+
+Rejected for now: refusing these agents while confidential meetings exist. Sandboxing the data
+folder at the operating system level was not studied.
+
+### Consequences
+
+- The core says which agents are concerned (`Capabilities.reads_any_file`); the interface and
+  `steno init` read it instead of keeping their own list.
+- `SECURITY.md`, `README.md`, `README.fr.md` and `docs/contracts.md` are updated by the same pull
+  request.
+- The promise of D-001 is unchanged and keeps the limit documented in `SECURITY.md`.
+
+### Related
+
+Issue #895, pull request #918. Decided by the maintainer.

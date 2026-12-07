@@ -44,6 +44,17 @@ fn agent_choice<'a>(agents: &[(&'a str, &str)], answer: &str) -> Option<&'a str>
     agents.iter().find(|(id, name)| id.eq_ignore_ascii_case(answer) || name.to_lowercase() == answer.to_lowercase()).map(|(id, _)| *id)
 }
 
+/// The warning of `DiskReadWarning.svelte`, for an agent whose file reads Sténo does not limit.
+fn disk_read_warning(lang: &str, name: &str) -> String {
+    tr(
+        lang,
+        &format!(
+            "   ⚠️  {name} : cet agent peut lire les fichiers de votre ordinateur, y compris les données de Sténo avec vos réunions confidentielles."
+        ),
+        &format!("   ⚠️  {name}: this agent can read files on your computer, including Sténo's data with your confidential meetings."),
+    )
+}
+
 /// Correlation mode named by `answer`, case ignored, `-` or a space accepted for `_`.
 fn correlation_choice(answer: &str) -> Option<CorrelationMode> {
     CorrelationMode::parse(&answer.trim().to_lowercase().replace(['-', ' '], "_"))
@@ -172,6 +183,10 @@ pub(crate) async fn run(core: &Core) -> Result<()> {
             )?,
         }
     };
+    // Non-blocking, as in Settings (D-002).
+    if let Some(a) = agents.iter().find(|a| a.id == s.agent.provider && a.capabilities.reads_any_file) {
+        outln!("{}", disk_read_warning(lang, &a.name))?;
+    }
     if s.agent.provider == "custom" {
         s.agent.custom_command = ask(
             &tr(

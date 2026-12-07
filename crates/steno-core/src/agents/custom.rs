@@ -235,7 +235,14 @@ impl AgentAdapter for Custom {
         ApiKeys::Passed
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: false, stream_json: false, read_only_files: false, tool_deny_list: false, extra_dirs: false }
+        Capabilities {
+            resume_session: false,
+            stream_json: false,
+            read_only_files: false,
+            tool_deny_list: false,
+            extra_dirs: false,
+            reads_any_file: true,
+        }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {
         Ok(vec![])

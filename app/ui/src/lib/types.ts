@@ -357,6 +357,8 @@ export type AgentInfo = {
     read_only_files: boolean;
     tool_deny_list: boolean;
     extra_dirs: boolean;
+    /** Sténo ne limite pas les fichiers lus par cet agent : un avertissement s’affiche quand on le choisit. */
+    reads_any_file: boolean;
   };
   /** Niveaux de réflexion acceptés par le CLI (ex. low…max) ; vide = non réglable. */
   efforts: string[];

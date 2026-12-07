@@ -8,6 +8,7 @@
   import type { AgentInfo, AgentTier, ModelInfo, TestAgentResult } from '../../lib/types';
   import AgentPicker, { type AgentOption } from '../../lib/components/AgentPicker.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import DiskReadWarning from '../../lib/components/DiskReadWarning.svelte';
   import { t } from '../../lib/i18n.svelte';
 
   let {
@@ -172,6 +173,9 @@
     </div>
   </div>
 
+  <!-- An agent chosen for this use only: the default agent's warning is under the agent list. -->
+  <div class="twarn"><DiskReadWarning agent={tier.agent} {agents} /></div>
+
   {#if result}
     <p class="result small" class:ok={result.ok} role="status">
       <Icon name={result.ok ? 'check' : 'x'} size={13} stroke={2} /><span>{result.message}{#if result.duration_ms}{' '}<span class="faint tnum">({(result.duration_ms / 1000).toFixed(1)} s)</span>{/if}</span>
@@ -187,6 +191,8 @@
   .ttl { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .ttl strong { font-weight: 500; color: var(--text); }
   .tgrid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.2fr) minmax(0, 0.7fr); gap: 12px; padding-left: 40px; align-items: start; }
+  .twarn { padding-left: 40px; }
+  .twarn:not(:has(p)) { position: absolute; }
   .ctl { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .clabel { display: flex; align-items: center; gap: 6px; height: 16px; }
   .refresh {

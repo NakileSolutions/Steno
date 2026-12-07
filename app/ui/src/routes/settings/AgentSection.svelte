@@ -7,6 +7,7 @@
   import type { AgentInfo, Settings, SkillStatus, TestAgentResult } from '../../lib/types';
   import { toastError } from '../../lib/ui.svelte';
   import AgentLogo from '../../lib/components/AgentLogo.svelte';
+  import DiskReadWarning from '../../lib/components/DiskReadWarning.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import TierRow from './TierRow.svelte';
   import LocalModelsSection from './LocalModelsSection.svelte';
@@ -127,6 +128,7 @@
     {/if}
     {#if detecting && !agents.length}<p class="faint small">{t('Détection des agents installés…')}</p>{/if}
   </div>
+  <DiskReadWarning agent={settings.agent.provider} {agents} />
   <div class="row acts">
     <button class="btn" onclick={test} disabled={testing}><Icon name="check" size={14} />{testing ? t('Test en cours…') : t('Tester l’agent')}</button>
     <button class="btn ghost" onclick={detect} disabled={detecting}><Icon name="refresh" size={14} />{t('Détecter à nouveau')}</button>
@@ -178,6 +180,7 @@
         <option value={a.id}>{agentName(a.id, agents)}{a.installed ? '' : ` (${t('non installé')})`}</option>
       {/each}
     </select>
+    <DiskReadWarning agent={settings.agent.quota_backup} {agents} />
     {#if settings.agent.quota_backup === 'local'}
       <p class="faint small" data-local-backup>{t('L’IA locale ne prend le relais que pour les comptes rendus : la corrélation, l’état du projet et la vérification des actions attendent le retour du quota.')}</p>
     {/if}

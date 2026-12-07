@@ -550,7 +550,9 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
   réunion, Codex, OpenCode, Grok Build, Antigravity ou une commande personnalisée peuvent lire la
   base de Sténo sur votre disque, et un texte glissé dans cette réunion peut les y pousser. Si cela
   compte pour vous, utilisez Claude Code (et l'IA locale pour les comptes rendus) : voir
-  [`SECURITY.md`](SECURITY.md) (en anglais).
+  [`SECURITY.md`](SECURITY.md) (en anglais). Sténo affiche un avertissement quand vous choisissez
+  l’un de ces agents, ou Gemini CLI, dont il ne limite pas non plus les lectures ; le choix n’est
+  jamais bloqué.
 - **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
   ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à une IA qui
   quitte l'ordinateur. Le titre

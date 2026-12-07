@@ -842,6 +842,13 @@ test('assistant de premier lancement', async ({ page }) => {
   const agents = page.getByRole('radiogroup', { name: 'Agent IA' });
   for (const n of ['Claude Code', 'Codex', 'Antigravity', 'Grok Build']) await expect(agents.getByText(n, { exact: true })).toBeVisible();
   await expect(agents.locator('.alogo svg')).toHaveCount(4);
+  // D-002: choosing an agent that can read the disk warns, without blocking; Claude Code does not.
+  const warning = page.locator('[data-disk-warning]');
+  await expect(warning).toHaveCount(0);
+  await agents.getByText('Codex', { exact: true }).click();
+  await expect(warning).toContainText('cet agent peut lire les fichiers de votre ordinateur');
+  await agents.getByText('Claude Code', { exact: true }).click();
+  await expect(warning).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Choisir les modèles plus tard dans Réglages' })).toBeVisible();
   await page.getByRole('button', { name: 'Tester l’agent' }).click();
   await expect(page.getByText(/a répondu « OK »/)).toBeVisible();
@@ -1221,6 +1228,19 @@ test('Sténo dans votre agent : un serveur MCP qui lance une ancienne CLI est r�
 });
 
 test.describe('projets', () => {
+  test('agent du projet qui peut lire le disque : avertissement', async ({ page }) => {
+    await open(page, '/projects/1?tab=settings');
+    const detail = page.getByRole('region', { name: 'Détail du projet' });
+    const agent = detail.getByRole('combobox', { name: 'Agent : Recherches et corrélation' });
+    const warning = detail.locator('[data-disk-warning]');
+    await agent.selectOption('claude-code');
+    await expect(warning).toHaveCount(0);
+    await agent.selectOption('grok');
+    await expect(warning).toContainText('Grok Build : cet agent peut lire les fichiers de votre ordinateur');
+    await agent.selectOption('');
+    await expect(warning).toHaveCount(0);
+  });
+
   test('page du projet, création, contexte de base et filtres', async ({ page }) => {
     await open(page, '/projects');
     const list = page.getByRole('region', { name: 'Liste des projets' });

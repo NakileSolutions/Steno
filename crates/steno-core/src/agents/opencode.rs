@@ -146,7 +146,14 @@ impl AgentAdapter for OpenCode {
         ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: true, stream_json: true, read_only_files: true, tool_deny_list: false, extra_dirs: false }
+        Capabilities {
+            resume_session: true,
+            stream_json: true,
+            read_only_files: true,
+            tool_deny_list: false,
+            extra_dirs: false,
+            reads_any_file: true,
+        }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {
         run_mcp_list(BIN, &["mcp", "list"]).await

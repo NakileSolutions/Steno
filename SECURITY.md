@@ -119,7 +119,10 @@ tag or the latest `main`.
   nothing of it, but some agents can read any file your account can, including Sténo's database,
   its backups and the files you exported by hand, which hold meetings in clear text. Text planted
   in what the agent reads (a transcript, a document: prompt injection) could lead it to open
-  them, and what an agent reads goes to its vendor. Sténo does not prevent this:
+  them, and what an agent reads goes to its vendor. Sténo does not prevent this: it warns you
+  when you choose one of these agents (Settings → AI agent, a project's settings, the first-run
+  setup, `steno init`), without blocking or asking for confirmation (D-002 in
+  `docs/decisions.md`):
   - Codex: every run, summaries and notes included (its read-only sandbox allows any read);
   - Grok Build and Antigravity: every run (Sténo does not limit what their file tools read);
   - OpenCode: searches and correlation (Sténo turns its tools off for summaries and notes);

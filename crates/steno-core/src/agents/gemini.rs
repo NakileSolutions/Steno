@@ -95,7 +95,14 @@ impl AgentAdapter for Gemini {
         ApiKeys::Removed(API_KEY_ENV)
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume_session: false, stream_json: false, read_only_files: true, tool_deny_list: false, extra_dirs: true }
+        Capabilities {
+            resume_session: false,
+            stream_json: false,
+            read_only_files: true,
+            tool_deny_list: false,
+            extra_dirs: true,
+            reads_any_file: true,
+        }
     }
     async fn list_mcp(&self) -> Result<Vec<McpServer>> {
         run_mcp_list(BIN, &["mcp", "list"]).await
