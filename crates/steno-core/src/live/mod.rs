@@ -57,6 +57,8 @@ pub(crate) enum LiveCmd {
     /// Arrêt demandé à la voix ou par une demande tapée (« arrête l'écoute »).
     StopRequested,
     SettingsChanged,
+    /// The process that held the heartbeat is gone: close the meeting it left live.
+    CloseStale,
     WakeTest {
         seconds: u32,
         reply: oneshot::Sender<Result<String>>,
@@ -149,6 +151,7 @@ struct Session {
     t_max: f64,
     levels: Levels,
     last_level_emit: Instant,
+    /// A meeting left live by a crash is to be closed, as soon as this session records none.
     close_stale: bool,
     /// Notice of the live model's first download (a recoverable `model_missing`), shown in
     /// `last_error` until the first sentence proves the model is ready.
@@ -156,7 +159,7 @@ struct Session {
 }
 
 /// `close_stale`: close a meeting left live by a crash. False when another process (the app)
-/// is running and still records that meeting.
+/// is running and still records that meeting ([`LiveCmd::CloseStale`] follows if it goes away).
 pub(crate) fn spawn(inner: Arc<Inner>, close_stale: bool) -> LiveHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     let mut s = Session::new(inner, close_stale);

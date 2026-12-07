@@ -51,6 +51,10 @@ impl Session {
                     self.end_at = Some(Instant::now() + Duration::from_millis(300));
                 }
             }
+            LiveCmd::CloseStale => {
+                self.close_stale = true;
+                self.close_stale_if_idle().await;
+            }
             LiveCmd::SettingsChanged => {
                 self.detector = Detector::new(&self.inner.settings().voice);
                 self.send_watch();

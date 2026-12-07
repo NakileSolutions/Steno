@@ -367,6 +367,7 @@ impl Session {
     }
 
     pub(super) async fn on_tick(&mut self) {
+        self.close_stale_if_idle().await;
         let now = Instant::now();
         if let Some(a) = self.assembler.tick(&self.detector, now) {
             self.handle_assembled(a);

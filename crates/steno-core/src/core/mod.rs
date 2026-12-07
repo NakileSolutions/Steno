@@ -452,10 +452,11 @@ impl Core {
             tracing::info!("another Sténo process owns the heartbeat and runs the job queue; this one waits until it stops");
         }
         crate::jobs::spawn_runner(self.inner.clone(), owner);
-        crate::maintenance::spawn(self.inner.clone());
-        crate::updates::spawn(self.inner.clone());
+        // Before the heartbeat task, which tells the session when to close a meeting left live.
         let handle = crate::live::spawn(self.inner.clone(), !other_alive);
         *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+        crate::maintenance::spawn(self.inner.clone());
+        crate::updates::spawn(self.inner.clone());
     }
 
     /// Signals every background task to stop and closes the task tracker, so that a wait ends

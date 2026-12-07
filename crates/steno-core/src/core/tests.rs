@@ -166,7 +166,7 @@ async fn control_commands_from_another_process_are_forwarded() {
     let search = create_request(&app.inner, None, "ui", Intent::Search, "Où en est Nova ?", None, &[]).unwrap();
     let token = CancellationToken::new();
     app.inner.cancels.lock().unwrap().insert(search.id.clone(), token.clone());
-    app.db().set_runtime("app_heartbeat", "999999999").unwrap();
+    app.db().set_runtime("app_heartbeat", "1").unwrap();
     let cancel = cli.ask_history("annule", "cli").unwrap();
     assert_eq!((cancel.intent.as_str(), cancel.status.as_str()), ("cancel", "queued"), "handed over to the app");
     assert!(!token.is_cancelled());
@@ -232,13 +232,13 @@ async fn a_second_core_leaves_the_job_queue_to_the_heartbeat_owner() {
     let running = db.enqueue_job(JobKind::Export, Some("m-elsewhere"), &serde_json::json!({})).unwrap();
     assert_eq!(db.claim_job(&[JobKind::Export]).unwrap().map(|j| j.id), Some(running), "claimed by the app");
     let pending = db.enqueue_job(JobKind::Export, Some("m-later"), &serde_json::json!({})).unwrap();
-    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    db.set_runtime("app_heartbeat", "1").unwrap();
     core.start_background();
     tokio::time::sleep(Duration::from_millis(300)).await;
     let job = |id| db.get_job(id).unwrap().unwrap();
     assert_eq!((job(running).status.as_str(), job(running).attempts), ("running", 1), "left to the app");
     assert_eq!((job(pending).status.as_str(), job(pending).attempts), ("pending", 0), "not claimed");
-    assert_eq!(db.get_runtime("app_heartbeat").unwrap().unwrap().0, "999999999", "the app keeps its heartbeat");
+    assert_eq!(db.get_runtime("app_heartbeat").unwrap().unwrap().0, "1", "the app keeps its heartbeat");
 
     // The app stopped without finishing its job: its heartbeat goes stale and this core takes
     // it over (what the heartbeat task does every 5 s), then recovers and runs both jobs.
@@ -251,6 +251,83 @@ async fn a_second_core_leaves_the_job_queue_to_the_heartbeat_owner() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!((job(running).attempts, job(pending).attempts), (2, 1), "each run once by this core");
+    assert!(core.shutdown_and_wait(Duration::from_secs(10)).await);
+}
+
+/// A confidential meeting left `live`: closing it queues no job.
+#[cfg(unix)]
+fn leave_a_meeting_live(db: &Db) {
+    db.insert_meeting(&Meeting {
+        id: "m-crash".into(),
+        title: Some("Point Nova".into()),
+        title_source: Some("user".into()),
+        started_at: now_iso(),
+        ended_at: None,
+        status: "live".into(),
+        confidential: true,
+        agent_provider: None,
+        agent_session_id: None,
+        correlation: None,
+        call_app: None,
+        project_id: None,
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+async fn meeting_closed(db: &Db) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while db.live_meeting().unwrap().is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "the meeting stays live");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The app crashes and is restarted within 15 s: the dead process's heartbeat is recent, but
+/// its meeting is closed at once (#880).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restart_right_after_a_crash_closes_the_meeting_left_live() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let db = core.db();
+    leave_a_meeting_live(db);
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    let pid = dead.id();
+    dead.wait().unwrap();
+    db.set_runtime("app_heartbeat", &pid.to_string()).unwrap();
+    core.start_background();
+    meeting_closed(db).await;
+    assert!(core.shutdown_and_wait(Duration::from_secs(10)).await);
+}
+
+/// The heartbeat's owner is still there when this core starts, and goes away later: its meeting
+/// is closed once its process is gone, never while it exists, even with a stale heartbeat (a
+/// computer waking up, a stalled process).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_takeover_closes_the_meeting_only_once_its_process_is_gone() {
+    let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let db = core.db();
+    leave_a_meeting_live(db);
+    let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+    db.set_runtime("app_heartbeat", &other.id().to_string()).unwrap();
+    core.start_background();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(db.live_meeting().unwrap().is_some(), "the other process owns it");
+
+    db.with(|c| c.execute("UPDATE runtime SET updated_at='1970-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
+    let own = std::process::id().to_string();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while db.get_runtime("app_heartbeat").unwrap().unwrap().0 != own {
+        assert!(tokio::time::Instant::now() < deadline, "heartbeat not taken over");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(db.live_meeting().unwrap().is_some(), "its process still exists");
+
+    other.kill().unwrap();
+    other.wait().unwrap();
+    meeting_closed(db).await;
     assert!(core.shutdown_and_wait(Duration::from_secs(10)).await);
 }
 

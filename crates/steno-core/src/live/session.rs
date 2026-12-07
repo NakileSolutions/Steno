@@ -8,11 +8,7 @@ impl Session {
     pub(super) async fn run(&mut self, mut cmds: mpsc::UnboundedReceiver<LiveCmd>) {
         // The sidecar first: a meeting left live by a crash is then diarized from its recording.
         self.start_sidecar().await;
-        if self.close_stale
-            && let Err(e) = self.close_stale_meeting().await
-        {
-            tracing::warn!("recovery of the meeting left live by a crash failed: {e:#}");
-        }
+        self.close_stale_if_idle().await;
         let mut tick = tokio::time::interval(Duration::from_millis(250));
         loop {
             tokio::select! {
@@ -32,6 +28,18 @@ impl Session {
         }
         if let Some(sc) = self.sidecar.take() {
             sc.shutdown().await;
+        }
+    }
+
+    /// Closes the meeting left live by a crash when one is due and this session records none
+    /// (the meeting it records is not stale, and would hide the older one).
+    pub(super) async fn close_stale_if_idle(&mut self) {
+        if !self.close_stale || self.meeting.is_some() {
+            return;
+        }
+        self.close_stale = false;
+        if let Err(e) = self.close_stale_meeting().await {
+            tracing::warn!("recovery of the meeting left live by a crash failed: {e:#}");
         }
     }
 

@@ -1,13 +1,15 @@
 //! Maintenance périodique : battement de cœur, sauvegarde quotidienne, rétention.
 
 use crate::core::Inner;
-use crate::db::Db;
+use crate::db::{Db, process_gone};
 use crate::events::CoreEvent;
+use crate::live::LiveCmd;
 use crate::model::JobKind;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub(crate) fn spawn(inner: Arc<Inner>) {
@@ -16,11 +18,29 @@ pub(crate) fn spawn(inner: Arc<Inner>) {
     let i = inner.clone();
     inner.tasks.spawn(async move {
         let pid = std::process::id();
+        // Last other process seen holding the heartbeat. Once this one owns it and that process
+        // is gone, the meeting it left `live` is closed. A stale heartbeat is not enough: a
+        // stalled process, or one just out of sleep, may still be recording.
+        let mut other = None;
         loop {
+            match i.db.other_heartbeat_owner() {
+                Ok(Some(owner)) => other = Some(owner),
+                Ok(None) => {
+                    // Ours, or released by a clean shutdown, which ends its own meeting.
+                    if !i.owns_heartbeat.load(Ordering::SeqCst) {
+                        other = None;
+                    }
+                }
+                Err(e) => tracing::warn!("heartbeat: {e:#}"),
+            }
             match i.db.beat_heartbeat(pid) {
                 Ok(owner) => i.set_heartbeat_owner(owner),
                 // The ownership stays as it was; the next beat retries.
                 Err(e) => tracing::warn!("heartbeat: {e:#}"),
+            }
+            if i.owns_heartbeat.load(Ordering::SeqCst) && other.as_deref().is_some_and(process_gone) {
+                other = None;
+                i.send_live(LiveCmd::CloseStale);
             }
             if let Err(e) = i.reload_settings_if_changed() {
                 tracing::warn!("settings reload: {e:#}");

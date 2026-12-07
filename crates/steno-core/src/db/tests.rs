@@ -246,7 +246,7 @@ fn other_process_heartbeat() {
     assert!(!db.other_process_running().unwrap());
     db.set_runtime("app_heartbeat", &std::process::id().to_string()).unwrap();
     assert!(!db.other_process_running().unwrap(), "our own heartbeat");
-    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    db.set_runtime("app_heartbeat", "1").unwrap();
     assert!(db.other_process_running().unwrap());
     db.with(|c| c.execute("UPDATE runtime SET updated_at='1970-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
     assert!(!db.other_process_running().unwrap(), "stale heartbeat");
@@ -256,17 +256,31 @@ fn other_process_heartbeat() {
 fn heartbeat_has_a_single_owner() {
     let db = Db::open_in_memory().unwrap();
     let owner = |db: &Db| db.get_runtime("app_heartbeat").unwrap().map(|(v, _)| v);
-    assert!(db.beat_heartbeat(100).unwrap());
-    assert!(db.beat_heartbeat(100).unwrap());
+    assert!(db.beat_heartbeat(1).unwrap());
+    assert!(db.beat_heartbeat(1).unwrap());
     assert!(!db.beat_heartbeat(200).unwrap(), "fresh heartbeat of another process");
-    assert_eq!(owner(&db).as_deref(), Some("100"));
+    assert_eq!(owner(&db).as_deref(), Some("1"));
     db.release_heartbeat(200).unwrap();
-    assert_eq!(owner(&db).as_deref(), Some("100"), "only the owner releases it");
+    assert_eq!(owner(&db).as_deref(), Some("1"), "only the owner releases it");
     db.with(|c| c.execute("UPDATE runtime SET updated_at='2020-01-01T00:00:00+00:00' WHERE key='app_heartbeat'", [])).unwrap();
     assert!(db.beat_heartbeat(200).unwrap(), "stale: taken over");
     db.release_heartbeat(200).unwrap();
     assert!(!db.app_is_running().unwrap());
-    assert!(db.beat_heartbeat(100).unwrap());
+    assert!(db.beat_heartbeat(1).unwrap());
+}
+
+/// A crash leaves a recent heartbeat behind: it no longer counts once its process is gone (#880).
+#[cfg(unix)]
+#[test]
+fn heartbeat_of_a_gone_process_is_stale() {
+    let db = Db::open_in_memory().unwrap();
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    let pid = dead.id();
+    dead.wait().unwrap();
+    db.set_runtime("app_heartbeat", &pid.to_string()).unwrap();
+    assert!(!db.app_is_running().unwrap());
+    assert!(!db.other_process_running().unwrap());
+    assert!(db.beat_heartbeat(1).unwrap(), "taken over");
 }
 
 /// A heartbeat dated an hour ahead (written while the clock was ahead, by a process now gone) is
@@ -276,9 +290,9 @@ fn heartbeat_from_the_future_is_stale() {
     let db = Db::open_in_memory().unwrap();
     let ahead = |secs: i64| {
         let at = jiff::Timestamp::now().checked_add(jiff::SignedDuration::from_secs(secs)).unwrap().to_string();
-        db.with(|c| c.execute("UPDATE runtime SET value='999999999', updated_at=?1 WHERE key='app_heartbeat'", [at])).unwrap();
+        db.with(|c| c.execute("UPDATE runtime SET value='1', updated_at=?1 WHERE key='app_heartbeat'", [at])).unwrap();
     };
-    db.set_runtime("app_heartbeat", "999999999").unwrap();
+    db.set_runtime("app_heartbeat", "1").unwrap();
     ahead(3600);
     assert!(!db.app_is_running().unwrap());
     assert!(!db.other_process_running().unwrap());
