@@ -69,6 +69,7 @@ const READ_WORDS: &[&str] = &[
     "markdown",
     "market",
     "reaction",
+    "replacement",
     "runbook",
     "runtime",
     "setting",

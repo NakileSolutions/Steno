@@ -101,8 +101,8 @@ Read-only, in three layers:
    working folders and Claude Code's own read-only commands need no approval there.
 2. `--disallowedTools` + `permissions.deny` (project and `--settings`): writing, web, sub-agents.
 3. **`PreToolUse` hook** (`<Sténo executable> policy-hook <policy.json>`) called before
-   **every** tool: denied MCP patterns, write words in the tool name
-   (`addOrEditJiraIssueComment`, `executeWrite`…), connectors not enabled, shell commands
+   **every** tool: MCP tools that are not recognized as reads, denied MCP patterns, write words
+   in the tool name (`addOrEditJiraIssueComment`, `executeWrite`…), connectors not enabled, shell commands
    not on the list (`;`, `>`, `$(`… refused), paths outside the ticked repositories, call budget
    (15 live, 30 for correlation). Exit code 2 = refused, reason sent back to the agent; exit
    code 0 with `"permissionDecision": "allow"` on standard output = approved.
@@ -156,11 +156,20 @@ when set), in the nearest folder holding a `SKILL.md` or a `.claude-plugin/plugi
 skill inside a ticked repository is read as part of that repository. The repository
 exclusions apply to a skill's files as well.
 
+MCP tools are **refused by default**. A tool of a ticked connector runs only when its name
+starts with one of `read_tool_verbs` of `agent/policy.toml` (`get`, `list`, `search`, `read`,
+`fetch`, `find`…), possibly after the server's or product's name (`slack_read_channel`), or is
+one of `read_tool_names` (read tools of common connectors named otherwise: `issue_read`,
+`apm_query_trace`…), and no denied pattern or word matches it. A generic `query` or `call`
+tool, `browser_click`, `fork_repository` or `request_access` are refused. The names are all
+Sténo knows: a server's own read-only annotation does not reach the hook.
+
 A `policy.toml` in the data folder adjusts `agent/policy.toml`: a key it leaves out keeps the
 built-in value, and an unknown key refuses the file (the built-in policy then applies). It
 chooses the allowed commands, but it can only add to `denied_tool_patterns` and
 `denied_tool_words` (the built-in MCP write denials always apply) and only narrow
-`builtin_read_tools` and `allowed_tool_exceptions` (entries that are not built-in are left out).
+`builtin_read_tools`, `allowed_tool_exceptions`, `read_tool_verbs` and `read_tool_names`
+(entries that are not built-in are left out).
 Its limits (256 KB, 1,000 entries per list, entries of 1 to 200 characters on one line, commands
 made of letters, digits, spaces and `- _ . / : = + @`) are in [contracts](contracts.md#policy-file):
 a file out of them is refused as a whole, never read in part.

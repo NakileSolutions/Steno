@@ -644,8 +644,12 @@ pub(crate) async fn live_policy_item(inner: &Inner, s: &Settings) -> DoctorItem 
                 .tools_used
                 .iter()
                 .filter(|t| {
-                    let tool = t.rsplit("__").next().unwrap_or(t);
-                    ReadOnlyPolicy::no_tools().mcp_tool_denied(tool).is_some()
+                    let policy = ReadOnlyPolicy::no_tools();
+                    match t.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+                        Some((server, tool)) => policy.mcp_tool_denied(server, tool).is_some(),
+                        // Not an MCP tool (`Read`, `Bash`): only a name that says it writes.
+                        None => policy.write_tool_name(t).is_some(),
+                    }
                 })
                 .collect();
             if writes.is_empty() {

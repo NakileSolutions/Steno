@@ -43,9 +43,36 @@ denied_tool_words = [
   "put", "set", "upsert", "modify", "submit", "trigger", "cancel", "revoke", "grant", "commit",
   "react", "complete", "mark", "unlabel", "untrash", "respond", "copy", "restore", "enable", "disable",
   "execute", "run", "start", "stop", "kill", "restart", "deploy", "rollback", "acknowledge", "ack",
-  "save", "exec", "upload", "import", "merge", "reopen",
+  "save", "exec", "upload", "import", "merge", "reopen", "replace",
 ]
 
 # Exceptions précises aux mots interdits (globs sur le nom complet). Les globs de
 # `denied_tool_patterns` restent toujours prioritaires.
 allowed_tool_exceptions = ["*executeread*", "*execute_read*"]
+
+# MCP tools are refused by default. A tool of a ticked connector runs only when its name starts
+# with one of these verbs (possibly after a product name: `slack_read_channel`) or is one of
+# `read_tool_names`, and no refusal above matches it.
+read_tool_verbs = [
+  "get", "list", "search", "read", "fetch", "find", "lookup", "retrieve", "describe", "show",
+  "view", "count", "analyze", "aggregate",
+]
+
+# Read tools of common connectors whose name does not start with a read verb (whole name, any case).
+read_tool_names = [
+  # Atlassian
+  "discover", "atlassianUserInfo", "jira_batch_get_changelogs",
+  # GitHub
+  "issue_read", "pull_request_read", "actions_get", "actions_list",
+  # Datadog
+  "apm_discover_span_tags", "apm_investigate_errors", "apm_latency_bottleneck_summary",
+  "apm_query_trace", "load_datadog_skill", "monitor_groups_search",
+  # Google
+  "download_file_content", "download_gmail_attachment", "suggest_time",
+  # Microsoft 365
+  "outlook_email_search", "outlook_calendar_search", "chat_message_search",
+  # Notion
+  "notion-query-data-sources", "notion-query-database-view", "notion-query-meeting-notes",
+  # Others
+  "query-docs", "directory_tree", "whoami", "render_markdown",
+]

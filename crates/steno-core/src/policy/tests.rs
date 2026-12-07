@@ -143,6 +143,171 @@ fn outils_mcp() {
     assert!(!allow("mcp____search_logs"));
 }
 
+/// An MCP tool runs only when its name says it reads: names of public connectors.
+#[test]
+fn mcp_tools_are_refused_unless_they_read() {
+    let d = tempfile::tempdir().unwrap();
+    let mut p = pol(d.path());
+    let reads: &[(&str, &[&str])] = &[
+        (
+            "claude_ai_Atlassian",
+            &[
+                "getJiraIssue",
+                "searchJiraIssuesUsingJql",
+                "searchConfluence",
+                "getConfluenceContent",
+                "getPeopleInfo",
+                "getWorkActivity",
+                "lookupJiraAccountId",
+                "atlassianUserInfo",
+                "discover",
+                "executeRead",
+                "fetch",
+                "search",
+            ],
+        ),
+        ("mcp-atlassian", &["jira_get_issue", "jira_search", "jira_batch_get_changelogs", "confluence_search", "confluence_get_page"]),
+        (
+            "github",
+            &[
+                "get_me",
+                "get_file_contents",
+                "list_issues",
+                "search_code",
+                "issue_read",
+                "pull_request_read",
+                "actions_get",
+                "actions_list",
+                "get_job_logs",
+                "list_forks",
+                "get_pull_request",
+            ],
+        ),
+        ("gitlab", &["get_mr_changes", "list_pipelines", "get_job_log", "list_deployments", "search_code"]),
+        (
+            "claude_ai_Slack",
+            &[
+                "slack_read_channel",
+                "slack_read_thread",
+                "slack_read_user_profile",
+                "slack_search_public_and_private",
+                "slack_list_channel_members",
+                "slack_get_reactions",
+            ],
+        ),
+        ("claude_ai_Gmail", &["get_message", "get_thread", "search_threads", "download_gmail_attachment"]),
+        ("claude_ai_Google_Calendar", &["get_event", "list_events", "search_events", "suggest_time"]),
+        (
+            "claude_ai_Google_Drive",
+            &["read_file_content", "search_files", "list_recent_files", "get_file_metadata", "download_file_content"],
+        ),
+        ("claude_ai_Microsoft_365", &["outlook_email_search", "chat_message_search", "find_meeting_availability", "read_resource"]),
+        (
+            "datadog",
+            &[
+                "search_datadog_logs",
+                "get_datadog_metric",
+                "analyze_datadog_logs",
+                "aggregate_spans",
+                "apm_get_service_health",
+                "apm_query_trace",
+                "apm_search_recommendations",
+                "monitor_groups_search",
+                "list_datadog_skills",
+                "load_datadog_skill",
+                "search_logs",
+            ],
+        ),
+        ("notion", &["notion-search", "notion-fetch", "notion-get-users", "notion-query-data-sources"]),
+        ("linear", &["list_issues", "get_issue", "search_documentation"]),
+        ("sentry", &["find_organizations", "search_issues", "get_issue_details", "whoami"]),
+        ("snowflake", &["describe_table", "list_schemas", "search_schema"]),
+        ("steno", &["get_meeting", "get_transcript", "list_actions", "search_meetings"]),
+        ("context7", &["query-docs", "get-library-docs"]),
+    ];
+    let writes: &[(&str, &[&str])] = &[
+        // None of these holds a refused word or pattern: refused because they are not reads.
+        ("claude_ai_Google_Drive", &["request_access"]),
+        (
+            "github",
+            &[
+                "fork_repository",
+                "rerun_workflow_run",
+                "rerun_failed_jobs",
+                "star_repository",
+                "unstar_repository",
+                "request_copilot_review",
+                "dismiss_notification",
+                "manage_notification_subscription",
+                "actions_run_trigger",
+                "issue_write",
+                "pull_request_review_write",
+            ],
+        ),
+        (
+            "playwright",
+            &[
+                "browser_click",
+                "browser_type",
+                "browser_press_key",
+                "browser_navigate",
+                "browser_evaluate",
+                "browser_fill_form",
+                "browser_drag",
+            ],
+        ),
+        ("postgres", &["query", "call", "sql", "invoke", "batch", "do_action"]),
+        ("notion", &["notion-duplicate-page"]),
+        ("calendar", &["accept_invitation", "decline_invitation"]),
+        ("mail", &["unsubscribe", "block_sender", "snooze_thread"]),
+        (
+            "crm",
+            &[
+                "register_webhook",
+                "subscribe_to_events",
+                "listen_events",
+                "clone_record",
+                "follow_user",
+                "link_issues",
+                "join_channel",
+                "leave_channel",
+                "pin_message",
+                "lock_issue",
+                "reindex",
+            ],
+        ),
+        // A read verb does not outweigh a refused word.
+        ("docs", &["find_and_replace", "search_and_replace", "get_or_create_page", "read_and_delete", "list_and_archive", "fetch_and_run"]),
+    ];
+    p.allowed_mcp_servers = reads.iter().chain(writes).map(|(s, _)| s.to_string()).collect();
+    for (server, tools) in reads {
+        for tool in *tools {
+            assert_eq!(p.mcp_tool_denied(server, tool), None, "{server} {tool} should run");
+        }
+    }
+    // No built-in entry is dead: a refused word or pattern would silently shadow it.
+    for tool in PolicyFile::builtin().read_tool_names {
+        assert_eq!(p.mcp_tool_denied("steno", &tool), None, "{tool}");
+    }
+    // Reads that the refused words and patterns already caught still are.
+    for tool in ["listJiraIssueComments", "list_commits", "list_labels", "get_merge_request", "sharepoint_search"] {
+        assert!(p.mcp_tool_denied("github", tool).is_some(), "{tool}");
+    }
+    for (server, tools) in writes {
+        for tool in *tools {
+            let name = format!("mcp__{server}__{tool}");
+            assert!(matches!(p.decide(&name, &json!({}), d.path()), Decision::Deny(_)), "{name} should be refused");
+        }
+    }
+    // A user's file can narrow what counts as a read, never widen it.
+    p.base = PolicyFile::from_user_toml("read_tool_verbs = [\"get\", \"click\"]\nread_tool_names = [\"browser_click\"]\n").unwrap();
+    assert_eq!(p.base.read_tool_verbs, ["get"]);
+    assert!(p.base.read_tool_names.is_empty());
+    assert!(p.mcp_tool_denied("playwright", "browser_click").is_some());
+    assert!(p.mcp_tool_denied("github", "list_issues").is_some(), "narrowed away");
+    assert_eq!(p.mcp_tool_denied("github", "get_me"), None);
+}
+
 #[test]
 fn commandes_shell() {
     let d = tempfile::tempdir().unwrap();

@@ -33,6 +33,8 @@ pub(crate) struct PolicyFile {
     pub denied_tool_patterns: Vec<String>,
     pub denied_tool_words: Vec<String>,
     pub allowed_tool_exceptions: Vec<String>,
+    pub read_tool_verbs: Vec<String>,
+    pub read_tool_names: Vec<String>,
 }
 
 /// A user's `policy.toml` as written: a key left out keeps the built-in value, and an unknown
@@ -48,6 +50,8 @@ struct UserPolicyFile {
     denied_tool_patterns: Option<Vec<String>>,
     denied_tool_words: Option<Vec<String>>,
     allowed_tool_exceptions: Option<Vec<String>>,
+    read_tool_verbs: Option<Vec<String>>,
+    read_tool_names: Option<Vec<String>>,
 }
 
 impl PolicyFile {
@@ -84,7 +88,8 @@ impl PolicyFile {
     /// Policy of a user's `policy.toml`, on top of the built-in one. The file chooses the
     /// commands and their refused options; it can add refused MCP tool names but never drop a
     /// built-in one (an older or partial file would otherwise let write tools through), and it
-    /// can only narrow the built-in read tools and the exceptions to the refused words.
+    /// can only narrow the built-in read tools, the exceptions to the refused words and what makes
+    /// an MCP tool a read (`read_tool_verbs`, `read_tool_names`).
     ///
     /// Refused as a whole, the built-in policy then applying: invalid TOML, an unknown key or a
     /// value of the wrong type, a list of more than [`MAX_USER_POLICY_ENTRIES`] entries, or an entry
@@ -112,9 +117,30 @@ impl PolicyFile {
             denied_tool_patterns: with_mandatory(user.denied_tool_patterns.unwrap_or_default(), base.denied_tool_patterns),
             denied_tool_words: with_mandatory(user.denied_tool_words.unwrap_or_default(), base.denied_tool_words),
             allowed_tool_exceptions: narrowed("allowed_tool_exceptions", user.allowed_tool_exceptions, base.allowed_tool_exceptions),
+            read_tool_verbs: narrowed("read_tool_verbs", user.read_tool_verbs, base.read_tool_verbs),
+            read_tool_names: narrowed("read_tool_names", user.read_tool_names, base.read_tool_names),
         })
     }
 }
+
+/// Product names that tool names of common connectors put before their verb.
+const TOOL_NAMESPACES: &[&str] = &[
+    "api",
+    "apm",
+    "asana",
+    "confluence",
+    "datadog",
+    "figma",
+    "github",
+    "gitlab",
+    "gmail",
+    "hubspot",
+    "jira",
+    "linear",
+    "notion",
+    "sentry",
+    "slack",
+];
 
 /// Largest user `policy.toml` read, in bytes: the built-in policy holds about 3 KB.
 const MAX_USER_POLICY_BYTES: u64 = 256 * 1024;
@@ -138,6 +164,8 @@ impl UserPolicyFile {
             ("denied_tool_patterns", &self.denied_tool_patterns, false),
             ("denied_tool_words", &self.denied_tool_words, false),
             ("allowed_tool_exceptions", &self.allowed_tool_exceptions, false),
+            ("read_tool_verbs", &self.read_tool_verbs, false),
+            ("read_tool_names", &self.read_tool_names, false),
         ];
         for (key, list, command) in lists {
             let Some(list) = list else { continue };
@@ -234,8 +262,44 @@ impl ReadOnlyPolicy {
         }
     }
 
-    /// Raison du refus d'un outil MCP (nom de l'outil sans le préfixe du serveur), ou `None`.
-    pub(crate) fn mcp_tool_denied(&self, tool: &str) -> Option<String> {
+    /// Why an MCP tool is refused, or `None` when it may run (`tool` without the server prefix,
+    /// `server` as written in `mcp__<server>__<tool>`). Refused by default: a tool runs only when
+    /// its name says it reads, and never when [`ReadOnlyPolicy::write_tool_name`] refuses it.
+    pub(crate) fn mcp_tool_denied(&self, server: &str, tool: &str) -> Option<String> {
+        if let Some(r) = self.write_tool_name(tool) {
+            return Some(r);
+        }
+        let excepted = self.base.allowed_tool_exceptions.iter().any(|p| glob_match(p, tool));
+        if excepted || self.names_a_read(server, tool) {
+            return None;
+        }
+        Some(format!("outil non reconnu comme un outil de lecture : {tool}"))
+    }
+
+    /// Whether the name is one of `read_tool_names`, or starts with one of `read_tool_verbs`,
+    /// possibly after the name of the server or of its product (`slack_read_channel`). A name
+    /// written as one word may carry the verb at its start (`searchissues`).
+    fn names_a_read(&self, server: &str, tool: &str) -> bool {
+        if self.base.read_tool_names.iter().any(|n| n.eq_ignore_ascii_case(tool)) {
+            return true;
+        }
+        let server = tool_words(server);
+        let words = tool_words(tool);
+        for (i, word) in words.iter().enumerate() {
+            let last = i + 1 == words.len();
+            let verb = |v: &String| word == v || (last && word.strip_prefix(v.as_str()).is_some_and(|tail| tail.len() >= 3));
+            if self.base.read_tool_verbs.iter().any(verb) {
+                return true;
+            }
+            if !server.contains(word) && !TOOL_NAMESPACES.contains(&word.as_str()) {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Why a tool name says it writes or acts (refused patterns and words), or `None`.
+    pub(crate) fn write_tool_name(&self, tool: &str) -> Option<String> {
         for p in &self.base.denied_tool_patterns {
             if glob_match(p, tool) {
                 return Some(format!("outil d'écriture interdit (motif {p})"));
@@ -263,7 +327,7 @@ impl ReadOnlyPolicy {
             if server.is_empty() || !self.allowed_mcp_servers.iter().any(|s| mcp_server_id(s) == server) {
                 return Decision::Deny(format!("connecteur « {server} » non activé dans Sténo"));
             }
-            if let Some(r) = self.mcp_tool_denied(tool) {
+            if let Some(r) = self.mcp_tool_denied(server, tool) {
                 return Decision::Deny(r);
             }
             return Decision::Allow;

@@ -259,7 +259,7 @@ agents, the limits on what they read and the tool-call budget are only stated in
 
 | Agent | Writing files | Shell | Reads limited to the ticked repositories | Repository exclusions | Tool-call budget | Connectors (MCP) |
 |---|---|---|---|---|---|---|
-| Claude Code | Denied (write tools refused, hook) | Allowlisted read commands; options, expansions and paths checked by the hook | Yes, checked by the hook (symbolic links resolved) | Yes, on direct reads (see below) | Yes, counted by the hook | Ticked connectors only; write tools denied by the hook |
+| Claude Code | Denied (write tools refused, hook) | Allowlisted read commands; options, expansions and paths checked by the hook | Yes, checked by the hook (symbolic links resolved) | Yes, on direct reads (see below) | Yes, counted by the hook | Ticked connectors only; only tools named as reads, checked by the hook |
 | Codex | Denied (`--sandbox read-only`) | Any command, inside the read-only sandbox (no file written, no network) | No: the sandbox can read the whole disk | No | No, prompt only | None (`-c mcp_servers={}`) |
 | Gemini CLI (experimental) | Denied by the CLI (tools that need an approval are refused in non-interactive mode) | None (refused by the same rule) | Not by Sténo: the repositories are passed with `--include-directories`, and any further limit is Gemini CLI's own | No | No, prompt only | None (no MCP server allowed) |
 | OpenCode (experimental) | Denied (`opencode.json`) | None | No: its `read`, `grep`, `glob` and `list` tools are not limited | No | No, prompt only | None (every other tool off) |
@@ -279,9 +279,12 @@ agents, the limits on what they read and the tool-call budget are only stated in
 - The local AI (summaries only) gets no tool, no shell, no connector and no network access.
 - Grok and Antigravity take the prompt in a mode 600 file of the run folder, not on their
   command line, where other accounts of the computer could read it.
-- For Claude Code, every tool call goes through a hook (`steno policy-hook`) that denies write
-  MCP tools (`*send*`, `*create*`, `*comment*`, `executeWrite`…) and those of a server you did
-  not tick (exact name), options that run a program or write a file (`rg --pre`,
+- For Claude Code, every tool call goes through a hook (`steno policy-hook`) that refuses MCP
+  tools by default: only those whose name says they read (`get…`, `list…`, `search…`, or a
+  known read tool of a common connector) run, never a name that says it writes (`*send*`,
+  `*create*`, `*comment*`, `executeWrite`…) and never one of a server you did not tick (exact
+  name). This relies on the names: a server that names a writing tool like a read is not
+  detected. The hook also denies options that run a program or write a file (`rg --pre`,
   `find -exec` / `-delete`, `sort -o`, `git grep -O`, `git branch -d`…) or follow symbolic
   links (`rg -L`, `grep -R`, `find -L`…) or read a list of files to open (`grep --from`,
   `wc --files0-from`…), shell expansions and

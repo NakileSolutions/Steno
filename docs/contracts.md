@@ -2103,8 +2103,9 @@ characters, or that holds a control character or a Unicode line or paragraph sep
 `- _ . / : = + @` (commands are also written into the agent's own permission rules,
 `Bash(<command> *)`). Never read in part. No format version: an unknown key refuses the file, so a
 key a later Sténo adds is refused by an older one. What a valid file can change: the built-in MCP
-write denials always apply, and `builtin_read_tools` and `allowed_tool_exceptions` only narrow
-([adapters](adapters.md)). A missing file is the built-in policy, without a log line.
+write denials always apply, and `builtin_read_tools`, `allowed_tool_exceptions`,
+`read_tool_verbs` and `read_tool_names` only narrow. An MCP tool runs only when its name is
+recognized as a read ([adapters](adapters.md)). A missing file is the built-in policy, without a log line.
 
 **The policy file of a run**: written by the core for each agent run (JSON, readable by its user
 only, in the run's folder), and read by `steno policy-hook <file>` on each tool call (`ReadOnlyPolicy::read_from`):
