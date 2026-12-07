@@ -84,6 +84,7 @@ fn file_of(sender: &Core, at: &str) -> Vec<u8> {
 /// action and a link of its own. `Eux-2` is a speaker of its call it renamed.
 fn recipient() -> Core {
     let core = core_of("Inès Garnier");
+    core.write_summaries_automatically();
     let db = core.db();
     db.insert_meeting(&meeting(TARGET, "Point Nova", "done")).unwrap();
     said(db, TARGET, ("me", "Moi"), (36, 30), "la migration du catalogue est terminée depuis lundi");
@@ -437,6 +438,18 @@ fn merge_candidates_are_the_meetings_at_the_same_time_best_overlap_first() {
         }
     });
     assert!(recipient.inspect_meeting_file(&elsewhere, None).unwrap().merge_candidates.is_empty());
+}
+
+/// Without automatic writing, a merge queues no summary: the user writes it when they want.
+#[test]
+fn no_summary_after_a_merge_without_automatic_writing() {
+    let recipient = recipient();
+    let mut s = recipient.settings();
+    s.report.auto_summary = false;
+    recipient.save_settings(s).unwrap();
+    let out = recipient.merge_meeting_file(&file_of(&sender(), "2026-11-25T08:00:00Z"), None, TARGET).unwrap();
+    assert!(out.sentences_added > 0 && !out.summary_queued);
+    assert_eq!(report_jobs(&recipient, TARGET), 0);
 }
 
 /// Through the API, as the interface and `steno serve` call it: base64 and `meetingId`.

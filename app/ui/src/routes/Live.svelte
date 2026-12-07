@@ -26,7 +26,7 @@
   import { loadProjects, pickable, projectName, projects, suggestedProject } from '../lib/projects.svelte';
   import { debounce } from '../lib/format';
   import { transcriptLang } from '../lib/contentLang.svelte';
-  import { requestStop } from '../lib/stop.svelte';
+  import { stopNow } from '../lib/stop.svelte';
   import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
   import { apiError } from '../lib/errors';
@@ -310,11 +310,10 @@
     }
   }
   let ctxOpen = $state(false);
-  /** Stop from the window: context, documents and format first if the setting asks for it (`stop.svelte.ts`). */
   async function askStop() {
     busy = true;
     try {
-      await requestStop();
+      await stopNow();
     } catch (e) {
       toastError(e);
     } finally {
@@ -578,8 +577,8 @@
     <div class="hero card">
       {#if s.state === 'processing'}
         <span class="hic proc"><Logo size={34} tile /></span>
-        <h2>{t('Compte rendu en préparation…')}</h2>
-        <p class="lead">{t('L’écoute est arrêtée. Le compte rendu apparaîtra dans « Réunions ».')}</p>
+        <h2>{t('Fin de l’écoute…')}</h2>
+        <p class="lead">{t('L’écoute est arrêtée, la transcription se termine. La réunion sera dans « Réunions ».')}</p>
         <div class="progress" aria-hidden="true"><span></span></div>
       {:else if offer}
         <span class="hic"><Logo size={56} tile /></span>

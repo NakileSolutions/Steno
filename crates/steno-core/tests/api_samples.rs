@@ -748,6 +748,7 @@ fn event_samples() -> serde_json::Map<String, Value> {
         CoreEvent::Request(request(true)),
         CoreEvent::Report { meeting_id: "m1".into(), version: 2 },
         CoreEvent::MeetingsChanged,
+        CoreEvent::StopPrompt,
         CoreEvent::Update(UpdateStatus { state: "checking".into(), ..update(false) }),
         CoreEvent::SettingsChanged(Box::new(settings(true))),
         CoreEvent::LocalModel(download(true)),

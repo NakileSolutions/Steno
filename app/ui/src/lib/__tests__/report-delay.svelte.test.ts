@@ -17,8 +17,8 @@ async function settle() {
   flushSync();
 }
 
-const settingsWithDelay = (context_delay_s: number) =>
-  ({ report: { default_template: 'standard', ask_context_on_stop: false, context_delay_s, templates: [] } }) as unknown as Settings;
+const settingsWithDelay = (context_delay_s: number, auto_summary = true) =>
+  ({ report: { default_template: 'standard', ask_context_on_stop: false, auto_summary, context_delay_s, templates: [] } }) as unknown as Settings;
 
 describe('ReportsSection: delay before writing', () => {
   let target: HTMLElement;
@@ -62,7 +62,25 @@ describe('ReportsSection: delay before writing', () => {
     const props = $state({ settings: settingsWithDelay(60) });
     app = mount(ReportsSection, { target, props });
     await settle();
-    expect(select().options).toHaveLength(5);
+    expect(select().options).toHaveLength(6);
     expect(select().selectedOptions[0]?.textContent?.trim()).toBe('1 minute');
+  });
+
+  it('lists "do not write automatically" first, and switches between it and a delay', async () => {
+    const props = $state({ settings: settingsWithDelay(60, false) });
+    app = mount(ReportsSection, { target, props });
+    await settle();
+    expect(select().selectedIndex).toBe(0);
+    expect(select().options[0]?.textContent?.trim()).toBe('Ne pas rédiger automatiquement');
+
+    select().value = '0';
+    select().dispatchEvent(new Event('change'));
+    await settle();
+    expect([props.settings.report.auto_summary, props.settings.report.context_delay_s]).toEqual([true, 0]);
+
+    select().selectedIndex = 0;
+    select().dispatchEvent(new Event('change'));
+    await settle();
+    expect(props.settings.report.auto_summary).toBe(false);
   });
 });

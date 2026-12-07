@@ -166,7 +166,7 @@
         <span class="recdot {s.state}" aria-hidden="true"><span class="dot {s.state === 'listening' ? 'live' : s.state}"></span></span>
         <div class="grow">
           <p class="mt ellipsis">{m.title ?? t('Réunion sans titre')}</p>
-          <p class="faint small">{#if s.state === 'processing'}{t('Compte rendu en préparation…')}{:else}<span class="tnum">{duration(m.started_at, null, clock.now)}</span>{/if}{#if s.pending_requests}{' · '}{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}{/if}</p>
+          <p class="faint small">{#if s.state === 'processing'}{t('Fin de l’écoute…')}{:else}<span class="tnum">{duration(m.started_at, null, clock.now)}</span>{/if}{#if s.pending_requests}{' · '}{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}{/if}</p>
         </div>
       </div>
 

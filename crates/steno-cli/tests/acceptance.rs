@@ -85,9 +85,10 @@ fn core(name: &str, sidecar: Option<SidecarSpec>) -> Core {
     let home = env();
     let db = Db::open(&home.join(format!("{name}.db"))).unwrap();
     let c = Core::new(db, CoreOptions { hook_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_steno"))), sidecar }).unwrap();
-    // Compte rendu sans délai de contexte (testé à part dans `delai_de_contexte_avant_la_redaction`).
+    // Automatic summary, at once and without the window after a stop (the context delay is tested
+    // apart, in `delai_de_contexte_avant_la_redaction`; manual writing in the core's tests).
     let mut s = c.settings();
-    s.report.context_delay_s = 0;
+    (s.report.auto_summary, s.report.context_delay_s, s.report.ask_context_on_stop) = (true, 0, false);
     // Langue fixe : les tests ne dépendent pas de la langue de la machine.
     s.profile.language = "fr".into();
     c.save_settings(s).unwrap();
@@ -434,6 +435,23 @@ async fn confidential_meeting_summary_is_local_only() {
     wait_until("compte rendu local après coup", 60, || c.db().get_report(&m2.id).unwrap().is_some()).await;
     assert!(local_runs_with("Autre point confidentiel") >= 1, "written by the local AI");
     assert!(last_prompt_with("Autre point confidentiel").is_none(), "never sent to the cloud agent");
+
+    // Without automatic writing: no summary on its own, at the end or on a later switch; asked
+    // for, the local AI writes it.
+    let mut s = c.settings();
+    s.report.auto_summary = false;
+    c.save_settings(s).unwrap();
+    c.set_live_confidential(true).unwrap();
+    let m3 = c.start_meeting(Some("Entretien Vega".into())).await.unwrap();
+    c.add_note(&m3.id, "Dernier point confidentiel Vega").unwrap();
+    c.stop_meeting().await.unwrap();
+    c.set_confidential(&m3.id, true).unwrap();
+    assert_eq!(c.db().get_meeting(&m3.id).unwrap().unwrap().status, "done");
+    assert!(!c.db().has_job(JobKind::Report, &m3.id, &["pending", "running", "done"]).unwrap());
+    c.regenerate_report(&m3.id).unwrap();
+    wait_until("compte rendu local demandé", 60, || c.db().get_report(&m3.id).unwrap().is_some()).await;
+    assert!(local_runs_with("Dernier point confidentiel Vega") >= 1, "written by the local AI");
+    assert!(last_prompt_with("Dernier point confidentiel Vega").is_none(), "never sent to the cloud agent");
     c.shutdown();
 }
 

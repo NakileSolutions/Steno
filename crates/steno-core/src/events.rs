@@ -85,6 +85,9 @@ pub enum CoreEvent {
         version: i64,
     },
     MeetingsChanged,
+    /// The user stopped listening and the window offering context and the summary is to be shown:
+    /// the app brings the main window forward, which takes the request (`take_stop_prompt`).
+    StopPrompt,
     /// Notification système à afficher (titre, corps, route à ouvrir au clic).
     Notify {
         title: String,
@@ -120,6 +123,7 @@ impl CoreEvent {
                 ("steno://report", serde_json::json!({ "meeting_id": meeting_id, "version": version }))
             }
             CoreEvent::MeetingsChanged => ("steno://meetings", serde_json::Value::Null),
+            CoreEvent::StopPrompt => ("steno://stop-prompt", serde_json::Value::Null),
             CoreEvent::Update(u) => ("steno://update", serde_json::to_value(u).ok()?),
             CoreEvent::SettingsChanged(s) => ("steno://settings", serde_json::to_value(s).ok()?),
             CoreEvent::LocalModel(d) => ("steno://local-model", serde_json::to_value(d).ok()?),

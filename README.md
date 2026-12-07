@@ -36,7 +36,10 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
 - **Manual listening**: nothing is recorded without your action. When a call starts in a
   video-conferencing app, Sténo offers to listen; you start from the menu bar, ⌃⌥S (Ctrl+Alt+S
   on Linux) or the window. Stop with one click, the shortcut, or your voice ("*Hey Sténo, stop
-  listening*").
+  listening*"): listening ends at once. Sténo then offers to add context and documents, and to
+  write the summary now or later; its window comes to the front when you stopped from elsewhere
+  (menu bar, island, shortcut, voice). It can be turned off, and a confidential meeting does not
+  show it.
 - **Live transcription** on your computer, with your voice ("Me", microphone) kept apart from
   the others' (audio of the call app). Pause, mute the mic in Sténo, delete a sentence, filter
   out sentences hallucinated from noise. Your vocabulary fixes the spelling of service, team and
@@ -70,7 +73,9 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   priority than transcription.
 - **Context and documents**: free text and attached documents (PDF, Excel, CSV, Word,
   Markdown…; not encrypted PDFs) to steer the summary; an "⚠️ Important changes" section flags
-  whatever contradicts the context. A delay after the meeting leaves time to add them.
+  whatever contradicts the context. The summary is written when you ask for it. Settings →
+  Summaries can write it on its own instead, immediately or after a delay that leaves time to
+  add them.
 - **Meeting preparation**: upcoming meetings (planned in Sténo or read from the calendar:
   macOS Calendar; on Linux, GNOME Calendar / Evolution, Google or Microsoft 365 online
   accounts, or `.ics` files and URLs), invited participants to name the speakers, and

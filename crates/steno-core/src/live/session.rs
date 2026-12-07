@@ -56,7 +56,7 @@ impl Session {
         let ended_at = stale_meeting_end(&m.started_at, last_ts.as_deref(), self.inner.db.max_segment_end_s(&m.id)?);
         self.inner.db.end_meeting(&m.id, &ended_at)?;
         tracing::info!("meeting {} left live closed at {ended_at}", m.id);
-        if let Err(e) = self.after_end(&m) {
+        if let Err(e) = self.after_end(&m, false) {
             tracing::warn!("meeting {} closed at {ended_at}, but its processing was not queued: {e:#}", m.id);
         }
         Ok(())
@@ -276,6 +276,8 @@ impl Session {
         self.t_offset = 0.0;
         self.t_max = 0.0;
         self.end_at = None;
+        // The window of the previous meeting is no longer wanted.
+        self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()).take();
         // A meeting always starts out of aside: the session's flag goes with the published one.
         self.aside = false;
         self.aside_flush_at = None;
@@ -304,6 +306,14 @@ impl Session {
             tracing::warn!("overdue actions of project {pid} not reminded: {e:#}");
         }
         Ok(m)
+    }
+
+    /// The user stopped listening (window, menu bar, island, shortcut, voice): once the meeting
+    /// has ended, the interface is asked to show the window offering context and the summary. A
+    /// quit, a shutdown or a recovery ends the meeting with [`Session::end_meeting`] instead.
+    pub(super) async fn stop_by_user(&mut self) -> Result<()> {
+        self.user_stop = self.meeting.is_some();
+        self.end_meeting().await
     }
 
     pub(super) async fn end_meeting(&mut self) -> Result<()> {
@@ -366,7 +376,8 @@ impl Session {
             self.send(SidecarCommand::Mute { on: false });
             self.inner.set_live_state(|s| s.mic_muted = false);
         }
-        self.after_end(&m)?;
+        let by_user = std::mem::take(&mut self.user_stop);
+        self.after_end(&m, by_user)?;
         Ok(())
     }
 
@@ -402,17 +413,24 @@ impl Session {
         self.on_sidecar_exit();
     }
 
-    /// Après la fin : diarisation puis compte rendu (sauf réunion confidentielle).
-    fn after_end(&self, m: &Meeting) -> Result<()> {
+    /// After the end: diarization, then the summary when it is written automatically (never for a
+    /// confidential meeting without the local AI). `by_user`: see [`Session::stop_by_user`].
+    fn after_end(&self, m: &Meeting, by_user: bool) -> Result<()> {
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
+        let report = self.inner.settings().report.clone();
+        // No context window for a confidential meeting (D-001).
+        let prompt = by_user && report.ask_context_on_stop && !fresh.confidential;
         // Confidential: processed only when the local AI writes its summary (D-001).
         if fresh.confidential && !self.inner.confidential_local_summary() {
             self.inner.db.set_meeting_status(&m.id, "done")?;
             // Nothing else to process: with a 0-day retention, its recording goes now.
-            if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, &m.id) {
-                tracing::warn!("cannot tell whether the audio of meeting {} may be deleted: {e:#}", m.id);
-            }
+            self.release_audio(&m.id);
         } else {
+            // Writing at once would leave no time to use the window: held until the user is done.
+            if prompt && report.auto_summary && report.context_delay_s == 0 {
+                let until = crate::db::utc_in(crate::report::STOP_WINDOW_HOLD_S);
+                self.inner.summary_holds.lock().unwrap_or_else(|e| e.into_inner()).insert(m.id.clone(), until);
+            }
             let dir = crate::paths::meeting_subdir(&crate::paths::cache_dir(), &m.id);
             let readable = |file: &str| dir.as_deref().is_some_and(|d| recording::has_readable_wav(&d.join(file)));
             let other = if fresh.in_person() { "them.wav" } else { "me.wav" };
@@ -422,37 +440,63 @@ impl Session {
             let diarizing = self.inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?;
             if !diarizing && self.sidecar.is_some() && (readable(diarize_file(&fresh)) || (retranscribed && readable(other))) {
                 self.inner.db.enqueue_job(JobKind::Diarize, Some(&m.id), &serde_json::json!({}))?;
-            } else if !diarizing {
+            } else if !diarizing && report.auto_summary {
                 let start = crate::report::scheduled_start(&self.inner, &fresh)?;
                 self.inner.db.enqueue_report_once(&m.id, start.as_deref())?;
+            } else if !diarizing {
+                self.inner.db.settle_without_summary(&m.id)?;
+                self.release_audio(&m.id);
             }
             self.inner.jobs_notify.notify_one();
-            let delay = self.inner.settings().report.context_delay_s;
-            // The delay counts from the end: a meeting left live by a crash may have ended long ago.
-            let waits = delay > 0
-                && fresh.ended_at.as_deref().and_then(steno_protocol::parse_rfc3339).is_some_and(|end| {
-                    end.timestamp().checked_add(jiff::SignedDuration::from_secs(i64::from(delay))).is_ok_and(|t| t > jiff::Timestamp::now())
-                });
-            let en = self.inner.lang() == "en";
-            let body = match (waits && !fresh.confidential, en) {
-                // A confidential meeting: no context to add, its summary is the local AI's.
-                _ if fresh.confidential && !en => "Compte rendu par l'IA locale en préparation…".into(),
-                _ if fresh.confidential => "Local AI summary in preparation…".into(),
-                (true, false) => {
-                    format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
-                }
-                (true, true) => format!("Summary in {}: click to add context or documents.", crate::text::human_delay(delay)),
-                (false, false) => "Compte rendu en préparation…".into(),
-                (false, true) => "Preparing the summary…".into(),
-            };
             self.inner.emit(CoreEvent::Notify {
                 title: self.inner.tr("Réunion terminée", "Meeting ended"),
-                body,
+                body: self.ended_body(&fresh, &report),
                 route: Some(format!("/meetings/{}", m.id)),
             });
         }
         self.inner.emit(CoreEvent::MeetingsChanged);
+        if prompt {
+            *self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()) = Some(m.id.clone());
+            self.inner.emit(CoreEvent::StopPrompt);
+        }
         Ok(())
+    }
+
+    fn release_audio(&self, meeting_id: &str) {
+        if let Err(e) = crate::maintenance::release_audio_if_done(&self.inner, meeting_id) {
+            tracing::warn!("cannot tell whether the audio of meeting {meeting_id} may be deleted: {e:#}");
+        }
+    }
+
+    /// Body of the "Meeting ended" notification: it promises a summary only when one is written
+    /// automatically.
+    fn ended_body(&self, m: &Meeting, report: &crate::settings::ReportSettings) -> String {
+        let en = self.inner.lang() == "en";
+        if !report.auto_summary {
+            return match (m.confidential, en) {
+                (true, false) => "Cliquez pour rédiger le compte rendu avec l'IA locale.".into(),
+                (true, true) => "Click to write the summary with the local AI.".into(),
+                (false, false) => "Cliquez pour rédiger le compte rendu ou ajouter du contexte.".into(),
+                (false, true) => "Click to write the summary or add context.".into(),
+            };
+        }
+        let delay = report.context_delay_s;
+        // The delay counts from the end: a meeting left live by a crash may have ended long ago.
+        let waits = delay > 0
+            && m.ended_at.as_deref().and_then(steno_protocol::parse_rfc3339).is_some_and(|end| {
+                end.timestamp().checked_add(jiff::SignedDuration::from_secs(i64::from(delay))).is_ok_and(|t| t > jiff::Timestamp::now())
+            });
+        match (waits, en) {
+            // A confidential meeting: no context to add, its summary is the local AI's.
+            _ if m.confidential && !en => "Compte rendu par l'IA locale en préparation…".into(),
+            _ if m.confidential => "Local AI summary in preparation…".into(),
+            (true, false) => {
+                format!("Compte rendu dans {} : cliquez pour ajouter du contexte ou des documents.", crate::text::human_delay(delay))
+            }
+            (true, true) => format!("Summary in {}: click to add context or documents.", crate::text::human_delay(delay)),
+            (false, false) => "Compte rendu en préparation…".into(),
+            (false, true) => "Preparing the summary…".into(),
+        }
     }
 }
 

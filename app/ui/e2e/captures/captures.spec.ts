@@ -67,6 +67,7 @@ test('captures', async ({ page, browser }) => {
   const tx = live.getByRole('region', { name: 'Transcription en direct' });
   await expect(tx.getByText('Je relancerai le support Brindille cet après-midi.').first()).toBeAttached({ timeout: 90_000 });
   await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await page.getByRole('dialog', { name: 'Réunion terminée' }).getByRole('button', { name: 'Rédiger maintenant' }).click();
 
   // Compte rendu corrélé.
   await openMeeting(page, /Daily ORION/);

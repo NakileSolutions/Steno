@@ -67,19 +67,45 @@ pub struct CustomTemplate {
 pub struct ReportSettings {
     /// Modèle utilisé quand la réunion n'en précise pas (`standard`, `daily`… ou un modèle perso).
     pub default_template: String,
-    /// Proposer d'ajouter du contexte quand on arrête l'écoute depuis la fenêtre (désactivé :
-    /// l'arrêt reste en un clic, le contexte s'ajoute pendant la réunion ou sur sa page).
+    /// Once the user has stopped listening, from any control, show the window offering context,
+    /// documents and format, and to write the summary now or later.
     pub ask_context_on_stop: bool,
-    /// Délai (s) entre la fin de la réunion et la rédaction, pour ajouter contexte et documents.
-    /// 0 = rédaction immédiate.
+    /// Write the summary on its own after the meeting, `context_delay_s` after its end. Off: only
+    /// when the user asks for it.
+    pub auto_summary: bool,
+    /// Automatic writing only: delay (s) between the end of the meeting and the writing, to add
+    /// context and documents. 0 = immediate.
     pub context_delay_s: u32,
     pub templates: Vec<CustomTemplate>,
 }
 
 impl Default for ReportSettings {
     fn default() -> Self {
-        ReportSettings { default_template: "standard".into(), ask_context_on_stop: false, context_delay_s: 60, templates: vec![] }
+        ReportSettings {
+            default_template: "standard".into(),
+            ask_context_on_stop: true,
+            auto_summary: false,
+            context_delay_s: OLD_DEFAULT_DELAY_S,
+            templates: vec![],
+        }
     }
+}
+
+/// Delay before writing that every install had unless the user chose another one.
+const OLD_DEFAULT_DELAY_S: u32 = 60;
+
+/// A `report` section saved before `auto_summary` existed, given the value it stands for: the old
+/// default delay was nobody's choice (no automatic writing, and the stop window on); any other
+/// delay was, so writing stays automatic with it, and the window setting is left as it is. `false`
+/// when the section already says (the rule never applies twice) or is not an object.
+fn upgrade_report_section(report: &mut serde_json::Value) -> bool {
+    let Some(report) = report.as_object_mut().filter(|r| !r.contains_key("auto_summary")) else { return false };
+    let chosen = report.get("context_delay_s").and_then(serde_json::Value::as_u64).filter(|d| *d != u64::from(OLD_DEFAULT_DELAY_S));
+    report.insert("auto_summary".into(), chosen.is_some().into());
+    if chosen.is_none() {
+        report.insert("ask_context_on_stop".into(), true.into());
+    }
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -295,6 +321,18 @@ impl Settings {
         self.final_language().unwrap_or_else(|| self.lang().to_string())
     }
 
+    /// Writes to the database what saved settings of an earlier version stand for, once (see
+    /// [`upgrade_report_section`]). The other fields of the section stay as stored.
+    pub(crate) fn upgrade(db: &Db) -> Result<()> {
+        let Some(stored) = db.get_setting("report")? else { return Ok(()) };
+        // Not JSON: left for `load` to report.
+        let Ok(mut report) = serde_json::from_str::<serde_json::Value>(&stored) else { return Ok(()) };
+        if upgrade_report_section(&mut report) {
+            db.set_setting("report", &report.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Charge les réglages depuis la base (valeurs par défaut pour ce qui manque).
     ///
     /// A stored value that cannot be read (wrong type, invalid JSON) only resets itself: the
@@ -320,7 +358,10 @@ impl Settings {
         for s in SECTIONS {
             let Some(v) = db.get_setting(s)? else { continue };
             match serde_json::from_str::<serde_json::Value>(&v) {
-                Ok(json) => {
+                Ok(mut json) => {
+                    if s == "report" {
+                        upgrade_report_section(&mut json);
+                    }
                     stored.insert(s.into(), json);
                 }
                 Err(_) => {

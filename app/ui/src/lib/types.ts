@@ -553,7 +553,7 @@ export type Settings = {
 };
 
 export type CustomTemplate = { id: string; name: string; instructions: string };
-export type ReportSettings = { default_template: string; ask_context_on_stop: boolean; context_delay_s: number; templates: CustomTemplate[] };
+export type ReportSettings = { default_template: string; ask_context_on_stop: boolean; auto_summary: boolean; context_delay_s: number; templates: CustomTemplate[] };
 
 /** Format de compte rendu : intégré (`builtin`) ou perso. */
 export type ReportTemplate = { id: string; name: string; description: string; instructions: string; builtin: boolean };
@@ -860,6 +860,8 @@ export type EventMap = {
   'steno://local-model': LocalDownload;
   /** `.steno` files received from the OS wait for the main window (`take_opened_files`). */
   'steno://opened-files': null;
+  /** The user stopped listening: the window after the stop waits (`take_stop_prompt`). */
+  'steno://stop-prompt': null;
   /** Sent to the island window (macOS): expanded or not, and the camera notch it merges with (points). */
   'steno://island': { expanded: boolean; notch?: { width: number; height: number } | null };
 };

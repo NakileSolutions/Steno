@@ -90,6 +90,7 @@ done
         crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
     )
     .unwrap();
+    core.write_summaries_automatically();
     let mut events = core.subscribe();
     let handle = spawn(core.inner.clone(), false);
     let (reply, started) = oneshot::channel();
@@ -157,6 +158,7 @@ done
         crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
     )
     .unwrap();
+    core.write_summaries_automatically();
     // A short restart backoff instead of the real 2 s.
     let mut session = Session::new(core.inner.clone(), false);
     session.backoff = Duration::from_millis(50);
@@ -255,6 +257,7 @@ done
         crate::core::CoreOptions { sidecar: Some(spec), ..Default::default() },
     )
     .unwrap();
+    core.write_summaries_automatically();
     let mut events = core.subscribe();
     let mut session = Session::new(core.inner.clone(), false);
     session.backoff = Duration::from_millis(50);
@@ -330,6 +333,7 @@ async fn ended_confidential_meeting_deletes_its_audio() {
     let mut secret = test_meeting(&format!("confidential-{}", uuid::Uuid::new_v4()));
     secret.confidential = true;
     let summarized = test_meeting(&format!("summarized-{}", uuid::Uuid::new_v4()));
+    core.write_summaries_automatically();
     let mut dirs = vec![];
     for m in [&secret, &summarized] {
         core.db().insert_meeting(m).unwrap();
@@ -790,6 +794,7 @@ fn insert_crashed_meeting(core: &crate::core::Core, sentences: bool, in_person: 
     let mut m = test_meeting(&format!("crashed-{}", uuid::Uuid::new_v4()));
     m.started_at = "2026-11-26T10:00:00+01:00".into();
     m.call_app = in_person.then(|| "room".into());
+    core.write_summaries_automatically();
     core.db().insert_meeting(&m).unwrap();
     let times = [("2026-11-26T10:05:00+01:00", 290.0, 300.0, "me"), ("2026-11-26T10:40:12+01:00", 2398.5, 2405.5, "them")];
     for (ts, t0, t1, channel) in times.into_iter().filter(|_| sentences) {

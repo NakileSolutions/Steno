@@ -39,7 +39,7 @@ describe('liveAnnouncement', () => {
     expect(liveAnnouncement(snap('idle'), snap('listening'))).toBe('Écoute démarrée.');
     expect(liveAnnouncement(snap('listening'), snap('paused'))).toBe('Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.');
     expect(liveAnnouncement(snap('paused'), snap('listening'))).toBe('Écoute reprise.');
-    expect(liveAnnouncement(snap('listening'), snap('processing'))).toBe('Écoute arrêtée : compte rendu en préparation.');
+    expect(liveAnnouncement(snap('listening'), snap('processing'))).toBe('Écoute arrêtée.');
     expect(liveAnnouncement(snap('paused'), snap('idle'))).toBe('Écoute arrêtée.');
   });
   it('announces the audio failing and coming back during a meeting only', () => {
@@ -102,7 +102,7 @@ describe('LiveAnnouncer', () => {
     expect(alert()?.textContent).toBe('Capture audio interrompue');
 
     set({ state: 'processing', meeting: MEETING, sidecar: 'stopped' });
-    expect(status()?.textContent).toBe('Écoute arrêtée : compte rendu en préparation.');
+    expect(status()?.textContent).toBe('Écoute arrêtée.');
     expect(alert()?.textContent).toBe('');
   });
 

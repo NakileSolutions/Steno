@@ -8,6 +8,8 @@ mod post_meeting;
 mod recording;
 mod session;
 #[cfg(test)]
+mod stop_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use post_meeting::{diarize, retranscribe};
@@ -134,6 +136,8 @@ struct Session {
     aside_buf: Vec<(i64, String)>,
     aside_flush_at: Option<Instant>,
     end_at: Option<Instant>,
+    /// The meeting being ended was stopped by the user.
+    user_stop: bool,
     /// Appels en cours (app, titre), du plus ancien au plus récent.
     calls: Vec<(String, Option<String>)>,
     /// Micro demandé au sidecar (UID, `None` = défaut du système).
@@ -190,6 +194,7 @@ impl Session {
             aside_buf: vec![],
             aside_flush_at: None,
             end_at: None,
+            user_stop: false,
             calls: vec![],
             input_device: None,
             next_confidential: false,

@@ -85,6 +85,7 @@ const TEAM_FIELDS: &[&str] = &[
     "profile.language",
     "profile.team",
     "report.ask_context_on_stop",
+    "report.auto_summary",
     "report.context_delay_s",
     "report.default_template",
     "report.templates",
@@ -1250,4 +1251,71 @@ fn contract_settings_list_every_default_key() {
     keys(&serde_json::to_value(Settings::default()).unwrap(), "", &mut default_keys);
     let missing: Vec<_> = default_keys.difference(&documented_keys).collect();
     assert!(missing.is_empty(), "settings missing from docs/contracts.md section 4: {missing:?}");
+}
+
+fn report_of(saved: &str) -> ReportSettings {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("report", saved).unwrap();
+    Settings::load(&db).unwrap().report
+}
+
+/// A new install writes no summary on its own, and proposes the context window after a stop.
+#[test]
+fn summaries_are_manual_and_the_stop_window_on_by_default() {
+    let r = Settings::default().report;
+    assert!(!r.auto_summary && r.ask_context_on_stop);
+    assert_eq!(r.context_delay_s, 60, "the delay offered once automatic writing is chosen");
+}
+
+/// Saved settings without `auto_summary`: the old default delay was nobody's choice (manual, with
+/// the window); any other delay was, and stays automatic with the user's own window setting.
+#[test]
+fn saved_delay_decides_automatic_writing_once() {
+    for old in [r#"{"context_delay_s":60,"ask_context_on_stop":false}"#, r#"{"default_template":"daily"}"#] {
+        let r = report_of(old);
+        assert!(!r.auto_summary && r.ask_context_on_stop, "{old}");
+    }
+    for (delay, ask) in [(0, false), (30, true), (120, false), (600, true)] {
+        let r = report_of(&format!(r#"{{"context_delay_s":{delay},"ask_context_on_stop":{ask}}}"#));
+        assert_eq!((r.auto_summary, r.context_delay_s, r.ask_context_on_stop), (true, delay, ask));
+    }
+    // Once decided, never decided again: 60 s chosen afterwards stays automatic, window off.
+    let r = report_of(r#"{"auto_summary":true,"context_delay_s":60,"ask_context_on_stop":false}"#);
+    assert_eq!((r.auto_summary, r.context_delay_s, r.ask_context_on_stop), (true, 60, false));
+}
+
+/// The upgrade is written to the database once, keeping the section's other fields.
+#[test]
+fn upgrade_is_stored_once() {
+    let db = Db::open_in_memory().unwrap();
+    db.set_setting("report", r#"{"context_delay_s":300,"default_template":"daily","from_a_newer_steno":1}"#).unwrap();
+    Settings::upgrade(&db).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&db.get_setting("report").unwrap().unwrap()).unwrap();
+    assert_eq!(stored["auto_summary"], true);
+    assert_eq!((stored["context_delay_s"].as_u64(), stored["default_template"].as_str()), (Some(300), Some("daily")));
+    assert_eq!(stored["from_a_newer_steno"], 1);
+    let first = db.get_setting("report").unwrap();
+    Settings::upgrade(&db).unwrap();
+    assert_eq!(db.get_setting("report").unwrap(), first);
+    // Nothing saved yet: nothing written.
+    let empty = Db::open_in_memory().unwrap();
+    Settings::upgrade(&empty).unwrap();
+    assert_eq!(empty.get_setting("report").unwrap(), None);
+}
+
+/// A team file from before `auto_summary`: its 60 s was the default of the time and changes
+/// nothing; another delay is the team's choice of automatic writing.
+#[test]
+fn team_file_with_only_a_delay() {
+    let mut mine = Settings::default();
+    (mine.report.auto_summary, mine.report.context_delay_s, mine.report.ask_context_on_stop) = (true, 300, true);
+    let old_default = "[report]\ncontext_delay_s = 60\nask_context_on_stop = false\n";
+    assert_eq!(mine.merge_team_toml(old_default).unwrap().report, mine.report);
+    assert_eq!(Settings::default().merge_team_toml(old_default).unwrap().report, Settings::default().report);
+
+    let r = Settings::default().merge_team_toml("[report]\ncontext_delay_s = 120\n").unwrap().report;
+    assert_eq!((r.auto_summary, r.context_delay_s, r.ask_context_on_stop), (true, 120, true));
+    // A file that says it: applied as written.
+    let r = mine.merge_team_toml("[report]\nauto_summary = false\ncontext_delay_s = 60\n").unwrap().report;
+    assert_eq!((r.auto_summary, r.context_delay_s), (false, 60));
 }

@@ -1305,7 +1305,9 @@ fn log_event(ev: &CoreEvent, lang: &str) -> std::io::Result<()> {
         | CoreEvent::MeetingsChanged
         | CoreEvent::SegmentDeleted { .. }
         | CoreEvent::SettingsChanged(_)
-        | CoreEvent::LocalModel(_) => Ok(()),
+        | CoreEvent::LocalModel(_)
+        // No window here.
+        | CoreEvent::StopPrompt => Ok(()),
     }
 }
 
@@ -1387,7 +1389,7 @@ async fn simulate_meeting(core: &Core, timeout: u64) -> Result<()> {
                 )
             );
             let _ = core.stop_meeting().await;
-            // Simulation : pas de délai pour ajouter du contexte, le compte rendu part tout de suite.
+            // Simulation: the summary is the point, written at once whatever the settings say.
             if let Some(id) = &meeting {
                 let _ = core.report_now(id);
             }

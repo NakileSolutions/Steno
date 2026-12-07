@@ -23,7 +23,7 @@
   import ArchiveImportDialog from '../lib/components/ArchiveImportDialog.svelte';
   import PasswordDialog from '../lib/components/PasswordDialog.svelte';
   import ContextDialog from '../lib/components/ContextDialog.svelte';
-  import { requestStop, stopDialog, stopNow } from '../lib/stop.svelte';
+  import { initStopPrompt, stopDialog, stopNow } from '../lib/stop.svelte';
   import { initOpenedFiles } from '../lib/stenoFiles.svelte';
   import Meetings from './Meetings.svelte';
   import Live from './Live.svelte';
@@ -136,6 +136,7 @@
     // launch, before this screen was ready.
     return initOpenedFiles();
   });
+  onMount(() => initStopPrompt());
   $effect(() => {
     if (currentMeeting) markOpened(currentMeeting);
   });
@@ -171,7 +172,7 @@
   async function startStop() {
     busy = true;
     try {
-      if (isLive) await requestStop();
+      if (isLive) await stopNow();
       else {
         await api.startMeeting();
         navigate('/live');
@@ -371,9 +372,11 @@
 <ProjectImportDialog />
 <ArchiveImportDialog />
 <PasswordDialog />
-{#if stopDialog.meetingId}
-  <ContextDialog meetingId={stopDialog.meetingId} mode="stop" bind:open={stopDialog.open} onstop={stopNow} />
-{/if}
+{#key stopDialog.meetingId}
+  {#if stopDialog.meetingId}
+    <ContextDialog meetingId={stopDialog.meetingId} mode="ended" bind:open={stopDialog.open} />
+  {/if}
+{/key}
 
 <style>
   .shell {

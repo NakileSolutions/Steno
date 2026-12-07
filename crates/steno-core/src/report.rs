@@ -617,19 +617,25 @@ fn writing_start(inner: &Inner, m: &Meeting, delay: i64) -> Result<Option<jiff::
     Ok(start)
 }
 
-/// Heure de départ de la rédaction après la fin de la réunion : fin + délai de contexte, et au
-/// moins 30 s après la dernière modification du contexte. `None` = tout de suite.
+/// Longest time an immediate automatic summary waits for the window shown after the stop.
+pub(crate) const STOP_WINDOW_HOLD_S: i64 = 600;
+
+/// When the hold of the meeting's immediate summary ends, while it still runs.
+fn held_until(inner: &Inner, meeting_id: &str) -> Option<String> {
+    let holds = inner.summary_holds.lock().unwrap_or_else(|e| e.into_inner());
+    holds.get(meeting_id).filter(|until| **until > crate::db::utc_in(0)).cloned()
+}
+
+/// Start of an automatic summary after the end of the meeting: end + context delay, and at least
+/// 30 s after the last change to the context. `None` = at once.
 pub(crate) fn scheduled_start(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
-    if inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&m.id) {
-        return Ok(None);
-    }
     // A confidential meeting: no context is asked for (D-001), its local summary starts at once.
     if m.confidential {
         return Ok(None);
     }
     let delay = inner.settings().report.context_delay_s as i64;
     if delay == 0 {
-        return Ok(None);
+        return Ok(held_until(inner, &m.id));
     }
     let now = jiff::Timestamp::now();
     Ok(writing_start(inner, m, delay)?.filter(|s| *s > now).map(crate::db::utc_rfc3339))
@@ -652,15 +658,13 @@ pub(crate) fn report_at(inner: &Inner, m: &Meeting) -> Result<Option<String>> {
     if let Some(start) = inner.db.pending_job_start(JobKind::Report, &m.id)? {
         return Ok(start.filter(|s| *s > crate::db::utc_in(0)));
     }
-    // Retranscription et diarisation en cours : la rédaction suivra au plus tôt à cette heure.
-    if inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?
-        && !inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).contains(&m.id)
+    // Retranscription and diarization still running: an automatic summary follows, at the
+    // earliest at this time.
+    if inner.settings().report.auto_summary
+        && inner.db.has_job(JobKind::Diarize, &m.id, &["pending", "running"])?
+        && !inner.db.summary_asked(&m.id)?
     {
-        let delay = inner.settings().report.context_delay_s as i64;
-        if delay > 0 {
-            let now = jiff::Timestamp::now();
-            return Ok(writing_start(inner, m, delay)?.filter(|s| *s > now).map(crate::db::utc_rfc3339));
-        }
+        return scheduled_start(inner, m);
     }
     Ok(None)
 }

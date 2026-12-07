@@ -265,10 +265,12 @@ pub(crate) fn run_control(inner: &Inner, intent: Intent, meeting_id: Option<&str
         Intent::Stop => match inner.db.live_meeting()? {
             Some(_) => {
                 inner.send_live(LiveCmd::StopRequested);
-                (
-                    inner.tr("⏹ Écoute arrêtée.", "⏹ Listening stopped."),
-                    inner.tr("Écoute arrêtée. Le compte rendu est en préparation.", "Listening stopped. The summary is being prepared."),
-                )
+                let answer = if inner.settings().report.auto_summary {
+                    inner.tr("Écoute arrêtée. Le compte rendu est en préparation.", "Listening stopped. The summary is being prepared.")
+                } else {
+                    inner.tr("Écoute arrêtée.", "Listening stopped.")
+                };
+                (inner.tr("⏹ Écoute arrêtée.", "⏹ Listening stopped."), answer)
             }
             None => {
                 let none = inner.tr("Aucune écoute en cours.", "Not listening.");

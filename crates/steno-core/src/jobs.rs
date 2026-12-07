@@ -1097,10 +1097,18 @@ async fn run_diarize(inner: &Inner, job: &Job) -> Result<()> {
     queue_report(inner, &mid)
 }
 
-/// Queues the meeting's summary unless one is already pending or running. It starts after the
-/// delay left to add context and documents, which "Write now" skips.
+/// After a diarization: queues the automatic summary unless one is already pending or running. It
+/// starts after the delay left to add context and documents, which "Write now" skips. Without
+/// automatic writing the meeting is done instead (a summary asked meanwhile is queued as the
+/// diarization job ends).
 fn queue_report(inner: &Inner, mid: &str) -> Result<()> {
     if inner.db.has_job(JobKind::Report, mid, &["pending", "running"])? {
+        return Ok(());
+    }
+    if !inner.settings().report.auto_summary {
+        if inner.db.settle_without_summary(mid)? {
+            inner.emit(CoreEvent::MeetingsChanged);
+        }
         return Ok(());
     }
     let start = match inner.db.get_meeting(mid)? {
@@ -1261,6 +1269,7 @@ mod tests {
     #[tokio::test]
     async fn panicking_diarize_job_still_queues_the_report() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        core.write_summaries_automatically();
         insert_meeting(&core, "m1", "ended", false);
         let job = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({ "test_panic": true })).unwrap();
         let running = Arc::new(AtomicUsize::new(0));
@@ -1362,6 +1371,74 @@ mod tests {
         core.shutdown();
         assert_eq!(drain(core.inner.clone()).await.unwrap(), 0);
         assert_eq!(status(&core, job), "pending");
+    }
+
+    /// Runs the meeting's queued diarization (no sidecar here: it fails gracefully) to its end.
+    async fn diarize(core: &Core) {
+        let running = Arc::new(AtomicUsize::new(0));
+        spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, 1);
+        job_ended(core).await;
+    }
+
+    /// Manual writing: a diarization runs as before and queues no summary; the meeting is done.
+    #[tokio::test]
+    async fn manual_writing_queues_no_summary_after_diarization() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "ended", false);
+        core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        diarize(&core).await;
+        assert!(!core.db().has_job(JobKind::Report, "m1", &["pending", "running", "done"]).unwrap());
+        assert_eq!(meeting_status(&core, "m1"), "done");
+    }
+
+    /// A summary asked while the meeting is diarized is written after it, from the final
+    /// transcript: asked for before or during the run, in either writing mode.
+    #[tokio::test]
+    async fn summary_asked_during_diarization_follows_it() {
+        for (auto, during) in [(false, false), (false, true), (true, false), (true, true)] {
+            let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+            let mut s = core.settings();
+            (s.report.auto_summary, s.report.context_delay_s) = (auto, 600);
+            core.save_settings(s).unwrap();
+            insert_meeting(&core, "m1", "ended", false);
+            let job = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+            if !during {
+                core.report_now("m1").unwrap();
+            }
+            let running = Arc::new(AtomicUsize::new(0));
+            // Claimed but not polled yet: the next calls happen "during" the diarization.
+            spawn_bounded(&core.inner, &Lane::Diarize.kinds(), &running, 1);
+            if during {
+                core.regenerate_report("m1").unwrap();
+            }
+            assert_eq!(status(&core, job), "running");
+            assert!(!core.db().has_job(JobKind::Report, "m1", &["pending", "running"]).unwrap(), "not before the speakers");
+            let ctx = core.meeting_context("m1").unwrap();
+            assert_eq!((ctx.in_progress, ctx.report_at), (vec![JobKind::Report], None), "{auto} {during}");
+            // Not `job_ended`: asking above already woke the waiter.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while status(&core, job) == "running" {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the diarization never ended");
+            assert_eq!(core.db().pending_job_start(JobKind::Report, "m1").unwrap(), Some(None), "{auto} {during}");
+        }
+    }
+
+    /// A diarization given up after three interrupted runs still writes the summary asked for.
+    #[test]
+    fn summary_asked_survives_an_abandoned_diarization() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        insert_meeting(&core, "m1", "ended", false);
+        core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();
+        core.report_now("m1").unwrap();
+        for _ in 0..3 {
+            core.db().claim_job(&[JobKind::Diarize]).unwrap().unwrap();
+            recover_jobs(&core.inner);
+        }
+        assert!(core.db().has_job(JobKind::Report, "m1", &["pending"]).unwrap());
     }
 
     /// A core without a live session (the CLI) leaves a diarization pending for the app: run
@@ -2115,6 +2192,7 @@ mod tests {
     #[tokio::test]
     async fn abandoned_diarization_still_queues_the_summary() {
         let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        core.write_summaries_automatically();
         insert_meeting(&core, "m1", "ended", false);
         insert_meeting(&core, "m2", "ended", false);
         let job = core.db().enqueue_job(JobKind::Diarize, Some("m1"), &serde_json::json!({})).unwrap();

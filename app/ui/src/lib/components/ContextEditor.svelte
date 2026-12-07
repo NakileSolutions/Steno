@@ -12,6 +12,9 @@
 
   let { meetingId, compact = false, onchange }: { meetingId: string; compact?: boolean; onchange?: (c: MeetingContext) => void } = $props();
 
+  // One per editor: the meeting page and the window after a stop show the same meeting at once.
+  const uid = $props.id();
+
   const ACCEPT = '.pdf,.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.docx,.doc,.rtf,.odt,.html,.htm,.md,.markdown,.txt,.json,.yaml,.yml,.xml,.log';
   const KIND_LABEL: Record<string, string> = { pdf: 'PDF', tableur: tk('Tableur'), csv: 'CSV', document: tk('Document'), texte: tk('Texte') };
 
@@ -139,9 +142,9 @@
 </script>
 
 <div class="ctx" class:compact bind:this={root}>
-  <label class="lbl" for="ctx-text-{meetingId}">{t('Contexte')} <span class="faint">{t('facultatif')}</span></label>
+  <label class="lbl" for="ctx-text-{uid}">{t('Contexte')} <span class="faint">{t('facultatif')}</span></label>
   <textarea
-    id="ctx-text-{meetingId}"
+    id="ctx-text-{uid}"
     class="input"
     rows={compact ? 3 : 4}
     bind:value={text}
@@ -176,8 +179,8 @@
     <input bind:this={input} type="file" multiple accept={ACCEPT} hidden onchange={(e) => addFiles(e.currentTarget.files)} />
   </div>
 
-  <label class="lbl" for="ctx-tpl-{meetingId}">{t('Format du compte rendu')}</label>
-  <select id="ctx-tpl-{meetingId}" class="input tpl" value={ctx?.template ?? ''} onchange={(e) => pickTemplate(e.currentTarget.value)} disabled={!ctx}>
+  <label class="lbl" for="ctx-tpl-{uid}">{t('Format du compte rendu')}</label>
+  <select id="ctx-tpl-{uid}" class="input tpl" value={ctx?.template ?? ''} onchange={(e) => pickTemplate(e.currentTarget.value)} disabled={!ctx}>
     <option value="">{inherited ? (ctx?.inherited_source === 'project' ? t('Format du projet ({name})', { name: inherited.name }) : t('Comme la dernière fois ({name})', { name: inherited.name })) : t('Par défaut ({name})', { name: defaultName })}</option>
     <optgroup label={t('Formats prédéfinis')}>
       {#each templates.filter((x) => x.builtin) as tpl (tpl.id)}<option value={tpl.id}>{tpl.name}</option>{/each}

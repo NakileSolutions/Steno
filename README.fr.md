@@ -35,7 +35,11 @@ propose un message à coller dans le chat de l'appel. Détails dans
 
 - **Écoute manuelle** : rien n'est enregistré sans votre action. Quand un appel commence dans
   une app de visio, Sténo le propose ; vous démarrez depuis la barre de menu, ⌃⌥S (Ctrl+Alt+S
-  sous Linux) ou la fenêtre. Arrêt en un clic, au raccourci ou à la voix (« *OK Sténo, arrête l'écoute* »).
+  sous Linux) ou la fenêtre. Arrêt en un clic, au raccourci ou à la voix (« *OK Sténo, arrête l'écoute* ») :
+  l'écoute s'arrête aussitôt. Sténo propose ensuite d'ajouter contexte et documents, et de rédiger
+  le compte rendu maintenant ou plus tard ; sa fenêtre passe au premier plan quand l'arrêt vient
+  d'ailleurs (barre de menu, îlot, raccourci, voix). Elle peut être désactivée, et une réunion
+  confidentielle ne l'affiche pas.
 - **Transcription en direct** sur votre ordinateur, avec votre voix (« Moi », micro) séparée de celle des
   autres (son de l'app de l'appel). Pause, micro coupé dans Sténo, suppression d'une phrase,
   filtre des phrases inventées sur du bruit. Votre vocabulaire (noms de services, d'équipe, de produits)
@@ -70,8 +74,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   avec une priorité plus basse que la transcription.
 - **Contexte et documents** : texte libre et documents joints (PDF, Excel, CSV, Word,
   Markdown… ; pas de PDF chiffré) pour orienter le compte rendu ; une section « ⚠️ Changements
-  importants » signale ce qui contredit le contexte. Un délai après la réunion laisse le temps
-  de les ajouter.
+  importants » signale ce qui contredit le contexte. Le compte rendu est rédigé quand vous le
+  demandez. Réglages → Comptes rendus permet de le faire rédiger seul, tout de suite ou après un
+  délai qui laisse le temps de les ajouter.
 - **Préparation des réunions** : réunions à venir (prévues dans Sténo ou lues dans le
   calendrier : Calendrier de macOS ; sous Linux, GNOME Agenda / Evolution, comptes en ligne
   Google ou Microsoft 365, ou fichiers et adresses `.ics`), participants invités pour nommer les intervenants, et préparation

@@ -428,7 +428,7 @@ impl Session {
             self.flush_aside();
         }
         if self.end_at.map(|t| now >= t).unwrap_or(false)
-            && let Err(e) = self.end_meeting().await
+            && let Err(e) = self.stop_by_user().await
         {
             tracing::error!("fin de réunion : {e:#}");
         }

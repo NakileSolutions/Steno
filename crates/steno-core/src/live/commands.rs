@@ -27,7 +27,7 @@ impl Session {
                 let _ = reply.send(r);
             }
             LiveCmd::Stop { reply } => {
-                let _ = reply.send(self.end_meeting().await);
+                let _ = reply.send(self.stop_by_user().await);
             }
             LiveCmd::Aside(on) => self.set_aside(on),
             LiveCmd::ToggleAside => self.set_aside(!self.aside),

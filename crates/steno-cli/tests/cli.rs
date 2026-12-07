@@ -404,6 +404,11 @@ fn steno_file_merged_into_a_meeting_of_another_install() {
             .unwrap();
         }
     }
+    // A merge queues a summary only for a recipient who has them written automatically.
+    let team = dir.join("team.toml");
+    std::fs::write(&team, "[report]\nauto_summary = true\n").unwrap();
+    let out = steno(&other).args(["settings", "import", team.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let import = |args: &[&str]| steno(&other).args(["import", file.to_str().unwrap()]).args(args).output().unwrap();
     // With a project or as confidential: not for a merge.
     assert!(!import(&["--merge-into", target, "--project", "1"]).status.success());

@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "live_state",
     "start_meeting",
     "stop_meeting",
+    "take_stop_prompt",
     "set_aside",
     "set_live_confidential",
     "ask",
@@ -321,6 +322,7 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
             ok(core.start_meeting_in(a.opt("title")?, a.opt("inPerson")?.unwrap_or(false), a.opt("projectId")?).await.map_err(e)?)
         }
         "stop_meeting" => ok(core.stop_meeting().await.map_err(e)?),
+        "take_stop_prompt" => ok(core.take_stop_prompt().map_err(e)?),
         "set_aside" => {
             core.set_aside(a.get("on")?);
             ok(())

@@ -177,7 +177,7 @@
           {/each}
         </fieldset>
         <p class="faint small">
-          {t('Les phrases présentes des deux côtés ne sont gardées qu’une fois ; les actions, décisions et liens nouveaux sont ajoutés, puis un nouveau compte rendu est rédigé. Rien de votre réunion n’est retiré.')}
+          {t('Les phrases présentes des deux côtés ne sont gardées qu’une fois ; les actions, décisions et liens nouveaux sont ajoutés. Rien de votre réunion n’est retiré. Avec la rédaction automatique, un nouveau compte rendu est rédigé ; sinon, régénérez-le quand vous voulez.')}
         </p>
         {#if chosen}
           <p class="small" role="status">

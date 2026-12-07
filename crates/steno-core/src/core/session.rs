@@ -99,6 +99,13 @@ impl Core {
         rx.await.context("session en direct arrêtée")?
     }
 
+    /// The meeting whose stop window is to be shown, once: `None` when the user did not just stop
+    /// one, or it is gone or confidential by now.
+    pub fn take_stop_prompt(&self) -> Result<Option<String>> {
+        let Some(id) = self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()).take() else { return Ok(None) };
+        Ok(self.inner.db.get_meeting(&id)?.filter(|m| !m.confidential && m.status != "live").map(|m| m.id))
+    }
+
     /// Aside on or off. No effect outside a meeting, and a meeting always starts out of aside.
     pub fn set_aside(&self, on: bool) {
         self.inner.send_live(LiveCmd::Aside(on));

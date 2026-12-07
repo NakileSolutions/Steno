@@ -69,12 +69,13 @@ test('réunion complète : écoute manuelle, demandes, compte rendu, corrélatio
   await dlg.getByLabel('Format du compte rendu').selectOption('daily');
   await dlg.getByRole('button', { name: 'Terminé' }).click();
   await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-  await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
 
-  // Compte rendu : la page de la réunion s'ouvre avec le délai laissé pour le contexte.
+  // The meeting ends at once; the window then offers to write the summary (nothing automatic).
+  const ended = page.getByRole('dialog', { name: 'Réunion terminée' });
+  await expect(ended.getByLabel('Contexte')).toHaveValue('Daily ORION : suivre le verrou de créneau.', { timeout: 30_000 });
+  await ended.getByRole('button', { name: 'Rédiger maintenant' }).click();
+  await expect(ended).toBeHidden();
   const detail = page.getByRole('region', { name: 'Détail de la réunion' });
-  await expect(detail.getByRole('heading', { name: /Rédaction du compte rendu dans/ })).toBeVisible({ timeout: 30_000 });
-  await detail.getByRole('button', { name: 'Rédiger maintenant' }).click();
   await openMeeting(page, /Daily ORION/);
   await expect(detail.getByTitle('Appel Teams')).toBeVisible();
   const report = detail.locator('article.report');

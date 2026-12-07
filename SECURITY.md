@@ -101,8 +101,8 @@ tag or the latest `main`.
 
 - Only **text** (transcript excerpts, notes, context, text of attached documents) is sent, and
   only to the **AI agent CLI you chose**, which forwards it to its vendor under its own terms.
-  This happens: when you ask (spoken or typed command), at the end of the meeting (summary),
-  and for correlation if it is enabled.
+  This happens: when you ask (spoken or typed command, writing a summary), after a meeting if you
+  turned automatic summaries on, and for correlation if it is enabled.
 - **Confidential meeting** (or project): no AI call that leaves the computer, neither search nor
   summary; its excerpts are never used as context for questions about past meetings, and the
   local MCP server (`steno mcp`, opened read-only) neither lists nor returns it. With a local

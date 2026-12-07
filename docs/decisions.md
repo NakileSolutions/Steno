@@ -101,3 +101,46 @@ folder at the operating system level was not studied.
 ### Related
 
 Issue #895, pull request #918. Decided by the maintainer.
+
+---
+
+## D-003 — Stopping ends the meeting, and the summary is written on request
+
+- **Date**: 2026-12-07
+- **Status**: implemented (#930)
+- **Replaces**: `PLAN.md` §7.1 title and trigger ("end of meeting, always"), and in the table of
+  voice commands of `PLAN.md`, "`stop` (stops listening and starts the report)"
+
+### Context
+
+The optional context window opened before the stop, only from the main window, and offered to
+keep listening. A stop from the menu bar, the island, a shortcut or the voice showed nothing. The
+summary was always written on its own, after a delay of one minute by default.
+
+### Decision
+
+1. A stop ends the meeting at once, whatever the control. The context window (context, documents,
+   format) comes after it and offers to write the summary now or later.
+2. The window is shown by default and can be turned off. After a stop made outside the main
+   window, Sténo brings that window to the front. Quitting the app, a shutdown and crash recovery
+   do not show it.
+3. By default the summary is not written on its own. Immediate and delayed writing remain as
+   choices.
+4. An existing install whose delay is still the former default (60 s) moves to writing on request
+   and gets the window; another delay is kept, with automatic writing.
+
+A confidential meeting still shows no context window (D-001), and its summary by the local model
+follows the same setting.
+
+### Consequences
+
+- Correlation, automatic export, the project status and proposed speaker names follow a written
+  summary: a meeting whose summary is never asked for gets none of them.
+- `README.md`, `README.fr.md`, `SECURITY.md` and `docs/contracts.md` are updated by the same pull
+  request.
+- The release notes say that summaries are now written on request, and where to turn automatic
+  writing back on (Settings → Summaries).
+
+### Related
+
+Decided by the maintainer.

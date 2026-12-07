@@ -341,6 +341,8 @@ export const api = {
   startMeeting: (title?: string, inPerson = false, projectId?: number | null) =>
     call<Meeting>('start_meeting', startMeetingArgs(title, inPerson, projectId)),
   stopMeeting: () => call<null>('stop_meeting'),
+  /** The meeting whose window after a stop is to be shown, once. */
+  takeStopPrompt: () => call<string | null>('take_stop_prompt'),
   setAside: (on: boolean) => call<null>('set_aside', { on }),
   setMicMuted: (on: boolean) => call<null>('set_mic_muted', { on }),
   setLiveConfidential: (on: boolean) => call<null>('set_live_confidential', { on }),

@@ -4,6 +4,9 @@ import { expect, test, type Page } from '@playwright/test';
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Navigation principale' });
 const main = (page: Page) => page.locator('main.content');
 
+/** The window shown once listening has stopped. */
+const stopWindow = (page: Page) => page.getByRole('dialog', { name: 'Réunion terminée' });
+
 async function open(page: Page, route = '/meetings') {
   await page.goto(`/#${route}`);
   await expect(nav(page).getByRole('link', { name: 'Réunions', exact: true })).toBeVisible();
@@ -323,17 +326,32 @@ test.describe('écoute', () => {
     await expect(nav(page).getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
     await expect(live.getByText('On attaque le ticket APP-1260')).toBeVisible({ timeout: 8000 });
 
-    // « Sténo, arrête l'écoute » : la réunion se termine.
+    // « Sténo, arrête l'écoute » : la réunion se termine, puis la fenêtre propose le compte rendu.
     await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, arrête l’écoute.'));
-    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
-    await expect(live.getByText(/Traitement/).first()).toBeVisible();
-    // Stopped by voice, without touching the window: screen readers are told (#288).
-    await expect(live.locator('.sr-only[role="status"]:not([data-request-status])')).toHaveText('Écoute arrêtée : compte rendu en préparation.');
-    await expect(live.getByText('Appel Teams détecté :')).toBeVisible({ timeout: 8000 });
-    await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
-    await page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Refinement ORION/ }).click();
+    await expect(stopWindow(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/meetings\/./);
+    await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
+    await expect(main(page).getByRole('button', { name: 'Générer le compte rendu', exact: true })).toBeVisible();
     await page.getByRole('tab', { name: /Demandes/ }).click();
     await expect(page.getByText('Arrêt de l’écoute')).toBeVisible();
+    await nav(page).getByRole('link', { name: 'En direct', exact: true }).click();
+    await expect(live.getByText('Appel Teams détecté :')).toBeVisible({ timeout: 8000 });
+  });
+
+  // Without the window, the Live screen stays: screen readers are told of the stop there (#288).
+  test('window after a stop turned off: a voice stop is announced on the Live screen', async ({ page }) => {
+    await open(page, '/settings?section=reports');
+    await page.getByRole('switch', { name: /Proposer contexte, documents et format à l’arrêt/ }).uncheck();
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+    await nav(page).getByRole('link', { name: 'En direct', exact: true }).click();
+    const live = main(page);
+    await live.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __stenoMock: { say(t: string): boolean } }).__stenoMock.say('Sténo, arrête l’écoute.'));
+    await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
+    await expect(live.locator('.sr-only[role="status"]:not([data-request-status])')).toHaveText('Écoute arrêtée.');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
   test('arrêt par le bouton et demande tapée refusée si elle publie', async ({ page }) => {
@@ -347,8 +365,12 @@ test.describe('écoute', () => {
     await expect(card.getByText('Refusée', { exact: true })).toBeVisible();
     await expect(live.getByRole('status').and(live.locator('[data-request-status]'))).toHaveText('Demande refusée : Poste ça sur Slack');
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-    await expect(live.getByText(/Traitement/).first()).toBeVisible();
+    await expect(stopWindow(page)).toBeVisible();
+    await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
     await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
+    // Nothing is being written: the meeting is not "processing" and offers to write the summary.
+    await expect(main(page).getByText(/Traitement/)).toHaveCount(0);
+    await expect(main(page).getByRole('button', { name: 'Générer le compte rendu', exact: true })).toBeVisible();
   });
 
   test('live feed: screen readers are told when the answer to a question arrives (#289)', async ({ page }) => {
@@ -787,9 +809,8 @@ test.describe('apps de visio', () => {
     await expect(live.getByRole('heading', { name: 'Huddle dans #equipe-flotte' })).toBeVisible();
     await expect(live.getByRole('meter', { name: 'Slack' })).toBeVisible();
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-    // L'arrêt ouvre la page de la réunion : rédaction différée, « Rédiger maintenant ».
-    await expect(page.getByRole('heading', { name: /Rédaction du compte rendu dans/ })).toBeVisible();
-    await page.getByRole('button', { name: 'Rédiger maintenant' }).click();
+    // L'arrêt ouvre la page de la réunion et la fenêtre : « Rédiger maintenant ».
+    await stopWindow(page).getByRole('button', { name: 'Rédiger maintenant' }).click();
     await expect(page.locator('article.report')).toBeVisible({ timeout: 8000 });
     await open(page, '/live');
     await expect(live.getByText('Appel Slack détecté : Huddle dans #equipe-flotte')).toBeVisible({ timeout: 8000 });
@@ -892,9 +913,11 @@ test.describe('panneau de barre de menu', () => {
     await expect(page.locator('.recent').getByText('cherche le runbook de ms-pricing')).toBeVisible();
 
     await page.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-    await expect(page.getByText('Compte rendu en préparation…')).toBeVisible();
+    await expect(page.getByText('Fin de l’écoute…')).toBeVisible();
+    // The main window did not exist at the stop: it shows the window once it opens.
     await page.getByRole('button', { name: 'Ouvrir Sténo' }).click();
-    await expect(page).toHaveURL(/#\/meetings/);
+    await expect(stopWindow(page)).toBeVisible();
+    await expect(page).toHaveURL(/#\/meetings\/./);
   });
 
   // Started from the panel, the main window may never open: the reminder must show here too (#453).
@@ -960,7 +983,7 @@ test('contexte, documents et format perso pendant la réunion ; arrêt en un cli
   await live.getByRole('button', { name: 'Contexte' }).click();
   const dlg = page.getByRole('dialog', { name: 'Contexte du compte rendu' });
   await expect(dlg).toBeVisible();
-  await expect(dlg).toHaveAccessibleDescription('Pris en compte à la rédaction du compte rendu, en fin de réunion.');
+  await expect(dlg).toHaveAccessibleDescription('Pris en compte à la rédaction du compte rendu, après la réunion.');
   await dlg.getByLabel('Contexte').fill('Point Nova : surveiller la TVA belge.');
   await dlg.locator('input[type=file]').setInputFiles({ name: 'regles-tva.md', mimeType: 'text/markdown', buffer: Buffer.from('TVA Belgique : 19 %') });
   await expect(dlg.getByText('regles-tva.md')).toBeVisible();
@@ -978,33 +1001,39 @@ test('contexte, documents et format perso pendant la réunion ; arrêt en un cli
   await live.getByRole('button', { name: 'Contexte' }).click();
   await expect(dlg.getByLabel('Contexte')).toHaveValue('Point Nova : surveiller la TVA belge.');
   await dlg.getByRole('button', { name: 'Terminé' }).click();
-  // Par défaut, l'arrêt se fait en un clic, sans fenêtre.
+  // The stop is immediate; the window comes after it, with what was prepared during the meeting.
   await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-  await expect(page.getByRole('dialog', { name: 'Arrêter l’écoute' })).toHaveCount(0);
-  await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
+  const ended = stopWindow(page);
+  await expect(ended).toBeVisible();
+  await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible();
+  await expect(ended).toHaveAccessibleDescription(/^L’écoute est arrêtée\. Rien n’est obligatoire/);
+  await expect(ended.getByLabel('Contexte')).toHaveValue('Point Nova : surveiller la TVA belge.');
+  await expect(ended.getByText('regles-tva.md')).toBeVisible();
+  // What the window changes shows on the meeting page behind it once it closes.
+  await ended.getByLabel('Contexte').fill('Point Nova : TVA belge corrigée.');
+  await ended.getByRole('button', { name: 'Plus tard' }).click();
+  await expect(main(page).getByLabel('Contexte', { exact: false })).toHaveValue('Point Nova : TVA belge corrigée.');
 });
 
-test('option : fenêtre de contexte à l’arrêt, Entrée pour arrêter directement', async ({ page }) => {
-  await open(page, '/settings?section=reports');
-  await page.getByRole('switch', { name: /Proposer contexte, documents et format à l’arrêt/ }).check();
-  await page.getByRole('button', { name: 'Enregistrer' }).click();
+test('window after a stop: Enter writes nothing, and it can be turned off', async ({ page }) => {
   await open(page, '/live');
   await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
-  const live = main(page);
-  const dlg = page.getByRole('dialog', { name: 'Arrêter l’écoute' });
-  // The sidebar button, from another screen, proposes it too (#478).
+  // The sidebar button, from another screen, opens it too (#478).
   await nav(page).getByRole('link', { name: 'Réunions', exact: true }).click();
   await nav(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
-  await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
-  await dlg.getByRole('button', { name: 'Continuer l’écoute' }).click();
-  await expect(dlg).toBeHidden();
-  await nav(page).locator('a.live-card').click();
-  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-  await expect(dlg.getByRole('button', { name: 'Arrêter et rédiger' })).toBeFocused();
-  await expect(dlg).toHaveAccessibleDescription(/^Rien n’est obligatoire/);
+  const dlg = stopWindow(page);
+  await expect(dlg.getByRole('button', { name: 'Plus tard' })).toBeFocused();
+  await expect(dlg.getByRole('button', { name: 'Continuer l’écoute' })).toHaveCount(0);
+  await dlg.getByLabel('Ne plus proposer').check();
+  await dlg.getByRole('button', { name: 'Plus tard' }).focus();
   await page.keyboard.press('Enter');
-  await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/meetings\/./);
+  await expect(dlg).toBeHidden();
+  await expect(main(page).getByRole('button', { name: 'Générer le compte rendu', exact: true })).toBeVisible();
+  // "Ne plus proposer": the next stop shows no window.
+  await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+  await nav(page).getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('réglages : formats de compte rendu perso', async ({ page }) => {
@@ -1707,10 +1736,17 @@ test.describe('quota de l’agent épuisé', () => {
   type Mock = { __stenoMock: { quota(id: string, minutes?: number, agent?: string): void } };
 
   test('le compte rendu attend le quota ; « Réessayer maintenant » le relance', async ({ page }) => {
-    await open(page, '/live');
-    await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+    await open(page, '/settings?section=reports');
+    await page.getByLabel('Délai avant la rédaction').selectOption({ label: '1 minute' });
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible();
+    await nav(page).getByRole('link', { name: 'En direct', exact: true }).click();
+    await main(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
     const live = main(page);
     await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+    // Automatic writing: the window announces the countdown, "Plus tard" leaves it running.
+    await expect(stopWindow(page)).toHaveAccessibleDescription(/rédigé automatiquement/);
+    await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
     await expect(page.getByRole('heading', { name: /Rédaction du compte rendu dans/ })).toBeVisible();
     const id = decodeURIComponent(new URL(page.url()).hash.split('/meetings/')[1].split('?')[0]);
     await page.evaluate((id) => (window as unknown as Mock).__stenoMock.quota(id, 30), id);

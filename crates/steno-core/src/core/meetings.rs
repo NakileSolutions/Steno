@@ -22,6 +22,8 @@ impl Core {
     /// export (`Inner::settle`).
     pub fn set_confidential(&self, id: &str, on: bool) -> Result<()> {
         let was_confidential = self.inner.db.get_meeting(id)?.is_some_and(|m| m.confidential);
+        // Read before the switch cancels it.
+        let summary_coming = self.inner.db.has_job(JobKind::Report, id, &["pending", "running"])? || self.inner.db.summary_asked(id)?;
         let withdrawn = self.inner.db.change_confidentiality(id, on)?;
         self.inner.settle(&withdrawn);
         // Going back (misclick): the summary cancelled by the switch to confidential is restarted.
@@ -41,9 +43,11 @@ impl Core {
             self.inner.db.enqueue_job(JobKind::Export, Some(id), &serde_json::json!({}))?;
             self.inner.jobs_notify.notify_one();
         }
-        // Made confidential once ended, without a summary yet: the local AI writes it (D-001). One
-        // being listened to gets it when it ends; a diarization queues it when it is done.
+        // Made confidential once ended, without a summary yet: the local AI writes it (D-001), when
+        // summaries are automatic or one was on its way. One being listened to gets it when it
+        // ends; a diarization queues it when it is done.
         if on
+            && (summary_coming || self.inner.settings().report.auto_summary)
             && self.inner.confidential_local_summary()
             && let Some(m) = self.inner.db.get_meeting(id)?
             && matches!(m.status.as_str(), "ended" | "processing" | "done" | "error")
@@ -148,6 +152,7 @@ impl Core {
     pub fn regenerate_report(&self, id: &str) -> Result<()> {
         // A confidential meeting: the local AI only, when it is on and ready (D-001).
         let outcome = self.inner.db.queue_report_again(id, self.inner.confidential_local_summary())?;
+        self.release_summary_hold(id);
         tracing::info!(meeting = id, ?outcome, "summary asked again");
         self.inner.jobs_notify.notify_one();
         // The delay or quota banner goes at once.
@@ -242,15 +247,23 @@ impl Core {
         Ok(())
     }
 
-    /// « Rédiger maintenant » : le compte rendu part sans attendre la fin du délai de contexte.
+    fn release_summary_hold(&self, id: &str) {
+        self.inner.summary_holds.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+
+    /// "Write now": the summary starts without waiting for the context delay, or is queued when
+    /// nothing was to write it (manual writing); during the diarization, it follows it.
     /// "Try again now": a summary or a correlation waiting for the agent's quota starts at once.
     pub fn report_now(&self, id: &str) -> Result<()> {
         self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         if self.inner.db.quota_wait(id)?.is_some_and(|q| q.kind == JobKind::Correlate) {
             self.inner.db.set_job_start(JobKind::Correlate, id, None)?;
-        } else if self.inner.db.set_job_start(JobKind::Report, id, None)? == 0 {
-            self.inner.report_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
+        } else if self.inner.db.set_job_start(JobKind::Report, id, None)? == 0
+            && !self.inner.db.has_job(JobKind::Report, id, &["running"])?
+        {
+            self.inner.db.queue_report_again(id, self.inner.confidential_local_summary())?;
         }
+        self.release_summary_hold(id);
         self.inner.jobs_notify.notify_one();
         self.inner.emit(CoreEvent::MeetingsChanged);
         Ok(())

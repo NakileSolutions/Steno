@@ -16,6 +16,29 @@ pub(crate) enum ReportQueueOutcome {
     Enqueued,
     /// The summary job already waiting (context delay, agent quota, local AI) starts now.
     Promoted,
+    /// The meeting is still being diarized: the summary is queued as soon as that ends.
+    AfterDiarization,
+}
+
+/// Payload field of a `diarize` job: the user asked for the summary while it was waiting or
+/// running, so the summary follows it, whatever `report.auto_summary` says.
+const SUMMARY_ASKED: &str = "summary";
+
+/// Queues the summary the user asked for during the diarization, or starts at once the one that
+/// is already waiting.
+fn queue_asked_summary(t: &Transaction<'_>, meeting_id: &str) -> rusqlite::Result<()> {
+    t.execute(
+        "UPDATE jobs SET not_before=NULL WHERE type=?1 AND meeting_id=?2 AND status='pending'",
+        params![JobKind::Report, meeting_id],
+    )?;
+    t.execute(
+        "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) \
+         SELECT ?1, ?2, '{}', 'pending', 0, ?3 \
+         WHERE EXISTS (SELECT 1 FROM meetings WHERE id=?2) \
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE type=?1 AND meeting_id=?2 AND status IN ('pending','running'))",
+        params![JobKind::Report, meeting_id, now_iso()],
+    )?;
+    Ok(())
 }
 
 /// Jobs left `running` by a process that stopped ([`Db::recover_jobs`]).
@@ -56,6 +79,17 @@ fn end_claim(t: &Transaction<'_>, job: &Job, status: &str, error: Option<&str>) 
     if n > 0 && status == "error" && job.kind == JobKind::Report {
         settle_summary_wait(t, job.meeting_id.as_deref())?;
     }
+    // Read from the row, not from the claimed job: asked while it was running.
+    if n > 0
+        && status != "cancelled"
+        && job.kind == JobKind::Diarize
+        && let Some(mid) = job.meeting_id.as_deref()
+        && t.query_row(&format!("SELECT 1 FROM jobs WHERE id=?1 AND json_extract(payload, '$.{SUMMARY_ASKED}')"), [job.id], |_| Ok(()))
+            .optional()?
+            .is_some()
+    {
+        queue_asked_summary(t, mid)?;
+    }
     Ok(n > 0)
 }
 
@@ -68,6 +102,19 @@ fn settle_summary_wait(t: &Transaction<'_>, meeting_id: Option<&str>) -> rusqlit
         [meeting_id],
     )?;
     Ok(n > 0)
+}
+
+fn summary_asked(c: &rusqlite::Connection, meeting_id: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        &format!(
+            "SELECT 1 FROM jobs WHERE type=?1 AND meeting_id=?2 AND status IN ('pending','running') \
+             AND json_extract(payload, '$.{SUMMARY_ASKED}') LIMIT 1"
+        ),
+        params![JobKind::Diarize, meeting_id],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|o| o.is_some())
 }
 
 impl Db {
@@ -231,8 +278,24 @@ impl Db {
                  AND (status='running' OR (status='pending' AND (not_before IS NULL OR not_before <= ?2))) ORDER BY type"
             ))?;
             let rows = st.query_map(params![meeting_id, utc_now()], |r| r.get(0))?;
-            rows.collect()
+            let mut running: Vec<JobKind> = rows.collect::<rusqlite::Result<_>>()?;
+            // Asked during the diarization: in preparation too.
+            if !running.contains(&JobKind::Report) && summary_asked(c, meeting_id)? {
+                running.push(JobKind::Report);
+            }
+            Ok(running)
         })
+    }
+
+    /// The user asked for the summary of a meeting still being diarized.
+    pub(crate) fn summary_asked(&self, meeting_id: &str) -> Result<bool> {
+        self.with(|c| summary_asked(c, meeting_id))
+    }
+
+    /// No summary is to come for an ended meeting: it is done. `true` when its status changed.
+    pub(crate) fn settle_without_summary(&self, meeting_id: &str) -> Result<bool> {
+        let n = self.with(|c| c.execute("UPDATE meetings SET status='done' WHERE id=?1 AND status='ended'", [meeting_id]))?;
+        Ok(n > 0)
     }
 
     /// The meeting's last summary or correlation, with its error as recorded, when it failed.
@@ -325,6 +388,12 @@ impl Db {
                 given_up.iter().filter(|j| j.kind == JobKind::Diarize).filter_map(|j| j.meeting_id.clone()).collect();
             let mut out = Vec::with_capacity(given_up.len());
             for job in given_up {
+                if job.kind == JobKind::Diarize
+                    && job.payload.get(SUMMARY_ASKED).and_then(serde_json::Value::as_bool) == Some(true)
+                    && let Some(mid) = job.meeting_id.as_deref()
+                {
+                    queue_asked_summary(t, mid)?;
+                }
                 let meeting_settled = match (job.kind, job.meeting_id.as_deref()) {
                     (JobKind::Report, Some(mid)) => {
                         let queued = t
@@ -409,6 +478,17 @@ impl Db {
                     params![JobKind::Report, meeting_id],
                 )?;
                 return Ok(ReportQueueOutcome::Promoted);
+            }
+            // Written from the final transcript and speakers: after the diarization.
+            let diarizing = t.execute(
+                &format!(
+                    "UPDATE jobs SET payload=json_set(payload, '$.{SUMMARY_ASKED}', json('true')) \
+                     WHERE type=?1 AND meeting_id=?2 AND status IN ('pending','running')"
+                ),
+                params![JobKind::Diarize, meeting_id],
+            )?;
+            if diarizing > 0 {
+                return Ok(ReportQueueOutcome::AfterDiarization);
             }
             t.execute(
                 "INSERT INTO jobs (type, meeting_id, payload, status, attempts, created_at) VALUES (?1,?2,'{}','pending',0,?3)",

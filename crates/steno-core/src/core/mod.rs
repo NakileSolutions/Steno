@@ -81,9 +81,11 @@ pub(crate) struct Inner {
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
     /// Agent runs in flight (see `run_scope`).
     pub(super) runs: Mutex<run_scope::ActiveRuns>,
-    /// Réunions dont le compte rendu doit partir sans attendre (« Rédiger maintenant » cliqué
-    /// avant que la tâche de rédaction n'existe).
-    pub report_now: Mutex<std::collections::HashSet<String>>,
+    /// Meetings whose immediate automatic summary waits for the user to be done with the window
+    /// shown after the stop: meeting id and the UTC time it starts anyway.
+    pub(crate) summary_holds: Mutex<HashMap<String, String>>,
+    /// Meeting whose stop window the interface has yet to show (`take_stop_prompt`).
+    pub(crate) stop_prompt: Mutex<Option<String>>,
     /// État des mises à jour (voir `updates`).
     pub update: Mutex<crate::updates::UpdateStatus>,
     /// Derniers événements du calendrier reçus du sidecar.
@@ -387,6 +389,9 @@ impl std::fmt::Debug for Core {
 
 impl Core {
     pub fn new(db: Db, opts: CoreOptions) -> Result<Core> {
+        if let Err(e) = Settings::upgrade(&db) {
+            tracing::warn!("saved settings not upgraded: {e:#}");
+        }
         let settings = Settings::load(&db)?;
         let settings_rev = db.get_runtime(SETTINGS_REV)?.map(|(v, _)| v);
         let (tx, _) = broadcast::channel(1024);
@@ -402,7 +407,8 @@ impl Core {
                 drainer: OnceLock::new(),
                 cancels: Mutex::new(HashMap::new()),
                 runs: Mutex::default(),
-                report_now: Mutex::new(Default::default()),
+                summary_holds: Mutex::default(),
+                stop_prompt: Mutex::default(),
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),
                 local_download: Mutex::new(None),
@@ -508,6 +514,14 @@ impl Core {
         *self.inner.settings_rev.lock().unwrap_or_else(|e| e.into_inner()) = Some(rev);
         self.inner.apply_settings(s.clone());
         Ok(s)
+    }
+
+    /// Tests of what follows an automatic summary: writes them as before it was a choice.
+    #[cfg(test)]
+    pub(crate) fn write_summaries_automatically(&self) {
+        let mut s = self.settings();
+        s.report.auto_summary = true;
+        self.save_settings(s).unwrap();
     }
 
     pub fn export_settings(&self) -> Result<String> {

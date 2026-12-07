@@ -123,7 +123,25 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
 - `jobs.type = 'report'`: `regenerate_report` never queues a second one for a meeting. A `report`
   still `pending` (context delay, agent quota, local AI) starts at once, with the current settings
   (its `origin` goes); one `running` refuses the call (« un compte rendu est déjà en cours de
-  rédaction »), and so does a `planned` or `live` meeting.
+  rédaction »), and so does a `planned` or `live` meeting. While the meeting's `diarize` job is
+  `pending` or `running`, the call marks it (payload `summary: true`) and the summary is queued as
+  that job ends, however it ends.
+- **When a summary is queued without being asked**: only with `report.auto_summary` (§4). After
+  the end of a meeting (or after its `diarize` job), with `not_before` = end + `context_delay_s`;
+  after a merge of a `.steno` file; when an ended meeting without a summary is made confidential
+  and the local AI is ready. Without it, nothing writes a summary: an ended meeting is `done`
+  (after its diarization, which still runs, `ended` meanwhile), the "meeting ended" notification
+  offers to write one, and `report_now` or `regenerate_report` queue it. A summary already on its
+  way (queued, or asked during the diarization) is kept when the meeting is made confidential, and
+  written by the local AI. Everything that follows a summary (correlation, automatic export,
+  project status, proposed speaker names) happens only once one is written.
+- **Window after a stop** (`report.ask_context_on_stop`, §4): when the user stops listening
+  (`stop_meeting` from any window, the shortcut, the voice command), never on a shutdown, a quit
+  or the recovery of a crash, and never for a confidential meeting, the core keeps the meeting's
+  id until `take_stop_prompt` and emits `steno://stop-prompt`. The desktop app then shows the main
+  window (creating it if needed). A new meeting drops the request. With `auto_summary` and a
+  delay of 0, the summary waits for `report_now` for 10 minutes at most, so that the window can
+  be used.
 - **Overdue actions reminder**: when listening starts in a meeting of a project (or a meeting
   being listened to is attached to one), a notification lists its overdue open actions (due date
   `YYYY-MM-DD` before today, not from confidential meetings; free-text due dates never count),
@@ -704,8 +722,9 @@ Structure (default values):
                "launch_at_login": true,    // desktop app: start at login (null until chosen)
                "slash_search": true },     // the "/" key alone jumps to the search field
   "report": { "default_template": "standard",   // format used when the meeting picks none
-              "ask_context_on_stop": false,      // context window on stop (otherwise one-click stop)
-              "context_delay_s": 60,             // delay before writing, to add context (0 = immediate)
+              "ask_context_on_stop": true,       // after a stop by the user: window with context, documents, format
+              "auto_summary": false,             // write the summary on its own after the meeting
+              "context_delay_s": 60,             // with auto_summary: delay before writing (0 = immediate)
               "templates": [ { "id": "perso-note-comex", "name": "Note COMEX", "instructions": "…" } ] },
   "updates": { "check": true,           // check for new versions (at start, then every 6 h)
                "auto_install": false }  // install automatically outside meetings (manual restart)
@@ -736,6 +755,10 @@ Structure (default values):
   agent), still read if `tiers.*.model` is empty.
 - Ranges applied on save (a value outside is brought back into it): `agent.max_parallel` 1 to 8,
   `audio.silence_ms` 500 to 3000, `report.context_delay_s` at most 600.
+- `report.auto_summary` (default `false`): see "When a summary is queued without being asked"
+  (§1). Settings saved before it existed are upgraded once, when the core opens the database:
+  with `context_delay_s` at the former default (60, or absent), `auto_summary = false` and
+  `ask_context_on_stop = true`; with any other delay, `auto_summary = true` and the rest is kept.
 - `voice.feedback`: `none | system | headset`. `voice.feedback_device`: UID of the output where
   the cue plays (`null` = default output; `headset` with no device chosen = the default output if
   it is a headset, otherwise nothing).
@@ -817,6 +840,9 @@ Structure (default values):
   `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
   `profile.language` and `privacy.consent_message` included: a team shares its interface language
   and the wording of its consent message (write it without a personal name).
+  A team file without `report.auto_summary` (an older export, or written by hand): with
+  `report.context_delay_s = 60`, the former default, neither it nor
+  `report.ask_context_on_stop` is applied; with another delay, `auto_summary` becomes `true`.
   Team import (`import_settings`) also keeps the user's own security choices:
   `agent.custom_command`, `agent.allow_api_key`, `updates.auto_install`, `agent.provider` and
   `agent.tiers.*.agent` (plus that usage's `model` and `effort` when the team uses another
@@ -1147,12 +1173,13 @@ type LocalModelStatus = { active: string; models: LocalModelEntry[]; helper: boo
 | `update_note` | `id: number, text` | `null` |
 | `delete_note` | `id: number` | `null` |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
-| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (without the documents' text; `report_at`: UTC time when writing starts if it is still waiting; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota` (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
+| `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (without the documents' text; `report_at`: UTC time when writing starts if it is still waiting; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota`; `report` also while a summary asked for waits for the diarization (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template`: a format's id, `null` = the settings' default format) |
 | `add_context_file` | `id, name, data` (content in base64, 20 MB max) | `ContextFile` `{id, meeting_id, name, kind, size, chars, truncated, added_at}`: text extracted when added (PDF — an encrypted one is refused: its size once decompressed cannot be checked —, xlsx/ods (read cell by cell) — legacy binary `.xls` is refused: save it as `.xlsx` —, csv, docx/odt/rtf/html read in Rust — `textutil` first on macOS —, doc through `antiword` or `catdoc` on Linux, md/txt/json…), 60,000 characters kept. Text files and HTML are read as UTF-8 (a byte order mark dropped), UTF-16 with a byte order mark, or Windows-1252 when they are not UTF-8; an HTML file's `charset` declared in its first kilobyte (UTF-8, Windows-1252, ISO-8859-1) is honoured. Bounded memory: a document that would decompress to more than 200 MB (zip archive, or all the streams of a PDF) is refused, and text beyond 16 MB before tidying is cut (`truncated`) |
 | `delete_context_file` | `fileId` | `null` (like any context change: pushes a pending summary back by at least 30 s) |
 | `retry_with_agent` | `id, agent` | `null`: « Utiliser Codex pour ce compte rendu ? », confirmed by the user: the summary (or else the correlation) waiting for the agent's quota runs now with `agent` (payload `agent`), this once; refused for a confidential meeting or project, an agent that is not installed, `custom`, or the one out of quota |
-| `report_now` | `id` | `null`: writing starts without waiting for the end of the context delay; "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
+| `report_now` | `id` | `null`: "Write now": a summary waiting for the context delay starts at once, and one is queued when none is (as by `regenerate_report`, following the diarization if it is not over; nothing while one is being written); "Try again now": a summary, or else a correlation, waiting for the agent's quota starts at once |
+| `take_stop_prompt` | — | `string \| null`: the id of the meeting whose window after a stop is to be shown, once (§1); `null` when there is none, or the meeting is gone or confidential by now |
 | `get_update_status` | — | `UpdateStatus` `{current, latest, available, url, notes, published_at, checked_at, state, message, source_dir, can_install, prebuilt_fallback, log_path}`; `state`: `idle \| checking \| installing \| installed \| error`. `installed` (waiting for a restart) lasts until Sténo restarts: later checks, failed ones included, keep it and its message (only `latest`, `available`, `url`, `notes`, `published_at`, `checked_at` are refreshed), and the automatic install does not run again |
 | `check_update` | — | `UpdateStatus` after reading the latest published version (public GitHub API, no authentication) |
 | `install_update` | `prebuilt?: boolean` | `null`: starts the update in the background: from source (tag `v<version>`, fast-forward on `main` or detached tag, then `make install`, run at low priority: `nice -n 19`, plus `ionice -c 3` on Linux; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) if Sténo was built here, otherwise the verified prebuilt version (embedded `scripts/install.sh`). Refused during a meeting. Source blocked (changes, another branch, missing tools): refused, except `prebuilt: true` when `UpdateStatus.prebuilt_fallback` (the user confirmed the replacement by the prebuilt version). Progress through `steno://update` |
@@ -1433,8 +1460,9 @@ to by both. Rules (`crates/steno-core/src/share/merge.rs`), the data in one tran
   (merged before, or new in it), with the labels given the first time; nothing of the meeting is
   removed, whether it came from the user or from an earlier merge.
 - Then, when sentences, decisions or actions were added, a new summary is queued exactly as
-  `regenerate_report` queues one: for a confidential meeting only when the local AI writes it
-  (D-001), otherwise none (`summary_queued: false`). The merge itself makes no AI call.
+  `regenerate_report` queues one, with `report.auto_summary` only: for a confidential meeting only
+  when the local AI writes it (D-001), otherwise none (`summary_queued: false`). The merge itself
+  makes no AI call.
 
 `SharePreview.merge_candidates` proposes the targets of a meeting file that is not here yet: the
 user's meetings, neither planned nor live, whose span (`started_at` to `ended_at`, or `started_at`
@@ -1665,6 +1693,7 @@ unzipped; the archive itself has no manifest.
 | `steno://request` | `Request` (creation and every status change) |
 | `steno://report` | `{ meeting_id: string, version: number }` |
 | `steno://meetings` | `null` (the list changed) |
+| `steno://stop-prompt` | `null`: the user stopped listening and the window after a stop waits (`take_stop_prompt`); the interface also asks when it starts |
 | `steno://update` | `UpdateStatus` (new version, installation in progress, finished or failed) |
 | `steno://navigate` | `{ route: string }` (e.g. `"/meetings/<id>?tab=requests&request=<rid>"`) |
 | `steno://settings` | `Settings` (settings saved: every window and the native menu follow the language, wake word and shortcuts; an open Settings screen shows them, keeping the fields being edited) |

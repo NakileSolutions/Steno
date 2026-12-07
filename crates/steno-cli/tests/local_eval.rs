@@ -271,7 +271,7 @@ async fn evaluate(model: &str) {
     };
     let c = Core::new(Db::open(&home.join("eval.db")).unwrap(), CoreOptions { hook_exe: None, sidecar: Some(sidecar) }).unwrap();
     let mut s = c.settings();
-    s.report.context_delay_s = 0;
+    (s.report.auto_summary, s.report.context_delay_s, s.report.ask_context_on_stop) = (true, 0, false);
     s.profile.language = eval_lang();
     s.agent.provider = "local".into();
     s.agent.local_model = model.into();

@@ -42,7 +42,7 @@ export function liveAnnouncement(prev: LiveSnapshot, next: LiveSnapshot): string
   if (prev.state !== next.state) {
     if (next.state === 'listening') said.push(prev.state === 'paused' ? t('Écoute reprise.') : t('Écoute démarrée.'));
     else if (next.state === 'paused') said.push(t('Écoute mise en pause : rien n’est transcrit jusqu’à la reprise.'));
-    else if (isListening(prev)) said.push(next.state === 'processing' ? t('Écoute arrêtée : compte rendu en préparation.') : t('Écoute arrêtée.'));
+    else if (isListening(prev)) said.push(t('Écoute arrêtée.'));
   }
   if (!audioDown(prev) && audioDown(next)) said.push(t('Audio indisponible : rien n’est transcrit.'));
   else if (audioDown(prev) && isListening(next) && next.sidecar === 'running') said.push(t('Audio rétabli.'));
@@ -263,7 +263,7 @@ export function withLocalizedConsent(s: Settings): Settings {
   return m === s.privacy.consent_message ? s : { ...s, privacy: { ...s.privacy, consent_message: m } };
 }
 
-export const DEFAULT_REPORT_SETTINGS = { default_template: 'standard', ask_context_on_stop: false, context_delay_s: 60, templates: [] };
+export const DEFAULT_REPORT_SETTINGS = { default_template: 'standard', ask_context_on_stop: true, auto_summary: false, context_delay_s: 60, templates: [] };
 
 export function normalizeSettings(input: Settings): Settings {
   let s = normalizeAgentSettings(input);

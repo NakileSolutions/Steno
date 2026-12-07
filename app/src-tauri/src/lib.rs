@@ -281,6 +281,12 @@ fn forward_events(app: tauri::AppHandle, core: Core) {
                     island::refresh(&app, st);
                 }
                 CoreEvent::Notify { title, body, route } => notify::show(&app, title, body, route.as_deref()),
+                // A stop from the menu bar, the island, a shortcut or the voice too: the main
+                // window comes forward and takes the request, when it starts if it is new.
+                CoreEvent::StopPrompt => {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || tray::show_main(&handle, None));
+                }
                 _ if needs_answers_refresh(&ev) => tray::refresh_answers(&app),
                 // Le sidecar joue le signal sur la sortie choisie ; sinon, repli sur le son système.
                 CoreEvent::CommandDetected { played: false } => play_feedback(&core),
@@ -493,6 +499,7 @@ pub fn run() {
             commands::live_state,
             commands::start_meeting,
             commands::stop_meeting,
+            commands::take_stop_prompt,
             commands::set_aside,
             commands::set_live_confidential,
             commands::ask,

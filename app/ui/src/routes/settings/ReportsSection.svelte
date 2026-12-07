@@ -1,7 +1,7 @@
 <script lang="ts">
   import SettingsRow from '../../lib/components/SettingsRow.svelte';
   import AgentGate from '../../lib/components/AgentGate.svelte';
-  // Comptes rendus : format par défaut, contexte proposé à l'arrêt, formats perso.
+  // Summaries: default format, automatic writing, window after a stop, custom formats.
   import { onMount } from 'svelte';
   import { api } from '../../lib/api';
   import type { ReportTemplate, Settings } from '../../lib/types';
@@ -15,11 +15,18 @@
   // A delay set elsewhere (team settings file, older version) may match no preset: it gets its
   // own option, or the select would be blank and the first change would silently replace it.
   const DELAY_PRESETS: [number, string][] = [[0, tk('Aucun (rédaction immédiate)')], [30, tk('30 secondes')], [60, tk('1 minute')], [120, tk('2 minutes')], [300, tk('5 minutes')]];
+  // Value of the first choice: nothing written automatically.
+  const MANUAL = -1;
+  const choice = $derived(settings.report.auto_summary ? settings.report.context_delay_s : MANUAL);
+  function choose(v: number) {
+    settings.report.auto_summary = v !== MANUAL;
+    if (v !== MANUAL) settings.report.context_delay_s = v;
+  }
   const delayOptions = $derived.by(() => {
     const opts = DELAY_PRESETS.map(([v, l]): [number, string] => [v, t(l)]);
     const cur = settings.report.context_delay_s;
     if (!opts.some(([v]) => v === cur)) opts.push([cur, secondsDuration(cur)]);
-    return opts.sort((a, b) => a[0] - b[0]);
+    return [[MANUAL, t('Ne pas rédiger automatiquement')] as [number, string], ...opts.sort((a, b) => a[0] - b[0])];
   });
   onMount(async () => {
     try {
@@ -73,13 +80,13 @@
     {/if}
 </SettingsRow>
 
-<SettingsRow label={t('Délai avant la rédaction')} hint={t('Temps laissé après la réunion pour ajouter contexte et documents. « Rédiger maintenant » le court-circuite.')} for="rep-delay">
-    <select id="rep-delay" aria-describedby="rep-delay-desc" class="input w" bind:value={settings.report.context_delay_s}>
+<SettingsRow label={t('Délai avant la rédaction')} hint={t('Sans rédaction automatique, vous rédigez le compte rendu quand vous voulez. Avec un délai, il se rédige seul après ce temps laissé pour ajouter contexte et documents.')} for="rep-delay">
+    <select id="rep-delay" aria-describedby="rep-delay-desc" class="input w" bind:value={() => choice, choose}>
       {#each delayOptions as [v, l] (v)}<option value={v}>{l}</option>{/each}
     </select>
 </SettingsRow>
 
-<SettingsRow label={t('À l’arrêt de l’écoute')} hint={t('Désactivé : l’arrêt se fait en un clic et le compte rendu part tout de suite. Le contexte peut s’ajouter pendant la réunion (bouton « Contexte ») ou sur la page de la réunion.')}>
+<SettingsRow label={t('À l’arrêt de l’écoute')} hint={t('Après l’arrêt, une fenêtre propose de compléter puis de rédiger le compte rendu, maintenant ou plus tard ; elle s’ouvre aussi après un arrêt depuis la barre de menus, l’encoche, un raccourci ou la voix. Jamais pour une réunion confidentielle.')}>
     <label class="check toggle"><span>{t('Proposer contexte, documents et format à l’arrêt')}</span><input class="switch" type="checkbox" role="switch" bind:checked={settings.report.ask_context_on_stop} /></label>
 </SettingsRow>
 

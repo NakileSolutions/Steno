@@ -88,6 +88,7 @@ impl Settings {
         let mut incoming: toml::Table = toml::from_str(input).context("TOML invalide")?;
         crate::inbound::version::take_toml_version(&mut incoming, TEAM_TOML_FORMAT)?;
         remove_personal_fields(&mut incoming);
+        upgrade_team_report(&mut incoming);
         let mut cur = serde_json::to_value(self)?;
         let inc = serde_json::to_value(incoming)?;
         merge_json(&mut cur, &inc);
@@ -186,6 +187,26 @@ impl Settings {
         }
         out.audio.vocabulary = vocabulary;
         out.validated()
+    }
+}
+
+/// A team file from before `report.auto_summary` that sets a delay. The old default (60 s) was in
+/// every export without anyone choosing it: it changes nothing, nor does the window setting
+/// exported with it. Another delay is the team's choice: automatic writing, after that delay.
+fn upgrade_team_report(incoming: &mut toml::Table) {
+    let Some(report) = incoming.get_mut("report").and_then(toml::Value::as_table_mut) else { return };
+    if report.contains_key("auto_summary") {
+        return;
+    }
+    match report.get("context_delay_s").and_then(toml::Value::as_integer) {
+        Some(delay) if delay == i64::from(OLD_DEFAULT_DELAY_S) => {
+            report.remove("context_delay_s");
+            report.remove("ask_context_on_stop");
+        }
+        Some(_) => {
+            report.insert("auto_summary".into(), true.into());
+        }
+        None => {}
     }
 }
 

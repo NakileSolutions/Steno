@@ -15,6 +15,7 @@
   import AgentLogo from '../../lib/components/AgentLogo.svelte';
   import { agentName } from '../../lib/agents';
   import ContextEditor from '../../lib/components/ContextEditor.svelte';
+  import { stopDialog } from '../../lib/stop.svelte';
   import ParticipantsEditor from '../../lib/components/ParticipantsEditor.svelte';
   import type { Action, AgentInfo, JobFailure, MeetingContext, QuotaWait } from '../../lib/types';
   import { t, tk, tn } from '../../lib/i18n.svelte';
@@ -74,7 +75,7 @@
       pending = 'regenerate';
       version = null;
       await api.regenerateReport(m.id);
-      toast(t('Régénération lancée.'));
+      toast(current ? t('Régénération lancée.') : t('Rédaction lancée.'));
       await refreshSchedule();
     } catch (e) {
       toastError(e);
@@ -245,7 +246,9 @@
   }
   // Reads `m.id` on purpose: it runs again each time the page reloads `detail` (a new object), which
   // is how the tab learns that a summary or correlation job ended or failed.
+  // It also runs when the window after a stop closes.
   $effect(() => {
+    void stopDialog.closed;
     api.getMeetingContext(m.id).then((c) => {
       onContext(c, false);
       reportAt = c.report_at ? Date.parse(c.report_at) : null;
@@ -297,7 +300,7 @@
       <details class="ctxbox">
         <summary><Icon name="paperclip" size={14} />{t('Contexte, documents et format')}{#if ctxSummary}<span class="faint small">{' — '}{ctxSummary}</span>{/if}</summary>
         <div class="ctxbody">
-          <ContextEditor meetingId={m.id} onchange={(c) => onContext(c)} />
+          {#key stopDialog.closed}<ContextEditor meetingId={m.id} onchange={(c) => onContext(c)} />{/key}
           <p class="lbl-p">{t('Participants')}</p>
           <ParticipantsEditor meetingId={m.id} onchange={() => (ctxDirty = !!current)} />
           {#if ctxDirty}
@@ -452,7 +455,7 @@
         <button class="btn primary" onclick={regenerate}>{t('Générer le compte rendu avec l’IA locale')}</button>
       {:else if m.status === 'live'}
         <h2>{t('Réunion en cours')}</h2>
-        <p>{t('Le compte rendu sera généré à la fin de la réunion.')}</p>
+        <p>{t('Le compte rendu se rédige une fois la réunion terminée.')}</p>
       {:else if quota}
         <h2>{t('Compte rendu en attente de quota')}</h2>
         <p>{quotaText} {t('La transcription est conservée ; vous pouvez aussi choisir un autre agent dans les réglages.')}</p>
@@ -478,6 +481,7 @@
         <button class="btn primary" onclick={regenerate}>{t('Réessayer')}</button>
       {:else}
         <h2>{t('Pas encore de compte rendu')}</h2>
+        <p>{t('Rédigez-le quand vous voulez, après avoir ajouté au besoin du contexte ou des documents ci-dessous.')}</p>
         <button class="btn primary" onclick={regenerate}>{t('Générer le compte rendu')}</button>
       {/if}
     </div>
@@ -485,7 +489,7 @@
       <section class="ctxempty">
         <h2 class="bh"><Icon name="paperclip" size={15} />{t('Contexte, documents et format')} <span class="faint small">{t('facultatif')}</span></h2>
         {#if m.status === 'processing' && remaining === 0}<p class="faint small hint">{t('Ajouté avant la fin de la préparation, il est pris en compte ; sinon, régénérez le compte rendu ensuite.')}</p>{/if}
-        <ContextEditor meetingId={m.id} onchange={(c) => onContext(c, false)} />
+        {#key stopDialog.closed}<ContextEditor meetingId={m.id} onchange={(c) => onContext(c, false)} />{/key}
       </section>
     {/if}
   {/if}

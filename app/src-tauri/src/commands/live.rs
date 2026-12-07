@@ -27,6 +27,12 @@ pub(crate) async fn stop_meeting(st: State<'_, AppState>) -> R<()> {
 }
 
 #[tauri::command(async)]
+pub(crate) fn take_stop_prompt(window: tauri::WebviewWindow, st: State<'_, AppState>) -> R<Option<String>> {
+    main_window_only(&window)?;
+    st.core.take_stop_prompt().map_err(er)
+}
+
+#[tauri::command(async)]
 pub(crate) fn pause_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(true).map_err(er)
 }

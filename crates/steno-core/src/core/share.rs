@@ -377,9 +377,12 @@ impl Core {
 
     /// A new summary of a meeting a file was merged into: queued exactly as « Régénérer » queues one
     /// ([`Core::regenerate_report`]: the local AI only for a confidential meeting, when it is on and
-    /// ready). `false` when none is (a confidential meeting without the local AI, a summary being
-    /// written).
+    /// ready). `false` when none is (summaries not written automatically, a confidential meeting
+    /// without the local AI, a summary being written).
     fn summary_after_merge(&self, id: &str) -> bool {
+        if !self.settings().report.auto_summary {
+            return false;
+        }
         match self.regenerate_report(id) {
             Ok(()) => true,
             Err(e) => {

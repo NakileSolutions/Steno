@@ -523,6 +523,9 @@ export function createMockBackend(): Backend {
     if (p && store && p.at < Date.now() + 30_000) scheduleReport(store, Date.now() + 30_000);
   }
 
+  /** Meeting whose window after a stop waits to be shown (`take_stop_prompt`). */
+  let stopPrompt: string | null = null;
+
   function finishMeeting(store: MeetingStore) {
     store.meeting.status = 'processing';
     store.meeting.ended_at = iso(new Date());
@@ -530,9 +533,17 @@ export function createMockBackend(): Backend {
     live.meeting = clone(store.meeting);
     emitLive();
     emit('steno://meetings', null);
+    const prompt = !!settings.report?.ask_context_on_stop && !store.meeting.confidential;
+    const delay = settings.report?.context_delay_s ?? 0;
     if (store.meeting.confidential && !confidentialSummary()) store.meeting.status = 'ended';
+    else if (!settings.report?.auto_summary) store.meeting.status = 'done';
     else if (store.meeting.confidential) scheduleReport(store, Date.now() + 3000);
-    else scheduleReport(store, Date.now() + Math.max(3, settings.report?.context_delay_s ?? 0) * 1000);
+    // An immediate summary waits for the window after the stop, ten minutes at most.
+    else scheduleReport(store, Date.now() + (delay === 0 && prompt ? 600 : Math.max(3, delay)) * 1000);
+    if (prompt) {
+      stopPrompt = store.meeting.id;
+      emit('steno://stop-prompt', null);
+    }
     setTimeout(() => {
       live.state = 'idle';
       live.meeting = null;
@@ -928,7 +939,7 @@ export function createMockBackend(): Backend {
     return {
       meeting_id: s.meeting.id, sentences_added: added, sentences_skipped_as_duplicates: file.segments.length - added,
       actions_added: actions.length, decisions_added: decisions.length, refs_added: refs.length,
-      summary_queued: added + actions.length + decisions.length > 0,
+      summary_queued: settings.report.auto_summary && added + actions.length + decisions.length > 0,
     };
   }
   /** A project's file, its meetings each as a meeting file holds them (as the core writes it). */
@@ -1059,10 +1070,16 @@ export function createMockBackend(): Backend {
       };
       meetings.unshift({ meeting, segments: [], speakers: [{ label: 'Moi', display_name: null }], notes: [], requests: [], reports: [], refs: [], decisions: [], actions: [], drafts: [] });
       scriptPos = 0;
+      stopPrompt = null;
       live.state = 'listening';
       emitLive();
       emit('steno://meetings', null);
       return clone(meeting);
+    },
+    take_stop_prompt: () => {
+      const id = stopPrompt;
+      stopPrompt = null;
+      return id;
     },
     stop_meeting: () => {
       const s = liveStore();
@@ -1166,7 +1183,7 @@ export function createMockBackend(): Backend {
       m.confidential = !!a.on;
       // D-001: ended without a summary, the local AI writes it.
       const store = find(a.id as string);
-      if (a.on && confidentialSummary() && !store.reports.length && (m.status === 'ended' || m.status === 'done')) scheduleReport(store, Date.now() + 1000);
+      if (a.on && settings.report.auto_summary && confidentialSummary() && !store.reports.length && (m.status === 'ended' || m.status === 'done')) scheduleReport(store, Date.now() + 1000);
       emit('steno://meetings', null);
       return null;
     },
@@ -2140,6 +2157,7 @@ export function createMockBackend(): Backend {
       const store = find(String(a.id));
       if (quotaWaits.has(store.meeting.id)) retryAfterQuota(store, Date.now() + 800);
       else if (pendingReports.has(store.meeting.id)) scheduleReport(store, Date.now() + 800);
+      else if (!runningJobs.get(store.meeting.id)?.has('report')) handlers.regenerate_report({ id: store.meeting.id });
       emit('steno://meetings', null);
       return null;
     },
