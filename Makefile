@@ -62,6 +62,10 @@ LIBCLANG_GLOBS ?= /usr/lib/libclang*.so* /usr/lib/*/libclang*.so* /usr/lib/llvm-
 
 all: app cli
 
+# Oldest Node.js accepted: the latest 26.x security release (https://nodejs.org/en/blog/vulnerability).
+# Raise it when a newer security release comes out.
+NODE_MIN := 26.13.1
+
 # Each failure says what is missing, why it is needed and how to install it.
 check-prereqs:
 	@command -v cargo >/dev/null || { \
@@ -69,13 +73,14 @@ check-prereqs:
 	  echo "   Install it: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; \
 	  echo "   then open a new terminal and run the command again."; exit 1; }
 	@command -v npm >/dev/null || { \
-	  echo "❌ Node.js 24 is missing (it builds the interface)."; \
-	  if [ "$(UNAME)" = Darwin ]; then echo "   Install it: brew install node@24   (or https://nodejs.org)"; \
-	  else echo "   Install it from https://nodejs.org, or with nvm: nvm install 24"; fi; exit 1; }
-	@node -e 'process.exit(+process.versions.node.split(".")[0] >= 24 ? 0 : 1)' 2>/dev/null || { \
-	  echo "❌ Node.js $$(node --version 2>/dev/null) is too old: version 24 or later is needed."; \
-	  if [ "$(UNAME)" = Darwin ]; then echo "   Update it: brew install node@24   (or nvm install 24)"; \
-	  else echo "   Update it: nvm install 24   (or https://nodejs.org)"; fi; exit 1; }
+	  echo "❌ Node.js 26 is missing (it builds the interface)."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Install it: brew install node@26   (or https://nodejs.org)"; \
+	  else echo "   Install it from https://nodejs.org, or with nvm: nvm install 26"; fi; exit 1; }
+	@# One line: inside the quotes, a backslash-newline would reach node and break the script.
+	@node -e 'const v = process.versions.node.split(".").map(Number), m = "$(NODE_MIN)".split(".").map(Number); process.exit((v.map((x, i) => x - m[i]).find((d) => d !== 0) ?? 0) < 0 ? 1 : 0)' 2>/dev/null || { \
+	  echo "❌ Node.js $$(node --version 2>/dev/null) is too old: version $(NODE_MIN) or later is needed (older releases have known vulnerabilities)."; \
+	  if [ "$(UNAME)" = Darwin ]; then echo "   Update it: brew install node@26   (or nvm install 26)"; \
+	  else echo "   Update it: nvm install 26   (or https://nodejs.org)"; fi; exit 1; }
 ifeq ($(UNAME),Darwin)
 	@# /usr/bin/swift exists even without the developer tools: ask xcrun instead.
 	@xcrun --find swift >/dev/null 2>&1 || { \
@@ -112,12 +117,12 @@ endif
 # Linux (Debian / Ubuntu): packages needed to build.
 deps:
 ifeq ($(UNAME),Darwin)
-	@echo "macOS: install Xcode (or the Command Line Tools), Rust (rustup) and Node 24."
+	@echo "macOS: install Xcode (or the Command Line Tools), Rust (rustup) and Node 26."
 else
 	sudo apt-get update
 	sudo apt-get install -y $(APT_PACKAGES)
 	@command -v cargo >/dev/null || echo "Also install Rust: https://rustup.rs"
-	@command -v npm >/dev/null || echo "Also install Node 24: https://nodejs.org (or nvm)"
+	@command -v npm >/dev/null || echo "Also install Node 26: https://nodejs.org (or nvm)"
 endif
 
 app/ui/node_modules: app/ui/package.json app/ui/package-lock.json

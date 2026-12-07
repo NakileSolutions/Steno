@@ -42,7 +42,11 @@ fn known_install_failures_are_explained() {
     assert!(ex("\n=== x ===\nerror: linker `cc` not found").unwrap().contains("build-essential"));
     assert!(ex("\n=== x ===\nPackage webkit2gtk-4.1 was not found in the pkg-config search path.").unwrap().contains("make deps"));
     assert!(ex("\n=== x ===\nerror: package `foo` cannot be built because it requires rustc 1.99").unwrap().contains("rustup update"));
-    assert!(ex("\n=== x ===\n❌ Node.js v18.2.0 is too old: version 24 or later is needed.").unwrap().contains("node@24"));
+    assert!(
+        ex("\n=== x ===\n❌ Node.js v18.2.0 is too old: version 26.13.1 or later is needed (older releases have known vulnerabilities).")
+            .unwrap()
+            .contains("node@26")
+    );
     assert!(ex("\n=== x ===\ncurl: (6) Could not resolve host: github.com").unwrap().contains("connexion"));
     assert!(
         ex("\n=== x ===\nError: verification failed: this file does not come from the expected release.")

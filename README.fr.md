@@ -239,9 +239,9 @@ téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manqu
 - Linux : les paquets de compilation, installés par `make deps` (`build-essential`, `meson`,
   `clang`, `libwebkit2gtk-4.1-dev`, `libpulse-dev`…). Le `meson` d'Ubuntu 22.04 est trop
   ancien (0.63 ou plus récent est nécessaire) : lancez aussi `pipx install meson` ;
-- les deux : Rust stable 1.94 ou plus récent (`rustup`), Node 24 (pour compiler l'interface) et
-  CMake (il compile llama.cpp pour l'IA locale ; `brew install cmake` sur macOS, dans
-  `make deps` sous Linux).
+- les deux : Rust stable 1.94 ou plus récent (`rustup`), Node 26.13.1 ou plus récent (pour
+  compiler l'interface) et CMake (il compile llama.cpp pour l'IA locale ; `brew install cmake`
+  sur macOS, dans `make deps` sous Linux).
 
 ## Installation
 
@@ -316,7 +316,7 @@ prérequis et dit comment installer ceux qui manquent.
 | `verification failed` | rien n'a été installé ; réessayer plus tard, le signaler si cela persiste |
 | `prebuilt packages are for Apple Silicon Macs only` / `for amd64 only` | compiler depuis les sources |
 | `The Xcode developer tools are missing` | `xcode-select --install`, puis relancer |
-| `Node.js … is too old` / `Node.js 24 is missing` | `brew install node@24` / `nvm install 24` |
+| `Node.js … is too old` / `Node.js 26 is missing` | `brew install node@26` / `nvm install 26` |
 | `Rust is missing` | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh`, nouveau terminal |
 | `Missing: … Install the build packages: make deps` | `make deps` |
 
