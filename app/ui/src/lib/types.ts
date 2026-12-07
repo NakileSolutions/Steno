@@ -11,7 +11,10 @@ export type Meeting = {
   status: 'planned' | 'live' | 'ended' | 'processing' | 'done' | 'error';
   confidential: boolean;
   agent_provider: string | null;
-  correlation: 'off' | 'on_demand' | 'auto';
+  /** `null` for a meeting with no mode stored. */
+  correlation: 'off' | 'on_demand' | 'auto' | null;
+  /** Agent session of the meeting; the interface does not use it. */
+  agent_session_id?: string | null;
   /** Identifiant de l'app de l'appel (teams, slack…) ; `null` si l'écoute a démarré sans appel. */
   call_app: string | null;
   /** Projet de la réunion (un au plus) ; `null` ou absent : sans projet. */

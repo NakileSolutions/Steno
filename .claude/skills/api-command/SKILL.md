@@ -10,6 +10,9 @@ Every command is exposed twice with the same list: by the Tauri app (`invoke`) a
 `api::tests::contract_table_lists_exactly_the_commands` (the §5 table lists exactly `COMMANDS`),
 `api::tests::toutes_les_commandes_du_contrat_sont_connues` (the dispatcher knows each one), both in
 steno-core, and `tests::commandes_tauri_conformes_au_contrat` (Tauri app).
+On the interface side, `core-contract.test.ts` (Vitest) checks that `api.ts` and `mock.ts` have the
+same commands, and that `types.ts` fits the samples of `fixtures/api/samples.json`, kept up to date
+by `crates/steno-core/tests/api_samples.rs` (add a returned type there).
 
 Reference example to follow: `start_meeting` (`grep -rn start_meeting crates app docs`).
 

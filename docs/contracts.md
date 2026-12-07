@@ -925,7 +925,8 @@ type Channel = "me" | "them";
 type Meeting = { id: string; title: string | null; title_source: string | null;
   started_at: string; ended_at: string | null;
   status: "planned" | "live" | "ended" | "processing" | "done" | "error"; /* planned: scheduled, started_at = scheduled time */
-  confidential: boolean; agent_provider: string | null; correlation: "off" | "on_demand" | "auto";
+  confidential: boolean; agent_provider: string | null; agent_session_id: string | null /* unused by the interface */;
+  correlation: "off" | "on_demand" | "auto" | null /* null: no mode stored */;
   call_app: string | null /* id of the call's app (teams, slack…), null when started without a call */;
   project_id: number | null /* project of the meeting (at most one) */ };
 type MeetingSummary = Meeting & { correlated: boolean; open_actions: number;
