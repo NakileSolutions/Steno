@@ -10,10 +10,12 @@
 #   1. the tag vX.Y.Z is signed by a key from crates/steno-core/release-signers (read from main);
 #   2. the release is still a draft and holds both packages and their attestations;
 #   3. each package was built by .github/workflows/release.yml from this tag (attestation);
-#   4. SHA256SUMS lists both packages, signed with `ssh-keygen -Y sign -n steno-release`,
-#      and the signature is checked against release-signers before upload;
-#   5. SHA256SUMS and SHA256SUMS.sig go on the draft, then the release is published (and
-#      becomes immutable).
+#   4. SHA256SUMS lists both packages and install.sh, taken from the signed tag (not from main
+#      or the working tree), signed with `ssh-keygen -Y sign -n steno-release`; the signature is
+#      checked against release-signers, and against the keys that install.sh carries, before
+#      upload;
+#   5. install.sh, SHA256SUMS and SHA256SUMS.sig go on the draft, then the release is published
+#      (and becomes immutable).
 #
 # The key can be a private key file, or a public key whose private half is in the SSH agent
 # (hardware key, Secretive, 1Password…). Needs gh (signed in), git, ssh-keygen, shasum or
@@ -33,7 +35,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --key) [ $# -ge 2 ] || fail "--key needs a path"; KEY=$2; shift 2 ;;
     --yes) YES=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) fail "unknown option: $1" ;;
     *) [ -z "$VERSION" ] || fail "one version only"; VERSION=${1#v}; shift ;;
   esac
@@ -100,6 +102,13 @@ for f in $PACKAGES; do
   say "Attestation OK: $f"
   printf '%s  %s\n' "$(sha256 "$TMP/$f")" "$f" >> "$TMP/SHA256SUMS"
 done
+# The installer of this version, served by the release itself: from the tag verified above.
+git show "refs/tags/$TAG:scripts/install.sh" > "$TMP/install.sh" || fail "$TAG has no scripts/install.sh."
+printf '%s  %s\n' "$(sha256 "$TMP/install.sh")" install.sh >> "$TMP/SHA256SUMS"
+# The quoted value of RELEASE_SIGNERS, on one line or several.
+awk '/^RELEASE_SIGNERS=\047/ { on = 1; sub(/^RELEASE_SIGNERS=\047/, "") }
+  on { last = sub(/\047$/, ""); print; if (last) exit }' "$TMP/install.sh" > "$TMP/installer-signers"
+[ -s "$TMP/installer-signers" ] || fail "no RELEASE_SIGNERS in the install.sh of $TAG."
 
 # 4. Sign. A literal key in git's config (`key::ssh-…` or `ssh-…`) is written to a file:
 # ssh-keygen then signs with the agent.
@@ -122,21 +131,26 @@ say "Signing with $KEY (namespace $NAMESPACE)…"
 ssh-keygen -Y sign -q -f "$KEY" -n "$NAMESPACE" "$TMP/SHA256SUMS" \
   || fail "signing failed (key unlocked, or in the SSH agent?)."
 
-# Same check as the installers, against the keys on main: a wrong key is caught here.
-VERIFIED=0
-for p in $(grep -v '^#' "$TMP/release-signers" | awk 'NF {print $1}' | sort -u); do
-  if ssh-keygen -Y verify -f "$TMP/release-signers" -I "$p" -n "$NAMESPACE" \
-      -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1; then
-    VERIFIED=1
-    break
-  fi
-done
-[ "$VERIFIED" = 1 ] || fail "the signature does not match any key in release-signers: wrong key? Nothing was uploaded."
-say "Signature OK."
+# Same check as the installers. signed_by FILE: the signature matches a key of that signers file.
+signed_by() {
+  for p in $(grep -v '^#' "$1" | awk 'NF {print $1}' | sort -u); do
+    if ssh-keygen -Y verify -f "$1" -I "$p" -n "$NAMESPACE" \
+        -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+# Against the keys on main: a wrong key is caught here.
+signed_by "$TMP/release-signers" || fail "the signature does not match any key in release-signers: wrong key? Nothing was uploaded."
+# Against the keys this release's installer carries: otherwise it could not install it.
+signed_by "$TMP/installer-signers" || fail "the install.sh of $TAG does not trust this key: nothing was uploaded."
+say "Signature OK. The install.sh of this release trusts:"
+grep -v '^#' "$TMP/installer-signers" | awk 'NF' | sed 's/^/  /'
 
 # 5. Upload, then publish.
-gh release upload --clobber "$TAG" -R "$REPO" "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"
-say "SHA256SUMS and SHA256SUMS.sig are on the draft."
+gh release upload --clobber "$TAG" -R "$REPO" "$TMP/install.sh" "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"
+say "install.sh, SHA256SUMS and SHA256SUMS.sig are on the draft."
 if [ "$YES" != 1 ]; then
   printf 'Publish Sténo %s now? The release becomes immutable. [y/N] ' "$VERSION"
   read -r answer < /dev/tty || answer=""

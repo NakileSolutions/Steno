@@ -296,6 +296,107 @@ fn releases_are_x_y_z_only() {
     assert!(valid_version("0.5.0") && !valid_version("0.5.0-rc1"));
 }
 
+/// Runs scripts/sign-release.sh on a throwaway repository: its own key, `main` moved on after
+/// the signed tag v9.9.9, and a fake `gh` that keeps what the script uploads. The installer of
+/// the tag trusts the release key, or another one. Returns the script's success, its output, the
+/// folder of uploaded files and the installer of the tag.
+#[cfg(unix)]
+fn run_sign_release(d: &Path, installer_trusts_the_release_key: bool) -> (bool, String, PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let (src, bin, uploaded) = (d.join("src"), d.join("bin"), d.join("uploaded"));
+    for dir in [&src.join("scripts"), &src.join("crates/steno-core"), &bin, &uploaded] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let signer = |name: &str| {
+        let key = d.join(name);
+        let made = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&key).status().unwrap();
+        assert!(made.success(), "this test needs ssh-keygen (OpenSSH)");
+        let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+        format!("publication@test namespaces=\"git,steno-release\" {}", public.trim())
+    };
+    let (release, other) = (signer("key"), signer("other"));
+    let trusted = if installer_trusts_the_release_key { &release } else { &other };
+    let installer: String = INSTALL_SCRIPT
+        .lines()
+        .map(|l| if l.starts_with("RELEASE_SIGNERS=") { format!("RELEASE_SIGNERS='{trusted}'\n") } else { format!("{l}\n") })
+        .collect();
+    std::fs::write(src.join("scripts/install.sh"), &installer).unwrap();
+    std::fs::write(src.join("scripts/sign-release.sh"), include_str!("../../../../scripts/sign-release.sh")).unwrap();
+    std::fs::write(src.join("crates/steno-core/release-signers"), format!("{release}\n")).unwrap();
+    let key = format!("user.signingkey={}", d.join("key").display());
+    let g = |args: &[&str]| {
+        let identity = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"];
+        let signing = ["-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", &key];
+        let o = test_git(&src).args(identity).args(signing).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?} : {}", String::from_utf8_lossy(&o.stderr));
+    };
+    g(&["init", "-q", "-b", "main"]);
+    g(&["add", "-A"]);
+    g(&["commit", "-q", "-m", "9.9.9"]);
+    g(&["tag", "-s", "v9.9.9", "-m", "9.9.9"]);
+    std::fs::write(src.join("scripts/install.sh"), format!("{installer}# merged after the tag\n")).unwrap();
+    g(&["commit", "-q", "-a", "-m", "later"]);
+    let clone = d.join("clone");
+    assert!(test_git(d).args(["clone", "-q"]).arg(&src).arg(&clone).status().unwrap().success());
+    let gh = r#"#!/bin/sh
+case "$1 $2" in
+  "auth status" | "attestation verify" | "release edit") ;;
+  "release view")
+    case "$*" in
+      *isDraft*) echo true ;;
+      *) for f in Steno-9.9.9-macos-arm64.tar.gz steno_9.9.9_amd64.deb; do echo "$f"; echo "$f.sigstore.json"; done ;;
+    esac ;;
+  "release download")
+    while [ $# -gt 0 ]; do case "$1" in -D) dir=$2; shift ;; -p) echo "$2" > "$dir/$2"; shift ;; esac; shift; done ;;
+  "release upload") for a in "$@"; do if [ -f "$a" ]; then cp "$a" "$FAKE_UPLOADED/"; fi; done ;;
+  *) echo "unexpected: gh $*" >&2; exit 1 ;;
+esac
+"#;
+    std::fs::write(bin.join("gh"), gh).unwrap();
+    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new("sh")
+        .arg(clone.join("scripts/sign-release.sh"))
+        .args(["9.9.9", "--yes", "--key"])
+        .arg(d.join("key"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("FAKE_UPLOADED", &uploaded)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("SSH_AUTH_SOCK")
+        .env_remove("STENO_RELEASE_KEY")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text, uploaded, installer)
+}
+
+#[cfg(unix)]
+#[test]
+fn releases_carry_their_signed_installer() {
+    // The installer can come from the release, covered by the offline key, and not only from
+    // `main` (#898).
+    let d = tempfile::tempdir().unwrap();
+    let (ok, text, uploaded, installer) = run_sign_release(d.path(), true);
+    assert!(ok, "{text}");
+    assert_eq!(std::fs::read_to_string(uploaded.join("install.sh")).unwrap(), installer, "the installer of the tag, not of main");
+    let sums = std::fs::read_to_string(uploaded.join("SHA256SUMS")).unwrap();
+    let listed: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    assert_eq!(listed, ["Steno-9.9.9-macos-arm64.tar.gz", "steno_9.9.9_amd64.deb", "install.sh"]);
+    assert!(uploaded.join("SHA256SUMS.sig").exists());
+    // The keys shown to the maintainer are the installer's, and nothing else of it.
+    let shown = text.split("trusts:\n").nth(1).unwrap().split("install.sh, SHA256SUMS").next().unwrap();
+    assert!(shown.lines().count() == 1 && shown.contains("ssh-ed25519"), "{shown}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installer_that_could_not_verify_its_release_is_not_published() {
+    let d = tempfile::tempdir().unwrap();
+    let (ok, text, uploaded, _) = run_sign_release(d.path(), false);
+    assert!(!ok && text.contains("does not trust this key"), "{text}");
+    assert_eq!(std::fs::read_dir(uploaded).unwrap().count(), 0, "{text}");
+}
+
 #[test]
 fn workflow_artifacts_expire_within_a_week() {
     // Without `retention-days`, an upload stays 90 days: every pull request's unsigned 30 MB

@@ -66,9 +66,12 @@ public API, every 6 hours) and offer to install it:
    - the signature of `SHA256SUMS` (namespace `steno-release`) verifies against
      `release-signers`.
 
-   It then attaches `SHA256SUMS` and `SHA256SUMS.sig`, asks for confirmation (`--yes` to
-   skip) and publishes. Installers refuse a release without a valid `SHA256SUMS.sig`.
-5. **Check** the published release: both packages, both `.sigstore.json` files and
+   `SHA256SUMS` lists both packages and `install.sh`, the installer as it is in the signed tag.
+   Before asking, the script shows the keys that installer trusts: only yours should be there.
+   It then attaches `install.sh`, `SHA256SUMS` and `SHA256SUMS.sig`, asks for confirmation
+   (`--yes` to skip) and publishes. Installers refuse a release without a valid
+   `SHA256SUMS.sig`.
+5. **Check** the published release: both packages, both `.sigstore.json` files, `install.sh` and
    `SHA256SUMS` / `SHA256SUMS.sig` are there, and the notes read well. The notes are shown in Settings → Updates; edit them on GitHub if
    needed (the text can change, the files and the tag cannot).
 
@@ -88,7 +91,7 @@ public API, every 6 hours) and offer to install it:
 
 ## Verifying a package
 
-Anyone can check a package against the signed checksums (the installers run the same check
+Anyone can check a package, or the release's `install.sh`, against the signed checksums (the installers run the same check
 before installing anything; `release-signers` comes from `main`):
 
 ```sh
