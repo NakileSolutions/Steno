@@ -10,6 +10,7 @@ mod projects;
 mod requests;
 mod run_scope;
 mod session;
+pub(crate) use session::RESUMABLE;
 mod share;
 mod share_selection;
 mod system;
@@ -84,6 +85,8 @@ pub(crate) struct Inner {
     /// Meetings whose immediate automatic summary waits for the user to be done with the window
     /// shown after the stop: meeting id and the UTC time it starts anyway.
     pub(crate) summary_holds: Mutex<HashMap<String, String>>,
+    /// Per meeting, cancelled when it is resumed: see [`Inner::post_meeting_work`].
+    post_meeting: Mutex<HashMap<String, CancellationToken>>,
     /// Meeting whose stop window the interface has yet to show (`take_stop_prompt`).
     pub(crate) stop_prompt: Mutex<Option<String>>,
     /// État des mises à jour (voir `updates`).
@@ -408,6 +411,7 @@ impl Core {
                 cancels: Mutex::new(HashMap::new()),
                 runs: Mutex::default(),
                 summary_holds: Mutex::default(),
+                post_meeting: Mutex::default(),
                 stop_prompt: Mutex::default(),
                 update: Mutex::new(crate::updates::initial_status()),
                 calendar_cache: Mutex::new(vec![]),

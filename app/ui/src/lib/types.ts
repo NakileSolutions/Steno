@@ -587,6 +587,8 @@ export type MeetingContext = {
   text: string;
   template: string | null;
   files: ContextFile[];
+  /** Until when (UTC) the meeting may be resumed; `null` when it may not. */
+  resumable_until?: string | null;
   /** Heure (UTC) de départ de la rédaction si elle attend encore le délai de contexte. */
   report_at?: string | null;
   /** Format repris quand aucun n'est choisi ici : celui du projet, sinon de la dernière réunion du même titre. */

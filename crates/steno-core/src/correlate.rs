@@ -122,7 +122,11 @@ pub(crate) fn enqueue(inner: &Inner, meeting: &Meeting) -> Result<()> {
 
 /// `limit`: what the job was queued with; in another project, nothing more is read.
 pub(crate) async fn run(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
+    let superseded = inner.post_meeting_work(meeting_id);
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    if meeting.status == "live" {
+        return Ok(());
+    }
     if let Some(r) = blocked_reason(inner, &meeting) {
         bail!("corrélation impossible : {r}");
     }
@@ -150,7 +154,11 @@ pub(crate) async fn run(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigi
         ..AgentCall::new(Some(&meeting), Tier::Search, prompt)
     };
     let scope = call.scope();
-    let res = inner.run_agent(call).await.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
+    let res = inner.run_agent_with(call, superseded.clone()).await;
+    if superseded.is_cancelled() {
+        return Ok(());
+    }
+    let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, json) = crate::report::split_json(&res.answer);
     let refs: Vec<ReportRef> = json.and_then(|j| j.get("refs").cloned()).and_then(|r| serde_json::from_value(r).ok()).unwrap_or_default();
     let refs = checked_refs(refs);

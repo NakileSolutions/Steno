@@ -39,7 +39,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   l'écoute s'arrête aussitôt. Sténo propose ensuite d'ajouter contexte et documents, et de rédiger
   le compte rendu maintenant ou plus tard ; sa fenêtre passe au premier plan quand l'arrêt vient
   d'ailleurs (barre de menu, îlot, raccourci, voix). Elle peut être désactivée, et une réunion
-  confidentielle ne l'affiche pas.
+  confidentielle ne l'affiche pas. Arrêt par erreur ? « Reprendre l'écoute », dans cette fenêtre
+  ou sur la page de la réunion, continue la même réunion, pendant 15 minutes après l'arrêt et tant
+  qu'aucune autre n'a commencé.
 - **Transcription en direct** sur votre ordinateur, avec votre voix (« Moi », micro) séparée de celle des
   autres (son de l'app de l'appel). Pause, micro coupé dans Sténo, suppression d'une phrase,
   filtre des phrases inventées sur du bruit. Votre vocabulaire (noms de services, d'équipe, de produits)

@@ -28,6 +28,7 @@ impl Core {
         self.inner.settle(&withdrawn);
         // Going back (misclick): the summary cancelled by the switch to confidential is restarted.
         if !on
+            && self.inner.db.get_meeting(id)?.is_some_and(|m| m.status != "live")
             && self.inner.db.has_job(JobKind::Report, id, &["cancelled"])?
             && self.inner.db.get_report(id)?.is_none()
             && self.inner.db.enqueue_report_once(id, None)?
@@ -195,6 +196,7 @@ impl Core {
     pub fn meeting_context(&self, id: &str) -> Result<crate::context::MeetingContext> {
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
         let mut c = self.inner.db.meeting_context(id)?;
+        c.resumable_until = self.inner.resumable_until(&m)?;
         c.quota = self.inner.db.quota_wait(id)?;
         c.in_progress = self.inner.db.jobs_in_progress(id)?;
         c.failure = self.inner.db.last_job_failure(id)?.map(|(kind, error)| crate::context::JobFailure {
@@ -299,6 +301,9 @@ impl Core {
     pub fn correlate(&self, id: &str) -> Result<()> {
         self.inner.require_agent_features()?;
         let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        if m.status == "live" {
+            bail!("la réunion est encore en cours");
+        }
         if let Some(r) = crate::correlate::blocked_reason(&self.inner, &m) {
             bail!("Corrélation impossible : {r}");
         }

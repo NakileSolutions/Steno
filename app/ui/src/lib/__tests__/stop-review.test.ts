@@ -17,9 +17,11 @@ const env = vi.hoisted(() => ({
   prompt: null as string | null,
   /** The core asks after a stop made in this window. */
   asks: true,
+  /** What the core says about resuming the meeting. */
+  resumableUntil: null as string | null,
   handlers: new Map<string, (p: unknown) => void>(),
 }));
-const mocks = vi.hoisted(() => ({ stopMeeting: vi.fn(), reportNow: vi.fn(), saveSettings: vi.fn() }));
+const mocks = vi.hoisted(() => ({ stopMeeting: vi.fn(), reportNow: vi.fn(), saveSettings: vi.fn(), resume: vi.fn() }));
 vi.mock('../api', () => ({
   isTauri: false,
   openExternal: async () => {},
@@ -46,7 +48,8 @@ vi.mock('../api', () => ({
         if (k === 'reportNow') return async (id: string) => mocks.reportNow(id);
         if (k === 'saveSettings') return async (s: Settings) => mocks.saveSettings(s);
         if (k === 'getSettings') return async () => ({ report: env.report }) as unknown as Settings;
-        if (k === 'getMeetingContext') return async (id: string) => ({ meeting_id: id, text: '', template: null, files: [], report_at: null, quota: null, in_progress: [], failure: null });
+        if (k === 'getMeetingContext') return async (id: string) => ({ meeting_id: id, text: '', template: null, files: [], report_at: null, quota: null, in_progress: [], failure: null, resumable_until: env.resumableUntil });
+        if (k === 'resumeStoppedMeeting') return async (id: string) => mocks.resume(id);
         // Screens opened after the stop: no calendar, and the meeting page shows its error state.
         if (k === 'upcoming' || k === 'getMeeting') return async () => Promise.reject(new Error('not in this test'));
         if (k === 'getUpdateStatus') return async () => ({ state: 'idle' });
@@ -104,6 +107,7 @@ beforeEach(() => {
   env.report = { ...DEFAULT_REPORT_SETTINGS };
   env.prompt = null;
   env.asks = true;
+  env.resumableUntil = null;
   env.handlers.clear();
   dialogState.open = false;
   dialogState.meetingId = null;
@@ -203,5 +207,25 @@ describe('stop first, then the window', () => {
     await render(null);
     expect(router.route.path).toBe('/meetings/synthetic-standup');
     expect(stopDialog()).toBeTruthy();
+  });
+
+  it('"Resume listening" only while the core allows it: resumes and shows the live screen', async () => {
+    await render(meeting());
+    sidebarStop()!.click();
+    await settle();
+    expect(button('Reprendre l’écoute')).toBeUndefined();
+    button('Plus tard').click();
+    await settle();
+
+    env.resumableUntil = '2099-01-01T00:00:00Z';
+    sidebarStop()!.click();
+    await settle();
+    expect(mocks.resume).not.toHaveBeenCalled();
+    button('Reprendre l’écoute').click();
+    await settle();
+    expect(mocks.resume).toHaveBeenCalledWith('synthetic-standup');
+    expect(mocks.reportNow).not.toHaveBeenCalled();
+    expect(router.route.path).toBe('/live');
+    expect(stopDialog()).toBeUndefined();
   });
 });

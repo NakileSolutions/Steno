@@ -89,6 +89,9 @@ pub struct ContextFile {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct MeetingContext {
     pub meeting_id: String,
+    /// Until when the meeting may be resumed (`resume_meeting`); `None` when it may not.
+    #[serde(default)]
+    pub resumable_until: Option<String>,
     pub text: String,
     /// Modèle de compte rendu choisi (`None` = modèle par défaut des réglages).
     pub template: Option<String>,

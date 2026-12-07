@@ -281,7 +281,7 @@ impl Session {
     }
 
     /// Writes a sentence of the meeting, with its speaker.
-    fn save_segment(&self, m: &Meeting, mut segment: NewSegment, live_speaker: Option<&str>) -> Result<Segment> {
+    pub(super) fn save_segment(&self, m: &Meeting, mut segment: NewSegment, live_speaker: Option<&str>) -> Result<Segment> {
         // Canal « them » : intervenant reconnu en direct (« S3 » → « Eux-3 »), sinon « Eux ».
         segment.speaker = if segment.channel == "me" && m.in_person() {
             // Présentiel : toutes les voix passent par le micro ; intervenants identifiés en fin de réunion.
@@ -289,7 +289,7 @@ impl Session {
         } else if segment.channel == "me" {
             "Moi".to_string()
         } else {
-            match live_speaker.and_then(crate::sidecar::live_speaker_label) {
+            match live_speaker.and_then(crate::sidecar::live_speaker_label).map(|l| shifted(l, self.speaker_offset)) {
                 Some(label) => {
                     self.inner.db.upsert_speaker(&m.id, &label, None)?;
                     label
@@ -437,6 +437,14 @@ impl Session {
             self.restart_at = None;
             self.start_sidecar().await;
         }
+    }
+}
+
+/// `Eux-2` shifted by 3 is `Eux-5`.
+fn shifted(label: String, offset: u32) -> String {
+    match label.strip_prefix("Eux-").and_then(|n| n.parse::<u32>().ok()) {
+        Some(n) if offset > 0 => format!("Eux-{}", n.saturating_add(offset)),
+        _ => label,
     }
 }
 

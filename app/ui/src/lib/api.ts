@@ -343,6 +343,8 @@ export const api = {
   stopMeeting: () => call<null>('stop_meeting'),
   /** The meeting whose window after a stop is to be shown, once. */
   takeStopPrompt: () => call<string | null>('take_stop_prompt'),
+  /** Listens to a stopped meeting again, while `MeetingContext.resumable_until` allows it. */
+  resumeStoppedMeeting: (id: string) => call<Meeting>('resume_stopped_meeting', { id }),
   setAside: (on: boolean) => call<null>('set_aside', { on }),
   setMicMuted: (on: boolean) => call<null>('set_mic_muted', { on }),
   setLiveConfidential: (on: boolean) => call<null>('set_live_confidential', { on }),

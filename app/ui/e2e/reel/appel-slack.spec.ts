@@ -25,7 +25,13 @@ test('un appel Slack est proposé, puis enregistré avec son app', async ({ page
   const tx = live.getByRole('region', { name: 'Transcription en direct' });
   await expect(tx.getByText(/j'ouvre un ticket chez le fournisseur|j’ouvre un ticket chez le fournisseur/)).toBeAttached({ timeout: 30_000 });
   await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
-  await page.getByRole('dialog', { name: 'Réunion terminée' }).getByRole('button', { name: 'Plus tard' }).click();
+  // Stopped by mistake: the same meeting goes on with the real core, then stops for good.
+  const ended = page.getByRole('dialog', { name: 'Réunion terminée' });
+  await ended.getByRole('button', { name: 'Reprendre l’écoute' }).click();
+  await expect(live.getByRole('heading', { name: 'Huddle dans #equipe-flotte' })).toBeVisible();
+  await expect(tx.getByText(/j'ouvre un ticket chez le fournisseur|j’ouvre un ticket chez le fournisseur/).first()).toBeAttached({ timeout: 30_000 });
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await ended.getByRole('button', { name: 'Plus tard' }).click();
   await expect(nav(page).getByRole('button', { name: 'Démarrer l’écoute' })).toBeVisible({ timeout: 20_000 });
 
   await openMeeting(page, /Huddle dans #equipe-flotte/);

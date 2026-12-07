@@ -250,34 +250,84 @@ impl Session {
     /// Starts a meeting created as the user asked. "Confidential", ticked before listening, is only
     /// used up by a meeting that did start: it still holds for the next try.
     async fn begin_created(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
-        let m = self.begin_meeting(m, call_title).await?;
+        let m = self.begin_meeting(m, Begin::New { call_title }).await?;
         self.next_confidential = false;
         Ok(m)
     }
 
-    /// Démarre la capture pour une réunion (nouvelle ou prévue) et rattache les invités du
-    /// calendrier en arrière-plan.
-    async fn begin_meeting(&mut self, m: Meeting, call_title: Option<String>) -> Result<Meeting> {
-        {
-            let inner = self.inner.clone();
-            let id = m.id.clone();
-            self.inner.tasks.spawn(async move {
-                if let Err(e) = crate::planning::link_calendar(&inner, &id, call_title.as_deref()).await {
-                    tracing::warn!("calendar event not linked to meeting {id}: {e:#}");
-                }
-            });
+    /// Resumes the meeting the user just stopped: the same meeting goes on, and what its end had
+    /// queued or started is withdrawn, to run again over all of it at the next stop.
+    ///
+    /// # Errors
+    ///
+    /// Fails while listening, and when the meeting can no longer be resumed
+    /// (`Inner::resumable_until`).
+    pub(super) async fn resume_meeting(&mut self, id: &str) -> Result<Meeting> {
+        if self.meeting.is_some() {
+            bail!("une écoute est déjà en cours");
         }
+        let m = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        if self.inner.resumable_until(&m)?.is_none() {
+            bail!("cette réunion ne peut plus être reprise");
+        }
+        let t_max = self.inner.db.max_segment_end_s(id)?.unwrap_or(0.0).max(0.0);
+        let said = self.inner.db.segments(id, true, true)?;
+        let speaker_offset = said.iter().filter_map(|s| s.speaker.strip_prefix("Eux-")?.parse::<u32>().ok()).max().unwrap_or(0);
+        let dir = crate::paths::meeting_subdir(&crate::paths::cache_dir(), id).context("identifiant de réunion invalide")?;
+        let recorded = ["me.wav", "them.wav"].iter().any(|f| recording::has_readable_wav(&dir.join(f)));
+        // The recording is gone (retention): what is appended starts after the silence standing for
+        // the sentences already there, which are not transcribed again from it.
+        if !recorded && t_max > 0.0 {
+            crate::paths::create_private_dir(&dir)?;
+            recording::mark_recorded_from(&dir, t_max)?;
+        }
+        // Live before the recording is touched: nothing deletes the audio of a live meeting.
+        self.inner.db.reopen_meeting(id)?;
+        // "Confidential", ticked before listening again, applies to what is about to be said.
+        if self.next_confidential {
+            match self.inner.db.change_confidentiality(id, true) {
+                Ok(withdrawn) => self.inner.settle(&withdrawn),
+                Err(e) => {
+                    self.inner.db.restore_ended_meeting(id, m.ended_at.as_deref(), &m.status)?;
+                    return Err(e);
+                }
+            }
+        }
+        let fresh = self.inner.db.get_meeting(id)?.context("réunion introuvable")?;
+        let how = Begin::Resume { t_max, speaker_offset, ended_at: m.ended_at.clone(), status: m.status.clone() };
+        let resumed = self.begin_meeting(fresh, how).await?;
+        self.next_confidential = false;
+        tracing::info!("meeting {id} resumed after its stop");
+        Ok(resumed)
+    }
+
+    /// Démarre la capture pour une réunion (nouvelle, prévue ou reprise) ; pour une réunion qui
+    /// commence, rattache les invités du calendrier en arrière-plan.
+    async fn begin_meeting(&mut self, m: Meeting, how: Begin) -> Result<Meeting> {
+        let (t_max, speaker_offset) = match &how {
+            Begin::New { call_title } => {
+                let inner = self.inner.clone();
+                let (id, call_title) = (m.id.clone(), call_title.clone());
+                self.inner.tasks.spawn(async move {
+                    if let Err(e) = crate::planning::link_calendar(&inner, &id, call_title.as_deref()).await {
+                        tracing::warn!("calendar event not linked to meeting {id}: {e:#}");
+                    }
+                });
+                (0.0, 0)
+            }
+            // It keeps the event and the participants it had.
+            Begin::Resume { t_max, speaker_offset, .. } => (*t_max, *speaker_offset),
+        };
         self.clear_capture_failure();
         self.meeting = Some(m.clone());
         self.capturing = true;
         self.assembler = CommandAssembler::new();
         self.echo = EchoFilter::new();
         self.echo_ids.clear();
-        self.t_offset = 0.0;
-        self.t_max = 0.0;
+        self.t_offset = t_max;
+        self.t_max = t_max;
+        self.speaker_offset = speaker_offset;
         self.end_at = None;
-        // The window of the previous meeting is no longer wanted.
-        self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()).take();
         // A meeting always starts out of aside: the session's flag goes with the published one.
         self.aside = false;
         self.aside_flush_at = None;
@@ -288,10 +338,21 @@ impl Session {
             self.capturing = false;
             self.accepting_segments = false;
             self.meeting = None;
-            self.inner.db.end_meeting(&m.id, &now_iso())?;
-            self.inner.db.set_meeting_status(&m.id, "error")?;
+            match how {
+                Begin::New { .. } => {
+                    self.inner.db.end_meeting(&m.id, &now_iso())?;
+                    self.inner.db.set_meeting_status(&m.id, "error")?;
+                }
+                Begin::Resume { ended_at, status, .. } => self.inner.db.restore_ended_meeting(&m.id, ended_at.as_deref(), &status)?,
+            }
             self.inner.emit(CoreEvent::MeetingsChanged);
             return Err(error);
+        }
+        // The window of the previous stop is no longer wanted, and no other meeting can be resumed.
+        self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.inner.db.delete_runtime(crate::core::RESUMABLE)?;
+        if matches!(how, Begin::Resume { .. }) {
+            self.inner.supersede_post_meeting_work(&m.id)?;
         }
         let mc = m.clone();
         self.inner.set_live_state(|st| {
@@ -300,7 +361,8 @@ impl Session {
             st.aside = false;
         });
         self.inner.emit(CoreEvent::MeetingsChanged);
-        if let Some(pid) = m.project_id
+        if matches!(how, Begin::New { .. })
+            && let Some(pid) = m.project_id
             && let Err(e) = crate::action_check::remind_overdue(&self.inner, pid)
         {
             tracing::warn!("overdue actions of project {pid} not reminded: {e:#}");
@@ -416,6 +478,8 @@ impl Session {
     /// After the end: diarization, then the summary when it is written automatically (never for a
     /// confidential meeting without the local AI). `by_user`: see [`Session::stop_by_user`].
     fn after_end(&self, m: &Meeting, by_user: bool) -> Result<()> {
+        // The one meeting that may be resumed, until another starts.
+        self.inner.db.set_runtime(crate::core::RESUMABLE, &m.id)?;
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
         let report = self.inner.settings().report.clone();
         // No context window for a confidential meeting (D-001).
@@ -498,6 +562,15 @@ impl Session {
             (false, true) => "Preparing the summary…".into(),
         }
     }
+}
+
+/// Why a capture starts.
+enum Begin {
+    /// A new or a planned meeting.
+    New { call_title: Option<String> },
+    /// A stopped meeting listened to again: where its timeline and speaker labels stand, and what
+    /// to put back if the capture cannot start.
+    Resume { t_max: f64, speaker_offset: u32, ended_at: Option<String>, status: String },
 }
 
 /// End time of a meeting left live by a crash, a logout or a quit that could not wait: its last

@@ -500,6 +500,7 @@ pub fn run() {
             commands::start_meeting,
             commands::stop_meeting,
             commands::take_stop_prompt,
+            commands::resume_stopped_meeting,
             commands::set_aside,
             commands::set_live_confidential,
             commands::ask,

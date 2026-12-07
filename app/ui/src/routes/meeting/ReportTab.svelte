@@ -286,7 +286,7 @@
           </button>
         {/snippet}
       </AgentGate>
-      <button class="btn sm" onclick={regenerate} disabled={(m.confidential && !capabilities.confidential_summary) || !!busy} title={m.confidential ? t('Relancer le compte rendu avec l’IA locale (nouvelle version)') : t('Relancer le compte rendu (nouvelle version)')}>
+      <button class="btn sm" onclick={regenerate} disabled={(m.confidential && !capabilities.confidential_summary) || !!busy || m.status === 'live'} title={m.confidential ? t('Relancer le compte rendu avec l’IA locale (nouvelle version)') : t('Relancer le compte rendu (nouvelle version)')}>
         {#if busy === 'regenerate'}<span class="spin" aria-hidden="true"></span>{:else}<Icon name="refresh" size={14} />{/if}{busy === 'regenerate' ? t('Régénération…') : t('Régénérer')}
       </button>
       <span class="vsep" aria-hidden="true"></span>
@@ -306,7 +306,7 @@
           {#if ctxDirty}
             <div class="row redo">
               <p class="small muted grow">{t('Régénérez le compte rendu pour tenir compte de ces changements (l’ancienne version reste consultable).')}</p>
-              <button class="btn sm primary" onclick={() => { ctxDirty = false; regenerate(); }} disabled={!!busy}><Icon name="refresh" size={14} />{t('Régénérer')}</button>
+              <button class="btn sm primary" onclick={() => { ctxDirty = false; regenerate(); }} disabled={!!busy || m.status === 'live'}><Icon name="refresh" size={14} />{t('Régénérer')}</button>
             </div>
           {/if}
         </div>

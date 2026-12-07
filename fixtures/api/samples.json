@@ -1244,6 +1244,7 @@
         "until": "2026-03-02T09:00:00+01:00"
       },
       "report_at": "2026-03-02T09:00:00+01:00",
+      "resumable_until": "2026-11-16T10:30:00Z",
       "series": "s1",
       "series_project_id": 1,
       "series_title": "Point Nova",
@@ -1259,6 +1260,7 @@
       "meeting_id": "m1",
       "quota": null,
       "report_at": null,
+      "resumable_until": null,
       "series": null,
       "series_project_id": null,
       "series_title": null,

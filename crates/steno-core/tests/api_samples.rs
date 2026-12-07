@@ -238,6 +238,7 @@ fn project_detail(full: bool) -> ProjectDetail {
 
 fn context(full: bool) -> MeetingContext {
     MeetingContext {
+        resumable_until: full.then(|| "2026-11-16T10:30:00Z".to_string()),
         meeting_id: "m1".into(),
         text: "Préparer la démo".into(),
         template: full.then(|| "standard".into()),

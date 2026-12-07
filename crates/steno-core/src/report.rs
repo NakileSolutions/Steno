@@ -7,6 +7,7 @@ use crate::model::{ActionFilter, JobKind, Meeting, NewAction, ReplacedDecision, 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use tokio_util::sync::CancellationToken;
 
 /// Modèle de compte rendu : consignes ajoutées à la procédure de compte rendu.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -828,25 +829,34 @@ pub(crate) fn origin(inner: &Inner, meeting: &Meeting) -> Result<RunOrigin> {
 
 /// `limit`: what the job was queued again with; in another project, no other agent or model is asked.
 pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&RunOrigin>) -> Result<()> {
+    // Cancelled if the meeting is listened to again: nothing of this writing is then kept.
+    let superseded = inner.post_meeting_work(meeting_id);
     let first = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
+    if first.status == "live" {
+        return Ok(());
+    }
     // Confidential: no AI call that leaves the computer; a summary by the local AI only, when the
     // user keeps that on and a local model is ready (D-001).
     if first.confidential && !inner.confidential_local_summary() {
-        inner.db.set_meeting_status(meeting_id, "done")?;
+        inner.db.set_ended_meeting_status(meeting_id, "done")?;
         return Ok(());
     }
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     if meeting.confidential && (!first.confidential || !inner.confidential_local_summary()) {
-        inner.db.set_meeting_status(meeting_id, "done")?;
+        inner.db.set_ended_meeting_status(meeting_id, "done")?;
         return Ok(());
     }
-    inner.db.set_meeting_status(meeting_id, "processing")?;
+    inner.db.set_ended_meeting_status(meeting_id, "processing")?;
     inner.emit(CoreEvent::MeetingsChanged);
-    match write(inner, &meeting, limit).await {
+    let written = write(inner, &meeting, limit, &superseded).await;
+    if superseded.is_cancelled() {
+        return Ok(());
+    }
+    match written {
         // The local summary of confidential meetings turned off meanwhile: no summary, as asked.
         Err(e) if crate::local_summary::ConfidentialSummaryOff::find(&e) => {
             tracing::info!(meeting = meeting_id, "confidential summary dropped: its local summary was turned off");
-            inner.db.set_meeting_status(meeting_id, "done")?;
+            inner.db.set_ended_meeting_status(meeting_id, "done")?;
             inner.emit(CoreEvent::MeetingsChanged);
             Ok(())
         }
@@ -861,7 +871,7 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&Run
         {
             // Writing stopped by a switch to confidential: meeting done, without error.
             let confidential = inner.db.get_meeting(meeting_id)?.is_some_and(|m| m.confidential);
-            inner.db.set_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
+            inner.db.set_ended_meeting_status(meeting_id, if confidential { "done" } else { "error" })?;
             inner.emit(CoreEvent::MeetingsChanged);
             Err(e)
         }
@@ -869,7 +879,7 @@ pub(crate) async fn generate(inner: &Inner, meeting_id: &str, limit: Option<&Run
     }
 }
 
-async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> Result<()> {
+async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>, superseded: &CancellationToken) -> Result<()> {
     let meeting_id = meeting.id.as_str();
     // Read before what the project's other meetings contributed: a change since drops the answer.
     let project_rev = meeting.project_id.map(|p| inner.db.project_source_rev(p)).transpose()?.flatten();
@@ -892,7 +902,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             )
         );
         let v = inner.db.save_report(meeting_id, &md, None, None, false)?;
-        inner.db.set_meeting_status(meeting_id, "done")?;
+        inner.db.set_ended_meeting_status(meeting_id, "done")?;
         inner.emit(CoreEvent::Report { meeting_id: meeting_id.into(), version: v });
         inner.emit(CoreEvent::MeetingsChanged);
         return Ok(());
@@ -936,7 +946,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
         };
         crate::local_summary::write(inner, &material).await
     } else {
-        inner.run_agent(call).await
+        inner.run_agent_with(call, superseded.clone()).await
     };
     let res = res.map_err(|e| SourcesChanged::with_origin(e, origin.clone()))?;
     let (md, mut parsed) = read_answer(&res.answer, &origin.agent);
@@ -965,6 +975,9 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
     #[cfg(test)]
     {
         crate::core::pause::reached("summary");
+    }
+    if superseded.is_cancelled() {
+        return Ok(());
     }
     // Turned off while it was written: nothing is saved (D-001).
     if meeting.confidential && !inner.confidential_local_summary() {
@@ -998,7 +1011,7 @@ async fn write(inner: &Inner, meeting: &Meeting, limit: Option<&RunOrigin>) -> R
             inner.db.add_draft(meeting_id, &d.kind, d.target.as_deref(), &d.body)?;
         }
     }
-    inner.db.set_meeting_status(meeting_id, "done")?;
+    inner.db.set_ended_meeting_status(meeting_id, "done")?;
     inner.emit(CoreEvent::Report { meeting_id: meeting_id.into(), version });
     inner.emit(CoreEvent::MeetingsChanged);
     inner.emit(CoreEvent::Notify {

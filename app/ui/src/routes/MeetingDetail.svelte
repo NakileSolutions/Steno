@@ -16,6 +16,8 @@
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects } from '../lib/projects.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
+  import { clock, live } from '../lib/live.svelte';
+  import { resumeStopped } from '../lib/stop.svelte';
   import { mergedMessage, stenoFiles } from '../lib/stenoFiles.svelte';
 
   let { id }: { id: string } = $props();
@@ -33,6 +35,21 @@
 
   // Calendar series of the recurring event the meeting comes from, if any.
   let series = $state<{ id: string; title: string; projectId: number | null } | null>(null);
+  // Until when the core lets this meeting be resumed.
+  let resumableUntil = $state<string | null>(null);
+  const resumable = $derived(!!resumableUntil && Date.parse(resumableUntil) > clock.now && !live.s.meeting);
+  let resuming = $state(false);
+  async function resume() {
+    resuming = true;
+    try {
+      await resumeStopped(id);
+    } catch (e) {
+      toastError(e);
+      void load();
+    } finally {
+      resuming = false;
+    }
+  }
   // Reloads can overlap (`steno://meetings` fires for any meeting): only the latest one is applied.
   let seq = 0;
   async function load() {
@@ -44,6 +61,7 @@
       error = null;
       const c = await api.getMeetingContext(id).catch(() => null);
       if (mine !== seq) return;
+      resumableUntil = c?.resumable_until ?? null;
       series = c?.series ? { id: c.series, title: c.series_title ?? '', projectId: c.series_project_id ?? null } : null;
     } catch (e) {
       if (mine !== seq) return;
@@ -219,6 +237,9 @@
       <div class="row titlerow">
         <h1 class="grow">{m.title ?? t('Réunion sans titre')}</h1>
         <div class="row tools">
+          {#if resumable}
+            <button class="btn sm" onclick={resume} disabled={resuming} title={t('La même réunion continue : possible pendant 15 minutes après l’arrêt, tant qu’aucune autre n’a commencé.')}><Icon name="mic" size={14} />{t('Reprendre l’écoute')}</button>
+          {/if}
           <button class="btn ghost icon" onclick={rename} title={t('Renommer')} aria-label={t('Renommer la réunion')}><Icon name="pencil" /></button>
           <button class="btn ghost icon" class:on={m.confidential} onclick={toggleConfidential} title={m.confidential ? t('Confidentielle (cliquer pour lever)') : t('Marquer confidentielle')} aria-label={t('Réunion confidentielle')} aria-pressed={m.confidential}><Icon name="lock" /></button>
           <!-- The meeting being listened to cannot be deleted: listening never stops on its own. -->

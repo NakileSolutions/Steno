@@ -1078,13 +1078,24 @@ async fn run_report(inner: &Inner, job: &Job, limit: Option<&RunOrigin>) -> Resu
 
 async fn run_diarize(inner: &Inner, job: &Job) -> Result<()> {
     let mid = job.meeting_id.clone().context("réunion manquante")?;
+    // A meeting listened to again is processed when it stops, over all of it.
+    let superseded = inner.post_meeting_work(&mid);
+    if inner.db.get_meeting(&mid)?.is_some_and(|m| m.status == "live") {
+        return Ok(());
+    }
     // Retranscription d'abord (même audio, mêmes bornes) : le compte rendu lira le texte final.
-    match crate::live::retranscribe(inner, &mid).await {
+    match crate::live::retranscribe(inner, &mid, &superseded).await {
         Ok(n) if n > 0 => tracing::info!("réunion {mid} : {n} phrases retranscrites"),
         Ok(_) => {}
         Err(e) => tracing::warn!("retranscription impossible ({e:#}) : on garde la transcription du direct"),
     }
-    let res = crate::live::diarize(inner, &mid).await;
+    if superseded.is_cancelled() {
+        return Ok(());
+    }
+    let res = crate::live::diarize(inner, &mid, &superseded).await;
+    if superseded.is_cancelled() {
+        return Ok(());
+    }
     // Réunion supprimée pendant le traitement : plus rien à faire.
     if !inner.db.meeting_exists(&mid)? {
         tracing::info!("réunion {mid} supprimée pendant la diarisation : compte rendu abandonné");

@@ -44,6 +44,8 @@ static TABLE: &[(&str, &str)] = &[
     ("cette réunion n'est pas une réunion prévue", "this meeting is not a planned meeting"),
     ("une autre réunion a été démarrée ({})", "another meeting was started ({})"),
     ("aucune écoute en cours", "not listening"),
+    ("une écoute est déjà en cours", "already listening"),
+    ("cette réunion ne peut plus être reprise", "this meeting can no longer be resumed"),
     ("la capture audio n'est pas disponible", "audio capture is not available"),
     ("la demande est vide", "the request is empty"),
     ("phrase introuvable", "sentence not found"),

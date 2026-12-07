@@ -525,10 +525,21 @@ export function createMockBackend(): Backend {
 
   /** Meeting whose window after a stop waits to be shown (`take_stop_prompt`). */
   let stopPrompt: string | null = null;
+  /** The only meeting that may be resumed: the last one stopped, until another starts. */
+  let lastStopped: string | null = null;
+  let draining: ReturnType<typeof setTimeout> | undefined;
+
+  function resumableUntil(id: string): string | null {
+    const s = meetings.find((x) => x.meeting.id === id);
+    if (id !== lastStopped || !s?.meeting.ended_at || liveStore() || s.meeting.status === 'live') return null;
+    const until = new Date(s.meeting.ended_at).getTime() + 15 * 60_000;
+    return until > Date.now() ? new Date(until).toISOString() : null;
+  }
 
   function finishMeeting(store: MeetingStore) {
     store.meeting.status = 'processing';
     store.meeting.ended_at = iso(new Date());
+    lastStopped = store.meeting.id;
     live.state = 'processing';
     live.meeting = clone(store.meeting);
     emitLive();
@@ -544,7 +555,7 @@ export function createMockBackend(): Backend {
       stopPrompt = store.meeting.id;
       emit('steno://stop-prompt', null);
     }
-    setTimeout(() => {
+    draining = setTimeout(() => {
       live.state = 'idle';
       live.meeting = null;
       live.aside = false;
@@ -1054,6 +1065,9 @@ export function createMockBackend(): Backend {
         due.meeting.call_app = a.inPerson ? 'room' : live.call.active ? live.call.app : null;
         if (a.projectId) due.meeting.project_id = findProject(a.projectId).id;
         scriptPos = 0;
+        stopPrompt = null;
+        lastStopped = null;
+        clearTimeout(draining);
         live.state = 'listening';
         emitLive();
         emit('steno://meetings', null);
@@ -1071,10 +1085,30 @@ export function createMockBackend(): Backend {
       meetings.unshift({ meeting, segments: [], speakers: [{ label: 'Moi', display_name: null }], notes: [], requests: [], reports: [], refs: [], decisions: [], actions: [], drafts: [] });
       scriptPos = 0;
       stopPrompt = null;
+      lastStopped = null;
+      clearTimeout(draining);
       live.state = 'listening';
       emitLive();
       emit('steno://meetings', null);
       return clone(meeting);
+    },
+    resume_stopped_meeting: (a) => {
+      const id = String(a.id);
+      const s = meetings.find((x) => x.meeting.id === id);
+      if (!s || !resumableUntil(id)) throw 'Cette réunion ne peut plus être reprise.';
+      const pending = pendingReports.get(id);
+      if (pending) clearTimeout(pending.timer);
+      pendingReports.delete(id);
+      clearTimeout(draining);
+      stopPrompt = null;
+      lastStopped = null;
+      s.meeting.status = 'live';
+      s.meeting.ended_at = null;
+      live.state = 'listening';
+      live.meeting = clone(s.meeting);
+      emitLive();
+      emit('steno://meetings', null);
+      return clone(s.meeting);
     },
     take_stop_prompt: () => {
       const id = stopPrompt;
@@ -2135,6 +2169,7 @@ export function createMockBackend(): Backend {
       const fromProject = !c.template && pid ? projects.find((x) => x.id === pid)?.template ?? null : null;
       return {
         ...c, report_at: p && p.at > Date.now() + 1000 ? new Date(p.at).toISOString() : null,
+        resumable_until: resumableUntil(String(a.id)),
         inherited_template: fromProject, inherited_source: fromProject ? 'project' : null,
         series: meetingSeries.get(String(a.id))?.series ?? null,
         series_title: meetingSeries.get(String(a.id))?.title ?? null,

@@ -1,6 +1,7 @@
 //! After the meeting: speaker assignment, diarization and retranscription.
 
 use super::*;
+use tokio_util::sync::CancellationToken;
 
 /// Attribue `Eux-1`, `Eux-2`… aux segments `them` selon les tours de parole.
 /// Rapproche les intervenants de la diarisation hors ligne de ceux reconnus en direct : chaque
@@ -93,7 +94,7 @@ pub(super) fn retranscribe_items(segs: &[Segment], has_me: bool, has_them: bool)
 
 /// Retranscription de fin de réunion (langue imposée, modèle plus précis que le direct).
 /// Renvoie le nombre de phrases réécrites ; `Ok(0)` si désactivée ou sans audio.
-pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usize> {
+pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str, superseded: &CancellationToken) -> Result<usize> {
     let Some(language) = inner.settings().final_language() else {
         return Ok(0);
     };
@@ -104,8 +105,10 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
     };
     let Some(dir) = crate::paths::meeting_subdir(&crate::paths::cache_dir(), meeting_id) else { return Ok(0) };
     let segs = inner.db.segments(meeting_id, true, false)?;
-    let items =
+    let mut items =
         retranscribe_items(&segs, recording::has_readable_wav(&dir.join("me.wav")), recording::has_readable_wav(&dir.join("them.wav")));
+    let from = recording::recorded_from(&dir);
+    items.retain(|i| i.t0 >= from);
     if items.is_empty() {
         return Ok(0);
     }
@@ -117,6 +120,9 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
         bail!("retranscription : délai dépassé");
     };
     let done = done.context("retranscription interrompue")??;
+    if superseded.is_cancelled() {
+        return Ok(0);
+    }
     let mut n = 0;
     for it in done {
         let Some(old) = segs.iter().find(|s| s.id == it.id) else { continue };
@@ -133,7 +139,7 @@ pub(crate) async fn retranscribe(inner: &Inner, meeting_id: &str) -> Result<usiz
     Ok(n)
 }
 
-pub(crate) async fn diarize(inner: &Inner, meeting_id: &str) -> Result<()> {
+pub(crate) async fn diarize(inner: &Inner, meeting_id: &str, superseded: &CancellationToken) -> Result<()> {
     let meeting = inner.db.get_meeting(meeting_id)?.context("réunion introuvable")?;
     let channel = if meeting.in_person() { "me" } else { "them" };
     let wav = crate::paths::meeting_subdir(&crate::paths::cache_dir(), meeting_id).map(|d| d.join(diarize_file(&meeting)));
@@ -148,6 +154,9 @@ pub(crate) async fn diarize(inner: &Inner, meeting_id: &str) -> Result<()> {
         bail!("diarisation : délai dépassé");
     };
     let turns = turns.context("diarisation interrompue")??;
+    if superseded.is_cancelled() {
+        return Ok(());
+    }
     let segs = inner.db.segments(meeting_id, true, true)?;
     let assigned = reconcile_with_live(&segs, &assign_speakers_on(&segs, &turns, channel));
     let distinct: HashSet<&String> = assigned.iter().map(|(_, l)| l).collect();

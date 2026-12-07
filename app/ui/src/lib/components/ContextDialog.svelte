@@ -4,7 +4,7 @@
   import { api } from '../api';
   import { toastError } from '../ui.svelte';
   import ContextEditor from './ContextEditor.svelte';
-  import { stopDialog } from '../stop.svelte';
+  import { resumeStopped, stopDialog } from '../stop.svelte';
   import { t } from '../i18n.svelte';
   import { secondsDuration } from '../format';
   import type { ReportSettings } from '../types';
@@ -16,13 +16,18 @@
   let dontAsk = $state(false);
   let busy = $state(false);
   let report = $state<ReportSettings | null>(null);
+  // The core says whether the meeting may still be resumed.
+  let resumable = $state(false);
 
   $effect(() => {
     if (open && el && !el.open) el.showModal();
     else if (!open && el?.open) el.close();
   });
   $effect(() => {
-    if (open && mode === 'ended') api.getSettings().then((s) => (report = s.report)).catch(() => {});
+    if (open && mode === 'ended') {
+      api.getSettings().then((s) => (report = s.report)).catch(() => {});
+      api.getMeetingContext(meetingId).then((c) => (resumable = !!c.resumable_until)).catch(() => {});
+    }
   });
 
   const intro = $derived.by(() => {
@@ -34,8 +39,8 @@
     return t('L’écoute est arrêtée. La rédaction automatique attend que vous ayez fini ici : « Rédiger maintenant » la lance, sinon elle part dans 10 minutes.');
   });
 
-  /** Closes the window; `write` asks for the summary now. */
-  async function close(write = false) {
+  /** Closes the window; `then` also writes the summary now, or listens to the meeting again. */
+  async function close(then?: 'write' | 'resume') {
     busy = true;
     try {
       await editor?.flush();
@@ -43,7 +48,8 @@
         const s = await api.getSettings();
         await api.saveSettings({ ...s, report: { ...s.report, ask_context_on_stop: false } });
       }
-      if (write) await api.reportNow(meetingId);
+      if (then === 'write') await api.reportNow(meetingId);
+      if (then === 'resume') await resumeStopped(meetingId);
       open = false;
       if (mode === 'ended') stopDialog.closed += 1;
     } catch (e) {
@@ -63,10 +69,13 @@
       {#if mode === 'ended'}
         <label class="check small dont"><input type="checkbox" bind:checked={dontAsk} /> {t('Ne plus proposer')}</label>
         <span class="grow"></span>
+        {#if resumable}
+          <button class="btn ghost" onclick={() => close('resume')} disabled={busy} title={t('Arrêt par erreur ? La même réunion continue.')}>{t('Reprendre l’écoute')}</button>
+        {/if}
         <!-- The window may come forward while the user types elsewhere: a stray Enter writes nothing. -->
         <!-- svelte-ignore a11y_autofocus (initial focus of a modal dialog, as the WAI-ARIA dialog pattern asks) -->
         <button class="btn" onclick={() => close()} disabled={busy} autofocus>{t('Plus tard')}</button>
-        <button class="btn primary" onclick={() => close(true)} disabled={busy}>{t('Rédiger maintenant')}</button>
+        <button class="btn primary" onclick={() => close('write')} disabled={busy}>{t('Rédiger maintenant')}</button>
       {:else}
         <span class="grow"></span>
         <button class="btn primary" onclick={() => close()}>{t('Terminé')}</button>
@@ -92,6 +101,6 @@
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
   h2 { font-size: var(--fs-h3); margin-bottom: 6px; }
   .intro { line-height: 1.5; margin-bottom: 14px; }
-  .actions { margin-top: 18px; gap: 8px; align-items: center; }
+  .actions { margin-top: 18px; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dont { color: var(--text-2); gap: 6px; }
 </style>

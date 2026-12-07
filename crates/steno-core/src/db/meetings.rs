@@ -188,6 +188,31 @@ impl Db {
         Ok(())
     }
 
+    /// Same as [`Db::set_meeting_status`], but never takes a meeting being listened to out of it.
+    pub(crate) fn set_ended_meeting_status(&self, id: &str, status: &str) -> Result<()> {
+        self.with(|c| c.execute("UPDATE meetings SET status=?2 WHERE id=?1 AND status <> 'live'", params![id, status]))?;
+        Ok(())
+    }
+
+    /// A stopped meeting is listened to again.
+    pub(crate) fn reopen_meeting(&self, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE meetings SET status='live', ended_at=NULL WHERE id=?1 AND status IN ('ended','processing','done','error')",
+                [id],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Puts back the end of a meeting that could not be listened to again.
+    pub(crate) fn restore_ended_meeting(&self, id: &str, ended_at: Option<&str>, status: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("UPDATE meetings SET status=?3, ended_at=?2 WHERE id=?1 AND status='live'", params![id, ended_at, status])
+        })?;
+        Ok(())
+    }
+
     /// Gives the meeting the title the user typed. An empty title is refused: it would stop the
     /// automatic titles (`title_source = 'user'`).
     pub(crate) fn rename_meeting(&self, id: &str, title: &str) -> Result<()> {
@@ -290,6 +315,7 @@ impl Db {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(crate::context::MeetingContext {
+                resumable_until: None,
                 meeting_id: meeting_id.into(),
                 text,
                 template,

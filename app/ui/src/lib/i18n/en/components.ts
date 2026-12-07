@@ -83,6 +83,7 @@ const en: Record<string, string> = {
   'Ne plus proposer': 'Don’t ask again',
   'Réunion terminée': 'Meeting ended',
   'Plus tard': 'Later',
+  'Arrêt par erreur ? La même réunion continue.': 'Stopped by mistake? The same meeting goes on.',
   'Rédiger maintenant': 'Write now',
   'Terminé': 'Done',
   'Tapez': 'Type',

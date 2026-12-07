@@ -6,6 +6,8 @@ mod commands;
 mod events;
 mod post_meeting;
 mod recording;
+#[cfg(test)]
+mod resume_tests;
 mod session;
 #[cfg(test)]
 mod stop_tests;
@@ -42,6 +44,11 @@ pub(crate) enum LiveCmd {
         in_person: bool,
         /// Project of the new meeting (or of the planned meeting picked up).
         project_id: Option<i64>,
+        reply: oneshot::Sender<Result<Meeting>>,
+    },
+    /// The user asked to listen to the last stopped meeting again.
+    Resume {
+        meeting_id: String,
         reply: oneshot::Sender<Result<Meeting>>,
     },
     Stop {
@@ -153,6 +160,9 @@ struct Session {
     backoff: Duration,
     t_offset: f64,
     t_max: f64,
+    /// Added to the numbers of the speakers recognised live: after a resume, the sidecar counts them
+    /// from one again, and an earlier label may already carry a name.
+    speaker_offset: u32,
     levels: Levels,
     last_level_emit: Instant,
     /// A meeting left live by a crash is to be closed, as soon as this session records none.
@@ -208,6 +218,7 @@ impl Session {
             backoff: Duration::from_secs(2),
             t_offset: 0.0,
             t_max: 0.0,
+            speaker_offset: 0,
             levels: Levels { me: -90.0, them: -90.0 },
             last_level_emit: Instant::now(),
             close_stale,

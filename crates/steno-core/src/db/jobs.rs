@@ -288,6 +288,19 @@ impl Db {
     }
 
     /// The user asked for the summary of a meeting still being diarized.
+    /// Removes the processing of a meeting that is listened to again, waiting or running: it is
+    /// queued anew at the next stop. Removed, not cancelled: a cancelled summary would count as one
+    /// to bring back.
+    pub(crate) fn delete_post_meeting_jobs(&self, meeting_id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM jobs WHERE meeting_id=?1 AND type IN (?2, ?3, ?4) AND status IN ('pending','running')",
+                params![meeting_id, JobKind::Report, JobKind::Correlate, JobKind::Diarize],
+            )
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn summary_asked(&self, meeting_id: &str) -> Result<bool> {
         self.with(|c| summary_asked(c, meeting_id))
     }

@@ -114,6 +114,7 @@ const en: Record<string, string> = {
 
   // Barre de menu (Tray)
   'Reprendre l’écoute': 'Resume listening',
+  'La même réunion continue : possible pendant 15 minutes après l’arrêt, tant qu’aucune autre n’a commencé.': 'The same meeting goes on: possible for 15 minutes after the stop, as long as no other one has started.',
   'Mettre l’écoute en pause': 'Pause listening',
   'Couper votre micro dans Sténo': 'Mute your microphone in Sténo',
   'Sténo n’écoute pas encore.': 'Sténo isn’t listening yet.',

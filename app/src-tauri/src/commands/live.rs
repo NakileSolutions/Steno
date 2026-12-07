@@ -32,6 +32,13 @@ pub(crate) fn take_stop_prompt(window: tauri::WebviewWindow, st: State<'_, AppSt
     st.core.take_stop_prompt().map_err(er)
 }
 
+/// Listens to the meeting just stopped again, asked from the main window.
+#[tauri::command]
+pub(crate) async fn resume_stopped_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<Meeting> {
+    main_window_only(&window)?;
+    st.core.resume_stopped_meeting(&id).await.map_err(er)
+}
+
 #[tauri::command(async)]
 pub(crate) fn pause_meeting(st: State<'_, AppState>) -> R<()> {
     st.core.pause_meeting(true).map_err(er)

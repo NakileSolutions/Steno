@@ -148,6 +148,19 @@ pub(super) fn has_readable_wav(path: &Path) -> bool {
     }
 }
 
+/// File of a meeting's audio folder saying from which second the recording holds real sound: what
+/// comes before is silence, put there when a meeting is resumed after its audio was deleted.
+const RECORDED_FROM: &str = "recorded-from";
+
+pub(super) fn mark_recorded_from(dir: &Path, seconds: f64) -> std::io::Result<()> {
+    std::fs::write(dir.join(RECORDED_FROM), seconds.to_string())
+}
+
+/// 0 unless [`mark_recorded_from`] said otherwise.
+pub(super) fn recorded_from(dir: &Path) -> f64 {
+    std::fs::read_to_string(dir.join(RECORDED_FROM)).ok().and_then(|s| s.trim().parse().ok()).filter(|s: &f64| s.is_finite()).unwrap_or(0.0)
+}
+
 fn open_channel(path: &Path, lang: &str) -> Result<(File, u32)> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);

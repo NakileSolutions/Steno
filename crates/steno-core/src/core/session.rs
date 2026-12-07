@@ -1,13 +1,64 @@
 //! Live session control: start, stop, pause, aside and meeting preparation.
 
-use super::Core;
+use super::{Core, Inner};
 use crate::events::LiveState;
 use crate::live::LiveCmd;
 use crate::model::*;
 use crate::now_iso;
 use anyhow::{Context, Result, bail};
+use tokio_util::sync::CancellationToken;
+
+/// Runtime key holding the last stopped meeting, the only one that may be resumed.
+pub(crate) const RESUMABLE: &str = "resumable_meeting";
+/// How long after its end a stopped meeting may be resumed.
+const RESUME_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_mins(15);
+
+impl Inner {
+    /// Until when `m` may be resumed: the last stopped meeting, while no other one has started and
+    /// for 15 minutes after its end. `None` when it may not.
+    pub(crate) fn resumable_until(&self, m: &Meeting) -> Result<Option<String>> {
+        if !matches!(m.status.as_str(), "ended" | "processing" | "done" | "error")
+            || self.db.get_runtime(RESUMABLE)?.is_none_or(|(id, _)| id != m.id)
+            || self.db.live_meeting()?.is_some()
+        {
+            return Ok(None);
+        }
+        let until = m
+            .ended_at
+            .as_deref()
+            .and_then(steno_protocol::parse_rfc3339)
+            .and_then(|end| end.timestamp().checked_add(RESUME_WINDOW).ok())
+            .filter(|until| *until > jiff::Timestamp::now());
+        Ok(until.map(|t| t.to_string()))
+    }
+
+    /// The token of what follows the end of a meeting (transcription again, diarization, summary,
+    /// correlation): cancelled when the meeting is resumed, after which none of it is kept.
+    pub(crate) fn post_meeting_work(&self, meeting_id: &str) -> CancellationToken {
+        self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).entry(meeting_id.to_string()).or_default().clone()
+    }
+
+    /// The meeting is listened to again: drops its queued processing and stops what runs.
+    pub(crate) fn supersede_post_meeting_work(&self, meeting_id: &str) -> Result<()> {
+        self.db.delete_post_meeting_jobs(meeting_id)?;
+        if let Some(token) = self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).remove(meeting_id) {
+            token.cancel();
+        }
+        self.summary_holds.lock().unwrap_or_else(|e| e.into_inner()).remove(meeting_id);
+        Ok(())
+    }
+}
 
 impl Core {
+    /// Listens to the last stopped meeting again, on the user's request.
+    pub async fn resume_stopped_meeting(&self, id: &str) -> Result<Meeting> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.inner.send_live(LiveCmd::Resume { meeting_id: id.into(), reply: tx }) {
+            bail!("la session en direct n'est pas démarrée");
+        }
+        rx.await.context("session en direct arrêtée")?
+    }
+
     pub fn live_state(&self) -> LiveState {
         let mut s = self.inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         s.pending_requests = self.inner.db.count_active_requests().unwrap_or(0);

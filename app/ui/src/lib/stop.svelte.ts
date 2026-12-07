@@ -21,6 +21,12 @@ export async function stopNow(): Promise<void> {
   if (id) navigate(`/meetings/${id}`);
 }
 
+/** Listens to a stopped meeting again, on the user's click, and shows it live. */
+export async function resumeStopped(id: string): Promise<void> {
+  await api.resumeStoppedMeeting(id);
+  navigate('/live');
+}
+
 /** Shows the window after a stop when the core waits for it. */
 export async function showStopPrompt(): Promise<void> {
   const id = await api.takeStopPrompt();

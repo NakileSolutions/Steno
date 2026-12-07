@@ -39,7 +39,8 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   listening*"): listening ends at once. Sténo then offers to add context and documents, and to
   write the summary now or later; its window comes to the front when you stopped from elsewhere
   (menu bar, island, shortcut, voice). It can be turned off, and a confidential meeting does not
-  show it.
+  show it. Stopped by mistake? "Resume listening", in that window or on the meeting's page, goes
+  on with the same meeting, for 15 minutes after the stop and as long as no other one started.
 - **Live transcription** on your computer, with your voice ("Me", microphone) kept apart from
   the others' (audio of the call app). Pause, mute the mic in Sténo, delete a sentence, filter
   out sentences hallucinated from noise. Your vocabulary fixes the spelling of service, team and

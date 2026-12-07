@@ -1036,6 +1036,35 @@ test('window after a stop: Enter writes nothing, and it can be turned off', asyn
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('a meeting stopped by mistake is resumed, from the window or from its page', async ({ page }) => {
+  await open(page, '/live');
+  const live = main(page);
+  await live.getByRole('button', { name: 'Démarrer l’écoute' }).click();
+  await expect(live.getByText('On attaque le ticket APP-1260')).toBeVisible({ timeout: 8000 });
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await stopWindow(page).getByRole('button', { name: 'Reprendre l’écoute' }).click();
+  // The same meeting, with what was already said.
+  await expect(page).toHaveURL(/#\/live$/);
+  await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+  await expect(live.getByText('On attaque le ticket APP-1260')).toBeVisible();
+
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
+  await main(page).getByRole('button', { name: 'Reprendre l’écoute' }).click();
+  await expect(live.getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+  await live.getByRole('button', { name: 'Arrêter l’écoute' }).click();
+  await stopWindow(page).getByRole('button', { name: 'Plus tard' }).click();
+
+  // Another meeting starts: the earlier one can no longer be resumed.
+  await expect(main(page).getByRole('button', { name: 'Reprendre l’écoute' })).toBeVisible();
+  const earlier = new URL(page.url()).hash;
+  await nav(page).getByRole('button', { name: 'Démarrer l’écoute' }).click();
+  await expect(nav(page).getByRole('button', { name: 'Arrêter l’écoute' })).toBeVisible();
+  await page.evaluate((hash) => (location.hash = hash), earlier);
+  await expect(page.getByRole('region', { name: 'Détail de la réunion' }).getByRole('tablist')).toBeVisible();
+  await expect(main(page).getByRole('button', { name: 'Reprendre l’écoute' })).toHaveCount(0);
+});
+
 test('réglages : formats de compte rendu perso', async ({ page }) => {
   await open(page, '/settings?section=reports');
   await expect(page.getByLabel('Format par défaut')).toHaveValue('standard');
