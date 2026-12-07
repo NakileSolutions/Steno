@@ -261,8 +261,11 @@ de ce dépôt, à partir du bon tag (attestation GitHub). Il l'installe ensuite 
 curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
 ```
 
-`https://getsteno.app/install` sert [`scripts/install.sh`](scripts/install.sh) de `main` :
-lisez-le avant de le lancer si vous le souhaitez. Une version précise : `sh install.sh 0.4.1`.
+`https://getsteno.app/install` redirige vers le `install.sh` joint à la dernière version publiée
+(<https://github.com/NakileSolutions/Steno/releases/latest/download/install.sh>, utilisable directement).
+C'est [`scripts/install.sh`](scripts/install.sh) tel qu'au tag signé de la version, listé dans
+son `SHA256SUMS` signé : lisez-le avant de le lancer si vous le souhaitez. Une version précise :
+`sh install.sh 0.4.1`.
 
 Ce qu'il installe : sur macOS, `/Applications/Steno.app` (`APP_DIR=…` pour changer) et le CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), puis les modèles de transcription ; sur Linux, le paquet

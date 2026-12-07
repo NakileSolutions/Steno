@@ -243,8 +243,11 @@ tag (GitHub artifact attestation). It then installs it:
 curl -fsSL https://getsteno.app/install -o install.sh && sh install.sh
 ```
 
-`https://getsteno.app/install` serves [`scripts/install.sh`](scripts/install.sh) from `main`:
-read it before running it if you like. A given version: `sh install.sh 0.4.1`.
+`https://getsteno.app/install` redirects to the `install.sh` attached to the latest release
+(<https://github.com/NakileSolutions/Steno/releases/latest/download/install.sh>, which you can use directly).
+It is [`scripts/install.sh`](scripts/install.sh) as in the release's signed tag, listed in its
+signed `SHA256SUMS`: read it before running it if you like. A given version:
+`sh install.sh 0.4.1`.
 
 What it installs: on macOS, `/Applications/Steno.app` (`APP_DIR=…` to change it) and the CLI
 `~/.local/bin/steno` (`BIN_DIR=…`), then the speech models; on Linux, the `steno` package

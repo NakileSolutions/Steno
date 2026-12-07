@@ -133,7 +133,7 @@ jobs:
       # Settings in rustfmt.toml. Fix locally with `cargo fmt --all`.
       - name: rustfmt
         run: cargo fmt --all --check
-      # install.sh is served from main to every new user (README) and runs under dash on Debian /
+      # install.sh ships with each release to every new user (README) and runs under dash on Debian /
       # Ubuntu and bash's POSIX mode on macOS, where a bashism only fails at run time. ShellCheck
       # reads each script's dialect from its shebang. Run locally: shellcheck -S warning scripts/*.sh
       - name: Shell scripts (shellcheck, dash and bash --posix syntax)
@@ -372,7 +372,7 @@ jobs:
       - name: clippy (macOS-only code)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # scripts/install.sh is served from main to every new user (README): run it for real, as a new
+  # scripts/install.sh ships with each release to every new user (README): run it for real, as a new
   # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc
   # the .deb supports) and Debian 12. A tampered download must fail and install nothing. The
   # speech models (about 700 MB) are not downloaded: a dpkg diversion keeps steno-audio off
