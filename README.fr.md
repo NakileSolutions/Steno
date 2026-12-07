@@ -385,7 +385,8 @@ Particularités de Linux :
   `~/.local/share/Steno/calendars.txt` (par exemple l'« adresse secrète au format iCal » d'un
   agenda Google, ou un calendrier Outlook publié). Les adresses doivent commencer par
   `https://` (ou `webcal://`) : une adresse en `http://` enverrait le lien secret en clair,
-  elle est donc ignorée, avec un avertissement dans le journal. Sténo lit les 100 premières
+  elle est donc ignorée, avec un avertissement dans le journal ; une adresse `https://` qui
+  redirige vers `http://` est refusée de la même façon. Sténo lit les 100 premières
   entrées et laisse de côté un calendrier de plus de 64 Mo. Les adresses sont relues en
   arrière-plan : une adresse qui ne répond pas garde sa dernière copie et ne retarde pas les autres.
 - **Langues** : la retranscription de fin de réunion (Canary 180M Flash sous Linux) se fait en

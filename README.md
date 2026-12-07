@@ -363,7 +363,8 @@ Linux specifics:
   Other calendars: one `.ics` URL or file per line in `~/.local/share/Steno/calendars.txt`
   (for example a Google calendar's "secret address in iCal format", or a published Outlook
   calendar). Addresses must start with `https://` (or `webcal://`): a plain `http://` address
-  would send the secret link unencrypted, so it is ignored, with a warning in the log. Sténo
+  would send the secret link unencrypted, so it is ignored, with a warning in the log; an
+  `https://` address that redirects to `http://` is refused the same way. Sténo
   reads the first 100 entries, and leaves out a calendar over 64 MB. Addresses are fetched
   in the background: one that does not answer keeps its last copy and never delays the others.
 - **Languages**: the end-of-meeting re-transcription (Canary 180M Flash on Linux) works in

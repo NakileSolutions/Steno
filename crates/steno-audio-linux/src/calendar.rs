@@ -337,10 +337,20 @@ impl UrlCache {
     }
 }
 
+/// The client of [`fetch_url`]: proxy from the environment, bounded request, and HTTPS only on
+/// every hop, so a redirect to `http://` is refused before anything is sent in clear.
+fn url_agent() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().https_only(true).try_proxy_from_env(true).timeout(URL_TIMEOUT)
+}
+
 /// One fetch of an address (run in the background by [`UrlCache`]).
 fn fetch_url(url: &str) -> Option<String> {
-    let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).timeout(URL_TIMEOUT).build();
-    let body = agent.get(url).call().ok().and_then(|r| match read_bounded_text(r.into_reader(), MAX_SOURCE_BYTES) {
+    let response = url_agent().build().get(url).call().map_err(|e| {
+        if e.kind() == ureq::ErrorKind::InsecureRequestHttpsOnly {
+            crate::log::warn("calendar: a .ics address of calendars.txt redirects to http://, refused");
+        }
+    });
+    let body = response.ok().and_then(|r| match read_bounded_text(r.into_reader(), MAX_SOURCE_BYTES) {
         Ok(text) => Some(text),
         Err(why) => {
             warn_source("a .ics address of calendars.txt", why, MAX_SOURCE_BYTES);
@@ -630,6 +640,19 @@ mod tests {
         assert_eq!(cache.texts(&urls, Duration::ZERO), vec![None]);
         assert_eq!(cache.texts(&urls, Duration::from_secs(10)), vec![Some("v1".into())]);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// ureq checks `https_only` on each hop, redirects included: refusing a plain request is what
+    /// keeps a redirect from `https://` from going out in clear.
+    #[test]
+    fn the_calendar_client_never_sends_a_plain_http_request() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/private-1a2b3c/basic.ics", listener.local_addr().unwrap());
+        let agent = url_agent().try_proxy_from_env(false).build();
+        let error = agent.get(&url).call().expect_err("plain http is refused");
+        assert_eq!(error.kind(), ureq::ErrorKind::InsecureRequestHttpsOnly, "{error}");
+        assert!(listener.accept().is_err(), "nothing may reach the server");
     }
 
     #[test]

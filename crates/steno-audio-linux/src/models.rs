@@ -165,10 +165,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// stops forwarding) must fail instead of blocking transcription and `stop` forever.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The download client: proxy from the environment, bounded connection and reads, and no
-/// overall timeout.
+/// The download client: HTTPS only (redirects included), proxy from the environment, bounded
+/// connection and reads, and no overall timeout.
 fn download_agent(read_timeout: Duration) -> ureq::AgentBuilder {
-    ureq::AgentBuilder::new().try_proxy_from_env(true).timeout_connect(CONNECT_TIMEOUT).timeout_read(read_timeout)
+    ureq::AgentBuilder::new().https_only(true).try_proxy_from_env(true).timeout_connect(CONNECT_TIMEOUT).timeout_read(read_timeout)
 }
 
 /// Downloads `url`, whose SHA-256 must be `sha256`, into `target` (a `.tar.bz2` archive is
@@ -684,8 +684,9 @@ mod tests {
         let (url, server) = stalling_server();
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join(SILERO);
-        // The production client, without the sandbox's proxy (ureq 2 ignores NO_PROXY).
-        let agent = download_agent(Duration::from_millis(300)).try_proxy_from_env(false).build();
+        // The production client, without the sandbox's proxy (ureq 2 ignores NO_PROXY), and
+        // allowed to reach this local server, which has no certificate.
+        let agent = download_agent(Duration::from_millis(300)).https_only(false).try_proxy_from_env(false).build();
         let (tx, rx) = std::sync::mpsc::channel();
         let (d, t) = (dir.path().to_path_buf(), target.clone());
         let started = Instant::now();
@@ -702,6 +703,13 @@ mod tests {
     }
 
     /// Names of the temporary download folders left in `dir`.
+    #[test]
+    fn the_download_client_never_sends_a_plain_http_request() {
+        let agent = download_agent(READ_TIMEOUT).try_proxy_from_env(false).build();
+        let error = agent.get("http://127.0.0.1:9/silero_vad.onnx").call().expect_err("plain http is refused");
+        assert_eq!(error.kind(), ureq::ErrorKind::InsecureRequestHttpsOnly, "{error}");
+    }
+
     fn partial_dirs(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .unwrap()

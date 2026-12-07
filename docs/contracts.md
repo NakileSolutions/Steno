@@ -453,7 +453,8 @@ Same protocol; what differs:
   `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS` and `WKST`; a rule with any other part
   (`BYWEEKNO`, `BYYEARDAY`, `BYHOUR`…) or a malformed value lists only its first occurrence (with
   a warning in the log for an unsupported part), never extra ones. Addresses are only fetched over
-  HTTPS (`webcal://` is read as `https://`); a plain `http://` entry is ignored, with a warning in
+  HTTPS (`webcal://` is read as `https://`), redirects included (one to `http://` is refused
+  before anything is sent, with a warning in the log); a plain `http://` entry is ignored, with a warning in
   the log that names only its host, and does not count as a calendar source for `permissions`.
 - **`retranscribe`**: Canary 180M Flash, languages `fr`, `en`, `es`, `de`; another language →
   recoverable `retranscribe_failed` (the live text is kept).
