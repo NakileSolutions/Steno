@@ -17,7 +17,8 @@ pipe_commands = ["head", "tail", "wc", "sort", "uniq", "grep", "rg", "cut"]
 # Options refused for every allowed command: those that run a program or write a file
 # (`--opt=…` forms and `--out` abbreviations included). Under Claude Code, `grep` is ugrep and
 # `find` is bfs. Sténo always adds this list and per-command rules: `sort -o`, `git grep -O`
-# (letter searched across the whole option group) and options that follow symbolic links.
+# (letter searched across the whole option group), options that follow symbolic links, and options
+# that read a list of files to open (`grep --from`, `wc --files0-from`, `find -files0-from`).
 denied_arguments = [
   "-exec", "-execdir", "-ok", "-okdir", "-delete", "-rm", "-fls", "-fprint", "-fprint0", "-fprintf",
   "--output", "--pre", "--pre-glob", "--hostname-bin", "--compress-program",

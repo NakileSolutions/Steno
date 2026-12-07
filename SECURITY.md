@@ -280,7 +280,8 @@ agents, the limits on what they read and the tool-call budget are only stated in
   MCP tools (`*send*`, `*create*`, `*comment*`, `executeWrite`…) and those of a server you did
   not tick (exact name), options that run a program or write a file (`rg --pre`,
   `find -exec` / `-delete`, `sort -o`, `git grep -O`, `git branch -d`…) or follow symbolic
-  links (`rg -L`, `grep -R`, `find -L`…), shell expansions and
+  links (`rg -L`, `grep -R`, `find -L`…) or read a list of files to open (`grep --from`,
+  `wc --files0-from`…), shell expansions and
   redirections (`;`, `&`, `>`, `$`, `` ` ``, `(`…), and paths that leave the repositories once
   symbolic links are resolved. Denial is exit code 2; an internal hook error also denies.
   Without this hook, Claude Code is not started.

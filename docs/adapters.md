@@ -112,7 +112,12 @@ The hook also refuses `$` outside single quotes and `(` `)` outside quotes; opti
 program or write a file (`--pre`, `-exec`, `-delete`, `sort -o`, `git grep -O`…) or follow
 symbolic links (`rg -L`, `grep -R`, `find -L`…), even after `--`; MCP servers other than the
 ticked ones (exact name); paths that leave the ticked repositories once symbolic links are
-resolved; and excluded repository files read directly. Exit code 0 means allowed; any internal
+resolved; and excluded repository files read directly. Options that read a list of files to
+open are refused (`grep --from`, since `grep` is ugrep under Claude Code; `wc` and
+`sort --files0-from`; `find -files0-from`). The value of any `--option=value` is checked like a
+path, except where it is a regular expression, an exclusion or an output format (`--regexp`,
+`--exclude`, `--format`…); a value that selects file names (`--glob`, `--include`) is checked
+against the exclusions only. Exit code 0 means allowed; any internal
 error of the hook, panic included, exits with 2. Without a hook executable, Claude Code is not
 started.
 

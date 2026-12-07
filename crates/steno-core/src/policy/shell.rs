@@ -36,55 +36,74 @@ const MANDATORY_DENIED_ARGUMENTS: &[&str] = &[
 ];
 
 /// Rules specific to a command: short option letters searched across the whole group, and
-/// options refused on top of the common list.
+/// options refused on top of the common list. `--from` (ugrep) and `--files0-from` (`wc`, `sort`,
+/// `find`) read a list of files to open: the list may name any file, so its path is not enough to
+/// check them.
 fn command_rules(name: &str, sub: &str) -> (&'static str, &'static [&'static str]) {
     match (name, sub) {
         // `sort -o` writes a file; `git grep -O` opens the files with a program (`-1Osh`).
-        ("sort", _) => ("o", &[]),
+        ("sort", _) => ("o", &["--files0-from"]),
+        ("wc", _) => ("", &["--files0-from"]),
         ("git", "grep") => ("O", &[]),
         // Options that follow symbolic links during a walk (reads outside the repositories).
         ("rg", _) => ("L", &["--follow"]),
-        ("grep", _) => ("RS", &["--dereference-recursive", "--dereference-files"]),
+        ("grep", _) => ("RS", &["--dereference-recursive", "--dereference-files", "--from"]),
         ("ls", _) => ("L", &["--dereference"]),
-        ("find", _) => ("", &["-L", "-follow"]),
+        ("find", _) => ("", &["-L", "-follow", "-files0-from"]),
         _ => ("", &[]),
     }
 }
 
-/// Options whose value is a file that is read (and sometimes printed, `git blame --ignore-revs-file`).
-const FILE_OPTIONS: &[&str] = &[
-    "--file",
-    "--contents",
-    "--ignore-file",
-    "--ignore-revs-file",
-    "--files-from",
-    "--files0-from",
-    "--exclude-from",
-    "--include-from",
-    "--pathspec-from-file",
+/// Long options whose value is a regular expression, an exclusion or an output format, never a
+/// file: their value is not checked (`rg --regexp=/api/v1`, `grep --exclude=.env`).
+const TEXT_OPTIONS: &[&str] = &[
+    "and",
+    "andnot",
+    "author",
+    "committer",
+    "context-separator",
+    "date",
+    "exclude",
+    "exclude-dir",
+    "field-context-separator",
+    "field-match-separator",
+    "format",
+    "grep",
+    "grep-reflog",
+    "group-separator",
+    "not",
+    "output-delimiter",
+    "path-separator",
+    "pretty",
+    "regexp",
+    "replace",
+    "word-diff-regex",
 ];
 
+/// Long options whose value selects file names to read: checked against the exclusions only,
+/// since a leading `/` there means the top of the folder searched (`rg --glob=/src`).
+const NAME_OPTIONS: &[&str] = &["glob", "iglob", "include", "include-dir"];
+
 /// Short option letters followed by a file that is read: `-f` (`rg`, `grep`, `git grep`) and, for
-/// `git blame`, `-S` (revisions file, each line of which shows up in the errors). `find` only
-/// has single-dash options made of whole words.
+/// `git blame`, `-S` (revisions file, each line of which shows up in the errors).
 fn file_letters(name: &str, sub: &str) -> &'static str {
     match (name, sub) {
-        ("find", _) => "",
         ("git", "blame") => "fS",
         _ => "f",
     }
 }
 
-/// Value glued to an option that reads a file (`--contents=.env`, `-f.env`, `-nf/etc/x`,
-/// `-S.env`), to check like an operand.
-fn file_option_value<'a>(t: &'a str, letters: &str) -> Option<&'a str> {
-    if let Some(long) = t.strip_prefix("--") {
-        let (name, value) = long.split_once('=')?;
-        let file = !name.is_empty() && FILE_OPTIONS.iter().any(|o| o[2..].starts_with(name));
-        return Some(value).filter(|v| file && !v.is_empty());
-    }
-    let i = t[1..].find(|c| letters.contains(c))? + 2;
-    t.get(i..).filter(|v| !v.is_empty())
+/// Value glued to a short option that reads a file (`-f.env`, `-nf/etc/x`, `-S.env`), to check
+/// like an operand. `find` has single-dash options made of whole words; only the `-f <path>` of
+/// BSD find takes a glued path, alone or after other flags (`-sf../x`).
+fn short_file_value<'a>(t: &'a str, name: &str, sub: &str) -> Option<&'a str> {
+    let value = if name == "find" {
+        t[1..].trim_start_matches(|c| "HPEXdsx".contains(c)).strip_prefix('f')
+    } else {
+        let letters = file_letters(name, sub);
+        t[1..].find(|c| letters.contains(c)).and_then(|i| t.get(i + 2..))
+    };
+    value.filter(|v| !v.is_empty())
 }
 
 /// One word of a command, as written once quotes and backslashes are removed.
@@ -316,9 +335,7 @@ impl ReadOnlyPolicy {
                 wildcards.push(t);
             }
             if option && !only_operands {
-                if let Some(v) = file_option_value(t, file_letters(name, sub)) {
-                    self.check_operand(v, false, cwd)?;
-                }
+                self.check_option_value(t, name, sub, cwd)?;
             } else {
                 operands += 1;
                 self.check_operand(t, name == "git", cwd)?;
@@ -327,6 +344,31 @@ impl ReadOnlyPolicy {
         match (name, sub) {
             ("git", "branch") => check_git_branch(args),
             ("uniq", _) if operands > 1 => Err("uniq : un seul fichier en argument (le second serait écrit)".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Value written in the same word as its option: any `--opt=value` is checked like an
+    /// operand, whether or not the option is known to read a file, except for [`TEXT_OPTIONS`] and
+    /// [`NAME_OPTIONS`]. Abbreviated names of those two lists are not recognized: checked like a
+    /// path.
+    fn check_option_value(&self, t: &str, command: &str, sub: &str, cwd: &Path) -> Result<(), String> {
+        let Some(long) = t.strip_prefix("--") else {
+            return match short_file_value(t, command, sub) {
+                Some(v) => self.check_operand(v, false, cwd),
+                None => Ok(()),
+            };
+        };
+        match long.split_once('=') {
+            Some((name, v)) if !v.is_empty() && !TEXT_OPTIONS.contains(&name) => {
+                if !NAME_OPTIONS.contains(&name) {
+                    self.check_operand(v, false, cwd)
+                } else if let Some(p) = self.excluded_pattern(v, cwd).filter(|_| !v.starts_with('!')) {
+                    Err(format!("motif visant des fichiers exclus (« {p} ») : {t}"))
+                } else {
+                    Ok(())
+                }
+            }
             _ => Ok(()),
         }
     }
