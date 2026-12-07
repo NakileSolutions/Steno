@@ -111,8 +111,13 @@ struct Sidecar {
 
 impl Sidecar {
     fn start() -> Sidecar {
+        Sidecar::start_with(&[])
+    }
+
+    fn start_with(env: &[(&str, &str)]) -> Sidecar {
         let home = tempfile::tempdir().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_steno-audio-linux"))
+            .envs(env.iter().copied())
             .env("STENO_HOME", home.path())
             .env("HOME", home.path())
             .env("STENO_MODELS_OFFLINE", "1")
@@ -202,6 +207,21 @@ fn start_then_stop_reports_listening_then_stopped() {
     while let Ok(v) = s.rx.try_recv() {
         assert_ne!(v["type"], "segment", "a segment followed « stopped »: {v}");
     }
+    s.send(r#"{"cmd":"shutdown"}"#);
+    assert!(s.exit_within(Duration::from_secs(10)).success());
+}
+
+/// A microphone that cannot be opened fails the wake word test with the test's own code, so the
+/// core ends the test without marking the capture as failed (docs/contracts.md §2). The sound
+/// server is unreachable on purpose, whatever the machine running the test has.
+#[test]
+fn a_wake_test_without_microphone_reports_wake_test_failed() {
+    let mut s = Sidecar::start_with(&[("PULSE_SERVER", "unix:/nonexistent/steno-test")]);
+    s.send(r#"{"cmd":"wake_test","seconds":1}"#);
+    let e = next_of(&s.rx, "error", Duration::from_secs(20));
+    assert_eq!(e["code"], "wake_test_failed", "{e}");
+    assert_eq!(e["recoverable"], true);
+    assert!(e["message"].as_str().unwrap().starts_with("Micro indisponible pour le test"), "{e}");
     s.send(r#"{"cmd":"shutdown"}"#);
     assert!(s.exit_within(Duration::from_secs(10)).success());
 }

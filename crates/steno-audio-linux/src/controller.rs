@@ -502,7 +502,7 @@ impl Controller {
                 }
                 Err(e) => {
                     log::send(&Outgoing::Error {
-                        code: ErrorCode::DeviceChanged,
+                        code: ErrorCode::WakeTestFailed,
                         message: format!("Micro indisponible pour le test : {e:#}"),
                         recoverable: true,
                     });
