@@ -94,6 +94,11 @@ CREATE TABLE runtime (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
   reports…) are run by the owner. Once it takes the heartbeat over, it recovers the
   `running` jobs left by the previous owner, then claims jobs; a core that loses the
   heartbeat stops claiming new jobs.
+  The CLI drains the queue without taking the heartbeat (`ask`, `jobs --run`): its claims are
+  `drain:<id>:<claim id>`, and while it lives it holds a lock on `drain-<id>.lock` next to the
+  database. A core leaves those `running` jobs alone while the lock is held, and recovers them
+  once it is free or the file is gone. The CLI claims no further job once another process owns
+  a fresh heartbeat.
 - `jobs.type = 'control'`: « arrête l'écoute » or « annule » asked from a process that does
   not own the heartbeat (`steno ask`) while another one does. The request stays `queued`
   and the owner runs it (live session, agents' cancellation tokens). Not an AI job: it

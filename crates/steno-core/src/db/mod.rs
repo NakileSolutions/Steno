@@ -1,6 +1,7 @@
 //! Accès SQLite : ouverture, pragmas, migrations, et requêtes (one file per domain).
 
 mod domain;
+mod drain;
 mod instant_tests;
 mod jobs;
 mod maintenance;
@@ -19,7 +20,8 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use jobs::AbandonedJob;
+pub(crate) use drain::Drainer;
+pub(crate) use jobs::{AbandonedJob, RecoveredJobs};
 pub(crate) use meetings::AgentSession;
 pub(crate) use merges::MergedMeeting;
 pub(crate) use privacy::Withdrawn;

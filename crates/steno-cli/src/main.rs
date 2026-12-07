@@ -907,7 +907,7 @@ async fn run() -> Result<ExitCode> {
                 let stop = shutdown_signal()?;
                 let Some(n) = until_stopped(stop, core.run_pending_jobs()).await else {
                     // No grace: the job in progress is stopped at once (an agent run kills its
-                    // agent's process group) and runs again on the app's next start.
+                    // agent's process group) and the app runs it again.
                     core.shutdown_and_wait(Duration::ZERO).await;
                     return Ok(ExitCode::from(INTERRUPTED));
                 };

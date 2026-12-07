@@ -29,7 +29,7 @@ pub(crate) use run_scope::{RunOrigin, RunScope, SourcesChanged};
 pub(crate) use share_selection::{checked_archive_meeting_ids, checked_archive_project_ids};
 
 use crate::agents::{self, AgentAdapter};
-use crate::db::Db;
+use crate::db::{Db, Drainer};
 use crate::events::{CoreEvent, LiveState};
 use crate::live::{LiveCmd, LiveHandle, SidecarSpec};
 use crate::model::*;
@@ -39,7 +39,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
@@ -74,6 +74,9 @@ pub(crate) struct Inner {
     /// True while this process owns the heartbeat (`Db::beat_heartbeat`): only the owner
     /// claims jobs, so a second core next to the app leaves the queue to it.
     pub(crate) owns_heartbeat: AtomicBool,
+    /// Set by the first drain of the queue (CLI), held as long as this core lives: its claimed
+    /// jobs are left to it.
+    pub(crate) drainer: OnceLock<Drainer>,
     /// Cancellation tokens of the requests being answered.
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
     /// Agent runs in flight (see `run_scope`).
@@ -392,6 +395,7 @@ impl Core {
                 hook_exe: opts.hook_exe,
                 jobs_notify: Notify::new(),
                 owns_heartbeat: AtomicBool::new(false),
+                drainer: OnceLock::new(),
                 cancels: Mutex::new(HashMap::new()),
                 runs: Mutex::default(),
                 report_now: Mutex::new(Default::default()),

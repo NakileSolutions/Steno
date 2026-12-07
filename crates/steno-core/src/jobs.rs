@@ -4,7 +4,7 @@
 
 use crate::agents::{AgentError, RunResult, SessionMode, ToolAccess};
 use crate::core::{AgentCall, Inner, RunOrigin, RunScope, SourcesChanged};
-use crate::db::AbandonedJob;
+use crate::db::{AbandonedJob, Drainer, RecoveredJobs};
 use crate::events::CoreEvent;
 use crate::model::{Intent, Job, JobKind, Request, RequestScope, Tier};
 use anyhow::{Context, Result};
@@ -114,10 +114,13 @@ pub(crate) fn spawn_runner(inner: Arc<Inner>, recovered: bool) {
         // ready, and no job may start once the shutdown is signalled.
         while !inner.shutdown.is_cancelled() {
             if inner.owns_heartbeat.load(Ordering::SeqCst) {
-                // Once only: after that, the jobs still `running` are this process's own.
+                // Once only: after that, the jobs still `running` are this process's own, or
+                // those of a CLI draining the queue.
                 if !recovered {
                     inner.recover_jobs();
                     recovered = true;
+                } else {
+                    recover_drained_jobs(&inner);
                 }
                 let settings = inner.settings();
                 for lane in &lanes {
@@ -195,14 +198,22 @@ pub(crate) async fn drain(inner: Arc<Inner>) -> Result<usize> {
 }
 
 /// Runs pending jobs one after the other while `keep_going` holds. Once the shutdown is
-/// signalled, the job in progress ends but no other one starts. Without a live session (the
+/// signalled, or another process (the app) runs the queue, the job in progress ends but no other
+/// one starts. Without a live session (the
 /// CLI), the jobs that need the sidecar stay pending for the app.
 pub(crate) async fn drain_while(inner: Arc<Inner>, keep_going: impl Fn(&Inner) -> bool) -> Result<usize> {
     let live = inner.live.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     let kinds: Vec<JobKind> = JobKind::ALL.into_iter().filter(|k| live || !k.needs_the_sidecar()).collect();
+    let drainer = match inner.drainer.get() {
+        Some(d) => d,
+        None => {
+            let registered = Drainer::register(&inner.db)?;
+            inner.drainer.get_or_init(|| registered)
+        }
+    };
     let mut n = 0;
-    while !inner.shutdown.is_cancelled() && keep_going(&inner) {
-        let Some(job) = inner.db.claim_job(&kinds)? else { break };
+    while !inner.shutdown.is_cancelled() && keep_going(&inner) && !inner.db.other_process_running()? {
+        let Some(job) = inner.db.claim_job_for(&kinds, drainer)? else { break };
         execute_supervised(&inner, job).await;
         n += 1;
     }
@@ -288,7 +299,18 @@ fn fail_panicked_job(inner: &Inner, job: &Job) -> Result<()> {
 /// still queues the summary, the user is told, and the recording goes once nothing needs it.
 pub(crate) fn recover_jobs(inner: &Inner) {
     let abandoned = request_error(inner, ABANDONED);
-    let recovered = match inner.db.recover_jobs(&abandoned) {
+    settle_recovered(inner, inner.db.recover_jobs(&abandoned), &abandoned);
+}
+
+/// [`recover_jobs`] for the jobs of a CLI that ended without finishing them, while this process
+/// was already running the queue.
+fn recover_drained_jobs(inner: &Inner) {
+    let abandoned = request_error(inner, ABANDONED);
+    settle_recovered(inner, inner.db.recover_drained_jobs(&abandoned), &abandoned);
+}
+
+fn settle_recovered(inner: &Inner, recovered: Result<RecoveredJobs>, abandoned: &str) {
+    let recovered = match recovered {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("interrupted jobs not recovered: {e:#}");
@@ -307,7 +329,7 @@ pub(crate) fn recover_jobs(inner: &Inner) {
             if job.kind == JobKind::Request {
                 inner.emit(CoreEvent::Notify {
                     title: inner.tr("⚠️ Demande en échec", "⚠️ Request failed"),
-                    body: crate::text::truncate(&abandoned, 200),
+                    body: crate::text::truncate(abandoned, 200),
                     route: None,
                 });
             }
@@ -1374,6 +1396,52 @@ mod tests {
         core.inner.owns_heartbeat.store(true, Ordering::SeqCst);
         spawn_runner(core.inner.clone(), true);
         tracked_tasks_ended(&core).await;
+        assert_eq!(status(&core, job), "pending");
+    }
+
+    /// The app starts while `steno ask` or `jobs --run` runs a job: it leaves that job to the
+    /// CLI, and takes it back once the CLI is gone without finishing it (#879).
+    #[tokio::test]
+    async fn an_app_started_meanwhile_does_not_run_the_cli_job_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Core::new(Db::open(&dir.path().join("steno.db")).unwrap(), Default::default()).unwrap();
+        let cli = open();
+        let mut cli_agent = crate::agents::fake::FakeAgent::install(&cli);
+        insert_meeting(&cli, "m1", "ended", false);
+        cli.db().add_note("m1", "Valider le planning Nova", "text").unwrap();
+        let job = cli.db().enqueue_job(JobKind::Report, Some("m1"), &serde_json::json!({})).unwrap();
+        let jobs = run_jobs(&cli);
+        let run = cli_agent.run().await;
+
+        let app = open();
+        let mut app_agent = crate::agents::fake::FakeAgent::install(&app);
+        app.start_background();
+        let left = |app: &Core| {
+            let j = app.db().get_job(job).unwrap().unwrap();
+            (j.status, j.attempts)
+        };
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(left(&app), ("running".to_string(), 1), "still the CLI's");
+        assert_eq!(app_agent.pending(), 0);
+
+        // The CLI is interrupted: its process ends with the job unfinished.
+        assert!(!cli.shutdown_and_wait(Duration::from_millis(50)).await);
+        assert!(run.abandoned());
+        assert_eq!(ended(jobs).await, 1);
+        drop((cli, cli_agent));
+        let _again = tokio::time::timeout(Duration::from_secs(10), app_agent.run()).await.expect("the app takes the job back");
+        assert_eq!(left(&app), ("running".to_string(), 2));
+        app.shutdown_and_wait(Duration::from_millis(50)).await;
+    }
+
+    /// Once the app runs the queue, a draining CLI starts no other job.
+    #[tokio::test]
+    async fn drain_starts_no_job_while_another_process_runs_the_queue() {
+        let core = Core::new(Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let job = core.db().enqueue_job(JobKind::Export, Some("m1"), &serde_json::json!({})).unwrap();
+        // Pid 1 always exists: another running process.
+        core.db().set_runtime("app_heartbeat", "1").unwrap();
+        assert_eq!(drain(core.inner.clone()).await.unwrap(), 0);
         assert_eq!(status(&core, job), "pending");
     }
 

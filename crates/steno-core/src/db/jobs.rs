@@ -2,6 +2,7 @@
 
 use super::Db;
 use super::domain::kind_list;
+use super::drain::{CLAIM_PREFIX, Drainer, claimer_runs};
 use super::rows::{JOB_COLS, job_row, utc_now};
 use crate::model::*;
 use crate::now_iso;
@@ -18,7 +19,7 @@ pub(crate) enum ReportQueueOutcome {
 }
 
 /// Jobs left `running` by a process that stopped ([`Db::recover_jobs`]).
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct RecoveredJobs {
     /// Interrupted jobs (`attempts < 3`) put back to `pending`.
     pub requeued: usize,
@@ -37,6 +38,12 @@ pub(crate) struct AbandonedJob {
     /// The request it answered (a `request` or `control` job), moved from `queued` or `running`
     /// to `error`.
     pub request_failed: Option<String>,
+}
+
+/// Running jobs claimed by a drain of the queue: id and claim.
+fn running_drain_claims(c: &rusqlite::Connection) -> rusqlite::Result<Vec<(i64, String)>> {
+    let mut st = c.prepare(&format!("SELECT id, claim FROM jobs WHERE status='running' AND claim LIKE '{CLAIM_PREFIX}%'"))?;
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
 }
 
 /// Ends a claimed job. A meeting waiting for a summary that will not come ends in error with it, or
@@ -120,6 +127,15 @@ impl Db {
     /// Claims the next pending job among `kinds` whose start time has come: a `request` before any
     /// other kind (someone is waiting for its answer), else the oldest one.
     pub(crate) fn claim_job(&self, kinds: &[JobKind]) -> Result<Option<Job>> {
+        self.claim_job_by(kinds, None)
+    }
+
+    /// [`Db::claim_job`] for a drain of the queue: the claim names it ([`Drainer`]).
+    pub(crate) fn claim_job_for(&self, kinds: &[JobKind], drainer: &Drainer) -> Result<Option<Job>> {
+        self.claim_job_by(kinds, Some(drainer))
+    }
+
+    fn claim_job_by(&self, kinds: &[JobKind], drainer: Option<&Drainer>) -> Result<Option<Job>> {
         if kinds.is_empty() {
             return Ok(None);
         }
@@ -137,7 +153,7 @@ impl Db {
                 )
                 .optional()?;
             if let Some(j) = &mut job {
-                let claim = uuid::Uuid::new_v4().to_string();
+                let claim = drainer.map_or_else(|| uuid::Uuid::new_v4().to_string(), Drainer::claim);
                 t.execute(
                     "UPDATE jobs SET status='running', started_at=?2, attempts=attempts+1, claim=?3 WHERE id=?1",
                     params![j.id, now_iso(), claim],
@@ -263,24 +279,47 @@ impl Db {
     /// wait of its meeting (as a failed one does) unless another summary of it, or a diarization
     /// that queues one, is still to come; a given-up `request` or `control` job fails its request
     /// with `abandoned` (shown to the user). A job of a kind this version does not know is given up
-    /// or put back, but never read.
+    /// or put back, but never read. The job of a drain still running is left to it ([`Drainer`]).
     pub(crate) fn recover_jobs(&self, abandoned: &str) -> Result<RecoveredJobs> {
+        self.recover(abandoned, false)
+    }
+
+    /// [`Db::recover_jobs`] for the jobs of drains that ended without finishing them only: the
+    /// others may be running in this process.
+    pub(crate) fn recover_drained_jobs(&self, abandoned: &str) -> Result<RecoveredJobs> {
+        // Read first: this runs on every pass of the runner, and almost always finds nothing.
+        let claims = self.with(running_drain_claims)?;
+        if claims.iter().all(|(_, claim)| claimer_runs(self, claim)) {
+            return Ok(RecoveredJobs::default());
+        }
+        self.recover(abandoned, true)
+    }
+
+    fn recover(&self, abandoned: &str, drained_only: bool) -> Result<RecoveredJobs> {
         let kinds = kind_list(JobKind::ALL);
         let answering = kind_list([JobKind::Request, JobKind::Control]);
         let summary = kind_list([JobKind::Report, JobKind::Diarize]);
         self.tx(|t| {
             let now = now_iso();
+            // Read inside the transaction: no drain can claim a job until it ends.
+            let (running, gone): (Vec<_>, Vec<_>) = running_drain_claims(t)?.into_iter().partition(|(_, c)| claimer_runs(self, c));
+            let ids = |jobs: Vec<(i64, String)>| jobs.iter().map(|(id, _)| id.to_string()).collect::<Vec<_>>().join(",");
+            let interrupted = if drained_only {
+                format!("status='running' AND id IN ({})", ids(gone))
+            } else {
+                format!("status='running' AND id NOT IN ({})", ids(running))
+            };
             let given_up = {
                 let mut st = t.prepare(&format!(
-                    "SELECT {JOB_COLS} FROM jobs WHERE status='running' AND attempts>=3 AND type IN ({kinds}) ORDER BY id"
+                    "SELECT {JOB_COLS} FROM jobs WHERE {interrupted} AND attempts>=3 AND type IN ({kinds}) ORDER BY id"
                 ))?;
                 st.query_map([], job_row)?.collect::<rusqlite::Result<Vec<_>>>()?
             };
             t.execute(
-                "UPDATE jobs SET status='error', finished_at=?1, error=?2, claim=NULL WHERE status='running' AND attempts>=3",
+                &format!("UPDATE jobs SET status='error', finished_at=?1, error=?2, claim=NULL WHERE {interrupted} AND attempts>=3"),
                 params![now, crate::jobs::ABANDONED],
             )?;
-            let requeued = t.execute("UPDATE jobs SET status='pending', claim=NULL WHERE status='running'", [])?;
+            let requeued = t.execute(&format!("UPDATE jobs SET status='pending', claim=NULL WHERE {interrupted}"), [])?;
             // A diarization given up here still queues the summary (`jobs::recover_jobs`).
             let diarized: Vec<String> =
                 given_up.iter().filter(|j| j.kind == JobKind::Diarize).filter_map(|j| j.meeting_id.clone()).collect();

@@ -439,6 +439,7 @@ static TABLE: &[(&str, &str)] = &[
     ("request_id manquant", "missing request_id"),
     ("aucune réunion à récapituler", "no meeting to recap"),
     ("réunion manquante", "missing meeting"),
+    ("impossible de verrouiller le fichier de la file de tâches", "cannot lock the job queue file"),
     ("tâche interrompue par une erreur interne", "job interrupted by an internal error"),
     ("abandonnée après 3 essais", "given up after 3 attempts"),
     // Summaries and answers of the requests the core refuses or cancels (`Inner::localized_request`).
