@@ -8,6 +8,10 @@
 //! BYYEARDAY, BYHOUR, BYMINUTE, BYSECOND, an extension) lists only its first occurrence, with a
 //! warning in the log: a series Sténo cannot expand is never turned into extra meetings. A
 //! malformed value makes the whole rule unreadable, with the same result.
+//!
+//! A calendar comes from outside (an invitation, a subscribed address) and is expanded next to
+//! the recording, so the work is bounded: [`MAX_LIST_VALUES`] values per rule list, a step budget
+//! per series and per source ([`Budget`]), and [`MAX_OCCURRENCES`] occurrences kept per source.
 
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::tz::{TimeZone, TimeZoneDatabase};
@@ -342,6 +346,27 @@ fn weekday(s: &str) -> Option<Weekday> {
     })
 }
 
+/// Most values read from one list of a rule (`BYDAY`, `BYMONTHDAY`, `BYMONTH`, `BYSETPOS`),
+/// repeats included: a longer one makes the rule unreadable.
+const MAX_LIST_VALUES: usize = 366;
+
+/// The values of a comma-separated rule list, each kept once, in their order. `read` returns
+/// `None` to make the whole rule unreadable, `Some(None)` to leave a value out.
+fn rule_list<T: PartialEq>(value: &str, read: impl Fn(&str) -> Option<Option<T>>) -> Option<Vec<T>> {
+    let mut out = vec![];
+    for (i, item) in value.split(',').enumerate() {
+        if i >= MAX_LIST_VALUES {
+            return None;
+        }
+        if let Some(v) = read(item.trim())?
+            && !out.contains(&v)
+        {
+            out.push(v);
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
     let mut r = RRule { interval: 1, ..Default::default() };
     // Some generators end the rule with a `;`: an empty part is not an error.
@@ -353,26 +378,20 @@ pub(crate) fn parse_rrule(s: &str) -> Option<RRule> {
             "COUNT" => r.count = v.parse().ok(),
             "UNTIL" => r.until = parse_time(v, None),
             "BYDAY" => {
-                for d in v.split(',') {
-                    let d = d.trim().to_ascii_uppercase();
+                r.by_day = rule_list(v, |d| {
+                    let d = d.to_ascii_uppercase();
                     if !d.is_ascii() || d.len() < 2 {
                         return None;
                     }
                     let (rank, day) = d.split_at(d.len() - 2);
                     let rank = if rank.is_empty() { None } else { Some(rank.parse().ok()?) };
-                    r.by_day.push((rank, weekday(day)?));
-                }
+                    Some(Some((rank, weekday(day)?)))
+                })?;
             }
-            "BYMONTHDAY" => r.by_month_day = v.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
-            "BYMONTH" => {
-                for m in v.split(',') {
-                    r.by_month.push(m.trim().parse().ok().filter(|m| (1..=12).contains(m))?);
-                }
-            }
+            "BYMONTHDAY" => r.by_month_day = rule_list(v, |x| Some(x.parse().ok()))?,
+            "BYMONTH" => r.by_month = rule_list(v, |m| m.parse().ok().filter(|m| (1..=12).contains(m)).map(Some))?,
             "BYSETPOS" => {
-                for p in v.split(',') {
-                    r.by_set_pos.push(p.trim().parse().ok().filter(|p: &i32| *p != 0 && p.unsigned_abs() <= 366)?);
-                }
+                r.by_set_pos = rule_list(v, |p| p.parse().ok().filter(|p: &i32| *p != 0 && p.unsigned_abs() <= 366).map(Some))?;
             }
             "WKST" => r.week_start = Some(weekday(&v.trim().to_ascii_uppercase())?),
             other => {
@@ -425,10 +444,18 @@ fn month_day(first: Date, md: i32) -> Option<Date> {
 
 /// Jours d'un mois correspondant à BYDAY (avec rang) et BYMONTHDAY.
 fn month_days(first: Date, rule: &RRule, default_day: i8) -> Vec<Date> {
-    let n = first.days_in_month();
     let mut weekdays: Vec<Date> = vec![];
+    // The days of the month by weekday (Monday first), listed once whatever the length of BYDAY.
+    let mut by_weekday: [Vec<Date>; 7] = Default::default();
+    if !rule.by_day.is_empty() {
+        for d in (1..=first.days_in_month()).filter_map(|d| day_of(first, d)) {
+            if let Some(same) = by_weekday.get_mut(usize::from(d.weekday().to_monday_zero_offset().unsigned_abs())) {
+                same.push(d);
+            }
+        }
+    }
     for &(rank, wd) in &rule.by_day {
-        let all: Vec<Date> = (1..=n).filter_map(|d| day_of(first, d)).filter(|d| d.weekday() == wd).collect();
+        let Some(all) = by_weekday.get(usize::from(wd.to_monday_zero_offset().unsigned_abs())) else { continue };
         match rank {
             None => weekdays.extend(all),
             Some(r) if r > 0 => weekdays.extend(all.get(r.unsigned_abs() as usize - 1)),
@@ -436,10 +463,12 @@ fn month_days(first: Date, rule: &RRule, default_day: i8) -> Vec<Date> {
             _ => {}
         }
     }
+    weekdays.sort();
+    weekdays.dedup();
     let mut days: Vec<Date> = if !rule.by_month_day.is_empty() {
         let month_days = rule.by_month_day.iter().filter_map(|&md| month_day(first, md));
         // With both, a day must match both (Friday the 13th: BYDAY=FR;BYMONTHDAY=13).
-        month_days.filter(|d| rule.by_day.is_empty() || weekdays.contains(d)).collect()
+        month_days.filter(|d| rule.by_day.is_empty() || weekdays.binary_search(d).is_ok()).collect()
     } else if !rule.by_day.is_empty() {
         weekdays
     } else {
@@ -461,21 +490,62 @@ fn until_wall_clock(until: &IcalTime, zone: &TimeZone) -> DateTime {
     TimeZone::UTC.to_zoned_datetime(until.naive).map(|t| t.with_time_zone(zone.clone()).datetime()).unwrap_or(until.naive)
 }
 
+/// Steps one series may take to expand: one per period (day, week, month or year), plus one per
+/// value of the rule's lists read in it. A daily series that has counted its occurrences
+/// (`COUNT`) for 270 years fits.
+const SERIES_BUDGET: usize = 100_000;
+/// Steps all the series of one calendar source may take together: under a second or so of work,
+/// far more than years of a busy calendar need.
+const SOURCE_BUDGET: usize = 5_000_000;
+
+/// The steps left to expand recurrences.
+pub(crate) struct Budget {
+    left: usize,
+    /// A step was refused: the expansion is incomplete.
+    spent: bool,
+}
+
+impl Budget {
+    fn new(left: usize) -> Self {
+        Budget { left, spent: false }
+    }
+
+    /// Takes `steps`; `false` once there are not enough left.
+    fn take(&mut self, steps: usize) -> bool {
+        match self.left.checked_sub(steps) {
+            Some(left) => self.left = left,
+            None => {
+                self.left = 0;
+                self.spent = true;
+            }
+        }
+        !self.spent
+    }
+}
+
 /// Every occurrence from `start` ([`occurrences_between`] without a window start).
 #[cfg(test)]
 pub(crate) fn occurrences(start: DateTime, rule: &RRule, horizon: DateTime, max: usize) -> Vec<DateTime> {
-    occurrences_between(start, rule, start, horizon, max)
+    occurrences_between(start, rule, start, horizon, max, &mut Budget::new(SERIES_BUDGET))
 }
 
 /// Débuts des occurrences (heure locale du fuseau de l'événement), dans l'ordre, jusqu'à `until_naive`.
 /// `rule.until` is compared as a wall-clock time in that zone: `expand` converts a UTC one first.
-/// Expansion stops at the first step that would leave the range of `Date`.
+/// Expansion stops at the first step that would leave the range of `Date`, or once `budget` is
+/// spent: the occurrences found until then are returned.
 ///
 /// Only the occurrences that start at or after `from` are returned, at most `max` of them.
 /// Earlier ones are not stored and do not count against `max`, but still count for `COUNT`:
 /// a series that started long ago is listed however many occurrences it had before `from`.
 /// Without `COUNT`, daily and weekly rules jump straight to the period before `from`.
-pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime, horizon: DateTime, max: usize) -> Vec<DateTime> {
+pub(crate) fn occurrences_between(
+    start: DateTime,
+    rule: &RRule,
+    from: DateTime,
+    horizon: DateTime,
+    max: usize,
+    budget: &mut Budget,
+) -> Vec<DateTime> {
     let time = start.time();
     let date = start.date();
     let until = rule.until.as_ref().map(|u| u.naive);
@@ -515,6 +585,8 @@ pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime,
     }
     let after_horizon = |hours: i64| horizon.checked_add(SignedDuration::from_hours(hours)).unwrap_or(DateTime::MAX);
     let in_months = |d: Date| rule.by_month.is_empty() || rule.by_month.contains(&d.month());
+    // What one period of the rule costs; `months` is how many months it goes through.
+    let period_cost = |months: usize| months * (1 + rule.by_day.len() + rule.by_month_day.len()) + rule.by_set_pos.len();
     match rule.freq.as_str() {
         "DAILY" => {
             let step = Span::new().try_days(rule.interval).ok();
@@ -523,7 +595,7 @@ pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime,
             loop {
                 // Checked before BYDAY, so a rule whose days never match still ends at the horizon.
                 let t = d.to_datetime(time);
-                if t > horizon || until.is_some_and(|u| t > u) {
+                if t > horizon || until.is_some_and(|u| t > u) || !budget.take(period_cost(1)) {
                     break;
                 }
                 let ok_day = (rule.by_day.is_empty() || rule.by_day.iter().any(|(_, w)| *w == d.weekday()))
@@ -553,7 +625,7 @@ pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime,
             let Some(mut week) = skip(first_week, period_days).checked_mul(period_days).and_then(|n| add_days(first_week, n)) else {
                 return out;
             };
-            'outer: loop {
+            'outer: while budget.take(period_cost(1)) {
                 let mut in_week: Vec<Date> = days.iter().filter_map(|w| add_days(week, offset(*w))).filter(|d| in_months(*d)).collect();
                 in_week.sort();
                 in_week.dedup();
@@ -573,6 +645,9 @@ pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime,
             let limit = after_horizon(31 * 24);
             let mut first = date.first_of_month();
             'months: for _ in 0..2_400 {
+                if !budget.take(period_cost(1)) {
+                    break;
+                }
                 let candidates = if in_months(first) { month_days(first, rule, date.day()) } else { vec![] };
                 for d in set_positions(candidates, &rule.by_set_pos) {
                     if !push(d, &mut out) {
@@ -593,6 +668,9 @@ pub(crate) fn occurrences_between(start: DateTime, rule: &RRule, from: DateTime,
             let step = Span::new().try_years(rule.interval).ok();
             let mut year = date.first_of_year();
             'years: for _ in 0..2_400 {
+                if !budget.take(period_cost(months.len())) {
+                    break;
+                }
                 let candidates: Vec<Date> = months
                     .iter()
                     .filter_map(|&m| Date::new(year.year(), m, 1).ok())
@@ -666,12 +744,16 @@ fn text(ev: &[Prop], name: &str) -> Option<String> {
     get(ev, name).map(|p| unescape(&p.value).trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// Most attendees read from one event, the first ones (what the core keeps).
+const MAX_ATTENDEES: usize = 500;
+
 fn attendees(ev: &[Prop]) -> Vec<Attendee> {
     let org = get(ev, "ORGANIZER");
     let org_email = org.and_then(|o| mailto(&o.value));
     let mut out: Vec<Attendee> = ev
         .iter()
         .filter(|p| p.name == "ATTENDEE")
+        .take(MAX_ATTENDEES)
         .map(|p| {
             let email = mailto(&p.value);
             Attendee {
@@ -694,16 +776,21 @@ fn attendees(ev: &[Prop]) -> Vec<Attendee> {
     out
 }
 
+/// A text of an event, cut: it is copied into every occurrence, and the core keeps less of it.
+fn short_text(ev: &[Prop], name: &str) -> Option<String> {
+    text(ev, name).map(|t| t.chars().take(4000).collect())
+}
+
 fn occurrence_of(ev: &[Prop], start: ZonedDateTime, end: ZonedDateTime, all_day: bool) -> Occurrence {
     Occurrence {
         uid: text(ev, "UID").unwrap_or_default(),
-        summary: text(ev, "SUMMARY").unwrap_or_default(),
+        summary: short_text(ev, "SUMMARY").unwrap_or_default(),
         start,
         end,
         all_day,
-        location: text(ev, "LOCATION"),
-        url: text(ev, "URL"),
-        description: text(ev, "DESCRIPTION").map(|d| d.chars().take(4000).collect()),
+        location: short_text(ev, "LOCATION"),
+        url: short_text(ev, "URL"),
+        description: short_text(ev, "DESCRIPTION"),
         attendees: attendees(ev),
         recurring: false,
     }
@@ -720,15 +807,39 @@ fn warn_unsupported(uid: &str, part: &str) {
     }
 }
 
+/// Warns that a recurrence was too much work to expand, at most once a day (a calendar made to
+/// cost much work holds many such events), naming the event that was being expanded.
+fn warn_budget(uid: &str) {
+    static WARNED: std::sync::LazyLock<crate::log::RateLimiter> = std::sync::LazyLock::new(|| crate::log::RateLimiter::new(86_400));
+    if WARNED.allow("budget") {
+        let uid: String = uid.chars().take(200).collect();
+        crate::log::warn(&format!("calendar: event {uid}: too much work to expand its recurrence, some occurrences are left out"));
+    }
+}
+
+/// Most occurrences kept from one source: ten times what is sent to the core.
+const MAX_OCCURRENCES: usize = 2_000;
+
+/// Keeps the [`MAX_OCCURRENCES`] earliest, all-day events (never sent) after the others.
+fn keep_earliest(occurrences: &mut Vec<Occurrence>) {
+    occurrences.sort_by_key(|o| (o.all_day, o.start.timestamp()));
+    occurrences.truncate(MAX_OCCURRENCES);
+}
+
 /// Occurrences des événements de `components` qui chevauchent [from, to].
+///
+/// `components` are the events of one source: they share its recurrence budget and its
+/// [`MAX_OCCURRENCES`].
 pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedDateTime) -> Vec<Occurrence> {
     // Occurrences modifiées : (UID, début d'origine) → composant de remplacement.
-    let mut overrides: std::collections::HashMap<(String, DateTime), &Vec<Prop>> = Default::default();
+    let mut overrides: std::collections::HashMap<String, std::collections::HashMap<DateTime, &Vec<Prop>>> = Default::default();
     for ev in components {
         if let (Some(uid), Some(rid)) = (text(ev, "UID"), get(ev, "RECURRENCE-ID").and_then(prop_time)) {
-            overrides.insert((uid, rid.to_local().map(|l| l.datetime()).unwrap_or(rid.naive)), ev);
+            overrides.entry(uid).or_default().insert(rid.to_local().map(|l| l.datetime()).unwrap_or(rid.naive), ev);
         }
     }
+    let no_override = std::collections::HashMap::new();
+    let mut source_left = SOURCE_BUDGET;
     let mut out = vec![];
     for ev in components {
         if get(ev, "RECURRENCE-ID").is_some() {
@@ -743,7 +854,10 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
         };
         let uid = text(ev, "UID").unwrap_or_default();
         let cancelled = |e: &[Prop]| text(e, "STATUS").map(|s| s.eq_ignore_ascii_case("CANCELLED")).unwrap_or(false);
-        let exdates: Vec<DateTime> = ev
+        // Read once, not per occurrence: an event can have very many properties.
+        let event_cancelled = cancelled(ev);
+        let series_overrides = overrides.get(&uid).unwrap_or(&no_override);
+        let exdates: std::collections::HashSet<DateTime> = ev
             .iter()
             .filter(|p| p.name == "EXDATE")
             .flat_map(|p| p.value.split(',').filter_map(|v| parse_time(v, p.param("TZID"))).collect::<Vec<_>>())
@@ -770,25 +884,34 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
                 // `from` and still runs, or that was moved into the window from an earlier date.
                 let mut window_start = from.datetime().checked_sub(duration.abs()).ok().unwrap_or(DateTime::MIN);
                 window_start = window_start.checked_sub(SignedDuration::from_hours(24)).unwrap_or(DateTime::MIN);
-                for ((ov_uid, original), ov) in &overrides {
+                let mut budget = Budget::new(source_left.min(SERIES_BUDGET));
+                let granted = budget.left;
+                // Events sharing one UID read the same overrides again: that costs steps too.
+                let read_overrides = budget.take(series_overrides.len());
+                for (original, ov) in series_overrides.iter().filter(|_| read_overrides) {
                     let moved = get(ov, "DTSTART").and_then(prop_time).and_then(|t| t.to_local());
                     let ends_after_from = moved.and_then(|m| m.checked_add(duration.abs()).ok()).is_some_and(|e| e > *from);
-                    if *ov_uid == uid && *original < window_start && ends_after_from {
+                    if *original < window_start && ends_after_from {
                         // The override key is a local time: a day early covers the event's zone.
                         window_start = original.checked_sub(SignedDuration::from_hours(24)).unwrap_or(DateTime::MIN);
                     }
                 }
-                occurrences_between(dtstart.naive, &rule, window_start, horizon, 5_000)
+                let starts = occurrences_between(dtstart.naive, &rule, window_start, horizon, 5_000, &mut budget);
+                // What is left to do with each start counts against the source too.
+                source_left = source_left.saturating_sub(granted - budget.left + starts.len());
+                if budget.spent {
+                    warn_budget(&uid);
+                }
+                starts
             }
             None => vec![dtstart.naive],
         };
         for s in starts {
             let Some(start) = localize(s, &dtstart.zone) else { continue };
-            let key = (uid.clone(), start.datetime());
             if exdates.contains(&start.datetime()) {
                 continue;
             }
-            let occ = match overrides.get(&key) {
+            let (source, start, end) = match series_overrides.get(&start.datetime()) {
                 Some(ov) => {
                     if cancelled(ov) {
                         continue;
@@ -799,21 +922,27 @@ pub(crate) fn expand(components: &[Vec<Prop>], from: &ZonedDateTime, to: &ZonedD
                     else {
                         continue;
                     };
-                    occurrence_of(ov, os, oe, dtstart.date_only)
+                    (*ov, os, oe)
                 }
                 None => {
-                    if cancelled(ev) {
+                    if event_cancelled {
                         continue;
                     }
                     let Some(end) = start.checked_add(duration).ok() else { continue };
-                    occurrence_of(ev, start, end, dtstart.date_only)
+                    (ev, start, end)
                 }
             };
-            let occ = Occurrence { recurring, ..occ };
-            if occ.end > *from && occ.start < *to {
-                out.push(occ);
+            // Built only when it overlaps the window: building copies the event's texts.
+            if end > *from && start < *to {
+                out.push(Occurrence { recurring, ..occurrence_of(source, start, end, dtstart.date_only) });
+                if out.len() >= 2 * MAX_OCCURRENCES {
+                    keep_earliest(&mut out);
+                }
             }
         }
+    }
+    if out.len() > MAX_OCCURRENCES {
+        keep_earliest(&mut out);
     }
     out
 }
@@ -1250,5 +1379,69 @@ END:VCALENDAR\r\n";
         let occ = expand(&vevents(ics), &local("2026-03-20T00:00:00Z"), &local("2026-04-10T00:00:00Z"));
         let starts: Vec<String> = occ.iter().map(|o| o.start.timestamp().to_string()).collect();
         assert_eq!(starts, ["2026-03-22T01:30:00Z", "2026-03-29T01:30:00Z", "2026-04-05T00:30:00Z"]);
+    }
+
+    fn calendar_of(events: impl IntoIterator<Item = String>) -> Vec<Vec<Prop>> {
+        let body: String = events.into_iter().map(|e| format!("BEGIN:VEVENT\r\n{e}END:VEVENT\r\n")).collect();
+        vevents(&format!("BEGIN:VCALENDAR\r\n{body}END:VCALENDAR\r\n"))
+    }
+
+    fn week_of(components: &[Vec<Prop>]) -> Vec<Occurrence> {
+        expand(components, &local("2026-11-23T00:00:00Z"), &local("2026-11-30T00:00:00Z"))
+    }
+
+    #[test]
+    fn rule_lists_are_deduplicated_and_capped() {
+        let rule = parse_rrule("FREQ=MONTHLY;BYDAY=MO,mo,1TU,MO;BYMONTHDAY=3,3,-1;BYMONTH=2,2;BYSETPOS=1,1").unwrap();
+        assert_eq!(rule.by_day, [(None, Weekday::Monday), (Some(1), Weekday::Tuesday)]);
+        assert_eq!((rule.by_month_day, rule.by_month, rule.by_set_pos), (vec![3, -1], vec![2], vec![1]));
+        for (part, value) in [("BYDAY", "MO"), ("BYMONTHDAY", "1"), ("BYMONTH", "1"), ("BYSETPOS", "1")] {
+            let rule = |n: usize| parse_rrule(&format!("FREQ=MONTHLY;{part}={}", vec![value; n].join(",")));
+            assert!(rule(MAX_LIST_VALUES).is_some(), "{part}");
+            assert!(rule(MAX_LIST_VALUES + 1).is_none(), "{part}");
+        }
+    }
+
+    #[test]
+    fn the_expansion_of_a_series_stops_at_its_budget() {
+        let start = at(1, 1, 1, 9, 0);
+        let horizon = at(2026, 12, 1, 0, 0);
+        for freq in ["DAILY", "WEEKLY"] {
+            let rule = parse_rrule(&format!("FREQ={freq};COUNT=100000000")).unwrap();
+            let mut budget = Budget::new(1_000);
+            let found = occurrences_between(start, &rule, start, horizon, usize::MAX, &mut budget);
+            assert!(budget.spent && found.len() <= 1_000, "{freq}: {}", found.len());
+        }
+        for freq in ["MONTHLY", "YEARLY"] {
+            let rule = parse_rrule(&format!("FREQ={freq}")).unwrap();
+            let mut budget = Budget::new(10);
+            assert!(occurrences_between(start, &rule, start, horizon, usize::MAX, &mut budget).len() <= 10, "{freq}");
+            assert!(budget.spent, "{freq}");
+        }
+    }
+
+    /// Issue #896: many events that each take long to expand share one budget per source, and the
+    /// other events of the source are still listed.
+    #[test]
+    fn costly_series_share_the_budget_of_their_source() {
+        let costly = (0..2_000).map(|i| format!("UID:old-{i}\r\nDTSTART:00010101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=100000000\r\n"));
+        let once = "UID:revue\r\nSUMMARY:Revue Nova\r\nDTSTART:20261124T130000Z\r\nDURATION:PT1H\r\n".to_string();
+        let components = calendar_of(costly.chain([once]));
+        let started = std::time::Instant::now();
+        let found = week_of(&components);
+        // Without the budget: 2,000 times 740,000 days.
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+        assert_eq!(found.iter().map(|o| o.summary.as_str()).collect::<Vec<_>>(), ["Revue Nova"]);
+    }
+
+    #[test]
+    fn only_the_earliest_occurrences_of_a_source_are_kept() {
+        let daily = (0..1_000).map(|i| format!("UID:daily-{i}\r\nDTSTART:20261101T090000Z\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY\r\n"));
+        let holiday = (0..100).map(|i| format!("UID:conge-{i}\r\nDTSTART;VALUE=DATE:20261123\r\n"));
+        let found = week_of(&calendar_of(holiday.chain(daily)));
+        assert_eq!(found.len(), MAX_OCCURRENCES);
+        assert!(found.iter().all(|o| !o.all_day), "all-day events are dropped first");
+        // 7,000 timed occurrences in the week: the first two days are all there.
+        assert_eq!(found.iter().filter(|o| o.start < local("2026-11-25T00:00:00Z")).count(), 2_000);
     }
 }

@@ -1941,6 +1941,14 @@ request waits at most 4 s for them, then answers with the last copy of each (non
 success), so an unreachable address never makes it time out. After a failure an address is tried
 again 1, 5, then 15 minutes later.
 
+Expanding the events is bounded too (`crates/steno-audio-linux/src/ical.rs`), as an invitation or a
+subscribed calendar is not trusted: a recurrence rule with more than 366 values in one list (`BYDAY`,
+`BYMONTHDAY`, `BYMONTH`, `BYSETPOS`) is unreadable (only its first occurrence); a series takes at
+most 100,000 expansion steps and the series of one source 5,000,000 together, past which
+occurrences are left out, with a warning in the log; at most 2,000 occurrences are kept per source,
+the earliest timed ones, and 500 attendees per event; `title`, `location`, `url` and `notes` are cut
+at 4,000 characters. Calendar requests are answered one at a time, in their order.
+
 ### Agent outputs
 
 What the agent CLIs write: the run of a request, a summary or any other job (each adapter parses

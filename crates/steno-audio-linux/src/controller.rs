@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, select, unbounded};
+use crossbeam_channel::{Receiver, Sender, select, unbounded};
 
 use crate::calls::{CallMonitor, CallSnapshot, MonitorEvent, resolve_capture};
 use crate::capture::{Session, SessionConfig, TapTargets};
@@ -32,6 +32,21 @@ const IDLE_TICK: Duration = Duration::from_secs(1);
 /// Pure decision (tested): how long until the next timer step.
 fn tick_interval(session: bool, devices_due: bool) -> Duration {
     if session || devices_due { TICK } else { IDLE_TICK }
+}
+
+/// The range of a `calendar_events` request.
+type CalendarRange = (jiff::ZonedDateTime, jiff::ZonedDateTime);
+
+/// The thread that answers the calendar requests, one at a time and in their order: reading and
+/// expanding large calendars never runs several times at once next to the recording.
+fn calendar_worker() -> Sender<CalendarRange> {
+    let (tx, rx) = unbounded::<CalendarRange>();
+    std::thread::spawn(move || {
+        for (start, end) in rx {
+            log::send(&Outgoing::Calendar { events: crate::calendar::events(&start, &end) });
+        }
+    });
+    tx
 }
 
 /// Fin d'un arrêt de capture (les WAV ne sont complets qu'à ce moment).
@@ -75,6 +90,7 @@ pub(crate) struct Controller {
     /// An X server answered the last check (boot, `permissions`, `request_permission`).
     x11_reachable: bool,
     shutting_down: bool,
+    calendar_jobs: Sender<CalendarRange>,
 }
 
 impl Controller {
@@ -101,6 +117,7 @@ impl Controller {
             connected: false,
             x11_reachable: false,
             shutting_down: false,
+            calendar_jobs: calendar_worker(),
         }
     }
 
@@ -364,7 +381,11 @@ impl Controller {
                 let tz = jiff::tz::TimeZone::system();
                 let start = from.map_or_else(jiff::ZonedDateTime::now, |t| t.to_zoned_datetime(tz.clone()));
                 let end = to.map_or_else(|| start.saturating_add(jiff::SignedDuration::from_hours(7 * 24)), |t| t.to_zoned_datetime(tz));
-                std::thread::spawn(move || log::send(&Outgoing::Calendar { events: crate::calendar::events(&start, &end) }));
+                if let Err(unsent) = self.calendar_jobs.send((start, end)) {
+                    // The worker died on an earlier request: a new one takes over.
+                    self.calendar_jobs = calendar_worker();
+                    let _ = self.calendar_jobs.send(unsent.into_inner());
+                }
             }
             Command::Shutdown => self.shutdown("commande shutdown"),
         }
