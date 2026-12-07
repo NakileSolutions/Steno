@@ -57,16 +57,46 @@ pub(super) fn fail_closed(f: impl FnOnce() -> i32) -> i32 {
 /// Largest tool call read on the hook's standard input, in bytes.
 const MAX_TOOL_CALL_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Longest the hook takes to answer, under the 30 s Claude Code waits for it: a version without
+/// `onFailure` would let the call go on after its own timeout.
+const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// What the hook writes on its standard output to approve a call. Nothing else approves it: the
+/// run pre-approves no tool.
+const APPROVAL: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#;
+
+/// Runs `f` on its own thread and denies (code 2) when it has not answered within `time`.
+pub(super) fn within(time: std::time::Duration, f: impl FnOnce() -> i32 + Send + 'static) -> i32 {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("policy-hook".into()).spawn(move || {
+        let _ = tx.send(fail_closed(f));
+    });
+    match spawned.ok().and_then(|_| rx.recv_timeout(time).ok()) {
+        Some(code) => code,
+        None => {
+            let _ = writeln!(std::io::stderr(), "Refusé par Sténo (lecture seule) : le crochet n'a pas pu répondre à temps");
+            2
+        }
+    }
+}
+
 /// Entry point of `<executable> policy-hook <file>`: reads the call on standard input
-/// (4 MB at most), then decides (see `hook_main`).
+/// (4 MB at most), decides (see `hook_main`) and, when the call is allowed, says so on the
+/// standard output.
 pub fn hook_entry(policy_path: &Path) -> i32 {
-    fail_closed(|| {
+    let policy_path = policy_path.to_path_buf();
+    let code = within(ANSWER_WITHIN, move || {
         let Ok(buf) = crate::inbound::bytes::read_bounded(std::io::stdin(), MAX_TOOL_CALL_BYTES) else {
             let _ = writeln!(std::io::stderr(), "Sténo : appel d'outil illisible, refusé");
             return 2;
         };
-        hook_main(policy_path, &String::from_utf8_lossy(&buf))
-    })
+        hook_main(&policy_path, &String::from_utf8_lossy(&buf))
+    });
+    // Written here, once the answer is in time: never after a denial.
+    if code == 0 && writeln!(std::io::stdout(), "{APPROVAL}").is_err() {
+        return 2;
+    }
+    code
 }
 
 /// "Before tool" hook: reads the call as JSON (`tool_name`, `tool_input`, `cwd`), returns the

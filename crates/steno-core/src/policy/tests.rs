@@ -1,4 +1,4 @@
-use super::hook::{fail_closed, hook_main};
+use super::hook::{fail_closed, hook_main, within};
 use super::*;
 use serde_json::json;
 
@@ -477,6 +477,14 @@ fn crochet_et_budget() {
     assert_eq!(hook_main(&d.path().join("absente.json"), &call), 2);
     assert_eq!(fail_closed(|| panic!("boum")), 2, "panic: denied");
     assert_eq!(fail_closed(|| 1), 2, "never a non-blocking code");
+    let long = std::time::Duration::from_secs(20);
+    assert_eq!(within(long, || 0), 0);
+    assert_eq!(within(long, || panic!("boum")), 2);
+    let stuck = || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        0
+    };
+    assert_eq!(within(std::time::Duration::from_millis(20), stuck), 2, "too slow: denied");
 }
 
 #[test]

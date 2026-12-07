@@ -84,27 +84,28 @@ claude -p --output-format stream-json --verbose
        --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
        # with tools (search, correlation):
        --tools Read,Grep,Glob,Bash[,Skill]
-       --allowedTools Read Grep Glob "Bash(rg *)" "Bash(rg:*)" … mcp__<connector>… [Skill]
        --disallowedTools Write Edit MultiEdit NotebookEdit WebFetch WebSearch Task
        [--strict-mcp-config --mcp-config '{"mcpServers":{}}']   # no connector ticked
        --add-dir <repository>…
 ```
 
-With tools, `--tools` and `--allowedTools` take `builtin_read_tools` of `agent/policy.toml`
-(`LS` left out); `--allowedTools` gives each allowed command in both forms, `Bash(<cmd> *)` and
-`Bash(<cmd>:*)`. `Skill` is added to both lists only with `agent.use_skills`. When no connector is ticked, the run with tools also
+With tools, `--tools` takes `builtin_read_tools` of `agent/policy.toml` (`LS` left out) and
+`Bash`. `Skill` is added only with `agent.use_skills`. Nothing is pre-approved (no
+`--allowedTools`): the hook approves each call. When no connector is ticked, the run with tools also
 gets `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`, so no configured MCP server starts.
 `--model` and `--effort` are passed only when the tier sets them (`build_args` in
 `crates/steno-core/src/agents/claude_code.rs`).
 
 Read-only, in three layers:
-1. `dontAsk`: any tool not listed in `--allowedTools` is refused without asking.
+1. `dontAsk`: a call that nothing approves is refused without asking. File reads inside the
+   working folders and Claude Code's own read-only commands need no approval there.
 2. `--disallowedTools` + `permissions.deny` (project and `--settings`): writing, web, sub-agents.
 3. **`PreToolUse` hook** (`<Sténo executable> policy-hook <policy.json>`) called before
    **every** tool: denied MCP patterns, write words in the tool name
    (`addOrEditJiraIssueComment`, `executeWrite`…), connectors not enabled, shell commands
    not on the list (`;`, `>`, `$(`… refused), paths outside the ticked repositories, call budget
-   (15 live, 30 for correlation). Exit code 2 = refused, reason sent back to the agent.
+   (15 live, 30 for correlation). Exit code 2 = refused, reason sent back to the agent; exit
+   code 0 with `"permissionDecision": "allow"` on standard output = approved.
    The hook is the same binary as the app (`Steno.app/Contents/MacOS/steno-app policy-hook …`)
    or the CLI (`steno policy-hook …`).
 
@@ -118,8 +119,16 @@ open are refused (`grep --from`, since `grep` is ugrep under Claude Code; `wc` a
 path, except where it is a regular expression, an exclusion or an output format (`--regexp`,
 `--exclude`, `--format`…); a value that selects file names (`--glob`, `--include`) is checked
 against the exclusions only. Exit code 0 means allowed; any internal
-error of the hook, panic included, exits with 2. Without a hook executable, Claude Code is not
-started.
+error of the hook, panic included, exits with 2, and so does a hook that has not decided after
+25 seconds. Without a hook executable, Claude Code is not started.
+
+Claude Code lets a call go on when its hook fails, unless told otherwise
+([hooks reference](https://code.claude.com/docs/en/hooks)). So that a missing executable (an
+update replacing it during a run), a crash or a timeout never lets a call through, the run's
+settings give the command with `|| exit 2` and `"onFailure": "block"` (Claude Code 2.1.295 and
+later), and `"disableAllHooks": false`, which takes precedence over user and repository
+settings. Where managed settings keep the hook from running at all, commands and connector
+tools stay refused for lack of an approval.
 
 A word the shell would expand (`*`, `?` or `[` outside quotes) is expanded by the hook first,
 as widely as any shell would (hidden names, any case, `**` both through every folder and as a

@@ -1122,7 +1122,12 @@ fn crochet_de_politique() {
     let cwd = dir.display().to_string();
     let (code, out, _) =
         run_raw(&pf, &serde_json::json!({"tool_name":"Bash","tool_input":{"command":"rg -n creneau"},"cwd":cwd}).to_string());
-    assert_eq!((code, out.as_str()), (0, ""), "allowed: code 0, nothing on standard output");
+    assert_eq!(code, 0);
+    let approval: serde_json::Value = serde_json::from_str(&out).expect("allowed: the approval Claude Code waits for");
+    assert_eq!(approval["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert_eq!(approval["hookSpecificOutput"]["permissionDecision"], "allow");
+    let (code, out, _) = run_raw(&pf, &serde_json::json!({"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":cwd}).to_string());
+    assert_eq!((code, out.as_str()), (2, ""), "denied: nothing approves");
     for cmd in ["git log -p", "git diff", "grep -A2 -rn creneau .", "ls | grep x", "rg -o 'APP-[0-9]+'"] {
         assert_eq!(run(serde_json::json!({"tool_name":"Bash","tool_input":{"command":cmd},"cwd":cwd})).0, 0, "{cmd}");
     }

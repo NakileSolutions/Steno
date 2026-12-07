@@ -1,10 +1,10 @@
 //! Adaptateur Claude Code (`claude -p`), référence. Options vérifiées sur la v2.1.x
 //! (voir docs/adapters.md).
 //!
-//! Lecture seule : mode de permission `dontAsk` (tout ce qui n'est pas explicitement
-//! autorisé est refusé), liste d'outils autorisés minimale, refus explicites des outils
-//! d'écriture, et crochet `PreToolUse` qui applique `ReadOnlyPolicy` (motifs MCP interdits,
-//! shell commands, paths, call budget). Without a hook executable, Claude Code is not
+//! Read-only: `dontAsk` permission mode, no pre-approved tool or command, explicit denials of
+//! the writing tools, and a `PreToolUse` hook that applies `ReadOnlyPolicy` (MCP tools, shell
+//! commands, paths, call budget) and is the one that approves a call. A hook that cannot run or
+//! answer approves nothing and blocks the call. Without a hook executable, Claude Code is not
 //! started.
 
 use super::*;
@@ -43,12 +43,17 @@ fn shell_quote(s: &str) -> String {
 /// `--settings` of a run: explicit denials + policy hook. Without a hook executable, the run
 /// is refused: the policy (commands, paths, budget, MCP tools) would not be
 /// enforced.
+///
+/// Claude Code lets a call go on when its hook fails, unless told otherwise: `|| exit 2` blocks
+/// when the executable is missing (an update replacing it) or crashes, and `onFailure: "block"`
+/// (v2.1.295) also when it times out. `disableAllHooks` keeps a user's or a repository's settings
+/// from switching the hook off.
 pub(crate) fn run_settings(req: &RunRequest) -> Result<Value> {
     let Some(exe) = &req.hook_exe else {
         anyhow::bail!("crochet de politique indisponible : exécution de Claude Code refusée");
     };
     let cmd = format!(
-        "{} policy-hook {}",
+        "{} policy-hook {} || exit 2",
         shell_quote(&exe.display().to_string()),
         shell_quote(&policy_file(&req.run_dir, &req.run_id).display().to_string())
     );
@@ -56,8 +61,12 @@ pub(crate) fn run_settings(req: &RunRequest) -> Result<Value> {
         "permissions": {
             "deny": ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task"],
         },
+        "disableAllHooks": false,
         "hooks": {
-            "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": cmd, "timeout": 30 }] }]
+            "PreToolUse": [{
+                "matcher": "*",
+                "hooks": [{ "type": "command", "command": cmd, "timeout": 30, "onFailure": "block" }],
+            }]
         },
     }))
 }
@@ -110,19 +119,8 @@ pub(crate) fn build_args(req: &RunRequest, settings_path: &Path, policy: &ReadOn
             }
             a.push("--tools".into());
             a.push(builtins.join(","));
-            let mut allowed: Vec<String> = policy.base.builtin_read_tools.iter().filter(|t| *t != "LS").cloned().collect();
-            for c in &policy.base.allowed_commands {
-                allowed.push(format!("Bash({c} *)"));
-                allowed.push(format!("Bash({c}:*)"));
-            }
-            for c in connectors {
-                allowed.push(format!("mcp__{}", crate::policy::mcp_server_id(c)));
-            }
-            if policy.allow_skills {
-                allowed.push("Skill".into());
-            }
-            a.push("--allowedTools".into());
-            a.extend(allowed);
+            // No `--allowedTools`: the policy hook approves each call, so that without it
+            // commands and connector tools stay refused by `dontAsk`.
             a.push("--disallowedTools".into());
             a.extend(["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Task"].map(String::from));
             if connectors.is_empty() {
@@ -415,7 +413,7 @@ mod tests {
         assert!(s.contains("--resume abc"));
         assert!(s.contains("--model modele-x"));
         assert!(s.contains("--effort high"));
-        assert!(s.contains("mcp__claude_ai_Atlassian"));
+        assert!(!s.contains("--allowedTools") && !s.contains("mcp__") && !s.contains("Bash("), "the hook approves, not the arguments");
         assert!(s.contains("--add-dir /src/app"));
         assert!(!s.contains("--strict-mcp-config"));
         assert!(!a.iter().any(|x| x == "Skill" || x.contains(",Skill")));
@@ -423,12 +421,28 @@ mod tests {
         ps.allow_skills = true;
         let a = build_args(&r, Path::new("/tmp/s.json"), &ps);
         assert!(a.windows(2).any(|w| w[0] == "--tools" && w[1].ends_with(",Skill")));
-        assert!(a.contains(&"Skill".to_string()));
         let a = build_args(&req(ToolAccess::None), Path::new("/tmp/s.json"), &p);
         assert!(a.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         let st = run_settings(&r).unwrap();
         assert!(st["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().contains("policy-hook"));
+    }
+
+    /// Claude Code goes on with a call when its hook fails, unless the hook says otherwise.
+    #[test]
+    fn a_failing_hook_blocks_the_call() {
+        let mut r = req(ToolAccess::ReadOnly { connectors: vec![] });
+        r.hook_exe = Some(PathBuf::from("/nowhere/steno's app/steno"));
+        let st = run_settings(&r).unwrap();
+        assert_eq!(st["disableAllHooks"], false);
+        let hook = &st["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(hook["onFailure"], "block");
+        // The executable is gone: the shell's 127 would let the call go on.
+        #[cfg(unix)]
+        {
+            let status = std::process::Command::new("/bin/sh").args(["-c", hook["command"].as_str().unwrap()]).status().unwrap();
+            assert_eq!(status.code(), Some(2));
+        }
     }
 
     #[test]

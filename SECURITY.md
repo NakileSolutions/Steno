@@ -286,8 +286,9 @@ agents, the limits on what they read and the tool-call budget are only stated in
   links (`rg -L`, `grep -R`, `find -L`…) or read a list of files to open (`grep --from`,
   `wc --files0-from`…), shell expansions and
   redirections (`;`, `&`, `>`, `$`, `` ` ``, `(`…), and paths that leave the repositories once
-  symbolic links are resolved. Denial is exit code 2; an internal hook error also denies.
-  Without this hook, Claude Code is not started.
+  symbolic links are resolved. Denial is exit code 2; an internal hook error also denies, as
+  does a hook that cannot start or answer in time. The hook is what approves a call: no command
+  or connector tool is pre-approved. Without this hook, Claude Code is not started.
 - Files excluded in a repository's settings (`.env*`, `*.pem`…) are a filter on direct file
   reads (a file that is read, named in a command or matched by a `Glob` pattern), not a
   barrier: a recursive search or the Git history (`git log -p`, `git diff`) can still show
