@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 | Audio capture and transcription | On your computer, always. |
 | Meetings, summaries, search, backups | On your computer (SQLite). No Sténo server, no account, no telemetry. |
 | Summary, spoken questions, links with your code and tools | The AI agent you choose: your agent CLI (Claude Code, Codex, Gemini CLI…), which sends text to its vendor under its terms, or the **local AI**, which sends nothing. Only text, never audio. |
-| Confidential meetings and asides | Never sent to an AI that leaves your computer. |
+| Confidential meetings and asides | Sténo never sends them to an AI that leaves your computer (agents that can read your disk: see [Privacy](#privacy)). |
 
 Recording a meeting may require the participants' consent, depending on your country: Sténo
 offers a message to paste into the call chat. Details in [Privacy](#privacy) and
@@ -508,7 +508,11 @@ The interface language and the consent message are shared when the file has them
   is written on your computer by the local AI only (Settings → Privacy, « Local summary for
   confidential meetings », on by default; turn it off to keep no summary at all); never
   correlation, questions or automatic export. Meetings whose title contains "1:1", "RH", "entretien" or
-  "perso" are never correlated (configurable).
+  "perso" are never correlated (configurable). This covers what Sténo sends, not what an agent
+  can read by itself: during a run for **another** meeting, Codex, OpenCode, Grok Build,
+  Antigravity or a custom command can read Sténo's database on your disk, and text planted in
+  that meeting could lead it to. If that matters, use Claude Code (and the local AI for
+  summaries): see [`SECURITY.md`](SECURITY.md).
 - **Excluded meetings** (Settings → Privacy): a meeting whose title contains one of these words
   is still transcribed, but made confidential, never sent to an AI that leaves the computer. The title is checked when
   the meeting starts and whenever it changes (call window, calendar event, rename); such a call

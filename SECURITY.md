@@ -114,6 +114,21 @@ tag or the latest `main`.
   automatic export stay off, and its actions and decisions are never carried into the project's
   other meetings. The project's Markdown export (Projects → Export) leaves confidential meetings
   out, and a notification never shows a confidential meeting's title.
+- **What this does not cover: an agent that can read your disk.** The rule above is about the
+  runs Sténo makes **for** a confidential meeting. A run for another, ordinary meeting is given
+  nothing of it, but some agents can read any file your account can, including Sténo's database,
+  its backups and the files you exported by hand, which hold meetings in clear text. Text planted
+  in what the agent reads (a transcript, a document: prompt injection) could lead it to open
+  them, and what an agent reads goes to its vendor. Sténo does not prevent this:
+  - Codex: every run, summaries and notes included (its read-only sandbox allows any read);
+  - Grok Build and Antigravity: every run (Sténo does not limit what their file tools read);
+  - OpenCode: searches and correlation (Sténo turns its tools off for summaries and notes);
+  - Gemini CLI: whatever its own workspace rules allow, which Sténo does not check;
+  - a custom command: not controlled.
+
+  To keep confidential meetings out of an agent's reach, choose Claude Code, whose reads Sténo
+  checks, for every use that goes to a cloud agent (the local AI can write the summaries), and
+  do not tick a repository that holds Sténo's data or your exports.
 - **Asides**: the private transcript and the requests made in an aside appear neither in the
   summary, nor in the export, nor in `steno mcp`, nor in the menu bar's recent requests; they
   do not resume the meeting's agent session, are never replayed to a public request, a note

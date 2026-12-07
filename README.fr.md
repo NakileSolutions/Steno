@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
 | Capture de l'audio et transcription | Sur votre ordinateur, toujours. |
 | Réunions, comptes rendus, recherche, sauvegardes | Sur votre ordinateur (SQLite). Pas de serveur Sténo, pas de compte, pas de télémétrie. |
 | Compte rendu, questions à la voix, liens avec votre code et vos outils | L'agent IA que vous choisissez : votre CLI d'agent (Claude Code, Codex, Gemini CLI…), qui envoie du texte à son éditeur selon ses conditions, ou l'**IA locale**, qui n'envoie rien. Du texte seulement, jamais d'audio. |
-| Réunions confidentielles et apartés | Jamais envoyés à une IA qui sort de votre ordinateur. |
+| Réunions confidentielles et apartés | Sténo ne les envoie jamais à une IA qui sort de votre ordinateur (agents qui peuvent lire votre disque : voir [Confidentialité](#confidentialité)). |
 
 Transcrire une réunion peut demander le consentement des participants selon votre pays : Sténo
 propose un message à coller dans le chat de l'appel. Détails dans
@@ -545,7 +545,12 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
   Confidentialité, « Compte rendu local pour les réunions confidentielles », activé par défaut ;
   désactivez-le pour n'avoir aucun compte rendu) ; jamais de corrélation, de question ni d'export
   automatique. Les réunions dont le titre contient « 1:1 », « RH »,
-  « entretien » ou « perso » ne sont jamais corrélées (réglable).
+  « entretien » ou « perso » ne sont jamais corrélées (réglable). Cela porte sur ce que Sténo
+  envoie, pas sur ce qu'un agent peut lire de lui-même : pendant une exécution pour une **autre**
+  réunion, Codex, OpenCode, Grok Build, Antigravity ou une commande personnalisée peuvent lire la
+  base de Sténo sur votre disque, et un texte glissé dans cette réunion peut les y pousser. Si cela
+  compte pour vous, utilisez Claude Code (et l'IA locale pour les comptes rendus) : voir
+  [`SECURITY.md`](SECURITY.md) (en anglais).
 - **Réunions exclues** (Réglages → Confidentialité) : une réunion dont le titre contient l'un de
   ces mots est quand même transcrite, mais rendue confidentielle, jamais envoyée à une IA qui
   quitte l'ordinateur. Le titre
