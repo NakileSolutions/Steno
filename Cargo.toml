@@ -4,7 +4,7 @@ members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "cr
 default-members = ["crates/steno-protocol", "crates/steno-core", "crates/steno-cli", "crates/steno-audio-linux", "crates/steno-llm", "app/src-tauri"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.11.1"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
