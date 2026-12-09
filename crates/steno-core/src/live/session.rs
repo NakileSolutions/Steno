@@ -348,11 +348,19 @@ impl Session {
             self.inner.emit(CoreEvent::MeetingsChanged);
             return Err(error);
         }
-        // The window of the previous stop is no longer wanted, and no other meeting can be resumed.
+        // The capture runs from here on: what follows is best effort, so a database error cannot
+        // leave a recording meeting reported as not started, with a stale live state.
+        // The window of the previous stop is no longer wanted, and no other meeting can be resumed
+        // (a key left behind is harmless: nothing is resumable while a meeting is live, and the
+        // next stop overwrites it).
         self.inner.stop_prompt.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.inner.db.delete_runtime(crate::core::RESUMABLE)?;
-        if matches!(how, Begin::Resume { .. }) {
-            self.inner.supersede_post_meeting_work(&m.id)?;
+        if let Err(e) = self.inner.db.delete_runtime(crate::core::RESUMABLE) {
+            tracing::warn!("resumable meeting not cleared after starting meeting {}: {e:#}", m.id);
+        }
+        if matches!(how, Begin::Resume { .. })
+            && let Err(e) = self.inner.supersede_post_meeting_work(&m.id)
+        {
+            tracing::warn!("queued processing of resumed meeting {} not withdrawn: {e:#}", m.id);
         }
         let mc = m.clone();
         self.inner.set_live_state(|st| {

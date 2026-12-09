@@ -88,12 +88,13 @@ impl Inner {
 
     /// The meeting is listened to again: drops its queued processing and stops what runs.
     pub(crate) fn supersede_post_meeting_work(&self, meeting_id: &str) -> Result<()> {
-        self.db.delete_post_meeting_jobs(meeting_id)?;
+        // What runs is stopped first, so a failed deletion of the queued jobs still stops it
+        // (and those jobs do nothing while the meeting is live).
         if let Some(token) = self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).remove(meeting_id) {
             token.cancel();
         }
         self.summary_holds.lock().unwrap_or_else(|e| e.into_inner()).remove(meeting_id);
-        Ok(())
+        self.db.delete_post_meeting_jobs(meeting_id)
     }
 }
 

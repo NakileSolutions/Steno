@@ -184,6 +184,41 @@ async fn diarization_in_flight_queues_nothing() {
     assert_eq!(get(&core, &m.id).status, "live");
 }
 
+/// Once the capture runs, a database failure while clearing the resumable meeting or withdrawing
+/// the queued processing is not reported as a failed start: the meeting is live, the live state
+/// says so, and what was running for it is still stopped.
+#[tokio::test]
+async fn database_failure_after_the_capture_started() {
+    let core = core();
+    automatic(&core);
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = stopped(&mut session, "Revue Nova", 4.0).await;
+    assert!(queued(&core, JobKind::Report, &m.id));
+    let running = core.inner.post_meeting_work(&m.id);
+    core.db()
+        .with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER full_runtime BEFORE DELETE ON runtime BEGIN SELECT RAISE(ABORT, 'disque plein'); END;
+                 CREATE TRIGGER full_jobs BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT, 'disque plein'); END;",
+            )
+        })
+        .unwrap();
+
+    let resumed = session.resume_meeting(&m.id).await.unwrap();
+    assert_eq!(resumed.status, "live");
+    assert!(session.capturing);
+    let live = core.live_state();
+    assert_eq!((live.state.as_str(), live.meeting.map(|x| x.id)), ("listening", Some(m.id.clone())));
+    assert!(running.is_cancelled(), "what ran for the meeting is stopped");
+    assert!(!resumable(&core, &m.id), "it is live");
+    session.stop_by_user().await.unwrap();
+
+    // A new meeting too.
+    let other = session.create_meeting(Some("Point Atlas".into()), "user", None, None).await.unwrap();
+    assert!(session.capturing);
+    assert_eq!(core.live_state().meeting.map(|x| x.id), Some(other.id));
+}
+
 /// A confidential meeting stays so, and "confidential" ticked before listening again applies.
 #[tokio::test]
 async fn confidentiality_is_kept_or_added() {
