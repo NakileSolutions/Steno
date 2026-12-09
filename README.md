@@ -12,9 +12,9 @@ CLI, OpenCode…), with your own subscription, or a local model that works offli
 transcription never leave your computer, and **Sténo never publishes anything**: it reads, you
 publish.
 
-*One-minute tour (captions in French):*
+*One-minute tour:*
 
-https://github.com/user-attachments/assets/105980e3-199a-4d61-aa63-8473f7afd498
+https://github.com/user-attachments/assets/9541ed06-d9bd-410f-96b4-951504dd28b7
 
 ![Meeting summary](docs/screenshots/detail-compte-rendu-clair.png)
 
