@@ -209,6 +209,8 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
 
 **Everywhere**
 - At least one agent CLI installed and signed in: `claude`, `codex`, `gemini`, `opencode`…
+  Using Claude or ChatGPT in a browser or their desktop app is not enough: see
+  [Never used Claude Code or Codex?](#never-used-claude-code-or-codex).
 - About 2 GB of disk space for the audio models.
 - Optional local AI for the summaries: 2 to 8 GB more for the model you download, and 8 to
   18 GB of memory depending on the model. An Apple Silicon Mac writes a summary in a few
@@ -237,6 +239,21 @@ No GitHub account needed.
   `make deps` on Linux).
 
 ## Installation
+
+### Never used Claude Code or Codex?
+
+Sténo needs the **command-line** version of your AI agent, installed and signed in on your
+computer. If you only know Claude or ChatGPT from the browser or their desktop app, let that app
+walk you through it: paste this message into it.
+
+```text
+Help me install Sténo on my computer. Read this guide and follow it step by step:
+https://raw.githubusercontent.com/NakileSolutions/Steno/main/docs/install-with-an-ai-assistant.md
+```
+
+The guide ([docs/install-with-an-ai-assistant.md](docs/install-with-an-ai-assistant.md)) tells
+the assistant how to check your computer, install and sign in to the agent's CLI (Claude Code,
+Codex or Gemini CLI), install Sténo and go through its first launch, one step at a time.
 
 ### Prebuilt release (Apple Silicon Mac, Debian / Ubuntu amd64)
 

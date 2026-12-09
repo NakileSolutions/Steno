@@ -228,6 +228,8 @@ propose un message à coller dans le chat de l'appel. Détails dans
 
 **Partout**
 - Au moins un CLI d'agent installé et connecté : `claude`, `codex`, `gemini`, `opencode`…
+  Utiliser Claude ou ChatGPT dans le navigateur ou leur application ne suffit pas : voir
+  [Jamais utilisé Claude Code ni Codex ?](#jamais-utilisé-claude-code-ni-codex-).
 - Environ 2 Go d'espace disque pour les modèles audio.
 - IA locale facultative pour les comptes rendus : 2 à 8 Go de plus pour le modèle téléchargé,
   et 8 à 18 Go de mémoire selon le modèle. Un Mac Apple Silicon rédige un compte rendu en
@@ -257,6 +259,22 @@ téléchargement), présents sur macOS, Debian et Ubuntu ; si `ssh-keygen` manqu
   sur macOS, dans `make deps` sous Linux).
 
 ## Installation
+
+### Jamais utilisé Claude Code ni Codex ?
+
+Sténo a besoin de la version **en ligne de commande** de votre agent IA, installée et connectée
+sur votre ordinateur. Si vous ne connaissez Claude ou ChatGPT que dans le navigateur ou leur
+application, laissez cette application vous guider : collez-lui ce message.
+
+```text
+Aide-moi à installer Sténo sur mon ordinateur. Lis ce guide et suis-le étape par étape :
+https://raw.githubusercontent.com/NakileSolutions/Steno/main/docs/install-with-an-ai-assistant.md
+```
+
+Le guide ([docs/install-with-an-ai-assistant.md](docs/install-with-an-ai-assistant.md), en
+anglais, mais l'assistant vous répond dans votre langue) lui explique comment vérifier votre
+ordinateur, installer le CLI de l'agent (Claude Code, Codex ou Gemini CLI) et vous y connecter,
+installer Sténo et passer son premier lancement, une étape à la fois.
 
 ### Version précompilée (Mac Apple Silicon, Debian / Ubuntu amd64)
 
