@@ -144,3 +144,61 @@ follows the same setting.
 ### Related
 
 Decided by the maintainer.
+
+---
+
+## D-004 — The audio of a meeting may be kept on the computer, on request, to play it from the transcript
+
+- **Date**: 2026-12-09
+- **Status**: accepted
+- **Replaces**: "Temporary audio files are deleted once the meeting is processed" (`README.md`
+  and `README.fr.md`, "Privacy"; `SECURITY.md`, "What stays on your computer", Audio), for the
+  meetings whose audio the user chose to keep. The "never stored long-term" part of the
+  "Privacy" row of `PLAN.md` §13 ("Audio never sent nor stored long-term"), for those meetings.
+
+### Context
+
+When a sentence of the transcript looks wrong (a name, a number, an acronym), the only way to
+check it is to remember the meeting: the recording is a temporary file, deleted once the meeting
+is processed. Other local tools offer playback synced with the transcript (#943).
+
+### Decision
+
+1. The user may keep the audio of a meeting and play it from the transcript: a click on a
+   sentence (or on the source sentence of a decision or an action) plays from its time, with
+   play/pause, ±5 s and speed.
+2. Opt-in, **off by default**: per meeting, and as a default for new meetings in Settings →
+   Privacy. A clear indicator shows while it is on, and a reminder about the participants'
+   consent sits next to the switch.
+3. One **mixed** track (microphone and call audio together), stored compactly (AAC or Opus,
+   whichever the platform can encode and its web view can play), in Sténo's data folder. The disk
+   space is shown per meeting, with a « Supprimer l'audio » ("Delete the audio") button that keeps
+   the transcript and the summary.
+4. **Never** for a confidential meeting or project: it cannot be turned on for one, and a meeting
+   that becomes confidential loses its kept audio at once.
+5. Sentences said as an **aside** are **cut** from the kept audio (removed, not muted); sentence
+   times stay consistent with the cut audio.
+6. The kept audio is deleted with the meeting, by « Tout supprimer », and by the transcript
+   retention (Settings, then the project's).
+7. It is **never** part of a `.steno` file, an export, the MCP server or the data of the local
+   API; only the interface itself reads it, through a playback stream (Tauri, and the
+   token-protected `steno serve` backend). Nothing is uploaded, and transcription does not change.
+8. A meeting recovered after a crash **keeps** its audio when keeping was on for it, by the same
+   rules as a normal end.
+9. Merging two meetings (#562) **concatenates** their audios, times shifted like the sentences.
+   A `.steno` file never carries audio, so a merged file adds sentences on the meeting's own
+   clock and the meeting keeps its own audio.
+
+### Consequences
+
+- `README.md`, `README.fr.md`, `SECURITY.md`, `docs/files.md`, `docs/contracts.md` and
+  `docs/HANDOFF.md` are updated by the pull request that implements it, so that the docs describe
+  what the code does.
+- The project's website must say that the audio is deleted once the meeting is processed, unless
+  the user chose to keep it for that meeting.
+- The guarantees (off by default, deletion with the meeting, by retention and on a switch to
+  confidential, absence from every export) each get a test.
+
+### Related
+
+Issue #943, pull request #562 (merging a `.steno` file). Decided by the maintainer.
