@@ -1,11 +1,14 @@
 import { mount } from 'svelte';
 import { applyPlatformClasses } from './lib/platform';
+import { applyRememberedTheme } from './lib/themes';
 import './app.css';
 import App from './App.svelte';
 import { isTauri } from './lib/api';
 
 // Très tôt : `native-vibrancy` (Tauri sur macOS) rend la fenêtre transparente avant le premier rendu.
 applyPlatformClasses();
+// The colour theme last saved on this computer, before the settings arrive (`setPrefs`).
+applyRememberedTheme();
 
 // Les erreurs de l'interface sont consignées dans le journal de l'app (logs/steno.log).
 if (isTauri) {

@@ -54,6 +54,7 @@ pub(crate) fn get_or_create(app: &AppHandle, label: &str, route: Option<&str>) -
     match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(w) => {
             tracing::info!("window `{label}` created");
+            crate::app_icon::apply_to_new_window(app, &w);
             // A new page has nothing to save, whatever a previous one said last.
             if label == "main" {
                 set_unsaved_changes(false);

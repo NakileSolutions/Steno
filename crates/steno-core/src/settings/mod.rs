@@ -191,6 +191,12 @@ pub struct ProfileSettings {
     pub jira_key_pattern: String,
     /// Apparence de l'app : `auto` (suit le système), `light` ou `dark`.
     pub theme: String,
+    /// Colour theme of the interface (sidebar, backgrounds, text, accent), one of
+    /// [`COLOR_THEMES`]; each has a light and a dark version, chosen by `theme`.
+    pub color_theme: String,
+    /// Icon the app shows in the Dock (macOS) or on its windows (Linux), one of [`APP_ICONS`]:
+    /// `theme` follows the colour theme ([`ProfileSettings::app_icon_shown`]).
+    pub app_icon: String,
     /// Langue de l'interface et des comptes rendus : `auto` (langue du système), `fr` ou `en`.
     pub language: String,
     /// Start the desktop app at login, in the menu bar without a window (#406). `None` until
@@ -211,10 +217,62 @@ impl Default for ProfileSettings {
             team: String::new(),
             jira_key_pattern: r"[A-Z][A-Z0-9]+-\d+".into(),
             theme: "auto".into(),
+            color_theme: COLOR_THEMES[0].0.into(),
+            app_icon: APP_ICONS[0].into(),
             language: "auto".into(),
             launch_at_login: None,
             slash_search: true,
         }
+    }
+}
+
+/// Colour themes of the interface (`profile.color_theme`), the default first, each with the app
+/// icon that matches it (`app_icon = "theme"`). Each one but the default has its blocks in
+/// `app/ui/src/app.css` (`:root[data-theme='…']`), checked for contrast by
+/// `app/ui/src/lib/__tests__/theme-contrast.test.ts`.
+pub const COLOR_THEMES: &[(&str, &str)] = &[
+    ("steno", "classic"),
+    ("ocean", "ocean"),
+    ("lagoon", "lagoon"),
+    ("forest", "forest"),
+    ("olive", "olive"),
+    ("sand", "sand"),
+    ("terracotta", "terracotta"),
+    ("peony", "peony"),
+    ("dusk", "dusk"),
+    ("amethyst", "amethyst"),
+    ("graphite", "graphite"),
+    ("contrast", "midnight"),
+    ("midnight", "midnight"),
+];
+
+/// App icons (`profile.app_icon`): `theme` (the default: the colour theme's icon), then the
+/// bundle's own icon (`classic`) and the others, whose images are in `app/src-tauri/icons/variants/`,
+/// made by `app/ui/scripts/app-icons.mjs`.
+pub const APP_ICONS: &[&str] = &[
+    "theme",
+    "classic",
+    "paper",
+    "ocean",
+    "lagoon",
+    "forest",
+    "olive",
+    "sand",
+    "terracotta",
+    "peony",
+    "dusk",
+    "amethyst",
+    "graphite",
+    "midnight",
+];
+
+impl ProfileSettings {
+    /// The icon to show: the chosen one, or the colour theme's for `theme`.
+    pub fn app_icon_shown(&self) -> &str {
+        if self.app_icon != APP_ICONS[0] {
+            return &self.app_icon;
+        }
+        COLOR_THEMES.iter().find(|(t, _)| *t == self.color_theme).map_or(COLOR_THEMES[0].1, |(_, icon)| icon)
     }
 }
 
@@ -476,6 +534,13 @@ impl Settings {
         }
         if !["auto", "light", "dark"].contains(&self.profile.theme.as_str()) {
             self.profile.theme = "auto".into();
+        }
+        // An unknown colour or icon (from a newer version, or edited by hand): the default.
+        if !COLOR_THEMES.iter().any(|(t, _)| *t == self.profile.color_theme) {
+            self.profile.color_theme = COLOR_THEMES[0].0.into();
+        }
+        if !APP_ICONS.contains(&self.profile.app_icon.as_str()) {
+            self.profile.app_icon = APP_ICONS[0].into();
         }
         let lang = self.audio.final_transcription.trim().to_lowercase();
         self.audio.final_transcription =

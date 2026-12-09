@@ -255,6 +255,12 @@ adapter right before they start (`confidential_meeting_summary_is_local_only`,
   - window drag area in collapsed mode;
   - ⌘\ on an AZERTY keyboard.
 - View Transitions in macOS 14.2+ WebKit.
+- App icon (Settings → Profile, `app_icon.rs`): the Dock shows the chosen icon as soon as it is
+  saved and after a restart (it is applied at start), including after the Dock icon goes away and
+  comes back with the main window (`ActivationPolicy`); "Sténo" (or "Match theme" with the Sténo
+  theme) restores the bundle's icon. Only type-checked for `aarch64-apple-darwin` so far.
+- Colour themes (Settings → Profile → Theme) with the translucent sidebar (`native-vibrancy`): the
+  sidebar keeps the theme's tint over the desktop, in light and dark.
 - Playwright test of the ⌘K palette (`maquette.spec.ts`, ↑↓ navigation): an isolated failure was seen once, then it passed more than 30 times. If the failure comes back, look for what closes the palette right after a navigation (focus loss, view transition).
 
 ### P3 — Team and polish

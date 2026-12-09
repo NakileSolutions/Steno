@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): table column headers are 11 px text, so they need 4.5:1 against
 // their own background, in both themes. The colours are read from app.css and from the component
@@ -29,8 +30,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
@@ -60,7 +60,7 @@ describe('table header contrast (WCAG 1.4.3)', () => {
       expect(token(rule, 'background')).toBeTruthy();
     });
 
-    for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+    for (const [theme, t] of themes) {
       it(`${name}, ${theme} theme: header text reaches 4.5:1 on its background`, () => {
         const fg = rgb(t[token(rule, 'color') ?? '']);
         const bg = rgb(t[token(rule, 'background') ?? '']);

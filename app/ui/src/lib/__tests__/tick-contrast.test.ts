@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.11 (non-text contrast): the unchecked "done" box of an action must keep a 3:1 outline
 // against the colours next to it, in both themes, or a low-vision user cannot find where to click
@@ -39,8 +40,7 @@ function tokens(body: string): Record<string, Rgba> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 /** A colour as written in these rules: `var(--x)` or `color-mix(in srgb, var(--x) N%, transparent)`. */
 function resolve(value: string, t: Record<string, Rgba>): Rgba {
@@ -81,7 +81,7 @@ describe('action "done" box outline contrast (WCAG 1.4.11)', () => {
     expect(fakeBox).toBeTruthy();
   });
 
-  for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+  for (const [theme, t] of themes) {
     // Every list holding these boxes is a `--surface` card; the `.tick` rows highlight on hover
     // (Markdown items do not, so checking them there too is only stricter).
     const surface = over(t.surface, [0, 0, 0]);

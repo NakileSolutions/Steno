@@ -403,7 +403,7 @@
     flex-direction: column;
     max-height: min(560px, calc(100vh - 120px));
     border-radius: 16px;
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
     -webkit-backdrop-filter: blur(30px) saturate(180%);
     backdrop-filter: blur(30px) saturate(180%);
     box-shadow:

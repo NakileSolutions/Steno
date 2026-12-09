@@ -473,7 +473,7 @@
     padding: 0 2px 0 8px;
     flex: none;
   }
-  .logo { color: #eef0f6; display: flex; filter: drop-shadow(0 1px 6px rgba(169, 178, 255, 0.25)); }
+  .logo { color: #eef0f6; display: flex; filter: drop-shadow(0 1px 6px color-mix(in srgb, var(--side-accent) 25%, transparent)); }
   .name { font: 600 15px/1 var(--font-display); letter-spacing: -0.01em; flex: 1; color: #f3f4f8; }
   .collapse, .tb-btn {
     border: 0;
@@ -544,10 +544,10 @@
   .lc-state { display: block; font-size: 11px; font-weight: 600; color: var(--side-text-2); letter-spacing: 0.02em; }
   .live-card.rec .lc-state { color: #ffb1b4; }
   .lc-title { display: block; font-size: 13px; font-weight: 500; color: #f3f4f8; margin-top: 1px; }
-  .lc-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; background: rgba(169, 178, 255, 0.16); color: var(--side-accent); }
-  .live-card.offer { background: linear-gradient(180deg, rgba(169, 178, 255, 0.14), rgba(169, 178, 255, 0.06)); box-shadow: inset 0 0 0 1px rgba(169, 178, 255, 0.24); }
-  .live-card.offer:hover { background: rgba(169, 178, 255, 0.17); }
-  .live-card.offer .lc-state { color: #c4caff; }
+  .lc-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--side-accent) 16%, transparent); color: var(--side-accent); }
+  .live-card.offer { background: linear-gradient(180deg, color-mix(in srgb, var(--side-accent) 14%, transparent), color-mix(in srgb, var(--side-accent) 6%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--side-accent) 24%, transparent); }
+  .live-card.offer:hover { background: color-mix(in srgb, var(--side-accent) 17%, transparent); }
+  .live-card.offer .lc-state { color: color-mix(in srgb, var(--side-accent) 50%, var(--side-accent-text)); }
 
   .nav { flex: 1; display: flex; flex-direction: column; gap: 2px; margin: 0 -4px; padding: 0 4px; }
   .item {
@@ -586,8 +586,8 @@
     height: 18px;
     padding: 0 5px;
     border-radius: 9px;
-    background: rgba(169, 178, 255, 0.22);
-    color: #dfe2ff;
+    background: color-mix(in srgb, var(--side-accent) 22%, transparent);
+    color: var(--side-accent-text);
     font-size: 11px;
     font-weight: 600;
     display: grid;
@@ -635,11 +635,11 @@
     font-size: var(--fs-meta);
     font-weight: 550;
     cursor: pointer;
-    color: #dfe3ff;
-    background: rgba(124, 137, 255, 0.16);
-    box-shadow: inset 0 0 0 1px rgba(124, 137, 255, 0.3);
+    color: var(--side-accent-text);
+    background: color-mix(in srgb, var(--side-accent-strong) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--side-accent-strong) 30%, transparent);
   }
-  .upd:hover { background: rgba(124, 137, 255, 0.24); }
+  .upd:hover { background: color-mix(in srgb, var(--side-accent-strong) 24%, transparent); }
   .upd:focus-visible { outline: 2px solid var(--focus); }
   .upd.installed { color: #d9f7e4; background: rgba(52, 199, 120, 0.18); box-shadow: inset 0 0 0 1px rgba(52, 199, 120, 0.35); }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -655,18 +655,18 @@
     height: 36px;
     border-radius: 10px;
     border: 0;
-    background: linear-gradient(180deg, #5767ee, #4351dc);
+    background: linear-gradient(180deg, var(--start-1), var(--start-2));
     color: #fff;
     font: inherit;
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px -4px rgba(79, 94, 232, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px -4px color-mix(in srgb, var(--start-2) 55%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.2);
     transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
   }
   /* White label at 4.5:1 or more on every part of the gradient (WCAG 1.4.3, #273): hover and press
      darken the background; a brightness filter would lighten it, or dim the label too. */
-  .start:hover:not(:disabled) { background: linear-gradient(180deg, #4a59e2, #3846cc); }
+  .start:hover:not(:disabled) { background: linear-gradient(180deg, var(--start-hover-1), var(--start-hover-2)); }
   .start:active:not(:disabled) { transform: scale(0.985); }
-  .start:not(.stop):active:not(:disabled) { background: linear-gradient(180deg, #4351dc, #333fc0); }
+  .start:not(.stop):active:not(:disabled) { background: linear-gradient(180deg, var(--start-active-1), var(--start-active-2)); }
   .start.stop {
     background: rgba(255, 99, 105, 0.1);
     color: #ffb1b4;
@@ -713,7 +713,7 @@
   .tb-live.rec { background: rgba(255, 99, 105, 0.12); box-shadow: inset 0 0 0 1px rgba(255, 99, 105, 0.26); }
   .tb-live.rec .dot.live, .tb-live.rec .dot.live::after { background: #ff6b70; }
   .tb-live .dot { width: 7px; height: 7px; }
-  .tb-live.offer { color: #c4caff; background: rgba(169, 178, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(169, 178, 255, 0.22); }
+  .tb-live.offer { color: color-mix(in srgb, var(--side-accent) 50%, var(--side-accent-text)); background: color-mix(in srgb, var(--side-accent) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--side-accent) 22%, transparent); }
   .tb-time { color: #ffb1b4; font-weight: 600; }
   @keyframes tb-in { from { opacity: 0; transform: translateX(-6px); } }
 

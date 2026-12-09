@@ -731,6 +731,8 @@ Structure (default values):
                "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },  // to paste in the call's chat; empty = this default
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
                "theme": "auto",    // auto | light | dark (native theme of every window)
+               "color_theme": "steno",     // steno | ocean | lagoon | forest | olive | sand | terracotta | peony | dusk | amethyst | graphite | contrast | midnight, each in light and dark (unknown = steno)
+               "app_icon": "theme",        // Dock icon (macOS) or window icon (Linux): theme (the colour theme's) | classic | paper | ocean | lagoon | forest | olive | sand | terracotta | peony | dusk | amethyst | graphite | midnight
                "language": "auto",         // auto | fr | en: interface and summaries (auto = the system's language)
                "launch_at_login": true,    // desktop app: start at login (null until chosen)
                "slash_search": true },     // the "/" key alone jumps to the search field
@@ -846,7 +848,7 @@ Structure (default values):
   or repositories (no path, no personal data).
   The fields that belong to the user or to their computer are left out of the export and
   ignored on import (an older export that still has them never overwrites the importer's own
-  values): `profile.name`, `profile.role`, `profile.theme`, `profile.launch_at_login`, `profile.slash_search`, `audio.input_device`,
+  values): `profile.name`, `profile.role`, `profile.theme`, `profile.color_theme`, `profile.app_icon`, `profile.launch_at_login`, `profile.slash_search`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.confidential_local_summary`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in

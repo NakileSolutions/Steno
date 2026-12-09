@@ -198,7 +198,12 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   Codex… ("*rewrite yesterday's summary as a client email*", "*what are my open actions?*",
   "*where does project Orion stand?*", "*stick to project Orion*").
 - UI and summaries in **English or French** (follows the system automatically); light, dark or
-  automatic theme.
+  automatic appearance, in thirteen themes that colour the whole window, sidebar included
+  (Sténo, Ocean, Lagoon, Forest, Olive, Sand, Terracotta, Peony, Dusk, Amethyst,
+  Graphite, High contrast, Midnight), each in a light and a dark version checked to keep
+  readable contrast (WCAG AA; AAA for High contrast). Thirteen app icons to choose from, or the
+  one matching the theme (Settings → Profile): in the Dock on macOS while Sténo is open, on its
+  windows on Linux (depending on the desktop; GNOME on Wayland keeps the original icon).
 
 ## Requirements
 
@@ -477,7 +482,7 @@ export your own: Settings → Import / export → "Generate TOML", or
 the file or paste it) or with `steno settings import team-settings.toml`; `steno settings show`
 prints the result.
 
-The file holds no path and no personal data. An import never changes your name, role, theme,
+The file holds no path and no personal data. An import never changes your name, role, appearance, theme, app icon,
 devices, shortcuts, export folder, custom agent command or chosen agents, nor your API key,
 automatic update and consent reminder choices. Vocabulary, correlation exclusions and excluded
 titles are added to yours, never removed; retention can only get shorter and tool-call budgets

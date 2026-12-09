@@ -216,7 +216,13 @@ propose un message à coller dans le chat de l'appel. Détails dans
   Code, Codex… (« *refais le compte rendu d'hier au format client* », « *quelles sont mes
   actions ouvertes ?* », « *où en est le projet Orion ?* », « *reste sur le projet Orion* »).
 - Interface et comptes rendus en **français ou en anglais** (automatique selon le système) ;
-  thème clair, sombre ou automatique.
+  apparence claire, sombre ou automatique, avec treize thèmes qui colorent toute la fenêtre,
+  barre latérale comprise (Sténo, Océan, Lagon, Forêt, Olive, Sable, Terre cuite, Pivoine,
+  Crépuscule, Améthyste, Graphite, Contraste élevé, Minuit), chacun en version claire et
+  sombre vérifiée pour garder des contrastes de lecture suffisants (WCAG AA ; AAA pour
+  Contraste élevé). Treize icônes d'app au choix, ou celle assortie au thème (Réglages →
+  Profil) : dans le Dock sur macOS tant que Sténo est ouvert, sur ses fenêtres sous Linux
+  (selon le bureau ; GNOME sous Wayland garde l'icône d'origine).
 
 ## Prérequis
 
@@ -510,7 +516,7 @@ exportez les vôtres : Réglages → Import / export → « Générer le TOML »
 `steno settings show` affiche le résultat.
 
 Le fichier ne contient ni chemin ni donnée personnelle. Un import ne change jamais votre nom,
-votre rôle, votre thème, vos périphériques, vos raccourcis, votre dossier d'export, votre commande
+votre rôle, votre apparence, votre thème, votre icône d'app, vos périphériques, vos raccourcis, votre dossier d'export, votre commande
 d'agent personnalisée ni vos agents choisis, pas plus que vos choix de clé d'API, de mise à jour
 automatique et de rappel du consentement. Le vocabulaire, les exclusions de corrélation et les
 titres exclus s'ajoutent aux vôtres, sans rien retirer ; la conservation ne peut que raccourcir et

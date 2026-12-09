@@ -376,7 +376,7 @@
   .stop { gap: 8px; }
   .sq { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
   .conf { flex: none; gap: 7px; color: var(--text-2); }
-  .go { height: 40px; font-size: 14px; font-weight: 600; border-radius: 10px; gap: 8px; box-shadow: 0 1px 2px rgba(40, 50, 160, 0.25), 0 4px 14px rgba(79, 94, 232, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.15); }
+  .go { height: 40px; font-size: 14px; font-weight: 600; border-radius: 10px; gap: 8px; box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-hover) 30%, transparent), 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.15); }
   .stophint { display: flex; gap: 6px; align-items: flex-start; color: var(--text-3); line-height: 1.45; margin-top: -2px; }
   .stophint :global(.icon) { margin-top: 1px; flex: none; }
   .ask {

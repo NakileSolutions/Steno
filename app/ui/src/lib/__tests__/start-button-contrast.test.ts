@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): the sidebar "Démarrer l'écoute" button has a 13 px semibold label,
 // normal-size text, so white must reach 4.5:1 on every part of its background, at rest, on hover and
 // when pressed. The rules are read from Shell.svelte so that a later restyle cannot silently bring
 // back the 3.94:1 gradient top or the `brightness(1.08)` hover (#273). The "Arrêter l'écoute"
-// variant (pink text on a translucent red, over the sidebar) is checked in both themes too.
+// variant (pink text on a translucent red, over the sidebar) is checked in every theme too. The
+// gradients are tokens (`--start-1`…) that each colour theme sets: every theme is checked.
 
 const shell = readFileSync(join(__dirname, '../../routes/Shell.svelte'), 'utf8');
-const css = readFileSync(join(__dirname, '../../app.css'), 'utf8');
 
 /** Body of the first block opened by `selector {`, braces balanced. */
 function block(source: string, selector: string): string {
@@ -61,29 +62,42 @@ const minContrast = (fg: Rgb, background: string | undefined) => Math.min(...pai
 
 const rest = block(shell, '.start');
 const hover = block(shell, '.start:hover:not(:disabled)');
+const pressed = block(shell, '.start:not(.stop):active:not(:disabled)');
 const white: Rgb = [255, 255, 255];
+
+/** `value` with each `var(--name)` replaced by the theme's token. */
+const resolve = (value: string | undefined, tokens: Record<string, string>) =>
+  value?.replace(/var\(--([\w-]+)\)/g, (_, name: string) => {
+    if (!tokens[name]) throw new Error(`no --${name}`);
+    return tokens[name];
+  });
 
 describe('"Démarrer l’écoute" button contrast (WCAG 1.4.3)', () => {
   it('has a white label', () => {
     expect(decl(rest, 'color')).toBe('#fff');
   });
 
-  it('reaches 4.5:1 everywhere on its background at rest', () => {
-    expect(minContrast(white, decl(rest, 'background'))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it('darkens its background on hover instead of brightening the button', () => {
+  it('darkens its background on hover and when pressed, without a filter that would also dim the label', () => {
     expect(decl(hover, 'filter')).toBeUndefined();
-    expect(minContrast(white, decl(hover, 'background'))).toBeGreaterThanOrEqual(4.5);
-    expect(minContrast(white, decl(hover, 'background'))).toBeGreaterThan(minContrast(white, decl(rest, 'background')));
-  });
-
-  it('keeps 4.5:1 when pressed, without a filter that would also dim the label', () => {
-    const pressed = block(shell, '.start:not(.stop):active:not(:disabled)');
     expect(decl(pressed, 'filter')).toBeUndefined();
     expect(decl(block(shell, '.start:active:not(:disabled)'), 'filter')).toBeUndefined();
-    expect(minContrast(white, decl(pressed, 'background'))).toBeGreaterThanOrEqual(4.5);
   });
+
+  for (const [theme, tokens] of everyTheme()) {
+    const bg = (body: string) => resolve(decl(body, 'background'), tokens);
+    it(`${theme}: reaches 4.5:1 everywhere on its background at rest`, () => {
+      expect(minContrast(white, bg(rest))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it(`${theme}: hover darkens the background, at 4.5:1 or more`, () => {
+      expect(minContrast(white, bg(hover))).toBeGreaterThanOrEqual(4.5);
+      expect(minContrast(white, bg(hover))).toBeGreaterThan(minContrast(white, bg(rest)));
+    });
+
+    it(`${theme}: keeps 4.5:1 when pressed`, () => {
+      expect(minContrast(white, bg(pressed))).toBeGreaterThanOrEqual(4.5);
+    });
+  }
 });
 
 describe('"Arrêter l’écoute" variant contrast (WCAG 1.4.3)', () => {
@@ -94,14 +108,9 @@ describe('"Arrêter l’écoute" variant contrast (WCAG 1.4.3)', () => {
     if (!m) throw new Error('stop background is not an rgba() tint');
     return { color: [Number(m[1]), Number(m[2]), Number(m[3])] as Rgb, alpha: Number(m[4]) };
   };
-  const sideStops = (body: string) => painted(decl(body, '--side-bg')?.match(/linear-gradient\([^)]*\)/)?.[0]);
-  const themes = {
-    light: sideStops(block(css, ':root')),
-    dark: sideStops(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')),
-  };
-
-  for (const [theme, sidebar] of Object.entries(themes)) {
-    it(`${theme} theme: the pink label reaches 4.5:1 on the red tint, at rest and on hover`, () => {
+  for (const [theme, tokens] of everyTheme()) {
+    const sidebar = painted(tokens['side-bg']?.match(/linear-gradient\([^)]*\)/)?.[0]);
+    it(`${theme}: the pink label reaches 4.5:1 on the red tint, at rest and on hover`, () => {
       const text = rgb(decl(stop, 'color') ?? '');
       for (const body of [stop, stopHover]) {
         const { color, alpha } = tint(body);

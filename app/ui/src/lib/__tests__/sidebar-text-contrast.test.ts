@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): the small muted text of the navy sidebar ("RÉCENTES", the relative
 // date of a recent meeting, the ⌘1 shortcut hint) and of the first-launch rail (the reassurance note)
@@ -39,12 +40,14 @@ function declarations(body: string): Record<string, string> {
   return out;
 }
 
-const lightVars = declarations(block(css, ':root'));
-const darkVars = { ...lightVars, ...declarations(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+// Every theme, light and dark, with its `var()` and `color-mix()` resolved.
+const themes = everyTheme().map(([name, t]) => [name, declarations(asBlock(t))] as const);
 
 function token(vars: Record<string, string>, name: string): Rgba {
-  const m = vars[name]?.match(RGBA);
-  if (!m) throw new Error(`--${name} is not an rgba() colour`);
+  const v = vars[name] ?? '';
+  if (/^#[0-9a-f]{6}$/i.test(v)) return [...hex(v), 1];
+  const m = v.match(RGBA);
+  if (!m) throw new Error(`--${name} is not an rgba() or #rrggbb colour`);
   return rgba(m);
 }
 
@@ -84,12 +87,11 @@ function colourOf(source: string, selector: string): string {
 
 // The ⌘1…⌘6 hint is only visible on a hovered row: its background is the hover tint, or the selected
 // row's tint (its lightest stop) when the hovered row is the current section.
-const hover = token(lightVars, 'side-hover');
 const selectedTint = Math.max(...[...block(shell, '.item.active').matchAll(/rgba\(255,\s*255,\s*255,\s*([\d.]+)\)/g)].map((m) => Number(m[1])));
 const hoverBackgrounds = (vars: Record<string, string>) =>
   Object.fromEntries(
     Object.entries(restBackgrounds(vars)).flatMap(([name, bg]) => [
-      [`${name}, hovered row`, over(hover, bg)],
+      [`${name}, hovered row`, over(token(vars, 'side-hover'), bg)],
       [`${name}, hovered current row`, over([255, 255, 255, selectedTint], bg)],
     ]),
   ) as Record<string, Rgb>;
@@ -107,7 +109,7 @@ describe('sidebar muted text contrast (WCAG 1.4.3)', () => {
   });
 
   for (const { what, source, selector, backgrounds } of texts) {
-    for (const [theme, vars] of [['light', lightVars], ['dark', darkVars]] as const) {
+    for (const [theme, vars] of themes) {
       it(`${what} reaches 4.5:1 in the ${theme} theme`, () => {
         const text = token(vars, colourOf(source, selector));
         for (const [name, bg] of Object.entries(backgrounds(vars))) {

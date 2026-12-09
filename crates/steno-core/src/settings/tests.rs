@@ -118,6 +118,8 @@ fn with_personal_values() -> Settings {
     s.profile.name = "Robin Exemple".into();
     s.profile.role = "Lead dev, équipe Orion".into();
     s.profile.theme = "dark".into();
+    s.profile.color_theme = "lagoon".into();
+    s.profile.app_icon = "paper".into();
     s
 }
 
@@ -181,6 +183,8 @@ name = "Robin Exemple"
 role = "Lead dev, équipe Orion"
 team = "Orion"
 theme = "dark"
+color_theme = "terracotta"
+app_icon = "graphite"
 language = "en"
 "#;
     let mut mine = Settings::default();
@@ -192,6 +196,8 @@ language = "en"
     mine.profile.name = "Sam".into();
     mine.profile.role = "Testeuse".into();
     mine.profile.theme = "light".into();
+    mine.profile.color_theme = "ocean".into();
+    mine.profile.app_icon = "amethyst".into();
     mine.profile.language = "fr".into();
     for cur in [Settings::default(), mine] {
         let m = cur.merge_team_toml(old_export).unwrap();
@@ -403,6 +409,53 @@ fn theme_et_retranscription_valides() {
     let mut s = Settings::default();
     s.audio.final_transcription = "klingon".into();
     assert_eq!(s.validated().unwrap().audio.final_transcription, "off");
+}
+
+/// The colour theme and the app icon keep their value when known; anything else (a value from a
+/// newer version, a hand-edited file) falls back to the default instead of failing the load.
+#[test]
+fn color_theme_and_app_icon_are_known_values() {
+    let s = Settings::default();
+    assert_eq!((s.profile.color_theme.as_str(), s.profile.app_icon.as_str()), ("steno", "theme"));
+    for (theme, _) in COLOR_THEMES {
+        let mut s = Settings::default();
+        s.profile.color_theme = (*theme).into();
+        assert_eq!(s.validated().unwrap().profile.color_theme, *theme);
+    }
+    for icon in APP_ICONS {
+        let mut s = Settings::default();
+        s.profile.app_icon = (*icon).into();
+        assert_eq!(s.validated().unwrap().profile.app_icon, *icon);
+    }
+    let mut s = Settings::default();
+    s.profile.color_theme = "rainbow".into();
+    s.profile.app_icon = "../../icon".into();
+    let v = s.validated().unwrap();
+    assert_eq!((v.profile.color_theme.as_str(), v.profile.app_icon.as_str()), ("steno", "theme"));
+}
+
+/// `theme` shows the colour theme's icon; any other choice shows itself. Every theme's icon is
+/// one of the icons.
+#[test]
+fn app_icon_follows_the_theme_unless_chosen() {
+    let mut p = ProfileSettings::default();
+    assert_eq!(p.app_icon_shown(), "classic");
+    p.color_theme = "lagoon".into();
+    assert_eq!(p.app_icon_shown(), "lagoon");
+    p.color_theme = "contrast".into();
+    assert_eq!(p.app_icon_shown(), "midnight");
+    p.app_icon = "paper".into();
+    assert_eq!(p.app_icon_shown(), "paper");
+    for (_, icon) in COLOR_THEMES {
+        assert!(APP_ICONS[1..].contains(icon), "{icon}");
+    }
+}
+
+/// Settings saved before the colour themes load with the default theme and icon.
+#[test]
+fn profile_saved_before_color_themes_loads_defaults() {
+    let p: ProfileSettings = serde_json::from_str(r#"{"name":"Camille","theme":"dark"}"#).unwrap();
+    assert_eq!((p.theme.as_str(), p.color_theme.as_str(), p.app_icon.as_str()), ("dark", "steno", "theme"));
 }
 
 #[test]

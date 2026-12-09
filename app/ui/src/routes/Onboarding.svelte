@@ -2,7 +2,7 @@
   // Assistant de premier lancement (PLAN §14) : 6 étapes.
   import { onMount, tick } from 'svelte';
   import { api } from '../lib/api';
-  import { setPrefs } from '../lib/prefs.svelte';
+  import { prefs, setPrefs } from '../lib/prefs.svelte';
   import { navigate } from '../lib/router.svelte';
   import type { AgentInfo, Connector, Repo, Settings, TestAgentResult, WakeCheck } from '../lib/types';
   import { debounce, stripLeadingIcon } from '../lib/format';
@@ -213,7 +213,7 @@
 
 <div class="ob">
   <aside class="rail">
-    <div class="brand"><span class="btile"><Logo size={40} tile /></span><div><strong>Sténo</strong><p class="tiny">{t('Premier lancement')}</p></div></div>
+    <div class="brand"><span class="btile"><Logo size={40} tile icon={prefs.appIcon} /></span><div><strong>Sténo</strong><p class="tiny">{t('Premier lancement')}</p></div></div>
     <div class="prog" role="progressbar" aria-label={t('Progression')} aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={step + 1}>
       <span style="width: {((step + 1) / STEPS.length) * 100}%"></span>
     </div>
@@ -366,7 +366,7 @@
   .brand strong { font-size: 16px; color: #f3f4f8; }
   .brand p { color: var(--side-text-2); }
   .prog { height: 4px; margin: 0 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-  .prog span { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #7d89ff, #a9b2ff); transition: width 240ms var(--ease); }
+  .prog span { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--side-accent-strong), var(--side-accent)); transition: width 240ms var(--ease); }
   .steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; flex: 1; }
   .steps button {
     all: unset;
@@ -387,8 +387,8 @@
   .steps .cur button { background: var(--side-active); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
   .steps .done button { color: var(--side-text); }
   .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18); flex: none; font-variant-numeric: tabular-nums; transition: background var(--t) var(--ease); }
-  .cur .num { background: #7d89ff; color: #fff; box-shadow: 0 0 0 4px rgba(125, 137, 255, 0.2); }
-  .done .num { background: rgba(125, 137, 255, 0.22); color: #c9ceff; box-shadow: none; }
+  .cur .num { background: var(--side-accent-strong); color: var(--side-3); box-shadow: 0 0 0 4px color-mix(in srgb, var(--side-accent-strong) 20%, transparent); }
+  .done .num { background: color-mix(in srgb, var(--side-accent-strong) 22%, transparent); color: color-mix(in srgb, var(--side-accent) 40%, var(--side-accent-text)); box-shadow: none; }
   .note { color: var(--side-text-2); padding: 0 6px; line-height: 1.5; }
   .pane { background: var(--surface); margin: 8px 8px 8px 0; border-radius: 12px; box-shadow: var(--content-ring); }
   .inner { max-width: 640px; padding: 64px 56px 48px; display: flex; flex-direction: column; gap: 16px; }

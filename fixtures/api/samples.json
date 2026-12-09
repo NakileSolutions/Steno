@@ -809,6 +809,8 @@
         "transcript_retention_days": 90
       },
       "profile": {
+        "app_icon": "theme",
+        "color_theme": "steno",
         "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
         "language": "auto",
         "launch_at_login": true,
@@ -2464,6 +2466,8 @@
         "transcript_retention_days": 90
       },
       "profile": {
+        "app_icon": "theme",
+        "color_theme": "steno",
         "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
         "language": "auto",
         "launch_at_login": true,
@@ -2629,6 +2633,8 @@
         "transcript_retention_days": null
       },
       "profile": {
+        "app_icon": "theme",
+        "color_theme": "steno",
         "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
         "language": "auto",
         "launch_at_login": null,

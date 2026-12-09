@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): the small 11 px chips of the meeting and project screens (tab
 // counters, report counters, the "Privé" and "Demande" chips of the transcript) and the small
@@ -56,8 +57,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 type Theme = Record<string, string>;
 
 /** Resolves a colour value: a hex or rgba literal, `var(--token)`, or `color-mix(in srgb, A p%, B)`. */
@@ -124,7 +124,7 @@ const chips: Chip[] = [
 ];
 
 describe('small chips of the meeting screen reach 4.5:1 (WCAG 1.4.3)', () => {
-  for (const [themeName, theme] of [['light', light], ['dark', dark]] as const) {
+  for (const [themeName, theme] of themes) {
     for (const chip of chips) {
       it(`${themeName} theme: ${chip.name}`, () => {
         const body = rule(chip.file, chip.selector);

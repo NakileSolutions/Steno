@@ -14,6 +14,7 @@
     "test:e2e": "vite build && cargo build -p steno-cli --manifest-path ../../Cargo.toml && playwright test --project=maquette --project=reel",
     "test:e2e:maquette": "vite build && playwright test --project=maquette",
     "test:e2e:reel": "vite build && cargo build -p steno-cli --manifest-path ../../Cargo.toml && playwright test --project=reel",
+    "icons": "node scripts/app-icons.mjs",
     "captures": "vite build && cargo build -p steno-cli --manifest-path ../../Cargo.toml && playwright test --project=captures"
   },
   "dependencies": {

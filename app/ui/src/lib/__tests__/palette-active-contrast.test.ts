@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): in the ⌘K palette, the highlighted row's subtitle (meeting date,
 // command description) and hint must keep 4.5:1 against the row's tint, in both themes (#278).
@@ -47,8 +48,7 @@ function tokens(body: string): Record<string, Rgba> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 const channel = (c: number) => {
   const s = c / 255;
@@ -104,7 +104,7 @@ describe('⌘K palette: highlighted row text contrast (WCAG 1.4.3)', () => {
     expect(activeText('.hint')).toBeTruthy();
   });
 
-  for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+  for (const [theme, t] of themes) {
     for (const page of behind) {
       for (const target of ['.osub', '.hint']) {
         it(`${theme} theme over --${page}: ${target} reaches 4.5:1 on the highlighted and pressed row`, () => {

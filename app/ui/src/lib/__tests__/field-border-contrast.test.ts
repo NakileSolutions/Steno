@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme, rawTokens, type Scheme } from './themeTokens';
 
 // WCAG 1.4.11 (non-text contrast): a text field sits on a background of the same colour as the
 // card around it, so its 1 px border is the only thing that shows where it is. That border must
@@ -34,8 +35,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 const hex = (h: string): Rgb => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as Rgb;
@@ -86,7 +86,6 @@ const fields = [
 // Every surface a field sits on: settings rows and filters (surface), Search, Live's side panel and
 // the tray (bg), the other cards.
 const backgrounds = ['bg', 'bg-2', 'surface', 'surface-2', 'surface-3'];
-const themes = [['light', light], ['dark', dark]] as const;
 
 describe('text field border contrast (WCAG 1.4.11)', () => {
   for (const { file, rest, focus } of fields) {
@@ -121,7 +120,7 @@ describe('text field border contrast (WCAG 1.4.11)', () => {
       it(`${theme} theme on --${bgName}: focus draws a solid ring at 3:1 around the field`, () => {
         // The ring's first shadow is a 1 px band outside the border, in place of the background:
         // that band changes by 3:1 or more when the field takes the focus.
-        const solid = (t['field-ring'] ?? '').match(/^0 0 0 1px (var\(--[\w-]+\)),/)?.[1];
+        const solid = (rawTokens(...(theme.split(' ') as [string, Scheme]))['field-ring'] ?? '').match(/^0 0 0 1px (var\(--[\w-]+\)),/)?.[1];
         expect(solid).toBe('var(--focus)');
         const bg = hex(t[bgName]);
         expect(contrast(paint(solid ?? '', t, bg), bg)).toBeGreaterThanOrEqual(3);

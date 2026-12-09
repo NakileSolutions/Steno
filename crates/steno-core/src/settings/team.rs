@@ -24,6 +24,9 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("profile", "name"),
     ("profile", "role"),
     ("profile", "theme"),
+    // The colour theme and the app icon: a taste of this user.
+    ("profile", "color_theme"),
+    ("profile", "app_icon"),
     // Whether this computer starts Sténo at login.
     ("profile", "launch_at_login"),
     // Whether the `/` key searches: an accessibility choice of this user.

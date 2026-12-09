@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): speaker names, avatar initials, the transcript tab's speaker
 // chips and the original label of a renamed speaker are text drawn in (or over) the speaker's
@@ -44,8 +45,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 /** A colour with its alpha, components not premultiplied. */
@@ -126,7 +126,7 @@ const colour = (body: string, fallback?: string) => {
   return value;
 };
 
-for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+for (const [theme, t] of themes) {
   const speakers = Object.keys(t).filter((k) => k.startsWith('sp-'));
   const surface = rgb(t.surface);
 

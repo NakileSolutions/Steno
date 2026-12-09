@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.11 (non-text contrast): the selected option of a segmented control (`.seg-ctl`:
 // Appearance, Sound feedback, Actions / Decisions) must be marked by something that reaches 3:1
@@ -38,8 +39,7 @@ function tokens(body: string): Record<string, string> {
 }
 
 const DARK = '@media (prefers-color-scheme: dark)';
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, DARK), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
@@ -78,19 +78,19 @@ describe('segmented control selected state contrast (WCAG 1.4.11)', () => {
     expect(indicator.dark).toBeTruthy();
   });
 
-  for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+  for (const [theme, t, scheme] of themes) {
     it(`${theme} theme: the ring reaches 3:1 against the track and the pill`, () => {
-      const line = rgb(t[indicator[theme] ?? '']);
+      const line = rgb(t[indicator[scheme] ?? '']);
       expect(contrast(line, rgb(t[track ?? '']))).toBeGreaterThanOrEqual(3);
-      expect(contrast(line, rgb(t[pill[theme] ?? '']))).toBeGreaterThanOrEqual(3);
+      expect(contrast(line, rgb(t[pill[scheme] ?? '']))).toBeGreaterThanOrEqual(3);
     });
 
     it(`${theme} theme: the ring is not the colour of the focus outline`, () => {
-      expect(t[indicator[theme] ?? '']).not.toBe(t.focus);
+      expect(t[indicator[scheme] ?? '']).not.toBe(t.focus);
     });
 
     it(`${theme} theme: the selected label keeps 4.5:1 on its pill`, () => {
-      expect(contrast(rgb(t[text[theme] ?? '']), rgb(t[pill[theme] ?? '']))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(rgb(t[text[scheme] ?? '']), rgb(t[pill[scheme] ?? '']))).toBeGreaterThanOrEqual(4.5);
     });
   }
 });

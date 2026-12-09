@@ -540,6 +540,10 @@ export type Settings = {
     team: string;
     jira_key_pattern: string;
     theme?: 'auto' | 'light' | 'dark';
+    /** Colour theme (`COLOR_THEMES` in `themes.ts`), light or dark as `theme` says. */
+    color_theme?: string;
+    /** Dock (macOS) or window (Linux) icon (`theme` or one of `APP_ICONS` in `appIcons.ts`). */
+    app_icon?: string;
     language?: 'auto' | 'fr' | 'en';
     /** Desktop app: start at login, in the menu bar without a window (`null` until chosen). */
     launch_at_login?: boolean | null;

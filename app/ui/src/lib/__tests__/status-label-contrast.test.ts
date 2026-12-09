@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (contrast, minimum): the red, green and orange status labels ("Direct", "Écoute",
 // "Vérifié", "Supposé", "Confidentielle", "Erreur", an overdue date…) are 11-13 px text drawn on a
@@ -39,8 +40,7 @@ function tokens(body: string): Record<string, Paint> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 const channel = (c: number) => {
   const s = c / 255;
@@ -121,7 +121,7 @@ describe('status label contrast (WCAG 1.4.3)', () => {
     it(`${l.file} ${l.selector} sets a text colour`, () => {
       expect(colourOf(body)).toBeTruthy();
     });
-    for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+    for (const [theme, t] of themes) {
       for (const bg of l.on) {
         it(`${theme} theme: ${l.what} (${l.selector}) on ${bg.name} reaches 4.5:1`, () => {
           const tint = tintOf(body);

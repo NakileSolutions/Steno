@@ -4,7 +4,9 @@
 import { api, onEvent } from './api';
 import { DEFAULT_CALL_APPS, consentMessage, formatShortcut, globalShortcutsUsable, normalizeSettings, notePhrase, searchPhrase, stopPhrase } from './listening';
 import type { CallApp, Permissions, Settings } from './types';
+import type { AppIcon } from './appIcons';
 import { setLang, t } from './i18n.svelte';
+import { applyTheme, shownAppIcon } from './themes';
 
 export const prefs = $state({
   wake: 'Sténo',
@@ -28,10 +30,13 @@ export const prefs = $state({
   globalShortcuts: true,
   /** The `/` key alone jumps to the search field (can be turned off, WCAG 2.1.4). */
   slashSearch: true,
+  /** App icon shown (`profile.app_icon`, or the colour theme's): the logo tiles in the interface follow it. */
+  appIcon: 'classic' as AppIcon,
 });
 
 export function setPrefs(s: Settings): void {
   setLang(s.profile?.language ?? 'auto');
+  applyTheme(s.profile?.color_theme);
   prefs.wake = s.voice.wake_word || 'Sténo';
   prefs.stopVerbs = [...(s.voice.verbs.stop ?? [])];
   prefs.searchVerbs = [...(s.voice.verbs.search ?? [])];
@@ -43,6 +48,7 @@ export function setPrefs(s: Settings): void {
   prefs.consentMessage = s.privacy?.consent_message ?? '';
   prefs.finalTranscription = s.audio.final_transcription ?? 'auto';
   prefs.slashSearch = s.profile?.slash_search ?? true;
+  prefs.appIcon = shownAppIcon(s.profile?.app_icon, s.profile?.color_theme);
   if (Array.isArray(s.audio.call_apps)) prefs.callApps = s.audio.call_apps.map((a) => ({ ...a }));
 }
 

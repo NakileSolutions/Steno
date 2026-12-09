@@ -576,12 +576,12 @@
   <div class="idle">
     <div class="hero card">
       {#if s.state === 'processing'}
-        <span class="hic proc"><Logo size={34} tile /></span>
+        <span class="hic proc"><Logo size={34} tile icon={prefs.appIcon} /></span>
         <h2>{t('Fin de l’écoute…')}</h2>
         <p class="lead">{t('L’écoute est arrêtée, la transcription se termine. La réunion sera dans « Réunions ».')}</p>
         <div class="progress" aria-hidden="true"><span></span></div>
       {:else if offer}
-        <span class="hic"><Logo size={56} tile /></span>
+        <span class="hic"><Logo size={56} tile icon={prefs.appIcon} /></span>
         <div class="call-offer big" role="status">
           <span class="to-ic"><Icon name="phone" size={18} /></span>
           <div class="grow">
@@ -592,7 +592,7 @@
         <button class="btn primary go" onclick={() => start()} disabled={busy}><Icon name="play" size={15} stroke={2} />{t('Démarrer l’écoute')}</button>
         <button class="btn room" onclick={() => start(true)} disabled={busy} title={t('Sans app de visio : seul le micro de l’ordinateur est écouté')}><Icon name="user" size={15} />{t('Plutôt une réunion en présentiel')}</button>
       {:else}
-        <span class="hic"><Logo size={56} tile /></span>
+        <span class="hic"><Logo size={56} tile icon={prefs.appIcon} /></span>
         <h2>{t('Sténo n’écoute pas')}</h2>
         <p class="lead">{t('L’écoute démarre et s’arrête uniquement sur votre demande.')}</p>
         <form class="start" onsubmit={(e) => { e.preventDefault(); start(); }}>
@@ -837,7 +837,7 @@
     font-weight: 600;
     border-radius: 11px;
     gap: 8px;
-    box-shadow: 0 1px 2px rgba(40, 50, 160, 0.25), 0 6px 18px rgba(79, 94, 232, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--accent-hover) 30%, transparent), 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.15);
   }
   .howto { max-width: 360px; line-height: 1.5; margin-top: 2px; }
   .progress { width: 180px; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; margin-top: 4px; }

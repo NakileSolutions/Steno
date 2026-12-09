@@ -520,7 +520,7 @@ export function defaultSettings(): Settings {
       consent_message: DEFAULT_CONSENT_MESSAGE,
       confidential_local_summary: true,
     },
-    profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', language: 'fr', launch_at_login: true, slash_search: true },
+    profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', color_theme: 'steno', app_icon: 'theme', language: 'fr', launch_at_login: true, slash_search: true },
     updates: { check: true, auto_install: false },
     report: { default_template: 'standard', ask_context_on_stop: true, auto_summary: false, context_delay_s: 60, templates: [{ id: 'perso-note-comex', name: 'Note COMEX', instructions: 'Trois puces au plus, ton exécutif, chiffres en gras.' }] },
   };

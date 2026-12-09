@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.3 (text contrast, AA): the white label of a solid red button (the confirm button of
 // every destructive dialog, "Arrêter et rédiger") must reach 4.5:1 on its background, at rest and
@@ -27,8 +28,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 /** `#rrggbb` or `#rgb`. */
@@ -70,7 +70,7 @@ describe('solid red button label contrast (WCAG 1.4.3)', () => {
     }
   });
 
-  for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+  for (const [theme, t] of themes) {
     it(`${theme} theme: .btn.danger.solid reaches 4.5:1 at rest and on hover`, () => {
       const label = rgb('#ffffff');
       expect(contrast(label, rgb(t[varName(decl(solid, 'background')) ?? '']))).toBeGreaterThanOrEqual(4.5);

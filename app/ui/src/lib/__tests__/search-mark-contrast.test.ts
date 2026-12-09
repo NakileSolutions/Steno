@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.1 (use of colour) and 1.4.11 (non-text contrast), issue #286: a search term matched in a
 // snippet (Meetings list, Search) is wrapped in <mark>. Its pale background alone (1.2:1 in the
@@ -37,8 +38,7 @@ function tokens(body: string): Theme {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), '  :root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 function resolve(value: string, theme: Theme): Rgba {
   const v = value.trim();
@@ -74,7 +74,7 @@ describe('a matched search term is shown by more than colour (issue #286)', () =
   });
 
   // Snippets sit on the page (--bg), on a selected list item (--surface), and under the pointer.
-  for (const [name, theme] of [['light', light], ['dark', dark]] as const) {
+  for (const [name, theme] of themes) {
     for (const base of ['bg', 'surface']) {
       for (const hovered of [false, true]) {
         it(`${name} theme, on --${base}${hovered ? ' under the pointer' : ''}`, () => {

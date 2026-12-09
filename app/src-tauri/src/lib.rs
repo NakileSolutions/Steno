@@ -6,6 +6,7 @@
 //! safety proof).
 
 mod actions;
+mod app_icon;
 mod autostart;
 mod commands;
 mod island;
@@ -255,10 +256,13 @@ fn settings_changed(app: &tauri::AppHandle, core: &Core) {
 }
 
 /// Applies the current settings to what the system holds for the app: the global shortcuts
-/// (when they changed) and the windows' theme. Main thread. Never starts or stops listening.
+/// (when they changed), the windows' theme and the app icon. Main thread. Never starts or stops
+/// listening.
 fn apply_native_settings(app: &tauri::AppHandle, core: &Core) {
     shortcuts::register_if_changed(app, core);
-    apply_theme(app, &core.settings().profile.theme);
+    let profile = core.settings().profile;
+    apply_theme(app, &profile.theme);
+    app_icon::apply(app, profile.app_icon_shown());
 }
 
 /// Relaie les événements du cœur vers la WebView, les notifications et l'icône.

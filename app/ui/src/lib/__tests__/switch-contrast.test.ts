@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { asBlock, everyTheme } from './themeTokens';
 
 // WCAG 1.4.11 (non-text contrast): an "off" switch must keep a 3:1 boundary against the colours
 // next to it, in both themes. The colours are read from app.css itself so that a later change to
@@ -26,8 +27,7 @@ function tokens(body: string): Record<string, string> {
   return out;
 }
 
-const light = tokens(block(css, ':root'));
-const dark = { ...light, ...tokens(block(block(css, '@media (prefers-color-scheme: dark)'), ':root')) };
+const themes = everyTheme().map(([name, t, scheme]) => [name, tokens(asBlock(t)), scheme] as const);
 
 type Rgb = [number, number, number];
 const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
@@ -58,7 +58,7 @@ describe('switch "off" state contrast (WCAG 1.4.11)', () => {
     expect(fill).toBeTruthy();
   });
 
-  for (const [theme, t] of [['light', light], ['dark', dark]] as const) {
+  for (const [theme, t] of themes) {
     for (const bgName of backgrounds) {
       it(`${theme} theme on --${bgName}: track and knob outlines reach 3:1`, () => {
         const bg = rgb(t[bgName]);
