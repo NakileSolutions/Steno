@@ -14,6 +14,52 @@ pub(crate) const RESUMABLE: &str = "resumable_meeting";
 const RESUME_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_mins(15);
 
 impl Inner {
+    /// Forgets the tokens of meetings deleted or ended more than [`RESUME_WINDOW`] ago: nothing
+    /// can cancel them any more. A job holding one keeps its clone, which is never cancelled.
+    /// `keep`, the meeting being asked for, is left to the caller; a meeting still live, or one
+    /// that cannot be read, keeps its token.
+    fn sweep_post_meeting_work(&self, keep: &str) {
+        let ids: Vec<String> =
+            self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).keys().filter(|id| *id != keep).cloned().collect();
+        let now = jiff::Timestamp::now();
+        let expired: Vec<String> = ids
+            .into_iter()
+            .filter(|id| match self.past_resume_window(id, now) {
+                Ok(past) => past,
+                Err(e) => {
+                    tracing::warn!("post-meeting token of meeting {id} kept: {e:#}");
+                    false
+                }
+            })
+            .collect();
+        if !expired.is_empty() {
+            let mut tokens = self.post_meeting.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &expired {
+                tokens.remove(id);
+            }
+        }
+    }
+
+    /// The meeting is gone, or ended more than [`RESUME_WINDOW`] before `now`.
+    fn past_resume_window(&self, meeting_id: &str, now: jiff::Timestamp) -> Result<bool> {
+        let Some(m) = self.db.get_meeting(meeting_id)? else {
+            return Ok(true);
+        };
+        Ok(m.ended_at
+            .as_deref()
+            .and_then(steno_protocol::parse_rfc3339)
+            .and_then(|end| end.timestamp().checked_add(RESUME_WINDOW).ok())
+            .is_some_and(|until| until <= now))
+    }
+
+    /// Meetings that still hold a post-meeting token.
+    #[cfg(test)]
+    pub(crate) fn post_meeting_tokens(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
     /// Until when `m` may be resumed: the last stopped meeting, while no other one has started and
     /// for 15 minutes after its end. `None` when it may not.
     pub(crate) fn resumable_until(&self, m: &Meeting) -> Result<Option<String>> {
@@ -34,7 +80,9 @@ impl Inner {
 
     /// The token of what follows the end of a meeting (transcription again, diarization, summary,
     /// correlation): cancelled when the meeting is resumed, after which none of it is kept.
+    /// Also drops the tokens of the other meetings that can no longer be resumed.
     pub(crate) fn post_meeting_work(&self, meeting_id: &str) -> CancellationToken {
+        self.sweep_post_meeting_work(meeting_id);
         self.post_meeting.lock().unwrap_or_else(|e| e.into_inner()).entry(meeting_id.to_string()).or_default().clone()
     }
 

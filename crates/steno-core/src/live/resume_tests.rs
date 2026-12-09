@@ -217,3 +217,32 @@ async fn resuming_with_or_without_the_recording() {
         assert!((recording::recorded_from(&dir) - if deleted { 4.0 } else { 0.0 }).abs() < 1e-6, "deleted: {deleted}");
     }
 }
+
+/// The token of what follows a meeting's end is forgotten once the meeting can no longer be
+/// resumed, without cancelling the work holding it; within the window it is kept, and resuming
+/// still cancels it.
+#[tokio::test]
+async fn post_meeting_tokens_are_dropped_after_the_window() {
+    let core = core();
+    let mut session = Session::new(core.inner.clone(), false);
+    let old = stopped(&mut session, "Revue Nova", 4.0).await;
+    let gone = stopped(&mut session, "Point Atlas", 4.0).await;
+    let recent = stopped(&mut session, "Revue Orion", 4.0).await;
+    let old_work = core.inner.post_meeting_work(&old.id);
+    core.inner.post_meeting_work(&gone.id);
+    let recent_work = core.inner.post_meeting_work(&recent.id);
+    let mut all = vec![old.id.clone(), gone.id.clone(), recent.id.clone()];
+    all.sort();
+    assert_eq!(core.inner.post_meeting_tokens(), all, "all within the window");
+
+    ended_minutes_ago(&core, &old.id, 16);
+    core.db().with(|c| c.execute("DELETE FROM meetings WHERE id=?1", [&gone.id])).unwrap();
+    ended_minutes_ago(&core, &recent.id, 14);
+    core.inner.post_meeting_work(&recent.id);
+    assert_eq!(core.inner.post_meeting_tokens(), std::slice::from_ref(&recent.id));
+    assert!(!old_work.is_cancelled(), "a job still holding it is not stopped");
+
+    session.resume_meeting(&recent.id).await.unwrap();
+    assert!(recent_work.is_cancelled(), "resumed within the window");
+    assert!(core.inner.post_meeting_tokens().is_empty());
+}
