@@ -1083,9 +1083,17 @@ pub(crate) mod tests {
         let missing = crate::agents::detect_binary("steno-test-missing-agent").await.error.unwrap();
         assert_eq!(en(&missing), "“steno-test-missing-agent” not found in PATH");
         assert_eq!(en("« --version » ne répond pas"), "“--version” is not responding");
-        assert_eq!(en(&Custom::new("").detect().await.error.unwrap()), "no command entered");
-        let absent = Custom::new("steno-test-missing-agent --flag").detect().await.error.unwrap();
-        assert_eq!(en(&absent), "“steno-test-missing-agent” not found");
+        if cfg!(windows) {
+            // The custom command runs through `sh -c`: not offered on Windows, and says so.
+            assert_eq!(
+                en(&Custom::new("steno-test-missing-agent --flag").detect().await.error.unwrap()),
+                "the custom command is not available on Windows (it runs through sh -c): choose another agent in Settings → AI agent"
+            );
+        } else {
+            assert_eq!(en(&Custom::new("").detect().await.error.unwrap()), "no command entered");
+            let absent = Custom::new("steno-test-missing-agent --flag").detect().await.error.unwrap();
+            assert_eq!(en(&absent), "“steno-test-missing-agent” not found");
+        }
         assert_eq!(en("alias : dernière version"), "alias: latest version");
         assert_eq!(en("modèle de votre config Codex"), "model from your Codex config");
         assert_eq!(en("profil Codex « rapide »"), "Codex profile “rapide”");

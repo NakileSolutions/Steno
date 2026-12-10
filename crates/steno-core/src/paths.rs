@@ -850,13 +850,15 @@ mod tests {
 
     #[test]
     fn standard_dirs_depend_on_an_absolute_home() {
-        let dirs = unix_standard_dirs(Some(OsStr::new("/home/ines")));
-        assert_eq!(dirs[..2], [PathBuf::from("/home/ines/.local/bin"), PathBuf::from("/home/ines/.cargo/bin")]);
-        assert!(dirs.contains(&PathBuf::from("/home/ines/.volta/bin")));
+        // An absolute home on this system (`/home/…` is not one on Windows).
+        let home = Path::new(if cfg!(windows) { r"C:\Users\ines" } else { "/home/ines" });
+        let dirs = unix_standard_dirs(Some(home.as_os_str()));
+        assert_eq!(dirs[..2], [home.join(".local/bin"), home.join(".cargo/bin")]);
+        assert!(dirs.contains(&home.join(".volta/bin")));
         assert_eq!(dirs[dirs.len() - 2..], [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
         let system_only = unix_standard_dirs(None);
         assert_eq!(system_only.len(), dirs.len() - 5);
-        assert!(system_only.iter().all(|d| !d.starts_with("/home/ines")));
+        assert!(system_only.iter().all(|d| !d.starts_with(home)));
         // An absolute path on this system (`/…` is not one on Windows).
         if cfg!(unix) {
             assert_eq!(unix_standard_dirs(Some(OsStr::new(""))), system_only);

@@ -83,7 +83,9 @@ describe('commands', () => {
  */
 function compile(samples: Record<string, unknown[]>) {
   const lib = path.join(root, 'app/ui/src/lib');
-  const file = path.join(lib, '__api_samples__.ts'); // in memory only
+  // In memory only. TypeScript names files with `/` on every system: a Windows path with `\` would
+  // never match the names the compiler host is asked for.
+  const file = path.join(lib, '__api_samples__.ts').replaceAll(path.sep, '/');
   const names: string[] = [];
   const lines = [`import type * as T from './types';`];
   for (const [type, values] of Object.entries(samples)) {

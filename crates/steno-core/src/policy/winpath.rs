@@ -126,6 +126,15 @@ fn drive_prefix(text: &str) -> Option<(char, &str)> {
     }
 }
 
+/// A device name with or without extension (`NUL`, `com1.txt`, `Aux .log`).
+fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ').to_lowercase();
+    let numbered = ["com", "lpt"].iter().any(|d| {
+        stem.strip_prefix(d).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)))
+    });
+    numbered || DEVICE_NAMES.contains(&stem.as_str())
+}
+
 /// Why Windows would not open a name as written, or open something else.
 fn check_name(name: &str) -> Result<(), String> {
     if name.contains(':') {
@@ -134,11 +143,7 @@ fn check_name(name: &str) -> Result<(), String> {
     if name.ends_with(['.', ' ']) {
         return Err("name ending with a dot or a space".into());
     }
-    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ').to_lowercase();
-    let numbered = ["com", "lpt"].iter().any(|d| {
-        stem.strip_prefix(d).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)))
-    });
-    if numbered || DEVICE_NAMES.contains(&stem.as_str()) {
+    if is_device_name(name) {
         return Err("device name".into());
     }
     if name.split('~').skip(1).any(|after| after.starts_with(|c: char| c.is_ascii_digit())) {
@@ -199,12 +204,13 @@ pub(crate) fn exclusion_view(flavour: Flavour, rel: &str) -> std::borrow::Cow<'_
 }
 
 /// Does a command word name a path to check even when nothing exists there? On Windows also a
-/// drive, a `\` and, outside `git` (where `HEAD:src/x` names a revision), any `:`.
+/// drive, a `\`, outside `git` (where `HEAD:src/x` names a revision) any `:`, and a device name
+/// (`NUL`, `com1.txt`): the device opens from any folder, and the disk has no file to look up.
 pub(crate) fn looks_like_path(flavour: Flavour, t: &str, git: bool) -> bool {
     let posix = t.starts_with('/') || t.starts_with('~') || super::shell::has_parent_component(t);
     match flavour {
         Flavour::Posix => posix,
-        Flavour::Windows => posix || t.contains('\\') || drive_prefix(t).is_some() || (!git && t.contains(':')),
+        Flavour::Windows => posix || t.contains('\\') || drive_prefix(t).is_some() || (!git && t.contains(':')) || is_device_name(t),
     }
 }
 

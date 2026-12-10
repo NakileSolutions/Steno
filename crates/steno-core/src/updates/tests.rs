@@ -1,9 +1,8 @@
-use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker, tools_blocker};
+use super::explain::{FAILURE_CAUSES, INSTALL_SCRIPT, explain_failure, sources_blocker};
 use super::install::{app_dir_of, build_release};
 use super::sshsig::testing::TestKey;
 use super::verify::{check_release_commit, git};
 use super::*;
-use std::ffi::OsStr;
 use std::process::Command;
 
 /// `git -C <dir>` for the repositories the tests create, without the user's global or system
@@ -85,7 +84,8 @@ fn known_install_failures_are_explained() {
 #[cfg(unix)]
 #[test]
 fn outils_manquants() {
-    let nowhere = OsStr::new("/dossier/inexistant");
+    use super::explain::tools_blocker;
+    let nowhere = std::ffi::OsStr::new("/dossier/inexistant");
     let all = if cfg!(target_os = "macos") { vec!["cargo", "npm", "make"] } else { vec!["cargo", "npm", "make", "pkg-config", "cc"] };
     assert_eq!(missing_tools(nowhere).len(), all.len());
     assert!(missing_tools(nowhere).iter().all(|t| t.contains(": ")), "each tool says how to install it");
@@ -101,6 +101,8 @@ fn outils_manquants() {
     assert!(e.contains("outils manquants") && e.contains("Rust: https://rustup.rs"), "{e}");
 }
 
+/// The `PATH` an update built from source runs with (macOS and Linux only).
+#[cfg(unix)]
 #[test]
 fn path_de_compilation() {
     let p = crate::paths::effective_path().to_string_lossy().into_owned();

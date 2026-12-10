@@ -14,9 +14,14 @@ fn root() -> PathBuf {
 /// API token of the `steno serve` instances started by these tests.
 const TOKEN: &str = "cli-tests-0123456789abcdef0123456789";
 
+/// A `PATH` without any agent CLI. The home folder is set with both `HOME` (Unix) and
+/// `USERPROFILE` (Windows; `dirs::home_dir` still reads the profile folder from the system there).
+const NO_AGENT_PATH: &str = if cfg!(windows) { r"C:\Windows\System32" } else { "/usr/bin:/bin" };
+
 fn steno(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
-    let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
     c.env("STENO_HOME", home).env("PATH", path).env_remove("ANTHROPIC_API_KEY").env("RUST_LOG", "warn").env("STENO_SERVE_TOKEN", TOKEN);
     // French unless a test saves another language: the machine's language does not matter
     // (`LANGUAGE` comes first on Linux and macOS alike).
@@ -56,6 +61,7 @@ fn meeting_id(h: &Path) -> String {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn simulate_puis_liste() {
     let h = &home();
     let out = steno(h).args(["meetings", "--query", "Brindille"]).output().unwrap();
@@ -64,6 +70,7 @@ fn simulate_puis_liste() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn serveur_mcp_lecture_seule() {
     let h = &home();
     let id = meeting_id(h);
@@ -120,6 +127,7 @@ fn serveur_mcp_lecture_seule() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn export_markdown_sans_apartes() {
     let h = &home();
     let dir = h.join("export");
@@ -136,6 +144,7 @@ fn export_markdown_sans_apartes() {
 /// A meeting shared as a `.steno` file and imported on another install (another `STENO_HOME`): its
 /// summary and public transcript arrive, its asides never; importing it again changes nothing.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn steno_file_to_another_install() {
     let h = &home();
     let id = meeting_id(h);
@@ -179,6 +188,7 @@ fn steno_file_to_another_install() {
 /// on another install: refused without the password file, with a missing one or with another
 /// password, imported with the right one.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn protected_steno_file_to_another_install() {
     let h = &home();
     let id = meeting_id(h);
@@ -250,6 +260,7 @@ fn protected_steno_file_to_another_install() {
 /// its template and its meetings arrive, its confidential meeting never (named to the sender);
 /// imported again, its meetings go to the project it made, without being duplicated.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn project_steno_file_to_another_install() {
     let h = &home();
     let id = meeting_id(h);
@@ -344,6 +355,7 @@ fn project_steno_file_to_another_install() {
 /// sentences it does not have join its transcript (the one on both sides once), a new summary is
 /// queued, and the same file is then that meeting; merged again, it adds nothing.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn steno_file_merged_into_a_meeting_of_another_install() {
     let h = &home();
     let id = meeting_id(h);
@@ -465,6 +477,7 @@ fn only_file(dir: &Path, prefix: &str, suffix: &str) -> PathBuf {
 /// meeting is left out and named, what is already there is not imported twice, a password protects
 /// each file, a damaged file is named and the others are imported.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn selection_archive_to_another_install() {
     let h = &home();
     let id = meeting_id(h);
@@ -689,9 +702,12 @@ fn simulate_refuses_without_steno_home() {
         let user = std::env::temp_dir().join(format!("steno-cli-simulate-guard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&user);
         std::fs::create_dir_all(&user).unwrap();
-        let path = format!("{}:{}", root().join("fixtures/fake-bin").display(), std::env::var("PATH").unwrap_or_default());
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(root().join("fixtures/fake-bin")).chain(std::env::split_paths(&inherited))).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_steno"));
         c.env("HOME", &user)
+            .env("USERPROFILE", &user)
             .env("XDG_DATA_HOME", user.join("data"))
             .env("XDG_CACHE_HOME", user.join("cache"))
             .env("PATH", path)
@@ -802,6 +818,7 @@ fn newer_database_is_explained_in_the_user_language() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn export_transcript_formats_without_asides() {
     let h = &home();
     let id = meeting_id(h);
@@ -1065,6 +1082,7 @@ fn ask_timeout_without_the_app_cancels_the_request() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn ask_historique_sans_ia_puis_avec() {
     let h = &home();
     let out = steno(h).args(["ask", "--no-ai", "verrou de créneau"]).output().unwrap();
@@ -1078,6 +1096,7 @@ fn ask_historique_sans_ia_puis_avec() {
 /// `--no-ai` never reaches the agent, and `--meeting` is never dropped silently: both
 /// combinations that cannot be honoured are usage errors (code 2) before anything runs.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn ask_refuses_options_it_cannot_honour() {
     let h = &home();
     let log = h.join("fake-claude-ask-options.log");
@@ -1096,6 +1115,7 @@ fn ask_refuses_options_it_cannot_honour() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn crochet_de_politique() {
     let h = &home();
     let dir = h.join("pol");
@@ -1161,6 +1181,7 @@ fn toml_policy() -> serde_json::Value {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn reglages_d_equipe_sans_donnees_perso() {
     let h = &home();
     let out = steno(h).args(["settings", "export"]).output().unwrap();
@@ -1395,8 +1416,15 @@ fn http_server_refuses_foreign_requests() {
 /// Runs `steno init` in a fresh data folder `h`, with `home` as the home folder and `answers` piped
 /// in; returns (success, stdout, stderr). Fails after 60 s instead of hanging on a question.
 fn init_with(h: &Path, home: &Path, answers: &str) -> (bool, String, String) {
-    let mut child =
-        steno(h).arg("init").env("HOME", home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut child = steno(h)
+        .arg("init")
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(answers.as_bytes()).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while child.try_wait().unwrap().is_none() {
@@ -1445,6 +1473,7 @@ fn init_asks_again_for_an_unknown_agent_and_expands_the_home_folder() {
 
 /// A correlation mode is read whatever its case, and an unknown one is refused and asked again.
 #[test]
+#[cfg_attr(windows, ignore = "the fake CLIs of fixtures/fake-bin are Python scripts Windows cannot start (#967)")]
 fn init_asks_again_for_an_unknown_correlation_mode() {
     let base = std::env::temp_dir().join(format!("steno-cli-init-mode-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -1559,6 +1588,7 @@ fn daemon_stops_cleanly_on_stop_signals() {
 /// `steno skill uninstall` removes the skill that `steno skill install` copied, even when the
 /// agent that reads its folder is gone, and says so.
 #[test]
+#[cfg_attr(windows, ignore = "the skill folders are read from the user's profile, which a test cannot redirect on Windows")]
 fn skill_uninstall_removes_the_skill() {
     let base = std::env::temp_dir().join(format!("steno-cli-skill-uninstall-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -1569,7 +1599,8 @@ fn skill_uninstall_removes_the_skill() {
     std::fs::create_dir_all(&skill).unwrap();
     std::fs::write(skill.join("SKILL.md"), "---\nname: steno\n---\n").unwrap();
     // No agent CLI in the PATH: only the skill folders are touched.
-    let out = steno(&h).env("HOME", &home).env("PATH", "/usr/bin:/bin").args(["skill", "uninstall"]).output().unwrap();
+    let out =
+        steno(&h).env("HOME", &home).env("USERPROFILE", &home).env("PATH", NO_AGENT_PATH).args(["skill", "uninstall"]).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!skill.exists(), "{stdout}");
@@ -1650,6 +1681,7 @@ fn init_and_errors_follow_the_interface_language() {
 /// With `profile.language = "en"`, `steno jobs` (its list and the `--run` summary) and `steno skill
 /// status` speak English; with `"fr"`, French (#352).
 #[test]
+#[cfg_attr(windows, ignore = "the skill folders are read from the user's profile, which a test cannot redirect on Windows")]
 fn jobs_and_skill_follow_the_interface_language() {
     let base = fresh_home("lang-jobs-skill");
     let (h, home) = (base.join("data"), base.join("home"));
@@ -1669,7 +1701,8 @@ fn jobs_and_skill_follow_the_interface_language() {
         .unwrap();
     };
     let run = |args: &[&str]| {
-        let out = steno(&h).env("TZ", "UTC").env("HOME", &home).env("PATH", "/usr/bin:/bin").args(args).output().unwrap();
+        let out =
+            steno(&h).env("TZ", "UTC").env("HOME", &home).env("USERPROFILE", &home).env("PATH", NO_AGENT_PATH).args(args).output().unwrap();
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string());
         assert!(out.status.success(), "{args:?}: {stderr}");
         (stdout, stderr)

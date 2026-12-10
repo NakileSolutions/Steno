@@ -352,6 +352,7 @@ async fn ended_confidential_meeting_deletes_its_audio() {
     std::fs::remove_dir_all(&dirs[1]).unwrap();
 }
 
+#[cfg(unix)]
 async fn next_segment(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> Segment {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -1217,11 +1218,13 @@ esac; done"#;
         .unwrap()
 }
 
+#[cfg(unix)]
 fn calendar_request(from: &str) -> (LiveCmd, oneshot::Receiver<Result<Vec<crate::planning::CalendarEvent>>>) {
     let (reply, answer) = oneshot::channel();
     (LiveCmd::Calendar { from: Some(from.into()), to: None, reply }, answer)
 }
 
+#[cfg(unix)]
 fn titles(answer: Result<Vec<crate::planning::CalendarEvent>>) -> Vec<String> {
     answer.unwrap().into_iter().map(|e| e.title).collect()
 }

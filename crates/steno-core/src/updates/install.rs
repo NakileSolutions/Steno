@@ -290,6 +290,11 @@ mod tests {
         v.iter().map(OsString::from).collect()
     }
 
+    /// `/w/<bin>` with this system's separator (`/w\nice` on Windows).
+    fn w(bin: &str) -> String {
+        Path::new("/w").join(bin).to_string_lossy().into_owned()
+    }
+
     /// Finds every wrapper in `/w`.
     fn all(bin: &str) -> Option<PathBuf> {
         Some(PathBuf::from("/w").join(bin))
@@ -298,13 +303,14 @@ mod tests {
     #[test]
     fn build_runs_at_lowest_cpu_priority_and_idle_io_on_linux() {
         let got = low_priority_argv(Path::new("/x/make"), &["install"], all, true);
-        assert_eq!(got, argv(&["/w/nice", "-n", "19", "/w/ionice", "-c", "3", "-t", "/x/make", "install"]));
+        let (nice, ionice) = (w("nice"), w("ionice"));
+        assert_eq!(got, argv(&[&nice, "-n", "19", &ionice, "-c", "3", "-t", "/x/make", "install"]));
     }
 
     #[test]
     fn build_runs_at_lowest_cpu_priority_on_macos() {
         let got = low_priority_argv(Path::new("/x/make"), &["install"], all, false);
-        assert_eq!(got, argv(&["/w/nice", "-n", "19", "/x/make", "install"]));
+        assert_eq!(got, argv(&[&w("nice"), "-n", "19", "/x/make", "install"]));
     }
 
     #[test]

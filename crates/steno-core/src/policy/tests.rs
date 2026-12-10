@@ -2,6 +2,21 @@ use super::hook::{fail_closed, hook_main, within};
 use super::*;
 use serde_json::json;
 
+/// A temporary folder named in long names: Windows may give the temporary folder in short (8.3)
+/// names (`C:\Users\RUNNER~1\…`), which the hook refuses, as it should.
+fn tempdir() -> tempfile::TempDir {
+    #[cfg(windows)]
+    {
+        let long = std::env::temp_dir().canonicalize().unwrap();
+        let plain = long.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+        tempfile::tempdir_in(plain).unwrap()
+    }
+    #[cfg(not(windows))]
+    {
+        tempfile::tempdir().unwrap()
+    }
+}
+
 fn pol(dir: &Path) -> ReadOnlyPolicy {
     ReadOnlyPolicy {
         base: PolicyFile::builtin(),
@@ -30,7 +45,7 @@ fn refused(p: &ReadOnlyPolicy, cwd: &Path, cmds: &[&str]) {
 
 #[test]
 fn skills_utilisateur() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path().join("repo");
     let skill = d.path().join("skills").join("jira");
     let plugin = d.path().join("plugins").join("datadog");
@@ -79,7 +94,7 @@ fn globs_et_mots() {
 
 #[test]
 fn outils_mcp() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let p = pol(d.path());
     let cwd = d.path();
     let allow = |t: &str| p.decide(t, &json!({}), cwd) == Decision::Allow;
@@ -146,7 +161,7 @@ fn outils_mcp() {
 /// An MCP tool runs only when its name says it reads: names of public connectors.
 #[test]
 fn mcp_tools_are_refused_unless_they_read() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let mut p = pol(d.path());
     let reads: &[(&str, &[&str])] = &[
         (
@@ -310,7 +325,7 @@ fn mcp_tools_are_refused_unless_they_read() {
 
 #[test]
 fn commandes_shell() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let p = pol(d.path());
     let cwd = d.path();
     accepted(
@@ -375,7 +390,7 @@ fn commandes_shell() {
 
 #[test]
 fn options_that_run_or_write() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let p = pol(d.path());
     let cwd = d.path();
     refused(
@@ -443,7 +458,7 @@ fn options_that_run_or_write() {
 #[cfg(unix)]
 #[test]
 fn options_that_read_other_files() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path().join("repo");
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::create_dir_all(d.path().join("outside")).unwrap();
@@ -511,7 +526,7 @@ fn options_that_read_other_files() {
 
 #[test]
 fn git_branch_read_only() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let p = pol(d.path());
     let cwd = d.path();
     accepted(
@@ -546,7 +561,7 @@ fn git_branch_read_only() {
 
 #[test]
 fn repository_exclusions() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path();
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::create_dir_all(repo.join("secrets")).unwrap();
@@ -588,7 +603,7 @@ fn repository_exclusions() {
 #[cfg(unix)]
 #[test]
 fn symlinks_and_working_folder() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path().join("repo");
     let dehors = d.path().join("dehors");
     std::fs::create_dir_all(&repo).unwrap();
@@ -618,7 +633,7 @@ fn symlinks_and_working_folder() {
 
 #[test]
 fn outils_integres() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let p = pol(d.path());
     let f = d.path().join("a.rs");
     std::fs::write(&f, "x").unwrap();
@@ -635,7 +650,7 @@ fn outils_integres() {
 
 #[test]
 fn crochet_et_budget() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let mut p = pol(d.path());
     p.max_tool_calls = 2;
     p.counter_file = Some(d.path().join("count"));
@@ -663,7 +678,7 @@ fn crochet_et_budget() {
 
 #[test]
 fn budget_held_under_parallel_calls() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let mut p = pol(d.path());
     p.max_tool_calls = 10;
     p.counter_file = Some(d.path().join("count"));
@@ -680,7 +695,7 @@ fn budget_held_under_parallel_calls() {
 #[cfg(unix)]
 #[test]
 fn skill_files_readable_only_under_the_skill_roots() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path().join("repo");
     let skills = d.path().join("home").join(".claude").join("skills");
     let skill = skills.join("my-skill");
@@ -753,7 +768,7 @@ fn skill_files_readable_only_under_the_skill_roots() {
 /// A user file that sets one key keeps every built-in refusal of MCP write tools.
 #[test]
 fn partial_user_policy_file_keeps_the_builtin_denials() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let mut p = pol(d.path());
     p.allowed_mcp_servers = vec!["jira".into(), "slack".into()];
     p.base = PolicyFile::from_user_toml("allowed_commands = [\"ls\"]\n").unwrap();
@@ -842,7 +857,7 @@ fn user_policy_entries_are_checked_before_anything_is_applied() {
 /// the built-in policy, never a part of the file.
 #[test]
 fn user_policy_file_is_read_with_a_bound() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let path = d.path().join("policy.toml");
     let builtin = PolicyFile::builtin();
     assert_eq!(PolicyFile::load_from(&path).allowed_commands, builtin.allowed_commands, "no file");
@@ -863,7 +878,7 @@ fn user_policy_file_is_read_with_a_bound() {
 /// The run's policy file is read with a bound: over it, the hook refuses every tool.
 #[test]
 fn run_policy_file_over_its_bound_refuses_every_tool() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let pf = d.path().join("policy.json");
     let call = json!({"tool_name": "Grep", "tool_input": {"pattern": "x"}, "cwd": d.path()}).to_string();
     pol(d.path()).write_to(&pf).unwrap();
@@ -884,7 +899,7 @@ fn run_policy_file_over_its_bound_refuses_every_tool() {
 #[cfg(unix)]
 #[test]
 fn wildcards_checked_against_the_disk() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     let repo = d.path().join("repo");
     let outside = d.path().join("outside");
     for dir in [repo.join("src").join("deep"), repo.join("secrets"), repo.join("dir"), repo.join("docs"), outside.clone()] {
@@ -1009,7 +1024,7 @@ fn wildcards_checked_against_the_disk() {
 /// agent stops waiting for it, and never by crashing.
 #[test]
 fn wildcard_walk_is_bounded() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     for i in 0..6 {
         std::fs::write(d.path().join(format!("f{i}.txt")), "x").unwrap();
     }
@@ -1033,7 +1048,8 @@ fn wildcard_walk_is_bounded() {
     let reason = p.check_command("find ** ** -delete", d.path()).unwrap_err();
     assert!(reason.contains("option interdite"), "{reason}");
     let reason = p.check_command("cat * /etc/passwd", d.path()).unwrap_err();
-    assert!(reason.contains("hors des dépôts"), "{reason}");
+    // Windows refuses `/etc` sooner: a Git Bash folder, not a drive.
+    assert!(reason.contains("hors des dépôts") || (cfg!(windows) && reason.contains("Git Bash")), "{reason}");
     std::fs::remove_file(d.path().join("-x")).unwrap();
 
     // A word too long to be a path is refused as such, however it is built: no walk, no crash.
@@ -1190,9 +1206,12 @@ fn windows_alternate_data_streams_do_not_bypass_the_exclusions() {
 #[test]
 fn windows_words_that_name_a_path() {
     let path = |t: &str, git: bool| winpath::looks_like_path(Flavour::Windows, t, git);
-    for t in [r"C:\x", "c:/x", r"src\a.rs", r"\\server\share", "//server/share", "key.pem::$DATA", "/c/x", "~/x", "../x"] {
+    for t in [r"C:\x", "c:/x", r"src\a.rs", r"\\server\share", "//server/share", "key.pem::$DATA", "/c/x", "~/x", "../x", "NUL", "com1.txt"]
+    {
         assert!(path(t, false), "{t}");
     }
+    assert!(!path("console", false) && !path("null", false), "only device names");
+    assert!(!winpath::looks_like_path(Flavour::Posix, "NUL", false));
     assert!(path(r"C:\x", true));
     assert!(!path("HEAD:src/a.rs", true), "a git revision and path");
     assert!(!path("src/a.rs", false));
@@ -1216,7 +1235,7 @@ fn windows_wildcards_start_at_their_drive() {
 #[cfg(windows)]
 #[test]
 fn windows_paths_against_the_disk() {
-    let d = tempfile::tempdir().unwrap();
+    let d = tempdir();
     // Long names (the temporary folder may be given in short names).
     let canonical = d.path().canonicalize().unwrap();
     let plain = canonical.to_str().unwrap().trim_start_matches(r"\\?\").to_string();

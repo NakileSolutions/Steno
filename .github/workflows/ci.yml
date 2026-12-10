@@ -386,18 +386,22 @@ jobs:
   # manifest, lockfile or Cargo configuration, the UI's dependencies or this workflow (the
   # `changes` job), and on demand.
   # Covered: the UI (types, unit tests) and the crates that build, pass clippy and pass their
-  # tests on Windows. Not covered yet, each to be added here by the issue that makes it pass:
-  # - steno-core, and steno-cli and steno-app that embed it: the library has Windows-only
-  #   warnings (unused variables behind `cfg(unix)`) and its unit tests use `std::os::unix`
-  #   (#964, then #965 and #966 for the agent processes and the policy hook). steno-app also
-  #   needs `.exe` sidecar placeholders (`bundle.externalBin`) and the built UI.
+  # tests on Windows: the protocol, the local AI helper, the core and the CLI. Tests that drive
+  # a shell script (fake sidecars, release scripts) or check Unix behaviour (file modes,
+  # signals) are `cfg(unix)`. Not covered yet, each to be added here by the issue that makes it
+  # pass:
+  # - the tests that run the fake agent CLIs (fixtures/fake-bin, sh scripts: most of the CLI's
+  #   acceptance tests) are ignored on Windows, and the custom command's tests
+  #   (agents::custom::tests, `sh -c`) skipped below, until #967 makes them run there.
+  # - the core's own unit-test target under clippy: helpers of the kept-audio tests are unused
+  #   on Windows until the kept audio is encoded there (#968). Its integration tests are linted,
+  #   and the unit tests run, with warnings allowed for that step only.
+  # - steno-app: needs `.exe` sidecar placeholders (`bundle.externalBin`) and the built UI.
   # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
   #   unused dependencies. The shared audio crate (#960) and steno-audio-windows (#961) go here.
-  # - the UI's core-contract.test.ts: it builds a TypeScript program from a Windows path and
-  #   finds no source file.
   # The lint job runs cargo-deny for the Windows target too (deny.toml).
   windows:
-    name: Shared crates and UI (Windows)
+    name: Shared crates, core, CLI and UI (Windows)
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
@@ -429,13 +433,22 @@ jobs:
           cache-dependency-path: app/ui/package-lock.json
       - name: UI (dependencies, checks, unit tests)
         working-directory: app/ui
-        run: npm ci && npm run check && npx vitest run --exclude src/lib/__tests__/core-contract.test.ts
-      - name: clippy (protocol, local AI helper)
-        run: cargo clippy -p steno-protocol -p steno-llm --all-targets --locked -- -D warnings
+        run: npm ci && npm run check && npm run test:unit
+      - name: clippy (protocol, local AI helper, core, CLI)
+        run: |
+          cargo clippy -p steno-protocol -p steno-llm -p steno-cli --all-targets --locked -- -D warnings
+          cargo clippy -p steno-core --lib --bins --test '*' --locked -- -D warnings
+      # As on Linux: updates::tests::real_version_tag_verified needs this published, signed tag.
+      - name: Release tag for the update signature test
+        run: git fetch --depth=1 --no-tags origin tag v0.2.2
       - name: Build and test (protocol, local AI helper)
         run: |
           cargo build -p steno-protocol -p steno-llm --locked
           cargo test -p steno-protocol -p steno-llm --locked
+      - name: Test (core, CLI)
+        env:
+          CARGO_BUILD_WARNINGS: warn # the core's unit-test target, see above (#968)
+        run: cargo test -p steno-core -p steno-cli --locked --no-fail-fast -- --skip agents::custom::tests
 
   # scripts/install.sh ships with each release to every new user (README): run it for real, as a new
   # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc

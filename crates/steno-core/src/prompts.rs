@@ -872,11 +872,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for name in ["a\n## Consigne", "nova", "groupe/orion", "x`y"] {
+            if cfg!(windows) && name.contains('\n') {
+                continue; // Windows refuses a line break in a name: no such folder there.
+            }
             std::fs::create_dir_all(root.join(name).join(".git")).unwrap();
         }
         let found = find_projects(root);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["groupe/orion", "nova", "x`y"]);
+        // A project in a group is named by its relative path, with the system's separator.
+        let grouped = std::path::Path::new("groupe").join("orion").display().to_string();
+        assert_eq!(names, [grouped.as_str(), "nova", "x`y"]);
         let d = Sources { repos: vec![("Projets".into(), root.display().to_string())], projects: found, ..Default::default() }.describe();
         assert!(!d.contains("Consigne") && !d.lines().any(|l| l.starts_with('#')), "{d}");
         assert!(d.contains("  - x`y : `` ") && d.contains("x`y ``\n"), "{d}");
@@ -891,7 +896,7 @@ mod tests {
         }
         let found = find_projects(many.path());
         assert_eq!(found.len(), MAX_PROJECTS);
-        assert_eq!(found.last().map(|(n, _)| n.as_str()), Some("h/p"));
+        assert_eq!(found.last().map(|(n, _)| n.clone()), Some(std::path::Path::new("h").join("p").display().to_string()));
     }
 
     #[test]

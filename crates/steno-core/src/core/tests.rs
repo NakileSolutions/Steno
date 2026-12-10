@@ -67,10 +67,19 @@ async fn agent_detection_errors_follow_the_language() {
     s.profile.language = "fr".into();
     core.save_settings(s.clone()).unwrap();
     let custom = |agents: Vec<agents::AgentInfo>| agents.into_iter().find(|a| a.id == "custom").unwrap().error;
-    assert_eq!(custom(core.detect_agents().await).as_deref(), Some("« /nonexistent-demo/agent » introuvable"));
+    // Windows: the custom command (run through `sh -c`) is not offered, and says so.
+    let (fr, en) = if cfg!(windows) {
+        (
+            "la commande personnalisée n'est pas disponible sous Windows (elle passe par sh -c) : choisissez un autre agent dans Réglages → Agent IA",
+            "the custom command is not available on Windows (it runs through sh -c): choose another agent in Settings → AI agent",
+        )
+    } else {
+        ("« /nonexistent-demo/agent » introuvable", "“/nonexistent-demo/agent” not found")
+    };
+    assert_eq!(custom(core.detect_agents().await).as_deref(), Some(fr));
     s.profile.language = "en".into();
     core.save_settings(s).unwrap();
-    assert_eq!(custom(core.detect_agents().await).as_deref(), Some("“/nonexistent-demo/agent” not found"));
+    assert_eq!(custom(core.detect_agents().await).as_deref(), Some(en));
 }
 
 /// Quitting waits for the background loops to stop and for work still in flight when the
