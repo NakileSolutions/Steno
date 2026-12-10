@@ -688,8 +688,8 @@ environment's API keys to the agent, so it never switches it to API billing unle
 
 **Windows?** Not supported yet: the port is in progress. A Windows audio sidecar exists
 (`crates/steno-audio-windows`: WASAPI capture of the call app and the microphone, the same speech
-models, call detection and call titles) but has not been run on a real machine and has no echo
-cancellation. What the port takes, with measurements of the speech models on Windows, is in
+models, call detection and call titles, echo cancellation) but has not been run on a real
+machine yet. What the port takes, with measurements of the speech models on Windows, is in
 [`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946).
 
 ## Contributing

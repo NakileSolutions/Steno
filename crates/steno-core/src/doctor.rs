@@ -331,17 +331,6 @@ pub(crate) fn windows_sidecar_item(found: Option<&std::path::Path>) -> DoctorIte
     }
 }
 
-/// What the Windows sidecar does not do yet: cancel echo (WebRTC AEC3 does not build with MSVC).
-#[cfg_attr(not(windows), allow(dead_code, reason = "only used by the Windows checks"))]
-pub(crate) fn windows_capture_items() -> [DoctorItem; 1] {
-    [item(
-        "Annulation d'écho",
-        "warn",
-        "pas encore disponible sous Windows : avec des haut-parleurs, le micro entend aussi les participants",
-        Some("Utiliser un casque pendant les appels."),
-    )]
-}
-
 /// Windows checks: build, WebView2 runtime, watched call apps, audio sidecar.
 #[cfg(windows)]
 fn windows_checks(core: &Core, v: &mut Vec<DoctorItem>) {
@@ -354,7 +343,6 @@ fn windows_checks(core: &Core, v: &mut Vec<DoctorItem>) {
         read_string(true, &format!(r"SOFTWARE\{CLIENT}"), "pv"),
         read_string(false, &format!(r"Software\{CLIENT}"), "pv"),
     ]));
-    v.extend(windows_capture_items());
     let mut candidates: Vec<std::path::PathBuf> = vec![];
     if let Some(spec) = &core.inner.sidecar_spec {
         candidates.push(spec.program.clone().into());
@@ -1075,11 +1063,10 @@ mod tests {
 
         assert_eq!(row(windows_sidecar_item(Some(std::path::Path::new("steno-audio.exe")))), ("ok".into(), "steno-audio.exe".into()));
         assert_eq!(windows_sidecar_item(None).status, "error");
-        for i in std::iter::once(windows_sidecar_item(None)).chain(windows_capture_items()) {
-            for fr in [Some(i.name.as_str()), Some(i.message.as_str()), i.fix.as_deref()].into_iter().flatten() {
-                if fr != "make sidecar" {
-                    assert_ne!(crate::i18n_messages::localize("en", fr), fr, "no English translation for {fr:?}");
-                }
+        let i = windows_sidecar_item(None);
+        for fr in [Some(i.name.as_str()), Some(i.message.as_str()), i.fix.as_deref()].into_iter().flatten() {
+            if fr != "make sidecar" {
+                assert_ne!(crate::i18n_messages::localize("en", fr), fr, "no English translation for {fr:?}");
             }
         }
     }

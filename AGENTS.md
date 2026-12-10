@@ -70,9 +70,12 @@ never captures real audio. Check that the macOS job ran and passed, and try capt
 a real Mac. A change to the sidecar protocol must land in both sidecars.
 On Windows (same path filter, `windows` output), CI runs `npm run check`, Vitest, the UI build,
 and clippy, build and tests for the crates that already pass there (the app builds with `.exe`
-sidecar placeholders; `steno-audio-common --features speech` needs
+sidecar placeholders; `steno-audio-common --features speech,aec` and the Windows sidecar need
 `RUSTFLAGS="-C target-feature=+crt-static"` and `--target`); the job's comment lists what is not
 covered yet and which issue adds it. When your change makes one of them pass, add it to the job.
+A `windows-installer` job builds the NSIS installer (debug) and installs, reinstalls and
+uninstalls it silently, checking nothing lands in the data folder: it runs when the installer's
+files or the workflows change, and on pushes to main.
 On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
 
 ## Non-negotiable rules

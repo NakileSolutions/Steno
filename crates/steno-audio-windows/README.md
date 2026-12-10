@@ -29,16 +29,16 @@ type-checked, not yet run on a real machine (issue #958 checks Teams capture the
 - **Devices**: `devices` is sent again on every device change (WASAPI notifications).
 - **Permissions**: the microphone from the privacy settings in the registry;
   `request_permission` opens Settings › Privacy & security › Microphone.
+- **Echo cancellation**: WebRTC AEC3 on the microphone, with the call apps' sound as reference,
+  as on Linux: on with loudspeakers, off with a headset (`STENO_AEC=0|1` forces it). On Windows
+  `steno-audio-common` runs it through `sonora`, a pure Rust port of WebRTC's audio processing
+  (`aec` feature, on by default), because the C++ build of `webrtc-audio-processing` does not
+  build with MSVC.
 - **Transcription**: the shared pipeline of `steno-audio-common` (Silero VAD, Parakeet v3,
   Canary for retranscription, pyannote diarization), with sherpa-onnx linked statically.
 
 ## Not yet
 
-- **Echo cancellation**: WebRTC AEC3 (`webrtc-audio-processing`) does not build with MSVC (its
-  build script calls `cp`, `nm`, `objcopy` and expects `lib*.a` archives). The sidecar logs it at
-  `start`; on loudspeakers the microphone also hears the participants, and only the core's echo
-  filter drops their repeated sentences. A headset avoids it. The `aec` feature turns it back on
-  once the crate builds.
 - **Calendar** (`calendar_events` answers an empty list).
 - **Call titles from UI Automation**: a browser's title is its active tab only, so a Meet tab
   behind another tab gives no title.
@@ -71,6 +71,7 @@ steno-audio --spike-record 30 C:\Temp\steno --apps teams   # me.wav and them.wav
 | Variable | Effect |
 |---|---|
 | `STENO_TAP_MODE=global` | captures everything the default output plays, instead of the call apps |
+| `STENO_AEC=0` / `STENO_AEC=1` | echo cancellation off / on whatever the output |
 | `STENO_VAD=energy` | energy VAD instead of Silero |
 | `STENO_MODELS_DIR=<dir>` | models folder |
 | `STENO_PRELOAD_MODELS=1` | loads the transcription model at launch |

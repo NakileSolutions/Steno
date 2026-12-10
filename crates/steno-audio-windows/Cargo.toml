@@ -21,10 +21,10 @@ path = "src/main.rs"
 doc = false
 
 [features]
-# Echo cancellation (WebRTC AEC3) on the microphone. Off: the bundled WebRTC build of
-# `webrtc-audio-processing` does not build with MSVC yet (it runs `cp`, `nm`, `objcopy` and
-# expects a `lib*.a`; tonarino/webrtc-audio-processing#102). Without it the sidecar logs that
-# echo is not cancelled and a headset is advised (README).
+default = ["aec"]
+# Echo cancellation (WebRTC AEC3) on the microphone, as on Linux. On Windows `steno-audio-common`
+# uses `sonora`, a pure Rust port of WebRTC's audio processing: the bundled C++ build of
+# `webrtc-audio-processing` does not build with MSVC.
 aec = ["steno-audio-common/aec"]
 
 [dependencies]

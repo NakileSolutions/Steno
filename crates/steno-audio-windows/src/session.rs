@@ -35,8 +35,9 @@ pub(crate) fn global_mode() -> bool {
     std::env::var("STENO_TAP_MODE").as_deref() == Ok("global")
 }
 
-/// Logged when echo cancellation would be on but this build has none (`aec` feature off).
-const AEC_UNAVAILABLE: &str = "echo cancellation unavailable in this build (WebRTC AEC3 does not build with MSVC yet): on \
+/// Logged when echo cancellation would be on but this build has none (built without the default
+/// `aec` feature).
+const AEC_UNAVAILABLE: &str = "echo cancellation unavailable in this build (built without the `aec` feature): on \
      loudspeakers the microphone also hears the participants, and only the core's echo filter drops their repeated \
      sentences; a headset avoids it";
 
@@ -461,7 +462,7 @@ fn initial_aec(headphones: Option<bool>) -> Option<EchoCanceller3> {
     }
     let canceller = EchoCanceller3::new();
     if canceller.is_some() {
-        log::info("echo cancellation on (WebRTC AEC3, output on loudspeakers)");
+        log::info("echo cancellation on (WebRTC AEC3 through sonora, output on loudspeakers)");
     } else {
         log::warn(AEC_UNAVAILABLE);
     }

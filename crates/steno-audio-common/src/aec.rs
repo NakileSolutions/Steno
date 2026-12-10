@@ -8,7 +8,7 @@
 //! `STENO_AEC=0` la désactive. Absente en présentiel (rien n'est joué, et le traitement
 //! atténuerait les personnes éloignées du micro).
 
-#[cfg(all(feature = "aec", not(windows)))]
+#[cfg(all(feature = "aec", target_os = "linux"))]
 mod imp {
     use webrtc_audio_processing::Processor;
     use webrtc_audio_processing::config::{Config, EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
@@ -132,7 +132,8 @@ mod imp {
     }
 }
 
-#[cfg(not(feature = "aec"))]
+// Without the feature, or on another system (macOS: the Swift sidecar cancels echo there).
+#[cfg(not(all(feature = "aec", any(target_os = "linux", windows))))]
 mod imp {
     #[derive(Debug)]
     pub struct EchoCanceller3;
@@ -163,7 +164,7 @@ pub fn wanted(headphones_output: Option<bool>) -> bool {
     forced_by_env().unwrap_or(!headphones_output.unwrap_or(false))
 }
 
-#[cfg(all(test, feature = "aec"))]
+#[cfg(all(test, feature = "aec", any(target_os = "linux", windows)))]
 mod tests {
     #[test]
     fn retire_l_echo() {

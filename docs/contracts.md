@@ -635,10 +635,9 @@ models, `retranscribe`, `diarize`, `transcribe_file`, the draining rules above);
   `request_permission` with `microphone` opens Settings › Privacy & security › Microphone
   (`ms-settings:privacy-microphone`), then sends `permissions` again. `mic_denied` and
   `system_audio_denied` are never sent.
-- **Echo cancellation**: none in this version. WebRTC AEC3 (`webrtc-audio-processing`) does not
-  build with MSVC yet; the sidecar logs it at `start`, and the core's echo filter still drops
-  the participants' sentences the microphone repeats. The `aec` feature turns it on once it
-  builds (same rule as Linux: off with a headset, `STENO_AEC=0|1`).
+- **Echo cancellation**: WebRTC AEC3 on the microphone, through `sonora` (a pure Rust port of
+  WebRTC's audio processing; `webrtc-audio-processing`'s C++ build does not build with MSVC).
+  Same rule as Linux: on with loudspeakers, off with a headset, `STENO_AEC=0|1` forces it.
 - **`play`**: the cue on the given output (`device` id, or the default one).
 - No signal handling: the core stops the sidecar with `shutdown` or by closing stdin.
 
