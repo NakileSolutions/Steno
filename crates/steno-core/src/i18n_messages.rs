@@ -657,13 +657,16 @@ static TABLE: &[(&str, &str)] = &[
         "WebView2 runtime missing: Sténo's interface cannot be shown",
     ),
     (
-        "pas encore de catalogue d'apps de visio pour Windows : aucun appel n'est détecté",
-        "no video call app catalogue for Windows yet: no call is detected",
+        "les appels ne sont pas encore détectés sous Windows : l'écoute se démarre à la main",
+        "calls are not detected on Windows yet: start listening by hand",
     ),
+    ("Annulation d'écho", "Echo cancellation"),
     (
-        "steno-audio.exe introuvable : la capture audio n'est pas encore livrée sous Windows",
-        "steno-audio.exe not found: audio capture has not shipped on Windows yet",
+        "pas encore disponible sous Windows : avec des haut-parleurs, le micro entend aussi les participants",
+        "not available on Windows yet: on loudspeakers the microphone also hears the participants",
     ),
+    ("Utiliser un casque pendant les appels.", "Use a headset during calls."),
+    ("steno-audio.exe introuvable : aucune capture audio", "steno-audio.exe not found: no audio capture"),
     ("base en mémoire", "in-memory database"),
     ("la sauvegarde quotidienne échoue depuis le {} : {}", "the daily backup has been failing since {}: {}"),
     ("état des sauvegardes illisible : {}", "unreadable backup status: {}"),
@@ -795,6 +798,11 @@ static TABLE: &[(&str, &str)] = &[
     ),
     ("Capture du son du Mac impossible ({}). Nouvel essai en cours.", "Could not capture the Mac's audio ({}). Retrying."),
     ("Capture du son de {} impossible ({}). Nouvel essai en cours.", "Could not capture audio from {} ({}). Retrying."),
+    // Windows sidecar: the app's own capture stays silent while it plays.
+    (
+        "Le son de {} reste muet en capture directe : tout le son de la sortie audio est capté à la place, notifications et autres apps comprises.",
+        "Audio from {} stays silent when captured directly: everything the audio output plays is captured instead, notifications and other apps included.",
+    ),
     ("Micro « {} » introuvable : micro par défaut utilisé.", "Microphone “{}” not found: using the default microphone."),
     ("Fichier audio introuvable : {}", "Audio file not found: {}"),
     (
@@ -1072,6 +1080,28 @@ pub(crate) mod tests {
             ),
             "asr_failed: The end of the meeting was still being processed at stop: its last sentences may be missing from the transcript."
         );
+    }
+
+    /// The Windows sidecar's messages (`crates/steno-audio-windows/src/messages.rs`).
+    #[test]
+    fn windows_sidecar_reports_are_translated() {
+        assert_eq!(
+            localize(
+                "en",
+                "Le son de Microsoft Teams reste muet en capture directe : tout le son de la sortie audio est capté à la place, notifications et autres apps comprises."
+            ),
+            "Audio from Microsoft Teams stays silent when captured directly: everything the audio output plays is captured instead, notifications and other apps included."
+        );
+        for fr in [
+            "Capture du son du système impossible (0x88890004). Nouvel essai en cours.",
+            "Démarrage du micro impossible (device in use). Nouvel essai toutes les 5 s.",
+            "Micro « {0.0.1.00000000}.{a1b2} » introuvable : micro par défaut utilisé.",
+            "Micro indisponible pour le test : device in use",
+            "Aucun processus audio de Microsoft Teams : l'app n'est pas lancée ou n'a pas encore ouvert l'audio. Le micro est capté ; le son des participants le sera dès que Microsoft Teams apparaîtra.",
+            "Aucune app de visio n'est surveillée : seul le micro est capté, pas le son des participants.",
+        ] {
+            assert_translated(fr);
+        }
     }
 
     #[test]

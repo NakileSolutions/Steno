@@ -31,13 +31,14 @@ see *Language* below.
 | Directory | Language | Role |
 |---|---|---|
 | `crates/steno-core` | Rust | core: SQLite, job queue, wake word, echo filter, agent adapters, read-only policy, API (`api.rs`) |
-| `crates/steno-protocol` | Rust | wire types of the sidecar protocol (`docs/contracts.md` §2), shared by the core and the Linux sidecar |
+| `crates/steno-protocol` | Rust | wire types of the sidecar protocol (`docs/contracts.md` §2), shared by the core and the Rust sidecars |
 | `crates/steno-cli` | Rust | `steno` CLI (ask, doctor, mcp, serve, replay, simulate…) |
 | `app/src-tauri` | Rust | Tauri 2 app: menu bar, shortcuts, notifications, commands |
 | `app/ui` | Svelte 5 + TS | UI; fake backend (`mock.ts`) and HTTP backend |
 | `audio/StenoAudio` | Swift | macOS sidecar: Core Audio capture, VAD, ASR, diarization |
 | `crates/steno-audio-linux` | Rust | Linux sidecar, same JSON-lines protocol: PulseAudio / PipeWire capture and devices, `/proc`, X11 titles, Evolution calendar |
-| `crates/steno-audio-common` | Rust | system-independent sidecar code used by the Linux sidecar: protocol handling, sherpa-onnx models, segmenter, filters, WebRTC AEC, WAV, file import, call and title heuristics |
+| `crates/steno-audio-windows` | Rust | Windows sidecar, same JSON-lines protocol: WASAPI process loopback and microphone, devices, privacy settings (not run on a real machine yet) |
+| `crates/steno-audio-common` | Rust | system-independent sidecar code used by the Linux and Windows sidecars: protocol handling, capture session and jobs, sherpa-onnx models, segmenter, filters, WebRTC AEC, WAV, file import, call and title heuristics |
 | `crates/steno-llm` | Rust | local AI helper `steno-llm` (llama.cpp): writes summaries offline, nothing else |
 | `packaging/linux` | | desktop entries for `make install` and the `.deb` |
 | `fixtures/` | | 45-minute synthetic daily meeting, fake agent CLIs (`fake-bin/`), sidecar protocol golden files (`protocol/`), API response samples (`api/`) |
@@ -204,6 +205,8 @@ On a fresh Mac: `cd app/ui && npx playwright install chromium` once.
   it to `app/src-tauri/binaries/steno-audio-<triple>`, so the installed name stays `steno-audio`.
   Do not rename it to `steno-audio`: `tauri-build` copies `bundle.externalBin` (the placeholder
   during `cargo test --workspace`) to `target/<profile>/steno-audio` and would overwrite it.
+  The Windows sidecar's is `steno-audio-windows.exe`, built by `make sidecar` for
+  `--target <triple>` with `+crt-static` (so `target/<triple>/<profile>/`).
   Same for the local AI helper: Cargo binary `steno-llm-runner`, copied by `make llm` to
   `binaries/steno-llm-<triple>`, installed as `steno-llm`; `target/<profile>/steno-llm` is the
   placeholder, so the core looks for `steno-llm-runner` first.

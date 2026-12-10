@@ -305,8 +305,9 @@ Transport: the sidecar is started by the core; one JSON line per message on stdo
 **stderr** only. The core ignores unknown fields and unknown types (forward compatibility).
 
 The Rust wire types (messages, payloads, codes, bounds) live in `crates/steno-protocol`, shared by
-the core and the Linux sidecar; round-trip tests in `crates/steno-audio-common` (the Linux
-sidecar's protocol handling) check every command and every message against both sides. The Swift
+the core and the Linux and Windows sidecars; round-trip tests in `crates/steno-audio-common` (the
+Rust sidecars' protocol handling) check every command and every message against both sides, and
+every line of `fixtures/protocol/commands.jsonl` must parse there. The Swift
 sidecar implements the protocol by hand; golden files bind it to the Rust types:
 `fixtures/protocol/commands.jsonl` is written from `SidecarCommand`
 (`crates/steno-protocol/tests/wire_fixtures.rs` fails when it is stale) and every line must parse in the Swift sidecar, and `fixtures/protocol/events.jsonl` is what the Swift encoder
@@ -584,6 +585,50 @@ Same protocol; what differs:
   `stopped`, and goes on writing its audio; `diarize`, `retranscribe` and `shutdown` wait for it.
 - A missing voice detection model (Silero) never delays recording: an energy-based detection is
   used until it is downloaded, with the transcription model.
+
+#### Windows sidecar (`crates/steno-audio-windows`)
+
+Same protocol and same shared code as the Linux sidecar (`steno-audio-common`: pipelines,
+models, `retranscribe`, `diarize`, `transcribe_file`, the draining rules above); what differs:
+
+- **`watch`**: each entry of `bundles` is a prefix (case-insensitive) compared with the
+  executable name of the running processes (`ms-teams.exe`, `chrome.exe`). A process whose
+  parent belongs to the same app is not a root: each app's root processes are captured with
+  their whole process tree, so helpers (`ms-teams_modulehost.exe`, renderers) are included.
+- **Call detection and window titles**: not yet (issue #962): no `call` or `call_title` event;
+  the core starts a capture from the user's action.
+- **`them` capture**: WASAPI process loopback of each root process of the apps of `start.apps`
+  (all watched apps when empty), mixed; the processes are looked at every second, so an app
+  started or restarted during the capture is added, and a capture that ends is opened again
+  after 5 s. No app running at `start`: recoverable `tap_failed` (same message as on macOS),
+  and the capture starts as soon as one appears. When an app's capture stays silent while
+  Windows' own meters show the app playing (its audio session heard for 5 s, or only its
+  output device for 20 s when no session can be tied to it), the sidecar captures everything
+  that output plays instead, for the rest of the session, and sends a recoverable `tap_failed`
+  that says so (other apps and notifications are then captured too).
+  `STENO_TAP_MODE=global` does this from the start.
+- **Microphone**: shared-mode WASAPI on the chosen endpoint, or the default one (followed when
+  it changes). A missing chosen microphone: `device_missing` and the default one, back to the
+  chosen one when it is plugged in again; a failure: recoverable `device_changed`, retried
+  every 5 s.
+- **Device ids**: Windows endpoint ids (`{0.0.1.00000000}.{…}`). `transport` from the endpoint's
+  bus (`BTH…` → `bluetooth`, `USB`, software and remote endpoints → `virtual`, HDMI and S/PDIF
+  → `other`, the rest `builtin`). `devices` is sent again when a device is added, removed,
+  enabled or becomes the default (notifications, 300 ms debounce).
+- **`permissions`**: `microphone` from the privacy settings (`CapabilityAccessManager`
+  consent store, machine, user and desktop apps): `denied` when any of them is off, `granted`
+  when they can be read, `unknown` otherwise. `system_audio` and `accessibility` are `granted`
+  (nothing to grant); `calendar` is `unknown` (no calendar source yet: `calendar_events`
+  answers an empty list, and the core shows the calendar as unavailable).
+  `request_permission` with `microphone` opens Settings › Privacy & security › Microphone
+  (`ms-settings:privacy-microphone`), then sends `permissions` again. `mic_denied` and
+  `system_audio_denied` are never sent.
+- **Echo cancellation**: none in this version. WebRTC AEC3 (`webrtc-audio-processing`) does not
+  build with MSVC yet; the sidecar logs it at `start`, and the core's echo filter still drops
+  the participants' sentences the microphone repeats. The `aec` feature turns it on once it
+  builds (same rule as Linux: off with a headset, `STENO_AEC=0|1`).
+- **`play`**: the cue on the given output (`device` id, or the default one).
+- No signal handling: the core stops the sidecar with `shutdown` or by closing stdin.
 
 Simulator: `steno replay <fixture.jsonl> [--speed N] [--exit]` speaks exactly this protocol
 (it replays a sample file). Like the real sidecar, it announces the call (Teams or another) at
@@ -1347,7 +1392,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `check_update` | — | `UpdateStatus` after reading the latest published version (public GitHub API, no authentication) |
 | `install_update` | `prebuilt?: boolean` | `null`: starts the update in the background: from source (tag `v<version>`, fast-forward on `main` or detached tag, then `make install`, run at low priority: `nice -n 19`, plus `ionice -c 3` on Linux; a clone already on that version is refused, unless its last build of that release commit did not finish (failed or interrupted): it is then built again) if Sténo was built here, otherwise the verified prebuilt version (embedded `scripts/install.sh`; on Windows, the core downloads the NSIS installer and checks `SHA256SUMS.sig` and its hash itself, then keeps it for `restart_app` or "Quit": `state` becomes `installed` before the files are replaced). Refused during a meeting. From source is never possible on Windows. Source blocked (changes, another branch, missing tools): refused, except `prebuilt: true` when `UpdateStatus.prebuilt_fallback` (the user confirmed the replacement by the prebuilt version). Progress through `steno://update` |
 | `restart_app` | — | (app only) restarts Sténo after an update; refused during a meeting. Windows: when an installer is staged, the app exits and the installer runs silently (`/S /R`), checked again first, and starts the new version |
-| `upcoming` | `days?` (default 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}`: planned meetings (status `planned`, `started_at` = planned time) and calendar events (macOS, or Linux sidecar: `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], series?, meeting_id}`); `calendar`: `granted \| denied \| unknown \| unavailable` (on Linux, `unavailable` as long as the sidecar does not announce `granted`) |
+| `upcoming` | `days?` (default 7) | `Upcoming` `{planned: Meeting[], events: UpcomingEvent[], calendar}`: planned meetings (status `planned`, `started_at` = planned time) and calendar events (macOS, or Linux sidecar: `{id, title, start, end, all_day, location, url, notes, calendar, attendees: [{name, email, status, organizer, me}], series?, meeting_id}`); `calendar`: `granted \| denied \| unknown \| unavailable` (on Linux and Windows, `unavailable` as long as the sidecar does not announce `granted`) |
 | `plan_meeting` | `title, scheduledAt` (ISO 8601), `eventId?` | planned `Meeting`; from an event: invitees (except oneself and those who declined) as participants, the invitation's description as context. Starting to listen between 30 min before and 30 min after the planned time takes up this meeting, unless the user typed another title at start (compared without dates, numbers or the call app's suffix): that starts a new meeting and the planned one stays planned |
 | `start_planned` | `id, inPerson?` | `Meeting`: starts listening to the planned meeting, even early |
 | `get_participants` | `id` | `Participant[]` `{name, email, source}` (`calendar \| manual`) |

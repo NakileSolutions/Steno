@@ -43,7 +43,7 @@ Product rules added after the initial plan (applied everywhere):
 | `app/ui` | Svelte 5 + Vite + TS, fake backend, HTTP backend, Vitest and Playwright tests |
 | `audio/StenoAudio` | Swift sidecar: Teams process tap, microphone with echo cancellation, FluidAudio, diarization, spikes |
 | `crates/steno-audio-linux` | Rust sidecar for Linux, same protocol: PulseAudio / PipeWire capture and devices, `/proc`, X11 window titles, EDS / .ics calendar sources, the protocol controller |
-| `crates/steno-audio-common` | Rust lib: the system-independent code of the audio sidecars (protocol handling, sherpa-onnx models (Parakeet, Canary, Silero, pyannote), live pipeline, filters, WebRTC AEC, WAV, recording import, iCalendar expansion, call and title heuristics), used by `steno-audio-linux` and meant for a future Windows sidecar (`docs/spikes.md`, S6) |
+| `crates/steno-audio-common` | Rust lib: the system-independent code of the audio sidecars (protocol handling, sherpa-onnx models (Parakeet, Canary, Silero, pyannote), live pipeline, filters, WebRTC AEC, WAV, recording import, iCalendar expansion, call and title heuristics), used by `steno-audio-linux` and `steno-audio-windows` |
 | `crates/steno-llm` | Rust bin `steno-llm` (Cargo: `steno-llm-runner`): local AI helper, llama.cpp via `llama-cpp-2`, summaries only, JSON block constrained by a grammar |
 | `agent/` | `INSTRUCTIONS.md`, playbooks (`playbooks/`), `policy.toml`, the `steno` skill installed in the user's agent (`skills/steno/`), local model catalogue `local-models.json` |
 | `fixtures/` | synthetic 45-min daily, expected results, fake agent CLIs and local AI helper (`fake-bin/`: `agy`, `claude`, `codex`, `grok`, `steno-llm`) |
@@ -122,9 +122,17 @@ menu), `make deps`, `make install` (into `~/.local`), `make deb`. Still to valid
 a real desktop: real Teams for Linux / Slack / Zoom clients, native PipeWire, GNOME
 AppIndicator icon, clicking on notifications.
 
-**Windows port (in progress, issue #946, `docs/spikes.md` S6)**: no Windows sidecar yet (#961), so
-nothing is captured; only type-checked and linted for `x86_64-pc-windows-msvc` so far, not run on a
-Windows machine.
+**Windows port (in progress, issue #946, `docs/spikes.md` S6)**: only type-checked and linted for
+`x86_64-pc-windows-msvc` so far, not run on a Windows machine.
+- **Audio sidecar** (`crates/steno-audio-windows`, #961, `docs/contracts.md` §2): written, not
+  run yet. WASAPI process loopback of each watched app's root processes (process tree included),
+  shared-mode microphone, device lists and change notifications, microphone privacy setting, the
+  shared transcription pipeline. Falls back to the whole output when an app's own capture stays
+  silent while it plays (`STENO_TAP_MODE=global` forces it). No echo cancellation: WebRTC AEC3
+  does not build with MSVC (logged at `start`; a headset avoids the echo). No call detection or
+  window titles yet (#962). `make sidecar` under Git Bash builds it with `+crt-static`;
+  `steno-audio --spike-record 30 <folder>`, `--list-audio-processes` and `--list-devices` check
+  capture on a real machine (#958).
 - **App build** (#968): `make sidecar-placeholder` writes `binaries/steno-audio-<triple>.exe` and
   `steno-llm-<triple>.exe` under Git Bash (or create two empty files with those names): tauri-build
   only copies them, Windows will not start them. Run the app with `STENO_SIDECAR` set to the fake

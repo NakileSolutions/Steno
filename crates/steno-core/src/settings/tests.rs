@@ -1,5 +1,5 @@
 use super::agent::TierChoice;
-use super::audio::{default_call_apps, is_browser_bundle, linux_call_apps, macos_call_apps, too_broad_bundle};
+use super::audio::{default_call_apps, is_browser_bundle, linux_call_apps, macos_call_apps, too_broad_bundle, windows_call_apps};
 use super::locale::{lang_from_code, lang_from_env, macos_lang, windows_lang};
 use super::team::PERSONAL_FIELDS;
 use super::voice::default_verbs;
@@ -374,7 +374,7 @@ fn apps_de_visio() {
     db.set_setting("audio", r#"{"auto_detect_teams":false}"#).unwrap();
     let s = Settings::load(&db).unwrap();
     assert!(!s.audio.auto_detect_calls);
-    assert_eq!(s.audio.call_apps.len(), if cfg!(target_os = "linux") { 6 } else { 7 });
+    assert_eq!(s.audio.call_apps.len(), if cfg!(any(target_os = "linux", windows)) { 6 } else { 7 });
     assert!(!s.audio.call_app("browser").unwrap().enabled);
     assert_eq!(short_app_name(s.audio.call_app("teams").unwrap()), "Teams");
     assert_eq!(short_app_name(s.audio.call_app("browser").unwrap()), "Navigateur");
@@ -617,8 +617,49 @@ fn apps_de_visio_par_systeme() {
     assert!(linux.iter().find(|a| a.id == "teams").unwrap().bundles.contains(&"teams-for-linux".to_string()));
     assert!(!linux.iter().find(|a| a.id == "browser").unwrap().enabled);
     assert_eq!(macos_call_apps().len(), 7);
-    let expected = if cfg!(target_os = "linux") { linux } else { macos_call_apps() };
+    let windows = windows_call_apps();
+    let ids = |apps: &[CallApp]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&windows), ids(&linux), "the same apps as on Linux");
+    assert!(windows.iter().find(|a| a.id == "teams").unwrap().bundles.contains(&"ms-teams".to_string()));
+    assert!(!windows.iter().find(|a| a.id == "browser").unwrap().enabled);
+    let expected = if cfg!(target_os = "linux") {
+        linux
+    } else if cfg!(windows) {
+        windows
+    } else {
+        macos_call_apps()
+    };
     assert_eq!(default_call_apps(), expected);
+}
+
+#[test]
+fn settings_from_a_mac_or_linux_get_the_windows_values() {
+    for (mut apps, from) in [(macos_call_apps(), "macOS"), (linux_call_apps(), "Linux")] {
+        apps.push(CallApp { id: "own".into(), name: "Own".into(), bundles: vec!["own.exe".into()], enabled: true, browser: false });
+        // Slack adapted by hand: left alone.
+        apps[1].bundles.push("slack-beta.exe".into());
+        complete_windows_bundles(&mut apps);
+        let get = |id: &str| apps.iter().find(|a| a.id == id).unwrap().bundles.clone();
+        assert!(get("teams").contains(&"ms-teams".to_string()), "{from}");
+        assert!(get("zoom").contains(&"zoom.exe".to_string()), "{from}");
+        assert!(get("browser").contains(&"msedge.exe".to_string()), "{from}");
+        assert!(!get("slack").contains(&"slack.exe".to_string()), "{from}");
+        assert_eq!(get("own"), ["own.exe"], "{from}: an added app is left alone");
+        let webex = get("webex");
+        assert_eq!(webex.len(), webex.iter().collect::<std::collections::HashSet<_>>().len(), "{from}: no duplicate");
+        // Second pass: nothing changes (the Windows values belong to no other system).
+        let before = apps.clone();
+        complete_windows_bundles(&mut apps);
+        assert_eq!(apps, before, "{from}");
+    }
+    let mut windows = windows_call_apps();
+    complete_windows_bundles(&mut windows);
+    assert_eq!(windows, windows_call_apps(), "Windows settings unchanged");
+    // Normalization (TOML import, save): on Windows only.
+    let mut s = Settings::default();
+    s.audio.call_apps = macos_call_apps();
+    let v = s.validated().unwrap();
+    assert_eq!(v.audio.call_app("zoom").unwrap().bundles.contains(&"zoom.exe".to_string()), cfg!(windows));
 }
 
 #[test]
@@ -882,7 +923,7 @@ browser = false
 
 #[test]
 fn browsers_and_broad_prefixes_recognized() {
-    for apps in [macos_call_apps(), linux_call_apps()] {
+    for apps in [macos_call_apps(), linux_call_apps(), windows_call_apps()] {
         for app in apps {
             let browsers = app.bundles.iter().filter(|b| is_browser_bundle(b)).count();
             assert_eq!(browsers, if app.browser { app.bundles.len() } else { 0 }, "{}: {:?}", app.id, app.bundles);

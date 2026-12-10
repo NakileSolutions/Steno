@@ -1,0 +1,66 @@
+[package]
+name = "steno-audio-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sténo — Windows audio sidecar (WASAPI capture of the call apps and the microphone, Parakeet via sherpa-onnx)"
+
+# The pure logic (sample conversion, the call apps' root processes, the silence fallback,
+# endpoint types, microphone privacy values) is in the library and tested on every system. The
+# capture, the devices and the protocol controller are Windows only: elsewhere the binary only
+# says so, so that `cargo test --workspace` stays green on macOS and Linux.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "steno-audio-windows"
+path = "src/main.rs"
+# Same name as the library: only the library is documented.
+doc = false
+
+[features]
+# Echo cancellation (WebRTC AEC3) on the microphone. Off: the bundled WebRTC build of
+# `webrtc-audio-processing` does not build with MSVC yet (it runs `cp`, `nm`, `objcopy` and
+# expects a `lib*.a`; tonarino/webrtc-audio-processing#102). Without it the sidecar logs that
+# echo is not cancelled and a headset is advised (README).
+aec = ["steno-audio-common/aec"]
+
+[dependencies]
+steno-audio-common = { workspace = true }
+steno-protocol = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Needs `-C target-feature=+crt-static` (Makefile, `make sidecar`): see steno-audio-common.
+steno-audio-common = { workspace = true, features = ["speech"] }
+anyhow = { workspace = true }
+crossbeam-channel = "0.5"
+# WASAPI in safe Rust (MIT): process loopback per call app (process tree included), shared-mode
+# microphone, device lists and change notifications, audio session meters. `cpal` only captures
+# a whole device. Its `windows` dependency is the version already in the tree (Tauri).
+wasapi = "0.28"
+# The few calls `wasapi` does not wrap: endpoint form factor and bus (`devices.rs`) and the
+# process list (`processes.rs`). Same version as `wasapi` and Tauri use.
+windows = { version = "0.62", features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# Microphone privacy settings (read only), safe API. Already in the tree (Tauri).
+windows-registry = "0.6"
+
+[target.'cfg(windows)'.dev-dependencies]
+steno-audio-common = { workspace = true, features = ["speech", "test-support"] }
+tempfile = "3"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

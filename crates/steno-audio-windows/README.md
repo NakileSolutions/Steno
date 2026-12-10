@@ -1,0 +1,74 @@
+# steno-audio for Windows
+
+Sténo's audio sidecar on Windows 11 (build 20348 or later, for per-process capture): the same JSON lines protocol as the
+macOS and Linux sidecars (`docs/contracts.md` §2, Windows section). **Preview**: written and
+type-checked, not yet run on a real machine (issue #958 checks Teams capture there).
+
+## What it does
+
+- **The participants' sound**: WASAPI *process loopback* of each watched app's root processes,
+  process tree included (`ms-teams.exe` and its helpers), converted to 16 kHz mono and mixed.
+  Processes are scanned every second during a capture: an app started late is added, one that
+  quit is dropped, a capture Windows ends is reopened after 5 s.
+- **Silence fallback**: if an app's own capture stays silent while Windows' audio meters show
+  the app playing (its audio session for 5 s, or only its output for 20 s when no session can be
+  tied to it), the sidecar captures everything that output plays instead, for the rest of the
+  session, and tells the user (recoverable `tap_failed`). Notifications and other apps are then
+  captured too.
+- **Microphone**: shared-mode WASAPI on the chosen endpoint (or the default one, followed when it
+  changes), reopened when it is unplugged or `set_input` changes it.
+- **Devices**: `devices` is sent again on every device change (WASAPI notifications).
+- **Permissions**: the microphone from the privacy settings in the registry;
+  `request_permission` opens Settings › Privacy & security › Microphone.
+- **Transcription**: the shared pipeline of `steno-audio-common` (Silero VAD, Parakeet v3,
+  Canary for retranscription, pyannote diarization), with sherpa-onnx linked statically.
+
+## Not yet
+
+- **Echo cancellation**: WebRTC AEC3 (`webrtc-audio-processing`) does not build with MSVC (its
+  build script calls `cp`, `nm`, `objcopy` and expects `lib*.a` archives). The sidecar logs it at
+  `start`; on loudspeakers the microphone also hears the participants, and only the core's echo
+  filter drops their repeated sentences. A headset avoids it. The `aec` feature turns it back on
+  once the crate builds.
+- **Call detection and window titles** (#962), **calendar** (`calendar_events` answers an empty
+  list).
+
+## Build
+
+```sh
+make sidecar      # Git Bash: builds and copies to app/src-tauri/binaries/steno-audio-<triple>.exe
+```
+
+By hand: `RUSTFLAGS="-C target-feature=+crt-static" cargo build --release -p steno-audio-windows
+--target x86_64-pc-windows-msvc`. The static C runtime is required by sherpa-onnx's Windows
+library; `--target` keeps the flag off build scripts and the rest of the workspace. On macOS and
+Linux the crate builds a binary that only says it is for Windows, and its pure logic (sample
+conversion, root processes, silence fallback, endpoint types, privacy values, messages) is
+tested there too.
+
+## Checking capture on a real machine
+
+```sh
+steno-audio --list-devices
+steno-audio --list-audio-processes --apps teams,meet   # root processes, playing sessions and their peak
+steno-audio --spike-record 30 C:\Temp\steno --apps teams   # me.wav and them.wav, levels every second
+```
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `STENO_TAP_MODE=global` | captures everything the default output plays, instead of the call apps |
+| `STENO_VAD=energy` | energy VAD instead of Silero |
+| `STENO_MODELS_DIR=<dir>` | models folder |
+| `STENO_PRELOAD_MODELS=1` | loads the transcription model at launch |
+| `STENO_MODELS_OFFLINE=1` | never downloads a model (tests) |
+| `STENO_AUDIO_DEBUG=1` | detailed logs on stderr |
+
+## Layout
+
+`controller.rs` (protocol loop), `session.rs` (streams of a capture, around
+`steno_audio_common::session`), `stream.rs` (one WASAPI capture thread), `devices.rs` (endpoints,
+notifications, meters), `processes.rs` (Toolhelp snapshot), `privacy_settings.rs` (registry),
+`tools.rs` (command-line diagnostics); pure, tested everywhere: `convert.rs`, `targets.rs`,
+`fallback.rs`, `endpoints.rs`, `privacy.rs`, `messages.rs`.

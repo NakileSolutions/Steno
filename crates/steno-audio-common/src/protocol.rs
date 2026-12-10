@@ -58,12 +58,45 @@ impl WatchedApp {
 
     /// Liste surveillée avant le premier `watch` : Teams seul (docs/contracts.md §2).
     pub fn defaults() -> Vec<WatchedApp> {
-        vec![WatchedApp::new("teams", "Microsoft Teams", &["teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "teams"])]
+        if cfg!(windows) { Self::windows_defaults() } else { Self::linux_defaults() }
     }
 
     /// Apps connues des modes en ligne de commande (`--apps`).
     pub fn catalog() -> Vec<WatchedApp> {
-        let mut v = Self::defaults();
+        if cfg!(windows) { Self::windows_catalog() } else { Self::linux_catalog() }
+    }
+
+    /// Teams on Windows: the new Teams (`ms-teams.exe` and its `ms-teams_*` helpers) and the
+    /// classic one (`Teams.exe`). Prefixes carry `.exe` where a shorter one would match another
+    /// program.
+    pub fn windows_defaults() -> Vec<WatchedApp> {
+        vec![WatchedApp::new("teams", "Microsoft Teams", &["ms-teams", "teams.exe"])]
+    }
+
+    /// The Windows apps known to the command-line modes (`--apps`). `msedge.exe`, not `msedge`:
+    /// the WebView2 processes of Teams and other apps are `msedgewebview2.exe`.
+    pub fn windows_catalog() -> Vec<WatchedApp> {
+        let mut v = Self::windows_defaults();
+        v.push(WatchedApp::new("slack", "Slack", &["slack.exe"]));
+        v.push(WatchedApp::new("zoom", "Zoom", &["zoom.exe"]));
+        v.push(WatchedApp::new("webex", "Webex", &["webex", "CiscoCollabHost.exe"]));
+        v.push(WatchedApp::new("discord", "Discord", &["discord.exe", "vesktop.exe"]));
+        v.push(WatchedApp::new(
+            "meet",
+            "Google Meet (navigateur)",
+            &["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vivaldi.exe", "opera.exe"],
+        ));
+        v
+    }
+
+    /// Teams on Linux (native client, Flatpak, the web wrapper).
+    pub fn linux_defaults() -> Vec<WatchedApp> {
+        vec![WatchedApp::new("teams", "Microsoft Teams", &["teams-for-linux", "com.github.IsmaelMartinez.teams_for_linux", "teams"])]
+    }
+
+    /// The Linux apps known to the command-line modes (`--apps`).
+    pub fn linux_catalog() -> Vec<WatchedApp> {
+        let mut v = Self::linux_defaults();
         v.push(WatchedApp::new("slack", "Slack", &["slack", "com.slack.Slack"]));
         v.push(WatchedApp::new("zoom", "Zoom", &["zoom", "us.zoom.Zoom"]));
         v.push(WatchedApp::new("webex", "Webex", &["webex", "CiscoCollabHost", "com.cisco.webex"]));
@@ -683,7 +716,7 @@ mod tests {
 
     #[test]
     fn correspondance_des_apps() {
-        let apps = WatchedApp::catalog();
+        let apps = WatchedApp::linux_catalog();
         assert_eq!(WatchedApp::best_match("teams-for-linux", &apps).unwrap().0.id, "teams");
         assert_eq!(WatchedApp::best_match("ZoomWebviewHost", &apps).unwrap().0.id, "zoom");
         assert_eq!(WatchedApp::best_match("com.slack.Slack", &apps).unwrap().0.id, "slack");
@@ -691,5 +724,48 @@ mod tests {
         let (a, u) = WatchedApp::from_catalog("teams,slack,inconnue");
         assert_eq!(a.len(), 2);
         assert_eq!(u, vec!["inconnue"]);
+    }
+
+    /// The core's own commands (`fixtures/protocol/commands.jsonl`, written from its
+    /// `SidecarCommand` type) are all understood by the Rust sidecars (Linux and Windows).
+    #[test]
+    fn every_command_of_the_golden_file_parses() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/protocol/commands.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut count = 0;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            if let Err(e) = parse(line) {
+                panic!("{line}: {}", e.message());
+            }
+            count += 1;
+        }
+        assert!(count >= 19, "{count} commands");
+    }
+
+    #[test]
+    fn windows_executables_match_their_app_and_only_it() {
+        let apps = WatchedApp::windows_catalog();
+        let id = |exe: &str| WatchedApp::best_match(exe, &apps).map(|(a, _)| a.id.clone());
+        for (exe, app) in [
+            ("ms-teams.exe", "teams"),
+            ("ms-teams_modulehost.exe", "teams"),
+            ("Teams.exe", "teams"),
+            ("Zoom.exe", "zoom"),
+            ("slack.exe", "slack"),
+            ("CiscoCollabHost.exe", "webex"),
+            ("Discord.exe", "discord"),
+            ("msedge.exe", "meet"),
+            ("chrome.exe", "meet"),
+        ] {
+            assert_eq!(id(exe).as_deref(), Some(app), "{exe}");
+        }
+        // Teams' and other apps' embedded browser is not a browser call.
+        for exe in ["msedgewebview2.exe", "TeamsSetup.exe", "audiodg.exe", "explorer.exe", "ZoomIt.exe"] {
+            assert_eq!(id(exe), None, "{exe}");
+        }
+        assert_eq!(WatchedApp::windows_defaults().len(), 1);
+        let ids: Vec<String> = apps.iter().map(|a| a.id.clone()).collect();
+        let linux: Vec<String> = WatchedApp::linux_catalog().iter().map(|a| a.id.clone()).collect();
+        assert_eq!(ids, linux, "the same app ids on every system");
     }
 }

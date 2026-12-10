@@ -397,7 +397,9 @@ jobs:
   # - three steno-app tests that fail on Windows, skipped below (#968), and the app actually
   #   started and used (#968).
   # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
-  #   unused dependencies. steno-audio-windows (#961) goes here.
+  #   unused dependencies.
+  # - steno-audio-windows is built and tested, but never against a real device or call (#958);
+  #   its `aec` feature does not build with MSVC yet.
   # The lint job runs cargo-deny for the Windows target too (deny.toml).
   windows:
     name: Shared crates, core, CLI, app and UI (Windows)
@@ -505,6 +507,14 @@ jobs:
         run: |
           cargo clippy -p steno-audio-common --features speech --all-targets --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked -- -D warnings
           cargo test -p steno-audio-common --features speech --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked
+      # The Windows sidecar links the speech code, so it takes the same flags and target folder.
+      - name: Windows audio sidecar (clippy, test)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+          RUSTDOCFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo clippy -p steno-audio-common -p steno-audio-windows --features steno-audio-common/speech,steno-audio-common/test-support --all-targets --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked -- -D warnings
+          cargo test -p steno-audio-windows --target x86_64-pc-windows-msvc --target-dir target/crt-static --locked
 
   # scripts/install.sh ships with each release to every new user (README): run it for real, as a new
   # user would, against the latest published release, on a fresh Ubuntu 22.04 (the oldest glibc

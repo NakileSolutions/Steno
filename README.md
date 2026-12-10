@@ -628,8 +628,11 @@ crates/steno-audio-linux/
                      Rust sidecar for Linux, same protocol: PulseAudio / PipeWire capture
                      (call app streams, microphone), WebRTC echo cancellation, Silero VAD,
                      Parakeet v3 and Canary ASR (sherpa-onnx), diarization, EDS calendar
+crates/steno-audio-windows/
+                     Rust sidecar for Windows (preview, not run on a real machine yet):
+                     WASAPI capture (call app process trees, microphone), same pipeline
 crates/steno-audio-common/
-                     Rust: the system-independent part of that sidecar (protocol, models,
+                     Rust: the system-independent part of these sidecars (protocol, models,
                      pipeline, filters, echo cancellation, WAV, recording import)
 crates/steno-core/  Rust: SQLite (WAL + FTS5), job queue, wake word, echo filter,
                      agent adapters, read-only policy, summary, context
@@ -683,10 +686,11 @@ installation.
 agent CLI you already have, or the local AI, which costs nothing. Sténo does not pass the
 environment's API keys to the agent, so it never switches it to API billing unless you allow it.
 
-**Windows?** Not supported: capturing a call app's audio and running the speech models are
-written for each system (a Swift sidecar on macOS, PulseAudio / PipeWire on Linux), and there is
-no Windows version of them yet. What a port would take, with measurements of the speech models on
-Windows, is in [`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946).
+**Windows?** Not supported yet: the port is in progress. A Windows audio sidecar exists
+(`crates/steno-audio-windows`: WASAPI capture of the call app and the microphone, the same speech
+models) but has not been run on a real machine, has no echo cancellation and does not detect
+calls yet. What the port takes, with measurements of the speech models on Windows, is in
+[`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946).
 
 ## Contributing
 

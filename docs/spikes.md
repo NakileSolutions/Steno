@@ -316,11 +316,11 @@ Sizes: S ≤ 3 days, M ≤ 2 weeks, L > 2 weeks.
 |---|---|---|
 | Gate | Teams desktop capture on a real Windows 11 machine (per process, then the fallback) | S |
 | Gate | Code-signing identity (Artifact Signing or SignPath) | L (calendar) |
-| Capture | Move the system-independent modules out of `steno-audio-linux` into a shared crate | M |
-| Capture | `steno-audio-windows`: per-process capture, mixing, Teams fallback | L |
-| Capture | Microphone, device changes, WebRTC AEC on MSVC, headset detection | M |
+| Capture | Move the system-independent modules out of `steno-audio-linux` into a shared crate (done; the capture session and jobs in #961) | M |
+| Capture | `steno-audio-windows`: per-process capture, mixing, Teams fallback (written, issue #961; not run on a real machine) | L |
+| Capture | Microphone, device changes, WebRTC AEC on MSVC, headset detection (written in #961, except AEC: its bundled WebRTC build does not support MSVC) | M |
 | Capture | Call detection and titles | M |
-| Capture | Permissions, call-app catalogue, contract and docs | S |
+| Capture | Permissions, call-app catalogue, contract and docs (done in #961) | S |
 | Models | Un-gate sherpa-onnx, `+crt-static`, local model folder, stale-download check, ACLs on recordings, thread count (done in `steno-audio-common`, issue #963; the sidecar still has to set `+crt-static`) | M |
 | Models | Laptop benchmark campaign (x64, ARM64, battery, two channels in a call) | M |
 | Desktop | `PATH`, `.exe` names, data folders, ACLs, heartbeat, priority, locale, platform, doctor | M |

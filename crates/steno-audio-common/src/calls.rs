@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn selection_des_apps_captees() {
-        let w = WatchedApp::catalog();
+        let w = WatchedApp::linux_catalog();
         let (apps, unknown) = resolve_capture(&["slack".into(), "inconnue".into()], &w);
         assert_eq!(apps.len(), 1);
         assert_eq!(unknown, vec!["inconnue"]);
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_stream_is_attributed_by_name_then_parents_then_announced_name() {
-        let apps = WatchedApp::catalog();
+        let apps = WatchedApp::linux_catalog();
         let procs: HashMap<u32, ProcInfo> = [
             (301, ProcInfo { pid: 301, ppid: Some(1), names: vec!["teams-for-linux".into()] }),
             (302, ProcInfo { pid: 302, ppid: Some(301), names: vec!["electron-helper".into()] }),

@@ -12,7 +12,8 @@ pub use agent::{AgentSettings, TierChoice, TierChoices, TierModels, TierTimeouts
 pub(crate) use agent::{valid_effort, valid_model_id};
 pub use audio::{AudioSettings, CallApp};
 pub(crate) use audio::{
-    FINAL_LANGUAGES, FINAL_TRANSCRIPTION_AUTO, complete_linux_bundles, is_browser_bundle, short_app_name, too_broad_bundle,
+    FINAL_LANGUAGES, FINAL_TRANSCRIPTION_AUTO, complete_linux_bundles, complete_windows_bundles, is_browser_bundle, short_app_name,
+    too_broad_bundle,
 };
 pub(crate) use locale::system_lang;
 pub use voice::{Shortcuts, VoiceSettings};
@@ -456,6 +457,8 @@ impl Settings {
         };
         if cfg!(target_os = "linux") {
             complete_linux_bundles(&mut s.audio.call_apps);
+        } else if cfg!(windows) {
+            complete_windows_bundles(&mut s.audio.call_apps);
         }
         Ok((s, unread))
     }
@@ -611,8 +614,12 @@ impl Settings {
         }
         self.audio.call_apps.retain(|a| !a.id.is_empty() && !a.bundles.is_empty() && seen.insert(a.id.clone()));
         self.audio.call_apps.truncate(MAX_CALL_APPS);
-        if cfg!(target_os = "linux") {
-            complete_linux_bundles(&mut self.audio.call_apps);
+        if cfg!(any(target_os = "linux", windows)) {
+            if cfg!(windows) {
+                complete_windows_bundles(&mut self.audio.call_apps);
+            } else {
+                complete_linux_bundles(&mut self.audio.call_apps);
+            }
             for app in self.audio.call_apps.iter_mut() {
                 app.bundles.truncate(MAX_APP_BUNDLES);
             }

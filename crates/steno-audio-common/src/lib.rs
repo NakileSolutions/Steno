@@ -5,9 +5,9 @@
 //! to, call start and end, window titles, device order).
 //!
 //! Used by the Linux sidecar (`crates/steno-audio-linux`), which adds what depends on the system:
-//! PulseAudio / PipeWire capture and devices, `/proc`, X11 windows and the Evolution calendar. A
-//! future sidecar for another system reuses this crate and brings its own capture, call
-//! detection and window titles (`docs/spikes.md`, S6).
+//! PulseAudio / PipeWire capture and devices, `/proc`, X11 windows and the Evolution calendar;
+//! and by the Windows sidecar (`crates/steno-audio-windows`): WASAPI capture and devices, the
+//! process list and the privacy settings (`docs/spikes.md`, S6).
 //!
 //! Gates: no module depends on Linux, and every module builds on Unix and Windows. The `speech`
 //! feature adds the models, the live pipeline and its backlog, the system-independent half of a

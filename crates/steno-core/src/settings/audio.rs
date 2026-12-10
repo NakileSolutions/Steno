@@ -26,7 +26,13 @@ fn call_app(id: &str, name: &str, bundles: &[&str], enabled: bool, browser: bool
 
 /// Catalogue par défaut des apps de visio pour le système courant.
 pub(crate) fn default_call_apps() -> Vec<CallApp> {
-    if cfg!(target_os = "linux") { linux_call_apps() } else { macos_call_apps() }
+    if cfg!(target_os = "linux") {
+        linux_call_apps()
+    } else if cfg!(windows) {
+        windows_call_apps()
+    } else {
+        macos_call_apps()
+    }
 }
 
 /// macOS : préfixes d'identifiant de bundle (auxiliaires compris).
@@ -99,6 +105,32 @@ const LINUX_BUNDLES: [(&str, &[&str]); 6] = [
     ),
 ];
 
+/// Windows: each entry is compared (prefix, case ignored) with the executable name of the
+/// processes, and a child process belongs to the app of its ancestor. Prefixes carry `.exe`
+/// where a shorter one would match another program (`msedge.exe`, not `msedgewebview2.exe`, the
+/// embedded browser of Teams and many apps).
+pub(crate) fn windows_call_apps() -> Vec<CallApp> {
+    vec![
+        call_app("teams", "Microsoft Teams", WINDOWS_BUNDLES[0].1, true, false),
+        call_app("slack", "Slack", WINDOWS_BUNDLES[1].1, true, false),
+        call_app("zoom", "Zoom", WINDOWS_BUNDLES[2].1, true, false),
+        call_app("webex", "Webex", WINDOWS_BUNDLES[3].1, true, false),
+        call_app("discord", "Discord", WINDOWS_BUNDLES[4].1, true, false),
+        call_app("browser", "Navigateur (Google Meet…)", WINDOWS_BUNDLES[5].1, false, true),
+    ]
+}
+
+/// Windows values of the known apps (same order as `windows_call_apps`).
+const WINDOWS_BUNDLES: [(&str, &[&str]); 6] = [
+    // The new Teams (`ms-teams.exe` and its `ms-teams_*` helpers) and the classic one.
+    ("teams", &["ms-teams", "teams.exe"]),
+    ("slack", &["slack.exe"]),
+    ("zoom", &["zoom.exe"]),
+    ("webex", &["webex", "CiscoCollabHost.exe"]),
+    ("discord", &["discord.exe", "vesktop.exe"]),
+    ("browser", &["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vivaldi.exe", "opera.exe"]),
+];
+
 /// Identifiers of the browsers Sténo knows, macOS bundles and Linux executables or app ids:
 /// every browser of the default catalogs, and other common ones.
 const BROWSER_BUNDLES: &[&str] = &[
@@ -163,6 +195,24 @@ pub(crate) fn complete_linux_bundles(apps: &mut [CallApp]) {
             continue;
         }
         for b in linux.iter() {
+            if !app.bundles.iter().any(|x| x == b) {
+                app.bundles.push(b.to_string());
+            }
+        }
+    }
+}
+
+/// Settings from a Mac or a Linux computer (imported database or TOML): a known app whose every
+/// value comes from another system (macOS bundles, Linux values) also gets the Windows values, to
+/// be recognized by the Windows sidecar. An app with a value of its own is left as it is.
+pub(crate) fn complete_windows_bundles(apps: &mut [CallApp]) {
+    let from_linux = |id: &str, b: &str| LINUX_BUNDLES.iter().any(|(i, v)| *i == id && v.contains(&b));
+    for app in apps.iter_mut() {
+        let Some((_, windows)) = WINDOWS_BUNDLES.iter().find(|(id, _)| *id == app.id) else { continue };
+        if app.bundles.is_empty() || !app.bundles.iter().all(|b| is_macos_bundle(b) || from_linux(&app.id, b)) {
+            continue;
+        }
+        for b in windows.iter() {
             if !app.bundles.iter().any(|x| x == b) {
                 app.bundles.push(b.to_string());
             }

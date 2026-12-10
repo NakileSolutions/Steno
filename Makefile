@@ -14,8 +14,8 @@ UNAME := $(shell uname -s)
 ARCH := $(shell uname -m)
 TRIPLE := $(shell rustc -vV | sed -n 's/host: //p')
 # Windows (Git Bash / MSYS2 `make`): Tauri looks for `binaries/<name>-<triple>.exe`, and Cargo
-# writes `<name>.exe`. Only the sidecar placeholders and the local AI helper build there for now
-# (docs/HANDOFF.md, Windows).
+# writes `<name>.exe`. The audio sidecar and the local AI helper build there (docs/HANDOFF.md,
+# Windows).
 EXE := $(if $(filter MINGW% MSYS% CYGWIN%,$(UNAME)),.exe,)
 APP_DIR ?= /Applications
 # macOS: how the installed app is signed (hardened runtime, and what it may still use).
@@ -142,13 +142,27 @@ app/ui/node_modules: app/ui/package.json app/ui/package-lock.json
 ui: app/ui/node_modules
 	cd app/ui && npm run build
 
-# Audio sidecar: Swift on macOS, Rust (crates/steno-audio-linux) on Linux.
+# Audio sidecar: Swift on macOS, Rust on Linux (crates/steno-audio-linux) and Windows
+# (crates/steno-audio-windows, Git Bash). On Windows, sherpa-onnx's library is linked against
+# the static C runtime (/MT), so that binary alone is built with +crt-static; `--target` keeps
+# the flag off the build scripts and the rest of the workspace (not in .cargo/config.toml), and
+# sherpa-onnx's build script downloads its archive itself (or reads SHERPA_ONNX_ARCHIVE_DIR).
+ifeq ($(UNAME),Linux)
+RUST_SIDECAR := steno-audio-linux
+RUST_SIDECAR_ENV := SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR)
+RUST_SIDECAR_DIR := target/$(PROFILE)
+else ifneq ($(EXE),)
+RUST_SIDECAR := steno-audio-windows --target $(TRIPLE)
+RUST_SIDECAR_ENV := RUSTFLAGS="$$RUSTFLAGS -C target-feature=+crt-static"
+RUST_SIDECAR_DIR := target/$(TRIPLE)/$(PROFILE)
+endif
 ifeq ($(UNAME),Darwin)
 sidecar:
 	cd audio/StenoAudio && swift build -c $(PROFILE)
 	mkdir -p app/src-tauri/binaries
 	cp audio/StenoAudio/.build/$(PROFILE)/steno-audio $(SIDECAR)
-else ifeq ($(UNAME),Linux)
+else ifneq ($(RUST_SIDECAR),)
+ifeq ($(UNAME),Linux)
 $(SHERPA_ARCHIVE):
 	@mkdir -p $(SHERPA_ARCHIVE_DIR)
 	@echo "Downloading sherpa-onnx $(SHERPA_VERSION) (transcription library)…"
@@ -161,9 +175,11 @@ $(SHERPA_ARCHIVE):
 	  mv $@.part $@
 
 sidecar: $(SHERPA_ARCHIVE)
-	SHERPA_ONNX_ARCHIVE_DIR=$(SHERPA_ARCHIVE_DIR) cargo build $(CARGO_PROFILE) -p steno-audio-linux --locked
+endif
+sidecar:
+	$(RUST_SIDECAR_ENV) cargo build $(CARGO_PROFILE) -p $(RUST_SIDECAR) --locked
 	mkdir -p app/src-tauri/binaries
-	cp target/$(PROFILE)/steno-audio-linux $(SIDECAR)
+	cp $(RUST_SIDECAR_DIR)/$(firstword $(RUST_SIDECAR))$(EXE) $(SIDECAR)
 else
 sidecar: sidecar-placeholder
 endif

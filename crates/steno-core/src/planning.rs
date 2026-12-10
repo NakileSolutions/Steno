@@ -237,8 +237,8 @@ pub(crate) async fn upcoming(inner: &Inner, days: i64) -> Result<Upcoming> {
     let perm = calendar_permission(inner)?;
     let mut events = vec![];
     let mut state = perm.clone();
-    // Linux : pas de calendrier du système tant que le sidecar n'en signale pas un (`granted`).
-    if cfg!(target_os = "linux") && perm != "granted" {
+    // Linux and Windows: no system calendar until the sidecar reports one (`granted`).
+    if cfg!(any(target_os = "linux", windows)) && perm != "granted" {
         state = "unavailable".into();
     }
     if perm == "granted" {

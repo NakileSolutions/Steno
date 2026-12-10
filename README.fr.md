@@ -680,8 +680,11 @@ crates/steno-audio-linux/
                      sidecar Rust pour Linux, même protocole : capture PulseAudio / PipeWire
                      (flux de l'app de l'appel, micro), annulation d'écho WebRTC, VAD Silero,
                      ASR Parakeet v3 et Canary (sherpa-onnx), diarisation, calendrier EDS
+crates/steno-audio-windows/
+                     sidecar Rust pour Windows (préversion, pas encore essayé sur une vraie
+                     machine) : capture WASAPI (processus de l'app de l'appel, micro), même chaîne
 crates/steno-audio-common/
-                     Rust : la partie de ce sidecar indépendante du système (protocole,
+                     Rust : la partie de ces sidecars indépendante du système (protocole,
                      modèles, chaîne de traitement, filtres, annulation d'écho, WAV, import)
 crates/steno-core/  Rust : SQLite (WAL + FTS5), file de tâches, mot d'appel, anti-écho,
                      adaptateurs d'agent, politique lecture seule, compte rendu, contexte
@@ -738,10 +741,11 @@ l'abonnement de la CLI d'agent que vous avez déjà, ou l'IA locale, qui ne coû
 transmet pas les clés d'API de l'environnement à l'agent : il ne le fait jamais passer à la
 facturation à l'usage sans votre accord.
 
-**Windows ?** Non pris en charge : la capture du son des applications d'appel et l'exécution des
-modèles de transcription sont écrites pour chaque système (sidecar Swift sur macOS, PulseAudio /
-PipeWire sur Linux), et il n'en existe pas encore de version Windows. Ce que coûterait un
-portage, avec des mesures des modèles de transcription sous Windows, est décrit dans
+**Windows ?** Pas encore pris en charge : le portage est en cours. Un sidecar audio Windows
+existe (`crates/steno-audio-windows` : capture WASAPI de l'application d'appel et du micro, mêmes
+modèles de transcription) mais n'a pas encore tourné sur une vraie machine, n'a pas d'annulation
+d'écho et ne détecte pas encore les appels. Ce que demande le portage, avec des mesures des
+modèles de transcription sous Windows, est décrit dans
 [`docs/spikes.md`, S6](docs/spikes.md#s6--windows-issue-946) (en anglais).
 
 ## Contribuer
