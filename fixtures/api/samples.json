@@ -682,6 +682,7 @@
   ],
   "EventMap['steno://recording-import']": [
     {
+      "cancelled_by": "listening",
       "confidential": true,
       "done": 300.5,
       "error": "Ce fichier est endommagé ou incomplet.",
@@ -2241,6 +2242,7 @@
   ],
   "RecordingImport": [
     {
+      "cancelled_by": "listening",
       "confidential": true,
       "done": 300.5,
       "error": "Ce fichier est endommagé ou incomplet.",
@@ -2254,6 +2256,7 @@
       "total": 612.5
     },
     {
+      "cancelled_by": null,
       "confidential": false,
       "done": 300.5,
       "error": null,

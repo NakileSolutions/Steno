@@ -454,6 +454,16 @@ async fn import_recording(mut request: steno_core::recording_import::RecordingIm
             outln!("{} {}", tr("Réunion importée :", "Meeting imported:"), end.meeting_id.unwrap_or_default())?;
             ExitCode::SUCCESS
         }
+        "cancelled" if end.cancelled_by.as_deref() == Some(steno_core::recording_import::CANCELLED_BY_LISTENING) => {
+            eprintln!(
+                "{}",
+                tr(
+                    "Import annulé car l'écoute d'une réunion a démarré : aucune réunion créée. Relancez-le après la réunion.",
+                    "Import cancelled because listening to a meeting started: no meeting created. Start it again after the meeting."
+                )
+            );
+            ExitCode::from(1)
+        }
         "cancelled" => {
             eprintln!("{}", tr("Import annulé : aucune réunion créée.", "Import cancelled: no meeting created."));
             ExitCode::from(INTERRUPTED)

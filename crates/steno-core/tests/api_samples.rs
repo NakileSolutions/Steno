@@ -573,6 +573,7 @@ fn recording_import(full: bool) -> RecordingImport {
         confidential: full,
         meeting_id: full.then(|| "m1".into()),
         error: full.then(|| "Ce fichier est endommagé ou incomplet.".into()),
+        cancelled_by: full.then(|| "listening".into()),
     }
 }
 

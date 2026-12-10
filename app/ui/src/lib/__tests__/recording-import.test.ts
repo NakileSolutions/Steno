@@ -42,7 +42,7 @@ const preview: RecordingPreview = {
 
 const running = (extra: Partial<RecordingImport> = {}): RecordingImport => ({
   id: 'import-1', file_name: preview.file_name, title: 'Atelier Hublot', state: 'running', stage: 'transcribe', done: 300, total: 600,
-  sentences: 12, confidential: true, meeting_id: null, error: null, ...extra,
+  sentences: 12, confidential: true, meeting_id: null, error: null, cancelled_by: null, ...extra,
 });
 
 let components: ReturnType<typeof mount>[] = [];
@@ -155,6 +155,44 @@ describe('recording import', () => {
     await settle();
     expect(recordings.open).toBe(false);
     expect(toasts.list.map((t) => t.text)).toContain('Import annulé : aucune réunion créée.');
+  });
+
+  it('says the import was cancelled because listening started, and that it can be run again', async () => {
+    keep(mount(RecordingImportDialog, { target }));
+    initRecordingImport();
+    await openRecordingPath(preview.path);
+    await settle();
+    button('Importer')!.click();
+    await settle();
+    bus.handlers.get('steno://recording-import')!(running());
+    await settle();
+    bus.handlers.get('steno://recording-import')!(running({ state: 'cancelled', cancelled_by: 'listening' }));
+    await settle();
+    // Not closed as after the user's own cancel: the window says why.
+    expect(recordings.open).toBe(true);
+    expect(target.querySelector('[role=status]')?.textContent).toContain('l’écoute d’une réunion a démarré');
+    expect(target.textContent).toContain('Relancez l’import une fois l’écoute arrêtée.');
+    expect(button('Annuler l’import')).toBeUndefined();
+    expect(target.querySelector('[role=alert]')).toBeNull();
+    expect(toasts.list).toEqual([]);
+    button('Fermer')!.click();
+    await settle();
+    expect(recordings.open).toBe(false);
+  });
+
+  it('tells with a toast when the window was closed', async () => {
+    keep(mount(RecordingImportDialog, { target }));
+    initRecordingImport();
+    await openRecordingPath(preview.path);
+    await settle();
+    button('Importer')!.click();
+    await settle();
+    button('Fermer')!.click();
+    await settle();
+    expect(recordings.open).toBe(false);
+    bus.handlers.get('steno://recording-import')!(running({ state: 'cancelled', cancelled_by: 'listening' }));
+    await settle();
+    expect(toasts.list.map((t) => t.text)).toContain('Import annulé car l’écoute a démarré. Relancez-le après la réunion.');
   });
 
   it('shows why a file could not be imported', async () => {

@@ -60,7 +60,8 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   `steno import <file>`. Title, date, project, confidentiality and context are asked first;
   transcription runs on your computer in the project's language (otherwise the settings'), with
   speakers told apart, and can be cancelled. Not while a meeting is being listened to: import
-  once listening has stopped. The file is neither copied nor changed, and no summary is written
+  once listening has stopped. Starting to listen cancels an import in progress (a live meeting
+  cannot be redone, an import can): Sténo says so, and you start it again after the meeting. The file is neither copied nor changed, and no summary is written
   until you ask. On Linux, Opus and a few other codecs need `ffmpeg` (`sudo apt install ffmpeg`;
   the package does not install it). On macOS, FLAC in Ogg and WebM/Matroska are not supported.
 - **Play a meeting back** (optional, off by default): turn on "Keep the meeting audio" before or

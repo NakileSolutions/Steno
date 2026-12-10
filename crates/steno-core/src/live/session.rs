@@ -350,6 +350,9 @@ impl Session {
         }
         // The capture runs from here on: what follows is best effort, so a database error cannot
         // leave a recording meeting reported as not started, with a stale live state.
+        // A recording import running would compete with live transcription, which cannot be
+        // redone: it is cancelled, without waiting for its sidecar to stop (#954).
+        crate::recording_import::cancel_for_listening(&self.inner);
         // The window of the previous stop is no longer wanted, and no other meeting can be resumed
         // (a key left behind is harmless: nothing is resumable while a meeting is live, and the
         // next stop overwrites it).

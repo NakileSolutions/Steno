@@ -100,7 +100,10 @@ Meetings window, drag and drop, `steno import <file>`). A dedicated sidecar proc
 (`transcribe_file` / `cancel_file`, `file_progress` / `file_segment` / `file_done`): macOS decodes
 with AVFoundation, Linux with symphonia (Opus and ALAC-in-MOV through an installed `ffmpeg`), both
 to a temporary 16 kHz WAV read in 30 s excerpts, then final model and diarization; the core
-writes the meeting in one transaction. Refused while a meeting is being listened to (app or CLI).
+writes the meeting in one transaction. Refused while a meeting is being listened to (app or CLI);
+starting to listen cancels the import running (#954: at once in the same process, within 2 s for a
+CLI import next to the app, which polls as its own guard does), with a notification and a
+dedicated state in the import window.
 Temporary folders of imports whose process died are swept at start-up. Tests: `recording_import::tests`, `db::recordings`,
 `inbound::recording`, Linux `media::` / `filejob::`, Swift `FileTranscriberTests` /
 `ControllerFileTests`, CLI `a_recording_is_imported_as_a_meeting`, Vitest `recording-import`,

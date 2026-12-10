@@ -39,3 +39,22 @@ test('annuler un import en cours ne crée aucune réunion', async ({ page }) => 
   await expect(page.getByText('Import annulé : aucune réunion créée.', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Point annule/ })).toHaveCount(0);
 });
+
+test('démarrer l’écoute annule l’import en cours et le dit', async ({ page }) => {
+  await page.goto('/#/meetings');
+  await page.getByRole('button', { name: 'Importer un enregistrement…', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Importer un enregistrement' });
+  await dialog.getByRole('textbox', { name: 'Chemin du fichier audio ou vidéo' }).fill('/home/demo/Revue_Hublot.wav');
+  await dialog.getByRole('button', { name: 'Continuer', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Importer', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Annuler l’import', exact: true })).toBeVisible();
+  // Listening started from the desktop shortcut while the window is open.
+  const started = await page.evaluate(() => (window as unknown as { __stenoMock: { startListening(): boolean } }).__stenoMock.startListening());
+  expect(started).toBe(true);
+  await expect(dialog.getByText('L’import a été annulé car l’écoute d’une réunion a démarré', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('Aucune réunion n’a été créée. Relancez l’import une fois l’écoute arrêtée.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Annuler l’import', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Fermer', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Liste des réunions' }).getByRole('link', { name: /Revue Hublot/ })).toHaveCount(0);
+});

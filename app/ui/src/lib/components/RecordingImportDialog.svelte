@@ -2,7 +2,8 @@
   // Import window of an audio or video recording: the file (or, outside the app, its path), then the
   // meeting it becomes (title from the file name and date from the file, both editable; project,
   // confidential, context), then the progress of the transcription, which can be cancelled. Nothing
-  // is written before « Importer », and a cancelled or failed import leaves no meeting.
+  // is written before « Importer », and a cancelled or failed import leaves no meeting. Starting to
+  // listen cancels the import (a live meeting cannot be redone, an import can): the window says so.
   import { api } from '../api';
   import { navigate } from '../router.svelte';
   import { closeRecordingImport, openRecordingPath, recordings } from '../recordingImport.svelte';
@@ -26,8 +27,10 @@
   const preview = $derived(recordings.preview);
   const current = $derived(recordings.current);
   const running = $derived(current?.state === 'running');
-  /** Showing the progress (or the failure) of an import rather than the form. */
-  const progressView = $derived(!!current && (running || (current.id === followed && current.state === 'failed')));
+  /** The import was cancelled because listening started (not by the user). */
+  const byListening = $derived(current?.state === 'cancelled' && current.cancelled_by === 'listening');
+  /** Showing the progress (or the failure, or the cancellation by listening) of an import rather than the form. */
+  const progressView = $derived(!!current && (running || (current.id === followed && (current.state === 'failed' || byListening))));
 
   const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -63,6 +66,12 @@
       closeRecordingImport();
       navigate(`/meetings/${r.meeting_id}`);
       toast(t('Enregistrement importé.'));
+    } else if (r.state === 'cancelled' && r.cancelled_by === 'listening') {
+      // Shown in the window while it is open; otherwise said once, as a toast.
+      if (!recordings.open) {
+        followed = null;
+        toast(t('Import annulé car l’écoute a démarré. Relancez-le après la réunion.'));
+      }
     } else if (r.state === 'cancelled') {
       followed = null;
       closeRecordingImport();
@@ -119,7 +128,7 @@
 
   /** Esc or « Fermer »: a running import goes on in the background (the window comes back with « Importer un enregistrement… »). */
   function close() {
-    if (current && current.state === 'failed' && current.id === followed) followed = null;
+    if (current && (current.state === 'failed' || current.state === 'cancelled') && current.id === followed) followed = null;
     closeRecordingImport();
   }
 </script>
@@ -133,7 +142,13 @@
           <p class="mtitle">{current.title}</p>
           <p class="small muted name">{current.file_name}</p>
         </div>
-        {#if current.state === 'failed'}
+        {#if byListening}
+          <p class="small" role="status">{t('L’import a été annulé car l’écoute d’une réunion a démarré : une écoute en direct ne peut pas être refaite, un import si.')}</p>
+          <p class="faint small">{t('Aucune réunion n’a été créée. Relancez l’import une fois l’écoute arrêtée.')}</p>
+          <div class="row actions">
+            <button type="button" class="btn primary" onclick={close}>{t('Fermer')}</button>
+          </div>
+        {:else if current.state === 'failed'}
           <p class="err small" role="alert">{current.error || t('La transcription du fichier a échoué.')}</p>
           <p class="faint small">{t('Aucune réunion n’a été créée.')}</p>
           <div class="row actions">

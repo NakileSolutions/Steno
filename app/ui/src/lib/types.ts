@@ -947,6 +947,8 @@ export type RecordingImport = {
   meeting_id: string | null;
   /** Why it failed, in the settings' language. */
   error: string | null;
+  /** `listening`: cancelled because listening started (`cancelled`); `null` when the user cancelled it. */
+  cancelled_by: 'listening' | null;
 };
 
 // --- Événements ---

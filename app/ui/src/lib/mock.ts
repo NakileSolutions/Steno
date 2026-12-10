@@ -441,6 +441,14 @@ export function createMockBackend(): Backend {
   // Recording import: the one running or the last one, and its simulated progress.
   let recording: RecordingImport | null = null;
   let recordingTimer: ReturnType<typeof setInterval> | null = null;
+  // Listening started: a running import is cancelled, as the core does (#954).
+  function cancelImportForListening(): void {
+    if (recording?.state !== 'running') return;
+    if (recordingTimer) clearInterval(recordingTimer);
+    recording.state = 'cancelled';
+    recording.cancelled_by = 'listening';
+    emit('steno://recording-import', clone(recording));
+  }
   const RECORDING_EXTENSIONS = ['wav', 'wave', 'mp3', 'm4a', 'm4b', 'aac', 'mp4', 'm4v', 'mov', 'ogg', 'oga', 'opus', 'flac', 'aif', 'aiff', 'caf', 'webm', 'mkv'];
   /** A recording path checked as the core does (`inbound::recording`): absolute, a known extension. */
   const checkedRecording = (path: unknown): { path: string; name: string } => {
@@ -1202,6 +1210,7 @@ export function createMockBackend(): Backend {
         lastStopped = null;
         clearTimeout(draining);
         live.state = 'listening';
+        cancelImportForListening();
         emitLive();
         emit('steno://meetings', null);
         return clone(due.meeting);
@@ -1222,6 +1231,7 @@ export function createMockBackend(): Backend {
       lastStopped = null;
       clearTimeout(draining);
       live.state = 'listening';
+      cancelImportForListening();
       emitLive();
       emit('steno://meetings', null);
       return clone(meeting);
@@ -1239,6 +1249,7 @@ export function createMockBackend(): Backend {
       s.meeting.status = 'live';
       s.meeting.ended_at = null;
       live.state = 'listening';
+      cancelImportForListening();
       live.meeting = clone(s.meeting);
       emitLive();
       emit('steno://meetings', null);
@@ -1682,7 +1693,7 @@ export function createMockBackend(): Backend {
       const total = 612.5;
       const r: RecordingImport = {
         id: `import-${Date.now()}`, file_name: name, title, state: 'running', stage: 'starting', done: 0, total: 0,
-        sentences: 0, confidential, meeting_id: null, error: null,
+        sentences: 0, confidential, meeting_id: null, error: null, cancelled_by: null,
       };
       recording = r;
       // Simulated: decoding, transcription, voices, then the meeting; a file named « damaged » fails.
@@ -2654,6 +2665,12 @@ export function createMockBackend(): Backend {
     /** Simule un quota d'agent épuisé : le compte rendu de la réunion attend `minutes` avant un nouvel essai. */
     quota(id: string, minutes = 15, agent = 'Claude Code'): void {
       waitForQuota(find(id), agent, minutes);
+    },
+    /** Starts listening as the desktop shortcut or the menu bar would (no window involved). */
+    startListening(): boolean {
+      if (liveStore()) return false;
+      handlers.start_meeting({});
+      return true;
     },
     /** Raccourci : appel Teams (ou fin d'appel avec `false`). */
     teams(active: boolean, title: string | null = TEAMS_TITLE): boolean {

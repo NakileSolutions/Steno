@@ -2,11 +2,18 @@
 //! "Recording import").
 //!
 //! The file is transcribed by an audio sidecar started for the import alone (`transcribe_file`),
-//! never the one of the live session: listening goes on undisturbed, and cancelling stops that
-//! process. The original is only read; the sidecar decodes it into a temporary folder of the cache,
-//! removed when the import ends, whatever the outcome. The meeting is created only at the end, in
-//! one transaction (`db::ImportedRecording`): a cancelled or failed import leaves no
-//! meeting and no file. No summary is written: the user asks for one when they want it.
+//! never the one of the live session, and cancelling stops that process. An import and a meeting
+//! being listened to never run together: a second sidecar would load the speech models again and
+//! compete with live transcription, which cannot be redone. So an import is refused while a
+//! meeting is listened to, and starting to listen (window, menu bar, shortcut, voice, planned
+//! meeting, resume, CLI) cancels the import running, without waiting for it: the user is told it
+//! can be started again after the meeting (`cancel_for_listening`). An import run by the CLI
+//! notices the app listening by polling, as its own guard does (`LISTENING_POLL`).
+//!
+//! The original is only read; the sidecar decodes it into a temporary folder of the cache, removed
+//! when the import ends, whatever the outcome. The meeting is created only at the end, in one
+//! transaction (`db::ImportedRecording`): a cancelled or failed import leaves no meeting and no
+//! file. No summary is written: the user asks for one when they want it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -103,6 +110,9 @@ pub struct RecordingImport {
     pub meeting_id: Option<String>,
     /// Why it failed, in the language of the settings (`failed`).
     pub error: Option<String>,
+    /// `listening` when the import was cancelled because listening started (`cancelled`); `None`
+    /// when the user cancelled it.
+    pub cancelled_by: Option<String>,
 }
 
 impl RecordingImport {
@@ -113,6 +123,13 @@ impl RecordingImport {
 
 /// Time the sidecar gets to answer `cancel_file` before it is stopped anyway.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
+
+/// How often a running import checks that no meeting is being listened to, here or in the app
+/// next to this core: the CLI's import learns that way that the app started listening.
+pub(crate) const LISTENING_POLL: Duration = Duration::from_secs(2);
+
+/// [`RecordingImport::cancelled_by`] of an import cancelled because listening started.
+pub const CANCELLED_BY_LISTENING: &str = "listening";
 
 /// Everything the import task needs, checked.
 #[derive(Debug, Clone)]
@@ -293,12 +310,41 @@ const OWNER_FILE: &str = "owner";
 
 /// Whether a meeting is being listened to, here or in the app next to this core (the CLI): a
 /// second sidecar would load the speech models again and compete with live transcription, so an
-/// import is refused meanwhile.
+/// import is refused meanwhile, and one running is cancelled ([`cancel_for_listening`]).
 fn listening(inner: &Inner) -> Result<bool> {
     if inner.live_state.lock().unwrap_or_else(|e| e.into_inner()).meeting.is_some() {
         return Ok(true);
     }
     Ok(inner.db.live_meeting()?.is_some() && inner.db.other_process_running()?)
+}
+
+/// Listening started (here, or in the app next to this CLI): the running import, if any, is
+/// cancelled as `cancel_recording_import` does (no meeting, no file left), marked
+/// [`CANCELLED_BY_LISTENING`] so the user is told why and that it can be started again. Returns
+/// at once: the import's sidecar stops in the background, never delaying the capture. An import
+/// the user already cancelled keeps its own reason.
+pub(crate) fn cancel_for_listening(inner: &Inner) {
+    let mut current = inner.recording_import.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((r, cancel)) = current.as_mut()
+        && r.running()
+        && !cancel.is_cancelled()
+    {
+        r.cancelled_by = Some(CANCELLED_BY_LISTENING.into());
+        cancel.cancel();
+        tracing::info!(id = r.id, "recording import cancelled: listening started");
+    }
+}
+
+/// The notification of an import cancelled because listening started.
+fn notify_cancelled_by_listening(inner: &Inner, file_name: &str) {
+    inner.emit(CoreEvent::Notify {
+        title: inner.tr("Import d'enregistrement annulé", "Recording import cancelled"),
+        body: inner.tr(
+            &format!("L'import de « {file_name} » a été annulé car l'écoute a démarré. Relancez-le après la réunion."),
+            &format!("The import of “{file_name}” was cancelled because listening started. Start it again after the meeting."),
+        ),
+        route: None,
+    });
 }
 
 /// Removes the temporary folders of imports whose process is gone (the app or the CLI was killed
@@ -436,6 +482,7 @@ impl Core {
             confidential,
             meeting_id: None,
             error: None,
+            cancelled_by: None,
         };
         let cancel = CancellationToken::new();
         {
@@ -449,20 +496,50 @@ impl Core {
         tracing::info!(id = job.id, "recording import started ({} bytes, language {})", file.size, job.language);
         inner.emit(CoreEvent::RecordingImport(state.clone()));
         let task_inner = inner.clone();
+        let job_file_name = state.file_name.clone();
         inner.tasks.spawn(async move {
             let lang = task_inner.lang();
-            let result = run(&task_inner, &job, &spec, &cancel).await;
-            update(&task_inner, &job.id, |r| match result {
-                Ok(meeting_id) => {
-                    r.state = "done".into();
-                    r.meeting_id = Some(meeting_id);
+            let result = {
+                let run = run(&task_inner, &job, &spec, &cancel);
+                tokio::pin!(run);
+                loop {
+                    tokio::select! {
+                        r = &mut run => break r,
+                        // Listening started in the app next to this CLI (here, the start itself
+                        // cancels the import at once).
+                        () = tokio::time::sleep(LISTENING_POLL), if !cancel.is_cancelled() => {
+                            match listening(&task_inner) {
+                                Ok(true) => cancel_for_listening(&task_inner),
+                                Ok(false) => {}
+                                Err(e) => tracing::warn!("recording import: listening not checked: {e:#}"),
+                            }
+                        }
+                    }
                 }
-                Err(Failure::Cancelled) => r.state = "cancelled".into(),
-                Err(e) => {
-                    r.state = "failed".into();
-                    r.error = Some(e.message(lang));
+            };
+            let mut by_listening = false;
+            update(&task_inner, &job.id, |r| {
+                match result {
+                    Ok(meeting_id) => {
+                        r.state = "done".into();
+                        r.meeting_id = Some(meeting_id);
+                    }
+                    Err(Failure::Cancelled) => r.state = "cancelled".into(),
+                    Err(e) => {
+                        r.state = "failed".into();
+                        r.error = Some(e.message(lang));
+                    }
                 }
+                // Saved before the cancellation reached it, or failed for another reason: not
+                // cancelled by listening after all.
+                if r.state != "cancelled" {
+                    r.cancelled_by = None;
+                }
+                by_listening = r.cancelled_by.as_deref() == Some(CANCELLED_BY_LISTENING);
             });
+            if by_listening {
+                notify_cancelled_by_listening(&task_inner, &job_file_name);
+            }
         });
         Ok(state)
     }
@@ -706,6 +783,135 @@ mod tests {
         cli.db().set_runtime("app_heartbeat", "1").unwrap();
         assert!(refused(&cli), "the app is listening");
         assert!(cli.recording_import().is_none(), "nothing started");
+    }
+
+    /// A fake audio sidecar, for imports and for listening: it starts decoding on `transcribe_file`,
+    /// answers `cancel_file` with `file_cancelled` and `stop` with `stopped`, and ignores the rest.
+    #[cfg(unix)]
+    fn fake_sidecar() -> crate::live::SidecarSpec {
+        let script = r#"
+while read -r line; do
+    case "$line" in
+        *'"cmd":"transcribe_file"'*)
+            id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+            printf '{"type":"file_progress","request_id":"%s","stage":"decode","done":0,"total":60}\n' "$id" ;;
+        *'"cmd":"cancel_file"'*) printf '%s\n' '{"type":"error","code":"file_cancelled","message":"","recoverable":true}' ;;
+        *'"cmd":"stop"'*) printf '%s\n' '{"type":"state","state":"stopped"}' ;;
+        *'"cmd":"shutdown"'*) exit 0 ;;
+    esac
+done
+"#;
+        crate::live::SidecarSpec { program: "sh".into(), args: vec!["-c".into(), script.into()] }
+    }
+
+    /// The next `steno://recording-import` of `id` that `ok` accepts.
+    #[cfg(unix)]
+    async fn next_import(
+        events: &mut tokio::sync::broadcast::Receiver<CoreEvent>,
+        id: &str,
+        ok: impl Fn(&RecordingImport) -> bool,
+    ) -> RecordingImport {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let CoreEvent::RecordingImport(r) = events.recv().await.unwrap()
+                    && r.id == id
+                    && ok(&r)
+                {
+                    return r;
+                }
+            }
+        })
+        .await
+        .expect("import event in time")
+    }
+
+    /// A recording import running in `core`, past its start (temporary folder created).
+    #[cfg(unix)]
+    async fn running_import(core: &Core, events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> (RecordingImport, PathBuf) {
+        let file = crate::paths::cache_dir().join("source").join("atelier_hublot.wav");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"RIFF....WAVE").unwrap();
+        let request = RecordingImportRequest { path: file.display().to_string(), ..Default::default() };
+        let started = core.import_recording(&request).unwrap();
+        next_import(events, &started.id, |r| r.stage == "decode").await;
+        let temp = crate::paths::cache_dir().join(&started.id);
+        assert!(temp.is_dir(), "temporary folder of the running import");
+        (started, temp)
+    }
+
+    /// Starting to listen while an import runs (#954): listening starts at once and the import is
+    /// cancelled, leaving no meeting and no temporary folder; the user is told why and that it
+    /// can be started again. Once listening has stopped, an import is accepted again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn listening_cancels_the_running_import() {
+        let core = Core::new(
+            crate::db::Db::open_in_memory().unwrap(),
+            crate::core::CoreOptions { sidecar: Some(fake_sidecar()), ..Default::default() },
+        )
+        .unwrap();
+        let mut s = core.settings();
+        s.profile.language = "en".into();
+        core.save_settings(s).unwrap();
+        let mut events = core.subscribe();
+        let h = crate::live::spawn(core.inner.clone(), false);
+        *core.inner.live.lock().unwrap() = Some(h);
+        let (started, temp) = running_import(&core, &mut events).await;
+
+        let m = tokio::time::timeout(Duration::from_secs(10), core.start_meeting(Some("Point Hublot".into()))).await.unwrap().unwrap();
+        assert_eq!(core.live_state().meeting.map(|l| l.id), Some(m.id.clone()), "listening started");
+        let cancelled = core.inner.recording_import.lock().unwrap().as_ref().is_some_and(|(_, c)| c.is_cancelled());
+        assert!(cancelled, "cancelled by the start itself, not by the next poll");
+
+        let end = next_import(&mut events, &started.id, |r| !r.running()).await;
+        assert_eq!((end.state.as_str(), end.cancelled_by.as_deref()), ("cancelled", Some(CANCELLED_BY_LISTENING)));
+        assert_eq!(end.meeting_id, None);
+        let body = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let CoreEvent::Notify { body, .. } = events.recv().await.unwrap() {
+                    return body;
+                }
+            }
+        })
+        .await
+        .expect("the user is told");
+        assert!(body.contains("atelier_hublot.wav") && body.contains("after the meeting"), "{body}");
+        assert!(!temp.exists(), "no temporary folder left");
+        let meetings = core.db().list_meetings(&Default::default()).unwrap();
+        assert_eq!(meetings.iter().map(|x| x.meeting.id.as_str()).collect::<Vec<_>>(), [m.id.as_str()], "no imported meeting");
+        assert_eq!(core.live_state().meeting.map(|l| l.id), Some(m.id.clone()), "still listening");
+
+        // Refused while listening, accepted again once it stops.
+        let file = crate::paths::cache_dir().join("source").join("atelier_hublot.wav");
+        let request = RecordingImportRequest { path: file.display().to_string(), ..Default::default() };
+        assert!(core.import_recording(&request).is_err());
+        tokio::time::timeout(Duration::from_secs(10), core.stop_meeting()).await.unwrap().unwrap();
+        let again = core.import_recording(&request).unwrap();
+        core.cancel_recording_import(&again.id);
+        let end = next_import(&mut events, &again.id, |r| !r.running()).await;
+        assert_eq!((end.state.as_str(), end.cancelled_by), ("cancelled", None), "cancelled by the user");
+        core.shutdown();
+    }
+
+    /// An import run by the CLI stops when the app next to it starts listening: it sees the
+    /// meeting live and the app's heartbeat, as its own guard does.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_import_stops_when_the_app_starts_listening() {
+        let cli = Core::new(
+            crate::db::Db::open_in_memory().unwrap(),
+            crate::core::CoreOptions { sidecar: Some(fake_sidecar()), ..Default::default() },
+        )
+        .unwrap();
+        let mut events = cli.subscribe();
+        let (started, temp) = running_import(&cli, &mut events).await;
+        cli.db().insert_meeting(&live_meeting()).unwrap();
+        cli.db().set_runtime("app_heartbeat", "1").unwrap();
+        let end = next_import(&mut events, &started.id, |r| !r.running()).await;
+        assert_eq!((end.state.as_str(), end.cancelled_by.as_deref()), ("cancelled", Some(CANCELLED_BY_LISTENING)));
+        assert!(!temp.exists());
+        assert_eq!(cli.db().list_meetings(&Default::default()).unwrap().len(), 1, "only the app's live meeting");
+        cli.shutdown();
     }
 
     /// Temporary folders of imports whose process is gone are removed; those of a running import,

@@ -61,7 +61,9 @@ propose un message à coller dans le chat de l'appel. Détails dans
   ou le fichier déposé dessus, ou `steno import <fichier>`. Titre, date, projet, confidentialité et
   contexte sont demandés d'abord ; la transcription se fait sur votre ordinateur dans la langue du
   projet (sinon celle des réglages), intervenants distingués, et peut être annulée. Pas pendant
-  l'écoute d'une réunion : importez une fois l'écoute arrêtée. Le fichier n'est ni copié ni
+  l'écoute d'une réunion : importez une fois l'écoute arrêtée. Démarrer l'écoute annule un import
+  en cours (une réunion en direct ne se refait pas, un import si) : Sténo le signale, et vous le
+  relancez après la réunion. Le fichier n'est ni copié ni
   modifié, et aucun compte rendu n'est rédigé sans votre demande. Sous Linux, Opus et quelques
   autres codecs demandent `ffmpeg` (`sudo apt install ffmpeg` ; le paquet ne l'installe pas). Sous
   macOS, le FLAC dans Ogg et le WebM/Matroska ne sont pas pris en charge.
