@@ -1,6 +1,7 @@
 //! Path checks: readable roots, exclusions and built-in read tools.
 
 use super::shell::{fixed_prefix, has_parent_component};
+use super::winpath::{self, Flavour, HOST};
 use super::*;
 
 impl ReadOnlyPolicy {
@@ -10,7 +11,8 @@ impl ReadOnlyPolicy {
 
     /// Exclusion pattern that matches this path relative to the repository, if any.
     pub(super) fn excluded_rel(&self, rel: &str) -> Option<&str> {
-        self.exclude_globs.iter().map(String::as_str).find(|p| exclude_match(p, rel))
+        let rel = winpath::exclusion_view(HOST, rel);
+        self.exclude_globs.iter().map(String::as_str).find(|p| exclude_match(p, &rel))
     }
 
     /// Exclusion pattern matched by a path or a file name pattern (`**/.env*`, `*.pem`,
@@ -20,8 +22,9 @@ impl ReadOnlyPolicy {
             return None;
         }
         let sample = pattern.replace("**", "x").replace(['*', '?'], "x");
-        let abs = resolve(&base.join(&sample));
-        let rel = self.roots().iter().find_map(|r| abs.strip_prefix(r).ok().map(|p| p.to_string_lossy().into_owned()));
+        // Never looked up on disk when the path is refused: on Windows, merely opening a
+        // `\\server\share` path connects to that server.
+        let rel = host_join(base, &sample).ok().and_then(|abs| relative_in(&resolve(&abs), &self.roots()).ok().flatten());
         self.excluded_rel(rel.as_deref().unwrap_or(&sample))
             .or_else(|| sample.split(['{', '}', ',']).find_map(|alt| self.excluded_rel(alt)))
     }
@@ -29,25 +32,24 @@ impl ReadOnlyPolicy {
     /// Once resolved (symbolic links included), is the path inside a readable folder and outside
     /// the excluded files?
     pub(crate) fn check_path(&self, path: &str, cwd: &Path) -> Result<(), String> {
-        self.check_resolved(&resolve(&cwd.join(expand_home(path)?)), &self.roots())
+        self.check_resolved(&resolve(&host_join(cwd, path)?), &self.roots())
     }
 
     /// `check_path` for a path already resolved, against the resolved readable folders. With
     /// `allow_skills`, the files of an installed skill or plugin are readable too; the
     /// exclusions apply to them as to a repository, relative to the skill's folder.
     fn check_resolved(&self, resolved: &Path, roots: &[PathBuf]) -> Result<(), String> {
-        let skill;
-        let base = match roots.iter().find(|r| resolved.starts_with(r)) {
-            Some(root) => root.as_path(),
+        let rel = match relative_in(resolved, roots)? {
+            Some(rel) => rel,
             None => {
-                skill = if self.allow_skills { skill_dir(resolved, &self.skill_roots) } else { None };
-                let Some(dir) = &skill else {
-                    return Err(format!("lecture hors des dépôts autorisés : {}", resolved.display()));
+                let skill = if self.allow_skills { skill_dir(resolved, &self.skill_roots) } else { None };
+                let rel = match skill {
+                    Some(dir) => relative_in(resolved, &[dir])?,
+                    None => None,
                 };
-                dir.as_path()
+                rel.ok_or_else(|| format!("lecture hors des dépôts autorisés : {}", resolved.display()))?
             }
         };
-        let rel = resolved.strip_prefix(base).unwrap_or(resolved).to_string_lossy();
         match self.excluded_rel(&rel) {
             Some(p) => Err(format!("fichier exclu par les réglages du dépôt (motif « {p} ») : {}", resolved.display())),
             None => Ok(()),
@@ -80,8 +82,15 @@ impl ReadOnlyPolicy {
                 return Err(format!("motif « *** » interdit (il suit les liens symboliques) : {pattern}"));
             }
             self.check_path(&fixed_prefix(pattern), cwd)?;
+            // On Windows, a word may start at a drive (`C:/x/*`, `/c/x/*` in Git Bash).
+            let drive_root = match HOST {
+                Flavour::Windows => winpath::wildcard_root(&components)?,
+                Flavour::Posix => None,
+            };
             // A relative pattern expands to words that start with its first name.
-            let (start, skip, leading) = if pattern.starts_with('/') {
+            let (start, skip, leading) = if let Some((root, skip)) = drive_root {
+                (PathBuf::from(root), skip, false)
+            } else if pattern.starts_with('/') {
                 (PathBuf::from("/"), 1, false)
             } else if components[0] == "~" {
                 (expand_home("~")?, 1, false)
@@ -120,7 +129,7 @@ impl ReadOnlyPolicy {
                 self.check_path(p, cwd)?;
                 explicit = true;
                 if k == "path" {
-                    base = cwd.join(p);
+                    base = host_join(cwd, p)?;
                 }
             }
         }
@@ -184,6 +193,46 @@ fn brace_alternatives(pattern: &str) -> Result<Vec<String>, String> {
     }
     done.iter_mut().for_each(|d| d.push_str(rest));
     Ok(done)
+}
+
+/// Path of the text as the system reads it: `~` expanded, and on Windows checked and written
+/// natively ([`winpath::parse_windows`]: `/c/x` becomes `C:\x`, UNC and device paths, streams
+/// and device names are refused).
+pub(super) fn host_path(path: &str) -> Result<PathBuf, String> {
+    let expanded = expand_home(path)?;
+    match HOST {
+        Flavour::Posix => Ok(expanded),
+        Flavour::Windows => {
+            let text = expanded.to_str().ok_or_else(|| format!("chemin illisible : {}", expanded.display()))?;
+            Ok(PathBuf::from(winpath::parse_windows(text)?.native()))
+        }
+    }
+}
+
+/// `path` from the folder `cwd`, as the system reads it ([`host_path`]). On Windows `cwd` must
+/// be a plain path on a drive too: it is checked before anything is looked up on disk.
+pub(super) fn host_join(cwd: &Path, path: &str) -> Result<PathBuf, String> {
+    if HOST == Flavour::Windows {
+        let text = cwd.to_str().ok_or_else(|| format!("dossier illisible : {}", cwd.display()))?;
+        if winpath::parse_resolved(text)?.drive.is_none() {
+            return Err(format!("Windows folder not absolute: {text}"));
+        }
+    }
+    Ok(cwd.join(host_path(path)?))
+}
+
+/// Path of `path` (resolved) relative to the first of `roots` (resolved) that holds it, with `/`
+/// between names on every system; `None` when none holds it. On Windows a path the hook cannot
+/// read as a plain path on a drive is refused ([`winpath::relative_to_roots`]).
+fn relative_in(path: &Path, roots: &[PathBuf]) -> Result<Option<String>, String> {
+    match HOST {
+        Flavour::Posix => Ok(roots.iter().find_map(|r| path.strip_prefix(r).ok().map(|p| p.to_string_lossy().into_owned()))),
+        Flavour::Windows => {
+            let text = path.to_str().ok_or_else(|| format!("chemin illisible : {}", path.display()))?;
+            let roots: Vec<&str> = roots.iter().filter_map(|r| r.to_str()).collect();
+            winpath::relative_to_roots(text, &roots)
+        }
+    }
 }
 
 /// `~` and `~/…` replaced by the home folder; `~user` is refused.

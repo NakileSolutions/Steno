@@ -11,6 +11,7 @@ mod patterns;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod winpath;
 
 pub use hook::hook_entry;
 use patterns::word_hits;

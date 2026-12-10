@@ -115,7 +115,8 @@ symbolic links (`rg -L`, `grep -R`, `find -L`…), even after `--`; MCP servers 
 ticked ones (exact name); paths that leave the ticked repositories once symbolic links are
 resolved; and excluded repository files read directly. Options that read a list of files to
 open are refused (`grep --from`, since `grep` is ugrep under Claude Code; `wc` and
-`sort --files0-from`; `find -files0-from`). The value of any `--option=value` is checked like a
+`sort --files0-from`; `find -files0-from`), and so is `sort -T` (`--temporary-directory`, where
+`sort` writes its temporary files). The value of any `--option=value` is checked like a
 path, except where it is a regular expression, an exclusion or an output format (`--regexp`,
 `--exclude`, `--format`…); a value that selects file names (`--glob`, `--include`) is checked
 against the exclusions only. Exit code 0 means allowed; any internal
@@ -147,6 +148,20 @@ words, each of 4,096 bytes and 128 path components at most, 20,000 steps (entrie
 checked; 200,000 for the pattern of a built-in tool, which reads the whole folder searched)
 and 5 seconds in all, and 64 folders deep for `**`. Everything that is cheap to refuse
 (options, paths written in full) is checked before any word is looked up on disk.
+
+On Windows the hook reads paths as Windows does (`crates/steno-core/src/policy/winpath.rs`, rules
+tested on every system). A path is accepted on a drive (`C:\x`, `C:/x`, `\\?\C:\x` as
+`canonicalize` writes it, `/c/x` as Git Bash writes it) or relative to the working folder; refused
+before anything is looked up on disk: network and device paths (`\\server\share`, `//server/share`,
+`\\.\…`, `\\?\UNC\…`, `\\?\Volume{…}`), a path relative to a drive (`C:x`) or to the current drive
+(`\x`), a Git Bash folder that is not a drive (`/usr`, `/tmp`), and in any name a `:` (alternate
+data stream: `key.pem::$DATA` would open `key.pem`), a device name with or without extension
+(`CON`, `NUL.txt`, `COM1`, `LPT1`…), a trailing dot or space (`key.pem.` opens `key.pem`), a short
+(8.3) name (`KEYFIL~1.PEM`) and the characters Windows forbids in names. Readable folders are
+compared once resolved: the drive letter without case, the names as the disk wrote them (a
+folder can be case-sensitive); the exclusions are matched without case on every system, and on
+Windows against the file a name opens (`key.pem::$DATA` and `key.pem.` count as `key.pem`). A
+wildcard word holding `\` or a `:` outside its leading drive is refused.
 
 With `agent.use_skills`, the files of a skill or plugin are readable only where agents install
 them: under `~/.claude/skills`, `~/.claude/plugins`, `~/.agents/skills`, `~/.codex/skills` or

@@ -10,7 +10,8 @@ const SHELL_META: &[&str] = &[";", "&", ">", "<", "`", "\n", "\r"];
 
 /// Options that run a program or write a file, refused for every command even when an older
 /// user `policy.toml` does not list them. Under Claude Code, `grep` and `find` are ugrep and bfs
-/// (`--filter`, `--pager`, `--view`, `--save-config`, `-rm`).
+/// (`--filter`, `--pager`, `--view`, `--save-config`, `-rm`). Under Git Bash on Windows they are
+/// GNU grep and find, whose options that run a program or write a file are all in this list.
 const MANDATORY_DENIED_ARGUMENTS: &[&str] = &[
     "-exec",
     "-execdir",
@@ -41,8 +42,9 @@ const MANDATORY_DENIED_ARGUMENTS: &[&str] = &[
 /// check them.
 fn command_rules(name: &str, sub: &str) -> (&'static str, &'static [&'static str]) {
     match (name, sub) {
-        // `sort -o` writes a file; `git grep -O` opens the files with a program (`-1Osh`).
-        ("sort", _) => ("o", &["--files0-from"]),
+        // `sort -o` writes a file, `sort -T` its temporary files; `git grep -O` opens the files
+        // with a program (`-1Osh`).
+        ("sort", _) => ("oT", &["--files0-from", "--temporary-directory"]),
         ("wc", _) => ("", &["--files0-from"]),
         ("git", "grep") => ("O", &[]),
         // Options that follow symbolic links during a walk (reads outside the repositories).
@@ -202,11 +204,6 @@ fn shell_words(cmd: &str) -> Result<Vec<Vec<Word>>, String> {
     }
     parts.push(step);
     Ok(parts)
-}
-
-/// Does the word name a path to check even if it does not exist?
-fn looks_like_path(t: &str) -> bool {
-    t.starts_with('/') || t.starts_with('~') || has_parent_component(t)
 }
 
 pub(super) fn has_parent_component(t: &str) -> bool {
@@ -388,7 +385,7 @@ impl ReadOnlyPolicy {
     /// Operand: path checked if it looks like one or exists (symbolic links resolved), and named
     /// file or pattern (`.env`, `*.pem`, `HEAD:.env` for git) outside the exclusions.
     fn check_operand(&self, t: &str, git: bool, cwd: &Path) -> Result<(), String> {
-        if looks_like_path(t) || cwd.join(t).symlink_metadata().is_ok() {
+        if winpath::looks_like_path(winpath::HOST, t, git) || cwd.join(t).symlink_metadata().is_ok() {
             self.check_path(t, cwd)?;
         }
         let rev_path = if git { t.split_once(':').map(|(_, p)| p) } else { None };

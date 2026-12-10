@@ -424,8 +424,13 @@ fn options_that_run_or_write() {
             "find -L .",
             "find . -follow",
             "ls -LR",
+            "rg x | sort -T tmp",
+            "rg x | sort -rT.",
+            "rg x | sort --temporary-directory=tmp",
+            "rg x | sort --temp tmp",
         ],
     );
+    accepted(&p, cwd, &["rg x | sort -t, -k2", "rg x | sort -rn"]);
     let mut old = p.clone();
     old.base.denied_arguments = vec!["-exec".into()];
     refused(&old, cwd, &["rg --pre=sh x", "find . -delete"]);
@@ -434,6 +439,8 @@ fn options_that_run_or_write() {
 /// An option cannot be used to read outside the repositories: the value of any `--opt=value`
 /// is checked like an operand, and options that read a list of files to open are refused (the
 /// list may name any file, and its content is not checked).
+// Symbolic links need privileges on Windows.
+#[cfg(unix)]
 #[test]
 fn options_that_read_other_files() {
     let d = tempfile::tempdir().unwrap();
@@ -577,6 +584,8 @@ fn repository_exclusions() {
     accepted(&p, repo, &["rg CLE", "git log -p", "git diff", "git show HEAD", "grep -A2 -rn CLE src", "ls | grep env", "cat src/main.rs"]);
 }
 
+// Symbolic links need privileges on Windows.
+#[cfg(unix)]
 #[test]
 fn symlinks_and_working_folder() {
     let d = tempfile::tempdir().unwrap();
@@ -667,6 +676,8 @@ fn budget_held_under_parallel_calls() {
 
 /// A file is a skill's only under a folder where skills are installed: a `SKILL.md` anywhere
 /// else opens nothing, and the repository exclusions apply to a skill's files too.
+// Symbolic links need privileges on Windows.
+#[cfg(unix)]
 #[test]
 fn skill_files_readable_only_under_the_skill_roots() {
     let d = tempfile::tempdir().unwrap();
@@ -869,6 +880,8 @@ fn run_policy_file_over_its_bound_refuses_every_tool() {
 
 /// The shell expands an unquoted pattern before the command runs: every name it matches on
 /// disk is checked like a path written in full.
+// Symbolic links need privileges on Windows.
+#[cfg(unix)]
 #[test]
 fn wildcards_checked_against_the_disk() {
     let d = tempfile::tempdir().unwrap();
@@ -1042,4 +1055,223 @@ fn wildcard_walk_is_bounded() {
     }
     std::fs::create_dir_all(&deep).unwrap();
     assert!(walk(10_000, hour, &["**/x"]).unwrap_err().contains("trop profonds"));
+}
+
+// --- Windows paths (docs/spikes.md, S6). The rules are pure, so they run on every system. ---
+
+use super::winpath::{self, Flavour, WinPath, exclusion_view, parse_windows, relative_to_roots, wildcard_root};
+
+fn win(drive: Option<char>, parts: &[&str]) -> WinPath {
+    WinPath { drive, parts: parts.iter().map(|p| p.to_string()).collect() }
+}
+
+#[test]
+fn windows_paths_are_read_natively() {
+    let users = win(Some('C'), &["Users", "ann", "repo"]);
+    for text in [
+        r"C:\Users\ann\repo",
+        "c:/Users/ann/repo",
+        r"C:\Users\ann\repo\",
+        r"\\?\C:\Users\ann\repo",
+        "/c/Users/ann/repo",
+        r"C:/Users\.\ann/repo",
+    ] {
+        assert_eq!(parse_windows(text), Ok(users.clone()), "{text}");
+    }
+    assert_eq!(parse_windows("/d"), Ok(win(Some('D'), &[])));
+    assert_eq!(parse_windows(r"\\?\C:"), Ok(win(Some('C'), &[])));
+    assert_eq!(parse_windows(r"src\main.rs"), Ok(win(None, &["src", "main.rs"])));
+    assert_eq!(parse_windows(r"..\x"), Ok(win(None, &["..", "x"])));
+    assert_eq!(parse_windows("."), Ok(win(None, &[])));
+    assert_eq!(parse_windows(r"C:\a\b").map(|p| p.native()), Ok(r"C:\a\b".to_string()));
+    assert_eq!(parse_windows("/c").map(|p| p.native()), Ok(r"C:\".to_string()));
+    assert_eq!(parse_windows(".").map(|p| p.native()), Ok(".".to_string()));
+    // Names that only look like the refused ones.
+    for text in ["console.log", "nullable.rs", "com10", "auxiliary", "lpt", "src/~backup", "~", "a b.txt", "*.pem", "ke?.pem"] {
+        assert!(parse_windows(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn windows_paths_the_hook_cannot_check_are_refused() {
+    for text in [
+        // Network and device paths.
+        r"\\server\share\x",
+        "//server/share/x",
+        r"\/server/share",
+        r"\\.\pipe\x",
+        r"\\.\C:\x",
+        "//./C:/x",
+        r"\\?\UNC\server\share\x",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\x",
+        "//?/C:/x",
+        r"\\?\C:\a\..\b",
+        r"\\?\C:/a",
+        r"\\?\C:a",
+        // Relative to a drive or to the current drive; Git Bash folders that are not drives.
+        "C:x",
+        "C:",
+        r"\x",
+        "/",
+        "/usr/bin/cat",
+        "/tmp/x",
+        "/cygdrive/c/x",
+        "/1/x",
+        // Alternate data streams.
+        "key.pem::$DATA",
+        "key.pem:secret",
+        "key.pem:",
+        r"C:\repo\key.pem::$DATA",
+        r"C:\repo\certs:hidden\key.txt",
+        "/c/repo/key.pem:x",
+        // Device names, with or without extension, in any folder and any case.
+        "CON",
+        "nul",
+        "NUL.txt",
+        r"logs\com1.log",
+        "LPT9",
+        "COM¹",
+        "aux .txt",
+        "CONIN$",
+        r"C:\repo\clock$",
+        // Names Windows changes: trailing dot or space, short names.
+        "key.pem.",
+        "key.pem ",
+        r"secrets.\a.txt",
+        "KEYFIL~1.PEM",
+        r"C:\PROGRA~1\x",
+        // Characters Windows forbids in a name.
+        "a<b",
+        "a>b",
+        "a|b",
+        "a\"b",
+        "a\tb",
+        "a\u{0}b",
+    ] {
+        assert!(parse_windows(text).is_err(), "{text:?} should be refused");
+    }
+}
+
+#[test]
+fn windows_paths_are_matched_against_the_readable_folders() {
+    let roots = [r"\\?\C:\Users\ann\repo", r"D:\work\notes"];
+    let rel = |p: &str| relative_to_roots(p, &roots);
+    assert_eq!(rel(r"\\?\C:\Users\ann\repo\src\a.rs"), Ok(Some("src/a.rs".into())));
+    assert_eq!(rel(r"\\?\c:\Users\ann\repo\src\a.rs"), Ok(Some("src/a.rs".into())), "drive letter without case");
+    assert_eq!(rel(r"\\?\C:\Users\ann\repo"), Ok(Some(String::new())));
+    assert_eq!(rel(r"\\?\D:\work\notes\x.md"), Ok(Some("x.md".into())));
+    assert_eq!(rel(r"C:\Users\ann\repo\src\..\..\other\x"), Ok(None), "`..` leaves the folder");
+    assert_eq!(rel(r"\\?\C:\Users\ann\repository\x"), Ok(None), "a name is not a prefix");
+    assert_eq!(rel(r"\\?\D:\Users\ann\repo\x"), Ok(None), "another drive");
+    // Names are compared as the disk wrote them: a folder can be case-sensitive on Windows.
+    assert_eq!(rel(r"\\?\C:\Users\ann\REPO\x"), Ok(None));
+    assert!(rel(r"\\?\UNC\server\share\repo\x").is_err());
+    assert!(rel(r"src\a.rs").is_err(), "not absolute once resolved");
+    // A network root holds nothing.
+    assert_eq!(relative_to_roots(r"\\?\C:\x", &[r"\\?\UNC\server\share"]), Ok(None));
+}
+
+/// The hole the spike found: an alternate data stream opens the file it belongs to, so its name
+/// must not slip past an exclusion such as `*.pem`.
+#[test]
+fn windows_alternate_data_streams_do_not_bypass_the_exclusions() {
+    let excluded = |rel: &str| ["*.pem", "secrets/**", ".env*"].iter().any(|p| exclude_match(p, &exclusion_view(Flavour::Windows, rel)));
+    for rel in ["key.pem::$DATA", "certs/key.pem:x", r"certs\key.pem", "key.pem.", "key.pem ", r"secrets\a.txt", ".env:$DATA", "KEY.PEM"] {
+        assert!(excluded(rel), "{rel} should be excluded");
+    }
+    assert!(!excluded("src/main.rs"));
+    // On macOS and Linux `key.pem:x` is another file, and the text is left as it is.
+    assert_eq!(exclusion_view(Flavour::Posix, "key.pem:x"), "key.pem:x");
+    // And the path itself is refused before any exclusion is looked at.
+    assert!(parse_windows("key.pem::$DATA").is_err());
+}
+
+#[test]
+fn windows_words_that_name_a_path() {
+    let path = |t: &str, git: bool| winpath::looks_like_path(Flavour::Windows, t, git);
+    for t in [r"C:\x", "c:/x", r"src\a.rs", r"\\server\share", "//server/share", "key.pem::$DATA", "/c/x", "~/x", "../x"] {
+        assert!(path(t, false), "{t}");
+    }
+    assert!(path(r"C:\x", true));
+    assert!(!path("HEAD:src/a.rs", true), "a git revision and path");
+    assert!(!path("src/a.rs", false));
+    assert!(!winpath::looks_like_path(Flavour::Posix, "key.pem::$DATA", false));
+    assert!(!winpath::looks_like_path(Flavour::Posix, r"src\a.rs", false));
+}
+
+#[test]
+fn windows_wildcards_start_at_their_drive() {
+    let root = |w: &str| wildcard_root(&w.split('/').collect::<Vec<_>>());
+    assert_eq!(root("C:/repo/*.rs"), Ok(Some((r"C:\".into(), 1))));
+    assert_eq!(root("/c/repo/*.rs"), Ok(Some((r"C:\".into(), 2))));
+    assert_eq!(root("src/*.rs"), Ok(None));
+    assert_eq!(root("/usr/*"), Ok(None), "refused by the check of its fixed part");
+    for w in [r"src\*.rs", r"C:\repo\*", "C:*", "src/key.pem:*", "*:$DATA", "/c/repo/*:x"] {
+        assert!(root(w).is_err(), "{w} should be refused");
+    }
+}
+
+/// The same rules wired to the hook, against the disk (Windows only).
+#[cfg(windows)]
+#[test]
+fn windows_paths_against_the_disk() {
+    let d = tempfile::tempdir().unwrap();
+    // Long names (the temporary folder may be given in short names).
+    let canonical = d.path().canonicalize().unwrap();
+    let plain = canonical.to_str().unwrap().trim_start_matches(r"\\?\").to_string();
+    let repo = PathBuf::from(&plain);
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src").join("a.rs"), "x").unwrap();
+    std::fs::write(repo.join("key.pem"), "x").unwrap();
+    let mut p = pol(&repo);
+    p.exclude_globs = vec!["*.pem".into()];
+    let read = |f: &str| p.decide("Read", &json!({ "file_path": f }), &repo);
+    let slashes = plain.replace('\\', "/");
+    let msys = format!("/{}{}", plain[..1].to_lowercase(), &slashes[2..]);
+    let lower_drive = format!("{}{}", plain[..1].to_lowercase(), &plain[1..]);
+    for f in [
+        format!(r"{plain}\src\a.rs"),
+        format!("{slashes}/src/a.rs"),
+        format!(r"\\?\{plain}\src\a.rs"),
+        format!(r"{lower_drive}\src\a.rs"),
+        format!("{msys}/src/a.rs"),
+        r"src\a.rs".to_string(),
+    ] {
+        assert_eq!(read(&f), Decision::Allow, "{f}");
+    }
+    for f in [
+        format!(r"{plain}\key.pem"),
+        format!(r"{plain}\KEY.PEM"),
+        format!(r"{plain}\key.pem::$DATA"),
+        format!(r"{plain}\key.pem:x"),
+        format!(r"{plain}\key.pem."),
+        format!(r"{plain}\NUL"),
+        format!(r"{plain}\..\outside.txt"),
+        r"\\localhost\C$\Windows\win.ini".to_string(),
+        r"C:\Windows\win.ini".to_string(),
+        "/usr/bin/cat".to_string(),
+    ] {
+        assert!(matches!(read(&f), Decision::Deny(_)), "{f} should be refused");
+    }
+    accepted(&p, &repo, &["cat src/a.rs", r"cat 'src\a.rs'", &format!("cat '{plain}\\src\\a.rs'"), "rg x src", "cat src/*.rs"]);
+    refused(
+        &p,
+        &repo,
+        &[
+            "cat key.pem",
+            "cat 'key.pem::$DATA'",
+            "cat key.pem.",
+            "cat ke?.pem",
+            "cat NUL",
+            "cat /usr/bin/x",
+            "cat /c/Windows/win.ini",
+            r"cat 'C:\Windows\win.ini'",
+            "rg x '//localhost/C$/Windows'",
+            r"cat '\\.\pipe\x'",
+            &format!("cat {msys}/k*"),
+        ],
+    );
+    // A working folder on a network share is refused before it is looked up.
+    refused(&p, Path::new(r"\\localhost\C$"), &["rg x"]);
 }

@@ -282,7 +282,8 @@ The hook's path checks (`policy/paths.rs`, `shell.rs`) are POSIX-only. Most mism
 refused (fail closed), with one real hole to close before shipping: an NTFS alternate data stream
 (`key.pem::$DATA`) would slip past an exclusion such as `*.pem`. The Windows path layer (drive
 letters, `\\?\` and MSYS paths, UNC and device names, case-insensitive roots, `:` refused after the
-drive) is the biggest item of this area.
+drive) is the biggest item of this area. Done in #966: `policy/winpath.rs` and `docs/adapters.md`; its
+tests still have to run on a Windows CI job.
 
 ### Installer, signing and updates
 
