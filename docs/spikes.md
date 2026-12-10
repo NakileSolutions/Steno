@@ -164,8 +164,9 @@ Two points must be settled **before** step 2 starts, because each one can stop i
    device, which also records every other app's sound (notifications, music) into the "them"
    channel. Check on a real Windows 11 machine during a Teams call: if the fallback is the only
    way, decide whether that is acceptable for Teams, Sténo's main call app.
-2. **A code-signing identity.** An unsigned installer for an app that records audio is not
-   realistic (Defender, SmartScreen, Smart App Control). Azure Artifact Signing (about $10 a month)
+2. **A code-signing identity** (decided on 10 December 2026, `docs/decisions.md` D-005: the
+   Windows version is first published as an unsigned preview). An unsigned installer is warned
+   about or blocked (SmartScreen, Defender, Smart App Control). Azure Artifact Signing (about $10 a month)
    accepts organisations in the EU, but individuals only in the US and Canada; a commercial OV
    certificate costs about $200–400 a year plus a hardware or cloud key; SignPath Foundation is
    free for open-source projects but signs in its own name. Validation takes days to weeks.

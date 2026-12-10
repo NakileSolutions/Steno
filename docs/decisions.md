@@ -202,3 +202,46 @@ is processed. Other local tools offer playback synced with the transcript (#943)
 ### Related
 
 Issue #943, pull request #562 (merging a `.steno` file). Decided by the maintainer.
+
+---
+
+## D-005 — Windows is first distributed as an unsigned preview
+
+- **Date**: 2026-12-10
+- **Status**: accepted
+
+### Context
+
+The Windows spike (`docs/spikes.md`, S6, issue #946) made a code-signing identity a gate for
+step 2 (issue #959): without an Authenticode signature, SmartScreen warns before the installer
+runs, Defender may flag it, and Smart App Control on Windows 11 may block it. The options found
+were Azure Artifact Signing (paid, an organisation in the EU), a commercial OV certificate
+(paid, yearly) and SignPath Foundation (free for open source, but for established projects).
+The maintainer does not want to pay for a certificate for now, and the project is not yet
+established enough for SignPath Foundation.
+
+### Decision
+
+1. The Windows version is published as a **preview**, with an installer that carries **no
+   Authenticode signature**, until a signing option fits.
+2. Its authenticity rests, as for the other systems, on the release key: `SHA256SUMS` is signed
+   by the maintainer (`scripts/sign-release.sh`), the packages are attested by GitHub, and
+   neither the first install nor an in-app update runs an installer whose hash and signature
+   were not checked.
+3. The release notes and the installation docs say that the installer is unsigned, show what
+   SmartScreen displays and how to go on, and say that Smart App Control may refuse it.
+4. Issue #959 is postponed, not dropped: signing is reconsidered when the budget or the
+   project's standing allows it.
+
+### Consequences
+
+- Issue #971 (installer, updates, release job): no `signCommand` and no Authenticode check of
+  the downloaded installer; the hash and `SHA256SUMS.sig` checks stay mandatory.
+- In the pull request that publishes the first Windows package: a Windows paragraph in
+  `SECURITY.md` → *Signing*, a Windows section in the installation part of `README.md` and
+  `README.fr.md`, and the preview label in the release notes.
+- Users must accept SmartScreen's warning once per installer; nothing changes on macOS or Linux.
+
+### Related
+
+Issues #946, #959, #971; `docs/spikes.md`, S6. Decided by the maintainer.
