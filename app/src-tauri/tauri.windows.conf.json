@@ -32,5 +32,29 @@
         "shadow": false
       }
     ]
+  },
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE.md": "NOTICE.md"
+    },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "languages": [
+          "English",
+          "French"
+        ]
+      }
+    }
   }
 }

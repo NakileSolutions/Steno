@@ -8,6 +8,8 @@
 //!   version installée, déjà vérifiée) télécharge le paquet de la release, vérifie son
 //!   attestation GitHub (dépôt, workflow de release, tag) et l'installe ; sur macOS, l'app est
 //!   signée sur place avec l'identité locale « Steno Local Signing 2 ».
+//!   On Windows, the core downloads and verifies the NSIS installer itself, and runs it once the
+//!   app has quit (`updates/windows.rs`).
 //!
 //! L'app installée est remplacée à la fin seulement : un échec laisse la version courante en
 //! place. Le redémarrage reste à l'initiative de l'utilisateur (jamais pendant une réunion).
@@ -23,10 +25,12 @@ mod sshsig;
 #[cfg(test)]
 mod tests;
 mod verify;
+mod windows;
 
 pub(crate) use explain::{install_blocker, prebuilt_blocker};
 pub(crate) use install::{install, missing_tools};
 pub(crate) use verify::{source_dir, verify_tag};
+pub(crate) use windows::launch_staged;
 
 use crate::core::Inner;
 use crate::events::CoreEvent;

@@ -8,14 +8,15 @@
 #
 # Steps (nothing is uploaded until every check passes):
 #   1. the tag vX.Y.Z is signed by a key from crates/steno-core/release-signers (read from main);
-#   2. the release is still a draft and holds both packages and their attestations;
+#   2. the release is still a draft and holds both packages and their attestations (and the
+#      Windows installer's, when the draft has it: repository variable WINDOWS_RELEASE);
 #   3. each package was built by .github/workflows/release.yml from this tag (attestation);
-#   4. SHA256SUMS lists both packages and install.sh, taken from the signed tag (not from main
-#      or the working tree), signed with `ssh-keygen -Y sign -n steno-release`; the signature is
-#      checked against release-signers, and against the keys that install.sh carries, before
-#      upload;
-#   5. install.sh, SHA256SUMS and SHA256SUMS.sig go on the draft, then the release is published
-#      (and becomes immutable).
+#   4. SHA256SUMS lists the packages and install.sh (and install.ps1 with the Windows
+#      installer), taken from the signed tag (not from main or the working tree), signed with
+#      `ssh-keygen -Y sign -n steno-release`; the signature is checked against release-signers,
+#      and against the keys that install.sh (and install.ps1) carry, before upload;
+#   5. install.sh (install.ps1), SHA256SUMS and SHA256SUMS.sig go on the draft, then the release
+#      is published (and becomes immutable).
 #
 # The key can be a private key file, or a public key whose private half is in the SSH agent
 # (hardware key, Secretive, 1Password…). Needs gh (signed in), git, ssh-keygen, shasum or
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --key) [ $# -ge 2 ] || fail "--key needs a path"; KEY=$2; shift 2 ;;
     --yes) YES=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) fail "unknown option: $1" ;;
     *) [ -z "$VERSION" ] || fail "one version only"; VERSION=${1#v}; shift ;;
   esac
@@ -83,6 +84,13 @@ DRAFT=$(gh release view "$TAG" -R "$REPO" --json isDraft --jq .isDraft 2>/dev/nu
 [ "$DRAFT" = true ] || fail "release $TAG is already published: it cannot be signed any more. Release the next version."
 PACKAGES="Steno-$VERSION-macos-arm64.tar.gz steno_${VERSION}_amd64.deb"
 ASSETS=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name')
+# The Windows installer, when the workflow built it (repository variable WINDOWS_RELEASE,
+# RELEASING.md): signed with the rest, and install.ps1 with it. It is checked like the others.
+WINDOWS=0
+if echo "$ASSETS" | grep -qxF "Steno-$VERSION-windows-x64-setup.exe"; then
+  WINDOWS=1
+  PACKAGES="$PACKAGES Steno-$VERSION-windows-x64-setup.exe"
+fi
 for f in $PACKAGES; do
   for a in "$f" "$f.sigstore.json"; do
     echo "$ASSETS" | grep -qxF "$a" || fail "$a is missing from the draft: wait for the workflow, or re-run its failed jobs."
@@ -109,6 +117,13 @@ printf '%s  %s\n' "$(sha256 "$TMP/install.sh")" install.sh >> "$TMP/SHA256SUMS"
 awk '/^RELEASE_SIGNERS=\047/ { on = 1; sub(/^RELEASE_SIGNERS=\047/, "") }
   on { last = sub(/\047$/, ""); print; if (last) exit }' "$TMP/install.sh" > "$TMP/installer-signers"
 [ -s "$TMP/installer-signers" ] || fail "no RELEASE_SIGNERS in the install.sh of $TAG."
+if [ "$WINDOWS" = 1 ]; then
+  # The Windows installer script of this version, from the same tag, and the keys it carries.
+  git show "refs/tags/$TAG:scripts/install.ps1" > "$TMP/install.ps1" || fail "$TAG has no scripts/install.ps1."
+  printf '%s  %s\n' "$(sha256 "$TMP/install.ps1")" install.ps1 >> "$TMP/SHA256SUMS"
+  sed -n "s/^\$ReleaseSigners = '\(.*\)'\$/\1/p" "$TMP/install.ps1" > "$TMP/ps1-signers"
+  [ -s "$TMP/ps1-signers" ] || fail "no \$ReleaseSigners in the install.ps1 of $TAG."
+fi
 
 # 4. Sign. A literal key in git's config (`key::ssh-…` or `ssh-…`) is written to a file:
 # ssh-keygen then signs with the agent.
@@ -145,12 +160,23 @@ signed_by() {
 signed_by "$TMP/release-signers" || fail "the signature does not match any key in release-signers: wrong key? Nothing was uploaded."
 # Against the keys this release's installer carries: otherwise it could not install it.
 signed_by "$TMP/installer-signers" || fail "the install.sh of $TAG does not trust this key: nothing was uploaded."
+if [ "$WINDOWS" = 1 ]; then
+  signed_by "$TMP/ps1-signers" || fail "the install.ps1 of $TAG does not trust this key: nothing was uploaded."
+  say "Signature OK. The install.ps1 of this release trusts:"
+  grep -v '^#' "$TMP/ps1-signers" | awk 'NF' | sed 's/^/  /'
+fi
 say "Signature OK. The install.sh of this release trusts:"
 grep -v '^#' "$TMP/installer-signers" | awk 'NF' | sed 's/^/  /'
 
 # 5. Upload, then publish.
-gh release upload --clobber "$TAG" -R "$REPO" "$TMP/install.sh" "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"
-say "install.sh, SHA256SUMS and SHA256SUMS.sig are on the draft."
+set -- "$TMP/install.sh"
+[ "$WINDOWS" = 1 ] && set -- "$@" "$TMP/install.ps1"
+gh release upload --clobber "$TAG" -R "$REPO" "$@" "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig"
+if [ "$WINDOWS" = 1 ]; then
+  say "install.sh, install.ps1, SHA256SUMS and SHA256SUMS.sig are on the draft."
+else
+  say "install.sh, SHA256SUMS and SHA256SUMS.sig are on the draft."
+fi
 if [ "$YES" != 1 ]; then
   printf 'Publish Sténo %s now? The release becomes immutable. [y/N] ' "$VERSION"
   read -r answer < /dev/tty || answer=""

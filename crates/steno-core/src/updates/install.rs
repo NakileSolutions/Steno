@@ -98,15 +98,28 @@ pub(crate) async fn install(inner: Arc<Inner>, prebuilt: bool) -> Result<()> {
     .context("installation interrompue")?;
     match res {
         Ok(()) => {
+            // Windows: the verified installer is staged, and runs when Sténo quits or restarts.
+            let staged = cfg!(windows);
             i.set_update(|u| {
                 u.state = "installed".into();
-                u.message = Some(format!("Sténo {version} est installé : redémarrez pour l'utiliser."));
+                u.message = Some(if staged {
+                    format!("Sténo {version} est prêt : redémarrez Sténo pour l'installer.")
+                } else {
+                    format!("Sténo {version} est installé : redémarrez pour l'utiliser.")
+                });
             });
-            i.emit(CoreEvent::Notify {
-                title: if i.lang() == "en" { format!("Sténo {version} is installed") } else { format!("Sténo {version} est installé") },
-                body: i.tr("Redémarrez Sténo pour utiliser la nouvelle version.", "Restart Sténo to use the new version."),
-                route: Some("/settings?section=updates".into()),
-            });
+            let title = match (i.lang() == "en", staged) {
+                (true, true) => format!("Sténo {version} is ready to install"),
+                (true, false) => format!("Sténo {version} is installed"),
+                (false, true) => format!("Sténo {version} est prêt à installer"),
+                (false, false) => format!("Sténo {version} est installé"),
+            };
+            let body = if staged {
+                i.tr("Redémarrez Sténo pour installer la nouvelle version.", "Restart Sténo to install the new version.")
+            } else {
+                i.tr("Redémarrez Sténo pour utiliser la nouvelle version.", "Restart Sténo to use the new version.")
+            };
+            i.emit(CoreEvent::Notify { title, body, route: Some("/settings?section=updates".into()) });
             Ok(())
         }
         Err(e) => {
@@ -234,9 +247,14 @@ fn shown(cmd: &std::process::Command) -> String {
 }
 
 /// Installs the verified prebuilt package of `version` with the embedded install script; the
-/// script's output goes to `log`. Nothing is installed if the attestation check fails.
+/// script's output goes to `log`. Nothing is installed if the signature or hash check fails.
+/// On Windows, verifies and stages the release's installer instead ([`windows::stage`]).
 fn run_prebuilt(version: &str, log: &Path) -> Result<()> {
     use std::io::Write;
+    // No `/bin/sh` on Windows: the core verifies the installer itself and stages it.
+    if cfg!(windows) {
+        return windows::stage(version, log);
+    }
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
     writeln!(f, "\n=== {} : installation de la version précompilée {version} ===", crate::now_iso())?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);

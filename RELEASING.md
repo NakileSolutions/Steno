@@ -75,6 +75,38 @@ public API, every 6 hours) and offer to install it:
    `SHA256SUMS` / `SHA256SUMS.sig` are there, and the notes read well. The notes are shown in Settings → Updates; edit them on GitHub if
    needed (the text can change, the files and the tag cannot).
 
+## Windows package (off for now)
+
+The workflow can also build `Steno-X.Y.Z-windows-x64-setup.exe`, a per-user NSIS installer
+(`app/src-tauri/tauri.windows.conf.json`; issue #971) that installs into
+`%LOCALAPPDATA%\Programs\Steno`, outside Sténo's data folder (`app/src-tauri/windows/installer-hooks.nsh`). Its `windows` job is **off**: it runs only
+when the repository variable `WINDOWS_RELEASE` is `true`. Releases go on without it meanwhile,
+exactly as described above. The installer carries **no Authenticode signature**
+(`docs/decisions.md`, D-005): like the other packages, it is attested and listed in the signed
+`SHA256SUMS`, and `scripts/install.ps1` and the in-app update refuse it unless the signature and
+the hash check out.
+
+To turn it on, in this order:
+
+1. The Windows audio sidecar exists (#961): the job builds it (`cargo build -p
+   steno-audio-windows`, copied to `binaries/steno-audio-<triple>.exe`); adjust those two lines to
+   its real crate and binary names. Try the job first from a pull request: with the variable on,
+   the dry run builds, installs silently, starts and uninstalls the installer on a Windows runner.
+2. The pull request that publishes the first Windows package adds what D-005 asks: a Windows
+   paragraph in `SECURITY.md` → *Signing*, a Windows section in the installation part of
+   `README.md` and `README.fr.md` (what SmartScreen shows and how to go on, Smart App Control may
+   refuse it, `install.ps1`), and the preview label in the release notes.
+3. Turn the variable on (repository administrators): Settings → Secrets and variables → Actions →
+   Variables, or `gh variable set WINDOWS_RELEASE --body true -R NakileSolutions/Steno`.
+
+From then on, `attach` and `draft-complete` require the Windows installer and its attestation
+like the other two packages, and `scripts/sign-release.sh` signs it with the rest: when the draft
+holds it, `SHA256SUMS` also lists it and the tag's `install.ps1` (attached to the release), and the
+script checks that `install.ps1` trusts the signing key. To stop publishing it, set the variable
+to anything else; installed Windows apps then see no update for that version (no installer to
+download). Once Windows is published for good, make the installer mandatory in
+`sign-release.sh` (move it into `PACKAGES`).
+
 ## If something fails
 
 - **A package job fails**: the release stays an unpublished draft that users never see, with no
@@ -145,5 +177,6 @@ Without `--bundle`, `gh` fetches the attestation from GitHub instead.
   try a risky change first, point them to the packages its pull request's CI builds (the
   unsigned `.deb` artifact, kept a week; `scripts/install.sh` does not install it), then
   release `X.Y.Z` once they are happy.
-- Prebuilt packages exist for Apple Silicon Macs and Debian / Ubuntu amd64 only. Other
+- Prebuilt packages exist for Apple Silicon Macs and Debian / Ubuntu amd64 only (Windows x64:
+  not published yet, see "Windows package" above). Other
   machines (Intel Macs, arm64 Linux, other distributions) build from source.

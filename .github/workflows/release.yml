@@ -6,7 +6,9 @@ name: Release
 #     ad hoc signed here; the installer re-signs it on the user's Mac with the local
 #     "Steno Local Signing 2" identity (scripts/local-signing.sh), so macOS keeps its permissions;
 #   - steno_X.Y.Z_amd64.deb: the Debian / Ubuntu package, built on the oldest supported system
-#     (Ubuntu 22.04): it runs on systems with the same glibc or a newer one, not an older one.
+#     (Ubuntu 22.04): it runs on systems with the same glibc or a newer one, not an older one;
+#   - Steno-X.Y.Z-windows-x64-setup.exe: the Windows installer, only when the repository variable
+#     WINDOWS_RELEASE is "true" (off for now: see the `windows` job and RELEASING.md).
 # Each file gets a GitHub artifact attestation (build provenance), attached as
 # <file>.sigstore.json.
 # The jobs that build run third-party code (dependencies and their build scripts) with a
@@ -233,11 +235,124 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  # Windows installer (issue #971): Steno-X.Y.Z-windows-x64-setup.exe, a per-user NSIS installer
+  # (app/src-tauri/tauri.windows.conf.json) with the audio sidecar, the local AI helper and the
+  # `steno` CLI.
+  # OFF BY DEFAULT: it runs only when the repository variable WINDOWS_RELEASE is "true"
+  # (RELEASING.md, "Windows package"). Keep it off until the Windows audio sidecar exists (#961:
+  # this job builds it, and fails without it) and until the pull request that publishes the first
+  # Windows package adds the Windows docs (SECURITY.md, README.md, README.fr.md) and the preview
+  # label of the release notes (docs/decisions.md, D-005). When it is on, `attach` and
+  # `draft-complete` require its package like the other two.
+  # The installer carries no Authenticode signature (D-005: no signCommand). Like the other
+  # packages, it is attested here and listed in the SHA256SUMS the maintainer signs; install.ps1
+  # and the in-app update refuse it unless both check out.
+  windows:
+    name: Windows installer (x64)
+    needs: release
+    if: ${{ !cancelled() && vars.WINDOWS_RELEASE == 'true' && (needs.release.result == 'success' || github.event_name == 'pull_request') }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha256: ${{ steps.pkg.outputs.sha256 }}
+    steps:
+      # Git for Windows checks text files out with CRLF line endings; the packaged files keep LF.
+      - name: Check out with LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.100.1" # exact version, bumped on purpose: CONTRIBUTING.md
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # The newest 26.x, not the one cached on the runner: security releases apply at once.
+          node-version: 26
+          check-latest: true
+      - name: Build the audio sidecar, the local AI helper and the CLI
+        run: |
+          TRIPLE=$(rustc -vV | sed -n 's/host: //p')
+          mkdir -p app/src-tauri/binaries
+          # The Windows audio sidecar (#961). Adjust the crate and binary names to the sidecar's
+          # when it lands.
+          cargo build --release -p steno-audio-windows --locked
+          cp target/release/steno-audio-windows.exe "app/src-tauri/binaries/steno-audio-$TRIPLE.exe"
+          # The same CPU flags as `make llm` (AVX2 CPUs, 2013 and later).
+          GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON \
+            cargo build --release -p steno-llm --locked
+          cp target/release/steno-llm-runner.exe "app/src-tauri/binaries/steno-llm-$TRIPLE.exe"
+          cargo build --release -p steno-cli --locked
+      - name: Build the installer
+        run: |
+          (cd app/ui && npm ci)
+          # The CLI goes next to the app. Only here, not in tauri.windows.conf.json: a build of the
+          # app alone (CI, development) has no release CLI to bundle.
+          cd app && ui/node_modules/.bin/tauri build --bundles nsis \
+            --config '{"bundle":{"resources":{"../../target/release/steno.exe":"steno.exe"}}}' -- --locked
+      - name: Installer installs silently per user, its programs start, and it uninstalls
+        id: pkg
+        env:
+          # Git Bash would turn `/S` into a Windows path.
+          MSYS_NO_PATHCONV: "1"
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # Tauri names it after the product (Steno_X.Y.Z_x64-setup.exe); the release asset is
+          # the name install.ps1 and the in-app update download.
+          FILE="dist/Steno-$VERSION-windows-x64-setup.exe"
+          mkdir -p dist
+          SETUP=(target/release/bundle/nsis/*-setup.exe)
+          test "${#SETUP[@]}" = 1 && test -f "${SETUP[0]}" || { echo "::error::expected one NSIS installer, found: ${SETUP[*]}"; exit 1; }
+          cp "${SETUP[0]}" "$FILE"
+          LOCAL="$(cygpath -u "$LOCALAPPDATA")"
+          # Sténo's data folder (paths.rs) with a user's file in it: no install, update or
+          # uninstall may touch it (app/src-tauri/windows/installer-hooks.nsh).
+          DATA="$LOCAL/Steno"
+          mkdir -p "$DATA/models"
+          echo "planted by the release smoke test" > "$DATA/models/keep-me.txt"
+          PLANTED=$(sha256sum "$DATA/models/keep-me.txt")
+          # As install.ps1 and the in-app update run it: silent, per user, no administrator.
+          "./$FILE" /S
+          DIR="$LOCAL/Programs/Steno"
+          for F in steno-app.exe steno-audio.exe steno-llm.exe steno.exe uninstall.exe LICENSE NOTICE.md; do
+            test -f "$DIR/$F" || { echo "::error::$F is missing from the installed app ($DIR)"; exit 1; }
+            test ! -e "$DATA/$F" || { echo "::error::$F was installed into the data folder ($DATA)"; exit 1; }
+          done
+          "$DIR/steno-app.exe" --version && "$DIR/steno-audio.exe" --version && "$DIR/steno-llm.exe" --version
+          "$DIR/steno.exe" --help >/dev/null
+          # Installing again over it (an update) keeps the folder.
+          "./$FILE" /S
+          test -f "$DIR/steno-app.exe" && test ! -e "$DATA/steno-app.exe" \
+            || { echo "::error::a second install did not go to $DIR"; exit 1; }
+          # The uninstaller copies itself elsewhere and returns at once: wait for it.
+          "$DIR/uninstall.exe" /S
+          for _ in $(seq 60); do test -f "$DIR/steno-app.exe" || break; sleep 2; done
+          test ! -f "$DIR/steno-app.exe" || { echo "::error::the silent uninstall left the app in place"; exit 1; }
+          echo "$PLANTED" | sha256sum --check --strict \
+            || { echo "::error::the silent uninstall touched the data folder ($DATA)"; exit 1; }
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$FILE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Hand the package over to the next job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: steno-windows
+          path: ${{ steps.pkg.outputs.file }}
+          if-no-files-found: error
+          # "Re-run all jobs" uploads the same name again.
+          overwrite: true
+          retention-days: 7
+
   # The same hand-over as `attach`, for the dry run: it has nothing to attest or attach.
   handoff:
     name: Packages handed over (dry run)
-    needs: [macos, linux]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    needs: [macos, linux, windows]
+    # The Windows package is needed when WINDOWS_RELEASE is on, and only then.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.macos.result == 'success' && needs.linux.result == 'success' && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && vars.WINDOWS_RELEASE != 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -251,22 +366,36 @@ jobs:
         with:
           name: steno-deb
           path: dist/linux
+      - if: needs.windows.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-windows
+          path: dist/windows
       # An artifact can be replaced by any job of the run; a job output cannot.
       - name: Each package is the one its build job produced
         env:
           MACOS_SHA256: ${{ needs.macos.outputs.sha256 }}
           LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+          WINDOWS: ${{ needs.windows.result == 'success' }}
+          WINDOWS_SHA256: ${{ needs.windows.outputs.sha256 }}
         run: |
-          printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
-            "$LINUX_SHA256" dist/linux/steno_*_amd64.deb | sha256sum --check --strict
+          if [ "$WINDOWS" = true ] && [ -z "$WINDOWS_SHA256" ]; then echo "::error::no hash from the windows job"; exit 1; fi
+          {
+            printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
+              "$LINUX_SHA256" dist/linux/steno_*_amd64.deb
+            if [ "$WINDOWS" = true ]; then
+              printf '%s  %s\n' "$WINDOWS_SHA256" dist/windows/Steno-*-windows-x64-setup.exe
+            fi
+          } | sha256sum --check --strict
 
   # The only job that can attest, and with `release` and `draft-complete` one of the three that
   # can write to the release. It checks nothing out and runs no code from the repository or its
   # dependencies.
   attach:
     name: Attest and attach to the draft
-    needs: [release, macos, linux]
-    if: github.event_name == 'push'
+    needs: [release, macos, linux, windows]
+    # The Windows package is needed when WINDOWS_RELEASE is on, and only then.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && vars.WINDOWS_RELEASE != 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -282,14 +411,27 @@ jobs:
         with:
           name: steno-deb
           path: dist/linux
+      - if: needs.windows.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steno-windows
+          path: dist/windows
       # An artifact can be replaced by any job of the run; a job output cannot.
       - name: Each package is the one its build job produced
         env:
           MACOS_SHA256: ${{ needs.macos.outputs.sha256 }}
           LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+          WINDOWS: ${{ needs.windows.result == 'success' }}
+          WINDOWS_SHA256: ${{ needs.windows.outputs.sha256 }}
         run: |
-          printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
-            "$LINUX_SHA256" dist/linux/steno_*_amd64.deb | sha256sum --check --strict
+          if [ "$WINDOWS" = true ] && [ -z "$WINDOWS_SHA256" ]; then echo "::error::no hash from the windows job"; exit 1; fi
+          {
+            printf '%s  %s\n' "$MACOS_SHA256" dist/macos/Steno-*-macos-arm64.tar.gz \
+              "$LINUX_SHA256" dist/linux/steno_*_amd64.deb
+            if [ "$WINDOWS" = true ]; then
+              printf '%s  %s\n' "$WINDOWS_SHA256" dist/windows/Steno-*-windows-x64-setup.exe
+            fi
+          } | sha256sum --check --strict
       - name: Attest build provenance (macOS)
         id: attest-macos
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -300,38 +442,56 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/linux/steno_*_amd64.deb
+      - name: Attest build provenance (Windows)
+        id: attest-windows
+        if: needs.windows.result == 'success'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/windows/Steno-*-windows-x64-setup.exe
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           MACOS_BUNDLE: ${{ steps.attest-macos.outputs.bundle-path }}
           LINUX_BUNDLE: ${{ steps.attest-linux.outputs.bundle-path }}
+          WINDOWS: ${{ needs.windows.result == 'success' }}
+          WINDOWS_BUNDLE: ${{ steps.attest-windows.outputs.bundle-path }}
         run: |
-          # The exact names of this tag: scripts/sign-release.sh and install.sh expect them.
+          # The exact names of this tag: scripts/sign-release.sh, install.sh and install.ps1 expect them.
           V="${GITHUB_REF_NAME#v}"
           MACOS="dist/macos/Steno-$V-macos-arm64.tar.gz"
           LINUX="dist/linux/steno_${V}_amd64.deb"
           cp "$MACOS_BUNDLE" "$MACOS.sigstore.json"
           cp "$LINUX_BUNDLE" "$LINUX.sigstore.json"
-          gh release upload --clobber "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
-            "$MACOS" "$MACOS.sigstore.json" "$LINUX" "$LINUX.sigstore.json"
+          set -- "$MACOS" "$MACOS.sigstore.json" "$LINUX" "$LINUX.sigstore.json"
+          if [ "$WINDOWS" = true ]; then
+            WINDOWS_FILE="dist/windows/Steno-$V-windows-x64-setup.exe"
+            cp "$WINDOWS_BUNDLE" "$WINDOWS_FILE.sigstore.json"
+            set -- "$@" "$WINDOWS_FILE" "$WINDOWS_FILE.sigstore.json"
+          fi
+          gh release upload --clobber "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" "$@"
 
   draft-complete:
     name: Draft ready to sign
     needs: [release, attach]
-    if: github.event_name == 'push'
+    # `attach` may follow a skipped `windows` job: without a status function, this job would be
+    # skipped with it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.release.result == 'success' && needs.attach.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       # Draft releases are only listed for tokens with write access.
       contents: write
     steps:
-      - name: Both packages and their attestations are on the draft
+      - name: Every package and its attestation are on the draft
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS: ${{ vars.WINDOWS_RELEASE == 'true' }}
         run: |
           V="${GITHUB_REF_NAME#v}"
           ASSETS=$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          for f in "Steno-$V-macos-arm64.tar.gz" "steno_${V}_amd64.deb"; do
+          set -- "Steno-$V-macos-arm64.tar.gz" "steno_${V}_amd64.deb"
+          if [ "$WINDOWS" = true ]; then set -- "$@" "Steno-$V-windows-x64-setup.exe"; fi
+          for f in "$@"; do
             for a in "$f" "$f.sigstore.json"; do
               echo "$ASSETS" | grep -qxF "$a" || { echo "::error::$a is missing from the draft release"; exit 1; }
             done

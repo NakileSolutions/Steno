@@ -732,7 +732,17 @@ async fn run() -> Result<ExitCode> {
                 (Some(v), true) => {
                     let url = st.url.as_deref().map(|u| format!(" — {u}")).unwrap_or_default();
                     outln!("{}", tr(&format!("Nouvelle version disponible : {v}{url}"), &format!("New version available: {v}{url}")))?;
-                    if install {
+                    if install && cfg!(windows) {
+                        // The installer replaces the app's files, this CLI among them: the app
+                        // downloads and verifies it, then runs it when it quits or restarts.
+                        outln!(
+                            "{}",
+                            tr(
+                                "Sous Windows, installez la mise à jour depuis l'app : Réglages → Mises à jour.",
+                                "On Windows, install the update from the app: Settings → Updates."
+                            )
+                        )?;
+                    } else if install {
                         let log = steno_core::paths::logs_dir().join("update.log");
                         let log = log.display();
                         outln!(

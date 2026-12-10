@@ -55,6 +55,22 @@ impl Core {
         Ok(())
     }
 
+    /// Windows: starts the update installer verified and staged by [`Self::install_update`], if
+    /// any, silently and detached; `relaunch` makes it start the new version once done. Call it
+    /// once the core has wound down, just before the app exits ("Quit", "Restart"): the installer
+    /// replaces the app's files. Returns whether an installer was started; elsewhere, or when
+    /// nothing is staged, `false`. A staged installer whose file changed since it was verified is
+    /// not started.
+    pub fn launch_staged_update(&self, relaunch: bool) -> bool {
+        match crate::updates::launch_staged(relaunch) {
+            Ok(started) => started,
+            Err(e) => {
+                tracing::warn!("update installer not started: {e:#}");
+                false
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ direct
 
     // ------------------------------------------------------------------ permissions

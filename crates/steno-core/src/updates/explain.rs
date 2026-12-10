@@ -9,6 +9,11 @@ pub(crate) fn install_blocker(dir: Option<&Path>) -> Option<String> {
     let Some(dir) = dir else {
         return Some("dossier des sources introuvable (Sténo a-t-il été installé avec `make install` ?)".into());
     };
+    // `make install` does not build on Windows: a build from source is replaced by the verified
+    // prebuilt release, after the user confirms (`prebuilt_fallback`).
+    if cfg!(windows) {
+        return Some("mise à jour depuis les sources impossible sous Windows : installez la version précompilée".into());
+    }
     tools_blocker(&crate::paths::effective_path()).or_else(|| sources_blocker(dir))
 }
 
@@ -120,15 +125,19 @@ pub(super) const INSTALL_SCRIPT: &str = include_str!("../../../../scripts/instal
 
 /// Reason why the prebuilt package of a release cannot be installed on this computer.
 pub(crate) fn prebuilt_blocker() -> Option<String> {
-    let supported =
-        (cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) || (cfg!(target_os = "linux") && cfg!(target_arch = "x86_64"));
+    let supported = (cfg!(target_os = "macos") && cfg!(target_arch = "aarch64"))
+        || ((cfg!(target_os = "linux") || cfg!(windows)) && cfg!(target_arch = "x86_64"));
     if !supported {
         return Some("pas de version précompilée pour cet ordinateur : mettez à jour depuis les sources (README)".into());
     }
     let path = crate::paths::effective_path();
     let cwd = std::env::temp_dir();
     // Each label says how to install the tool (commands are language-neutral).
-    let mut tools = if cfg!(target_os = "macos") {
+    // Windows: curl ships with the system (Windows 10 1803 and later); the signature is checked
+    // in Rust (`windows::stage`), with no ssh-keygen.
+    let mut tools = if cfg!(windows) {
+        vec![("curl", "curl")]
+    } else if cfg!(target_os = "macos") {
         vec![("curl", "curl"), ("ssh-keygen", "ssh-keygen (OpenSSH)")]
     } else {
         vec![("curl", "curl: sudo apt install curl"), ("ssh-keygen", "ssh-keygen: sudo apt install openssh-client")]

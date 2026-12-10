@@ -251,12 +251,12 @@ fn release_builds_cannot_write_to_the_release() {
     // token there, one could replace a draft's files or create the provenance that
     // sign-release.sh trusts (#899). Only the job that checks out and builds nothing can.
     let release = include_str!("../../../../.github/workflows/release.yml");
-    for job in ["macos", "linux", "handoff"] {
+    for job in ["macos", "linux", "windows", "handoff"] {
         let body = workflow_job(release, job);
         assert!(body.contains("    permissions:\n      contents: read\n"), "{job} is not read only:\n{body}");
         assert!(!body.contains(": write") && !body.contains("github.token"), "{job} gets a write token:\n{body}");
     }
-    for job in ["macos", "linux"] {
+    for job in ["macos", "linux", "windows"] {
         assert!(workflow_job(release, job).contains("persist-credentials: false"), "{job} keeps the checkout token");
     }
     let attach = workflow_job(release, "attach");
@@ -278,6 +278,34 @@ fn release_builds_cannot_write_to_the_release() {
     assert_eq!(builds.len(), 4, "{builds:?}");
     assert!(builds.iter().all(|l| l.contains("--locked")), "{builds:?}");
     assert!(makefile.contains("cargo build --release -p steno-cli --locked"), "make cli");
+    // The Windows job builds without make: each of its builds is locked too.
+    let windows = workflow_job(release, "windows").replace("\\\n", " ");
+    let builds: Vec<&str> = windows.lines().filter(|l| l.contains("cargo build") || l.contains("tauri build")).collect();
+    assert_eq!(builds.len(), 4, "{builds:?}");
+    assert!(builds.iter().all(|l| l.contains("--locked")), "{builds:?}");
+}
+
+#[test]
+fn windows_release_is_off_until_turned_on_and_then_required() {
+    // Off by default (#971): no Windows audio sidecar yet (#961), and D-005 asks the pull request
+    // that publishes the first Windows package to document it. Once on, nothing is published
+    // without it.
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    let windows = workflow_job(release, "windows");
+    assert!(windows.contains("    if: ${{ !cancelled() && vars.WINDOWS_RELEASE == 'true' &&"), "{windows}");
+    assert!(!windows.contains("signCommand") && !windows.contains("signtool"), "D-005: unsigned preview");
+    assert!(windows.contains("dist/Steno-$VERSION-windows-x64-setup.exe"), "the asset name install.ps1 and the core download");
+    let required = "(needs.windows.result == 'success' || (needs.windows.result == 'skipped' && vars.WINDOWS_RELEASE != 'true'))";
+    for job in ["handoff", "attach"] {
+        assert!(workflow_job(release, job).contains(required), "{job} must require the Windows package when it is on");
+    }
+    let complete = workflow_job(release, "draft-complete");
+    assert!(
+        complete.contains("WINDOWS: ${{ vars.WINDOWS_RELEASE == 'true' }}") && complete.contains("windows-x64-setup.exe"),
+        "{complete}"
+    );
+    let sign = include_str!("../../../../scripts/sign-release.sh");
+    assert!(sign.contains("Steno-$VERSION-windows-x64-setup.exe"), "sign-release.sh signs the Windows installer when the draft has it");
 }
 
 #[test]
@@ -301,10 +329,12 @@ fn releases_are_x_y_z_only() {
 
 /// Runs scripts/sign-release.sh on a throwaway repository: its own key, `main` moved on after
 /// the signed tag v9.9.9, and a fake `gh` that keeps what the script uploads. The installer of
-/// the tag trusts the release key, or another one. Returns the script's success, its output, the
-/// folder of uploaded files and the installer of the tag.
+/// the tag trusts the release key, or another one. `windows`: the draft also holds the Windows
+/// installer, and the tag's install.ps1 trusts the release key (`Some(true)`) or another one.
+/// Returns the script's success, its output, the folder of uploaded files and the installer of
+/// the tag.
 #[cfg(unix)]
-fn run_sign_release(d: &Path, installer_trusts_the_release_key: bool) -> (bool, String, PathBuf, String) {
+fn run_sign_release(d: &Path, installer_trusts_the_release_key: bool, windows: Option<bool>) -> (bool, String, PathBuf, String) {
     use std::os::unix::fs::PermissionsExt;
     let (src, bin, uploaded) = (d.join("src"), d.join("bin"), d.join("uploaded"));
     for dir in [&src.join("scripts"), &src.join("crates/steno-core"), &bin, &uploaded] {
@@ -324,6 +354,12 @@ fn run_sign_release(d: &Path, installer_trusts_the_release_key: bool) -> (bool, 
         .map(|l| if l.starts_with("RELEASE_SIGNERS=") { format!("RELEASE_SIGNERS='{trusted}'\n") } else { format!("{l}\n") })
         .collect();
     std::fs::write(src.join("scripts/install.sh"), &installer).unwrap();
+    let ps1_trusts = if windows.unwrap_or(true) { &release } else { &other };
+    let ps1: String = INSTALL_PS1
+        .lines()
+        .map(|l| if l.starts_with("$ReleaseSigners = ") { format!("$ReleaseSigners = '{ps1_trusts}'\n") } else { format!("{l}\n") })
+        .collect();
+    std::fs::write(src.join("scripts/install.ps1"), &ps1).unwrap();
     std::fs::write(src.join("scripts/sign-release.sh"), include_str!("../../../../scripts/sign-release.sh")).unwrap();
     std::fs::write(src.join("crates/steno-core/release-signers"), format!("{release}\n")).unwrap();
     let key = format!("user.signingkey={}", d.join("key").display());
@@ -347,7 +383,9 @@ case "$1 $2" in
   "release view")
     case "$*" in
       *isDraft*) echo true ;;
-      *) for f in Steno-9.9.9-macos-arm64.tar.gz steno_9.9.9_amd64.deb; do echo "$f"; echo "$f.sigstore.json"; done ;;
+      *) files="Steno-9.9.9-macos-arm64.tar.gz steno_9.9.9_amd64.deb"
+         if [ "$FAKE_WINDOWS" = 1 ]; then files="$files Steno-9.9.9-windows-x64-setup.exe"; fi
+         for f in $files; do echo "$f"; echo "$f.sigstore.json"; done ;;
     esac ;;
   "release download")
     while [ $# -gt 0 ]; do case "$1" in -D) dir=$2; shift ;; -p) echo "$2" > "$dir/$2"; shift ;; esac; shift; done ;;
@@ -363,6 +401,7 @@ esac
         .arg(d.join("key"))
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
         .env("FAKE_UPLOADED", &uploaded)
+        .env("FAKE_WINDOWS", if windows.is_some() { "1" } else { "0" })
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env_remove("SSH_AUTH_SOCK")
@@ -379,7 +418,7 @@ fn releases_carry_their_signed_installer() {
     // The installer can come from the release, covered by the offline key, and not only from
     // `main` (#898).
     let d = tempfile::tempdir().unwrap();
-    let (ok, text, uploaded, installer) = run_sign_release(d.path(), true);
+    let (ok, text, uploaded, installer) = run_sign_release(d.path(), true, None);
     assert!(ok, "{text}");
     assert_eq!(std::fs::read_to_string(uploaded.join("install.sh")).unwrap(), installer, "the installer of the tag, not of main");
     let sums = std::fs::read_to_string(uploaded.join("SHA256SUMS")).unwrap();
@@ -400,8 +439,30 @@ fn releases_carry_their_signed_installer() {
 #[test]
 fn an_installer_that_could_not_verify_its_release_is_not_published() {
     let d = tempfile::tempdir().unwrap();
-    let (ok, text, uploaded, _) = run_sign_release(d.path(), false);
+    let (ok, text, uploaded, _) = run_sign_release(d.path(), false, None);
     assert!(!ok && text.contains("does not trust this key"), "{text}");
+    assert_eq!(std::fs::read_dir(uploaded).unwrap().count(), 0, "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_windows_installer_on_the_draft_is_signed_with_its_install_script() {
+    // While WINDOWS_RELEASE is off the draft has no Windows installer, and nothing changes
+    // (tests above). Once it is on, the installer and install.ps1 are listed and signed.
+    let d = tempfile::tempdir().unwrap();
+    let (ok, text, uploaded, _) = run_sign_release(d.path(), true, Some(true));
+    assert!(ok, "{text}");
+    let sums = std::fs::read_to_string(uploaded.join("SHA256SUMS")).unwrap();
+    let listed: Vec<&str> = sums.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
+    let expected =
+        ["Steno-9.9.9-macos-arm64.tar.gz", "steno_9.9.9_amd64.deb", "Steno-9.9.9-windows-x64-setup.exe", "install.sh", "install.ps1"];
+    assert_eq!(listed, expected);
+    let ps1 = std::fs::read_to_string(uploaded.join("install.ps1")).unwrap();
+    assert!(ps1.contains("function Assert-Release"), "the install.ps1 of the tag");
+    // An install.ps1 that could not verify the release stops everything.
+    let d = tempfile::tempdir().unwrap();
+    let (ok, text, uploaded, _) = run_sign_release(d.path(), true, Some(false));
+    assert!(!ok && text.contains("the install.ps1 of v9.9.9 does not trust this key"), "{text}");
     assert_eq!(std::fs::read_dir(uploaded).unwrap().count(), 0, "{text}");
 }
 
@@ -1185,4 +1246,143 @@ async fn check_without_install_offers_the_new_version() {
     inner.update.lock().unwrap().state = "installing".into();
     assert!(!start_check(&inner));
     core.shutdown();
+}
+
+// ------------------------------------------------------------------ Windows (issue #971)
+
+/// The Windows first-install script (`scripts/install.ps1`).
+const INSTALL_PS1: &str = include_str!("../../../../scripts/install.ps1");
+
+#[test]
+fn windows_install_script_carries_the_release_keys_and_names_the_release_asset() {
+    let keys: Vec<&str> = RELEASE_SIGNERS.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).collect();
+    let value = INSTALL_PS1.split("\n$ReleaseSigners = '").nth(1).and_then(|r| r.split('\'').next()).expect("no $ReleaseSigners");
+    assert_eq!(value.lines().collect::<Vec<_>>(), keys, "update $ReleaseSigners in scripts/install.ps1");
+    assert!(INSTALL_PS1.contains("\"Steno-$Value-windows-x64-setup.exe\""), "install.ps1 and the core name the installer alike");
+    assert_eq!(windows::installer_name("1.2.3"), "Steno-1.2.3-windows-x64-setup.exe");
+    // Windows PowerShell 5.1 reads a script without a byte order mark in the system code page.
+    assert!(INSTALL_PS1.is_ascii(), "install.ps1 must stay ASCII");
+    assert!(INSTALL_PS1.contains("$Value -match '^[0-9]+\\.[0-9]+\\.[0-9]+$'"), "install.ps1 accepts X.Y.Z only");
+    for needle in ["-Y verify", "-n $Namespace", "$Namespace = 'steno-release'", "SHA256SUMS.sig", "does not match the signed SHA256SUMS"] {
+        assert!(INSTALL_PS1.contains(needle), "install.ps1 no longer contains {needle}");
+    }
+}
+
+#[test]
+fn windows_installer_is_per_user_unsigned_and_bootstraps_webview2() {
+    // D-005: no Authenticode signing for now; the hash and SHA256SUMS.sig checks protect it.
+    let text = include_str!("../../../../app/src-tauri/tauri.windows.conf.json");
+    let conf: serde_json::Value = serde_json::from_str(text).unwrap();
+    let bundle = &conf["bundle"];
+    assert_eq!(bundle["targets"], serde_json::json!(["nsis"]));
+    let windows = &bundle["windows"];
+    assert_eq!(windows["nsis"]["installMode"], "currentUser", "per user, no administrator prompt");
+    assert_eq!(windows["webviewInstallMode"]["type"], "downloadBootstrapper");
+    assert_eq!(windows["allowDowngrades"], false, "an older installer never replaces a newer version silently");
+    assert!(!text.contains("signCommand") && !text.contains("certificateThumbprint"), "D-005: unsigned preview");
+    // The sidecars are bundled as `binaries/<name>-<triple>.exe`, from the main configuration.
+    assert!(bundle.get("externalBin").is_none(), "the sidecars come from tauri.conf.json");
+    // The programs never go to the data folder (%LOCALAPPDATA%\Steno, `paths::home`): an
+    // uninstall or a failed update must not work there.
+    assert_eq!(windows["nsis"]["installerHooks"], "windows/installer-hooks.nsh");
+    let hooks = include_str!("../../../../app/src-tauri/windows/installer-hooks.nsh");
+    assert!(hooks.is_ascii());
+    assert!(hooks.contains("!macro NSIS_HOOK_PREINSTALL\n  ${If} $INSTDIR == \"$LOCALAPPDATA\\${PRODUCTNAME}\"\n"), "{hooks}");
+    assert!(hooks.contains("StrCpy $INSTDIR \"$LOCALAPPDATA\\Programs\\${PRODUCTNAME}\"\n    SetOutPath $INSTDIR\n"), "{hooks}");
+    let product: serde_json::Value = serde_json::from_str(include_str!("../../../../app/src-tauri/tauri.conf.json")).unwrap();
+    assert_eq!(product["productName"], "Steno", "PRODUCTNAME names the data folder the hook keeps the programs out of");
+    let release = include_str!("../../../../.github/workflows/release.yml");
+    let smoke = workflow_job(release, "windows");
+    assert!(smoke.contains("DIR=\"$LOCAL/Programs/Steno\"") && smoke.contains("the silent uninstall touched the data folder"), "{smoke}");
+}
+
+/// Runs `Assert-Release` of `scripts/install.ps1` (dot-sourced) on `work`, trying the ssh-keygen
+/// programs `candidates`. Returns its success and its output; `None` without PowerShell.
+fn run_install_ps1(work: &Path, signers: &str, file: &str, candidates: &[PathBuf]) -> Option<(bool, String)> {
+    let shell = ["pwsh", "powershell"].into_iter().find_map(|s| crate::paths::resolve_program(s).ok())?;
+    let script = work.join("install.ps1");
+    std::fs::write(&script, INSTALL_PS1).unwrap();
+    let list: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
+    let command = ". $env:T_SCRIPT; try { $exe = Assert-Release @($env:T_CANDIDATES -split '\\|' | Where-Object { $_ }) $env:T_SIGNERS $env:T_WORK $env:T_FILE; Write-Output \"verified with $exe\" } catch { Write-Output $_.Exception.Message; exit 3 }";
+    let out = Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command])
+        .env("T_SCRIPT", &script)
+        .env("T_CANDIDATES", list.join("|"))
+        .env("T_SIGNERS", signers)
+        .env("T_WORK", work)
+        .env("T_FILE", file)
+        .output()
+        .unwrap();
+    Some((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
+}
+
+/// A fake `ssh-keygen` that prints `output` and exits with `code`, whatever it is asked.
+fn fake_ssh_keygen(dir: &Path, name: &str, output: &str, code: u8) -> PathBuf {
+    if cfg!(windows) {
+        let path = dir.join(format!("{name}.cmd"));
+        std::fs::write(&path, format!("@echo off\r\necho {output}\r\nexit /b {code}\r\n")).unwrap();
+        path
+    } else {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\necho '{output}'\nexit {code}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+}
+
+#[test]
+fn windows_install_script_verifies_before_installing() {
+    use sha2::Digest;
+    // Runs wherever PowerShell is (the Windows and Ubuntu runners have it); required on Windows.
+    let probe = tempfile::tempdir().unwrap();
+    let has_powershell = run_install_ps1(probe.path(), "", "x", &[]).is_some();
+    assert!(has_powershell || !cfg!(windows), "PowerShell is missing");
+    if !has_powershell {
+        tracing::warn!("skipped: no PowerShell (pwsh) on this machine");
+        return;
+    }
+    let ssh_keygen = crate::paths::resolve_program("ssh-keygen").expect("this test needs ssh-keygen (OpenSSH)");
+    let (key, stranger) = (TestKey::new(7), TestKey::new(8));
+    let signers = format!("# throwaway test key\nrelease@test namespaces=\"git,steno-release\" {}", key.public());
+    let file = "Steno-9.9.9-windows-x64-setup.exe";
+    // A release folder: the installer, SHA256SUMS listing it as `listed`, signed by `by`.
+    let release = |installer: &[u8], listed: &str, by: &TestKey| {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(file), installer).unwrap();
+        let hash: String = sha2::Sha256::digest(installer).iter().map(|b| format!("{b:02x}")).collect();
+        let sums = format!("{}  steno_9.9.9_amd64.deb\n{hash}  {listed}\n", "0".repeat(64));
+        std::fs::write(d.path().join("SHA256SUMS"), &sums).unwrap();
+        std::fs::write(d.path().join("SHA256SUMS.sig"), by.sign("steno-release", sums.as_bytes())).unwrap();
+        d
+    };
+    let check = |d: &tempfile::TempDir, candidates: &[PathBuf], ok: bool, why: &str| {
+        let (success, out) = run_install_ps1(d.path(), &signers, file, candidates).unwrap();
+        assert_eq!(success, ok, "{out}");
+        assert!(out.contains(why), "expected \"{why}\":\n{out}");
+    };
+    let real = std::slice::from_ref(&ssh_keygen);
+
+    let good = release(b"installer", file, &key);
+    check(&good, real, true, "verified with");
+    // Installer replaced after signing.
+    std::fs::write(good.path().join(file), b"something else").unwrap();
+    check(&good, real, false, "does not match the signed SHA256SUMS");
+    // Signed by a key the script does not carry.
+    check(&release(b"installer", file, &stranger), real, false, "SHA256SUMS is not signed by the release key");
+    // Not listed (another version's installer).
+    check(&release(b"installer", "Steno-9.9.8-windows-x64-setup.exe", &key), real, false, "is not listed once");
+    // No ssh-keygen: refused, saying how to get one.
+    check(&release(b"installer", file, &key), &[], false, "OpenSSH Client");
+    // A tool that accepts anything is never trusted; one too old to verify is reported.
+    let tools = tempfile::tempdir().unwrap();
+    let yes = fake_ssh_keygen(tools.path(), "always-yes", "Good signature", 0);
+    check(&release(b"installer", file, &key), &[yes], false, "cannot be trusted");
+    let old = fake_ssh_keygen(tools.path(), "too-old", "unknown option -- Y", 1);
+    check(&release(b"installer", file, &key), std::slice::from_ref(&old), false, "OpenSSH 8.1 or later");
+    // The first tool that verifies for real is used.
+    check(&release(b"installer", file, &key), &[old, ssh_keygen], true, "verified with");
 }

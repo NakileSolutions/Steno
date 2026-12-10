@@ -197,15 +197,32 @@ pub fn shutdown_core(app: &tauri::AppHandle) -> bool {
 /// `quit::request_quit`, which asks first during a meeting.
 pub fn quit(app: &tauri::AppHandle) {
     let grace = quit_grace(quit::meeting_live(app));
-    wind_down_and(app, grace, |a| a.exit(0));
+    wind_down_and(app, grace, |a| {
+        // Windows: a verified update waiting for the app to quit installs now, silently.
+        launch_staged_update(a, false);
+        a.exit(0);
+    });
 }
 
 /// "Restart" after an update: same wind-down as "Quit Sténo" (refused during a meeting, so
 /// `QUIT_GRACE`), then restarts. `request_restart` from the async runtime goes through
 /// `ExitRequested` / `Exit`, unlike `AppHandle::restart` on the main thread, which restarts at
 /// once and would leave the agent runs of this process behind.
+/// Windows: when a verified update is staged, its installer replaces the app and starts the new
+/// version itself (`/R`), so the app only exits.
 pub fn restart(app: &tauri::AppHandle) {
-    wind_down_and(app, QUIT_GRACE, tauri::AppHandle::request_restart);
+    wind_down_and(app, QUIT_GRACE, |a| {
+        if launch_staged_update(a, true) {
+            a.exit(0);
+        } else {
+            a.request_restart();
+        }
+    });
+}
+
+/// Starts the update installer the core staged (Windows only), once the core has wound down.
+fn launch_staged_update(app: &tauri::AppHandle, relaunch: bool) -> bool {
+    app.try_state::<AppState>().is_some_and(|st| st.core.launch_staged_update(relaunch))
 }
 
 /// Shuts the core down, then, on the async runtime, waits up to `grace` for it to wind down

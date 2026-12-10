@@ -136,6 +136,24 @@ Windows machine.
   background, as on Linux); the quick panel stays undecorated and transparent, without the
   `popover` effect, and without the window shadow (on an undecorated window Windows draws a 1 px
   border around the transparent area). The island is macOS only.
+- **Installer and updates** (#971, not published yet): a per-user NSIS installer
+  (`tauri.windows.conf.json`: no administrator prompt, WebView2 download bootstrapper, downgrades
+  refused), without an Authenticode signature (`docs/decisions.md`,
+  D-005). The programs go to `%LOCALAPPDATA%\Programs\Steno`, never into the data folder
+  `%LOCALAPPDATA%\Steno`: Tauri's per-user default is the data folder itself, so an installer hook
+  (`app/src-tauri/windows/installer-hooks.nsh`) moves them before anything is written. Tauri's
+  uninstaller deletes only the files it installed and removes `$INSTDIR` only when empty; its
+  "delete app data" box removes `%APPDATA%` and `%LOCALAPPDATA%\app.getsteno.steno` (the WebView
+  data), not the data folder. The in-app update downloads `Steno-X.Y.Z-windows-x64-setup.exe` with `SHA256SUMS` and
+  `SHA256SUMS.sig`, checks the signature in Rust (`updates/sshsig.rs`), then the line and the
+  hash (`updates/windows.rs`), keeps the installer in the data folder, and runs it silently
+  (`/S`, plus `/R` to start the new version) when the user quits or restarts Sténo; the hash is
+  checked again just before. `steno update --install` points to the app instead. First install:
+  `scripts/install.ps1` (Windows PowerShell 5.1), which checks the signature with `ssh-keygen`
+  (Windows' OpenSSH Client or Git for Windows; a tool must also refuse altered data, or it is not
+  trusted) and refuses without one. The Release workflow's `windows` job is off until the
+  repository variable `WINDOWS_RELEASE` is turned on (`RELEASING.md`). Untested on a real machine:
+  the silent update replacing a running app and its sidecars.
 - **Notifications**: toasts need an AppUserModelID registered by a Start menu shortcut, which the
   NSIS installer creates with the bundle identifier (`app.getsteno.steno`, #971);
   `tauri-plugin-notification` gives toasts that id when the app does not run from `target\debug`
