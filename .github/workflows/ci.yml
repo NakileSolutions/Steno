@@ -394,8 +394,7 @@ jobs:
   # - the tests that run the fake agent CLIs (fixtures/fake-bin, sh scripts: most of the CLI's
   #   acceptance tests) are ignored on Windows, and the custom command's tests
   #   (agents::custom::tests, `sh -c`) skipped below, until #967 makes them run there.
-  # - three steno-app tests that fail on Windows, skipped below (#968), and the app actually
-  #   started and used (#968).
+  # - the app actually started and used (#968).
   # - steno-audio-linux: the Linux sidecar, never shipped on Windows, where its manifest has
   #   unused dependencies.
   # - steno-audio-windows is built and tested, but never against a real device or call (#958);
@@ -487,15 +486,10 @@ jobs:
           # The tests expect the default language, French, as Linux runners give it (`C.UTF-8`);
           # the Windows runner's locale is en-US, which Sténo now reads.
           LANGUAGE: fr
-        # Skipped: the custom command's tests (`sh -c`, #967, above) and three steno-app tests
-        # that fail on Windows (#968): `opened` keeps no file passed on the command line, and the
-        # startup error test expects a `/` path separator.
+        # Skipped: the custom command's tests (`sh -c`, #967, above).
         run: |
           cargo build $PACKAGES --locked
-          cargo test $PACKAGES --locked --no-fail-fast -- --skip agents::custom::tests \
-            --skip opened::tests::only_existing_steno_files_are_kept \
-            --skip opened::tests::at_most_a_few_files_wait_without_repeats \
-            --skip tests::startup_error_message_has_cause_and_log
+          cargo test $PACKAGES --locked --no-fail-fast -- --skip agents::custom::tests
       # sherpa-onnx's prebuilt libraries use the static C runtime: the speech code is built with
       # `+crt-static` and an explicit `--target` (crates/steno-audio-common/src/lib.rs), in its
       # own target folder so that these flags do not rebuild everything above. Doctests are

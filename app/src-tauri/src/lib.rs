@@ -900,12 +900,14 @@ mod tests {
     fn startup_error_message_has_cause_and_log() {
         let logs = std::path::Path::new("/tmp/steno-home/logs");
         let error = "opening the database: the database was written by a newer version of Sténo";
+        // The log's path as the system writes it (`logs\steno.log` on Windows).
+        let log = logs.join("steno.log").display().to_string();
         let fr = super::startup_error_message("fr", error, logs);
         assert!(fr.starts_with("Sténo n'a pas pu démarrer."), "{fr}");
-        assert!(fr.contains(error) && fr.contains("/tmp/steno-home/logs/steno.log"), "{fr}");
+        assert!(fr.contains(error) && fr.contains(&format!("Détails dans le journal : {log}")), "{fr}");
         let en = super::startup_error_message("en", error, logs);
         assert!(en.starts_with("Sténo could not start."), "{en}");
-        assert!(en.contains(error) && en.contains("Details in the log: /tmp/steno-home/logs/steno.log"), "{en}");
+        assert!(en.contains(error) && en.contains(&format!("Details in the log: {log}")), "{en}");
         // A very long cause is cut at a character boundary.
         let long = "é".repeat(super::STARTUP_ERROR_MAX);
         assert!(super::startup_error_message("en", &long, logs).len() < 2 * super::STARTUP_ERROR_MAX);

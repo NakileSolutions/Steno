@@ -2,7 +2,8 @@
 //! "Open with Sténo", or `steno-app <file.steno>`.
 //!
 //! macOS sends them as `file://` URLs (`RunEvent::Opened`, at launch too); Linux passes them as
-//! arguments (`Exec=steno-app %f` in the desktop entry), to the new process or, through
+//! arguments (`Exec=steno-app %f` in the desktop entry), and so does Windows (the NSIS file
+//! association runs `steno-app.exe "%1"` with a `C:\…` path), to the new process or, through
 //! `tauri-plugin-single-instance`, to the one already running. Either way, only the paths of
 //! existing regular `*.steno` files are kept. They wait in [`OpenedFiles`] until the interface
 //! takes them (`take_opened_files`, when its main screen starts and on `steno://opened-files`), so
@@ -56,22 +57,28 @@ pub(crate) fn steno_paths<'a>(items: impl IntoIterator<Item = &'a str>, cwd: &Pa
         if item.is_empty() || item.starts_with('-') {
             continue;
         }
-        let path = match tauri::Url::parse(item) {
-            Ok(url) if url.scheme() == "file" => match url.to_file_path() {
-                Ok(p) => p,
-                Err(()) => continue,
-            },
-            // Any other scheme (`https:`, `steno:`…): never a file to open.
-            Ok(_) => continue,
-            // Not a URL: a path.
-            Err(_) => cwd.join(item),
-        };
+        let Some(path) = item_path(item, cwd) else { continue };
         let regular = std::fs::metadata(&path).is_ok_and(|m| m.is_file());
         if steno_core::share::has_extension(&path) && regular && !out.contains(&path) {
             out.push(path);
         }
     }
     out
+}
+
+/// The path `item` names: a `file://` URL, or a path (a relative one is taken from `cwd`). `None`
+/// for a URL of any other scheme, or a `file://` URL that is not a local path.
+fn item_path(item: &str, cwd: &Path) -> Option<PathBuf> {
+    match tauri::Url::parse(item) {
+        // A Windows path (`C:\Users\…`, as Explorer passes an opened file) parses as a URL whose
+        // scheme is the drive letter: no URL scheme has a single letter.
+        Ok(url) if url.scheme().len() == 1 => Some(cwd.join(item)),
+        Ok(url) if url.scheme() == "file" => url.to_file_path().ok(),
+        // Any other scheme (`https:`, `steno:`…): never a file to open.
+        Ok(_) => None,
+        // Not a URL: a path.
+        Err(_) => Some(cwd.join(item)),
+    }
 }
 
 /// Keeps `paths` for the interface, then shows the main window and tells it they wait. Nothing
@@ -185,6 +192,25 @@ mod tests {
         ] {
             assert!(steno_paths([other.as_str()], dir.path()).is_empty(), "{other}");
         }
+    }
+
+    #[test]
+    fn a_windows_path_is_a_path_not_a_url() {
+        // Explorer passes `C:\…\meeting.steno` (the NSIS file association's `"%1"`), which
+        // `Url::parse` reads as a URL of scheme `c`.
+        let cwd = Path::new("synthetic-cwd");
+        for item in [
+            r"C:\Users\alice\Documents\synthetic review.steno",
+            "D:/Meetings/synthetic.steno",
+            r"c:\x.STENO",
+            // Long and network paths are no URLs either.
+            r"\\?\C:\Meetings\synthetic.steno",
+            r"\\server\share\synthetic.steno",
+        ] {
+            assert_eq!(item_path(item, cwd), Some(cwd.join(item)), "{item}");
+        }
+        assert_eq!(item_path("steno://open/synthetic.steno", cwd), None);
+        assert_eq!(item_path("https://example.test/synthetic.steno", cwd), None);
     }
 
     #[cfg(unix)]

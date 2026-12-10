@@ -139,6 +139,10 @@ AppIndicator icon, clicking on notifications.
   only copies them, Windows will not start them. Run the app with `STENO_SIDECAR` set to the fake
   sidecar (`steno replay fixtures/daily-45min.jsonl --speed 20`), as `make dev` does. The fake
   agents of `fixtures/fake-bin` are shell scripts that Windows does not start: still to port.
+- **Opening a `.steno` file from Explorer**: the installer's file association (`fileAssociations`
+  in `tauri.conf.json`) runs `steno-app.exe "%1"`. `opened.rs` reads a drive path (`C:\…`) as a
+  path: `Url::parse` takes it for a URL of scheme `c`, which dropped every file opened this way.
+  Not tried on a real machine yet.
 - **Windows** (`app/src-tauri/tauri.windows.conf.json`, merged over `tauri.conf.json`; Tauri
   replaces the whole `app.windows` list): the main window is opaque with the system title bar (the
   macOS transparency, `sidebar` effect and overlay title bar are gone; the interface paints its own
