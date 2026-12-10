@@ -122,6 +122,38 @@ menu), `make deps`, `make install` (into `~/.local`), `make deb`. Still to valid
 a real desktop: real Teams for Linux / Slack / Zoom clients, native PipeWire, GNOME
 AppIndicator icon, clicking on notifications.
 
+**Windows port (in progress, issue #946, `docs/spikes.md` S6)**: no Windows sidecar yet (#961), so
+nothing is captured; only type-checked and linted for `x86_64-pc-windows-msvc` so far, not run on a
+Windows machine.
+- **App build** (#968): `make sidecar-placeholder` writes `binaries/steno-audio-<triple>.exe` and
+  `steno-llm-<triple>.exe` under Git Bash (or create two empty files with those names): tauri-build
+  only copies them, Windows will not start them. Run the app with `STENO_SIDECAR` set to the fake
+  sidecar (`steno replay fixtures/daily-45min.jsonl --speed 20`), as `make dev` does. The fake
+  agents of `fixtures/fake-bin` are shell scripts that Windows does not start: still to port.
+- **Windows** (`app/src-tauri/tauri.windows.conf.json`, merged over `tauri.conf.json`; Tauri
+  replaces the whole `app.windows` list): the main window is opaque with the system title bar (the
+  macOS transparency, `sidebar` effect and overlay title bar are gone; the interface paints its own
+  background, as on Linux); the quick panel stays undecorated and transparent, without the
+  `popover` effect, and without the window shadow (on an undecorated window Windows draws a 1 px
+  border around the transparent area). The island is macOS only.
+- **Notifications**: toasts need an AppUserModelID registered by a Start menu shortcut, which the
+  NSIS installer creates with the bundle identifier (`app.getsteno.steno`, #971);
+  `tauri-plugin-notification` gives toasts that id when the app does not run from `target\debug`
+  or `target\release`. Under `tauri dev` or `cargo run` it gives none, so toasts show under
+  Windows PowerShell's name at best: check notifications (and clicking them) from an installed
+  build only.
+- **Kept audio and extract audio**: kept as the mixed 16 kHz mono WAV (about 115 MB an hour),
+  which WebView2 plays and an extract cuts without any tool; AAC through Media Foundation would be
+  ten times smaller and is left for later (needs a Windows machine to check). The app plays no
+  feedback sound of its own yet. Opus recordings are imported only with `ffmpeg` installed, as on
+  Linux.
+- **Local AI helper** (`steno-llm`): builds with MSVC (Visual Studio Build Tools with the C++
+  workload, CMake, LLVM for libclang: `LIBCLANG_PATH`), and `make llm` under Git Bash passes the
+  same `GGML_AVX2=ON …` variables, which llama-cpp-sys-2 hands to CMake and ggml turns into
+  `/arch:AVX2`. Without make: `GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON
+  GGML_SSE42=ON cargo build --release -p steno-llm --locked`, then copy
+  `target\release\steno-llm-runner.exe` to `app\src-tauri\binaries\steno-llm-<triple>.exe`.
+
 
 | Area | Status | Evidence |
 |---|---|---|

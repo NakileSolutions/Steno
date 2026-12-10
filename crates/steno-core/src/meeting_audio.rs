@@ -3,7 +3,10 @@
 //! track once it ends, the asides cut out, and encoded compactly into the data folder's `audio/`:
 //! AAC (`.m4a`) on macOS with the system's `afconvert`, Opus (`.ogg`) on Linux with GStreamer
 //! (`gst-launch-1.0`), `ffmpeg` or `opusenc`, whichever is installed. Both are what the platform's
-//! web view plays.
+//! web view plays. Windows has none of these tools: the mixed track is kept as it is, 16 kHz mono
+//! PCM WAV (about 115 MB an hour), which WebView2 plays and an extract cuts without decoding (no
+//! new dependency, no `unsafe`). A compact format there (AAC through Media Foundation) is left for
+//! later: it needs a Windows machine to check.
 //!
 //! Never for a confidential meeting or project; deleted with the meeting, by the transcript
 //! retention, when the meeting becomes confidential and by « Supprimer l'audio ». Never part of an
@@ -31,10 +34,11 @@ const ASIDE_MARGIN_S: f64 = 0.3;
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
 /// Extension and media type of the kept files on this platform.
-#[cfg(not(test))]
+#[cfg(not(any(test, windows)))]
 const FORMAT: (&str, &str) = if cfg!(target_os = "macos") { ("m4a", "audio/mp4") } else { ("ogg", "audio/ogg") };
-/// Unit tests keep the mixed WAV as it is: no encoder is needed to check what is kept.
-#[cfg(test)]
+/// Windows keeps the mixed WAV as it is (no encoder on the system), and so do unit tests: no
+/// encoder is needed to check what is kept.
+#[cfg(any(test, windows))]
 const FORMAT: (&str, &str) = ("wav", "audio/wav");
 
 /// Every extension a kept file may have had, so that removing one never misses a file written by
@@ -183,13 +187,13 @@ pub(crate) fn mix(dir: &Path, cuts: &[[f64; 2]], out: &Path) -> Result<u32> {
 }
 
 /// Encodes the WAV at `wav` into the kept format at `out`.
-#[cfg(not(test))]
+#[cfg(not(any(test, windows)))]
 fn encode(wav: &Path, out: &Path) -> Result<()> {
     encode_with_system(wav, out)
 }
 
-/// Unit tests: the mixed WAV itself is kept.
-#[cfg(test)]
+/// Windows and unit tests: the mixed WAV itself is kept.
+#[cfg(any(test, windows))]
 fn encode(wav: &Path, out: &Path) -> Result<()> {
     std::fs::copy(wav, out)?;
     Ok(())
@@ -198,6 +202,7 @@ fn encode(wav: &Path, out: &Path) -> Result<()> {
 /// Encodes with the platform's tools: `afconvert` (part of macOS) to AAC, or on Linux the first of
 /// GStreamer, `ffmpeg` and `opusenc` found, to Opus in Ogg. Unit tests call it on macOS
 /// (`macos_encodes_aac`) and, for an extract's audio, on Linux too.
+#[cfg(not(windows))]
 fn encode_with_system(wav: &Path, out: &Path) -> Result<()> {
     let attempts: Vec<(PathBuf, Vec<std::ffi::OsString>)> = if cfg!(target_os = "macos") {
         let args = ["-f", "m4af", "-d", "aac", "-b", "32000"].iter().map(Into::into).chain([wav.into(), out.into()]).collect();

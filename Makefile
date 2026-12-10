@@ -13,6 +13,10 @@ SHELL := /bin/bash
 UNAME := $(shell uname -s)
 ARCH := $(shell uname -m)
 TRIPLE := $(shell rustc -vV | sed -n 's/host: //p')
+# Windows (Git Bash / MSYS2 `make`): Tauri looks for `binaries/<name>-<triple>.exe`, and Cargo
+# writes `<name>.exe`. Only the sidecar placeholders and the local AI helper build there for now
+# (docs/HANDOFF.md, Windows).
+EXE := $(if $(filter MINGW% MSYS% CYGWIN%,$(UNAME)),.exe,)
 APP_DIR ?= /Applications
 # macOS: how the installed app is signed (hardened runtime, and what it may still use).
 CODESIGN_HARDENED := --options runtime --entitlements app/src-tauri/macos/Steno.entitlements
@@ -20,11 +24,13 @@ BIN_DIR ?= $(HOME)/.local/bin
 # Linux: the app and its sidecar go in $(LIB_DIR), the desktop entry and icons in $(DATA_DIR).
 LIB_DIR ?= $(HOME)/.local/lib/steno
 DATA_DIR ?= $(HOME)/.local/share
-SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)
+SIDECAR := app/src-tauri/binaries/steno-audio-$(TRIPLE)$(EXE)
 # Local AI helper (crates/steno-llm, llama.cpp): its Cargo binary is steno-llm-runner, installed
 # as steno-llm (see AGENTS.md, pitfalls). On x86-64 it is built for AVX2 CPUs (2013 and later);
-# `steno doctor` tells an older CPU apart. Apple Silicon: Metal, chosen by the crate.
-LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)
+# `steno doctor` tells an older CPU apart. Apple Silicon: Metal, chosen by the crate. The same
+# GGML_* variables work with MSVC on Windows: llama-cpp-sys-2 hands them to CMake as they are, and
+# ggml turns them into `/arch:AVX2` and its feature macros.
+LLM := app/src-tauri/binaries/steno-llm-$(TRIPLE)$(EXE)
 LLM_FLAGS := $(if $(filter x86_64 amd64,$(ARCH)),GGML_AVX=ON GGML_AVX2=ON GGML_FMA=ON GGML_F16C=ON GGML_BMI2=ON GGML_SSE42=ON,)
 TAURI := app/ui/node_modules/.bin/tauri
 # Everything that is installed or packaged builds with --locked: exactly the dependencies of
@@ -162,6 +168,10 @@ else
 sidecar: sidecar-placeholder
 endif
 
+# Placeholders for `bundle.externalBin`, so that the app builds without the real helpers. On
+# Windows they are shell scripts named `.exe`: tauri-build only copies them, but Windows refuses to
+# start them (the core then reports the sidecar as not started). Run the app there with
+# STENO_SIDECAR set to the fake sidecar (`steno replay`, see `make dev`).
 sidecar-placeholder:
 	@mkdir -p app/src-tauri/binaries
 	@if [ ! -f $(SIDECAR) ]; then \
@@ -176,7 +186,7 @@ sidecar-placeholder:
 llm:
 	$(LLM_FLAGS) cargo build $(CARGO_PROFILE) -p steno-llm --locked
 	mkdir -p app/src-tauri/binaries
-	cp target/$(PROFILE)/steno-llm-runner $(LLM)
+	cp target/$(PROFILE)/steno-llm-runner$(EXE) $(LLM)
 
 cli:
 	cargo build --release -p steno-cli --locked

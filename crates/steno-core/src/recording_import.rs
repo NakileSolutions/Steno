@@ -161,7 +161,7 @@ pub(crate) enum Failure {
     Cancelled,
     /// The sidecar's `file_*` error code.
     Sidecar(String),
-    /// Linux: a format only ffmpeg reads (Opus…), and no ffmpeg installed.
+    /// Linux and Windows: a format only ffmpeg reads (Opus…), and no ffmpeg installed.
     NeedsFfmpeg,
     /// The sidecar stopped before answering.
     Stopped,
@@ -580,8 +580,8 @@ async fn run(inner: &Arc<Inner>, job: &Job, spec: &crate::live::SidecarSpec, can
     // Swept at the next start if this process dies before removing the folder.
     std::fs::write(dir.join(OWNER_FILE), std::process::id().to_string())
         .map_err(|e| Failure::Other(anyhow::Error::new(e).context("dossier temporaire de l'import")))?;
-    // Linux: formats the sidecar's decoder does not read (Opus…) go through ffmpeg when installed,
-    // found here like every other program (the sidecar does not look it up itself).
+    // Linux and Windows: formats the sidecar's decoder does not read (Opus…) go through ffmpeg when
+    // installed, found here like every other program (the sidecar does not look it up itself).
     let ffmpeg = crate::paths::resolve_program("ffmpeg").ok().map(|p| p.to_string_lossy().into_owned());
     let has_ffmpeg = ffmpeg.is_some();
     let envs: Vec<(&str, String)> = ffmpeg.into_iter().map(|p| (steno_protocol::FFMPEG_ENV, p)).collect();
@@ -613,7 +613,9 @@ async fn run(inner: &Arc<Inner>, job: &Job, spec: &crate::live::SidecarSpec, can
     // The import's sidecar has no capture to save: stopped right away.
     drop(process);
     let transcript = transcript.map_err(|e| match e {
-        Failure::Sidecar(code) if code == "file_unsupported" && cfg!(target_os = "linux") && !has_ffmpeg => Failure::NeedsFfmpeg,
+        Failure::Sidecar(code) if code == "file_unsupported" && cfg!(any(target_os = "linux", windows)) && !has_ffmpeg => {
+            Failure::NeedsFfmpeg
+        }
         e => e,
     })?;
     if transcript.sentences.is_empty() {

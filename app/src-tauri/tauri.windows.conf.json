@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Sténo",
+        "url": "index.html",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 860,
+        "minHeight": 560,
+        "visible": false,
+        "zoomHotkeysEnabled": true,
+        "transparent": false
+      },
+      {
+        "label": "tray",
+        "create": false,
+        "title": "Sténo",
+        "url": "index.html#/tray",
+        "width": 360,
+        "height": 540,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": true,
+        "shadow": false
+      }
+    ]
+  }
+}

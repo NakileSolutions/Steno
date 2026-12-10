@@ -13,7 +13,8 @@
 //! Tools, as for the kept audio: on macOS `avconvert` copies the range without re-encoding (one
 //! piece), or cuts each piece that `afconvert` then decodes, joins and encodes again (several
 //! pieces); on Linux the first of `ffmpeg`, GStreamer (`gst-launch-1.0`) and `opusdec` decodes the
-//! range, and the kept audio's encoder writes it again.
+//! range, and the kept audio's encoder writes it again. On Windows the kept audio is a WAV file:
+//! the spans are copied from it, no tool is needed.
 
 use super::{FORMAT, RATE, kept_path, wav_header};
 use crate::core::Core;
@@ -192,8 +193,8 @@ impl WavOut {
     }
 }
 
-/// Unit tests: the kept file is the mixed WAV itself, cut here and kept as WAV.
-#[cfg(test)]
+/// Windows and unit tests: the kept file is the mixed WAV itself, cut here and kept as WAV.
+#[cfg(any(test, windows))]
 fn cut(kept: &Path, spans: &[[f64; 2]], out: &Path, _work: &Path) -> Result<()> {
     let mut w = WavOut::create(out)?;
     w.copy_spans(std::io::BufReader::new(File::open(kept)?), 0.0, spans)?;
@@ -201,7 +202,7 @@ fn cut(kept: &Path, spans: &[[f64; 2]], out: &Path, _work: &Path) -> Result<()> 
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, windows)))]
 fn cut(kept: &Path, spans: &[[f64; 2]], out: &Path, work: &Path) -> Result<()> {
     cut_with_system(kept, spans, out, work)
 }
@@ -209,6 +210,7 @@ fn cut(kept: &Path, spans: &[[f64; 2]], out: &Path, work: &Path) -> Result<()> {
 /// Cuts `spans` of the kept file `kept` into `out` (same format), with the platform's tools; `work`
 /// is a private folder for the pieces. Unit tests call it on macOS and Linux only
 /// (`system_tools_cut_the_kept_audio`).
+#[cfg(not(windows))]
 pub(super) fn cut_with_system(kept: &Path, spans: &[[f64; 2]], out: &Path, work: &Path) -> Result<()> {
     // macOS, one piece: copied as it is, without encoding it again.
     if cfg!(target_os = "macos") && spans.len() == 1 && avconvert(kept, spans[0], out).is_ok() {
@@ -226,6 +228,7 @@ pub(super) fn cut_with_system(kept: &Path, spans: &[[f64; 2]], out: &Path, work:
 
 /// `avconvert` (part of macOS): the span `s` of `kept` copied into `piece` (AAC in MP4) without
 /// encoding it again, or encoded again when this macOS cannot copy it.
+#[cfg(not(windows))]
 fn avconvert(kept: &Path, s: [f64; 2], piece: &Path) -> Result<()> {
     let mut last = String::new();
     for preset in ["PresetPassthrough", "PresetAppleM4A"] {
@@ -254,6 +257,7 @@ fn avconvert(kept: &Path, s: [f64; 2], piece: &Path) -> Result<()> {
 }
 
 /// Decodes the `spans` of `kept` into the 16 kHz mono WAV `wav`; the number of samples written.
+#[cfg(not(windows))]
 fn decode_with_system(kept: &Path, spans: &[[f64; 2]], wav: &Path, work: &Path) -> Result<u32> {
     if cfg!(target_os = "macos") {
         // Each piece cut by `avconvert`, then decoded by `afconvert` (neither reads a range alone).
@@ -426,7 +430,7 @@ impl Core {
     }
 
     /// Name proposed when an extract's audio is saved: `2026-03-12-weekly-committee-extrait-1042.m4a`,
-    /// in the kept audio's format (`.m4a` on macOS, `.ogg` on Linux).
+    /// in the kept audio's format (`.m4a` on macOS, `.ogg` on Linux, `.wav` on Windows).
     ///
     /// # Errors
     ///

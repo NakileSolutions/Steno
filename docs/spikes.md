@@ -260,11 +260,13 @@ so most gaps would be **silent wrong behaviour**, not build errors. Not checked 
   the new Outlook has no local API, and Microsoft Graph is not local-first.
 - **Tauri**: tray, global shortcuts, autostart and single instance should work as they are. The
   windows use macOS-only transparency effects: a Windows config needs Mica or an opaque
-  background. Toasts need an AppUserModelID, so only an installed build shows them.
+  background. Toasts need an AppUserModelID, so only an installed build shows them. Done in #968:
+  `tauri.windows.conf.json` (opaque main window), see `docs/HANDOFF.md`, Windows port.
 - **Kept audio and imports**: the encoders and converters used today (`ffmpeg`, GStreamer,
-  `opusenc`, `antiword`) are not on Windows: Media Foundation or a Rust encoder.
+  `opusenc`, `antiword`) are not on Windows: Media Foundation or a Rust encoder. For now (#968) the
+  kept audio stays a WAV file on Windows; AAC through Media Foundation is left for later.
 - **Local AI** (`steno-llm`): llama.cpp builds with MSVC (Build Tools, CMake, libclang), with the
-  same AVX2 flags as `make llm`.
+  same AVX2 flags as `make llm` (the `GGML_*` variables reach CMake as they are).
 
 ### Agents and the read-only policy
 

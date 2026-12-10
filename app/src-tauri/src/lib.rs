@@ -153,6 +153,9 @@ fn play_feedback(core: &Core) {
             }
         }
     }
+    // Windows: no system sound yet (issue #968); the sidecar plays the feedback sound when it can.
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    tracing::debug!("feedback sound: not played by the app on this system");
 }
 
 /// Whether the feedback sound is enabled for this `voice.feedback` setting.
