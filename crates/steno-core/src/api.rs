@@ -37,6 +37,14 @@ pub const COMMANDS: &[&str] = &[
     "update_note",
     "delete_note",
     "mark_moment",
+    "list_extracts",
+    "create_extract",
+    "rename_extract",
+    "delete_extract",
+    "export_extract",
+    "save_extract",
+    "export_extract_file",
+    "save_extract_file",
     "regenerate_report",
     "correlate",
     "export_meeting",
@@ -365,6 +373,27 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "update_note" => ok(core.update_note(a.get("id")?, &a.s("text")?).map_err(e)?),
         "delete_note" => ok(core.delete_note(a.get("id")?).map_err(e)?),
         "mark_moment" => ok(core.mark_moment(a.opt::<String>("meetingId")?.as_deref()).map_err(e)?),
+        "list_extracts" => ok(core.list_extracts(a.opt::<String>("meetingId")?.as_deref(), a.opt("projectId")?).map_err(e)?),
+        "create_extract" => {
+            let ids: Vec<i64> = match a.0.get("segmentIds") {
+                None | Some(Value::Null) => vec![],
+                Some(v) => crate::inbound::list::bounded(v, crate::db::MAX_EXTRACT_SENTENCES)
+                    .map_err(|err| ApiError::InvalidArgument(format!("argument « segmentIds » invalide : {err}")))?,
+            };
+            let title: Option<String> = a.opt("title")?;
+            ok(core.create_extract(&a.s("meetingId")?, &ids, a.opt("noteId")?, title.as_deref()).map_err(e)?)
+        }
+        "rename_extract" => ok(core.rename_extract(a.get("id")?, &a.opt::<String>("title")?.unwrap_or_default()).map_err(e)?),
+        "delete_extract" => ok(core.delete_extract(a.get("id")?).map_err(e)?),
+        "export_extract" => {
+            let format: Option<String> = a.opt("format")?;
+            ok(core.export_extract(a.get("id")?, format.as_deref().unwrap_or("txt")).map_err(e)?)
+        }
+        "export_extract_file" => {
+            let (c, id, pw) = (core.clone(), a.get::<i64>("id")?, a.password("password")?);
+            let export = move || c.export_extract_file(id, pw.as_ref().map(|p| p.as_str()));
+            ok(blocking(move || export().map(|b| crate::share::encode_base64(&b))).await?.map_err(e)?)
+        }
         "regenerate_report" => ok(core.regenerate_report(&a.s("id")?).map_err(e)?),
         "get_meeting_context" => ok(core.meeting_context(&a.s("id")?).map_err(e)?),
         "set_meeting_context" => {
@@ -498,9 +527,14 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         }
         // Save dialog, printing and showing the main window: app only (the web UI downloads
         // the file, calls `window.print()` or navigates by itself).
-        "save_export" | "save_meeting_file" | "save_selection_archive" | "print_window" | "open_main" | "set_unsaved_changes" => {
-            ok(Value::Null)
-        }
+        "save_export"
+        | "save_meeting_file"
+        | "save_selection_archive"
+        | "save_extract"
+        | "save_extract_file"
+        | "print_window"
+        | "open_main"
+        | "set_unsaved_changes" => ok(Value::Null),
         "search" => ok(db.search_in(&a.s("query")?, 100, a.opt("projectId")?).map_err(e)?),
         "list_actions" => ok(db.list_actions(&a.opt::<ActionFilter>("filter")?.unwrap_or_default()).map_err(e)?),
         "set_action_status" => {

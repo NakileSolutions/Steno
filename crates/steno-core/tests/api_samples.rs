@@ -141,6 +141,34 @@ fn action(full: bool) -> Action {
     }
 }
 
+fn extract_sentence(full: bool) -> ExtractSentence {
+    ExtractSentence {
+        segment_id: 1,
+        ts: AT.into(),
+        t0: full.then_some(642.0),
+        t1: full.then_some(646.5),
+        speaker: "Eux-2".into(),
+        display_name: full.then(|| "Inès".into()),
+        text: "On livre vendredi.".into(),
+    }
+}
+
+fn extract(full: bool) -> Extract {
+    Extract {
+        id: 3,
+        meeting_id: "m1".into(),
+        meeting_title: full.then(|| "Point Nova".into()),
+        meeting_started_at: AT.into(),
+        project_id: full.then_some(1),
+        t0: full.then_some(642.0),
+        t1: full.then_some(646.5),
+        title: full.then(|| "Date de livraison".into()),
+        created_at: AT.into(),
+        updated_at: AT.into(),
+        sentences: if full { vec![extract_sentence(true)] } else { vec![] },
+    }
+}
+
 fn note(full: bool) -> Note {
     Note {
         id: 1,
@@ -756,6 +784,8 @@ fn nested_samples() -> Value {
         "Tier": variants!(Tier: Quick, Search, Summary),
         "Speaker": pair(detail.speakers[0].clone(), bare_speaker),
         "Note": pair(note(true), note(false)),
+        "Extract": pair(extract(true), extract(false)),
+        "ExtractSentence": pair(extract_sentence(true), extract_sentence(false)),
         "Report": pair(detail.report.clone().unwrap(), bare_report),
         "ReportVersion": detail.report_versions,
         "ReportRef": pair(detail.refs[0].clone(), bare_ref),
@@ -843,6 +873,7 @@ fn samples() -> Value {
         snippet: "vendredi".into(),
         ts: full.then(|| AT.into()),
         segment_id: full.then_some(1),
+        extract_id: full.then_some(3),
     };
     let connector = Connector {
         id: 1,

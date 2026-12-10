@@ -528,6 +528,14 @@ pub fn run() {
             commands::rename_speaker,
             commands::add_note,
             commands::mark_moment,
+            commands::list_extracts,
+            commands::create_extract,
+            commands::rename_extract,
+            commands::delete_extract,
+            commands::export_extract,
+            commands::save_extract,
+            commands::export_extract_file,
+            commands::save_extract_file,
             commands::update_note,
             commands::delete_note,
             commands::regenerate_report,
@@ -764,6 +772,7 @@ mod tests {
             "set_mic_muted",
         ];
         let sources = [
+            include_str!("commands/extracts.rs"),
             include_str!("commands/live.rs"),
             include_str!("commands/meetings.rs"),
             include_str!("commands/projects.rs"),

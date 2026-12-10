@@ -2,6 +2,7 @@
 
 mod domain;
 mod drain;
+mod extracts;
 mod instant_tests;
 mod jobs;
 mod maintenance;
@@ -23,6 +24,7 @@ mod sources;
 mod tests;
 
 pub(crate) use drain::Drainer;
+pub use extracts::{ExtractFilter, MAX_EXTRACT_SENTENCES, MAX_EXTRACT_TITLE};
 pub(crate) use jobs::{AbandonedJob, RecoveredJobs};
 pub(crate) use meetings::AgentSession;
 pub(crate) use merges::MergedMeeting;
@@ -68,6 +70,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/021_meeting_indexes.sql"),
     include_str!("migrations/022_meeting_notepad.sql"),
     include_str!("migrations/023_meeting_audio.sql"),
+    include_str!("migrations/024_meeting_extracts.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

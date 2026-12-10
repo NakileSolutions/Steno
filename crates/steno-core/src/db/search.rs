@@ -47,10 +47,13 @@ impl Db {
         self.search_in(query, limit, None)
     }
 
-    /// [`Db::search`] limited to one project's meetings (`None`: all of them).
+    /// [`Db::search`] limited to one project's meetings (`None`: all of them). The user's own
+    /// search also finds their extracts by title or comment (`extract` hits, last).
     pub fn search_in(&self, query: &str, limit: i64, project_id: Option<i64>) -> Result<Vec<SearchHit>> {
         let Some(q) = fts_query(query) else { return Ok(vec![]) };
-        self.search_fts(&q, limit, true, project_id)
+        let mut hits = self.search_fts(&q, limit, true, project_id)?;
+        hits.extend(self.search_extracts(query, limit, project_id)?);
+        Ok(hits)
     }
 
     /// Full-text search without confidential meetings (MCP server, third-party tools).
@@ -95,6 +98,7 @@ impl Db {
                     snippet: r.get(3)?,
                     ts: r.get(4)?,
                     segment_id: Some(r.get(5)?),
+                    extract_id: None,
                 })
             })?;
             for h in rows {
@@ -117,6 +121,7 @@ impl Db {
                     snippet: r.get(3)?,
                     ts: r.get(4)?,
                     segment_id: None,
+                    extract_id: None,
                 })
             })?;
             for h in rows {
@@ -137,6 +142,7 @@ impl Db {
                     snippet: r.get(3)?,
                     ts: None,
                     segment_id: None,
+                    extract_id: None,
                 })
             })?;
             for h in rows {

@@ -30,6 +30,8 @@ impl Db {
                 rows.collect::<rusqlite::Result<Vec<String>>>()?
             };
             for table in [
+                "extract_segments",
+                "extracts",
                 "segments",
                 "speakers",
                 "notes",
@@ -56,6 +58,7 @@ impl Db {
             t.execute("INSERT INTO segments_fts(segments_fts) VALUES ('rebuild')", [])?;
             t.execute("INSERT INTO reports_fts(reports_fts) VALUES ('rebuild')", [])?;
             t.execute("INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')", [])?;
+            t.execute("INSERT INTO extracts_fts(extracts_fts) VALUES ('rebuild')", [])?;
             Ok(ids)
         })
     }

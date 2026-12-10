@@ -10,7 +10,7 @@ import type {
   ProjectDetail, ProjectFile, ProjectReport, ProjectSuggestion, ProjectSummary, LocalDownload, LocalModelStatus,
   ImportOutcome, MeetingImport, Report, ReportRef, SharePreview, BulkOutcome,
   LeftOutMeeting, ProjectFileExport, ProjectFilePreview, ProjectImportOutcome, MergeCandidate, MergeOutcome,
-  ArchiveFileOutcome, ArchiveFilePreview, ArchiveImportOutcome, ArchivePreview, SelectionArchive, SelectionShare,
+  ArchiveFileOutcome, ArchiveFilePreview, ArchiveImportOutcome, ArchivePreview, SelectionArchive, SelectionShare, Extract,
   RecordingImport, RecordingPreview,
 } from './types';
 import {
@@ -175,6 +175,40 @@ export function createMockBackend(): Backend {
     const empty = ![s.segments, s.reports, s.actions, s.decisions, s.notes, s.requests.filter((r) => r.status === 'done')].some((l) => l.length);
     if (!s.meeting.confidential && !empty) forgetStatus(s.meeting.project_id);
   };
+  // Extracts (issue #947): pointers to sentences, read from the transcript as it is now. A deleted
+  // or confidential meeting has none (the core deletes them; here they are dropped when read).
+  type MockExtract = { id: number; meeting_id: string; segment_ids: number[]; t0: number | null; t1: number | null; title: string | null; created_at: string; updated_at: string };
+  let extracts: MockExtract[] = [];
+  let nextExtractId = 1;
+  const extractTitle = (v: unknown) => {
+    const t = String(v ?? '').split(/\s+/).filter(Boolean).join(' ');
+    if ([...t].length > 500) throw 'Titre de l’extrait trop long (plus de 500 caractères).';
+    return t || null;
+  };
+  const extractView = (x: MockExtract): Extract | null => {
+    const s = meetings.find((m) => m.meeting.id === x.meeting_id);
+    if (!s || s.meeting.confidential) return null;
+    const sentences = s.segments
+      .filter((seg) => x.segment_ids.includes(seg.id) && !seg.private && !seg.is_echo)
+      .sort((p, q) => (p.t0 ?? 0) - (q.t0 ?? 0) || p.seq - q.seq)
+      .map((seg) => ({
+        segment_id: seg.id, ts: seg.ts, t0: seg.t0, t1: seg.t1, speaker: seg.speaker,
+        display_name: s.speakers.find((p) => p.label === seg.speaker)?.display_name ?? null, text: seg.text,
+      }));
+    return {
+      id: x.id, meeting_id: s.meeting.id, meeting_title: s.meeting.title, meeting_started_at: s.meeting.started_at,
+      project_id: s.meeting.project_id ?? null, t0: x.t0, t1: x.t1, title: x.title, created_at: x.created_at, updated_at: x.updated_at, sentences,
+    };
+  };
+  const findExtract = (id: unknown) => {
+    const x = extracts.find((e) => e.id === Number(id));
+    const view = x && extractView(x);
+    if (!x || !view) throw 'Extrait introuvable.';
+    return { x, view };
+  };
+  const dropExtracts = (meetingId: string) => {
+    extracts = extracts.filter((e) => e.meeting_id !== meetingId);
+  };
   const projectName = (name: unknown) => {
     const n = String(name ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 120);
     if (!n) throw 'Le nom du projet est vide.';
@@ -248,7 +282,10 @@ export function createMockBackend(): Backend {
       else out.deleted.push(id);
     }
     if (remove && out.deleted.length) {
-      for (const id of out.deleted) withdrawn(find(id));
+      for (const id of out.deleted) {
+        withdrawn(find(id));
+        dropExtracts(id);
+      }
       meetings = meetings.filter((m) => !out.deleted.includes(m.meeting.id));
       emit('steno://meetings', null);
       emitLive();
@@ -1311,6 +1348,7 @@ export function createMockBackend(): Backend {
       const m = find(a.id as string).meeting;
       if (!a.on && m.project_id && findProject(m.project_id).confidential) throw 'Le projet de cette réunion est confidentiel.';
       if (a.on) withdrawn(find(a.id as string));
+      if (a.on) dropExtracts(m.id);
       m.confidential = !!a.on;
       // D-001: ended without a summary, the local AI writes it.
       const store = find(a.id as string);
@@ -1337,6 +1375,7 @@ export function createMockBackend(): Backend {
       if (find(a.id as string).meeting.status === 'live') throw 'Arrêtez l’écoute avant de supprimer cette réunion.';
       withdrawn(find(a.id as string));
       keptAudio.delete(String(a.id));
+      dropExtracts(a.id as string);
       meetings = meetings.filter((m) => m.meeting.id !== a.id);
       emit('steno://meetings', null);
       emitLive();
@@ -1379,6 +1418,90 @@ export function createMockBackend(): Backend {
       }
       return null;
     },
+    list_extracts: (a) =>
+      extracts
+        .map(extractView)
+        .filter((e): e is Extract => !!e && (!a.meetingId || e.meeting_id === a.meetingId) && (!a.projectId || e.project_id === Number(a.projectId)))
+        .sort((p, q) => q.meeting_started_at.localeCompare(p.meeting_started_at) || (p.t0 ?? 0) - (q.t0 ?? 0) || p.id - q.id),
+    create_extract: (a) => {
+      const s = find(a.meetingId as string);
+      if (s.meeting.confidential) throw 'Réunion confidentielle : pas d’extrait.';
+      let title = extractTitle(a.title);
+      let ids = Array.isArray(a.segmentIds) ? [...new Set((a.segmentIds as unknown[]).map(Number))] : [];
+      if (a.noteId != null) {
+        const n = s.notes.find((x) => x.id === Number(a.noteId));
+        if (!n) throw 'Moment marqué introuvable.';
+        if (n.kind !== 'mark' || n.private) throw 'Seul un moment marqué hors aparté peut devenir un extrait.';
+        if (n.at_s == null) throw 'Ce moment marqué n’a pas d’heure dans la transcription.';
+        const at = n.at_s;
+        title ??= extractTitle(n.text);
+        ids = s.segments.filter((x) => !x.private && !x.is_echo && (x.t1 ?? x.t0 ?? -1e9) >= at - 30 && (x.t0 ?? -1e9) <= at + 30).map((x) => x.id);
+        if (!ids.length) throw 'Aucune phrase transcrite autour de ce moment.';
+      }
+      if (!ids.length) throw 'Choisissez au moins une phrase pour l’extrait.';
+      const segs = ids.map((id) => s.segments.find((x) => x.id === id));
+      if (segs.some((x) => !x)) throw 'Phrase introuvable dans cette réunion.';
+      if (segs.some((x) => x!.private)) throw 'Une phrase dite en aparté ne va jamais dans un extrait.';
+      if (segs.some((x) => x!.is_echo)) throw 'Un écho ne va pas dans un extrait.';
+      const starts = segs.map((x) => x!.t0).filter((t): t is number => t != null);
+      const ends = segs.map((x) => x!.t1 ?? x!.t0).filter((t): t is number => t != null);
+      const now = iso(new Date());
+      const x: MockExtract = {
+        id: nextExtractId++, meeting_id: s.meeting.id, segment_ids: ids, t0: starts.length ? Math.min(...starts) : null,
+        t1: ends.length ? Math.max(...ends) : null, title, created_at: now, updated_at: now,
+      };
+      extracts.push(x);
+      emit('steno://meetings', null);
+      return extractView(x)!;
+    },
+    rename_extract: (a) => {
+      const { x } = findExtract(a.id);
+      x.title = extractTitle(a.title);
+      x.updated_at = iso(new Date());
+      return extractView(x)!;
+    },
+    delete_extract: (a) => {
+      findExtract(a.id);
+      extracts = extracts.filter((e) => e.id !== Number(a.id));
+      emit('steno://meetings', null);
+      return null;
+    },
+    export_extract: (a) => {
+      const { view } = findExtract(a.id);
+      const en = settings.profile.language === 'en';
+      const hm = (t: number | null) => {
+        if (t == null) return '';
+        const d = new Date(new Date(view.meeting_started_at).getTime() + t * 1000);
+        return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      };
+      const day = new Date(view.meeting_started_at).toLocaleDateString(en ? 'en-GB' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+      const context = [view.meeting_title ?? (en ? 'Meeting' : 'Réunion'), day, view.t0 != null ? `${hm(view.t0)}–${hm(view.t1)}` : ''].filter(Boolean).join(', ');
+      const clock = (t: number | null) => {
+        const s = Math.floor(t ?? 0);
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      };
+      const lines = view.sentences.map((x) => `[${clock(x.t0)}] ${x.display_name ?? x.speaker}${en ? ': ' : ' : '}${x.text}`);
+      if (a.format === 'markdown') return `## ${view.title ?? (en ? 'Extract' : 'Extrait')}\n\n_${context}_\n\n${lines.map((l) => `> ${l}  `).join('\n')}\n`;
+      return `${view.title ? `${view.title}\n` : ''}${context}\n\n${lines.join('\n')}\n`;
+    },
+    save_extract: () => null,
+    // The fake backend writes JSON instead of a zip, as for a meeting file: a meeting of its own
+    // holding only the extract's sentences.
+    export_extract_file: async (a) => {
+      if (typeof a.password === 'string') checkPassword(a.password);
+      const { view } = findExtract(a.id);
+      const s = find(view.meeting_id);
+      if (!view.sentences.length) throw 'Ce passage n’est plus dans la transcription.';
+      const file = mockMeetingFile(s, true, new Date().toISOString());
+      const ids = view.sentences.map((x) => x.segment_id);
+      const data = utf8Base64(JSON.stringify({
+        ...file, share_id: `share-extract-${view.id}`, report: null, decisions: [], actions: [], refs: [],
+        meeting: { ...file.meeting, title: `${s.meeting.title ?? 'Réunion'} — ${view.title ?? 'extrait'}` },
+        segments: file.segments.filter((x) => ids.includes(x.id)),
+      }));
+      return typeof a.password === 'string' ? lockStenoFile(data, a.password) : data;
+    },
+    save_extract_file: () => null,
     regenerate_report: (a) => {
       const s = find(a.id as string);
       if (s.meeting.confidential && !confidentialSummary()) throw 'Réunion confidentielle : aucun compte rendu n’est généré.';
@@ -1718,9 +1841,15 @@ export function createMockBackend(): Backend {
           }
         }
       }
-      // Like the core: at most 100 sentences, then at most 100 notes, then at most 100 summary lines.
+      // The user's extracts, by title or comment (never sent to the agent).
+      for (const e of extracts.map(extractView)) {
+        if (!e?.title || !fold(e.title).includes(fq) || (a.projectId && e.project_id !== Number(a.projectId))) continue;
+        const first = e.sentences[0];
+        hits.push({ meeting_id: e.meeting_id, title: e.meeting_title, started_at: e.meeting_started_at, kind: 'extract', snippet: e.title, ts: first?.ts ?? null, segment_id: first?.segment_id ?? null, extract_id: e.id });
+      }
+      // Like the core: at most 100 sentences, then at most 100 notes, then at most 100 summary lines, then the extracts.
       const kind = (k: SearchHit['kind']) => hits.filter((h) => h.kind === k).slice(0, 100);
-      return [...kind('segment'), ...kind('note'), ...kind('report')];
+      return [...kind('segment'), ...kind('note'), ...kind('report'), ...kind('extract')];
     },
     list_actions: (a) => {
       const f = (a.filter ?? {}) as ActionFilter;
@@ -2071,7 +2200,10 @@ export function createMockBackend(): Backend {
       if (pid && pid !== m.meeting.project_id && findProject(pid).archived) throw 'Ce projet est archivé.';
       if (pid !== m.meeting.project_id) withdrawn(m);
       m.meeting.project_id = pid;
-      if (pid && findProject(pid).confidential) m.meeting.confidential = true;
+      if (pid && findProject(pid).confidential) {
+        m.meeting.confidential = true;
+        dropExtracts(m.meeting.id);
+      }
       contextTouched(m.meeting.id);
       emit('steno://meetings', null);
       emitLive();

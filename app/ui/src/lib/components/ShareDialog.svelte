@@ -5,6 +5,8 @@
   // the asides or the notes. For a project, its template goes too, and the meetings left out
   // (confidential, being listened to) are named before anything is written; for a selection, so are
   // the items left out (confidential, planned, live, not found).
+  // An extract (issue #947) becomes a `.steno` file of its own: a short meeting holding only its
+  // sentences (never an aside), without summary, decisions, actions or notes.
   // Optionally, a password protects the file (each file of an archive): typed twice, 8 characters
   // at least, sent to the core only when the box is ticked, and never kept once the window is closed.
   import { api, isTauri } from '../api';
@@ -12,6 +14,7 @@
     MIN_PASSWORD_CHARS, passwordProblem, saveMeetingFile, saveProjectFile, saveSelectionArchive, stenoFiles,
   } from '../stenoFiles.svelte';
   import { fullDate } from '../format';
+  import { extractLabel, saveExtractFile } from '../extracts';
   import type { LeftOutMeeting, ProjectFilePreview, SelectionLeftOut, SelectionShare } from '../types';
   import { toast, toastError } from '../ui.svelte';
   import { t, tn } from '../i18n.svelte';
@@ -32,9 +35,10 @@
   const m = $derived(stenoFiles.share);
   const p = $derived(m ? null : stenoFiles.shareProject);
   const sel = $derived(m || p ? null : stenoFiles.shareSelection);
+  const ex = $derived(m || p || sel ? null : stenoFiles.shareExtract);
   const projectsSel = $derived(!!sel && 'projectIds' in sel.selection);
   const selCount = $derived(sel ? ('meetingIds' in sel.selection ? sel.selection.meetingIds.length : sel.selection.projectIds.length) : 0);
-  const open = $derived(!!(m || p || sel));
+  const open = $derived(!!(m || p || sel || ex));
   const problem = $derived(protect ? passwordProblem(password, confirmation) : null);
   // The window can write once what is left out is known (a project, a selection), and something can be shared.
   const ready = $derived(p ? !!plan : sel ? !!selPlan && selPlan.files > 0 : true);
@@ -77,6 +81,7 @@
     stenoFiles.share = null;
     stenoFiles.shareProject = null;
     stenoFiles.shareSelection = null;
+    stenoFiles.shareExtract = null;
     password = '';
     confirmation = '';
   }
@@ -127,7 +132,7 @@
         }
         return;
       }
-      const where = m ? await saveMeetingFile(m, transcript, pw) : p ? await saveProjectFile(p, transcript, pw) : null;
+      const where = m ? await saveMeetingFile(m, transcript, pw) : p ? await saveProjectFile(p, transcript, pw) : ex ? await saveExtractFile(ex, pw) : null;
       close();
       if (where) toast(t('Fichier Sténo enregistré : {file}', { file: where.split(/[\\/]/).pop() ?? '' }));
     } catch (e) {
@@ -205,14 +210,20 @@
             </div>
           {/if}
         {/if}
+      {:else if ex}
+        <h2 id="share-title">{t('Partager l’extrait en fichier Sténo')}</h2>
+        <p class="small"><strong>{extractLabel(ex)}</strong></p>
+        <p class="small muted">{t('Le fichier contient seulement les phrases de l’extrait, sans les apartés : ni compte rendu, ni décisions, ni actions, ni notes, ni audio. La personne qui le reçoit l’ouvre dans Sténo comme une courte réunion.')}</p>
       {:else}
         <h2 id="share-title">{t('Partager en fichier Sténo')}</h2>
         <p class="small muted">{t('Le fichier contient le compte rendu, les décisions, les actions et leurs liens. Jamais l’audio, les apartés ni vos notes. La personne qui le reçoit l’ouvre dans Sténo.')}</p>
       {/if}
-      <label class="check">
-        <input type="checkbox" bind:checked={transcript} />
-        <span>{p || sel ? t('Inclure les transcriptions') : t('Inclure la transcription')}<span class="faint small">{' — '}{t('sans les apartés')}</span></span>
-      </label>
+      {#if !ex}
+        <label class="check">
+          <input type="checkbox" bind:checked={transcript} />
+          <span>{p || sel ? t('Inclure les transcriptions') : t('Inclure la transcription')}<span class="faint small">{' — '}{t('sans les apartés')}</span></span>
+        </label>
+      {/if}
       <label class="check">
         <input type="checkbox" bind:checked={protect} />
         <span>{t('Protéger par un mot de passe')}</span>

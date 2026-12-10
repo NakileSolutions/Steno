@@ -161,6 +161,19 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   meeting or project, and always under the same read-only policy.
 - **Exports**: formatted copy for Teams/Slack/email, Markdown, PDF, `.txt` transcript,
   `.srt` / `.vtt` subtitles, and a `.steno` file for another Sténo user (below).
+- **Extracts**: keep just the important moment of a meeting. In the transcript, "Choose a
+  passage" puts a checkbox on each sentence (Space ticks one, Shift+Space every sentence since the
+  last one ticked, Escape leaves); type an optional title or comment and "Save as an extract". A
+  marked moment of the notepad becomes one too (its button in the Notes tab: the sentences said
+  30 s before and after it, its label as the title). Asides can never be chosen. Extracts are
+  listed above the transcript and in the project's "Extracts" tab, and Search finds them by title.
+  Each one can be copied or saved as text with its context line ("Weekly committee, 12 March 2026,
+  10:42–10:44"), as Markdown, or as a `.steno` file (a short meeting holding only its sentences,
+  optionally protected by a password; the recipient opens it like any meeting file), renamed or
+  deleted. An extract points at its sentences rather than copying them: a retranscribed sentence
+  or a renamed speaker shows in it. Deleting a meeting or making it confidential deletes its
+  extracts, and a confidential meeting has none. Nothing is sent anywhere: you pass the text or
+  the file on yourself.
 - **Share a meeting with another Sténo user**: in a meeting's export menu, "Share as a Sténo
   file…" asks whether the transcript goes in, then saves a `.steno` file (summary with its https
   links to code and tools, decisions, actions with their checks, participants' names and, when
@@ -215,7 +228,8 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   [--yes]`.
 - **History**: full-text search, decisions and actions, natural-language questions, and a
   read-only MCP server (`steno mcp`) for your agents, which also exposes projects (status, open
-  actions with their checks, standing decisions) and filters every tool by project.
+  actions with their checks, standing decisions) and your extracts, and filters every tool by
+  project.
 - **Sténo in your agent**: a skill and the MCP server installed in one click in Claude Code,
   Codex… ("*rewrite yesterday's summary as a client email*", "*what are my open actions?*",
   "*where does project Orion stand?*", "*stick to project Orion*").

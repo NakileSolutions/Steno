@@ -160,30 +160,7 @@ impl Core {
         let lang = self.inner.lang();
         let me = &sender.me;
         let share_id = db.meeting_share_id(id)?;
-        let names = crate::prompts::speaker_names(&db.speakers(id)?);
-        // In person, every voice goes through the microphone: only `Moi` is the user there.
-        let own_voice = |s: &crate::model::Segment| s.speaker == "Moi" || (s.channel == "me" && !m.in_person());
-        let segments = if transcript {
-            db.segments(id, false, false)?
-                .into_iter()
-                .map(|s| SharedSegment {
-                    speaker: if own_voice(&s) {
-                        me.clone()
-                    } else {
-                        // Not renamed: the label itself (`Eux-3`), which the recipient's Sténo
-                        // shows in its own language.
-                        names.get(&s.speaker).cloned().unwrap_or_else(|| s.speaker.clone())
-                    },
-                    ts: s.ts,
-                    t0: offset(s.t0),
-                    // An end before the start is left out rather than refused by the recipient.
-                    t1: offset(s.t1).filter(|end| offset(s.t0).is_none_or(|start| *end >= start)),
-                    text: s.text,
-                })
-                .collect()
-        } else {
-            vec![]
-        };
+        let segments = if transcript { self.shared_segments(m, sender, |_| true)? } else { vec![] };
         // The notes go with the transcript they point into; those of asides never.
         let notes = if transcript {
             db.public_notes(id)?
@@ -234,6 +211,104 @@ impl Core {
             segments,
             notes,
         })
+    }
+
+    /// The sentences of the meeting `m` that `keep` keeps, as a file holds them: never a private
+    /// sentence or an echo; the user's own voice takes the sender's name, a renamed speaker their
+    /// name, the others keep their label.
+    fn shared_segments(&self, m: &Meeting, sender: &Sender, keep: impl Fn(&crate::model::Segment) -> bool) -> Result<Vec<SharedSegment>> {
+        let db = &self.inner.db;
+        let names = crate::prompts::speaker_names(&db.speakers(&m.id)?);
+        // In person, every voice goes through the microphone: only `Moi` is the user there.
+        let own_voice = |s: &crate::model::Segment| s.speaker == "Moi" || (s.channel == "me" && !m.in_person());
+        Ok(db
+            .segments(&m.id, false, false)?
+            .into_iter()
+            .filter(|s| keep(s))
+            .map(|s| SharedSegment {
+                speaker: if own_voice(&s) {
+                    sender.me.clone()
+                } else {
+                    // Not renamed: the label itself (`Eux-3`), which the recipient's Sténo shows in
+                    // its own language.
+                    names.get(&s.speaker).cloned().unwrap_or_else(|| s.speaker.clone())
+                },
+                ts: s.ts,
+                t0: offset(s.t0),
+                // An end before the start is left out rather than refused by the recipient.
+                t1: offset(s.t1).filter(|end| offset(s.t0).is_none_or(|start| *end >= start)),
+                text: s.text,
+            })
+            .collect())
+    }
+
+    /// An extract as a `.steno` meeting file (zip bytes, protected by `password` when there is
+    /// one): a meeting of its own (its own share id, given the first time) holding only the
+    /// extract's sentences, titled `<meeting> — <extract>`, with the meeting's start. Never a
+    /// summary, decisions, actions, notes, participants, an aside sentence or an echo. Same rules
+    /// as [`Core::export_meeting_file`] for the meeting it comes from.
+    ///
+    /// # Errors
+    ///
+    /// Refused for an unknown extract, an extract without sentences left, a confidential meeting
+    /// (also when it becomes so while the file is written), a planned or live one, and a password
+    /// of fewer than 8 or more than 1,024 characters (checked first).
+    pub fn export_extract_file(&self, extract_id: i64, password: Option<&str>) -> Result<Vec<u8>> {
+        if let Some(p) = password {
+            share::crypt::check_password(p)?;
+        }
+        let db = &self.inner.db;
+        let e = db.extract(extract_id)?.context("extrait introuvable")?;
+        let m = db.get_meeting(&e.meeting_id)?.context("réunion introuvable")?;
+        shareable(&m)?;
+        if e.sentences.is_empty() {
+            bail!("ce passage n'est plus dans la transcription");
+        }
+        let lang = self.inner.lang();
+        let sender = self.share_sender();
+        let now = jiff::Timestamp::now();
+        let ids: std::collections::HashSet<i64> = e.sentences.iter().map(|s| s.segment_id).collect();
+        let segments = self.shared_segments(&m, &sender, |s| ids.contains(&s.id))?;
+        let meeting_title = m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting"));
+        let label = e.title.clone().unwrap_or_else(|| {
+            let word = crate::i18n::tr(lang, "extrait", "extract");
+            crate::export::extract_times(&e).map_or_else(|| word.clone(), |times| format!("{word} {times}"))
+        });
+        let title = line(&format!("{meeting_title} — {label}"), share::MAX_TITLE).unwrap_or(meeting_title);
+        let instant = |t: &str| steno_protocol::parse_rfc3339(t).map(|t| t.timestamp());
+        let meeting = SharedMeeting {
+            share_id: db.extract_share_id(extract_id)?,
+            title,
+            started_at: m.started_at.clone(),
+            ended_at: m.ended_at.clone().filter(|end| instant(end) >= instant(&m.started_at)),
+            call_app: m.call_app.clone(),
+            summary: None,
+            refs: vec![],
+            decisions: vec![],
+            actions: vec![],
+            speakers: vec![],
+            participants: vec![],
+            segments,
+            notes: vec![],
+        };
+        let manifest = manifest(share::KIND_MEETING, &sender, true, vec![meeting.share_id.clone()], now)?;
+        let bytes = finished(share::write(&manifest, None, &[meeting])?, password)?;
+        // Made confidential (its extracts then go) while the file was being written: not shared.
+        shareable(&db.get_meeting(&e.meeting_id)?.context("réunion introuvable")?)?;
+        if db.extract(extract_id)?.is_none() {
+            bail!("extrait introuvable");
+        }
+        Ok(bytes)
+    }
+
+    /// Writes [`Core::export_extract_file`] at `path`, chosen by the user in the save window.
+    ///
+    /// # Errors
+    ///
+    /// As [`Core::export_extract_file`], and when the file cannot be written.
+    pub fn write_extract_file(&self, extract_id: i64, password: Option<&str>, path: &Path) -> Result<()> {
+        let bytes = self.export_extract_file(extract_id, password)?;
+        std::fs::write(path, bytes).with_context(|| format!("écriture de {}", path.display()))
     }
 
     /// Name proposed when the meeting is saved as a `.steno` file ([`share::file_name`]).

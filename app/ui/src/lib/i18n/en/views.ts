@@ -193,7 +193,7 @@ const en: Record<string, string> = {
 
   // Recherche
   'Recherche': 'Search',
-  'Transcriptions et comptes rendus de toutes vos réunions.': 'Transcripts and summaries from all your meetings.',
+  'Transcriptions, comptes rendus, notes et extraits de toutes vos réunions.': 'Transcripts, summaries, notes and extracts from all your meetings.',
   'Mot, ticket (APP-1234), service, personne…': 'Word, ticket (APP-1234), service, person…',
   'Rechercher dans toutes les réunions': 'Search all meetings',
   'Poser la question à l’agent IA, qui lit l’historique via le serveur MCP Sténo':
@@ -703,5 +703,24 @@ const en: Record<string, string> = {
   'Écouter à partir de {time}': 'Play from {time}',
   'Pas d’audio pour ce passage': 'No audio for this passage',
   'Phrase reçue dans un fichier Sténo fusionné : elle n’a pas été enregistrée sur cet ordinateur.': 'Sentence received in a merged Sténo file: it was not recorded on this computer.',
+  // Extracts (issue #947).
+  '{n} phrase choisie': '{n} sentence chosen',
+  '{n} phrases choisies': '{n} sentences chosen',
+  'Aparté : jamais dans un extrait': 'Aside: never in an extract',
+  'Choisir un passage': 'Choose a passage',
+  'Cocher des phrases pour les garder comme extrait (jamais les apartés)': 'Tick sentences to keep them as an extract (never the asides)',
+  'Enregistrer comme extrait': 'Save as an extract',
+  'Extrait enregistré : {name}': 'Extract saved: {name}',
+  'Extraits': 'Extracts',
+  'Garder la phrase de {time} dans l’extrait': 'Keep the sentence of {time} in the extract',
+  'Nouvel extrait': 'New extract',
+  'Réunion confidentielle : pas d’extrait.': 'Confidential meeting: no extracts.',
+  'Titre ou commentaire (facultatif)': 'Title or comment (optional)',
+  'Titre ou commentaire de l’extrait (facultatif)': 'Title or comment of the extract (optional)',
+  'Enregistrer ce moment comme extrait': 'Save this moment as an extract',
+  'Enregistrer comme extrait : les phrases dites 30 s avant et après': 'Save as an extract: the sentences said 30 s before and after',
+  'Aucun extrait dans ce projet.': 'No extracts in this project.',
+  'Dans la transcription d’une réunion, « Choisir un passage » garde des phrases comme extrait ; un moment marqué aussi, depuis les notes.': 'In a meeting’s transcript, “Choose a passage” keeps sentences as an extract; so does a marked moment, from the notes.',
+  'Extrait': 'Extract',
 };
 export default en;

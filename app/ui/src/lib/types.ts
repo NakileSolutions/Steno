@@ -46,6 +46,40 @@ export type Segment = {
 export type Speaker = { label: string; display_name: string | null };
 
 /** A line of the notepad (#944). `text` is Markdown as typed: a `#` heading or a `-` list item keeps the outline. */
+/** A sentence of an extract, read from the transcript as it is now. */
+export type ExtractSentence = {
+  segment_id: number;
+  ts: string;
+  t0: number | null;
+  t1: number | null;
+  /** The speaker's label (`Moi`, `Eux-2`…). */
+  speaker: string;
+  /** The name the user gave that speaker, if any. */
+  display_name: string | null;
+  text: string;
+};
+
+/**
+ * A passage of a meeting's transcript the user saved (issue #947): it points at its sentences
+ * (never an aside or an echo), so a retranscription or a renamed speaker shows in it.
+ */
+export type Extract = {
+  id: number;
+  meeting_id: string;
+  meeting_title: string | null;
+  meeting_started_at: string;
+  project_id: number | null;
+  /** Start and end of the passage on the transcript's timeline (seconds); null without times. */
+  t0: number | null;
+  t1: number | null;
+  /** The user's one-line title or comment. */
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Empty when the passage is no longer in the transcript. */
+  sentences: ExtractSentence[];
+};
+
 export type Note = {
   id: number;
   meeting_id: string;
@@ -329,11 +363,13 @@ export type SearchHit = {
   meeting_id: string;
   title: string | null;
   started_at: string;
-  kind: 'segment' | 'report' | 'note';
+  kind: 'segment' | 'report' | 'note' | 'extract';
   snippet: string;
   ts: string | null;
-  /** The sentence a `segment` hit comes from (the transcript opens at it); null for a report. */
+  /** The sentence a `segment` hit comes from, or an `extract` hit's first one (the transcript opens at it); null for a report. */
   segment_id: number | null;
+  /** The extract an `extract` hit is; absent for the other kinds. */
+  extract_id?: number | null;
 };
 
 export type LiveState = {

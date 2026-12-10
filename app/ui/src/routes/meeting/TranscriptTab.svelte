@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync } from '../../lib/api';
-  import type { MeetingDetail, Segment } from '../../lib/types';
+  import type { Extract, MeetingDetail, Segment } from '../../lib/types';
   import { offset, timeS } from '../../lib/format';
   import { insertChrono } from '../../lib/group';
   import { setQuery } from '../../lib/router.svelte';
@@ -15,6 +15,8 @@
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
   import { transcriptLang } from '../../lib/contentLang.svelte';
   import { canPlay, hasNoAudio, playFrom } from '../../lib/audioPlayer.svelte';
+  import ExtractList from '../../lib/components/ExtractList.svelte';
+  import { MAX_EXTRACT_TITLE, extractLabel } from '../../lib/extracts';
 
   // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
   let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
@@ -44,8 +46,85 @@
     load();
   });
 
+  // Extracts of this meeting (issue #947), listed above the transcript.
+  let extracts = $state.raw<Extract[]>([]);
+  async function loadExtracts() {
+    try {
+      extracts = (await api.listExtracts({ meetingId })) ?? [];
+    } catch (e) {
+      toastError(e);
+    }
+  }
+  $effect(() => {
+    void meetingId;
+    untrack(() => void loadExtracts());
+  });
+
+  // "Choose a passage": each sentence gets a checkbox (never an aside's: it can never be in an
+  // extract); Shift+click ticks every sentence since the last one ticked. Escape leaves the mode.
+  let selecting = $state(false);
+  let picked = $state<number[]>([]);
+  let anchor = $state<number | null>(null);
+  let extractTitle = $state('');
+  let saving = $state(false);
+  let selectButton: HTMLButtonElement | undefined = $state();
+  const selectable = (s: Segment) => !s.private && !s.is_echo;
+  const pickedCount = $derived(picked.filter((id) => visible.some((s) => s.id === id && selectable(s))).length);
+
+  async function startSelecting() {
+    selecting = true;
+    picked = [];
+    anchor = null;
+    extractTitle = '';
+    await tick();
+    list?.querySelector<HTMLInputElement>('input[data-pick]')?.focus();
+  }
+  async function stopSelecting() {
+    selecting = false;
+    picked = [];
+    anchor = null;
+    await tick();
+    selectButton?.focus();
+  }
+  function togglePick(index: number, shift: boolean) {
+    const s = visible[index];
+    if (!s || !selectable(s)) return;
+    const on = !picked.includes(s.id);
+    let ids = [s.id];
+    if (shift && anchor !== null) {
+      const [a, b] = anchor < index ? [anchor, index] : [index, anchor];
+      ids = visible.slice(a, b + 1).filter(selectable).map((x) => x.id);
+    }
+    picked = on ? [...new Set([...picked, ...ids])] : picked.filter((id) => !ids.includes(id));
+    anchor = index;
+  }
+  async function saveExtract() {
+    const ids = picked.filter((id) => visible.some((s) => s.id === id && selectable(s)));
+    if (!ids.length || saving) return;
+    saving = true;
+    try {
+      const e = await api.createExtract(m.id, { segmentIds: ids }, extractTitle);
+      toast(t('Extrait enregistré : {name}', { name: extractLabel(e) }));
+      await loadExtracts();
+      await stopSelecting();
+    } catch (err) {
+      toastError(err);
+    } finally {
+      saving = false;
+    }
+  }
+  function selectionKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && selecting) {
+      e.preventDefault();
+      e.stopPropagation();
+      void stopSelecting();
+    }
+  }
+
   onMount(() => {
     const uns = [
+      // An extract made, renamed or deleted elsewhere (the notes tab, another window).
+      onEvent('steno://meetings', () => void loadExtracts()),
       onEvent('steno://segment', (s) => {
         if (s.meeting_id !== m.id || (s.private && !showPrivate)) return;
         const i = segments.findIndex((x) => x.id === s.id);
@@ -58,7 +137,10 @@
         if (meeting_id === m.id) segments = segments.filter((x) => x.id !== id);
       }),
       // Sentences sent while the event stream was down were missed.
-      onResync(() => void load()),
+      onResync(() => {
+        void load();
+        void loadExtracts();
+      }),
     ];
     return () => {
       uns.forEach((u) => u());
@@ -222,8 +304,23 @@
     <label class="check small priv-toggle" title={t('Les phrases dites en aparté ne sont jamais envoyées à l’IA')}>
       <input class="switch" type="checkbox" role="switch" bind:this={privateSwitch} bind:checked={showPrivate} /> {t('Afficher les phrases privées')}{#if showPrivate && privateCount} ({privateCount}){/if}
     </label>
+    <button
+      class="btn ghost sm"
+      bind:this={selectButton}
+      onclick={() => (selecting ? stopSelecting() : startSelecting())}
+      aria-pressed={selecting}
+      disabled={m.confidential || !visible.some(selectable)}
+      title={m.confidential ? t('Réunion confidentielle : pas d’extrait.') : t('Cocher des phrases pour les garder comme extrait (jamais les apartés)')}
+    ><Icon name="flag" size={13} />{t('Choisir un passage')}</button>
     <Menu icon="share" items={exportItems} title={t('Exporter la transcription (apartés exclus)')} />
   </div>
+
+  {#if extracts.length}
+    <section class="extracts-sec" aria-labelledby="extracts-title">
+      <h3 id="extracts-title" class="label">{t('Extraits')} <span class="faint tnum">{extracts.length}</span></h3>
+      <ExtractList {extracts} meeting={m} onchanged={loadExtracts} />
+    </section>
+  {/if}
 
   {#if !loaded}
     <div class="skel" aria-hidden="true">
@@ -233,7 +330,8 @@
     <div class="empty"><Icon name="wave" size={22} stroke={1.5} /><p>{t('Aucune phrase transcrite.')}</p></div>
   {/if}
 
-  <ol class="segs" bind:this={list}>
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape leaves the selection from any checkbox of the list) -->
+  <ol class="segs" class:selecting bind:this={list} onkeydown={selectionKey}>
     {#each visible as s, i (s.id)}
       {@const sameAsPrev = i > 0 && visible[i - 1].speaker === s.speaker && !visible[i - 1].private && !s.private}
       <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} class:flash={flashed === s.id} data-segment={s.id} style="--c: {speakerColor(s.speaker)}">
@@ -258,10 +356,35 @@
             {/if}
           </p>
         </div>
-        <button class="del" data-remove onclick={() => removeSegment(s.id, i)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+        {#if selecting}
+          {#if selectable(s)}
+            <input
+              type="checkbox"
+              class="pick"
+              data-pick
+              checked={picked.includes(s.id)}
+              onclick={(e) => { e.preventDefault(); togglePick(i, e.shiftKey); }}
+              aria-label={t('Garder la phrase de {time} dans l’extrait', { time: timeS(s.ts) })}
+            />
+          {:else}
+            <span class="nopick" title={t('Aparté : jamais dans un extrait')}><Icon name="lock" size={12} /></span>
+          {/if}
+        {:else}
+          <button class="del" data-remove onclick={() => removeSegment(s.id, i)} title={t('Supprimer cette phrase (jamais dite)')} aria-label={t('Supprimer cette phrase')}><Icon name="trash" size={13} /></button>
+        {/if}
       </li>
     {/each}
   </ol>
+
+  {#if selecting}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape leaves the selection from the bar too) -->
+    <form class="pickbar row" role="group" aria-label={t('Nouvel extrait')} onkeydown={selectionKey} onsubmit={(e) => { e.preventDefault(); void saveExtract(); }}>
+      <span class="small tnum" role="status">{tn(pickedCount, '{n} phrase choisie', '{n} phrases choisies')}</span>
+      <input class="input grow" bind:value={extractTitle} maxlength={MAX_EXTRACT_TITLE} placeholder={t('Titre ou commentaire (facultatif)')} aria-label={t('Titre ou commentaire de l’extrait (facultatif)')} />
+      <button type="button" class="btn sm" onclick={stopSelecting}>{t('Annuler')}</button>
+      <button type="submit" class="btn sm primary" disabled={!pickedCount || saving}>{t('Enregistrer comme extrait')}</button>
+    </form>
+  {/if}
 
   {#if echoCount || (!showPrivate && loaded)}
     <p class="foot faint small"><Icon name="info" size={13} />
@@ -321,6 +444,21 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent);
   }
   .segs { list-style: none; margin: 0; padding: 0; }
+  .extracts-sec { margin: 6px 0 14px; display: flex; flex-direction: column; gap: 8px; }
+  .pick { width: 16px; height: 16px; margin: 4px; cursor: pointer; accent-color: var(--accent); }
+  .nopick { display: grid; place-items: center; width: 24px; height: 24px; color: var(--text-3); }
+  .pickbar {
+    position: sticky;
+    bottom: 12px;
+    gap: 8px;
+    margin-top: 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    z-index: 2;
+  }
   .del { all: unset; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--text-3); opacity: 0; cursor: pointer; transition: opacity var(--t-fast) var(--ease); }
   .seg:hover .del, .del:focus-visible { opacity: 1; }
   .del:hover { color: var(--err); background: var(--err-soft); }

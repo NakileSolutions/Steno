@@ -952,6 +952,64 @@
       "newer": false
     }
   ],
+  "Extract": [
+    {
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 3,
+      "meeting_id": "m1",
+      "meeting_started_at": "2026-03-02T09:00:00+01:00",
+      "meeting_title": "Point Nova",
+      "project_id": 1,
+      "sentences": [
+        {
+          "display_name": "Inès",
+          "segment_id": 1,
+          "speaker": "Eux-2",
+          "t0": 642.0,
+          "t1": 646.5,
+          "text": "On livre vendredi.",
+          "ts": "2026-03-02T09:00:00+01:00"
+        }
+      ],
+      "t0": 642.0,
+      "t1": 646.5,
+      "title": "Date de livraison",
+      "updated_at": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "created_at": "2026-03-02T09:00:00+01:00",
+      "id": 3,
+      "meeting_id": "m1",
+      "meeting_started_at": "2026-03-02T09:00:00+01:00",
+      "meeting_title": null,
+      "project_id": null,
+      "sentences": [],
+      "t0": null,
+      "t1": null,
+      "title": null,
+      "updated_at": "2026-03-02T09:00:00+01:00"
+    }
+  ],
+  "ExtractSentence": [
+    {
+      "display_name": "Inès",
+      "segment_id": 1,
+      "speaker": "Eux-2",
+      "t0": 642.0,
+      "t1": 646.5,
+      "text": "On livre vendredi.",
+      "ts": "2026-03-02T09:00:00+01:00"
+    },
+    {
+      "display_name": null,
+      "segment_id": 1,
+      "speaker": "Eux-2",
+      "t0": null,
+      "t1": null,
+      "text": "On livre vendredi.",
+      "ts": "2026-03-02T09:00:00+01:00"
+    }
+  ],
   "ImportOutcome": [
     {
       "meeting_id": "m1",
@@ -2368,6 +2426,7 @@
   ],
   "SearchHit": [
     {
+      "extract_id": 3,
       "kind": "segment",
       "meeting_id": "m1",
       "segment_id": 1,

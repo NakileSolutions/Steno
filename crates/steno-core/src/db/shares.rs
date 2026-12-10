@@ -196,6 +196,8 @@ fn write_content(t: &Transaction<'_>, meeting_id: &str, m: &ImportedMeeting<'_>)
         for (seq, seg) in (1_i64..).zip(&s.segments) {
             insert.execute(params![meeting_id, seq, local_text(&seg.ts), seg.t0, seg.t1, seg.speaker, seg.text])?;
         }
+        // New sentence ids: the meeting's extracts find their passage again by its time range.
+        super::extracts::remap_extracts(t, meeting_id)?;
         // The sender's notes replace those a previous import of the file brought; the user's own
         // notes stay.
         t.execute("DELETE FROM notes WHERE meeting_id=?1 AND source='shared'", [meeting_id])?;

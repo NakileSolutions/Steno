@@ -174,6 +174,21 @@ propose un message à coller dans le chat de l'appel. Détails dans
 - **Exports** : copie mise en forme pour Teams/Slack/mail, Markdown, PDF, transcription
   `.txt`, sous-titres `.srt` / `.vtt`, et un fichier `.steno` pour un autre utilisateur de Sténo
   (ci-dessous).
+- **Extraits** : gardez seulement le moment important d'une réunion. Dans la transcription,
+  « Choisir un passage » met une case à cocher devant chaque phrase (Espace en coche une,
+  Maj+Espace toutes celles depuis la dernière cochée, Échap quitte) ; tapez un titre ou un
+  commentaire facultatif puis « Enregistrer comme extrait ». Un moment marqué du bloc-notes en
+  devient un aussi (son bouton dans l'onglet Notes : les phrases dites 30 s avant et après, son
+  libellé pour titre). Les apartés ne peuvent jamais être choisis. Les extraits sont listés
+  au-dessus de la transcription et dans l'onglet « Extraits » du projet, et la Recherche les
+  trouve par leur titre. Chacun se copie ou s'enregistre en texte avec sa ligne de contexte
+  (« Comité hebdomadaire, 12 mars 2026, 10:42–10:44 »), en Markdown, ou en fichier `.steno` (une
+  courte réunion qui ne contient que ses phrases, protégeable par un mot de passe ; le
+  destinataire l'ouvre comme tout fichier de réunion), se renomme ou se supprime. Un extrait
+  pointe vers ses phrases au lieu de les copier : une phrase retranscrite ou un intervenant
+  renommé s'y voit. Supprimer une réunion ou la rendre confidentielle supprime ses extraits, et
+  une réunion confidentielle n'en a aucun. Rien n'est envoyé nulle part : vous transmettez
+  vous-même le texte ou le fichier.
 - **Partager une réunion avec un autre utilisateur de Sténo** : dans le menu d'export d'une
   réunion, « Partager en fichier Sténo… » demande si la transcription en fait partie, puis
   enregistre un fichier `.steno` (compte rendu avec ses liens https vers le code et les outils,
@@ -236,7 +251,8 @@ propose un message à coller dans le chat de l'appel. Détails dans
   [--password-file <fichier>]`, `steno import <fichier>.zip`, `steno meetings delete <id>… [--yes]`.
 - **Historique** : recherche plein texte, décisions et actions, questions en langage naturel,
   et serveur MCP `steno mcp` (lecture seule) pour vos agents, qui expose aussi les projets (état,
-  actions en attente avec leur vérification, décisions valables) et filtre chaque outil par projet.
+  actions en attente avec leur vérification, décisions valables) et vos extraits, et filtre chaque
+  outil par projet.
 - **Sténo dans votre agent** : un skill et le serveur MCP installés en un clic dans Claude
   Code, Codex… (« *refais le compte rendu d'hier au format client* », « *quelles sont mes
   actions ouvertes ?* », « *où en est le projet Orion ?* », « *reste sur le projet Orion* »).

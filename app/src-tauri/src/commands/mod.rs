@@ -1,5 +1,6 @@
 //! Commandes Tauri : l'API de docs/contracts.md §5, branchée sur `steno-core`.
 
+mod extracts;
 mod live;
 mod meetings;
 mod projects;
@@ -7,6 +8,7 @@ mod settings;
 mod system;
 
 // Globs: each command comes with the hidden macro that `generate_handler!` looks up next to it.
+pub(crate) use extracts::*;
 pub(crate) use live::*;
 pub(crate) use meetings::*;
 pub(crate) use projects::*;

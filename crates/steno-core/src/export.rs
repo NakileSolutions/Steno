@@ -351,6 +351,134 @@ pub fn export_to_dir_as(db: &Db, id: &str, dir: &Path, format: &str, lang: &str)
     Ok(p)
 }
 
+// ---------------------------------------------------------------- extracts (issue #947)
+
+/// An extract's sentences as transcript segments (asides and echoes are never among them), with
+/// the names an export shows for their speakers.
+fn extract_segments(e: &crate::model::Extract, lang: &str) -> (Vec<Segment>, HashMap<String, String>) {
+    let segs: Vec<Segment> = e
+        .sentences
+        .iter()
+        .zip(1_i64..)
+        .map(|(s, seq)| Segment {
+            id: s.segment_id,
+            meeting_id: e.meeting_id.clone(),
+            seq,
+            ts: s.ts.clone(),
+            t0: s.t0,
+            t1: s.t1,
+            channel: String::new(),
+            speaker: s.speaker.clone(),
+            text: s.text.clone(),
+            private: false,
+            is_echo: false,
+            request_id: None,
+        })
+        .collect();
+    let speakers: Vec<crate::model::Speaker> = e
+        .sentences
+        .iter()
+        .filter(|s| s.display_name.is_some())
+        .map(|s| crate::model::Speaker { label: s.speaker.clone(), display_name: s.display_name.clone() })
+        .collect();
+    let names = export_names(&speakers, &segs, lang);
+    (segs, names)
+}
+
+/// The local clock time of a point of the meeting: its start plus `offset` seconds on the
+/// transcript's timeline, else the time a sentence was saved (`ts`).
+fn clock_at(started_at: &str, offset: Option<f64>, ts: Option<&str>) -> Option<jiff::ZonedDateTime> {
+    let from_start = offset.filter(|t| t.is_finite() && *t >= 0.0).and_then(|t| {
+        let start = steno_protocol::parse_rfc3339(started_at)?;
+        let ms = i64::try_from(crate::text::whole((t * 1000.0).round())).ok()?;
+        start.checked_add(jiff::SignedDuration::from_millis(ms)).ok()
+    });
+    from_start.or_else(|| ts.and_then(steno_protocol::parse_rfc3339))
+}
+
+/// A day as people write it: « 12 mars 2026 » in French, "12 March 2026" in English.
+fn spoken_day(d: &jiff::ZonedDateTime, lang: &str) -> String {
+    const FR: [&str; 12] =
+        ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+    const EN: [&str; 12] =
+        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let months = if lang == "en" { EN } else { FR };
+    let month = months.get(usize::try_from(d.month()).unwrap_or(1).saturating_sub(1)).copied().unwrap_or("");
+    format!("{} {month} {}", d.day(), d.year())
+}
+
+/// The clock times of an extract's passage, « 10:42–10:44 », when they are known.
+pub(crate) fn extract_times(e: &crate::model::Extract) -> Option<String> {
+    let (first, last) = (e.sentences.first(), e.sentences.last());
+    let start = clock_at(&e.meeting_started_at, e.t0.or(first.and_then(|s| s.t0)), first.map(|s| s.ts.as_str()))?;
+    let end = clock_at(&e.meeting_started_at, e.t1.or(last.and_then(|s| s.t1.or(s.t0))), last.map(|s| s.ts.as_str()));
+    Some(match end {
+        Some(b) => format!("{}–{}", start.strftime("%H:%M"), b.strftime("%H:%M")),
+        None => start.strftime("%H:%M").to_string(),
+    })
+}
+
+/// An extract's context line: « Comité hebdomadaire, 12 mars 2026, 10:42–10:44 » (the meeting's
+/// title, the day, and the clock times of the passage, when they are known).
+pub(crate) fn extract_context(e: &crate::model::Extract, lang: &str) -> String {
+    let title = e.meeting_title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| crate::i18n::tr(lang, "Réunion", "Meeting"));
+    let first = e.sentences.first();
+    let start = clock_at(&e.meeting_started_at, e.t0.or(first.and_then(|s| s.t0)), first.map(|s| s.ts.as_str()))
+        .or_else(|| steno_protocol::parse_rfc3339(&e.meeting_started_at));
+    let mut parts = vec![crate::inbound::text::single_line(&title, 200)];
+    parts.extend(start.map(|d| spoken_day(&d, lang)));
+    parts.extend(extract_times(e));
+    parts.join(", ")
+}
+
+/// An extract as text (`txt`) or Markdown (`markdown`), in `lang`: its title or comment if any,
+/// its context line, then its sentences as the transcript export writes them.
+pub(crate) fn extract_export(e: &crate::model::Extract, format: &str, lang: &str) -> Result<String> {
+    let (segs, names) = extract_segments(e, lang);
+    let context = extract_context(e, lang);
+    let body = crate::prompts::transcript_with(&segs, &names, separator(lang));
+    let empty = crate::i18n::tr(lang, "(ce passage n'est plus dans la transcription)", "(this passage is no longer in the transcript)");
+    match format {
+        "txt" => {
+            let mut out = String::new();
+            if let Some(t) = &e.title {
+                out.push_str(t);
+                out.push('\n');
+            }
+            out.push_str(&context);
+            out.push_str("\n\n");
+            out.push_str(if body.is_empty() { &empty } else { &body });
+            out.push('\n');
+            Ok(out)
+        }
+        "markdown" => {
+            let heading = e.title.clone().unwrap_or_else(|| crate::i18n::tr(lang, "Extrait", "Extract"));
+            let mut out = format!("## {heading}\n\n_{context}_\n\n");
+            if body.is_empty() {
+                out.push_str(&format!("_{empty}_\n"));
+            }
+            for line in body.lines() {
+                out.push_str("> ");
+                out.push_str(line);
+                out.push_str("  \n");
+            }
+            Ok(out)
+        }
+        other => bail!("format d'export inconnu : {other}"),
+    }
+}
+
+/// Name proposed for an extract's file: `2026-03-12-comite-hebdomadaire-extrait-1042.<ext>`.
+pub(crate) fn extract_file_name(e: &crate::model::Extract, ext: &str, lang: &str) -> String {
+    let date = e.meeting_started_at.get(..10).unwrap_or("reunion");
+    let title = crate::text::slugify(e.meeting_title.as_deref().unwrap_or("reunion"));
+    let word = crate::i18n::tr(lang, "extrait", "extract");
+    let at = clock_at(&e.meeting_started_at, e.t0, e.sentences.first().map(|s| s.ts.as_str()))
+        .map(|d| format!("-{}", d.strftime("%H%M")))
+        .unwrap_or_default();
+    format!("{date}-{}-{word}{at}.{ext}", if title.is_empty() { "reunion" } else { &title })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

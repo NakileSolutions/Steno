@@ -237,6 +237,45 @@ pub struct Note {
     pub private: bool,
 }
 
+/// A passage of a meeting's transcript the user saved (issue #947): it points at its sentences,
+/// whose text and speaker names are read as they are now (a retranscription or a renamed speaker
+/// shows in it). Never an aside sentence or an echo; never of a confidential meeting.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Extract {
+    pub id: i64,
+    pub meeting_id: String,
+    /// The meeting's title (`None`: untitled).
+    pub meeting_title: Option<String>,
+    /// The meeting's start (RFC 3339, local time).
+    pub meeting_started_at: String,
+    pub project_id: Option<i64>,
+    /// Start and end of the passage on the transcript's timeline (the base of `Segment::t0`);
+    /// `None` when its sentences have no time.
+    pub t0: Option<f64>,
+    pub t1: Option<f64>,
+    /// The user's one-line title or comment (`None`: none).
+    pub title: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    /// Its sentences in the transcript's order, asides and echoes never among them. Empty when the
+    /// passage is no longer in the transcript (deleted sentences, transcript purged).
+    pub sentences: Vec<ExtractSentence>,
+}
+
+/// A sentence of an [`Extract`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExtractSentence {
+    pub segment_id: i64,
+    pub ts: String,
+    pub t0: Option<f64>,
+    pub t1: Option<f64>,
+    /// The speaker's label (`Moi`, `Eux-2`…).
+    pub speaker: String,
+    /// The name the user gave that speaker, if any.
+    pub display_name: Option<String>,
+    pub text: String,
+}
+
 /// `Note::kind` of a line of text.
 pub const NOTE_TEXT: &str = "text";
 /// `Note::kind` of a "mark this moment" line: `at_s` is the point, the text an optional label.
@@ -425,9 +464,13 @@ pub struct SearchHit {
     pub kind: String,
     pub snippet: String,
     pub ts: Option<String>,
-    /// The sentence a `segment` hit comes from (the transcript opens at it); `None` for a report.
+    /// The sentence a `segment` hit comes from (the transcript opens at it), or an `extract` hit's
+    /// first sentence; `None` for a report.
     #[serde(default)]
     pub segment_id: Option<i64>,
+    /// The extract an `extract` hit is; `None` for the other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

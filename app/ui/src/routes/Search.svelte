@@ -129,7 +129,10 @@
         : t('Aucun résultat pour « {q} ».', { q: searched }),
   );
 
-  /** A report excerpt opens the report, a note the notes; a sentence opens the transcript at that sentence. */
+  /**
+   * A report excerpt opens the report, a note the notes; a sentence opens the transcript at that
+   * sentence, an extract at its first one.
+   */
   function hitLink(meetingId: string, h: SearchHit): string {
     if (h.kind === 'report') return href(`/meetings/${meetingId}?tab=report`);
     if (h.kind === 'note') return href(`/meetings/${meetingId}?tab=notes`);
@@ -141,7 +144,7 @@
   <div class="inner">
     <header class="head">
       <h1>{t('Recherche')}</h1>
-      <p class="muted small">{t('Transcriptions et comptes rendus de toutes vos réunions.')}</p>
+      <p class="muted small">{t('Transcriptions, comptes rendus, notes et extraits de toutes vos réunions.')}</p>
     </header>
     <form class="bar row" onsubmit={(e) => { e.preventDefault(); run(); }}>
       <label class="searchbox grow">
@@ -198,7 +201,7 @@
           {#each g.hits as h, i (i)}
             <li>
               <a class="hit" href={hitLink(g.id, h)}>
-                <span class="kind" class:rep={h.kind !== 'segment'}>{h.kind === 'report' ? t('Compte rendu') : h.kind === 'note' ? t('Note') : h.ts ? time(h.ts) : t('Transcription')}</span>
+                <span class="kind" class:rep={h.kind !== 'segment'}>{h.kind === 'report' ? t('Compte rendu') : h.kind === 'note' ? t('Note') : h.kind === 'extract' ? t('Extrait') : h.ts ? time(h.ts) : t('Transcription')}</span>
                 <span class="snip">{@html highlight(cleanSnippet(h.snippet, searched), searched)}</span>
               </a>
             </li>

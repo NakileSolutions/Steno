@@ -24,6 +24,7 @@ un serveur MCP local qui lance `steno mcp`, dans sa configuration.
 | `list_report_templates` | Formats de compte rendu de l'utilisateur (prédéfinis et perso) avec leurs consignes. |
 | `list_projects` | Projets (réunions regroupées par l'utilisateur) : nom, contexte de base, réunions, actions en attente. |
 | `get_project` | Un projet : contexte de base, état, actions en attente avec leur vérification, décisions encore valables. |
+| `list_extracts` | Extraits enregistrés par l'utilisateur : passages de transcription (sans les apartés) avec leur réunion, leurs heures et leur titre (`meeting_id`, `project`). Par pages comme `list_decisions`. |
 
 `project` accepte l'identifiant ou le nom d'un projet (voir `list_projects`).
 

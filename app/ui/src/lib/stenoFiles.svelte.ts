@@ -24,7 +24,7 @@ import { PASSWORD_REQUIRED, apiError, errorCode } from './errors';
 import { navigate } from './router.svelte';
 import { downloadBase64, toastError } from './ui.svelte';
 import { t, tn } from './i18n.svelte';
-import type { ArchivePreview, Meeting, MergeOutcome, Project, SelectionShare, ShareSelection, SharePreview } from './types';
+import type { ArchivePreview, Extract, Meeting, MergeOutcome, Project, SelectionShare, ShareSelection, SharePreview } from './types';
 import type { MenuItem } from './components/Menu.svelte';
 
 /**
@@ -62,6 +62,8 @@ export const stenoFiles = $state<{
   shareProject: SharedProjectRef | null;
   /** Meetings or projects whose share window is open (one archive for all). */
   shareSelection: SelectionShareRequest | null;
+  /** Extract whose share window is open (a `.steno` file of its own). */
+  shareExtract: Extract | null;
   /** New meeting waiting for the confirmation window. */
   pending: ReceivedFile | null;
   /** Project file waiting for its confirmation window. */
@@ -73,7 +75,7 @@ export const stenoFiles = $state<{
   /** A protected file waiting for its password (the password window is open): the core's last refusal. */
   locked: { error: string | null } | null;
 }>({
-  share: null, shareProject: null, shareSelection: null, pending: null, pendingProject: null, pendingArchive: null, update: null, locked: null,
+  share: null, shareProject: null, shareSelection: null, shareExtract: null, pending: null, pendingProject: null, pendingArchive: null, update: null, locked: null,
 });
 
 /** What a merge added, as the core counts it, and whether a new summary is coming. */

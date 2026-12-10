@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
-use steno_core::db::{Db, has_search_terms};
+use steno_core::db::{Db, ExtractFilter, has_search_terms};
 use steno_core::model::{ActionFilter, Decision, MeetingFilter};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -66,7 +66,10 @@ fn tools() -> Value {
         {"name": "list_projects", "description": "Projets de l'utilisateur (réunions regroupées à la main) : nom, contexte de base, nombre de réunions et d'actions en attente, dernière et prochaine réunion.",
          "inputSchema": s(json!({"include_archived": {"type": "boolean"}}), &[]), "annotations": {"readOnlyHint": true}},
         {"name": "get_project", "description": "Un projet : contexte de base, état rédigé par l'agent, actions en attente (avec leur vérification par l'agent et sa preuve) et décisions encore valables.",
-         "inputSchema": s(json!({"project": PROJECT}), &["project"]), "annotations": {"readOnlyHint": true}}
+         "inputSchema": s(json!({"project": PROJECT}), &["project"]), "annotations": {"readOnlyHint": true}},
+        {"name": "list_extracts", "description": "Extraits enregistrés par l'utilisateur : passages de transcription (sans les apartés) avec leur réunion, leurs heures et leur titre ou commentaire. Réunion la plus récente d'abord. Par pages : tant que next_offset n'est pas null, rappeler avec offset = next_offset pour la suite.",
+         "inputSchema": s(json!({"meeting_id": {"type": "string", "description": "seulement les extraits de cette réunion"}, "project": PROJECT, "offset": OFFSET, "limit": LIMIT}), &[]),
+         "annotations": {"readOnlyHint": true}}
     ])
 }
 
@@ -210,6 +213,32 @@ pub(crate) fn call_tool(db: &Db, name: &str, a: &Value) -> Result<Value> {
                 })).collect::<Vec<_>>(),
                 "hits": hits
             })
+        }
+        "list_extracts" => {
+            // The same refusal for an unknown and a confidential meeting (which has no extract).
+            let meeting = match arg(a, "meeting_id") {
+                Some(id) => match db.get_meeting(id)? {
+                    Some(m) if !m.confidential => Some(id),
+                    _ => anyhow::bail!("réunion introuvable"),
+                },
+                None => None,
+            };
+            let extracts: Vec<Value> = db
+                .extracts(&ExtractFilter { meeting_id: meeting, project_id: project, public_only: true, limit: None })?
+                .into_iter()
+                .map(|e| {
+                    let sentences: Vec<Value> = e
+                        .sentences
+                        .iter()
+                        .map(|s| json!({"ts": s.ts, "speaker": s.display_name.clone().unwrap_or_else(|| s.speaker.clone()), "text": s.text}))
+                        .collect();
+                    json!({
+                        "id": e.id, "meeting_id": e.meeting_id, "meeting_title": e.meeting_title, "meeting_started_at": e.meeting_started_at,
+                        "project_id": e.project_id, "t0": e.t0, "t1": e.t1, "title": e.title, "created_at": e.created_at, "sentences": sentences
+                    })
+                })
+                .collect();
+            list_page(extracts, a, "extracts")?
         }
         "get_meeting" => {
             let id = public_meeting(db, a)?;
@@ -430,7 +459,7 @@ mod tests {
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
         assert!(handle(&db, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let r = handle(&db, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 10);
         let r =
             handle(&db, &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_report_templates","arguments":{}}}))
                 .unwrap();
@@ -911,6 +940,62 @@ mod tests {
         assert!(d.contains("décision Daily ORION") && !d.contains("Point libre"), "{d}");
         let a = call("list_actions", json!({"project": orion})).unwrap().to_string();
         assert!(a.contains("action Daily ORION") && !a.contains("action Point libre"), "{a}");
+    }
+
+    /// Extracts are read-only through MCP, with the project filter: no aside sentence, and a
+    /// confidential meeting or project reads as missing (its extracts were deleted anyway).
+    #[test]
+    fn extracts_with_project_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("steno.db")).unwrap();
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        let orion = core.create_project("Orion").unwrap().project.id;
+        let mut ids = vec![];
+        for (id, title) in [("o", "Daily ORION"), ("x", "Point libre"), ("c", "Point paie")] {
+            db.insert_meeting(&meeting(id, title)).unwrap();
+            let mut said = vec![];
+            for (k, (text, private)) in
+                [("Le lot Brindille part vendredi.", false), ("Entre nous, rien de sûr.", true)].into_iter().enumerate()
+            {
+                let t = 10.0 * k as f64;
+                said.push(
+                    db.insert_segment(&steno_core::db::NewSegment {
+                        meeting_id: id.into(),
+                        ts: format!("2026-11-26T10:0{k}:00+01:00"),
+                        t0: Some(t),
+                        t1: Some(t + 4.0),
+                        channel: "them".into(),
+                        speaker: "Eux".into(),
+                        text: format!("{title} : {text}"),
+                        private,
+                        is_echo: false,
+                    })
+                    .unwrap(),
+                );
+            }
+            // The aside sentence can never be saved in an extract.
+            assert!(core.create_extract(id, &[said[1].id], None, None).is_err());
+            ids.push(core.create_extract(id, &[said[0].id], None, Some(&format!("Extrait {title}"))).unwrap().id);
+        }
+        core.set_meeting_project("o", Some(orion)).unwrap();
+        db.set_confidential("c", true).unwrap();
+        let call = |args: Value| call_tool(&db, "list_extracts", &args);
+
+        let all = call(json!({})).unwrap();
+        let text = all.to_string();
+        assert!(text.contains("Extrait Daily ORION") && text.contains("Extrait Point libre"), "{text}");
+        assert!(!text.contains("Point paie") && !text.contains("Entre nous"), "{text}");
+        assert_eq!(all["next_offset"], Value::Null);
+        let only = call(json!({"project": "orion"})).unwrap();
+        assert_eq!(only["extracts"].as_array().unwrap().len(), 1);
+        assert_eq!(only["extracts"][0]["id"], ids[0]);
+        assert_eq!(only["extracts"][0]["sentences"][0]["text"], "Daily ORION : Le lot Brindille part vendredi.");
+        assert_eq!(call(json!({"meeting_id": "x"})).unwrap()["extracts"][0]["title"], "Extrait Point libre");
+        assert_eq!(call(json!({"meeting_id": "c"})).unwrap_err().to_string(), "réunion introuvable");
+        assert_eq!(call(json!({"meeting_id": "inconnue"})).unwrap_err().to_string(), "réunion introuvable");
+        let page = call(json!({"limit": 1})).unwrap();
+        assert_eq!(page["extracts"].as_array().unwrap().len(), 1);
+        assert_eq!(page["next_offset"], 1);
     }
 
     /// The answers of the server to `input`, one per line.

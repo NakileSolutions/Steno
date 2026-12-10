@@ -6,7 +6,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, onEvent, onResync, openExternal } from '../lib/api';
   import { router, setQuery, href, navigate } from '../lib/router.svelte';
-  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings } from '../lib/types';
+  import type { Request, Action, ActionCheck, AgentInfo, AgentTier, AgentTiers, Connector, Decision, MeetingSummary, ProjectDetail, ProjectFile, ProjectJob, ProjectReport, ProjectSettings, Repo, ReportTemplate, Settings, Extract } from '../lib/types';
   import { agentName } from '../lib/agents';
   import { dayLabel, duration, relDay, shortDate, time, upcomingDay } from '../lib/format';
   import { byStart, groupByDay, isOverdue } from '../lib/group';
@@ -19,6 +19,7 @@
   import Markdown from '../lib/components/Markdown.svelte';
   import Menu, { type MenuItem } from '../lib/components/Menu.svelte';
   import ProjectBrief from '../lib/components/ProjectBrief.svelte';
+  import ExtractList from '../lib/components/ExtractList.svelte';
   import RequestCard from '../lib/components/RequestCard.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { SPOKEN_LANGUAGES, cannotRetranscribe, languageName, unlistedLanguage } from '../lib/languages';
@@ -35,6 +36,7 @@
     { id: 'reports', label: tk('Comptes rendus') },
     { id: 'actions', label: tk('Actions') },
     { id: 'decisions', label: tk('Décisions') },
+    { id: 'extracts', label: tk('Extraits') },
     { id: 'context', label: tk('Contexte') },
     { id: 'settings', label: tk('Réglages') },
   ] as const;
@@ -46,6 +48,7 @@
   let reports = $state<ProjectReport[]>([]);
   let actions = $state<Action[]>([]);
   let decisions = $state<Decision[]>([]);
+  let extracts = $state.raw<Extract[]>([]);
   let templates = $state<ReportTemplate[]>([]);
   let defaultTemplate = $state('standard');
   let unassigned = $state<MeetingSummary[]>([]);
@@ -105,13 +108,14 @@
     const meetingRows = pages(meetings.length);
     const freeRows = pages(unassignedRows);
     try {
-      const [p, ms, rs, acts, decs, free] = await Promise.all([
+      const [p, ms, rs, acts, decs, free, exs] = await Promise.all([
         api.getProject(id),
         api.listMeetings({ projectId: id, limit: meetingRows }),
         api.listProjectReports(id),
         api.listActions({ projectId: id }),
         api.listDecisions(undefined, id),
         api.listMeetings({ noProject: true, limit: freeRows }),
+        api.listExtracts({ projectId: id }),
       ]);
       // Le texte en cours de saisie n'est pas écrasé par un rechargement.
       if (!project || (!contextDirty && document.activeElement?.id !== `pctx-${id}`)) contextText = p.context;
@@ -122,6 +126,7 @@
       reports = rs;
       actions = acts;
       decisions = decs;
+      extracts = exs ?? [];
       unassigned = free.filter((m) => m.status !== 'live');
       unassignedRows = free.length;
       unassignedMore = free.length === freeRows;
@@ -289,6 +294,7 @@
     reports: reports.length ? String(reports.length) : '',
     actions: openActions.length ? String(openActions.length) : '',
     decisions: decisions.length ? String(decisions.length) : '',
+    extracts: extracts.length ? String(extracts.length) : '',
     context: '',
   } as Record<string, string>);
 
@@ -977,6 +983,13 @@
           </ul>
         {:else}
           <div class="empty"><Icon name="actions" size={24} stroke={1.5} /><p>{t('Aucune décision pour l’instant.')}</p></div>
+        {/if}
+      {:else if tab === 'extracts'}
+        {#if extracts.length}
+          <ExtractList {extracts} showMeeting onchanged={load} />
+        {:else}
+          <div class="empty"><Icon name="flag" size={24} stroke={1.5} /><p>{t('Aucun extrait dans ce projet.')}</p>
+            <p class="small faint">{t('Dans la transcription d’une réunion, « Choisir un passage » garde des phrases comme extrait ; un moment marqué aussi, depuis les notes.')}</p></div>
         {/if}
       {:else if tab === 'settings'}
         <div class="ctx">

@@ -13,7 +13,7 @@ import type {
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
   AgentCapabilities, LocalModelStatus, ImportOutcome, OpenedMeetingFile, SharePreview, BulkOutcome,
   ProjectFilePreview, ProjectFileExport, ProjectImportOutcome, MergeOutcome,
-  ShareSelection, SelectionShare, SelectionArchive, SavedSelectionArchive, ArchivePreview, ArchiveImportOutcome,
+  ShareSelection, SelectionShare, SelectionArchive, SavedSelectionArchive, ArchivePreview, ArchiveImportOutcome, Extract,
   RecordingImport, RecordingPreview,
 } from './types';
 import { normalizeLiveState, normalizeSettings } from './listening';
@@ -406,6 +406,24 @@ export const api = {
   deleteNote: (id: number) => call<null>('delete_note', { id }),
   /** "Mark this moment" in the meeting being listened to (`meetingId`: the live meeting by default). */
   markMoment: (meetingId?: string) => call<Note>('mark_moment', { meetingId: meetingId ?? null }),
+  // Extracts (issue #947): saved passages of a transcript.
+  /** A meeting's extracts, or a project's, or all of them. */
+  listExtracts: (filter: { meetingId?: string; projectId?: number } = {}) =>
+    call<Extract[]>('list_extracts', { ...(filter.meetingId ? { meetingId: filter.meetingId } : {}), ...(filter.projectId ? { projectId: filter.projectId } : {}) }),
+  /** Saves sentences (never an aside), or the passage around a marked moment (`noteId`), as an extract. */
+  createExtract: (meetingId: string, from: { segmentIds: number[] } | { noteId: number }, title?: string) =>
+    call<Extract>('create_extract', { meetingId, ...from, ...(title?.trim() ? { title } : {}) }),
+  /** Changes an extract's title or comment (empty: none). */
+  renameExtract: (id: number, title: string) => call<Extract>('rename_extract', { id, title }),
+  deleteExtract: (id: number) => call<null>('delete_extract', { id }),
+  /** The extract as text with its context line, or as Markdown. */
+  exportExtract: (id: number, format: 'txt' | 'markdown') => call<string>('export_extract', { id, format }),
+  /** App: "Save as…" window, then the text or Markdown file written by the core; the path, or null if cancelled. */
+  saveExtract: (id: number, format: 'txt' | 'markdown') => call<string | null>('save_extract', { id, format }),
+  /** The extract as a `.steno` file (base64), protected by `password` when one is given. */
+  exportExtractFile: (id: number, password?: string) => call<string>('export_extract_file', { id, ...(password ? { password } : {}) }),
+  /** App: "Save as…" window, then the extract's `.steno` file written by the core; the path, or null if cancelled. */
+  saveExtractFile: (id: number, password?: string) => call<string | null>('save_extract_file', { id, ...(password ? { password } : {}) }),
   regenerateReport: (id: string) => call<null>('regenerate_report', { id }),
 
   // Contexte, documents et format du compte rendu

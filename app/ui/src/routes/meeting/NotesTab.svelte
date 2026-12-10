@@ -7,6 +7,8 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { t } from '../../lib/i18n.svelte';
   import { modKey } from '../../lib/platform';
+  import { extractLabel, extractRoute } from '../../lib/extracts';
+  import { navigate } from '../../lib/router.svelte';
 
   let { detail }: { detail: MeetingDetail } = $props();
   const m = $derived(detail.meeting);
@@ -55,6 +57,21 @@
       const cur = detail.notes.find((x) => x.id === id);
       if (cur) cur.text = text;
       if (edits[id] === text) delete edits[id];
+    } catch (err) {
+      toastError(err);
+    }
+  }
+
+  /** Whether a note can become an extract: a marked moment outside an aside, placed on the transcript. */
+  const extractable = (n: Note) => n.kind === 'mark' && !n.private && n.at_s != null && !m.confidential;
+
+  /** "Save as an extract": the sentences around the marked moment, its label as the title. */
+  async function saveExtract(n: Note) {
+    try {
+      const e = await api.createExtract(m.id, { noteId: n.id });
+      toast(t('Extrait enregistré : {name}', { name: extractLabel(e) }), 'info', {
+        action: { label: t('Voir'), run: () => navigate(extractRoute(e)) },
+      });
     } catch (err) {
       toastError(err);
     }
@@ -115,7 +132,12 @@
           {#if n.private}<span class="src" title={t('Notée pendant un aparté : exclue du compte rendu')}><Icon name="lock" size={11} /></span>{/if}
         </div>
         <textarea class="note" rows="1" value={edits[n.id] ?? n.text} placeholder={n.kind === 'mark' ? t('Moment marqué — ajouter un libellé') : ''} oninput={(e) => typed(n.id, e.currentTarget.value)} onblur={() => save(n.id)} use:grow aria-label={n.kind === 'mark' ? t('Moment marqué à {time}', { time: time(n.ts) }) : t('Note de {time}', { time: time(n.ts) })}></textarea>
-        <button class="btn ghost sm icon del" data-remove onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        <div class="acts">
+          {#if extractable(n)}
+            <button class="btn ghost sm icon" data-extract onclick={() => saveExtract(n)} aria-label={t('Enregistrer ce moment comme extrait')} title={t('Enregistrer comme extrait : les phrases dites 30 s avant et après')}><Icon name="flag" size={13} /></button>
+          {/if}
+          <button class="btn ghost sm icon del" data-remove onclick={() => remove(n)} aria-label={t('Supprimer la note')} title={t('Supprimer')}><Icon name="trash" size={13} /></button>
+        </div>
       </li>
     {/each}
   </ul>
@@ -138,7 +160,8 @@
   .intro { margin-bottom: 14px; display: flex; gap: 6px; align-items: flex-start; line-height: 1.5; }
   .intro :global(.icon) { margin-top: 2px; flex: none; }
   .notes { list-style: none; margin: 0 0 16px; padding: 4px 0; }
-  .notes li { display: grid; grid-template-columns: 64px 1fr 30px; gap: 8px; align-items: start; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .acts { display: flex; gap: 2px; margin-top: 4px; }
+  .notes li { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: start; padding: 4px 0; border-bottom: 1px solid var(--line); }
   .notes li:last-child { border-bottom: 0; }
   .meta { display: flex; gap: 5px; align-items: center; color: var(--text-3); font-size: var(--fs-meta); padding-top: 9px; font-variant-numeric: tabular-nums; }
   .src { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); }
@@ -158,7 +181,7 @@
   }
   .note:hover { background: var(--hover); }
   .note:focus { outline: none; border-color: var(--focus); background: var(--surface); box-shadow: var(--ring); }
-  .del { opacity: 0; margin-top: 4px; transition: opacity var(--t-fast) var(--ease); }
+  .del { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
   li:hover .del, .del:focus-visible { opacity: 1; }
   .add { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
   .add textarea { font-size: var(--fs-body); }

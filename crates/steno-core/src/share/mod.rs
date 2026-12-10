@@ -92,7 +92,7 @@ const MAX_ITEMS: usize = 5_000;
 /// Speakers, participants.
 const MAX_PEOPLE: usize = 1_000;
 /// Characters of a title.
-const MAX_TITLE: usize = 500;
+pub(crate) const MAX_TITLE: usize = 500;
 /// Characters of a name, an owner, a due date, a provider, a model, a call app.
 const MAX_NAME: usize = 200;
 /// Characters of a sentence of the transcript.

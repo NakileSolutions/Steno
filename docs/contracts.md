@@ -292,8 +292,9 @@ Migrations after `001_init.sql` (the schema above):
 | `021_meeting_indexes.sql` | Indexes `decisions(meeting_id)`, `decisions(replaced_in)`, `notes(meeting_id)`, `report_refs(meeting_id)`, `drafts(meeting_id)`: a meeting's rows (its page, its summary, a delete's `ON DELETE` actions) are looked up without scanning the table. No change to the data. |
 | `022_meeting_notepad.sql` | Notepad during the meeting (#944): `notes.at_s REAL` (seconds on the transcript's timeline, the base of `segments.t0`, when the note was started while listening; `NULL` for a note added after the meeting), `notes.kind TEXT NOT NULL DEFAULT 'text'` (`text` or `mark`: "mark this moment", `at_s` is the point and the text an optional label), `notes.private INTEGER NOT NULL DEFAULT 0` (started during an aside: never in the summary, exports, `.steno` files, search results for the agent, the MCP server). `notes_fts` (FTS5 on `notes.text`, kept by triggers, filled from the existing notes). A note is addressed by its `id`, or by `(meeting_id, at_s)`: the passage it relates to is read again from the transcript at that time, so it survives re-transcription. |
 | `023_meeting_audio.sql` | `meeting_audio(meeting_id PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, file, mime, bytes NOT NULL DEFAULT 0, duration_s NOT NULL DEFAULT 0, cuts NOT NULL DEFAULT '[]', error, updated_at NOT NULL)`: kept meeting audio (D-004, §5 "Kept meeting audio"). A row exists while keeping is on for the meeting, which is never confidential (making a meeting confidential deletes its row); `file` (a name in the data folder's `audio/`), `mime`, `bytes` and `duration_s` are set once the mixed track is encoded; `cuts`: JSON `[[t0, t1], …]`, the spans of the recording (sentence clock, seconds) cut from the file (asides); `error`: why it could not be kept. "Delete everything" empties it. `segments.merged_from TEXT`: the share id of the `.steno` file a merge added the sentence from (`NULL` for every other one): nobody recorded it on this computer, so the kept audio has nothing for it (`MeetingAudio.no_audio`). |
+| `024_meeting_extracts.sql` | Extracts of a meeting (#947). `extracts(id INTEGER PRIMARY KEY, meeting_id NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, t0 REAL, t1 REAL, title TEXT, share_id TEXT UNIQUE, created_at NOT NULL, updated_at NOT NULL)`, index `extracts(meeting_id)`: a passage of the transcript the user saved. `t0` / `t1`: its start and end on the transcript's timeline (the base of `segments.t0`; `NULL` when its sentences have no time); `title`: the user's one-line title or comment (`NULL`: none); `share_id`: the UUID of its own `.steno` file, given at its first export. `extract_segments(extract_id REFERENCES extracts(id) ON DELETE CASCADE, segment_id REFERENCES segments(id) ON DELETE CASCADE, PRIMARY KEY (extract_id, segment_id))`, index on `segment_id`: the sentences it points at (never copied: a retranscribed sentence or a renamed speaker shows in it). A sentence deleted from the transcript leaves the extract. When none of its sentences is left (a newer `.steno` file of an imported meeting rewrote the transcript with new ids), it shows the sentences of `[t0 - 1 s, t1 + 1 s]` (start not before, end not after), and the import that rewrote the transcript points it at them again, in the same transaction. Aside sentences and echoes are never in an extract, however its sentences are found. Making the meeting confidential deletes its extracts (`db/privacy.rs`), and an extract of a confidential meeting is refused. `extracts_fts` (FTS5 on `extracts.title`, kept by triggers): found by the user's search only. "Delete everything" empties both tables. |
 
-The three tables of `003` and `005`, `meeting_shares` (`017`), `meeting_merges` (`019`) and `meeting_audio` (`023`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
+The three tables of `003` and `005`, `meeting_shares` (`017`), `meeting_merges` (`019`), `meeting_audio` (`023`) and `extracts` (`024`) are children of `meetings` with `ON DELETE CASCADE` (`extract_segments` of `extracts` and of `segments`); `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
 
 ---
 
@@ -1101,6 +1102,15 @@ type Note = { id: number; meeting_id: string; ts: string; text: string; source: 
 // text: Markdown as typed (a `#` heading or a `-` list item keeps the outline); at_s: seconds on the
 // transcript's timeline when started while listening (null after the meeting); kind "mark": "mark this
 // moment" (text: an optional label); private: started during an aside (shown to the user only)
+type Extract = { id: number; meeting_id: string; meeting_title: string | null; meeting_started_at: string;
+  project_id: number | null; t0: number | null; t1: number | null; title: string | null;
+  created_at: string; updated_at: string; sentences: ExtractSentence[] };
+// A passage of a meeting's transcript the user saved (#947). t0/t1: start and end on the transcript's
+// timeline (null without times); title: the user's one-line title or comment; sentences: read from the
+// transcript as it is now (§1, 024), in its order, never an aside or an echo; empty when the passage is
+// no longer in the transcript.
+type ExtractSentence = { segment_id: number; ts: string; t0: number | null; t1: number | null;
+  speaker: string /* label */; display_name: string | null /* the name given to that speaker */; text: string };
 type Request = { id: string; meeting_id: string | null; created_at: string;
   origin: "voice" | "text" | "hotkey" | "cli"; intent: "search" | "check" | "note" | "recap" | "cancel" | "stop" | "history";
   query: string; context_seconds: number | null; tier: "quick" | "search" | "summary";
@@ -1182,8 +1192,9 @@ type ArchiveImportOutcome = { files: { name: string; meeting: ImportOutcome | nu
   project: ProjectImportOutcome | null /* a project file */;
   error: string | null /* not imported (unreadable, or its import failed): nothing of it written */ }[] };
 type SearchHit = { meeting_id: string; title: string | null; started_at: string;
-  kind: "segment" | "report" | "note"; snippet: string; ts: string | null;
-  segment_id: number | null /* the sentence a "segment" hit comes from (`?tab=transcript&segment=<id>` opens at it); null for a report */ };
+  kind: "segment" | "report" | "note" | "extract"; snippet: string; ts: string | null;
+  segment_id: number | null /* the sentence a "segment" hit comes from (`?tab=transcript&segment=<id>` opens at it), or an "extract" hit's first sentence; null for a report */;
+  extract_id?: number | null /* the extract an "extract" hit is; absent for the other kinds */ };
 type LiveState = { state: "idle" | "listening" | "paused" | "processing";
   /* processing: listening is stopped and the core is still saving the sidecar's last sentences
      (from `stop_meeting` until the sidecar drains, a few seconds at most); `meeting` is still
@@ -1308,6 +1319,14 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `update_note` | `id: number, text` | `null` (saved at every change by the notepad; a marked moment may be left without text) |
 | `delete_note` | `id: number` | `null`; `steno://notes` follows |
 | `mark_moment` | `meetingId?: string` (default: the live meeting; the island always marks the live meeting) | `Note` of `kind: "mark"`, empty text, at the current point of the meeting being listened to; "no meeting in progress for this note" when nothing is listened to. `steno://notes` follows. The global shortcut `audio.shortcuts.mark` and `steno-app --mark` do the same |
+| `list_extracts` | `meetingId?: string, projectId?: number` (neither: all of them) | `Extract[]`: newest meeting first, then in the order of the transcript |
+| `create_extract` | `meetingId, segmentIds?: number[]` (at most 2,000, a repeated id kept once) `, noteId?: number, title?: string` (one line, 500 characters at most, line breaks and control characters become spaces) | `Extract`: the sentences `segmentIds`, or with `noteId` the sentences of that marked moment's passage (from 30 s before it to 30 s after, asides and echoes left out; its label is the title when none is given). Refused, nothing written: an unknown or confidential meeting (« réunion confidentielle : pas d'extrait »), no sentence, a sentence of another meeting or unknown, an aside sentence (« une phrase dite en aparté ne va jamais dans un extrait ») or an echo, a note that is not a marked moment of the meeting, one typed during an aside or one without `at_s`, a passage with no sentence. `steno://meetings` follows |
+| `rename_extract` | `id: number, title?: string` (empty or absent: none; same bounds as above) | `Extract` |
+| `delete_extract` | `id: number` | `null`; the transcript keeps its sentences. `steno://meetings` follows |
+| `export_extract` | `id: number, format?: "txt" \| "markdown"` (default `txt`) | `string`, in the interface language: `txt` is the title or comment (if any), the context line « Comité hebdomadaire, 12 mars 2026, 10:42–10:44 » / "Weekly committee, 12 March 2026, 10:42–10:44" (meeting title, day, local clock times of the passage: the meeting's start plus `t0` / `t1`), an empty line, then the sentences as the `txt` transcript export writes them (`[mm:ss] Speaker: text`, renamed speakers by their name); `markdown` is `## <title or "Extract">`, the context line in italics, then the sentences quoted. Never an aside sentence |
+| `save_extract` | `id: number, format: "txt" \| "markdown"` | `string \| null` (app: "Save as…" window — default name `<date>-<meeting title slug>-extrait-<HHMM>.txt\|md`, `extract` in English — then the file written by the core; the path, or null if cancelled or outside the app) |
+| `export_extract_file` | `id: number, password?: string` | `string`: the extract as a `.steno` file, in base64 ("`.steno` files", Extract files below), protected by `password` when one is given. Gives the extract its share id the first time. Refused for an unknown extract, one whose passage is no longer in the transcript, a confidential meeting (also when it becomes so while the file is written), a planned or live one, and a password of fewer than 8 or more than 1,024 characters (checked first) |
+| `save_extract_file` | `id: number, password?: string` | `string \| null` (app: "Save as…" window — default name `<date>-<meeting title slug>-extrait-<HHMM>.steno` (`extract` in English), `.steno` filter — then the file written by the core, the same as `export_extract_file`'s, with the same refusals checked once the path is chosen, a password's length before the window opens; the path, or null if cancelled or outside the app) |
 | `regenerate_report` | `id` | `null` (a summary waiting for the agent's quota starts at once instead of being queued twice) |
 | `get_meeting_context` | `id` | `MeetingContext` `{meeting_id, resumable_until, text, template, files: ContextFile[], report_at, inherited_template, inherited_source, series?, series_title?, series_project_id?}` (without the documents' text; `resumable_until`: UTC time until which `resume_stopped_meeting` accepts this meeting, else `null`; `report_at`: UTC time when writing starts if it is still waiting; without a format of its own, `inherited_template` is the project's format (`inherited_source = "project"`), else the last meeting with the same title's (`"title"`); `series`: calendar series of the recurring event the meeting comes from, its title, and the project the series is linked to; `quota`: `QuotaWait {kind: "report" \| "correlate", agent, until}` when the summary or the correlation waits for the agent's quota, `until` being the next try in UTC, `report_at` is then `null`; `in_progress: ("report" \| "correlate")[]`: the summary and the correlation being written or queued to start now, not those waiting for `report_at` or `quota`; `report` also while a summary asked for waits for the diarization (the report tab shows them in progress whatever tab was open when they were asked); `failure`: `JobFailure {kind: "report" \| "correlate", error}` when the meeting's last summary or correlation failed, `error` in the user's language (500 characters at most), `null` once a newer one is queued). A `steno://meetings` follows the end of every summary and correlation, whatever the outcome |
 | `set_meeting_context` | `id, text, template?` | `MeetingContext` (`template`: a format's id, `null` = the settings' default format) |
@@ -1354,7 +1373,7 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `import_archive` | `data: string` (base64, 32 MB at most), `password?: string, projectId?: number, confidential?: boolean, update?: boolean` | `ArchiveImportOutcome`: each file imported in its own transaction ("`.steno` files", Archives): a meeting file as by `import_meeting_file`, into `projectId` (none: no project); a project file as by `import_project_file`, into the project already imported from a file of the same project when it is not archived, otherwise into a new one; `confidential` and `update` as there. A file that cannot be read, or whose import fails, is listed with its reason and nothing of it is written; the others are imported. Never merged. One `steno://meetings` at the end, when something was written. Refused, writing nothing, for an unknown or archived `projectId`, and as `inspect_archive` refuses the archive |
 | `print_window` | — | `null` (app: prints the window, hence PDF; outside the app: `window.print()` in the interface) |
 | `open_main` | `route?: string` | `null` (app: shows the main window with the Dock icon and opens `route` in it; called by the menu bar panel; outside the app the UI navigates by itself) |
-| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 notes (`note`, none typed during an aside; `ts`: when it was started), then at most 100 summary hits (`report`), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
+| `search` | `query, projectId?: number` | `SearchHit[]`: at most 100 sentences (`segment`), then at most 100 notes (`note`, none typed during an aside; `ts`: when it was started), then at most 100 summary hits (`report`), then at most 100 extracts found by their title or comment (`extract`, the user's own search only: never in what the agent or the MCP server reads), each kind by relevance, not by date. With `projectId`: that project's meetings only. The search screen says when a kind reached 100 and shows the date range of the earliest and latest meeting found |
 | `list_actions` | `filter: { status?, owner?, from?, to?, projectId?: number }` | `Action[]` |
 | `set_action_status` | `id: number, status` | `null` |
 | `list_decisions` | `since?: string, projectId?: number` | `Decision[]` |
@@ -1725,6 +1744,18 @@ any `.steno` file, and returns it in base64 with its preview, so that the import
 was previewed. `save_meeting_file`, `open_meeting_file` and `take_opened_files` answer the main
 window only.
 
+**Extract files** (#947; `export_extract_file`, `save_extract_file`). An extract travels as a plain
+`meeting` file (any Sténo that reads meeting files opens it, as a short meeting): `transcript: true`,
+one meeting with the extract's own `share_id` (never its meeting's, so a recipient who has the whole
+meeting gets a meeting of its own), titled « <meeting title> — <extract title> » (no title: « …
+— extrait 10:42–10:44 », in the interface language; cut to the title limit), the meeting's
+`started_at`, `ended_at` and `call_app`, and only the extract's sentences, written as the transcript
+of a meeting file is (no private sentence nor echo; the user's own voice takes `profile.name` or
+« Expéditeur » / "Sender"; renamed speakers their name). Never the summary, references, decisions,
+actions, participants, notes or audio. Same refusals and password rules as a meeting file
+(confidential, planned or live meeting); the file is read back as the recipient will read it before
+it is returned.
+
 **Project files** (`kind: "project"`). A whole project in one file: its template and its meetings.
 Same container, same version, same optional password and the same reading rules as a meeting file;
 a Sténo that does not know this kind refuses it with « this kind of Sténo file is not supported
@@ -2024,6 +2055,7 @@ outputs of the user's agent, requests to its servers) is an input, read with the
 | MCP requests | the MCP client of the user's agent (`steno mcp`) | [MCP requests](#mcp-requests) below |
 | HTTP API requests | `steno serve` clients | [§7](#7-http-backend-steno-serve) |
 | Bulk deletion ids | the lists of meetings or projects to delete (`delete_meetings`, `delete_projects` and their previews; `steno meetings delete`) | [Bulk deletion ids](#bulk-deletion-ids) below |
+| Extract selections | the sentences and title of a new extract (`create_extract`, `rename_extract`) | [§5 Commands](#commands), `create_extract`: at most 2,000 sentence ids (the HTTP dispatcher keeps at most 2,001 as it reads them, the Tauri command refuses more), each one checked against the meeting (not private, not an echo); the title on one line, 500 characters at most (`inbound::text::checked_line`) |
 | Selection ids | the lists of meetings or projects to share at once (`preview_share_selection`, `export_selection_archive`, `save_selection_archive`; `steno export-selection`) | [Selection ids](#selection-ids) below |
 | CLI files | files given to the `steno` CLI | [CLI files](#cli-files) below |
 | Update metadata | the description of a new version, read when checking for updates | [Update metadata](#update-metadata) below |
@@ -2359,6 +2391,13 @@ before done ones): `{"actions": […], "next_offset"}` / `{"decisions": […], "
 refused) are non-negative integers (a string of digits is accepted); `next_offset` is the `offset`
 of the next page, `null` on the last one. Confidential meetings are left out before the page is
 cut. `list_actions` also takes `from` / `to`, ISO dates of the meeting (included).
+
+`list_extracts` answers the user's extracts (#947) one page at a time, as `list_actions`:
+`{"extracts": […], "next_offset"}`, each `{id, meeting_id, meeting_title, meeting_started_at,
+project_id, t0, t1, title, created_at, sentences: [{ts, speaker, text}]}` (`speaker`: the name given
+to the speaker, else its label; never an aside sentence or an echo), newest meeting first. Optional
+`meeting_id` (an unknown or confidential meeting: « réunion introuvable », the same answer for both)
+and `project` (as the other tools). Confidential meetings are left out.
 
 ### Policy file
 
