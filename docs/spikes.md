@@ -225,7 +225,7 @@ against the script.
   sidecar's WebRTC AEC3 (`aec.rs`) with the call app's sound as reference. Windows' own AEC
   depends on the driver and only takes a whole output device as reference. Risk: the
   `webrtc-audio-processing` crate does not build its bundled copy with MSVC yet (fix open, not
-  merged).
+  merged). Outcome: on Windows `aec.rs` uses `sonora`, a pure Rust port of the same WebRTC code.
 - **Call detection**: active capture sessions (`IAudioSessionManager2`) → process ids → parent
   chain → watched app, replacing `/proc` and PulseAudio. **Titles**: `EnumWindows` +
   `GetWindowTextW`, no permission needed; the new Teams title format and its

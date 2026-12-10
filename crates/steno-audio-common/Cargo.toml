@@ -18,8 +18,10 @@ description = "Sténo — system-independent code of the audio sidecars (protoco
 # static C runtime): see `src/lib.rs`.
 speech = ["dep:sherpa-onnx", "dep:crossbeam-channel", "dep:dirs", "dep:ureq", "dep:bzip2", "dep:sha2", "dep:tar", "dep:windows-sys"]
 # Echo cancellation (WebRTC AEC3) on the microphone, with the call app's sound as reference.
-# Without it, `aec::EchoCanceller3::new` returns `None`.
-aec = ["dep:webrtc-audio-processing"]
+# Without it, `aec::EchoCanceller3::new` returns `None`. Linux: WebRTC's C++ code
+# (`webrtc-audio-processing`). Windows: `sonora`, a pure Rust port of the same code, because the
+# bundled C++ build does not work with MSVC (tonarino/webrtc-audio-processing#34).
+aec = ["dep:webrtc-audio-processing", "dep:sonora"]
 # Helpers for the tests of the sidecars that use this crate (`pipeline::PipelineFeed::for_test`).
 test-support = []
 
@@ -44,10 +46,15 @@ bzip2 = { version = "0.5", optional = true }
 sha2 = { version = "0.10", optional = true }
 tar = { version = "0.4", optional = true }
 
+[target.'cfg(not(windows))'.dependencies]
 # `aec`
 webrtc-audio-processing = { version = "2.1", features = ["bundled"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+# `aec` on Windows: pure Rust port of WebRTC's audio processing (AEC3, noise suppression, high-pass
+# filter), BSD-3-Clause like WebRTC, no C++ build. Its dependencies (tracing, bytemuck,
+# derive_more, cpufeatures) are already in the tree; its `unsafe` is SIMD intrinsics.
+sonora = { version = "0.3", optional = true }
 # `speech`. Already in the tree (steno-core, tokio…): the Win32 calls std has no API for (whether
 # the process that left a partial model download still runs, the number of physical cores).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"], optional = true }

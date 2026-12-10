@@ -8,7 +8,7 @@
 //! `STENO_AEC=0` la désactive. Absente en présentiel (rien n'est joué, et le traitement
 //! atténuerait les personnes éloignées du micro).
 
-#[cfg(feature = "aec")]
+#[cfg(all(feature = "aec", not(windows)))]
 mod imp {
     use webrtc_audio_processing::Processor;
     use webrtc_audio_processing::config::{Config, EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
@@ -57,6 +57,73 @@ mod imp {
                     f.copy_from_slice(&self.capture[off..off + self.frame]);
                 }
                 out.extend_from_slice(&f);
+                off += self.frame;
+            }
+            self.capture.drain(..off);
+            out
+        }
+    }
+}
+
+// Windows: same processing (AEC3, high-pass filter, moderate noise suppression) through `sonora`,
+// a pure Rust port of WebRTC's audio processing. The bundled C++ build of
+// `webrtc-audio-processing` does not work with MSVC.
+#[cfg(all(feature = "aec", windows))]
+mod imp {
+    use sonora::config::{EchoCanceller, HighPassFilter, NoiseSuppression, NoiseSuppressionLevel};
+    use sonora::{AudioProcessing, Config, StreamConfig};
+
+    const RATE: u32 = 16_000;
+
+    #[derive(Debug)]
+    pub struct EchoCanceller3 {
+        processor: AudioProcessing,
+        frame: usize,
+        render: Vec<f32>,
+        capture: Vec<f32>,
+        scratch: Vec<f32>,
+    }
+
+    impl EchoCanceller3 {
+        pub fn new() -> Option<Self> {
+            let stream = StreamConfig::new(RATE, 1);
+            let processor = AudioProcessing::builder()
+                .config(Config {
+                    echo_canceller: Some(EchoCanceller::default()),
+                    high_pass_filter: Some(HighPassFilter::default()),
+                    noise_suppression: Some(NoiseSuppression { level: NoiseSuppressionLevel::Moderate, ..Default::default() }),
+                    ..Default::default()
+                })
+                .capture_config(stream)
+                .render_config(stream)
+                .build();
+            let frame = stream.num_frames();
+            Some(EchoCanceller3 { processor, frame, render: vec![], capture: vec![], scratch: vec![0.0; frame] })
+        }
+
+        /// Played sound (reference).
+        pub fn render(&mut self, samples: &[f32]) {
+            self.render.extend_from_slice(samples);
+            let mut off = 0;
+            while self.render.len() - off >= self.frame {
+                let _ = self.processor.process_render_f32(&[&self.render[off..off + self.frame]], &mut [self.scratch.as_mut_slice()]);
+                off += self.frame;
+            }
+            self.render.drain(..off);
+        }
+
+        /// Microphone: returns the processed samples (in whole 10 ms frames).
+        pub fn capture(&mut self, samples: &[f32]) -> Vec<f32> {
+            self.capture.extend_from_slice(samples);
+            let mut out = Vec::with_capacity(self.capture.len());
+            let mut off = 0;
+            while self.capture.len() - off >= self.frame {
+                let input = &self.capture[off..off + self.frame];
+                if self.processor.process_capture_f32(&[input], &mut [self.scratch.as_mut_slice()]).is_ok() {
+                    out.extend_from_slice(&self.scratch);
+                } else {
+                    out.extend_from_slice(input);
+                }
                 off += self.frame;
             }
             self.capture.drain(..off);

@@ -45,6 +45,7 @@ modification.
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) (ASR, VAD, diarization on the Neural Engine) | Apache-2.0 |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [ONNX Runtime](https://onnxruntime.ai) (ASR, VAD, diarization on Linux) | Apache-2.0, MIT |
 | [WebRTC Audio Processing](https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing) and [Abseil](https://abseil.io) (echo cancellation on Linux) | BSD-3-Clause, Apache-2.0 |
+| [Sonora](https://github.com/dignifiedquire/sonora), a Rust port of WebRTC Audio Processing (echo cancellation on Windows) | BSD-3-Clause |
 | [libpulse-binding](https://github.com/jnqnfe/pulse-binding-rust) / PulseAudio (capture on Linux) | MIT / Apache-2.0, LGPL-2.1 |
 | [x11rb](https://github.com/psychon/x11rb) (window titles on Linux) | MIT / Apache-2.0 |
 | [Tauri](https://tauri.app) (application) | MIT / Apache-2.0 |
