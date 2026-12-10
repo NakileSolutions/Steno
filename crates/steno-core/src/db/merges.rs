@@ -78,7 +78,7 @@ pub(super) fn merge_content(
 ) -> Result<MergeCounts> {
     let mut counts = MergeCounts::default();
     if transcript && !s.segments.is_empty() {
-        merge_sentences(t, meeting_id, s, labels, &mut counts)?;
+        merge_sentences(t, meeting_id, s, origin, labels, &mut counts)?;
     }
     let texts = |table: &str| -> rusqlite::Result<Vec<String>> {
         let mut st = t.prepare(&format!("SELECT COALESCE(text, '') FROM {table} WHERE meeting_id=?1"))?;
@@ -158,6 +158,7 @@ fn merge_sentences(
     t: &Transaction<'_>,
     meeting_id: &str,
     s: &SharedMeeting,
+    origin: &str,
     mut labels: Option<&mut Labels>,
     counts: &mut MergeCounts,
 ) -> Result<()> {
@@ -190,7 +191,8 @@ fn merge_sentences(
         s.segments.iter().filter_map(|seg| merge::wall(&seg.ts).map(|w| (w, seg))).collect();
     file.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut insert = t.prepare(
-        "INSERT INTO segments (meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo) VALUES (?1,?2,?3,?4,?5,'them',?6,?7,0,0)",
+        "INSERT INTO segments (meeting_id, seq, ts, t0, t1, channel, speaker, text, private, is_echo, merged_from) \
+         VALUES (?1,?2,?3,?4,?5,'them',?6,?7,0,0,?8)",
     )?;
     let mut new_labels = BTreeSet::new();
     for (w, seg) in file {
@@ -213,7 +215,7 @@ fn merge_sentences(
             None => named.to_string(),
         };
         seq += 1;
-        insert.execute(params![meeting_id, seq, local_text(&seg.ts), t0, t1, speaker, seg.text])?;
+        insert.execute(params![meeting_id, seq, local_text(&seg.ts), t0, t1, speaker, seg.text, origin])?;
         counts.sentences_added += 1;
     }
     // The labels given are speakers of the meeting, which the user may rename.

@@ -475,6 +475,32 @@ mod tests {
         }
     }
 
+    /// The kept audio of a meeting (D-004) never reaches the MCP server: no tool names it, and no
+    /// tool's answer about a meeting that keeps its audio says anything of it.
+    #[test]
+    fn kept_audio_is_absent_from_every_tool() {
+        let db = Db::open_in_memory().unwrap();
+        let mut m = meeting("aud", "Revue Nova");
+        m.status = "planned".into();
+        db.insert_meeting(&m).unwrap();
+        let core = steno_core::core::Core::new(db.clone(), Default::default()).unwrap();
+        assert_eq!(core.set_keep_audio("aud", true).unwrap().state, "on");
+        let names = tools().to_string();
+        assert!(!names.contains("audio"), "{names}");
+        let args = json!({"id": "aud", "query": "Nova", "project": null});
+        for tool in tools().as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            if name == "get_project" {
+                continue;
+            }
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name": name, "arguments": args}});
+            let answer = handle(&db, &msg).unwrap().to_string();
+            for word in ["meeting_audio", "keep_audio", "duration_s", "audio/"] {
+                assert!(!answer.contains(word), "{name}: {answer}");
+            }
+        }
+    }
+
     #[test]
     fn malformed_tool_calls_are_invalid_params() {
         let db = Db::open_in_memory().unwrap();

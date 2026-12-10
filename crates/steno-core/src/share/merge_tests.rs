@@ -478,3 +478,24 @@ async fn api_merge_meeting_file() {
     let err = dispatch(&recipient, "merge_meeting_file", json!({ "data": locked, "meetingId": TARGET })).await.unwrap_err();
     assert_eq!(err.code(), Some("password_required"));
 }
+
+/// The sentences a merge adds were never recorded here: the meeting's kept audio (D-004) lists them
+/// as having no audio, so that a click never plays someone else's speech at their time. Its own
+/// sentences stay playable, and the kept file is untouched.
+#[test]
+fn merged_sentences_have_no_kept_audio() {
+    let file = file_of(&sender(), "2026-11-25T08:00:00Z");
+    let recipient = recipient();
+    let db = recipient.db();
+    assert!(db.keep_meeting_audio(TARGET).unwrap());
+    assert!(db.set_meeting_audio_file(TARGET, "point-nova.m4a", "audio/mp4", 4_000, 90.0, &[]).unwrap());
+    assert!(recipient.meeting_audio(TARGET).unwrap().no_audio.is_empty());
+
+    recipient.merge_meeting_file(&file, None, TARGET).unwrap();
+    let audio = recipient.meeting_audio(TARGET).unwrap();
+    assert_eq!((audio.state.as_str(), audio.bytes), ("kept", 4_000));
+    let segments = db.segments(TARGET, true, false).unwrap();
+    let silent: Vec<&str> = segments.iter().filter(|s| audio.no_audio.contains(&s.id)).map(|s| s.text.as_str()).collect();
+    assert_eq!(silent, ["Hugo prépare la note de version pour jeudi.", "On garde la sortie au 15 décembre, sans exception."]);
+    assert_eq!(segments.len() - silent.len(), 3, "the recipient's own sentences stay playable");
+}

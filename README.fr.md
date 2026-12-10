@@ -65,6 +65,15 @@ propose un message à coller dans le chat de l'appel. Détails dans
   modifié, et aucun compte rendu n'est rédigé sans votre demande. Sous Linux, Opus et quelques
   autres codecs demandent `ffmpeg` (`sudo apt install ffmpeg` ; le paquet ne l'installe pas). Sous
   macOS, le FLAC dans Ogg et le WebM/Matroska ne sont pas pris en charge.
+- **Réécouter une réunion** (facultatif, désactivé par défaut) : activez « Conserver l'audio de
+  la réunion » avant ou pendant l'écoute (ou pour toutes les nouvelles réunions dans Réglages →
+  Confidentialité), puis cliquez une phrase de la transcription pour l'entendre : lecture/pause,
+  ±5 s, vitesse. Une seule piste compacte (votre micro et l'appel mélangés, environ 11 Mo par
+  heure), apartés coupés, conservée sur cet ordinateur seulement : jamais dans un export, un
+  fichier `.steno`, le serveur MCP ou un compte rendu, et jamais pour une réunion confidentielle.
+  « Supprimer l'audio » sur la page de la réunion ; il part aussi avec la réunion et avec la
+  durée de conservation des transcriptions. Les phrases reçues dans un fichier `.steno` fusionné
+  n'ont pas d'audio. Prévenez les participants que la réunion est enregistrée.
 - **Commandes vocales** : « *OK Sténo, cherche les erreurs Datadog sur ms-booking depuis
   hier* », reconnues même en pleine phrase, en français ou en anglais, ou en aparté (⌃⌥Espace maintenu ; sous Linux,
   Ctrl+Alt+Espace en bascule). Réponse courte en notification, réponse complète et sourcée
@@ -564,6 +573,12 @@ consentement sont partagés quand le fichier les contient. Toutes les règles :
 - **L'audio ne quitte jamais votre ordinateur.** La transcription tourne en local. Les fichiers audio
   temporaires sont supprimés une fois la réunion traitée : après le compte rendu, réussi ou en
   échec, ou dès la fin d'une réunion confidentielle sans compte rendu local (rétention réglable, 0 jour par défaut).
+  Seul l'audio que vous avez demandé à conserver pour réécouter une réunion reste plus longtemps
+  (désactivé par défaut, réunion par réunion) : un fichier compact par réunion dans le dossier
+  `audio/` à côté de la base (droits 600), sans les apartés, jamais pour une réunion
+  confidentielle (la marquer confidentielle le supprime), supprimé avec la réunion, par la durée
+  de conservation des transcriptions ou avec « Supprimer l'audio ». Il n'est dans aucun export,
+  fichier `.steno`, outil MCP ni prompt ([`docs/decisions.md`](docs/decisions.md), D-004).
 - **Tout est stocké localement** : base `~/Library/Application Support/Steno/steno.db` sur
   macOS, `~/.local/share/Steno/steno.db` sous Linux (droits 600). Pas de serveur Sténo, pas de télémétrie,
   pas de compte. Tous les fichiers et dossiers que Sténo garde, et ceux que vous pouvez ajouter pour

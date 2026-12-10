@@ -348,6 +348,25 @@ export type LiveState = {
   pending_requests: number;
   /** Appel en cours dans une app de visio surveillée. N'entraîne jamais de démarrage automatique. */
   call: LiveCall;
+  /** The meeting being listened to keeps its audio once it ends (D-004): shown while on. */
+  keep_audio: boolean;
+};
+
+/** Kept audio of a meeting (D-004). Never the audio itself: the player reads it from its own address. */
+export type MeetingAudio = {
+  meeting_id: string;
+  /** `on`: kept once the meeting ends; `failed`: see `error`. */
+  state: 'off' | 'on' | 'kept' | 'failed';
+  /** Size on disk, in bytes. */
+  bytes: number;
+  /** Length, asides cut. */
+  duration_s: number;
+  mime: string | null;
+  /** Spans of the sentence clock cut from the file (asides). */
+  cuts: [number, number][];
+  error: string | null;
+  /** Sentences the audio has nothing for (merged from a received `.steno` file): never played. */
+  no_audio: number[];
 };
 
 export type LiveCall = { active: boolean; app: string | null; app_name: string | null; title: string | null };
@@ -545,6 +564,8 @@ export type Settings = {
     consent_message: string;
     /** Compte rendu par l'IA locale pour les réunions confidentielles (D-001), si un modèle est téléchargé. */
     confidential_local_summary: boolean;
+    /** New meetings keep their audio to play it from the transcript (D-004). Off by default. */
+    keep_meeting_audio: boolean;
   };
   profile: {
     name: string;

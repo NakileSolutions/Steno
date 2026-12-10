@@ -470,5 +470,9 @@ const en: Record<string, string> = {
   "Aucun appel à une IA qui quitte l’ordinateur : ni agent IA, ni agent de secours, ni corrélation, ni question, ni export automatique.": "No call to an AI that leaves the computer: no AI agent, no backup agent, no correlation, no question, no automatic export.",
   "Compte rendu local pour les réunions confidentielles": "Local summary for confidential meetings",
   "Rédigé sur cet ordinateur par l’IA locale, jamais par l’agent IA choisi. Il faut un modèle téléchargé (Réglages → Agent IA → IA locale) ; sinon, pas de compte rendu.": "Written on this computer by the local AI, never by the chosen AI agent. It needs a downloaded model (Settings → AI agent → Local AI); otherwise, no summary.",
+  'Réécoute des réunions': 'Meeting playback',
+  'Pour réécouter une phrase depuis la transcription. Une seule piste compacte, sans les apartés, qui reste sur cet ordinateur : jamais exportée, partagée ni envoyée à une IA, et jamais pour une réunion confidentielle.': 'To hear a sentence again from the transcript. One compact track, without the asides, that stays on this computer: never exported, shared or sent to an AI, and never for a confidential meeting.',
+  'Conserver l’audio des nouvelles réunions': 'Keep the audio of new meetings',
+  'Modifiable pour chaque réunion. Informez les participants que la réunion est enregistrée et obtenez leur accord. Supprimé avec la réunion et par la durée de conservation des transcriptions.': 'Can be changed for each meeting. Tell the participants the meeting is recorded and get their consent. Deleted with the meeting and by the transcript retention.',
 };
 export default en;

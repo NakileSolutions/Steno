@@ -321,10 +321,12 @@ pub(crate) fn run_once(inner: &Inner) -> Vec<(String, anyhow::Error)> {
         backups_outdated(&inner.db);
     }
     type Step = fn(&Inner) -> Result<()>;
-    let steps: [(&str, Step); 4] = [
+    let steps: [(&str, Step); 5] = [
         ("backup refresh", refresh_backups_if_outdated),
         ("backup pruning", prune_old_backups),
         ("daily backup", daily_backup),
+        // Before the cleanup: an audio still to keep is encoded while its recording is there.
+        ("kept audio", crate::meeting_audio::maintain),
         ("audio cleanup", clean_audio),
     ];
     for (step, run) in steps {
@@ -342,7 +344,9 @@ fn purge_expired_transcripts(inner: &Inner) -> Result<usize> {
     // A retention reaching past the oldest representable date has nothing to purge.
     let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) else { return Ok(0) };
     // Compared as an instant with `meetings.started_at`, whatever offset each was written with.
-    let n = inner.db.purge_transcripts_before(&steno_protocol::iso8601(&cutoff))?;
+    let before = steno_protocol::iso8601(&cutoff);
+    let n = inner.db.purge_transcripts_before(&before)?;
+    forget_kept_audio(inner, &before, None)?;
     if n > 0 {
         tracing::info!("retention: {n} transcript sentences deleted");
     }
@@ -353,11 +357,23 @@ fn purge_expired_transcripts(inner: &Inner) -> Result<usize> {
 fn purge_expired_project_transcripts(inner: &Inner, project: i64, days: i64) -> Result<usize> {
     let age = jiff::SignedDuration::try_from_hours(days.saturating_mul(24));
     let Some(cutoff) = age.and_then(|age| jiff::ZonedDateTime::now().checked_sub(age).ok()) else { return Ok(0) };
-    let n = inner.db.purge_project_transcripts_before(project, &steno_protocol::iso8601(&cutoff))?;
+    let before = steno_protocol::iso8601(&cutoff);
+    let n = inner.db.purge_project_transcripts_before(project, &before)?;
+    forget_kept_audio(inner, &before, Some(project))?;
     if n > 0 {
         tracing::info!("retention of project {project}: {n} transcript sentences deleted");
     }
     Ok(n)
+}
+
+/// The kept audio (D-004) follows the transcript retention: the meetings started before `before`
+/// (of `project` only, when given) lose it.
+fn forget_kept_audio(inner: &Inner, before: &str, project: Option<i64>) -> Result<()> {
+    for id in inner.db.forget_meeting_audio_before(before, project)? {
+        crate::meeting_audio::remove_files(&id);
+        tracing::info!(meeting = id, "retention: kept audio deleted");
+    }
+    Ok(())
 }
 
 /// Deletes the recordings in `cache/` older than the audio retention (0 = as soon as
@@ -396,10 +412,12 @@ fn clean_audio(inner: &Inner) -> Result<()> {
 }
 
 /// Whether the meeting's processing is still to come: a `diarize` job (which retranscribes and
-/// diarizes from the recording) or a `report` job, pending or running.
+/// diarizes from the recording) or a `report` job, pending or running, or its kept audio
+/// ([`crate::meeting_audio::holds_recording`]).
 fn processing_pending(inner: &Inner, meeting_id: &str) -> Result<bool> {
     Ok(inner.db.has_job(JobKind::Report, meeting_id, &["pending", "running"])?
-        || inner.db.has_job(JobKind::Diarize, meeting_id, &["pending", "running"])?)
+        || inner.db.has_job(JobKind::Diarize, meeting_id, &["pending", "running"])?
+        || crate::meeting_audio::holds_recording(inner, meeting_id)?)
 }
 
 /// With a 0-day audio retention, deletes the meeting's recording as soon as its processing is

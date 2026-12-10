@@ -14,6 +14,7 @@
   import { t, tn } from '../../lib/i18n.svelte';
   import { SegmentDeletes } from '../../lib/segmentDeletes.svelte';
   import { transcriptLang } from '../../lib/contentLang.svelte';
+  import { canPlay, hasNoAudio, playFrom } from '../../lib/audioPlayer.svelte';
 
   // `focusId`: the sentence to open at (`?segment=<id>`, a Search result).
   let { detail, focusId }: { detail: MeetingDetail; focusId?: string } = $props();
@@ -64,6 +65,13 @@
       deletes.flush();
     };
   });
+
+  // A click on a sentence plays the kept audio from it, unless text is being selected or a button inside was used.
+  function playSentence(e: MouseEvent, s: Segment) {
+    if (!canPlay(meetingId, s.t0, s.private, s.id) || s.t0 == null) return;
+    if ((e.target as HTMLElement).closest('button') || window.getSelection()?.toString()) return;
+    playFrom(s.t0);
+  }
 
   const baseName = $derived(`${m.started_at.slice(0, 10)}-${slug(m.title ?? m.id)}-transcription`);
   async function save(format: ExportFormat) {
@@ -229,12 +237,19 @@
     {#each visible as s, i (s.id)}
       {@const sameAsPrev = i > 0 && visible[i - 1].speaker === s.speaker && !visible[i - 1].private && !s.private}
       <li class="seg" class:cont={sameAsPrev} class:private={s.private} class:cmdseg={!!s.request_id} class:flash={flashed === s.id} data-segment={s.id} style="--c: {speakerColor(s.speaker)}">
-        <time class="ts" datetime={s.ts} title={t('{offset} depuis le début', { offset: offset(s.t0) })}>{timeS(s.ts)}</time>
+        {#if canPlay(meetingId, s.t0, s.private, s.id)}
+          <button class="ts play" onclick={() => s.t0 != null && playFrom(s.t0)} title={t('Écouter à partir d’ici ({offset} depuis le début)', { offset: offset(s.t0) })} aria-label={t('Écouter à partir de {time}', { time: timeS(s.ts) })}><time datetime={s.ts}>{timeS(s.ts)}</time><Icon name="play" size={10} /></button>
+        {:else}
+          <time class="ts" datetime={s.ts} title={t('{offset} depuis le début', { offset: offset(s.t0) })}>{timeS(s.ts)}</time>
+        {/if}
         <span class="av">{#if !sameAsPrev}<span class="avatar" aria-hidden="true">{initial(speakerName(s.speaker, detail.speakers))}</span>{/if}</span>
         <div class="bc">
           {#if !sameAsPrev}<div class="who">{@render speakerTag(s.speaker, `seg-${s.id}`)}</div>{/if}
-          <p class="text" lang={transcriptLang(m.project_id)}>
+          <!-- A click on the sentence plays it when its audio is kept; the time button does the same from the keyboard. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+          <p class="text" class:playable={canPlay(meetingId, s.t0, s.private, s.id)} lang={transcriptLang(m.project_id)} onclick={(e) => playSentence(e, s)}>
             {#if s.private}<span class="priv" title={t('Aparté : exclu du compte rendu')}><Icon name="lock" size={11} /> {t('Privé')}</span>{/if}
+            {#if hasNoAudio(meetingId, s.id)}<span class="noaudio" title={t('Phrase reçue dans un fichier Sténo fusionné : elle n’a pas été enregistrée sur cet ordinateur.')}>{t('Pas d’audio pour ce passage')}</span>{/if}
             {s.text}
             {#if s.request_id}
               <button class="cmd" onclick={() => setQuery({ tab: 'requests', request: s.request_id })} title={t('Voir la demande')}>
@@ -313,6 +328,11 @@
   .seg.cont { padding-top: 0; }
   .ts { font-size: var(--fs-micro); color: var(--text-3); padding-top: 0; line-height: 24px; text-align: right; transition: opacity var(--t-fast) var(--ease); }
   .seg.cont .ts { opacity: 0; }
+  .ts.play { all: unset; display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; font-size: var(--fs-micro); color: var(--accent-text); line-height: 24px; cursor: pointer; border-radius: 5px; }
+  .ts.play:hover, .ts.play:focus-visible { background: var(--accent-soft); }
+  .text.playable { cursor: pointer; }
+  .noaudio { display: inline-flex; align-items: center; font-size: var(--fs-micro); color: var(--text-2); margin-right: 4px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); }
+  .text.playable:hover { background: var(--hover); border-radius: 6px; }
   .seg:hover .ts { opacity: 1; }
   .av { padding-top: 0; }
   .bc { min-width: 0; }

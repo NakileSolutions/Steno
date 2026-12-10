@@ -183,8 +183,17 @@ impl Inner {
                 tracing::warn!("request {id} cancelled, but not announced: {e:#}");
             }
         }
+        // Their kept audio goes (D-004): the rows went with the change.
+        for id in w.confidential.iter().chain(&w.deleted) {
+            crate::meeting_audio::remove_files(id);
+        }
         for id in &w.confidential {
             self.set_live_state_of(id, |m| m.confidential = true);
+            self.set_live_state(|s| {
+                if s.meeting.as_ref().is_some_and(|m| m.id == *id) {
+                    s.keep_audio = false;
+                }
+            });
             // Its summary was cancelled: with a 0-day retention, its recording goes now.
             if let Err(e) = crate::maintenance::release_audio_if_done(self, id) {
                 tracing::warn!("cannot tell whether the audio of meeting {id} may be deleted: {e:#}");

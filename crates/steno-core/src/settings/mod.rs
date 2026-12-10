@@ -158,6 +158,10 @@ pub struct PrivacySettings {
     /// downloaded, a confidential meeting or project gets a summary written by the local AI only,
     /// never by an agent that sends text outside. Off: no summary, as before.
     pub confidential_local_summary: bool,
+    /// « Conserver l'audio des nouvelles réunions » (D-004): a new meeting, unless confidential,
+    /// keeps its audio once it ends, to play it from the transcript. Off by default; each meeting
+    /// can still turn it on or off.
+    pub keep_meeting_audio: bool,
 }
 
 /// Message d'information par défaut : honnête sur ce qui sort de l'ordinateur (le compte rendu passe
@@ -176,6 +180,7 @@ impl Default for PrivacySettings {
             consent_reminder: true,
             consent_message: DEFAULT_CONSENT_MESSAGE.into(),
             confidential_local_summary: true,
+            keep_meeting_audio: false,
         }
     }
 }

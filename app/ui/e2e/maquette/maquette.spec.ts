@@ -229,6 +229,26 @@ test.describe('réunions', () => {
     await expect(tabs.getByRole('tab', { name: /Demandes/ })).toHaveAttribute('aria-selected', 'true');
   });
 
+  test('kept audio: a sentence plays from its time, and the audio can be deleted', async ({ page }) => {
+    await open(page);
+    await page.goto('/#/meetings/daily-orion?tab=transcript');
+    const detail = page.getByRole('region', { name: 'Détail de la réunion' });
+    const player = detail.getByRole('group', { name: 'Audio de la réunion' });
+    await expect(player).toBeVisible();
+    await expect(player.getByText('Cliquez une phrase pour l’écouter.')).toBeVisible();
+    // Each spoken sentence offers « Écouter à partir de … »; asides never do.
+    await expect(detail.getByRole('button', { name: /^Écouter à partir de/ }).first()).toBeVisible();
+    await detail.getByLabel(/Afficher les phrases privées/).check();
+    const aside = detail.locator('li.seg.private').first();
+    await expect(aside).toBeVisible();
+    await expect(aside.getByRole('button', { name: /^Écouter à partir de/ })).toHaveCount(0);
+
+    await player.getByRole('button', { name: 'Supprimer l’audio' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Supprimer l’audio' }).click();
+    await expect(player).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: /^Écouter à partir de/ })).toHaveCount(0);
+  });
+
   test('renommer un intervenant', async ({ page }) => {
     await open(page, '/meetings/daily-orion?tab=transcript');
     const detail = page.getByRole('region', { name: 'Détail de la réunion' });

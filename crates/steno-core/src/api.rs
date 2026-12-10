@@ -27,6 +27,8 @@ pub const COMMANDS: &[&str] = &[
     "get_report_version",
     "rename_meeting",
     "set_confidential",
+    "get_meeting_audio",
+    "set_keep_audio",
     "delete_meeting",
     "preview_delete_meetings",
     "delete_meetings",
@@ -346,6 +348,8 @@ async fn run(core: &Core, cmd: &str, args: Value) -> Result<Value, ApiError> {
         "get_report_version" => ok(db.get_report_version(&a.s("id")?, a.get("version")?).map_err(e)?.ok_or("version introuvable")?),
         "rename_meeting" => ok(core.rename_meeting(&a.s("id")?, &a.s("title")?).map_err(e)?),
         "set_confidential" => ok(core.set_confidential(&a.s("id")?, a.get("on")?).map_err(e)?),
+        "get_meeting_audio" => ok(core.meeting_audio(&a.s("id")?).map_err(e)?),
+        "set_keep_audio" => ok(core.set_keep_audio(&a.s("id")?, a.get("on")?).map_err(e)?),
         "delete_meeting" => ok(core.delete_meeting(&a.s("id")?).map_err(e)?),
         // Bulk deletion: ids bounded and checked as they are read; removing folders is blocking work.
         "preview_delete_meetings" => {

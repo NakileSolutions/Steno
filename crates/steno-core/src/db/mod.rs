@@ -5,6 +5,7 @@ mod drain;
 mod instant_tests;
 mod jobs;
 mod maintenance;
+mod meeting_audio;
 mod meetings;
 mod merges;
 mod privacy;
@@ -66,6 +67,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/020_action_sources.sql"),
     include_str!("migrations/021_meeting_indexes.sql"),
     include_str!("migrations/022_meeting_notepad.sql"),
+    include_str!("migrations/023_meeting_audio.sql"),
 ];
 
 fn migrations() -> Migrations<'static> {

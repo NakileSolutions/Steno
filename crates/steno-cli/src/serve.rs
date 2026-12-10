@@ -6,7 +6,9 @@
 //! - `POST /api/invoke/<commande>` : corps = arguments JSON (camelCase) → 200 + JSON, ou
 //!   4xx + `{"error": "…"}` (plus `"code"` for the failures the interface tells apart:
 //!   `password_required`) ;
-//! - `GET /api/events` : flux SSE, `event:` = nom de l'événement, `data:` = charge JSON.
+//! - `GET /api/events` : flux SSE, `event:` = nom de l'événement, `data:` = charge JSON ;
+//! - `GET /api/audio/<id>`: the kept audio of a meeting (D-004), for the interface's player, with
+//!   `Range` support.
 //!
 //! Listens on 127.0.0.1 only. The `/api/*` routes only accept requests from the page served
 //! here (see `check_request`): a third-party web page open in the browser can neither call
@@ -208,6 +210,35 @@ async fn invoke(State(core): State<Core>, Path(cmd): Path<String>, body: Result<
     }
 }
 
+/// Kept audio of a meeting (D-004), for the interface's player only: `GET /api/audio/<id>`, with
+/// the API token like every `/api/*` route (an `<audio>` element sends no custom header, so it
+/// passes the `token` query parameter), answering `Range` requests. 404 when the meeting keeps no
+/// audio or is confidential. The file never goes through `invoke`'s data.
+async fn audio(State(core): State<Core>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let chunk = tokio::task::spawn_blocking(move || core.meeting_audio_chunk(&id, range.as_deref())).await;
+    match chunk {
+        Ok(Ok(Some(c))) => {
+            let status = StatusCode::from_u16(c.status).unwrap_or(StatusCode::OK);
+            let (range, mime) = (c.content_range(), c.mime);
+            let mut res = (status, c.body).into_response();
+            let h = res.headers_mut();
+            if let Ok(v) = mime.parse() {
+                h.insert(header::CONTENT_TYPE, v);
+            }
+            h.insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
+            h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            if let Some(v) = range.and_then(|r| r.parse().ok()) {
+                h.insert(header::CONTENT_RANGE, v);
+            }
+            res
+        }
+        Ok(Ok(None)) => (StatusCode::NOT_FOUND, Json(json!({ "error": "aucun audio conservé pour cette réunion" }))).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": format!("{e:#}") }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
 /// Event stream; it ends when `ended` is cancelled (the server stops), since the core it
 /// listens to outlives the server.
 async fn events(State(core): State<Core>, ended: CancellationToken) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -227,6 +258,7 @@ pub(crate) fn router(core: Core, ui: Option<PathBuf>, port: u16, token: &str, st
     let api = Router::new()
         .route("/api/invoke/{cmd}", post(invoke).layer(DefaultBodyLimit::max(MAX_INVOKE_BODY)))
         .route("/api/events", get(move |core| events(core, streams.clone())))
+        .route("/api/audio/{id}", get(audio))
         .with_state(core)
         .route_layer(middleware::from_fn_with_state(access, guard));
     match ui {
@@ -459,6 +491,31 @@ mod tests {
         assert_eq!(status, 400, "{answer}");
         let error: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(error, json!({ "error": "ce fichier n'est pas un fichier Sténo" }));
+        server.abort();
+    }
+
+    /// The kept audio stream (D-004) needs the API token like every `/api/*` route, and answers 404
+    /// for a meeting that keeps no audio.
+    #[tokio::test]
+    async fn the_audio_stream_needs_the_token() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let token = "0123456789abcdef0123456789abcdef";
+        let core = Core::new(steno_core::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { axum::serve(listener, router(core, None, port, token, CancellationToken::new())).await });
+        let get = |path: String| async move {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nRange: bytes=0-\r\nConnection: close\r\n\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            out
+        };
+        let answer = get("/api/audio/m1".into()).await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+        let answer = get(format!("/api/audio/m1?token={token}")).await;
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
         server.abort();
     }
 

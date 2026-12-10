@@ -91,7 +91,7 @@ Key points:
   1. `start_meeting` (manual) → `Start` to the sidecar → segments → echo suppression → wake word (`me` channel only) → requests;
   2. `stop_meeting` (manual or « arrête l'écoute », "stop listening") → `diarize` job (if audio) then `report`;
   3. then `correlate` if the mode is `auto` and the meeting is not excluded;
-  4. audio is deleted according to the retention policy.
+  4. audio is deleted according to the retention policy; when the meeting keeps its audio (D-004), the two recordings are first mixed, asides cut, into one compact file in `audio/` (`meeting_audio.rs`).
 
 ## 4. What is done and verified
 
@@ -122,6 +122,7 @@ AppIndicator icon, clicking on notifications.
 | Area | Status | Evidence |
 |---|---|---|
 | SQLite schema, FTS5, migrations, backup, retention | ✅ | tests `db::*`, `maintenance` |
+| Kept meeting audio (D-004, opt-in): one compact mixed track per meeting, asides cut, played from a transcript sentence; never for a confidential meeting, never exported | ✅ code, ⏳ real Mac / Linux playback to validate | `meeting_audio::tests`, `live::tests::*keeps_its_audio*`, `serve::tests::the_audio_stream_needs_the_token`, `mcp::tests::kept_audio_is_absent_from_every_tool`, `meeting-audio.test.ts` |
 | Typed settings, team TOML import/export | ✅ | tests `settings::*`, `cli::reglages_d_equipe_sans_donnees_perso` |
 | Wake word: detection, strict mode, variants, forbidden words, checks (syllables, history, first names), aside, voice stop | ✅ | tests `wake::*`, acceptance §6.5 (≥ 18/20, 0 false triggers) |
 | Echo suppression | ✅ | tests `echo::*`, daily replay |

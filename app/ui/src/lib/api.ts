@@ -7,7 +7,7 @@
 
 import type {
   Action, ActionFilter, AgentInfo, AudioDevices, Connector, Decision, DoctorItem, EventMap, EventName,
-  LiveState, Meeting, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
+  LiveState, Meeting, MeetingAudio, MeetingDetail, MeetingFilter, MeetingSummary, ModelInfo, Note, Repo, Report,
   Permissions, PermissionKind, Request, SearchHit, Segment, Settings, TestAgentResult, VariantCheck, WakeCheck, WakeDetect, WakeText,
   ContextFile, MeetingContext, ReportTemplate, TemplateDraft, SkillStatus, UpdateStatus, Participant, PrepAnswer, Upcoming,
   ProjectBrief, ProjectDetail, ProjectFile, ProjectReport, ProjectSettings, ProjectSuggestion, ProjectSummary,
@@ -31,6 +31,12 @@ export interface Backend {
   hideCurrent(): Promise<void>;
   /** Ouvre un lien http(s) dans le navigateur du système. */
   openExternal(url: string): Promise<void>;
+  /**
+   * Address the player reads a meeting's kept audio from (D-004): the app's `stenoaudio:` scheme,
+   * `steno serve`'s `/api/audio/<id>` with its token, or a generated sound in the fake backend.
+   * Never the audio itself through a command.
+   */
+  audioUrl(meetingId: string): Promise<string>;
   /**
    * HTTP backend only: `cb` runs each time the event stream comes back after a drop, when
    * events may have been missed. The Tauri and fake backends never lose their events.
@@ -206,6 +212,10 @@ export function httpBackend(base = '', token = httpToken()): Backend {
     async openExternal(url) {
       window.open(url, '_blank', 'noopener,noreferrer');
     },
+    async audioUrl(meetingId) {
+      // An `<audio>` element sends no custom header: the token goes in the query string.
+      return `${base}/api/audio/${encodeURIComponent(meetingId)}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    },
     onReconnect(cb) {
       reconnectHooks.add(cb);
       return () => reconnectHooks.delete(cb);
@@ -240,6 +250,9 @@ async function tauriBackend(): Promise<Backend> {
     async hideCurrent() {
       const current = win.getCurrentWindow();
       if (current.label === 'tray') await current.hide();
+    },
+    async audioUrl(meetingId) {
+      return core.convertFileSrc(meetingId, 'stenoaudio');
     },
     async openExternal(url) {
       try {
@@ -375,6 +388,12 @@ export const api = {
   getReportVersion: (id: string, version: number) => call<Report>('get_report_version', { id, version }),
   renameMeeting: (id: string, title: string) => call<null>('rename_meeting', { id, title }),
   setConfidential: (id: string, on: boolean) => call<null>('set_confidential', { id, on }),
+  /** Whether the meeting keeps its audio (D-004): its state, size, length and cuts, never the audio. */
+  getMeetingAudio: (id: string) => call<MeetingAudio>('get_meeting_audio', { id }),
+  /** Keeps the meeting's audio, or deletes it at once (« Supprimer l'audio »). */
+  setKeepAudio: (id: string, on: boolean) => call<MeetingAudio>('set_keep_audio', { id, on }),
+  /** Address of the meeting's kept audio for the player. */
+  meetingAudioUrl: async (id: string) => (await backendPromise).audioUrl(id),
   deleteMeeting: (id: string) => call<null>('delete_meeting', { id }),
   /** What deleting these meetings would delete and leave out (live, planned…); nothing is deleted. */
   previewDeleteMeetings: (ids: string[]) => call<BulkOutcome<string>>('preview_delete_meetings', { ids }),

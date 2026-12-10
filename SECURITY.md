@@ -33,6 +33,14 @@ tag or the latest `main`.
   summary, written or failed, or as soon as a confidential meeting without a local summary
   ends), unless you chose a
   retention period (0 days by default).
+- **Kept meeting audio** (D-004, off by default, per meeting): when you ask Sténo to keep a
+  meeting's audio to play it back, the two recordings are mixed into one compact file
+  (`audio/<meeting id>.m4a` on macOS, `.ogg` on Linux, next to the database, mode 600), with
+  the asides cut out. Never for a confidential meeting or project (marking it confidential
+  deletes the file), never in an export, a `.steno` file, the MCP server, a prompt or the API
+  data; only the meeting page's player reads it (the app's `stenoaudio:` scheme, main window
+  only; `GET /api/audio/<id>` with the token for `steno serve`). Deleted with the meeting, by
+  the transcript retention, with "Delete the audio" and by "Delete everything".
 - **Data**: local SQLite database (`~/Library/Application Support/Steno/steno.db` on macOS,
   `~/.local/share/Steno/steno.db` on Linux, mode 600). No Sténo server, no telemetry.
 - **Backups**: full copies of the database (transcripts, summaries, notes, requests, settings),
@@ -59,7 +67,7 @@ tag or the latest `main`.
   documents, participants), every project, the saved repositories and detected connectors,
   the pending jobs, the dismissed project suggestions, the automatic exports
   (`<folder>/<meeting id>.md` in the automatic export folder), the backups (`backups/`: daily and
-  pre-migration copies), the agents' working folders (`runs/`) and the temporary audio, and
+  pre-migration copies), the agents' working folders (`runs/`), the temporary audio and the kept meeting audio (`audio/`), and
   empties the log files (`logs/`). The database is then rewritten (`VACUUM`) and its
   write-ahead log emptied, so the deleted text is left neither in `steno.db` nor in
   `steno.db-wal`. It keeps the settings (including your profile, the consent message, the

@@ -120,6 +120,11 @@ pub(crate) fn meeting_subdir(base: &Path, id: &str) -> Option<PathBuf> {
     (dir.parent() == Some(base) && dir.file_name().map(|n| n == id).unwrap_or(false)).then_some(dir)
 }
 
+/// Kept meeting audio (D-004), one file per meeting whose audio the user chose to keep.
+pub(crate) fn audio_dir() -> PathBuf {
+    home().join("audio")
+}
+
 pub(crate) fn backups_dir() -> PathBuf {
     home().join("backups")
 }

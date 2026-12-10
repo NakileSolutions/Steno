@@ -1662,3 +1662,51 @@ async fn wake_test_sends_the_live_language() {
     assert_eq!(text, "language en");
     session.send(SidecarCommand::Shutdown);
 }
+
+/// Kept meeting audio (D-004): a new meeting keeps it when Settings say so, shown while listening,
+/// never a confidential one; it is kept when the meeting ends.
+#[tokio::test]
+async fn a_new_meeting_keeps_its_audio_when_the_settings_say_so() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let mut session = Session::new(core.inner.clone(), false);
+    let m = start_without_sidecar(&mut session).await;
+    assert_eq!(core.meeting_audio(&m.id).unwrap().state, "off", "off by default");
+    assert!(!core.live_state().keep_audio);
+    session.end_meeting().await.unwrap();
+
+    let mut s = core.settings();
+    s.privacy.keep_meeting_audio = true;
+    core.save_settings(s).unwrap();
+    let m = start_without_sidecar(&mut session).await;
+    assert_eq!(core.meeting_audio(&m.id).unwrap().state, "on");
+    assert!(core.live_state().keep_audio, "shown while listening");
+    let dir = crate::paths::cache_dir().join(&m.id);
+    crate::paths::create_private_dir(&dir).unwrap();
+    // Two samples, as a stopped sidecar leaves them (its header declares them).
+    recording::prepare_resume(&dir, 2.0 / 16_000.0, "en").unwrap();
+    session.end_meeting().await.unwrap();
+    assert!(!core.live_state().keep_audio);
+    let audio = core.meeting_audio(&m.id).unwrap();
+    assert_eq!((audio.state.as_str(), audio.duration_s), ("kept", 2.0 / 16_000.0));
+
+    session.next_confidential = true;
+    let m = start_without_sidecar(&mut session).await;
+    assert_eq!(core.meeting_audio(&m.id).unwrap().state, "off", "never for a confidential meeting");
+    assert!(!core.live_state().keep_audio);
+    session.end_meeting().await.unwrap();
+}
+
+/// A meeting left live by a crash keeps its audio when keeping was on for it, as after a stop.
+#[tokio::test]
+async fn crashed_meeting_keeps_its_audio() {
+    let core = crate::core::Core::new(crate::db::Db::open_in_memory().unwrap(), Default::default()).unwrap();
+    let (m, dir) = insert_crashed_meeting(&core, true, false);
+    core.set_keep_audio(&m.id, true).unwrap();
+    // Samples on disk, header not refreshed by the crash.
+    append_samples(&dir.join("them.wav"), &[5, 0, 6, 0, 7, 0]);
+    start_up(&core, true).await;
+    let audio = core.meeting_audio(&m.id).unwrap();
+    assert_eq!(audio.state, "kept", "{audio:?}");
+    assert!((audio.duration_s - 3.0 / 16_000.0).abs() < 1e-9);
+    core.delete_meeting(&m.id).unwrap();
+}

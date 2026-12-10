@@ -7,6 +7,7 @@
 
 mod actions;
 mod app_icon;
+mod audio_stream;
 mod autostart;
 mod commands;
 mod island;
@@ -470,6 +471,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Kept meeting audio, for the main window's player (D-004).
+        .register_asynchronous_uri_scheme_protocol(audio_stream::SCHEME, audio_stream::handle)
         .setup(|app| {
             if let Err(e) = setup(app) {
                 startup_failed(app.handle(), &e);
@@ -517,6 +520,8 @@ pub fn run() {
             commands::get_report_version,
             commands::rename_meeting,
             commands::set_confidential,
+            commands::get_meeting_audio,
+            commands::set_keep_audio,
             commands::delete_meeting,
             commands::preview_delete_meetings,
             commands::delete_meetings,

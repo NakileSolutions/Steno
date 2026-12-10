@@ -72,6 +72,16 @@ static TABLE: &[(&str, &str)] = &[
     ("écriture de {}", "writing {}"),
     ("aucune réunion en cours pour cette note", "no meeting in progress for this note"),
     ("identifiant de réunion invalide", "invalid meeting identifier"),
+    // Kept meeting audio (D-004).
+    ("l'audio d'une réunion confidentielle n'est jamais conservé", "the audio of a confidential meeting is never kept"),
+    ("l'enregistrement de cette réunion n'est plus disponible", "the recording of this meeting is no longer available"),
+    ("l'enregistrement de la réunion n'est plus disponible", "the meeting's recording is no longer available"),
+    (
+        "aucun encodeur audio trouvé (installez gstreamer1.0-tools, ffmpeg ou opus-tools)",
+        "no audio encoder found (install gstreamer1.0-tools, ffmpeg or opus-tools)",
+    ),
+    ("encodage de l'audio impossible : {}", "cannot encode the audio: {}"),
+    ("création de l'audio mixé", "creating the mixed audio"),
     ("projet introuvable", "project not found"),
     ("le nom du projet est vide", "the project name is empty"),
     ("modèle de projet trop volumineux (plus de {} Ko)", "project template too large (over {} KB)"),

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api, onEvent } from '../lib/api';
   import { router, navigate, setQuery, href } from '../lib/router.svelte';
-  import type { MeetingDetail } from '../lib/types';
+  import type { MeetingAudio, MeetingDetail } from '../lib/types';
   import { duration, fullDate, longDate, time, MEETING_STATUS } from '../lib/format';
   import { confirmDialog, promptDialog, toast, toastError } from '../lib/ui.svelte';
   import { meetingCallChip } from '../lib/listening';
@@ -13,6 +13,8 @@
   import RequestsTab from './meeting/RequestsTab.svelte';
   import NotesTab from './meeting/NotesTab.svelte';
   import PlannedPanel from './meeting/PlannedPanel.svelte';
+  import MeetingAudioBar from '../lib/components/MeetingAudioBar.svelte';
+  import { player } from '../lib/audioPlayer.svelte';
   import { i18n, t, tk, tn } from '../lib/i18n.svelte';
   import { loadProjects, pickable, projects } from '../lib/projects.svelte';
   import { capabilities } from '../lib/capabilities.svelte';
@@ -24,6 +26,12 @@
 
   let detail = $state<MeetingDetail | null>(null);
   let error = $state<string | null>(null);
+  // Kept meeting audio (D-004): shared with the transcript and the summary, whose sentences play it.
+  let audio = $state<MeetingAudio | null>(null);
+  function setAudio(a: MeetingAudio | null) {
+    audio = a;
+    player.audio = a;
+  }
 
   const TABS = [
     { id: 'report', label: tk('Compte rendu') },
@@ -59,6 +67,9 @@
       if (mine !== seq) return;
       detail = d;
       error = null;
+      const a = await api.getMeetingAudio(id).catch(() => null);
+      if (mine !== seq) return;
+      setAudio(a);
       const c = await api.getMeetingContext(id).catch(() => null);
       if (mine !== seq) return;
       resumableUntil = c?.resumable_until ?? null;
@@ -84,7 +95,11 @@
         else detail.requests.push(r);
       }),
     ];
-    return () => uns.forEach((u) => u());
+    return () => {
+      uns.forEach((u) => u());
+      player.audio = null;
+      player.ask = null;
+    };
   });
 
   const m = $derived(detail?.meeting);
@@ -287,6 +302,7 @@
         {#if m.confidential}<span class="badge warn"><Icon name="lock" size={11} /> {t('Confidentielle')}</span>{/if}
         {#if detail.report?.correlated}<span class="badge accent"><Icon name="link2" size={11} /> {t('Corrélée')}</span>{/if}
       </div>
+      {#if audio}<MeetingAudioBar meeting={m} {audio} changed={setAudio} />{/if}
       {#if update}
         <div class="update row" role="status">
           <Icon name="refresh" size={15} />

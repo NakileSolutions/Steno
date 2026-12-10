@@ -362,11 +362,27 @@ impl Session {
         {
             tracing::warn!("queued processing of resumed meeting {} not withdrawn: {e:#}", m.id);
         }
+        // A new meeting keeps its audio when the settings say so, never a confidential one (D-004).
+        if matches!(how, Begin::New { .. })
+            && self.inner.settings().privacy.keep_meeting_audio
+            && !m.confidential
+            && let Err(e) = self.inner.db.keep_meeting_audio(&m.id)
+        {
+            tracing::warn!("meeting {} will not keep its audio: {e:#}", m.id);
+        }
+        let keep_audio = match self.inner.db.meeting_audio(&m.id) {
+            Ok(row) => row.is_some(),
+            Err(e) => {
+                tracing::warn!("whether meeting {} keeps its audio is unknown: {e:#}", m.id);
+                false
+            }
+        };
         let mc = m.clone();
         self.inner.set_live_state(|st| {
             st.state = "listening".into();
             st.meeting = Some(mc);
             st.aside = false;
+            st.keep_audio = keep_audio;
         });
         self.inner.emit(CoreEvent::MeetingsChanged);
         if matches!(how, Begin::New { .. })
@@ -435,6 +451,7 @@ impl Session {
             st.state = "idle".into();
             st.meeting = None;
             st.aside = false;
+            st.keep_audio = false;
             st.levels = Levels { me: -90.0, them: -90.0 };
         });
         ended?;
@@ -489,6 +506,10 @@ impl Session {
         // The one meeting that may be resumed, until another starts.
         self.inner.db.set_runtime(crate::core::RESUMABLE, &m.id)?;
         let fresh = self.inner.db.get_meeting(&m.id)?.unwrap_or_else(|| m.clone());
+        // Its audio is kept now, when keeping is on for it (D-004), a crash recovery included.
+        if !fresh.confidential && self.inner.db.meeting_audio(&m.id)?.is_some() {
+            crate::meeting_audio::keep_in_background(&self.inner, &m.id);
+        }
         let report = self.inner.settings().report.clone();
         // No context window for a confidential meeting (D-001).
         let prompt = by_user && report.ask_context_on_stop && !fresh.confidential;

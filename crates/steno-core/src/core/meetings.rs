@@ -142,6 +142,7 @@ impl Core {
             .collect();
         agents::forget_sessions(&runs);
         for id in ids {
+            crate::meeting_audio::remove_files(id);
             for root in [crate::paths::runs_dir(), crate::paths::cache_dir()] {
                 if let Some(dir) = crate::paths::meeting_subdir(&root, id) {
                     let _ = std::fs::remove_dir_all(dir);

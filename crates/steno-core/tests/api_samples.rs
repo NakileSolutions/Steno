@@ -899,9 +899,26 @@ fn samples() -> Value {
             app_name: full.then(|| "Teams".into()),
             title: full.then(|| "Point Nova".into()),
         },
+        keep_audio: full,
         ..LiveState::default()
     };
+    let audio = MeetingAudio {
+        meeting_id: "m1".into(),
+        state: "kept".into(),
+        bytes: 11_520_000,
+        duration_s: 3_587.4,
+        mime: Some("audio/mp4".into()),
+        cuts: vec![[612.5, 640.2]],
+        error: None,
+        no_audio: vec![42],
+    };
+    let audio_failed = MeetingAudio {
+        state: "failed".into(),
+        error: Some("aucun encodeur audio trouvé (installez gstreamer1.0-tools, ffmpeg ou opus-tools)".into()),
+        ..MeetingAudio::off("m1")
+    };
     let meetings = json!({
+        "MeetingAudio": pair(audio, audio_failed),
         "Meeting": pair(meeting(true), meeting(false)),
         "MeetingSummary": pair(summary(true), summary(false)),
         "Segment": pair(segment(true), segment(false)),

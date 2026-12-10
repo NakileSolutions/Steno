@@ -31,6 +31,8 @@ pub struct LiveState {
     pub pending_requests: i64,
     /// Appel détecté (l'écoute ne démarre jamais toute seule).
     pub call: CallState,
+    /// The meeting being listened to keeps its audio once it ends (D-004): shown while on.
+    pub keep_audio: bool,
 }
 
 impl Default for LiveState {
@@ -45,6 +47,7 @@ impl Default for LiveState {
             last_error: None,
             pending_requests: 0,
             call: CallState::default(),
+            keep_audio: false,
         }
     }
 }

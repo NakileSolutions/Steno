@@ -63,6 +63,14 @@ offers a message to paste into the call chat. Details in [Privacy](#privacy) and
   once listening has stopped. The file is neither copied nor changed, and no summary is written
   until you ask. On Linux, Opus and a few other codecs need `ffmpeg` (`sudo apt install ffmpeg`;
   the package does not install it). On macOS, FLAC in Ogg and WebM/Matroska are not supported.
+- **Play a meeting back** (optional, off by default): turn on "Keep the meeting audio" before or
+  while listening (or for every new meeting in Settings → Privacy), then click a sentence of the
+  transcript to hear it: play/pause, ±5 s, speed. One compact track (your mic and the call mixed,
+  about 11 MB per hour), asides cut out, kept on this computer only: never in an export, a
+  `.steno` file, the MCP server or a summary, and never for a confidential meeting. "Delete the
+  audio" on the meeting's page; it also goes with the meeting and with the transcript retention.
+  Sentences received in a merged `.steno` file have no audio. Tell the participants the meeting
+  is recorded.
 - **Voice commands**: "*Hey Sténo, search Datadog errors on ms-booking since yesterday*",
   recognized even mid-sentence, in French or English, or as an aside (hold ⌃⌥Space; on Linux,
   Ctrl+Alt+Space toggles). Short answer as a notification, full sourced answer in the app.
@@ -526,6 +534,11 @@ The interface language and the consent message are shared when the file has them
 - **Audio never leaves your computer.** Transcription runs locally. Temporary audio files are
   deleted once the meeting is processed: after the summary, written or failed, or as soon as a
   confidential meeting without a local summary ends (configurable retention, 0 days by default).
+  The only audio kept longer is the one you asked to keep to play a meeting back (off by default,
+  per meeting): one compact file per meeting in the `audio/` folder next to the database (mode
+  600), without the asides, never for a confidential meeting (marking a meeting confidential
+  deletes it), deleted with the meeting, by the transcript retention or with "Delete the audio".
+  It is in no export, `.steno` file, MCP tool or prompt ([`docs/decisions.md`](docs/decisions.md), D-004).
 - **Everything is stored locally**: database `~/Library/Application Support/Steno/steno.db` on
   macOS, `~/.local/share/Steno/steno.db` on Linux (mode 600). No Sténo server, no telemetry,
   no account. Every file and folder Sténo keeps, and the ones you can add to customise it:

@@ -165,6 +165,46 @@ pub struct Segment {
     pub request_id: Option<String>,
 }
 
+/// Kept audio of a meeting (D-004), as the interface shows it. Never part of an export, a `.steno`
+/// file or the MCP server: only the interface plays it, through its own stream.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MeetingAudio {
+    pub meeting_id: String,
+    /// `off` (not kept), `on` (kept once the meeting ends: being recorded or encoded), `kept`
+    /// (playable), `failed` (could not be kept: `error`).
+    pub state: String,
+    /// Size of the file on disk, in bytes (0 until it is kept).
+    pub bytes: u64,
+    /// Length of the kept audio, in seconds, asides cut.
+    pub duration_s: f64,
+    /// Media type of the file (`audio/mp4` on macOS, `audio/ogg` on Linux), once kept.
+    pub mime: Option<String>,
+    /// Spans of the recording, on the sentences' clock (seconds), cut from the file (asides):
+    /// a sentence at `t` plays at `t` minus the cut time before it.
+    pub cuts: Vec<[f64; 2]>,
+    pub error: Option<String>,
+    /// Sentences the kept audio has nothing for (ids): those a merge added from a received `.steno`
+    /// file. Never played: the meeting's audio at their time is someone else's speech.
+    #[serde(default)]
+    pub no_audio: Vec<i64>,
+}
+
+impl MeetingAudio {
+    /// Keeping is off for the meeting.
+    pub fn off(meeting_id: &str) -> Self {
+        MeetingAudio {
+            meeting_id: meeting_id.into(),
+            state: "off".into(),
+            bytes: 0,
+            duration_s: 0.0,
+            mime: None,
+            cuts: vec![],
+            error: None,
+            no_audio: vec![],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Speaker {
     pub label: String,

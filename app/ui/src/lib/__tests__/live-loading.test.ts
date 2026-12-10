@@ -23,6 +23,7 @@ const idle = (call: LiveState['call']): LiveState => ({
   last_error: null,
   pending_requests: 0,
   call,
+  keep_audio: false,
 });
 const noCall = { active: false, app: null, app_name: null, title: null };
 const teamsCall = { active: true, app: 'teams', app_name: 'Microsoft Teams', title: 'Point hebdo Atelier' };

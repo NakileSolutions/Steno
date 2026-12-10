@@ -14,6 +14,8 @@ pub(super) const PERSONAL_FIELDS: &[(&str, &str)] = &[
     ("agent", "local_model"),
     // Whether the local AI summarizes the user's confidential meetings: theirs alone.
     ("privacy", "confidential_local_summary"),
+    // Whether new meetings keep their audio (D-004): theirs alone, a team file never turns it on.
+    ("privacy", "keep_meeting_audio"),
     ("voice", "feedback_device"),
     ("audio", "input_device"),
     ("audio", "input_device_name"),

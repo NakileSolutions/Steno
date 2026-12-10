@@ -224,6 +224,8 @@ fn make_confidential(t: &Transaction<'_>, meeting_id: &str, w: &mut Withdrawn) -
         [meeting_id],
     )?;
     cancel_requests(t, "meeting_id=?1", &meeting_id, w)?;
+    // Its kept audio goes (D-004): the file is removed once committed (`Inner::settle`).
+    t.execute("DELETE FROM meeting_audio WHERE meeting_id=?1", [meeting_id])?;
     t.execute(
         &format!(
             "UPDATE jobs SET status='cancelled' WHERE meeting_id=?1 AND type IN ({}) AND status IN ('pending','running')",

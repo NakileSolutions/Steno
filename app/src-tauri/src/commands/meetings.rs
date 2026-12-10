@@ -47,6 +47,17 @@ pub(crate) fn set_confidential(window: tauri::WebviewWindow, st: State<'_, AppSt
 }
 
 #[tauri::command(async)]
+pub(crate) fn get_meeting_audio(st: State<'_, AppState>, id: String) -> R<MeetingAudio> {
+    st.core.meeting_audio(&id).map_err(er)
+}
+
+#[tauri::command(async)]
+pub(crate) fn set_keep_audio(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String, on: bool) -> R<MeetingAudio> {
+    main_window_only(&window)?;
+    st.core.set_keep_audio(&id, on).map_err(er)
+}
+
+#[tauri::command(async)]
 pub(crate) fn delete_meeting(window: tauri::WebviewWindow, st: State<'_, AppState>, id: String) -> R<()> {
     main_window_only(&window)?;
     st.core.delete_meeting(&id).map_err(er)

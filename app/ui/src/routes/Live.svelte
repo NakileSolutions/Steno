@@ -30,6 +30,7 @@
   import { stopNow } from '../lib/stop.svelte';
   import { dismissBanner, dismissedFor } from '../lib/liveBanners';
   import { copyConsent, dismissConsent, showConsentReminder } from '../lib/consentReminder.svelte';
+  import KeepAudioSwitch from '../lib/components/KeepAudioSwitch.svelte';
   import { apiError } from '../lib/errors';
 
   const s = $derived(live.s);
@@ -350,6 +351,16 @@
   // Hidden here, it is hidden in the menu bar panel too (`consentReminder.svelte.ts`).
   const showConsent = $derived(showConsentReminder(s));
 
+  // Kept meeting audio (D-004): turned on or off for the meeting being listened to.
+  async function setKeepAudio(on: boolean) {
+    if (!meeting) return;
+    try {
+      await api.setKeepAudio(meeting.id, on);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   async function setConf(input: HTMLInputElement) {
     try {
       await api.setLiveConfidential(input.checked);
@@ -412,6 +423,7 @@
                 </select>
               </span>
             {/if}
+            {#if s.keep_audio}<span class="chip keepaudio" title={t('L’audio de cette réunion est conservé sur cet ordinateur à la fin de l’écoute.')}><Icon name="speaker" size={11} />{t('Audio conservé')}</span>{/if}
             {#if micGone}<span class="chip micgone" title={missingInputLabel(prefs.inputDeviceName, prefs.inputDevice)}><Icon name="mic" size={11} />{t('micro par défaut')}</span>{/if}
             {#if s.pending_requests}<span class="pend"><span class="spin" aria-hidden="true"></span>{tn(s.pending_requests, '{n} demande en cours', '{n} demandes en cours')}</span>{/if}
             {#if s.sidecar !== 'running'}<span class="warn">{sidecarLabel(s.sidecar)}</span>{/if}
@@ -447,6 +459,9 @@
           <button class="btn sm primary" onclick={() => copyConsent(meeting)}><Icon name="copy" size={13} />{t('Copier le message')}</button>
           <button class="btn sm ghost icon" onclick={() => meeting && dismissConsent(meeting.id)} title={t('Masquer pour cette réunion')} aria-label={t('Masquer le rappel')}><Icon name="x" size={13} /></button>
         </div>
+      {/if}
+      {#if !meeting.confidential && s.state !== 'processing'}
+        <div class="keepaudio-row"><KeepAudioSwitch on={s.keep_audio} change={setKeepAudio} /></div>
       {/if}
       {#if s.state === 'paused'}<p class="paused-note small"><Icon name="pause" size={13} />{t('Écoute en pause : rien n’est transcrit jusqu’à la reprise.')}</p>{/if}
 
@@ -676,6 +691,9 @@
   }
   .chip :global(.icon) { color: var(--text-3); }
   .chip.micgone { color: var(--warn); }
+  .chip.keepaudio { color: var(--accent-text); }
+  .chip.keepaudio :global(.icon) { color: currentColor; }
+  .keepaudio-row { margin-top: 10px; color: var(--text-2); }
   .chip.micgone :global(.icon) { color: var(--warn); }
   .pend { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-text); font-weight: 500; }
   .warn { color: var(--warn); }

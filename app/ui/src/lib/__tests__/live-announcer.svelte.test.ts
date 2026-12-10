@@ -20,7 +20,7 @@ const MEETING = {
 function state(extra: Partial<LiveState> = {}): LiveState {
   return {
     state: 'idle', meeting: null, levels: { me: -90, them: -90 }, aside: false, mic_muted: false, sidecar: 'stopped',
-    last_error: null, pending_requests: 0, call: { active: false, app: null, app_name: null, title: null }, ...extra,
+    last_error: null, pending_requests: 0, call: { active: false, app: null, app_name: null, title: null }, keep_audio: false, ...extra,
   };
 }
 

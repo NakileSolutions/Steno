@@ -19,6 +19,7 @@ by your account only (mode 700).
 | `backups/` | Full copies of the database: `steno-<date>.db`, one per day of use, kept 7 days at most (less with a shorter transcript retention), and `avant-migration-v<N>-<time>.db`, the last two taken before a database update. | Yes, Sténo closed. |
 | `logs/steno.log`, `logs/update.log` | The app's log and the update log. Each is renamed to `.1` (replacing the previous one) when it is over 10 MB, at the next start (next update for `update.log`). More detail with `RUST_LOG=debug`. | Yes. |
 | `runs/<meeting id>/`, `runs/_global/` | One folder per meeting for the agent (and one for questions about past meetings): its instructions in the CLI's format (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `INSTRUCTIONS.md`) and, in `.steno/`, the files of each run (Claude Code settings, read-only policy, prompt file for the CLIs that read it from a file). Kept so that the agent can resume its session. | Yes, with Sténo closed: it is written again at the next request. Deleting a meeting removes its folder. |
+| `audio/<meeting id>.m4a` (macOS), `audio/<meeting id>.ogg` (Linux) | A meeting's audio, kept only when you asked for it to play the meeting back (D-004, off by default): your mic and the call mixed, asides cut out. Never for a confidential meeting. | Use "Delete the audio" on the meeting's page; deleting the meeting or the transcript retention removes it too. |
 | `models/llm/` | Models of the local AI, downloaded from Settings → AI agent → Local AI. | Delete them from Settings. |
 | `models/` (Linux) | Speech models of the Linux audio sidecar (`STENO_MODELS_DIR` to move them). | Yes; they are downloaded again at the next meeting (about 700 MB). |
 | `calendars.txt` (Linux) | Your `.ics` calendar files and addresses, one per line (README, Linux specifics). | Yes. |
@@ -45,7 +46,7 @@ version and edit it, rather than starting from an empty file.
 
 | Path | What |
 |---|---|
-| `<meeting id>/me.wav`, `<meeting id>/them.wav` | The meeting's audio, your microphone and the others, recorded while listening for speaker identification and the end-of-meeting re-transcription. Deleted once the meeting is processed (after its summary, written or failed, or when a confidential meeting without a local summary ends), or later if you set an audio retention (0 days by default). Deleting the meeting deletes it too. |
+| `<meeting id>/me.wav`, `<meeting id>/them.wav` | The meeting's audio, your microphone and the others, recorded while listening for speaker identification and the end-of-meeting re-transcription. Deleted once the meeting is processed (after its summary, written or failed, or when a confidential meeting without a local summary ends), or later if you set an audio retention (0 days by default). Deleting the meeting deletes it too. When you asked to keep the meeting's audio, it stays until the compact copy in `audio/` is written. |
 
 ## Outside these folders
 

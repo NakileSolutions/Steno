@@ -59,7 +59,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' stenoaudio: http://stenoaudio.localhost; connect-src 'self' ipc: http://ipc.localhost",
       "devCsp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173 ws://127.0.0.1:5173",
       "freezePrototype": true
     }
@@ -117,7 +117,10 @@
         ],
         "recommends": [
           "pipewire-pulse | pulseaudio",
-          "catdoc"
+          "catdoc",
+          "gstreamer1.0-tools | ffmpeg | opus-tools",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good"
         ],
         "section": "utils",
         "desktopTemplate": "../../packaging/linux/steno-deb.desktop",

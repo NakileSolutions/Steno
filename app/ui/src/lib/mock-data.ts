@@ -521,6 +521,7 @@ export function defaultSettings(): Settings {
       consent_reminder: true,
       consent_message: DEFAULT_CONSENT_MESSAGE,
       confidential_local_summary: true,
+      keep_meeting_audio: false,
     },
     profile: { name: 'Camille', role: 'Développeuse back-end', team: 'ORION', jira_key_pattern: '[A-Z][A-Z0-9]+-\\d+', theme: 'auto', color_theme: 'steno', app_icon: 'theme', language: 'fr', launch_at_login: true, slash_search: true },
     updates: { check: true, auto_install: false },

@@ -43,6 +43,7 @@ impl Db {
                 "jobs",
                 "meeting_shares",
                 "meeting_merges",
+                "meeting_audio",
                 "project_shares",
                 "repos",
                 "connectors",

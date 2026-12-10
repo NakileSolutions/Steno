@@ -291,8 +291,9 @@ Migrations after `001_init.sql` (the schema above):
 | `020_action_sources.sql` | `actions.source TEXT NOT NULL DEFAULT 'summary'`: `summary` (written by its meeting's summary) or `user` (noted by voice or typed while listening, `add_action`); an action saved before is `user` when a note of its meeting has the same text. `actions.due_restated INTEGER NOT NULL DEFAULT 0`: `1` when a later meeting's summary restated the action with a new due date (`continues`), `0` = the date its own summary gave. A new version of a meeting's summary merges its actions instead of replacing them (issue #188): each action it writes takes the row it matches best, each row once: owners that may be the same person (one missing, equal once normalized, or one starting with the other's words) and the same text once normalized, or at least 70 % of their significant words in common (normalized words of 3 characters or more, or holding a digit; Jaccard index) with the same words holding a digit. The row keeps its id, place and status (`done`), takes the new wording, owner (when one is given) and due date, except a due date set by a later meeting (`due_restated`), and loses its check. Other actions are new rows (`open`); the rows left over are deleted, except the user's. Rows a merged file added (`merged_from`) stay out of it, as before. |
 | `021_meeting_indexes.sql` | Indexes `decisions(meeting_id)`, `decisions(replaced_in)`, `notes(meeting_id)`, `report_refs(meeting_id)`, `drafts(meeting_id)`: a meeting's rows (its page, its summary, a delete's `ON DELETE` actions) are looked up without scanning the table. No change to the data. |
 | `022_meeting_notepad.sql` | Notepad during the meeting (#944): `notes.at_s REAL` (seconds on the transcript's timeline, the base of `segments.t0`, when the note was started while listening; `NULL` for a note added after the meeting), `notes.kind TEXT NOT NULL DEFAULT 'text'` (`text` or `mark`: "mark this moment", `at_s` is the point and the text an optional label), `notes.private INTEGER NOT NULL DEFAULT 0` (started during an aside: never in the summary, exports, `.steno` files, search results for the agent, the MCP server). `notes_fts` (FTS5 on `notes.text`, kept by triggers, filled from the existing notes). A note is addressed by its `id`, or by `(meeting_id, at_s)`: the passage it relates to is read again from the transcript at that time, so it survives re-transcription. |
+| `023_meeting_audio.sql` | `meeting_audio(meeting_id PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, file, mime, bytes NOT NULL DEFAULT 0, duration_s NOT NULL DEFAULT 0, cuts NOT NULL DEFAULT '[]', error, updated_at NOT NULL)`: kept meeting audio (D-004, §5 "Kept meeting audio"). A row exists while keeping is on for the meeting, which is never confidential (making a meeting confidential deletes its row); `file` (a name in the data folder's `audio/`), `mime`, `bytes` and `duration_s` are set once the mixed track is encoded; `cuts`: JSON `[[t0, t1], …]`, the spans of the recording (sentence clock, seconds) cut from the file (asides); `error`: why it could not be kept. "Delete everything" empties it. `segments.merged_from TEXT`: the share id of the `.steno` file a merge added the sentence from (`NULL` for every other one): nobody recorded it on this computer, so the kept audio has nothing for it (`MeetingAudio.no_audio`). |
 
-The three tables of `003` and `005`, `meeting_shares` (`017`) and `meeting_merges` (`019`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
+The three tables of `003` and `005`, `meeting_shares` (`017`), `meeting_merges` (`019`) and `meeting_audio` (`023`) are children of `meetings` with `ON DELETE CASCADE`; `project_shares` (`018`) is a child of `projects` with `ON DELETE CASCADE`.
 
 ---
 
@@ -461,6 +462,9 @@ it. How the core reads the sidecar's lines and log
   answered, or after 10 s without an answer.
 - `start.keep_audio`: if `true` (diarization or retention > 0), the sidecar writes
   `them.wav` (and `me.wav`) into `audio_dir`; otherwise no audio file is written.
+  The core always sends `true`. The recordings are temporary: once the meeting is processed
+  they are deleted (`privacy.audio_retention_days`). When the user keeps the meeting's audio
+  (D-004), the core mixes them into one track first (§5, "Kept meeting audio").
 - `diarize`: the sidecar reads `them.wav` and answers with `diarization` (or `error`).
   The core then gives `Eux-1`, `Eux-2`… to the `them` segments by overlap.
 - `retranscribe` (end of meeting, before diarization, if `audio.final_transcription` ≠ `off`):
@@ -787,6 +791,7 @@ Structure (default values):
                "auto_export_wikilinks": true, // note-vault format: [[wikilinks]] to the project and participants
                "excluded_titles": [],
                "confidential_local_summary": true,
+               "keep_meeting_audio": false,   // new meetings keep their audio (D-004); off by default
                "consent_reminder": true,   // when listening starts, remind to tell the participants
                "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas." },  // to paste in the call's chat; empty = this default
   "profile": { "name": "", "role": "", "team": "", "jira_key_pattern": "[A-Z][A-Z0-9]+-\\d+",
@@ -880,6 +885,10 @@ Structure (default values):
   the meeting's status). The switch cancels its pending jobs and runs, as
   `set_confidential(id, true)` does; a title without an excluded word never makes a meeting
   non-confidential again.
+- `privacy.keep_meeting_audio` (D-004 in `docs/decisions.md`, default `false`): a meeting that
+  starts while it is on keeps its audio once it ends (§5, "Kept meeting audio"), unless it is
+  confidential; each meeting can still turn it on or off (`set_keep_audio`). A personal field: a
+  team file neither exports nor imports it.
 - `privacy.confidential_local_summary` (D-001 in `docs/decisions.md`, default `true`): a
   confidential meeting (or a meeting of a confidential project) makes no AI call that leaves the
   computer; with this on and a local model ready (helper installed, the chosen model downloaded
@@ -935,7 +944,7 @@ Structure (default values):
   values): `profile.name`, `profile.role`, `profile.theme`, `profile.color_theme`, `profile.app_icon`, `profile.launch_at_login`, `profile.slash_search`, `audio.input_device`,
   `audio.input_device_name`, `audio.shortcuts`, `audio.island`, `voice.feedback_device`,
   `privacy.auto_export_dir`, `privacy.auto_export_vault`, `privacy.auto_export_wikilinks`,
-  `privacy.confidential_local_summary`, `agent.custom_command`,
+  `privacy.confidential_local_summary`, `privacy.keep_meeting_audio`, `agent.custom_command`,
   `agent.quota_backup` and `agent.local_model` (`PERSONAL_FIELDS` in
   `settings/team.rs`). Every other field is exported, `profile.team`, `profile.jira_key_pattern`,
   `profile.language` and `privacy.consent_message` included: a team shares its interface language
@@ -1078,6 +1087,14 @@ type MeetingSummary = Meeting & { correlated: boolean; open_actions: number;
   segment_count: number; snippet: string | null };
 type Segment = { id: number; meeting_id: string; seq: number; ts: string; t0: number | null; t1: number | null;
   channel: Channel; speaker: string; text: string; private: boolean; is_echo: boolean; request_id: string | null };
+type MeetingAudio = { meeting_id: string;
+  state: "off" | "on" | "kept" | "failed"; /* on: kept once the meeting ends; failed: see error */
+  bytes: number /* size on disk */; duration_s: number /* asides cut */;
+  mime: string | null /* audio/mp4 (macOS) or audio/ogg (Linux), once kept */;
+  cuts: [number, number][] /* spans of the sentence clock cut from the file (asides): a sentence
+    at t plays at t minus the cut time before it */; error: string | null;
+  no_audio: number[] /* ids of the sentences the audio has nothing for (merged from a received
+    .steno file, or outside the kept audio after a resume): never played */ };
 type Speaker = { label: string; display_name: string | null };
 type Note = { id: number; meeting_id: string; ts: string; text: string; source: "user" | "voice" | "shared";
   at_s: number | null; kind: "text" | "mark"; private: boolean };
@@ -1176,7 +1193,8 @@ type LiveState = { state: "idle" | "listening" | "paused" | "processing";
   mic_muted: boolean;       /* mic muted in Sténo (`set_mic_muted`): nothing you say is transcribed */
   sidecar: "running" | "starting" | "stopped" | "missing" | "error"; last_error: string | null;
   pending_requests: number;
-  call: { active: boolean; app: string | null; app_name: string | null; title: string | null } };
+  call: { active: boolean; app: string | null; app_name: string | null; title: string | null };
+  keep_audio: boolean /* the meeting being listened to keeps its audio once it ends (D-004): shown while on */ };
 type AgentInfo = { id: string; name: string; support: "supported" | "experimental" | "generic";
   installed: boolean; version: string | null; error: string | null;
   capabilities: { resume_session: boolean; stream_json: boolean; read_only_files: boolean;
@@ -1280,6 +1298,8 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `get_report_version` | `id, version: number` | `Report` |
 | `rename_meeting` | `id, title` | `null` (an empty title is refused; unknown meeting: "meeting not found") |
 | `set_confidential` | `id, on: boolean` | `null` |
+| `get_meeting_audio` | `id` | `MeetingAudio` (`state: "off"` when the meeting keeps no audio; never the audio itself) |
+| `set_keep_audio` | `id, on: boolean` | `MeetingAudio` (on: refused for a confidential meeting or project, and for an ended meeting whose recording is gone; an ended meeting has its audio kept at once. Off: deletes the kept audio at once, « Supprimer l'audio », transcript and summary kept) |
 | `delete_meeting` | `id` | `null`; refused while the meeting is being listened to (`live`): "stop listening before deleting this meeting" (listening never stops on its own; the meeting screen disables its delete button) |
 | `preview_delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: what `delete_meetings` would delete and leave out now; nothing is deleted. The confirmation names the meetings left out before the user confirms |
 | `delete_meetings` | `ids: string[]` | `BulkOutcome<string>`: each meeting deleted as by `delete_meeting` (run and cache folders, the agent's session, its automatic export; backups marked outdated); a meeting being listened to (`live`), a planned one (`planned`) and an unknown id (`not_found`) are left out, each one checked just before its deletion; one whose deletion fails is left out (`failed`) and the others are still deleted. One `steno://meetings` at the end, when something was deleted. `ids`: [Bulk deletion ids](#bulk-deletion-ids) (§9), refused as a whole before anything is deleted. `steno meetings delete <id>… [--yes]` runs the same deletion |
@@ -1409,6 +1429,47 @@ type RecordingImport = { id: string; file_name: string; title: string;
 | `suggest_project` | `title?: string, meetingId?: string` | `number \| null`: likely project of a meeting about to start (`title`: the call's or the one typed) or just started without a project (`meetingId`). First the latest meeting (planned ones included) with the same normalized title in a non-archived project; for a started meeting, then the habit (2 meetings or more of one project on the same weekday, within 30 minutes, from the same call app). Nothing is attached: the UI preselects it before starting, or offers it while listening. `null` for a meeting that already has a project |
 | `dismiss_project_suggestion` | `key` | `null`: that series is no longer suggested (runtime key `project_suggestions_dismissed`) |
 | `delete_segment` | `id: number` | `null` (sentence never said, removed; event `steno://segment_deleted`) |
+
+### Kept meeting audio
+
+D-004 in `docs/decisions.md`. Opt-in, off by default: per meeting (`set_keep_audio`) and as the
+default for new meetings (`privacy.keep_meeting_audio`, §4). `LiveState.keep_audio` says it is on
+for the meeting being listened to.
+
+- **What is kept**: when the meeting ends (a stop, a quit, a shutdown or the recovery of a crash
+  alike), the core mixes its two recordings (`me.wav` and `them.wav`, §2) into one 16 kHz mono
+  track, **cuts** every aside sentence (`segments.private`) with 0.3 s on each side (removed, not
+  muted: `MeetingAudio.cuts`), and encodes it into the data folder's `audio/<meeting id>.<ext>`
+  (mode 600): AAC in `.m4a` (`audio/mp4`, about 25 kbit/s) on macOS with the system's
+  `/usr/bin/afconvert`, Opus in `.ogg` (`audio/ogg`, 24 kbit/s) on Linux with the first of
+  `gst-launch-1.0` (GStreamer), `ffmpeg` and `opusenc` found (the `.deb` recommends
+  `gstreamer1.0-tools`). Sentences a merge added from a received `.steno` file (`segments.merged_from`)
+  were never recorded here: `MeetingAudio.no_audio` lists them, and the interface never plays the
+  audio at their time (it would be someone else's speech) but marks them « Pas d'audio pour ce
+  passage ». Without an encoder, `state` is `failed` with the reason. The recording
+  is kept until the audio is encoded, and while the meeting may still be resumed (then encoded
+  again over the whole meeting); after that the usual audio retention applies. A meeting resumed
+  after its recording was deleted keeps the audio kept before; when keeping is turned on only after
+  such a resume, the silence before it (`recorded-from`) is cut. Either way, the sentences outside
+  the kept audio are listed in `MeetingAudio.no_audio`, never played.
+- **Never** for a confidential meeting or project: `set_keep_audio(id, true)` is refused, a new
+  confidential meeting does not take the default, and a meeting that becomes confidential (by
+  itself, its title, its project) loses its row and its file at once. An encoding that ends after
+  that keeps nothing.
+- **Deleted** with the meeting (`delete_meeting`, `delete_meetings`, `delete_project` with its
+  meetings), by « Tout supprimer » (`audio/` removed), by the transcript retention (the settings',
+  then the project's: the meetings whose sentences it deletes lose their audio), and by
+  `set_keep_audio(id, false)` (« Supprimer l'audio »: transcript and summary stay). The maintenance
+  pass (§1) encodes what an interrupted end left to do and removes the files no meeting names.
+- **Never shared**: not in a `.steno` file, an export (Markdown, Word, text, automatic export), the
+  MCP server, a backup (the file is outside the database) or the API's data (`get_meeting_audio`
+  gives its state, size, length and cuts, never the audio). Only the interface plays it: the main
+  window of the desktop app reads `stenoaudio://localhost/<meeting id>` (a URI scheme the app
+  serves only to that window, with `Range` support; CSP `media-src`), and `steno serve` serves
+  `GET /api/audio/<meeting id>` with its token (§7).
+- **Playback**: a sentence at `t` (seconds, `Segment.t0`) plays from `t` minus the cut time before
+  it. A `.steno` file merged into the meeting (#562) never brings audio: its sentences are on the
+  meeting's clock and play the meeting's own audio.
 
 ### `.steno` files
 
@@ -1870,6 +1931,12 @@ interface on the same origin. Open the address it prints at start,
   keep state fed by single events (the Live screen's transcript and requests, a meeting's
   transcript, an open AI answer, the local model download) reload it (`onResync` in
   `app/ui/src/lib/api.ts`).
+- `GET /api/audio/<meeting id>`: the kept audio of a meeting (D-004), for the interface's player
+  only (§5, "Kept meeting audio"); it answers `Range` requests (206 with `Content-Range`, 4 MiB
+  at most per answer, 416 outside the file), with the file's `Content-Type`, and 404 when the
+  meeting keeps no audio or is confidential. Like every `/api/*` route it needs the API token;
+  an `<audio>` element sends no custom header, so the interface passes it as the `token` query
+  parameter.
 - Every `/api/*` route refuses (403) a `Host` header other than `127.0.0.1`, `localhost` or
   `[::1]` (with or without the server's port), an `Origin` header other than
   `http://127.0.0.1:<port>` or `http://localhost:<port>`, and a `Sec-Fetch-Site` other than
@@ -1877,8 +1944,8 @@ interface on the same origin. Open the address it prints at start,
   Command calls also require `Content-Type: application/json` (415 otherwise).
 - Every `/api/*` route also requires the server's API token (401 otherwise), so that another
   account or program of the computer, which can reach `127.0.0.1` as well, cannot use the API:
-  in the `X-Steno-Token` header, or as the `token` query parameter for `GET /api/events`
-  (`EventSource` sends no custom header). The token is `STENO_SERVE_TOKEN` when set (32
+  in the `X-Steno-Token` header, or as the `token` query parameter for `GET /api/events` and
+  `GET /api/audio/<id>` (`EventSource` and `<audio>` send no custom header). The token is `STENO_SERVE_TOKEN` when set (32
   characters at least: letters, digits, `-`, `_`), otherwise drawn at random at each start,
   and printed on stderr with the interface's address. The interface reads it from `?token=`,
   keeps it for the tab's session and removes it from the address bar; Playwright sends it as

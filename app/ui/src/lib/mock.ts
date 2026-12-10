@@ -3,7 +3,7 @@
 
 import type { Backend, Unlisten } from './api';
 import type {
-  Action, ActionFilter, DoctorItem, EventMap, EventName, LiveState, Meeting, MeetingDetail,
+  Action, ActionFilter, DoctorItem, EventMap, EventName, LiveState, Meeting, MeetingAudio, MeetingDetail,
   MeetingFilter, MeetingSummary, Note, Repo, Request, SearchHit, Segment, Settings,
   PermissionKind, PermissionValue, VariantCheck, WakeCheck, WakeDetect,
   ContextFile, MeetingContext, ReportTemplate, SkillStatus, UpdateStatus, Participant, UpcomingEvent,
@@ -55,6 +55,28 @@ function storeSettings(s: Settings) {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const clone = <T>(v: T): T => structuredClone(v);
+
+/** A silent 8 kHz WAV of `seconds`, for the player of the fake backend (no real audio here). */
+function silentWavUrl(seconds: number): string {
+  const n = Math.max(1, Math.round(seconds * 8_000));
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const text = (at: number, str: string) => [...str].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  v.setUint32(4, 36 + n, true);
+  text(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 8_000, true);
+  v.setUint32(28, 8_000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  text(36, 'data');
+  v.setUint32(40, n, true);
+  new Uint8Array(buf, 44).fill(128);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
 
 // Excerpt of the core list (`crates/steno-core/src/wake/forbidden_fr.txt`): neighbours of
 // « Sténo », then of « Scribe » (the former default, still a possible wake word).
@@ -269,12 +291,49 @@ export function createMockBackend(): Backend {
     last_error: null,
     pending_requests: 0,
     call: { active: true, app: 'teams', app_name: 'Microsoft Teams', title: TEAMS_TITLE },
+    keep_audio: false,
   };
   const appName = (id: string) => settings.audio.call_apps.find((a) => a.id === id)?.name ?? id;
+  // Kept meeting audio (D-004), as the core keeps it: never for a confidential meeting.
+  const keptAudio = new Map<string, MeetingAudio>();
+  const offAudio = (id: string): MeetingAudio => ({ meeting_id: id, state: 'off', bytes: 0, duration_s: 0, mime: null, cuts: [], error: null, no_audio: [] });
+  // Sentences a merge added from a received file: never recorded here, so never played.
+  const mergedSegments = new Set<number>();
+  const asideCuts = (store: MeetingStore): [number, number][] => {
+    const spans = store.segments.filter((x) => x.private && x.t0 != null).map((x) => [Math.max(0, x.t0! - 0.3), (x.t1 ?? x.t0!) + 0.3] as [number, number]);
+    spans.sort((a, b) => a[0] - b[0]);
+    const out: [number, number][] = [];
+    for (const sp of spans) {
+      const last = out.at(-1);
+      if (last && sp[0] <= last[1]) last[1] = Math.max(last[1], sp[1]);
+      else out.push(sp);
+    }
+    return out;
+  };
+  /** The audio kept of an ended meeting: about 25 kbit/s, asides cut. */
+  const keepAudioOf = (store: MeetingStore) => {
+    const cuts = asideCuts(store);
+    const end = Math.max(60, ...store.segments.map((x) => x.t1 ?? x.t0 ?? 0)) + 2;
+    const duration = end - cuts.reduce((n, c) => n + (c[1] - c[0]), 0);
+    keptAudio.set(store.meeting.id, { meeting_id: store.meeting.id, state: 'kept', bytes: Math.round(duration * 3_200), duration_s: duration, mime: 'audio/wav', cuts, error: null, no_audio: [] });
+  };
+  const audioOf = (id: string): MeetingAudio => {
+    const m = meetings.find((x) => x.meeting.id === id);
+    if (!m || m.meeting.confidential) keptAudio.delete(id);
+    const a = clone(keptAudio.get(id) ?? offAudio(id));
+    if (a.state !== 'off') a.no_audio = (m?.segments ?? []).filter((x) => mergedSegments.has(x.id)).map((x) => x.id);
+    return a;
+  };
+  {
+    // One meeting of the demo keeps its audio.
+    const demo = meetings.find((m) => m.meeting.status === 'done' && !m.meeting.confidential && m.segments.length > 3);
+    if (demo) keepAudioOf(demo);
+  }
   const emitLive = () => {
     live.pending_requests = allRequests().filter((r) => r.status === 'queued' || r.status === 'running').length;
     const m = liveStore();
     live.meeting = m ? clone(m.meeting) : live.state === 'processing' ? live.meeting : null;
+    live.keep_audio = !!m && audioOf(m.meeting.id).state === 'on';
     emit('steno://live', live);
   };
 
@@ -569,6 +628,7 @@ export function createMockBackend(): Backend {
   }
 
   function finishMeeting(store: MeetingStore) {
+    if (audioOf(store.meeting.id).state === 'on') keepAudioOf(store);
     store.meeting.status = 'processing';
     store.meeting.ended_at = iso(new Date());
     lastStopped = store.meeting.id;
@@ -966,7 +1026,9 @@ export function createMockBackend(): Backend {
     for (const x of file.segments) {
       if (said.has(textKey(x.text))) continue;
       said.add(textKey(x.text));
-      s.segments.push({ ...x, id: nextIds.seg(), meeting_id: s.meeting.id, seq: s.segments.length + 1, channel: 'them', private: false, is_echo: false, request_id: null });
+      const id = nextIds.seg();
+      mergedSegments.add(id);
+      s.segments.push({ ...x, id, meeting_id: s.meeting.id, seq: s.segments.length + 1, channel: 'them', private: false, is_echo: false, request_id: null });
       added++;
     }
     s.segments.sort((x, y) => x.ts.localeCompare(y.ts));
@@ -1117,6 +1179,7 @@ export function createMockBackend(): Backend {
         project_id: a.projectId ? findProject(a.projectId).id : null,
       };
       meetings.unshift({ meeting, segments: [], speakers: [{ label: 'Moi', display_name: null }], notes: [], requests: [], reports: [], refs: [], decisions: [], actions: [], drafts: [] });
+      if (settings.privacy.keep_meeting_audio && !meeting.confidential) keptAudio.set(id, { ...offAudio(id), state: 'on' });
       scriptPos = 0;
       stopPrompt = null;
       lastStopped = null;
@@ -1255,10 +1318,25 @@ export function createMockBackend(): Backend {
       emit('steno://meetings', null);
       return null;
     },
+    get_meeting_audio: (a) => audioOf(String(a.id)),
+    set_keep_audio: (a) => {
+      const id = String(a.id);
+      const s = find(id);
+      if (a.on) {
+        if (s.meeting.confidential) throw 'L’audio d’une réunion confidentielle n’est jamais conservé.';
+        const ended = s.meeting.status !== 'live' && s.meeting.status !== 'planned';
+        if (ended && audioOf(id).state === 'off') throw 'L’enregistrement de cette réunion n’est plus disponible.';
+        if (!ended && !keptAudio.has(id)) keptAudio.set(id, { ...offAudio(id), state: 'on' });
+      } else keptAudio.delete(id);
+      emitLive();
+      emit('steno://meetings', null);
+      return audioOf(id);
+    },
     delete_meeting: (a) => {
       // Like the core: the meeting being listened to is never deleted (listening never stops on its own).
       if (find(a.id as string).meeting.status === 'live') throw 'Arrêtez l’écoute avant de supprimer cette réunion.';
       withdrawn(find(a.id as string));
+      keptAudio.delete(String(a.id));
       meetings = meetings.filter((m) => m.meeting.id !== a.id);
       emit('steno://meetings', null);
       emitLive();
@@ -2408,6 +2486,9 @@ export function createMockBackend(): Backend {
     async hideCurrent() {},
     async openExternal(url) {
       console.info('[mock] lien externe ignoré :', url);
+    },
+    async audioUrl(meetingId) {
+      return silentWavUrl(Math.min(audioOf(meetingId).duration_s || 60, 1_800));
     },
   };
 

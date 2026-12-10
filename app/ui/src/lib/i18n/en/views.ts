@@ -698,5 +698,10 @@ const en: Record<string, string> = {
   '{n} projet sélectionné': '{n} project selected',
   '{n} projets sélectionnés': '{n} projects selected',
   'Sélectionner « {title} »': 'Select “{title}”',
+  'L’audio de cette réunion est conservé sur cet ordinateur à la fin de l’écoute.': 'The audio of this meeting is kept on this computer when listening stops.',
+  'Écouter à partir d’ici ({offset} depuis le début)': 'Play from here ({offset} from the start)',
+  'Écouter à partir de {time}': 'Play from {time}',
+  'Pas d’audio pour ce passage': 'No audio for this passage',
+  'Phrase reçue dans un fichier Sténo fusionné : elle n’a pas été enregistrée sur cet ordinateur.': 'Sentence received in a merged Sténo file: it was not recorded on this computer.',
 };
 export default en;

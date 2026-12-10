@@ -606,6 +606,7 @@ impl Core {
         Self::forget_every_agent_session(sessions);
         let _ = std::fs::remove_dir_all(crate::paths::runs_dir());
         let _ = std::fs::remove_dir_all(crate::paths::cache_dir());
+        let _ = std::fs::remove_dir_all(crate::paths::audio_dir());
         // Dismissed project suggestions are meeting titles.
         let suggestions = self.inner.db.delete_runtime(projects::DISMISSED_KEY);
         let files = erase_backups_and_logs();

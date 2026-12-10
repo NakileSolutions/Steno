@@ -642,6 +642,7 @@
         "app_name": null,
         "title": null
       },
+      "keep_audio": false,
       "last_error": null,
       "levels": {
         "me": -90.0,
@@ -829,6 +830,7 @@
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,
         "excluded_titles": [],
+        "keep_meeting_audio": false,
         "transcript_retention_days": 90
       },
       "profile": {
@@ -1022,6 +1024,7 @@
         "app_name": "Teams",
         "title": "Point Nova"
       },
+      "keep_audio": true,
       "last_error": "micro débranché",
       "levels": {
         "me": -20.0,
@@ -1054,6 +1057,7 @@
         "app_name": null,
         "title": null
       },
+      "keep_audio": false,
       "last_error": null,
       "levels": {
         "me": -20.0,
@@ -1237,6 +1241,35 @@
       "status": "done",
       "title": null,
       "title_source": null
+    }
+  ],
+  "MeetingAudio": [
+    {
+      "bytes": 11520000,
+      "cuts": [
+        [
+          612.5,
+          640.2
+        ]
+      ],
+      "duration_s": 3587.4,
+      "error": null,
+      "meeting_id": "m1",
+      "mime": "audio/mp4",
+      "no_audio": [
+        42
+      ],
+      "state": "kept"
+    },
+    {
+      "bytes": 0,
+      "cuts": [],
+      "duration_s": 0.0,
+      "error": "aucun encodeur audio trouvé (installez gstreamer1.0-tools, ffmpeg ou opus-tools)",
+      "meeting_id": "m1",
+      "mime": null,
+      "no_audio": [],
+      "state": "failed"
     }
   ],
   "MeetingContext": [
@@ -2549,6 +2582,7 @@
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,
         "excluded_titles": [],
+        "keep_meeting_audio": false,
         "transcript_retention_days": 90
       },
       "profile": {
@@ -2719,6 +2753,7 @@
         "consent_message": "Pour information : j'utilise Sténo pour transcrire cette réunion et en préparer un compte rendu. La transcription reste sur mon ordinateur ; un assistant IA s'en sert pour rédiger le compte rendu. Dites-le-moi si vous préférez que je ne transcrive pas.",
         "consent_reminder": true,
         "excluded_titles": [],
+        "keep_meeting_audio": false,
         "transcript_retention_days": null
       },
       "profile": {

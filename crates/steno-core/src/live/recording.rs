@@ -148,6 +148,15 @@ pub(super) fn has_readable_wav(path: &Path) -> bool {
     }
 }
 
+/// Opens one of the meeting's recordings for reading: the file positioned on its first sample, and
+/// how many samples its header declares. `None` when it is missing or not one of our recordings.
+pub(crate) fn open_samples(path: &Path) -> Option<(File, u32)> {
+    let mut file = open_recording(path, false).ok()?;
+    let (_, declared) = data_sizes(&mut file).ok().flatten()?;
+    file.seek(SeekFrom::Start(44)).ok()?;
+    Some((file, declared / 2))
+}
+
 /// File of a meeting's audio folder saying from which second the recording holds real sound: what
 /// comes before is silence, put there when a meeting is resumed after its audio was deleted.
 const RECORDED_FROM: &str = "recorded-from";
@@ -157,7 +166,7 @@ pub(super) fn mark_recorded_from(dir: &Path, seconds: f64) -> std::io::Result<()
 }
 
 /// 0 unless [`mark_recorded_from`] said otherwise.
-pub(super) fn recorded_from(dir: &Path) -> f64 {
+pub(crate) fn recorded_from(dir: &Path) -> f64 {
     std::fs::read_to_string(dir.join(RECORDED_FROM)).ok().and_then(|s| s.trim().parse().ok()).filter(|s: &f64| s.is_finite()).unwrap_or(0.0)
 }
 
